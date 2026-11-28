@@ -1,6 +1,5 @@
 //! The Settings page: what a local person can set from this Mac. A section list on the left,
-//! the chosen section at reading width on the right. Sections that live only in the console
-//! open it in the browser.
+//! the chosen section at reading width on the right.
 
 mod agent_form;
 mod agents;
@@ -33,7 +32,6 @@ const SECTIONS: [(Section, &str, &str); 4] =
     [(Section::Agents, "agents", "Agents"), (Section::Projects, "projects", "Projects"), (Section::Local, "local", "Local Bento"), (Section::Appearance, "appearance", "Appearance")];
 
 /// Console sections this page does not draw: (`?tab=`, label).
-const IN_BROWSER: [(&str, &str); 5] = [("config", "Config"), ("providers", "Providers"), ("github", "GitHub"), ("linear", "Linear"), ("mcp", "MCP")];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
@@ -363,19 +361,6 @@ fn nav(s: &State, t: &Tokens) -> El {
         n = n.child(nav_row(format!("settings-nav-{id}"), name, s.settings.section == section, None, t).on_press(move |s: &mut State| {
             s.settings.section = section;
             s.settings.open_select = None;
-        }));
-    }
-    n = n.child(el().key("settings-nav-browser").pt(18.0).pb(6.0).px(10.0).child(label("IN THE BROWSER", 11.0, 500.0, t.faint)));
-    for (tab, name) in IN_BROWSER {
-        // Providers is a beta section in the console, absent there without it.
-        if tab == "providers" && !s.settings.beta {
-            continue;
-        }
-        n = n.child(nav_row(format!("settings-nav-{tab}"), name, false, Some("↗"), t).on_press_tx(move |s: &mut State, tx: &mut Tx| {
-            let Some(base) = s.conn.base_url() else { return };
-            if let Err(e) = tx.open_url(&format!("{base}/settings?tab={tab}")) {
-                s.toast(e.to_string());
-            }
         }));
     }
     n

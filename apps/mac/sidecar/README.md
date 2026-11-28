@@ -29,7 +29,6 @@ BENTO_DATA_DIR=/tmp/bento-dev node apps/mac/sidecar/dist/bin/sidecar.mjs
 | `dist/migrations/` | The database migrations. `@bento/db` resolves them as `<script dir>/../migrations`. |
 | `dist/postgres/` | Postgres 17 (`bin`, `lib`, `share`) for the architecture it was built on, thinned to one architecture with duplicate libraries replaced by symlinks. Set `BENTO_SIDECAR_ARCH=x64` to bundle Intel instead. |
 | `dist/sandbox/Dockerfile` | The agent sandbox image, built when the Docker driver finds none. |
-| `dist/web/` | The web console, copied only when `apps/web/dist` exists. |
 
 It is named `bundle` rather than `build` so the repository wide `turbo run build` does not copy 70 MB of binaries on every build.
 
@@ -48,7 +47,7 @@ Environment variables only. All are optional.
 | `BENTO_DATABASE_URL` | none | A PostgreSQL URL to use instead of starting the embedded database. |
 | `BENTO_SIDECAR_PORT` | `0` | The HTTP port. `0` picks a free one; a taken port also falls back to a free one. The real port is in the `ready` line. |
 | `BENTO_POSTGRES_DIR` | `dist/postgres` beside the bundle, else the `@embedded-postgres/<platform>-<arch>` npm package | A folder holding Postgres's `bin`, `lib` and `share`. |
-| `BENTO_WEB_DIR` | `dist/web` beside the bundle, if present | The console build the server serves at `/`. |
+| `BENTO_WEB_DIR` | none | A web console build for the server to serve at `/`. The bundle ships none. |
 | `BENTO_SANDBOX_IMAGE` | `bento-sandbox:dev` | Docker driver only. |
 | `BENTO_SANDBOX_DOCKERFILE_DIR` | `dist/sandbox` beside the bundle | Docker driver only: where the Dockerfile for a missing image is. |
 | `BENTO_BETA_FEATURES` | server default (off) | `true` or `false`. |

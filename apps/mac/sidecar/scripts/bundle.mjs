@@ -56,10 +56,6 @@ await build({
 await fs.cp(path.join(repo, "packages/db/migrations"), path.join(dist, "migrations"), { recursive: true });
 await fs.mkdir(path.join(dist, "sandbox"), { recursive: true });
 await fs.cp(path.join(repo, "infra/sandbox-image/Dockerfile"), path.join(dist, "sandbox/Dockerfile"));
-const webDist = path.join(repo, "apps/web/dist");
-if (await fs.access(webDist).then(() => true, () => false)) {
-  await fs.cp(webDist, path.join(dist, "web"), { recursive: true, filter: (file) => !file.endsWith(".map") });
-}
 
 await copyPostgres(path.join(dist, "postgres"));
 

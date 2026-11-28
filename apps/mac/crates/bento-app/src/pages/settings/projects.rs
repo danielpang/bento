@@ -497,7 +497,7 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
         for c in &d.criteria {
             reqs = reqs.child(mono(criterion_name(c, profiles(s)), 11.5, t.dim).wrap());
         }
-        body = body.child(reqs.child(note("Requirements are added and removed in the browser console.", t)));
+        body = body.child(reqs);
     }
     body = body.child(
         Checkbox::new(d.create_pr)
