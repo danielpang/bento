@@ -16,7 +16,7 @@ macro_rules! from {
     };
 }
 
-fn base(s: &mut State, section: Section) {
+pub(super) fn base(s: &mut State, section: Section) {
     crate::fixtures::board(s);
     s.screen = Screen::Settings;
     let p = &mut s.settings;

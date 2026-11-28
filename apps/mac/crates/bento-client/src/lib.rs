@@ -15,7 +15,9 @@ pub mod sse;
 mod stream;
 mod types;
 
-pub use api::{agents::*, analytics::*, artifacts::*, card::*, review::*, sessions::*, settings::*, swarms::*};
+pub use api::{
+    agents::*, analytics::*, artifacts::*, card::*, config::*, github::*, linear::*, mcp::*, providers::*, requirements::*, review::*, sessions::*, settings::*, swarms::*,
+};
 pub use client::Client;
 pub use error::{Error, Result};
 pub use stream::{BoardUpdate, RunUpdate, StreamHandle};

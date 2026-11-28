@@ -3,10 +3,16 @@
 
 mod agent_form;
 mod agents;
+mod config;
 mod connections;
 mod fixtures;
+mod github;
+mod linear;
 mod local;
+mod mcp;
 mod projects;
+mod providers;
+mod requirements;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
 use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, spacer};
@@ -24,14 +30,26 @@ pub enum Section {
     #[default]
     Agents,
     Projects,
+    Github,
+    Linear,
+    Mcp,
+    Config,
+    Providers,
     Local,
     Appearance,
 }
 
-const SECTIONS: [(Section, &str, &str); 4] =
-    [(Section::Agents, "agents", "Agents"), (Section::Projects, "projects", "Projects"), (Section::Local, "local", "Local Bento"), (Section::Appearance, "appearance", "Appearance")];
-
-/// Console sections this page does not draw: (`?tab=`, label).
+const SECTIONS: [(Section, &str, &str); 9] = [
+    (Section::Agents, "agents", "Agents"),
+    (Section::Projects, "projects", "Projects"),
+    (Section::Github, "github", "GitHub"),
+    (Section::Linear, "linear", "Linear"),
+    (Section::Mcp, "mcp", "MCP"),
+    (Section::Config, "config", "Config"),
+    (Section::Providers, "providers", "Providers"),
+    (Section::Local, "local", "Local Bento"),
+    (Section::Appearance, "appearance", "Appearance"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Theme {
@@ -96,6 +114,12 @@ pub struct PageState {
     pub agents: agents::Agents,
     pub projects: projects::Projects,
     pub local: local::Local,
+    pub github: github::Page,
+    pub linear: linear::Page,
+    pub mcp: mcp::Page,
+    pub config: config::Page,
+    pub providers: providers::Page,
+    pub requirements: requirements::Page,
 }
 
 pub enum Msg {
@@ -120,6 +144,11 @@ pub enum Msg {
     AccountActed(Result<(), String>),
     LoginStarted { provider: &'static str, result: Result<AccountLogin, String> },
     LoginEnded { id: String, result: Result<bool, String> },
+    Github(github::Msg),
+    Linear(linear::Msg),
+    Mcp(mcp::Msg),
+    Config(config::Msg),
+    Providers(providers::Msg),
 }
 
 pub fn apply(s: &mut State, m: Msg) {
@@ -201,6 +230,11 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::AccountActed(result) => connections::acted(s, result),
         Msg::LoginStarted { provider, result } => connections::started(s, provider, result),
         Msg::LoginEnded { id, result } => connections::ended(s, id, result),
+        Msg::Github(m) => github::apply(s, m),
+        Msg::Linear(m) => linear::apply(s, m),
+        Msg::Mcp(m) => mcp::apply(s, m),
+        Msg::Config(m) => config::apply(s, m),
+        Msg::Providers(m) => providers::apply(s, m),
     }
 }
 
@@ -211,6 +245,11 @@ pub fn enter(s: &mut State) {
     agents::enter(s);
     projects::enter(s);
     local::enter(s);
+    github::enter(s);
+    linear::enter(s);
+    mcp::enter(s);
+    config::enter(s);
+    providers::enter(s);
     s.conn.spawn(|c| Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
 }
 
@@ -219,7 +258,10 @@ pub fn leave(s: &mut State) {
 }
 
 /// The page is already showing when a restart brings a new server, so it loads again here.
-pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
+    if mcp::poll(s, tx) {
+        return true;
+    }
     if s.screen != Screen::Settings || s.conn.base_url().is_none() || s.conn.base_url() == s.settings.loaded_for.as_deref() {
         return false;
     }
@@ -321,6 +363,11 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     let body = match s.settings.section {
         Section::Agents => agents::view(s, t, k, layer),
         Section::Projects => projects::view(s, t, k, layer),
+        Section::Github => github::view(s, t, k, layer),
+        Section::Linear => linear::view(s, t, k, layer),
+        Section::Mcp => mcp::view(s, t, k, layer),
+        Section::Config => config::view(s, t, k, layer),
+        Section::Providers => providers::view(s, t, k, layer),
         Section::Local => local::view(s, t, k, layer),
         Section::Appearance => appearance(s, t),
     };
@@ -358,6 +405,10 @@ fn nav_row(key: String, name: &str, on: bool, detail: Option<&str>, t: &Tokens) 
 fn nav(s: &State, t: &Tokens) -> El {
     let mut n = col().key("settings-nav").w(196.0).h_full().padding(12.0).gap(2.0);
     for (section, id, name) in SECTIONS {
+        // Providers is a beta section, as it is in the console.
+        if section == Section::Providers && !s.settings.beta {
+            continue;
+        }
         n = n.child(nav_row(format!("settings-nav-{id}"), name, s.settings.section == section, None, t).on_press(move |s: &mut State| {
             s.settings.section = section;
             s.settings.open_select = None;
@@ -462,7 +513,7 @@ fn preview(theme: Theme) -> El {
     }
 }
 
-pub const SCENES: &[Scene] = &[
+const SCENES: &[Scene] = &[
     ("settings", fixtures::agents),
     ("settings/agent-new", fixtures::agent_new),
     ("settings/agent-edit", fixtures::agent_edit),
@@ -481,3 +532,7 @@ pub const SCENES: &[Scene] = &[
     ("settings/failed", fixtures::failed),
     ("settings/no-projects", fixtures::no_projects),
 ];
+
+pub fn scenes() -> impl Iterator<Item = Scene> {
+    [SCENES, github::SCENES, linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES, requirements::SCENES].into_iter().flatten().copied()
+}

@@ -18,7 +18,7 @@ use crate::theme::Tokens;
 pub type Scene = (&'static str, fn(&mut State));
 
 pub fn scenes() -> impl Iterator<Item = Scene> {
-    [sessions::SCENES, artifacts::SCENES, swarms::SCENES, analytics::SCENES, settings::SCENES].into_iter().flatten().copied()
+    [sessions::SCENES, artifacts::SCENES, swarms::SCENES, analytics::SCENES].into_iter().flatten().copied().chain(settings::scenes())
 }
 
 /// Switches screens: the old page leaves and its streams close, then the new page enters.

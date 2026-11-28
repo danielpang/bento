@@ -1,10 +1,10 @@
 //! Projects: the list with rename and remove, and one project's pipeline stages.
 
-use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, Stage, StagePatch};
-use rune::{El, TextEdit, Tx, col, row};
+use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, RequirementsPatch, Stage, StagePatch, requirements_payload};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
 
-use super::{Confirm, Load, Msg, Pending, heading, note, panel, state_line, title_row, toggle_select};
+use super::{Confirm, Load, Msg, Pending, heading, note, panel, requirements, state_line, title_row, toggle_select};
 use crate::data;
 use crate::state::{ProjectRow, State};
 use crate::theme::{Tokens, label, mono};
@@ -134,8 +134,8 @@ pub fn what_goes_with_it(cards: Option<usize>) -> String {
 }
 
 fn save_stage(s: &mut State) {
-    let pipeline = match &s.settings.projects.pipeline {
-        Load::Ready((p, _)) => p.id.clone(),
+    let (pipeline, stored) = match &s.settings.projects.pipeline {
+        Load::Ready((p, _)) => (p, &p.stages),
         _ => return,
     };
     let Some(d) = &s.settings.projects.stage else { return };
@@ -143,42 +143,40 @@ fn save_stage(s: &mut State) {
     if name.is_empty() || s.settings.busy {
         return;
     }
-    let mut patch = StagePatch {
-        name: Some(name.clone()),
-        default_agent_profile_id: Some(d.agent.clone()),
-        gate_type: Some(d.gate),
-        create_pr: Some(d.create_pr),
+    let pipeline = pipeline.id.clone();
+    let before = d.id.as_ref().and_then(|id| stored.iter().find(|st| &st.id == id)).map_or(&[][..], |st| &st.gate_criteria[..]);
+    // Sent only when changed, so an edit elsewhere in the dialog never rewrites them.
+    let criteria = (d.criteria != before).then(|| d.criteria.clone());
+    let mut patch = RequirementsPatch {
+        stage: StagePatch {
+            name: Some(name.clone()),
+            default_agent_profile_id: Some(d.agent.clone()),
+            gate_type: Some(d.gate),
+            create_pr: Some(d.create_pr),
+        },
+        gate_criteria: None,
     };
     let id = d.id.clone();
     s.settings.busy = true;
     s.conn.spawn(move |c| {
-        let result = match id {
-            Some(id) => c.update_stage(&id, &patch),
-            None => c.create_stage(&pipeline, &name).and_then(|created| {
-                patch.name = None;
-                c.update_stage(&created.id, &patch)
-            }),
-        };
+        let result = (|| {
+            if let Some(draft) = &criteria {
+                let stored = match &id {
+                    Some(id) if draft.contains(&GateCriterion::Unknown) => c.stage_requirements(id)?,
+                    _ => Vec::new(),
+                };
+                patch.gate_criteria = Some(requirements_payload(draft, &stored)?);
+            }
+            match id {
+                Some(id) => c.update_stage_requirements(&id, &patch),
+                None => c.create_stage(&pipeline, &name).and_then(|created| {
+                    patch.stage.name = None;
+                    c.update_stage_requirements(&created.id, &patch)
+                }),
+            }
+        })();
         Msg::StageSaved(result.map(drop).map_err(data::err))
     });
-}
-
-fn criterion_name(c: &GateCriterion, profiles: &[AgentProfile]) -> String {
-    match c {
-        GateCriterion::Manual => "A person approves".into(),
-        GateCriterion::RunSucceeded => "The agent finished".into(),
-        GateCriterion::AgentJudge { agent_profile_id } => match profiles.iter().find(|p| &p.id == agent_profile_id) {
-            Some(p) => format!("{} verifies the work is complete", p.name),
-            None => "An agent verifies the work is complete".into(),
-        },
-        GateCriterion::Command { cmd, timeout_sec } => {
-            let minutes = (timeout_sec.unwrap_or(600) as f32 / 60.0).round() as u32;
-            format!("A command succeeds: {cmd} (gives up after {minutes} minute{})", if minutes == 1 { "" } else { "s" })
-        }
-        GateCriterion::ChecksPass => "GitHub checks pass".into(),
-        GateCriterion::PrCommentsResolved => "No unresolved review comments".into(),
-        GateCriterion::Unknown => "A requirement this version does not recognize".into(),
-    }
 }
 
 fn profiles(s: &State) -> &[AgentProfile] {
@@ -279,6 +277,7 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit) -> El {
         .on_press_tx(|s: &mut State, _: &mut Tx| {
             let mut name = TextEdit::new("");
             name.focused = true;
+            requirements::reset(s);
             s.settings.projects.stage =
                 Some(StageDraft { id: None, title: "New stage".into(), name, agent: None, gate: GateType::Manual, create_pr: true, criteria: Vec::new() });
         })
@@ -320,6 +319,7 @@ fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Token
     let edit_stage = stage.clone();
     let edit = move |s: &mut State, _: &mut Tx| {
         let st = &edit_stage;
+        requirements::reset(s);
         s.settings.projects.stage = Some(StageDraft {
             id: Some(st.id.clone()),
             title: format!("Edit {}", st.name),
@@ -483,21 +483,18 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
         .build(k)
         .key("stage-advance");
     let mut body = col()
+        .key("stage-editor-body")
         .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
         .px(16.0)
         .gap(14.0)
         .child(name)
         .child(agent)
         .child(advance);
     if d.gate == GateType::Auto {
-        let mut reqs = col().key("stage-requirements").w_full().gap(4.0).child(label("Requirements", 12.5, 600.0, t.text));
-        if d.criteria.is_empty() {
-            reqs = reqs.child(note("Nothing required yet: the stage advances as soon as its agent finishes.", t));
-        }
-        for c in &d.criteria {
-            reqs = reqs.child(mono(criterion_name(c, profiles(s)), 11.5, t.dim).wrap());
-        }
-        body = body.child(reqs);
+        body = body.child(requirements::view(s, d, t, k, layer));
     }
     body = body.child(
         Checkbox::new(d.create_pr)
