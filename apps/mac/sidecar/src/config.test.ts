@@ -5,10 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { readConfig } from "./config.js";
 
-test("defaults to the local process driver, ~/.bento and a free port", () => {
+test("defaults to the local process driver, ~/.bento-native and a free port", () => {
   const config = readConfig({}, "/nowhere/bin");
   assert.equal(config.sandbox, "local-process");
-  assert.equal(config.dataDir, path.join(os.homedir(), ".bento"));
+  assert.equal(config.dataDir, path.join(os.homedir(), ".bento-native"));
   assert.equal(config.port, 0);
   assert.equal(config.databaseUrl, undefined);
   assert.equal(config.postgresDir, undefined);

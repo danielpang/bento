@@ -49,7 +49,7 @@ export function readConfig(env: NodeJS.ProcessEnv, bundleDir: string): SidecarCo
     modelProxy: flag(env, "BENTO_MODEL_PROXY"),
   };
   return {
-    dataDir: path.resolve(expandHome(env.BENTO_DATA_DIR || path.join(os.homedir(), ".bento"))),
+    dataDir: path.resolve(expandHome(env.BENTO_DATA_DIR || path.join(os.homedir(), ".bento-native"))),
     sandbox,
     port,
     ...(Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)) as Partial<SidecarConfig>),

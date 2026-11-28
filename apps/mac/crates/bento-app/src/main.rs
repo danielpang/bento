@@ -128,7 +128,7 @@ fn main() {
         match instance::claim(&data::data_dir()) {
             instance::Claim::First(i) => instance = Some(i),
             instance::Claim::Running => {
-                eprintln!("Bento is already open on {}, and was brought forward.", data::data_dir().display());
+                eprintln!("Bento Native is already open on {}, and was brought forward.", data::data_dir().display());
                 return;
             }
             instance::Claim::Stuck => {
@@ -152,7 +152,7 @@ fn main() {
             .chain(screens::drawer::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
-        ..AppSpec::new("Bento", (1440.0, 900.0), State::new, screens::view)
+        ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)
     });
     for item in menus() {
         app = app.menu_item(item);

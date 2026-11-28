@@ -107,7 +107,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || secrets.MACOS_TEAM_ID }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          APP=apps/mac/target/bundle/Bento.app
+          APP="apps/mac/target/bundle/Bento Native.app"
           ACTUAL="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           test "$ACTUAL" = "$VERSION"
           # A leading '=' makes this an inline requirement instead of a file path.
@@ -117,7 +117,7 @@ jobs:
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
           cd apps/mac/target/bundle
-          shasum -a 256 ./*.dmg ./*.zip > mac-native.sha256
+          shasum -a 256 -- *.dmg *.zip > mac-native.sha256
       # The window needs a display and a GPU, so this starts the bundle's signed Node and Postgres directly.
       - name: Start the signed local server
         timeout-minutes: 5
@@ -125,7 +125,7 @@ jobs:
           BENTO_DATA_DIR: ${{ runner.temp }}/bento-data
           BENTO_SIDECAR_PORT: 47911
         run: |
-          SIDECAR=apps/mac/target/bundle/Bento.app/Contents/Resources/sidecar
+          SIDECAR="apps/mac/target/bundle/Bento Native.app/Contents/Resources/sidecar"
           # The server stops when its stdin closes.
           sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
           for _ in $(seq 1 120); do

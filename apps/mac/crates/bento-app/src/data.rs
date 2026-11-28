@@ -188,7 +188,7 @@ pub fn err(e: bento_client::Error) -> String {
 pub fn data_dir() -> PathBuf {
     match std::env::var_os("BENTO_DATA_DIR").filter(|v| !v.is_empty()) {
         Some(d) => PathBuf::from(d),
-        None => crate::shell_env::home().unwrap_or_default().join(".bento"),
+        None => crate::shell_env::home().unwrap_or_default().join(".bento-native"),
     }
 }
 

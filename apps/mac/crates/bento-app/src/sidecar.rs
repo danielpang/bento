@@ -86,9 +86,7 @@ impl Sidecar {
             cmd.env("HOME", home);
         }
         cmd.envs(env.iter().map(|(k, v)| (k, v)));
-        if let Ok(dir) = std::env::var("BENTO_DATA_DIR") {
-            cmd.env("BENTO_DATA_DIR", dir);
-        }
+        cmd.env("BENTO_DATA_DIR", crate::data::data_dir());
         // A stable port keeps the pages the app opened (GitHub, MCP and OAuth callbacks) working
         // across launches. The sidecar falls back to a free port when this one is taken.
         let port_file = crate::data::data_dir().join("mac-app").join("port");

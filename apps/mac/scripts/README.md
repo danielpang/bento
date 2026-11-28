@@ -1,6 +1,6 @@
 # Packaging and signing the Mac app
 
-`package.sh` builds an unsigned `target/bundle/Bento.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-<version>-<arch>.dmg` and `Bento-<version>-<arch>.zip` beside it. Both run from any folder.
+`package.sh` builds an unsigned `target/bundle/Bento Native.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-Native-<version>-<arch>.dmg` and `Bento-Native-<version>-<arch>.zip` beside it. Both run from any folder.
 
 ```sh
 BENTO_RELEASE_TAG=v1.2.3 apps/mac/scripts/package.sh

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Signs target/bundle/Bento.app (built by package.sh) with Developer ID and the hardened runtime,
-# notarizes and staples it, and only then writes Bento-<version>-<arch>.dmg and .zip beside it.
+# Signs "target/bundle/Bento Native.app" (built by package.sh) with Developer ID and the hardened runtime,
+# notarizes and staples it, and only then writes Bento-Native-<version>-<arch>.dmg and .zip beside it.
 #
 #   scripts/sign.sh              sign, notarize, staple, package
 #   scripts/sign.sh --sign-only  sign and verify; no notarization, no dmg or zip
@@ -15,7 +15,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 out="$here/target/bundle"
-app="$out/Bento.app"
+app="$out/Bento Native.app"
 entitlements="$here/scripts/entitlements"
 mode=release
 case "${1:-}" in
@@ -105,12 +105,12 @@ if [ "$mode" = release ]; then
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-name="Bento-$version-$arch"
+name="Bento-Native-$version-$arch"
 rm -f "$out/$name.zip" "$out/$name.dmg"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$name.zip"
 mkdir "$work/dmg"
-ditto "$app" "$work/dmg/Bento.app"
+ditto "$app" "$work/dmg/Bento Native.app"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -quiet -volname Bento -srcfolder "$work/dmg" -fs HFS+ -format UDZO -ov "$out/$name.dmg"
+hdiutil create -quiet -volname "Bento Native" -srcfolder "$work/dmg" -fs HFS+ -format UDZO -ov "$out/$name.dmg"
 echo "$out/$name.dmg"
 echo "$out/$name.zip"
