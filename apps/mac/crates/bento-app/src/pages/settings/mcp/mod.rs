@@ -233,12 +233,37 @@ fn load_catalog(s: &mut State) {
     });
 }
 
+/// The sign in address comes from the MCP server, so only a web page is opened: https, or
+/// http on this machine.
+fn safe_sign_in(url: &str) -> bool {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = lower.strip_prefix("http://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = authority.strip_prefix("[::1]").map_or_else(|| authority.split(':').next().unwrap_or_default(), |_| "[::1]");
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn open_sign_in(s: &mut State, tx: &mut Tx, url: &str) {
+    if !safe_sign_in(url) {
+        s.toast("This sign in address is not a secure web address, so it was not opened.");
+        return;
+    }
+    if let Err(e) = tx.open_url(url) {
+        s.toast(e.to_string());
+    }
+}
+
 /// Opens a sign in page the last message asked for.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(url) = page(s).open.take() else { return false };
-    if let Err(e) = tx.open_url(&url) {
-        s.toast(e.to_string());
-    }
+    open_sign_in(s, tx, &url);
     true
 }
 
@@ -572,11 +597,7 @@ fn waiting(w: &Waiting, t: &Tokens, k: &Kit) -> El {
                 .child(
                     Button::new("Open the sign in page again")
                         .variant(ButtonVariant::Neutral)
-                        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                            if let Err(e) = tx.open_url(&url) {
-                                s.toast(e.to_string());
-                            }
-                        })
+                        .on_press_tx(move |s: &mut State, tx: &mut Tx| open_sign_in(s, tx, &url))
                         .build(k)
                         .key("mcp-waiting-open"),
                 )
@@ -743,6 +764,16 @@ pub const SCENES: &[Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_web_page_is_opened_for_sign_in() {
+        for ok in ["https://auth.example.com/authorize?x=1", "HTTPS://auth.example.com", "http://localhost:4000/authorize", "http://127.0.0.1/a", "http://[::1]:9/a"] {
+            assert!(safe_sign_in(ok), "{ok}");
+        }
+        for bad in ["http://auth.example.com/authorize", "http://localhost.example.com/a", "http://user@127.0.0.1/a", "mailto:a@example.com", "file:///etc/hosts", "x-app://open", ""] {
+            assert!(!safe_sign_in(bad), "{bad}");
+        }
+    }
 
     fn server(v: serde_json::Value) -> McpServer {
         serde_json::from_value(v).expect("server shape")
