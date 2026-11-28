@@ -16,7 +16,7 @@ out="$here/target/bundle/Bento Native.app"
 dist="$here/sidecar/dist"
 
 if [ "${1:-}" = "--sidecar" ] || [ ! -f "$dist/bin/sidecar.mjs" ]; then
-  (cd "$repo" && pnpm --filter "@bento/mac-sidecar^..." build && pnpm --filter @bento/mac-sidecar bundle)
+  (cd "$repo" && pnpm --filter "@bento/mac-sidecar^..." --filter "@bento/web..." build && pnpm --filter @bento/mac-sidecar bundle)
 fi
 
 node_bin=${BENTO_NODE_BINARY:-$(command -v node || true)}

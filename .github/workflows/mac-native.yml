@@ -28,7 +28,7 @@ permissions:
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,7 +73,10 @@ jobs:
       - name: Build the app
         env:
           BENTO_RELEASE_TAG: ${{ inputs.tag }}
-        run: apps/mac/scripts/package.sh --sidecar
+        run: |
+          # The cache restores target/, which can hold another version's installers.
+          rm -rf apps/mac/target/bundle
+          apps/mac/scripts/package.sh --sidecar
       # electron-builder reads the certificate from CSC_LINK itself; codesign needs it in a keychain.
       - name: Import the signing certificate
         env:
