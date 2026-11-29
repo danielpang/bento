@@ -146,6 +146,7 @@ pub enum Msg {
     LoginEnded { id: String, result: Result<bool, String> },
     Github(github::Msg),
     Linear(linear::Msg),
+    ProjectLinear(projects::linear::Msg),
     Mcp(mcp::Msg),
     Config(config::Msg),
     Providers(providers::Msg),
@@ -232,6 +233,7 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::LoginEnded { id, result } => connections::ended(s, id, result),
         Msg::Github(m) => github::apply(s, m),
         Msg::Linear(m) => linear::apply(s, m),
+        Msg::ProjectLinear(m) => projects::linear::apply(s, m),
         Msg::Mcp(m) => mcp::apply(s, m),
         Msg::Config(m) => config::apply(s, m),
         Msg::Providers(m) => providers::apply(s, m),
@@ -519,6 +521,10 @@ const SCENES: &[Scene] = &[
     ("settings/agent-edit", fixtures::agent_edit),
     ("settings/agent-typed", fixtures::agent_typed),
     ("settings/agent-refused", fixtures::agent_refused),
+    ("settings/agent-custom", fixtures::agent_custom),
+    ("settings/agent-custom-edit", fixtures::agent_custom_edit),
+    ("settings/agent-custom-fx", fixtures::agent_custom_fx),
+    ("settings/agent-custom-removed", fixtures::agent_custom_removed),
     ("settings/claude-login", fixtures::claude_login),
     ("settings/chatgpt-login", fixtures::chatgpt_login),
     ("settings/projects", fixtures::projects),
@@ -534,5 +540,5 @@ const SCENES: &[Scene] = &[
 ];
 
 pub fn scenes() -> impl Iterator<Item = Scene> {
-    [SCENES, github::SCENES, linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES, requirements::SCENES].into_iter().flatten().copied()
+    [SCENES, github::SCENES, linear::SCENES, projects::linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES, requirements::SCENES].into_iter().flatten().copied()
 }

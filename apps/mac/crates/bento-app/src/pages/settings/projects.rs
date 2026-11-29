@@ -1,4 +1,6 @@
-//! Projects: the list with rename and remove, and one project's pipeline stages.
+//! Projects: the list with rename and remove, and one project's pipeline stages and Linear settings.
+
+pub(super) mod linear;
 
 use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, RequirementsPatch, Stage, StagePatch, requirements_payload};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
@@ -44,6 +46,7 @@ pub struct Projects {
     pub rename: Option<Rename>,
     pub remove: Option<Remove>,
     pub stage: Option<StageDraft>,
+    pub linear: linear::Page,
 }
 
 pub fn enter(s: &mut State) {
@@ -51,6 +54,7 @@ pub fn enter(s: &mut State) {
     load(s);
     if s.settings.projects.open.is_some() {
         load_pipeline(s);
+        linear::enter(s);
     }
 }
 
@@ -70,6 +74,9 @@ fn open(s: &mut State, id: Option<String>) {
     s.settings.projects.open = id;
     s.settings.projects.pipeline = Load::Loading;
     load_pipeline(s);
+    if s.settings.projects.open.is_some() {
+        linear::enter(s);
+    }
 }
 
 /// The window's own project list follows a rename or a removal here.
@@ -89,6 +96,7 @@ pub fn listed(s: &mut State, result: Result<Vec<Project>, String>) {
         }
     }
     s.settings.projects.list = result.into();
+    linear::load_options(s);
 }
 
 fn rename(s: &mut State) {
@@ -193,7 +201,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         _ => None,
     };
     let body = match open {
-        Some(project) => detail(s, project, t, k),
+        Some(project) => detail(s, project, t, k, layer),
         None => list(s, t, k),
     };
     dialogs(s, t, k, layer);
@@ -263,7 +271,7 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
         .child(ghost("Remove", format!("project-remove-{}", project.id), Box::new(remove)))
 }
 
-fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit) -> El {
+fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.settings.busy;
     let back = Button::new("Back").variant(ButtonVariant::Ghost).on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
     let mut head = panel("project-head", t).child(title_row(&project.name, Some(back), t));
@@ -296,7 +304,7 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit) -> El {
             }
         }
     }
-    col().w_full().gap(14.0).child(head).child(pipe)
+    linear::view(s, project, t, k, layer).into_iter().fold(col().w_full().gap(14.0).child(head).child(pipe), El::child)
 }
 
 fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {

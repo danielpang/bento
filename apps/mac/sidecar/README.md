@@ -29,6 +29,7 @@ BENTO_DATA_DIR=/tmp/bento-dev node apps/mac/sidecar/dist/bin/sidecar.mjs
 | `dist/migrations/` | The database migrations. `@bento/db` resolves them as `<script dir>/../migrations`. |
 | `dist/postgres/` | Postgres 17 (`bin`, `lib`, `share`) for the architecture it was built on, thinned to one architecture with duplicate libraries replaced by symlinks. Set `BENTO_SIDECAR_ARCH=x64` to bundle Intel instead. |
 | `dist/sandbox/Dockerfile` | The agent sandbox image, built when the Docker driver finds none. |
+| `dist/web/index.html` | The page a browser lands on after signing in to an MCP server (the server redirects to `/settings?tab=mcp&mcp=<result>`). It says whether the sign in finished and to go back to the app. It is static, makes no requests, and only compares the `mcp` value against a fixed list. Source in `web/`. |
 
 It is named `bundle` rather than `build` so the repository wide `turbo run build` does not copy 70 MB of binaries on every build.
 
@@ -42,12 +43,12 @@ Environment variables only. All are optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BENTO_DATA_DIR` | `~/.bento-native` | Everything local Bento keeps. Postgres lives in `<dir>/postgres`, its password in `<dir>/postgres-password`. |
+| `BENTO_DATA_DIR` | `~/.bento-native` | Everything local Bento keeps. Postgres lives in `<dir>/postgres`, its password in `<dir>/postgres-password`, and the key the server signs OAuth state with in `<dir>/state-signing-key` (mode 0600, passed as `BETTER_AUTH_SECRET`; it does not change the key stored credentials are encrypted with). |
 | `BENTO_SANDBOX_DRIVER` | `local-process` | `local-process` (no isolation, agents run as you in a git worktree) or `docker`. |
 | `BENTO_DATABASE_URL` | none | A PostgreSQL URL to use instead of starting the embedded database. |
 | `BENTO_SIDECAR_PORT` | `0` | The HTTP port. `0` picks a free one; a taken port also falls back to a free one. The real port is in the `ready` line. |
 | `BENTO_POSTGRES_DIR` | `dist/postgres` beside the bundle, else the `@embedded-postgres/<platform>-<arch>` npm package | A folder holding Postgres's `bin`, `lib` and `share`. |
-| `BENTO_WEB_DIR` | none | A web console build for the server to serve at `/`. The bundle ships none. |
+| `BENTO_WEB_DIR` | `dist/web` beside the bundle | What the server serves at `/` and every other non API path. The bundle ships only the MCP sign in finish page there, not the web console. |
 | `BENTO_SANDBOX_IMAGE` | `bento-sandbox:dev` | Docker driver only. |
 | `BENTO_SANDBOX_DOCKERFILE_DIR` | `dist/sandbox` beside the bundle | Docker driver only: where the Dockerfile for a missing image is. |
 | `BENTO_BETA_FEATURES` | server default (off) | `true` or `false`. |

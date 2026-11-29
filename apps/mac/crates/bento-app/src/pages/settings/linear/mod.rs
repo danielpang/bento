@@ -17,6 +17,7 @@ use crate::state::State;
 
 pub use scenes::SCENES;
 pub use view::view;
+pub(super) use view::{Pick, select};
 
 #[derive(Default)]
 pub struct Page {

@@ -79,6 +79,49 @@ pub fn agent_typed(s: &mut State) {
     agent_form::open_edit(s, &p);
 }
 
+/// Beta on, with the custom providers Settings, Providers would have loaded.
+fn with_custom(s: &mut State) {
+    agents(s);
+    s.settings.beta = true;
+    s.settings.providers.list = Load::Ready(from!(json!([
+        {"id": "p1", "slug": "gpu-box", "name": "GPU box", "protocol": "openai", "baseUrl": "https://inference.example.com/v1",
+         "models": [{"id": "qwen3-coder", "name": "Qwen3 Coder"}, {"id": "glm-5", "name": "GLM 5"}]},
+        {"id": "p2", "slug": "claude-proxy", "name": "Claude proxy", "protocol": "anthropic", "baseUrl": "https://proxy.example.com",
+         "models": [{"id": "claude-sonnet-5", "name": "Claude Sonnet 5"}]},
+    ])));
+}
+
+/// A new Claude Code agent on a custom provider.
+pub fn agent_custom(s: &mut State) {
+    with_custom(s);
+    agent_form::open_new(s);
+    s.settings.agents.form.as_mut().expect("open").name = TextEdit::new("Proxy implementer");
+    agent_form::pick_provider(s, "claude-proxy");
+}
+
+/// An agent saved on a custom provider, opened again.
+pub fn agent_custom_edit(s: &mut State) {
+    with_custom(s);
+    let p = from!(json!({"id": "gb", "name": "GPU agent", "cli": "pi", "model": "gpu-box/glm-5"}));
+    agent_form::open_edit(s, &p);
+}
+
+/// fx on an OpenAI compatible custom provider, which needs a preview build.
+pub fn agent_custom_fx(s: &mut State) {
+    with_custom(s);
+    let p = from!(json!({"id": "fx", "name": "fx agent", "cli": "fx", "model": "gpu-box/qwen3-coder"}));
+    agent_form::open_edit(s, &p);
+}
+
+/// The agent's custom provider was removed since: its model string stays, typed.
+pub fn agent_custom_removed(s: &mut State) {
+    agents(s);
+    s.settings.beta = true;
+    s.settings.providers.list = Load::Ready(Vec::new());
+    let p = from!(json!({"id": "gb", "name": "GPU agent", "cli": "pi", "model": "gpu-box/glm-5"}));
+    agent_form::open_edit(s, &p);
+}
+
 pub fn agent_refused(s: &mut State) {
     agent_new(s);
     let f = s.settings.agents.form.as_mut().expect("open");

@@ -48,12 +48,15 @@ pub struct Waiting {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// The site the sign in page is on, shown so the person can see where the link went.
+    host: Option<String>,
     stop: Arc<AtomicBool>,
 }
 
 impl Waiting {
     fn new(id: String, name: String, url: String) -> Waiting {
-        Waiting { id, name, url, stop: Arc::new(AtomicBool::new(false)) }
+        let host = safe_sign_in(&url).then(|| sign_in_host(&url)).flatten();
+        Waiting { id, name, url, host, stop: Arc::new(AtomicBool::new(false)) }
     }
 }
 
@@ -248,6 +251,19 @@ fn safe_sign_in(url: &str) -> bool {
     }
     let host = authority.strip_prefix("[::1]").map_or_else(|| authority.split(':').next().unwrap_or_default(), |_| "[::1]");
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+/// The host a browser reaches for a sign in address, read the way a browser reads it: tabs and
+/// newlines dropped, the authority ending at a slash, backslash, `?` or `#`, and any user part
+/// before the last `@` left out.
+fn sign_in_host(url: &str) -> Option<String> {
+    let url: String = url.trim().chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host_port.starts_with('[') { host_port.split_once(']').map(|(h, _)| format!("{h}]"))? } else { host_port.split(':').next()?.to_owned() };
+    let host = host.to_ascii_lowercase();
+    (!host.is_empty() && !host.chars().any(char::is_control)).then_some(host)
 }
 
 fn open_sign_in(s: &mut State, tx: &mut Tx, url: &str) {
@@ -591,6 +607,7 @@ fn waiting(w: &Waiting, t: &Tokens, k: &Kit) -> El {
         .radius(8.0)
         .fill(t.raised)
         .child(note(format!("Finish signing in to {} in your browser, then return to Bento. This updates once the sign in completes.", w.name), t))
+        .children(w.host.clone().map(|host| row().key("mcp-waiting-host").gap(6.0).center_y().child(note("Sign in page opened on", t)).child(mono(host, 11.5, t.dim).selectable(true))))
         .child(
             row()
                 .gap(8.0)
@@ -773,6 +790,28 @@ mod tests {
         for bad in ["http://auth.example.com/authorize", "http://localhost.example.com/a", "http://user@127.0.0.1/a", "mailto:a@example.com", "file:///etc/hosts", "x-app://open", ""] {
             assert!(!safe_sign_in(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_waiting_note_names_the_host_the_browser_goes_to() {
+        let cases = [
+            ("https://Auth.Example.com/authorize?x=1", Some("auth.example.com")),
+            ("https://auth.example.com:8443/a", Some("auth.example.com")),
+            ("http://127.0.0.1:47999/authorize", Some("127.0.0.1")),
+            ("http://[::1]:9/a", Some("[::1]")),
+            ("https://good.example@evil.example/a", Some("evil.example")),
+            ("https://evil.example\\@good.example/a", Some("evil.example")),
+            ("https://ev\nil.example/a", Some("evil.example")),
+            ("https://auth.example.com#@other.example", Some("auth.example.com")),
+            ("https:///nothing", None),
+            ("not a url", None),
+        ];
+        for (url, host) in cases {
+            assert_eq!(sign_in_host(url).as_deref(), host, "{url}");
+        }
+        let w = Waiting::new("a".into(), "A".into(), "https://sso.example.com/start".into());
+        assert_eq!(w.host.as_deref(), Some("sso.example.com"));
+        assert_eq!(Waiting::new("a".into(), "A".into(), "http://evil.example/a".into()).host, None);
     }
 
     fn server(v: serde_json::Value) -> McpServer {

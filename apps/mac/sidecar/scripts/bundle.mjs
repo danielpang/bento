@@ -56,6 +56,8 @@ await build({
 await fs.cp(path.join(repo, "packages/db/migrations"), path.join(dist, "migrations"), { recursive: true });
 await fs.mkdir(path.join(dist, "sandbox"), { recursive: true });
 await fs.cp(path.join(repo, "infra/sandbox-image/Dockerfile"), path.join(dist, "sandbox/Dockerfile"));
+// The page a browser lands on after an MCP sign in, served as the server's web dir.
+await fs.cp(path.join(root, "web"), path.join(dist, "web"), { recursive: true });
 
 await copyPostgres(path.join(dist, "postgres"));
 

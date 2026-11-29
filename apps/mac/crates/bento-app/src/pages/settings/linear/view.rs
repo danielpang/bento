@@ -101,17 +101,17 @@ fn connection(p: &Page, st: &LinearStatus, t: &Tokens, k: &Kit) -> El {
         .child(actions)
 }
 
-struct Pick<'a> {
-    id: &'static str,
-    name: &'a str,
-    placeholder: &'a str,
-    options: &'a [String],
-    current: Option<usize>,
-    disabled: bool,
+pub(in crate::pages::settings) struct Pick<'a> {
+    pub id: &'static str,
+    pub name: &'a str,
+    pub placeholder: &'a str,
+    pub options: &'a [String],
+    pub current: Option<usize>,
+    pub disabled: bool,
 }
 
 /// A field select; `on_choose` gets the chosen option's index.
-fn select(s: &State, pick: Pick, on_choose: impl Fn(&mut State, usize) + Clone + 'static, k: &Kit, layer: &mut Vec<El>) -> El {
+pub(in crate::pages::settings) fn select(s: &State, pick: Pick, on_choose: impl Fn(&mut State, usize) + Clone + 'static, k: &Kit, layer: &mut Vec<El>) -> El {
     let Pick { id, name, placeholder, options, current, disabled } = pick;
     let labels = options.to_vec();
     Select::new(id, options)

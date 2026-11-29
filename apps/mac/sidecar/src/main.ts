@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { EmbeddedPostgres, RunningServer } from "@bento/server";
 import { readConfig, type SidecarConfig } from "./config.js";
 import { claimStdout } from "./protocol.js";
+import { ensureStateKey } from "./state-key.js";
 
 const emit = claimStdout();
 const SHUTDOWN_LIMIT_MS = 12_000;
@@ -46,6 +47,7 @@ async function start(config: SidecarConfig): Promise<void> {
     BETTER_AUTH_URL: `http://127.0.0.1:${address.port}`,
     BENTO_DATA_DIR: config.dataDir,
     BENTO_SANDBOX_DRIVER: config.sandbox,
+    BETTER_AUTH_SECRET: await ensureStateKey(config.dataDir),
   };
   if (config.sandboxImage) env.BENTO_SANDBOX_IMAGE = config.sandboxImage;
   if (config.webDir) env.BENTO_WEB_DIR = config.webDir;

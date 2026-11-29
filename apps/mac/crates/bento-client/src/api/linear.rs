@@ -78,6 +78,48 @@ struct LinearSettings<'a> {
     default_project_id: Option<&'a str>,
 }
 
+/// A project inside Linear, not a Bento project.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LinearProjectOption {
+    pub id: String,
+    pub name: String,
+}
+
+/// One project's Linear settings as the projects list carries them, both directions. The
+/// names and keys are stored beside the ids so a choice still reads when Linear cannot be reached.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectLinear {
+    pub auto_start_pipeline: bool,
+    pub linear_create_issues: bool,
+    pub linear_team_id: Option<String>,
+    pub linear_team_key: Option<String>,
+    pub linear_team_name: Option<String>,
+    pub linear_project_id: Option<String>,
+    pub linear_project_name: Option<String>,
+    pub linear_import_team_id: Option<String>,
+    pub linear_import_team_key: Option<String>,
+    pub linear_import_team_name: Option<String>,
+    pub linear_import_project_id: Option<String>,
+    pub linear_import_project_name: Option<String>,
+}
+
+/// A change to one project's Linear settings. Only what is set is sent; `Some(None)` clears.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectLinearPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_issues: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear_project_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_team_id: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_linear_project_id: Option<Option<String>>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct LinearImported {
     imported: u64,
@@ -127,6 +169,26 @@ impl Client {
         self.call::<serde_json::Value>("PATCH", "/api/linear/settings", Some(Self::json(&LinearSettings { default_project_id: project_id })?)).map(drop)
     }
 
+    /// A team's Linear projects. Asks Linear through the server: 409 without a connection.
+    pub fn linear_projects(&self, team_id: &str) -> Result<Vec<LinearProjectOption>> {
+        self.get(&format!("/api/linear/projects?teamId={}", encode(team_id)))
+    }
+
+    /// The server checks a team or Linear project id with Linear before storing it.
+    pub fn set_project_linear(&self, project_id: &str, patch: &ProjectLinearPatch) -> Result<()> {
+        self.call::<serde_json::Value>("PATCH", &format!("/api/linear/projects/{}/settings", encode(project_id)), Some(Self::json(patch)?)).map(drop)
+    }
+
+    /// Whether an issue arriving from Linear goes straight to the first stage.
+    pub fn set_auto_start_pipeline(&self, project_id: &str, on: bool) -> Result<()> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body {
+            auto_start_pipeline: bool,
+        }
+        self.call::<serde_json::Value>("PATCH", &format!("/api/projects/{}", encode(project_id)), Some(Self::json(&Body { auto_start_pipeline: on })?)).map(drop)
+    }
+
     /// One page of a team's open backlog issues, after `after` when given.
     pub fn linear_issues(&self, team_id: &str, after: Option<&str>) -> Result<LinearIssuePage> {
         let cursor = after.map(|a| format!("&after={}", encode(a))).unwrap_or_default();
@@ -164,6 +226,25 @@ mod tests {
     #[test]
     fn clearing_the_default_project_sends_null() {
         assert_eq!(serde_json::to_string(&LinearSettings { default_project_id: None }).unwrap(), r#"{"defaultProjectId":null}"#);
+    }
+
+    #[test]
+    fn a_project_patch_sends_only_what_changed() {
+        let clear = ProjectLinearPatch { import_team_id: Some(None), ..Default::default() };
+        assert_eq!(serde_json::to_string(&clear).unwrap(), r#"{"importTeamId":null}"#);
+        let on = ProjectLinearPatch { create_issues: Some(true), team_id: Some(Some("t1".into())), ..Default::default() };
+        assert_eq!(serde_json::to_string(&on).unwrap(), r#"{"createIssues":true,"teamId":"t1"}"#);
+    }
+
+    #[test]
+    fn a_project_row_reads_its_linear_settings() {
+        let p: crate::types::Project = serde_json::from_str(
+            r#"{"id":"p1","name":"Sample","autoStartPipeline":true,"linearCreateIssues":true,"linearTeamId":"t1","linearTeamKey":"ENG","linearTeamName":"Engineering","linearProjectId":null,"linearImportTeamId":null}"#,
+        )
+        .unwrap();
+        assert!(p.linear.auto_start_pipeline && p.linear.linear_create_issues);
+        assert_eq!(p.linear.linear_team_key.as_deref(), Some("ENG"));
+        assert!(p.linear.linear_import_team_id.is_none());
     }
 
     #[test]

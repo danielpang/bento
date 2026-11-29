@@ -61,6 +61,8 @@ pub struct Project {
     pub created_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(flatten)]
+    pub linear: crate::api::linear::ProjectLinear,
 }
 
 /// The body of `POST /api/projects`. In local mode `local_path` is a git
