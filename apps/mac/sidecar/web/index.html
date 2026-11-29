@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'sha256-eH6iPUXoUH/160H9ufyeu/8mT4NuQ6X8kaH3+FvT5iI='; script-src 'sha256-u5Yt/ewN0z6lYmA0daGu9ZNgjL3AnOwl/VqQ1OXcEmc='; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Bento</title>
+<style>
+:root{--bg:#f2f1ed;--panel:#fff;--line:#e2dfd8;--text:#1d1a14;--dim:#575145;--ok:#0d7a4a;--bad:#c22f21;--idle:#746d5f}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0d0b;--panel:#1d1b17;--line:#2a2722;--text:#ededed;--dim:#a8a49b;--ok:#3fbf7f;--bad:#ff6b5e;--idle:#6d675c}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+main{width:100%;max-width:420px;padding:28px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+section[hidden]{display:none}
+h1{display:flex;align-items:center;gap:10px;margin:0 0 8px;font-size:18px;font-weight:600}
+h1::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--idle);flex:none}
+.ok h1::before{background:var(--ok)}
+.bad h1::before{background:var(--bad)}
+p{margin:0;color:var(--dim)}
+p+p{margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<section id="r-connected" class="ok" hidden><h1>Sign in finished</h1><p>MCP server connected.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-invalid" class="bad" hidden><h1>Sign in did not finish</h1><p>That connection link had expired. Start it again.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-organization" class="bad" hidden><h1>Sign in did not finish</h1><p>You switched organizations part way through. Switch back and connect again.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-denied" class="bad" hidden><h1>Sign in did not finish</h1><p>You are not allowed to connect this server.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-unconfigured" class="bad" hidden><h1>Sign in did not finish</h1><p>This server has no signing key configured.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-failed" class="bad" hidden><h1>Sign in did not finish</h1><p>The sign in did not complete. Try again.</p><p>You can close this tab and go back to Bento Native.</p></section>
+<section id="r-none"><h1>Bento Native</h1><p>This page belongs to the Bento Native app. You can close this tab.</p></section>
+</main>
+<script>
+(function(){var known=["connected","invalid","organization","denied","unconfigured","failed"];var v=new URLSearchParams(location.search).get("mcp");if(known.indexOf(v)<0)return;document.getElementById("r-none").hidden=true;document.getElementById("r-"+v).hidden=false;})();
+</script>
+</body>
+</html>

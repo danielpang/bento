@@ -141,9 +141,20 @@ jobs:
       commit: ${{ needs.resolve.outputs.commit }}
     secrets: inherit
 
+  mac_native:
+    name: Package the Mac native app
+    needs: [resolve, verify]
+    uses: ./.github/workflows/mac-native.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+      commit: ${{ needs.resolve.outputs.commit }}
+    secrets: inherit
+
   release:
     name: Publish Bento release
-    needs: [resolve, cli, mac]
+    needs: [resolve, cli, mac, mac_native]
+    # The Mac native app is new: a release goes out without it when its build fails.
+    if: ${{ !cancelled() && needs.cli.result == 'success' && needs.mac.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -162,6 +173,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: desktop-macos
+          path: artifacts
+      - uses: actions/download-artifact@v7
+        if: needs.mac_native.result == 'success'
+        with:
+          name: mac-native
           path: artifacts
       - name: Publish verified assets
         env:
