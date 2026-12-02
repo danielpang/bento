@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AppContext } from "./context.js";
 import { cleanPickedPath, folderPickerCommand, isPickerCancel } from "./folder-picker.js";
-import { isLoopbackHost, settingsRoutes } from "./routes/settings.js";
+import { isLoopbackRequest } from "./local-host.js";
+import { settingsRoutes } from "./routes/settings.js";
 
 const local = { env: { BENTO_MODE: "local" } } as AppContext;
 const fakeCommand = async () => ({ command: "dialog", args: [] });
@@ -90,11 +91,12 @@ test("only a recognised cancel counts as one; any other exit 1 is a failure", ()
 });
 
 test("the dialog is only for a browser on this machine", async () => {
-  assert.equal(isLoopbackHost("http://localhost:4400/x"), true);
-  assert.equal(isLoopbackHost("http://127.0.0.1:4400/x"), true);
-  assert.equal(isLoopbackHost("http://[::1]:4400/x"), true);
-  assert.equal(isLoopbackHost("http://192.168.1.20:4400/x"), false, "another machine on the network");
-  assert.equal(isLoopbackHost("http://rebind.example.com:4400/x"), false, "DNS rebinding");
+  const at = (url: string) => isLoopbackRequest(new Request(url));
+  assert.equal(at("http://localhost:4400/x"), true);
+  assert.equal(at("http://127.0.0.1:4400/x"), true);
+  assert.equal(at("http://[::1]:4400/x"), true);
+  assert.equal(at("http://192.168.1.20:4400/x"), false, "another machine on the network");
+  assert.equal(at("http://rebind.example.com:4400/x"), false, "DNS rebinding");
 
   let opened = 0;
   const routes = settingsRoutes(local, {
