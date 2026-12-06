@@ -97,40 +97,25 @@ fn avatar(t: &Tokens) -> El {
     row().size(30.0, 30.0).radius(9.0).gap(5.0).center().child(metal::face(metal::KEY, 0.0, 9.0)).child(eye()).child(eye())
 }
 
-/// The card the message makes, drawn as it will sit on the board.
-fn preview(title: &str, place: &str, t: &Tokens) -> El {
-    col()
-        .key("new-card-preview")
-        .w(248.0)
-        .padding(12.0)
-        .gap(8.0)
-        .radius(10.0)
-        .border(1.0, t.line)
-        .child(label(title.to_owned(), 13.0, 500.0, t.text).wrap())
-        .child(row().child(
-            row()
-                .h(20.0)
-                .px(8.0)
-                .gap(6.0)
-                .radius(10.0)
-                .center_y()
-                .border(1.0, t.line)
-                .child(el().size(7.0, 7.0).radius(3.5).fill(t.idle))
-                .child(label(place.to_owned(), 11.0, 450.0, t.dim)),
-        ))
+/// The opening line of a new conversation: Bento asking what to make.
+pub(crate) fn question(text: &str, key: &str, t: &Tokens) -> El {
+    row().key(key.to_owned()).w_full().gap(12.0).center_y().child(avatar(t)).child(label(text.to_owned(), 20.0, 600.0, t.text))
+}
+
+/// The box a new conversation is written in: the message, then its controls.
+pub(crate) fn composer(key: &str, t: &Tokens) -> El {
+    col().key(key.to_owned()).w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.bg).border(1.0, t.line)
+}
+
+/// A new conversation, centred where the page was.
+pub(crate) fn screen(key: &str, column: El) -> El {
+    col().key(key.to_owned()).w_full().h_full().center().padding(24.0).child(column)
 }
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(form) = &s.new_card else { return el() };
     let go = |s: &mut State, _: &mut Tx| submit(s);
     let now = &s.card.start_now;
-    let question = row()
-        .key("new-card-question")
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(avatar(t))
-        .child(col().gap(4.0).child(label("Bento", 11.5, 600.0, t.dim)).child(label("What should this card do?", 20.0, 600.0, t.text)));
     let message = TextArea::new(&form.message)
         .label("What should this card do?")
         .placeholder("Add a rate limit to the public API")
@@ -175,28 +160,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let send = if now.on { "Start" } else { "Add card" };
     controls = controls.child(spacer()).child(key(send, metal::KEY, t, ready(s).then_some(go)).key("new-card-add"));
-    let composer = col()
-        .key("new-card-composer")
-        .w_full()
-        .padding(12.0)
-        .gap(10.0)
-        .radius(12.0)
-        .fill(t.bg)
-        .border(1.0, t.line)
-        .child(message)
-        .child(controls);
-    let (title, _) = form.parts();
-    let mut column = col().key("new-card-column").w_full().max_w(680.0).gap(18.0).child(question);
-    if !title.is_empty() {
-        column = column.child(preview(&title, if now.on { now_label(now) } else { "Backlog" }, t));
-    }
-    column = column.child(composer);
+    let composer = composer("new-card-composer", t).child(message).child(controls);
+    let mut column = col().w_full().max_w(680.0).gap(18.0).child(question("What should this card do?", "new-card-question", t)).child(composer);
     if let Some(e) = &form.error {
         column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-card-error"));
     }
     let hint = if form.busy { "Adding the card…" } else { "⌘↩ to send" };
     column = column.child(row().w_full().justify_end().child(label(hint, 11.5, 400.0, t.faint)));
-    col().key("new-card").w_full().h_full().center().padding(24.0).child(column)
+    screen("new-card", column)
 }
 
 fn now_label(now: &StartNow) -> &'static str {

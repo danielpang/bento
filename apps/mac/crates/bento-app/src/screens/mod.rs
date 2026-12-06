@@ -42,7 +42,14 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     // The New card chat takes the board's place until the card is added or the chat closed.
     let composing = s.screen == Screen::Board && s.project.is_some() && s.new_card.is_some();
     let title = sidebar::NAV.iter().find(|(screen, _)| *screen == s.screen).map_or(pages::settings::TITLE, |(_, name)| name);
-    let mut toolbar = Toolbar::new().title(if composing { "New card" } else { title });
+    let title = if composing {
+        "New card"
+    } else if s.screen == Screen::Swarms && pages::swarms::composing(s) {
+        "New swarm"
+    } else {
+        title
+    };
+    let mut toolbar = Toolbar::new().title(title);
     if composing {
         let busy = s.new_card.as_ref().is_some_and(|f| f.busy);
         toolbar = toolbar.trailing(
