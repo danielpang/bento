@@ -4,9 +4,10 @@ pub(super) mod linear;
 
 use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, RequirementsPatch, Stage, StagePatch, requirements_payload};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
 
 use super::{Confirm, Load, Msg, Pending, heading, note, panel, requirements, state_line, title_row, toggle_select};
+use crate::icons;
 use crate::data;
 use crate::state::{ProjectRow, State};
 use crate::theme::{Tokens, label, mono};
@@ -210,8 +211,8 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
-    let new = Button::new("New project")
-        .variant(ButtonVariant::Neutral)
+    let new = icons::button(&icons::PLUS, "New project")
+        .variant(IconButtonVariant::Neutral)
         .disabled(busy || s.creating_project)
         .on_press_tx(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
         .build(k)
@@ -273,14 +274,14 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
 
 fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.settings.busy;
-    let back = Button::new("Back").variant(ButtonVariant::Ghost).on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
+    let back = icons::button(&icons::BACK, "Back").on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
     let mut head = panel("project-head", t).child(title_row(&project.name, Some(back), t));
     if let Some(path) = &project.local_path {
         head = head.child(mono(path.clone(), 11.5, t.faint).wrap().selectable(true));
     }
     let can_add = matches!(s.settings.projects.pipeline, Load::Ready(_)) && !busy;
-    let add = Button::new("Add stage")
-        .variant(ButtonVariant::Neutral)
+    let add = icons::button(&icons::PLUS, "Add stage")
+        .variant(IconButtonVariant::Neutral)
         .disabled(!can_add)
         .on_press_tx(|s: &mut State, _: &mut Tx| {
             let mut name = TextEdit::new("");
@@ -362,8 +363,8 @@ fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Token
         .center_y()
         .child(mono(format!("{:02}", i + 1), 11.0, t.faint))
         .child(col().grow(1.0).shrink().gap(4.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(meta))
-        .child(Button::new("Edit").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
-        .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
+        .child(icons::button(&icons::EDIT, "Edit").disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
+        .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
 }
 
 fn buttons(cancel: El, primary: El) -> El {

@@ -6,6 +6,7 @@ use rune::{El, ScrollSpec, col, row};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::{Review, read};
+use crate::icons;
 use crate::pages::artifacts::{Load, base_name, note, open_button, preview, short_id};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
@@ -52,7 +53,7 @@ fn artifact_row(a: &RunArtifact, t: &Tokens) -> El {
 
 fn reader(s: &State, r: &Review, a: &RunArtifact, t: &Tokens, k: &Kit) -> El {
     let client = s.conn.client.as_ref();
-    let back = Button::new("All artifacts").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.review.reading = None).build(k).key("drawer-artifact-back");
+    let back = icons::button(&icons::BACK, "All artifacts").on_press(|s: &mut State| s.review.reading = None).build(k).key("drawer-artifact-back");
     let mut head = row().key("drawer-artifact-head").w_full().gap(8.0).center_y().child(back).child(
         col()
             .grow(1.0)

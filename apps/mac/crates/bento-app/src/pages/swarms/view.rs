@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
 use super::words::{self, SwarmStatus};
 use super::{Act, Load, Selection};
+use crate::icons;
 use crate::metal::{self, face, orb, ring};
 use crate::model::Status;
 use crate::state::State;
@@ -376,8 +377,7 @@ fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
     let h = header(d);
     let busy = s.swarms.busy;
 
-    let back = Button::new("All swarms")
-        .variant(ButtonVariant::Ghost)
+    let back = icons::button(&icons::BACK, "All swarms")
         .on_press(|s: &mut State| super::close_swarm(s))
         .build(k)
         .key("back");
@@ -630,7 +630,7 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
     } else {
         "Your message starts another planner turn."
     };
-    let send_button = Button::new("Send").variant(ButtonVariant::Neutral).disabled(empty || s.swarms.busy).on_press_tx(send).build(k).key("planner-send");
+    let send_button = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("planner-send");
     col()
         .key("planner-compose")
         .w_full()

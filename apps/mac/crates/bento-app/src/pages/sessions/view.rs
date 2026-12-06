@@ -3,16 +3,16 @@
 use bento_client::{FeatureStatus, ProjectSession, RunStatus};
 use rune::{Cx, El, Key, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
 
 use super::{Compose, HARNESSES, List, Open, Pane, StopDoes, ago, feature_word, initials, now_unix, run_words, token_count};
+use crate::icons;
 use crate::data;
 use crate::metal::{self, orb, ring};
 use crate::model::LaneKind;
 use crate::pages;
 use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
-use crate::screens::parts::key;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono};
 
@@ -64,7 +64,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         (List::Loading, Some(pane)) => pane,
         (List::Loading, None) => centered("sessions", note("Loading sessions.", t)),
         (List::Failed(e), pane) => {
-            let retry = Button::new("Retry").variant(ButtonVariant::Neutral).on_press(|s: &mut State| {
+            let retry = icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(|s: &mut State| {
                 s.sessions.list = List::Loading;
                 super::enter(s);
             });
@@ -168,7 +168,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
 }
 
 fn close_button(k: &Kit) -> El {
-    Button::new("Close").variant(ButtonVariant::Ghost).on_press(|s: &mut State| super::close(s)).build(k).key("session-close")
+    icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| super::close(s)).build(k).key("session-close")
 }
 
 fn metal_for(o: &Open) -> (u32, f32) {
@@ -238,7 +238,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         )
     } else if let (Some(e), None) = (&o.error, &o.detail) {
         let feature = o.feature.clone();
-        let again = Button::new("Try again").variant(ButtonVariant::Neutral).on_press(move |s: &mut State| {
+        let again = icons::button(&icons::RETRY, "Try again").variant(IconButtonVariant::Neutral).on_press(move |s: &mut State| {
             open_mut(s).error = None;
             super::load_detail(s, &feature);
         });
@@ -349,8 +349,8 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     if o.run_active() {
         let does = o.stop_does();
         let help = crate::screens::card::stop::stop_help(does, &o.turn);
-        let stop = Button::new("Stop")
-            .variant(ButtonVariant::Neutral)
+        let stop = icons::button(&icons::STOP, "Stop")
+            .variant(IconButtonVariant::Neutral)
             .disabled(o.busy || does == StopDoes::None)
             .help(help)
             .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
@@ -359,7 +359,7 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         buttons = buttons.child(stop);
     }
     let empty = o.composer.text.trim().is_empty();
-    buttons = buttons.child(Button::new("Send").variant(ButtonVariant::Neutral).disabled(empty || o.busy).on_press_tx(send).build(k).key("session-send"));
+    buttons = buttons.child(icons::send("Send", t, (!(empty || o.busy)).then_some(send)).key("session-send"));
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field).child(buttons);
     if let Some(p) = &o.problem {
         c = c.child(label(p.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("session-problem"));
@@ -413,10 +413,10 @@ fn composer(c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) 
         .child(spacer());
     if !alone {
         tools = tools.child(
-            Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(c.busy).on_press(|s: &mut State| s.sessions.compose = None).build(k).key("compose-cancel"),
+            icons::button(&icons::CLOSE, "Cancel").disabled(c.busy).on_press(|s: &mut State| s.sessions.compose = None).build(k).key("compose-cancel"),
         );
     }
-    tools = tools.child(key("Start session", metal::KEY, t, c.ready().then_some(start)).key("compose-start"));
+    tools = tools.child(icons::send("Start session", t, c.ready().then_some(start)).key("compose-start"));
     let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
     if let Some(e) = &c.error {
         card = card.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("compose-error"));
@@ -532,5 +532,5 @@ pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit) -> Option<E
         return None;
     }
     let open: fn(&mut State, &mut Tx) = |s, _| super::compose(s);
-    Some(key("New session", metal::KEY, t, Some(open)).key("new-session"))
+    Some(icons::key(&icons::PLUS, "New session", metal::KEY, t, Some(open)).key("new-session"))
 }

@@ -9,8 +9,8 @@ use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
 use super::Msg;
 use crate::data;
+use crate::icons;
 use crate::screens::new_card::{composer, question, screen};
-use crate::screens::parts::send_key;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -193,7 +193,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(workers)
         .child(limits)
         .child(spacer())
-        .child(send_key("Create swarm", t, ready.then_some(go)).key("new-swarm-create"));
+        .child(icons::send("Create swarm", t, ready.then_some(go)).key("new-swarm-create"));
     let mut card = composer("new-swarm-composer", t).child(goal);
     if f.limits {
         let small = |title: &str, placeholder: &str, field: fn(&mut State) -> &mut TextEdit, edit: &TextEdit, key: &str| {

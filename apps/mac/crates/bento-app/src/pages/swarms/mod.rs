@@ -11,8 +11,9 @@ mod words;
 
 use bento_client::{AgentEvent, AgentProfile, MessageReceipt, MessageRole, RunStatus, RunUpdate, SwarmDetail, SwarmRow, SwarmUpdate, TaskDetail};
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Kit;
 
+use crate::icons;
 use crate::data;
 use crate::model::{self, Entry};
 use crate::state::{Screen, State};
@@ -514,7 +515,7 @@ pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit) -> Option<El
         }
         let busy = s.swarms.creating.as_ref().is_some_and(|f| f.busy());
         let close = |s: &mut State| create::close(s);
-        return Some(Button::new("Close").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("new-swarm-close"));
+        return Some(icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(close).build(k).key("new-swarm-close"));
     }
     if s.project.is_none() || s.swarms.open.is_some() {
         return None;

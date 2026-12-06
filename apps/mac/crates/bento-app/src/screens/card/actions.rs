@@ -2,11 +2,12 @@
 
 use bento_client::{CardRunRow, Client, RunStatus};
 use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, IconButtonVariant, Kit, TextArea};
 
 use super::stop::{StopDoes, stop_help};
 use super::{Dialog, Msg, pulls};
 use crate::data::{self, Action, err};
+use crate::icons;
 use crate::metal;
 use crate::model::{Card, LaneKind, Status};
 use crate::screens::parts::key;
@@ -78,7 +79,7 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
         bar = bar.child(button(format!("Run {}", lane.agent), k, busy || no_repos, action(&c.id, Action::Run { profile })).key("run"));
     }
     let more = if s.card.more { "Fewer actions" } else { "More actions" };
-    bar = bar.child(Button::new(more).variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
+    bar = bar.child(icons::button(&icons::MORE, more).expanded(s.card.more).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
     if !s.card.more {
         return bar;
     }
@@ -88,8 +89,8 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
 fn stop_button(s: &State, k: &Kit) -> El {
     // Until the card's runs are read, Stop ends the run, which is always safe to offer.
     let does = if s.card.detail.is_some() { s.card.stop_does() } else { StopDoes::End };
-    Button::new("Stop")
-        .variant(ButtonVariant::Neutral)
+    icons::button(&icons::STOP, "Stop")
+        .variant(IconButtonVariant::Neutral)
         .disabled(s.busy || s.card.stopping || does == StopDoes::None)
         .help(stop_help(does, &s.card.turn))
         .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
@@ -122,7 +123,10 @@ fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
         None
     };
     let loaded = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
-    let mut delete = Button::new("Delete card").variant(ButtonVariant::GhostMuted).disabled(busy || !loaded || blocked.is_some()).on_press(|s: &mut State| s.card.dialog = Some(Dialog::Delete));
+    let mut delete = icons::button(&icons::REMOVE, "Delete card")
+        .variant(IconButtonVariant::GhostMuted)
+        .disabled(busy || !loaded || blocked.is_some())
+        .on_press(|s: &mut State| s.card.dialog = Some(Dialog::Delete));
     if let Some(b) = blocked {
         delete = delete.help(b);
     }

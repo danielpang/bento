@@ -7,6 +7,7 @@ use rune::{El, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, RadioItem, TextInput};
 
 use super::Msg;
+use crate::icons;
 use crate::data::err;
 use crate::metal::{self, orb, ring};
 use crate::screens::parts::key;
@@ -307,7 +308,7 @@ fn card(a: &Asked, n: usize, place: Place, agent: &str, t: &Tokens, k: &Kit) -> 
     let mut actions = row().w_full().gap(8.0).center_y();
     if a.step > 0 {
         let id = id.clone();
-        let back = Button::new("Back").variant(ButtonVariant::Ghost).disabled(a.busy).on_press(move |s: &mut State| {
+        let back = icons::button(&icons::BACK, "Back").disabled(a.busy).on_press(move |s: &mut State| {
             if let Some(a) = asked_mut(s, place, &id) {
                 a.go(a.step - 1);
             }
@@ -412,7 +413,7 @@ fn review_list(a: &Asked, n: usize, place: Place, t: &Tokens, k: &Kit) -> El {
     let mut c = col().w_full().gap(8.0).key(format!("question-{n}-review"));
     for (i, q) in a.qs().iter().enumerate() {
         let id = a.q.id.clone();
-        let change = Button::new("Change").variant(ButtonVariant::Ghost).disabled(a.busy).on_press(move |s: &mut State| {
+        let change = icons::button(&icons::EDIT, "Change").disabled(a.busy).on_press(move |s: &mut State| {
             if let Some(a) = asked_mut(s, place, &id) {
                 a.go(i);
             }

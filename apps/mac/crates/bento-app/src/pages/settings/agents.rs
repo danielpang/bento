@@ -10,9 +10,9 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextIn
 use super::agent_form::{self, Form};
 use super::connections::{self, Connections};
 use super::{Confirm, Load, Msg, Pending, heading, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::metal;
-use crate::screens::parts::key;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -163,7 +163,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     };
     let busy = s.settings.busy;
     let add = |s: &mut State, _: &mut Tx| agent_form::open_new(s);
-    let trailing = row().gap(10.0).center_y().child(mono(count, 11.0, t.faint)).child(key("New agent", metal::KEY, t, (!busy).then_some(add)).key("agent-new"));
+    let trailing = row().gap(10.0).center_y().child(mono(count, 11.0, t.faint)).child(icons::key(&icons::PLUS, "New agent", metal::KEY, t, (!busy).then_some(add)).key("agent-new"));
     let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(trailing), t));
     match &a.profiles {
         Load::Loading => p = p.child(state_line("Loading the agents.", t)),
@@ -199,16 +199,14 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                                 .child(mono(format!("{} · {}", profile.cli, profile.model), 11.5, t.faint).truncate()),
                         )
                         .child(
-                            Button::new("Edit")
-                                .variant(ButtonVariant::Ghost)
+                            icons::button(&icons::EDIT, "Edit")
                                 .disabled(busy)
                                 .on_press_tx(edit)
                                 .build(k)
                                 .key(format!("agent-edit-{}", profile.id)),
                         )
                         .child(
-                            Button::new("Remove")
-                                .variant(ButtonVariant::Ghost)
+                            icons::button(&icons::REMOVE, "Remove")
                                 .disabled(busy)
                                 .on_press_tx(remove)
                                 .build(k)
@@ -301,7 +299,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
                     .fill(t.raised)
                     .child(mono(format!("Saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}"))),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}"))),
             )
         }
         None => f.child(note(if base { "Not set: requests go to the provider directly." } else { "Not set." }, t)),

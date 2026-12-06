@@ -3,6 +3,7 @@
 
 mod data;
 mod fixtures;
+mod icons;
 mod instance;
 mod metal;
 mod model;

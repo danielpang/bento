@@ -7,10 +7,10 @@ use rune::{El, KeyEvent, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Kit, SegmentedControl, Select, TextArea, TextInput};
 
 use crate::data::{self, err};
+use crate::icons;
 use crate::metal;
 use crate::pages::sessions::{HARNESSES, starting_model};
 use crate::screens::card::{Msg, StartNow};
-use crate::screens::parts::send_key;
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
@@ -158,7 +158,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         controls = controls.child(harness).child(model);
     }
     let send = if now.on { "Start agent" } else { "Add card" };
-    controls = controls.child(spacer()).child(send_key(send, t, ready(s).then_some(go)).key("new-card-add"));
+    controls = controls.child(spacer()).child(icons::send(send, t, ready(s).then_some(go)).key("new-card-add"));
     let composer = composer("new-card-composer", t).child(message).child(controls);
     let mut column = col().w_full().max_w(680.0).gap(18.0).child(question("What should this card do?", "new-card-question", t)).child(composer);
     if let Some(e) = &form.error {

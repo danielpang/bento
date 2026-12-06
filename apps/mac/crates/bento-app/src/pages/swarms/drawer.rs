@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::view::{act, agent_name, button, chip, dot, key, leaf_counts};
 use super::words::{self, Landing, TaskAction};
 use super::{Act, Confirm, Load, Output, Selection, open_detail};
+use crate::icons;
 use crate::metal::{self, orb};
 use crate::model::{Entry, Status, tools_line};
 use crate::state::State;
@@ -460,7 +461,7 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
         .w_full()
         .gap(6.0)
         .child(field)
-        .child(row().w_full().justify_end().child(Button::new("Send").variant(ButtonVariant::Neutral).disabled(empty || s.swarms.busy).on_press_tx(send).build(k).key("task-send")));
+        .child(row().w_full().justify_end().child(icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send")));
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));
     }

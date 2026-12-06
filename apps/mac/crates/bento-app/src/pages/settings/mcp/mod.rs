@@ -17,6 +17,7 @@ use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit
 pub use form::{AddForm, EditForm};
 
 use super::{Load, heading, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::pages::Scene;
 use crate::state::State;
@@ -435,7 +436,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                     .child(title_row("MCP servers", None, t))
                     .child(label("Could not reach the server, so this cannot list MCP servers.", 12.5, 450.0, t.failed).wrap())
                     .child(note(e.clone(), t).selectable(true))
-                    .child(row().child(Button::new("Retry").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
+                    .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
             );
         }
         Load::Ready(list) => list,
@@ -526,11 +527,10 @@ fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
             .key(format!("mcp-toggle-{}", x.id)),
     );
     let edited = x.clone();
-    actions = actions.child(Button::new("Edit").variant(ButtonVariant::Ghost).disabled(busy).on_press(move |s: &mut State| form::open_edit(s, &edited)).build(k).key(format!("mcp-edit-{}", x.id)));
+    actions = actions.child(icons::button(&icons::EDIT, "Edit").disabled(busy).on_press(move |s: &mut State| form::open_edit(s, &edited)).build(k).key(format!("mcp-edit-{}", x.id)));
     let (id, title) = (x.id.clone(), format!("Remove {}?", x.name));
     actions = actions.child(
-        Button::new("Remove")
-            .variant(ButtonVariant::Ghost)
+        icons::button(&icons::REMOVE, "Remove")
             .disabled(busy)
             .on_press(move |s: &mut State| {
                 page(s).confirm = Some(Confirm {
@@ -687,7 +687,7 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
             .gap(8.0)
             .center_y()
             .child(col().grow(1.0).shrink().child(field))
-            .child(Button::new("Search").variant(ButtonVariant::Neutral).disabled(busy).on_press(search).build(k).key("mcp-search-go"))
+            .child(icons::button(&icons::SEARCH, "Search").variant(IconButtonVariant::Neutral).disabled(busy).on_press(search).build(k).key("mcp-search-go"))
             .child(toggle),
     );
     let Some(cat) = &p.catalog else { return c.child(state_line("Loading connections.", t)) };

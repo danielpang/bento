@@ -11,6 +11,7 @@ use rune::{El, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, TextArea, TextInput};
 
 use super::{Load, heading, line, note, panel, state_line, title_row, toggle_select};
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::Scene;
@@ -294,16 +295,14 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &
             let (id, name) = (provider.id.clone(), provider.name.clone());
             r = r
                 .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::EDIT, "Edit")
                         .disabled(busy)
                         .on_press(move |s: &mut State| edit(s, &edited))
                         .build(k)
                         .key(format!("custom-provider-edit-{}", provider.id)),
                 )
                 .child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::REMOVE, "Remove")
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Provider { id: id.clone(), name: name.clone() }))
                         .build(k)
@@ -436,8 +435,7 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
                 .child(mono(format!("Saved {}", provider.personal_key_hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                 .child(spacer())
                 .child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::REMOVE, "Remove")
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Key { id: rid.clone(), name: name.clone() }))
                         .build(k)

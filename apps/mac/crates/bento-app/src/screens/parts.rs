@@ -1,6 +1,6 @@
 //! Small pieces several screens use: the metal key, the status pill, section labels.
 
-use rune::{El, Icon, Tx, el, icon, row};
+use rune::{El, Tx, el, row};
 
 use crate::metal::{self, face};
 use crate::model::Status;
@@ -18,31 +18,6 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
         .label(name)
         .child(face(material, 0.0, 9.0))
         .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
-    match on_press {
-        Some(f) => k.focusable(true).on_press_tx(f),
-        None => k.opacity(0.45),
-    }
-}
-
-/// An arrow pointing up: send what was written.
-pub static SEND: Icon = Icon {
-    name: "bento-send",
-    view: 16.0,
-    body: r#"<path d="M8 13V3.5M3.5 8L8 3.5L12.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
-/// The send key at the end of a composer: the metal key's shape and height, holding an arrow.
-/// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.
-pub fn send_key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
-    let k = row()
-        .size(40.0, 30.0)
-        .radius(9.0)
-        .center()
-        .role("button")
-        .label(name)
-        .help(name)
-        .child(face(metal::KEY, 0.0, 9.0))
-        .child(icon(&SEND, 16.0).color(t.on_brand));
     match on_press {
         Some(f) => k.focusable(true).on_press_tx(f),
         None => k.opacity(0.45),

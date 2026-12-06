@@ -2,9 +2,10 @@
 //! run's tail on request, a sign of life while the agent works, and a way back to the newest line.
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Markdown};
 
 use super::{RunPage, load_earlier, toggle, track_end, track_viewport};
+use crate::icons;
 use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
 use crate::screens::inspector::{block_head, entry, user};
@@ -186,8 +187,8 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         .child(c);
     let mut pane = col().key("conversation").w_full().grow(1.0).shrink().min_h(0.0).child(scroll);
     if s.review.of(card).is_some_and(|r| r.scrolled_up) {
-        let jump = Button::new("Jump to latest ↓")
-            .variant(ButtonVariant::Neutral)
+        let jump = icons::button(&icons::DOWN, "Jump to latest")
+            .variant(IconButtonVariant::Neutral)
             .on_press_tx(|s: &mut State, tx: &mut Tx| {
                 s.review.scrolled_up = false;
                 tx.scroll_to_bottom("transcript-scroll");

@@ -12,6 +12,7 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextIn
 
 use super::agents::{input, save, saved_secret};
 use super::{Load, Msg, Reload, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
@@ -230,7 +231,7 @@ fn personal(s: &State, t: &Tokens, k: &Kit) -> El {
                     .center_y()
                     .child(note("Account connection status is unavailable.", t))
                     .child(spacer())
-                    .child(Button::new("Retry").variant(ButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
+                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
             );
         }
     };

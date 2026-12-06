@@ -4,6 +4,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVa
 
 use super::super::{Load, heading, note, panel, state_line, title_row, toggle_select};
 use super::{Page, browse, connect, disconnect, import, load_more, map_team, page, remove_mapping, retry, set_default, sync, toggle};
+use crate::icons;
 use crate::metal;
 use crate::screens::parts::key;
 use crate::state::State;
@@ -22,7 +23,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(title_row("Linear", None, t))
                 .child(label("Could not reach the server, so this cannot say whether Linear is connected.", 12.5, 450.0, t.failed).wrap().key("linear-failed"))
                 .child(note(e.clone(), t).selectable(true))
-                .child(row().child(Button::new("Retry").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
+                .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
         ),
         Load::Ready(st) if !st.connected => c.child(connect_card(p, t, k)),
         Load::Ready(st) => {
@@ -162,8 +163,7 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
         if st.can_manage {
             let id = m.id.clone();
             r = r.child(
-                Button::new("Remove")
-                    .variant(ButtonVariant::Ghost)
+                icons::button(&icons::REMOVE, "Remove")
                     .disabled(p.busy)
                     .on_press(move |s: &mut State| remove_mapping(s, id.clone()))
                     .build(k)

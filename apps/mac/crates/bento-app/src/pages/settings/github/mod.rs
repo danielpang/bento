@@ -11,6 +11,7 @@ use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit,
 
 use super::agents::{input, save, saved_secret};
 use super::{Confirm, Load, Pending, heading, line, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::Scene;
@@ -175,7 +176,7 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
                     .fill(t.raised)
                     .child(mono(format!("Token saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key("github-token-remove")),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key("github-token-remove")),
             )
         }
         None => p.child(note("No token saved yet, so creating a pull request will refuse.", t).key("github-token-none")),

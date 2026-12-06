@@ -12,8 +12,9 @@ mod sidebar;
 
 use rune::{Cx, El, Tx};
 use rune_kit::shell::{SplitView, Toolbar};
-use rune_kit::{Button, ButtonVariant, Kit, Toast, ToastRegion};
+use rune_kit::{Kit, Toast, ToastRegion};
 
+use crate::icons;
 use crate::metal;
 use crate::pages;
 use crate::state::{NewCard, Phase, Screen, State};
@@ -53,11 +54,11 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     if composing {
         let busy = s.new_card.as_ref().is_some_and(|f| f.busy);
         toolbar = toolbar.trailing(
-            Button::new("Close").variant(ButtonVariant::Ghost).disabled(busy).on_press(new_card::close).build(k).key("new-card-close"),
+            icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(new_card::close).build(k).key("new-card-close"),
         );
     } else if s.project.is_some() && s.screen == Screen::Board {
         let open: fn(&mut State, &mut Tx) = |s, _| s.new_card = Some(NewCard::new());
-        toolbar = toolbar.trailing(parts::key("New card", metal::KEY, t, Some(open)).key("new-card"));
+        toolbar = toolbar.trailing(icons::key(&icons::PLUS, "New card", metal::KEY, t, Some(open)).key("new-card"));
     }
     if let Some(trailing) = pages::toolbar(s, cx, t, k) {
         toolbar = toolbar.trailing(trailing);

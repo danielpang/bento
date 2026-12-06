@@ -12,10 +12,10 @@ use bento_client::{AgentRun, BoardEvent, BoardUpdate, Client, ProjectArtifactCar
 use rune::{Align, Cx, El, Image, ImageCache, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
 
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::{self, Scene};
-use crate::screens::parts::key;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono};
 
@@ -665,8 +665,7 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
     let mut head = row().key("artifact-reader-head").w_full().px(16.0).py(12.0).gap(10.0).center_y();
     if stacked {
         head = head.child(
-            Button::new("All artifacts")
-                .variant(ButtonVariant::Ghost)
+            icons::button(&icons::BACK, "All artifacts")
                 .on_press(|s: &mut State| s.artifacts.reading = false)
                 .build(k)
                 .key("artifact-back"),
@@ -762,7 +761,7 @@ fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Token
         .items_center()
         .child(label(base_name(&a.path).to_owned(), 13.5, 600.0, t.text).truncate())
         .child(label(format!("{} · {}", size_label(a.size), made_by), 12.0, 400.0, t.dim).truncate());
-    let open = key("Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
+    let open = icons::key(&icons::OPEN, "Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
     centered(
         "artifact-html",
         vec![

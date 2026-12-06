@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, TextInput};
 
 use super::projects::StageDraft;
 use super::{Load, note, toggle_select};
+use crate::icons;
 use crate::pages::Scene;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
@@ -102,7 +103,7 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
                 .border(1.0, t.line)
                 .center_y()
                 .child(mono(describe(c, profiles), 11.5, t.dim).wrap().grow(1.0).shrink().selectable(true))
-                .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}"))),
+                .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}"))),
         );
     }
 

@@ -2,9 +2,10 @@
 
 use bento_client::RunStatus;
 use rune::{El, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextArea};
+use rune_kit::{Kit, Markdown, TextArea};
 
 use crate::data;
+use crate::icons;
 use crate::metal::orb;
 use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
@@ -30,7 +31,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(orb(material, flow, 18.0))
                 .child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().shrink())
                 .child(spacer())
-                .child(Button::new("Close").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
+                .child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
         )
         .child(row().gap(8.0).center_y().child(status(c.status, t)).child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
@@ -52,7 +53,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(drawer::tabs(s, &c.id, t))
         .child(drawer::body(s, &c.id, t, k));
     if conversation {
-        pane = pane.child(composer(s, k));
+        pane = pane.child(composer(s, t, k));
     }
     pane
 }
@@ -99,7 +100,7 @@ pub(crate) fn block(b: &Block, i: usize, t: &Tokens, k: &Kit) -> El {
     c
 }
 
-fn composer(s: &State, k: &Kit) -> El {
+fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
     let send = |s: &mut State, _: &mut Tx| data::send_message(s);
     let field = TextArea::new(&s.composer)
         .label("Send a message")
@@ -116,5 +117,5 @@ fn composer(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(8.0)
         .child(field)
-        .child(row().w_full().justify_end().child(Button::new("Send").variant(ButtonVariant::Neutral).disabled(empty).on_press_tx(send).build(k).key("send")))
+        .child(row().w_full().justify_end().child(icons::send("Send", t, (!empty).then_some(send)).key("send")))
 }
