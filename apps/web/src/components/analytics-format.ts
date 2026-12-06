@@ -185,17 +185,17 @@ export function axisLabel(startIso: string, unit: AnalyticsBucketUnit): string {
   }
 }
 
-/** What one bar is, for the chart's headline: "one bar per day". */
+/** What one bar is, for the chart's headline: "by day". */
 export function bucketPhrase(unit: AnalyticsBucketUnit): string {
   switch (unit) {
     case "6h":
-      return "one bar per six hours";
+      return "every six hours";
     case "day":
-      return "one bar per day";
+      return "by day";
     case "week":
-      return "one bar per week";
+      return "by week";
     case "month":
-      return "one bar per month";
+      return "by month";
   }
 }
 

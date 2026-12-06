@@ -590,12 +590,12 @@ export function Board({
       <div className="board-caught-up" role="status" data-review-queue={focusedReview || undefined}>
         <span className="bento-moment" aria-hidden="true"><i /><i /><i /></span>
         <h2>{searching ? "No matching cards" : activeFocus === "needs-you" ? "All caught up" : "No agents running"}</h2>
-        <p>{searching ? "Try another search or show all cards." : activeFocus === "needs-you" ? "Nothing needs your attention right now." : "Work in progress will appear here when an agent starts."}</p>
+        {searching && <p>Try another search or show all cards.</p>}
         {activeFocus !== "all" && <button className="btn" onClick={() => chooseFocus("all")}>Show all cards</button>}
       </div>
     ) : listView ? (
       <div className="board work-list" ref={boardRef} data-drawer-open={drawerOpen || undefined} data-review-queue={focusedReview || undefined}>
-        {([["needs-you", "Needs you"], ["running", "Working"], ["ready", "Up next"], ["completed", "Completed"]] as [WorkGroup, string][]).map(([group, label]) => {
+        {([["needs-you", "Needs you"], ["running", "Running"], ["ready", "Up next"], ["completed", "Completed"]] as [WorkGroup, string][]).map(([group, label]) => {
           const items = shown.filter((f) => workGroup(f, runStatusByFeature[f.id]) === group).sort((a, b) =>
             (sessionByFeature.get(b.id)?.latestRun.queuedAt ?? "").localeCompare(sessionByFeature.get(a.id)?.latestRun.queuedAt ?? ""));
           if (!items.length) return null;
@@ -607,7 +607,7 @@ export function Board({
             </div>)}
           </section>;
         })}
-        {features.length === 0 && <div className="board-caught-up"><h2>Your next idea starts here</h2><p>Describe the work. Your agents can take it from there.</p><button className="btn btn-primary" onClick={onNewCard}>Add your first card</button></div>}
+        {features.length === 0 && <div className="board-caught-up"><h2>No cards yet</h2><p>Describe the work. Your agents can take it from there.</p><button className="btn btn-primary" onClick={onNewCard}>Add your first card</button></div>}
       </div>
     ) : (
     <>

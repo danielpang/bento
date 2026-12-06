@@ -14,7 +14,7 @@ export function CommandMenu({ commands, onClose }: { commands: Command[]; onClos
   }, []);
   const choose = (command: Command) => { onClose(); command.run(); };
   return <Modal title="Find a card or action" onClose={onClose} actions={<span className="command-help">↑ ↓ to navigate · Enter to open · Esc to close</span>}>
-    <input ref={input} className="input" type="search" aria-label="Find a card or action" placeholder="Search cards and actions…" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+    <input ref={input} className="input" type="search" aria-label="Find a card or action" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
       if (event.key === "ArrowDown") { event.preventDefault(); list.current?.querySelector("button")?.focus(); }
       if (event.key === "Enter" && matches[0]) { event.preventDefault(); choose(matches[0]); }
     }} />

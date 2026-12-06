@@ -436,11 +436,6 @@ function FirstTeam({ userName, onCreated }: { userName: string; onCreated: () =>
           <BrandLockup size="lg" />
           <h1>You are invited</h1>
         </div>
-        <p className="muted">
-          {invites.length === 1
-            ? "A team is waiting for you."
-            : "These teams are waiting for you."}
-        </p>
         {invites.map((invite) => (
           <a
             key={invite.id}
