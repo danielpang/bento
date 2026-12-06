@@ -578,7 +578,7 @@ test("a plan without swarms still shows the segment, with a lock", () => {
 
 test("the pages behind the Swarms tab", () => {
   const subscribe = renderToStaticMarkup(createElement(SwarmSubscribe, { canUpgrade: true }));
-  assert.match(subscribe, /only available on paid plans, subscribe to get access/);
+  assert.match(subscribe, /only available on paid plans\./);
   assert.match(subscribe, />Subscribe</);
   const member = renderToStaticMarkup(createElement(SwarmSubscribe, { canUpgrade: false }));
   assert.doesNotMatch(member, />Subscribe</);
@@ -589,7 +589,7 @@ test("the pages behind the Swarms tab", () => {
   assert.match(waitlist, /href="https:\/\/usebento.ai\/download"/);
   assert.match(waitlist, /updating access daily/);
   const joined = renderToStaticMarkup(createElement(SwarmWaitlist, { state: "joined", onJoin: () => {} }));
-  assert.match(joined, /Added to waitlist/);
+  assert.match(joined, /You(&#x27;|')re on the waitlist\. You can still run Bento swarms locally\./);
   const already = renderToStaticMarkup(createElement(SwarmWaitlist, { state: "already", onJoin: () => {} }));
   assert.match(already, /already on the waitlist/);
   assert.match(already, /Join waitlist/, "the button stays, so asking again gets an answer");
@@ -795,7 +795,7 @@ test("a merge queue failure keeps its worker report and offers to retry landing"
     onRetryLanding: () => {}, onRetry: () => {}, onFixForward: () => {},
     transcript: createElement("p", null, "Recorded agent output"),
   }));
-  assert.match(html, /merge queue failure, see agent worker for more details/);
+  assert.match(html, /The merge queue could not merge this branch\. See Worker logs for details\./);
   assert.match(html, /Retry merge queue/);
   assert.match(html, /Worker completed the feature/);
   assert.match(html, /Recorded agent output/);
@@ -1896,7 +1896,7 @@ test("a reported leaf says in its badge, next step, and worker logs where the pl
   assert.match(reviewing, /class="swarm-review-status" role="status" data-review="reviewing"/);
   const restarting = drawerHtml(node("r", { status: "working", report: "Implemented it.", review: "restarting" }));
   assert.match(restarting, /planner restarting/);
-  assert.match(restarting, /planner agent died before it could review the work\. Bento will restart planner to verify work/);
+  assert.match(restarting, /planner stopped before it could review the report, and Bento is restarting it/);
   // An accepted leaf's landing speaks for it, whatever review the server last sent.
   const accepted = drawerHtml(node("r", { status: "working", report: "Implemented it.", flags: { accepted: true }, review: "reviewing" }));
   assert.doesNotMatch(accepted, /planner reviewing|swarm-review-status/);
@@ -2052,7 +2052,7 @@ test("a withdrawn row says why, and a queued row waiting out a backoff says how 
       landing({ id: "q", status: "queued", notBefore: new Date(NOW + 4.5 * 60_000).toISOString() }),
     ],
   }));
-  assert.match(html, /Withdrawn\. This branch left the queue when its task was retried, marked done or cancelled, or the swarm was stopped\./);
+  assert.match(html, /This branch left the queue when its task was retried, marked done or cancelled, or the swarm was stopped\./);
   assert.match(html, /The next one is in about 5 minutes\./);
   assert.equal(backoffMinutes(new Date(NOW - 1000).toISOString(), NOW), null, "a backoff that has passed is no wait");
   assert.equal(backoffMinutes(null, NOW), null);
@@ -2133,7 +2133,7 @@ test("a working leaf whose worker has gone quiet offers both retries up front", 
 
   const quiet = drawer(WORKER_QUIET_HINT_MS + 4 * 60_000);
   assert.match(quiet, /No output from the worker for 14 minutes/);
-  assert.match(quiet, /heard from agent in awhile, please retry the agent task if the agent is stuck/);
+  assert.match(quiet, /If the agent is stuck, retry the task\./);
   assert.match(quiet, /class="swarm-worker-quiet"[\s\S]*>Retry in the same sandbox<[\s\S]*>Retry task</);
   assertNoDashes(quiet, "the quiet worker hint");
 

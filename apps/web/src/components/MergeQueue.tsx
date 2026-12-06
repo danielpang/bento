@@ -371,7 +371,7 @@ function Row({
       )}
       {landing.status === "cancelled" && (
         <p className="muted swarm-queue-note">
-          Withdrawn. This branch left the queue when its task was retried, marked done or cancelled, or the swarm was stopped.
+          This branch left the queue when its task was retried, marked done or cancelled, or the swarm was stopped.
         </p>
       )}
       {backoff !== null && (
@@ -382,7 +382,7 @@ function Row({
         </p>
       )}
       {landing.status === "landing" && (
-        <p className="swarm-queue-note">Merging. If a sandbox holding this branch is asleep, Bento starts it first, which can take a minute.</p>
+        <p className="swarm-queue-note">If a sandbox holding this branch is asleep, Bento starts it first, which can take a minute.</p>
       )}
       {landing.error && landing.status === "failed" && (
         <details className="swarm-queue-technical"><summary>Technical details</summary><pre className="swarm-queue-error swarm-text">{landing.error}</pre></details>

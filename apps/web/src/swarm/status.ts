@@ -17,7 +17,7 @@ export function reviewWords(review: LeafReview | null): string {
 export function reviewNextStep(review: LeafReview | null): string {
   if (review === "reviewing") return "The worker finished. The planner is reviewing its report and will accept it or send it back.";
   if (review === "restarting") {
-    return "Swarm worker completed but the planner agent died before it could review the work. Bento will restart planner to verify work.";
+    return "The worker finished. The planner stopped before it could review the report, and Bento is restarting it.";
   }
   if (review === "stopped") {
     return "The worker finished. The planner was stopped before deciding on this report, so the report goes to the planner the next time it starts.";
@@ -235,7 +235,7 @@ export function attentionWords(attention: TaskAttention): string | null {
     case "escalated":
       return "Planner notified of long run task";
     case "question":
-      return "Waiting for user approval";
+      return "Waiting for your answer";
     case "failed":
       return "failed";
     case "conflict":
@@ -262,7 +262,7 @@ export function attentionNote(attention: TaskAttention): string | null {
     case "escalated":
       return "This agent is taking longer than expected. The planner has been notified. Check the logs for progress.";
     case "question":
-      return "Planner is waiting for user response before continuing.";
+      return "The planner is waiting for your answer before continuing.";
     case "failed":
       return "The worker failed. Retry the task to start another attempt.";
     case "conflict":

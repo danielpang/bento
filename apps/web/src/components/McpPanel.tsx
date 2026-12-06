@@ -94,7 +94,7 @@ export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" 
         <DesktopIntegrationNote />
         <p className="muted">
           {mode === "local"
-            ? "Servers your runs get, with the credentials you connect here. Every run you start uses them."
+            ? "Servers your runs get, with the credentials you connect here."
             : "Servers only your runs get, and the team servers that ask you to sign in with your own account. A run you start uses your connections; nothing here is shared with the team."}
         </p>
         {yours.length === 0 && <p className="muted">Nothing to connect yet.</p>}
@@ -763,8 +763,7 @@ function AddServerCard({
       )}
       {!personal && (
         <p className="muted">
-          A name, the server&apos;s URL, and who connects. That is the whole setup; agents pick the
-          server up on their next run.
+          Agents pick the server up on their next run.
         </p>
       )}
       <form

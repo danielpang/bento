@@ -252,7 +252,7 @@ export function overageCheckoutNote(policy: "stop" | "allow" | null, monthlyTota
     return "New agents will not start once the included hours are used. You can change this later under Billing.";
   }
   if (policy === "allow" && monthlyTotalUsd !== null) {
-    return `Overage is capped at ${money(monthlyTotalUsd)}, so your bill cannot more than double. Change or remove that under Billing whenever you like.`;
+    return `Overage is capped at ${money(monthlyTotalUsd)}, so your bill cannot more than double. Change or remove that under Billing.`;
   }
   return "You can change this later under Billing.";
 }

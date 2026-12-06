@@ -62,7 +62,7 @@ export function LaneAgentMenu({
             <span className="lane-agent-name">{agent.name}</span>
           </>
         ) : (
-          "no agent assigned"
+          "No agent assigned"
         )}
         {saving ? (
           <span className="lane-agent-spinner" aria-hidden="true" />

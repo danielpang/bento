@@ -193,7 +193,7 @@ export function TeamSettings({ client }: { client: BentoClient }) {
           <div className="actions">
             <input
               className="input"
-              placeholder="New organization name"
+              placeholder="Name"
               value={newOrgName}
               onChange={(e) => setNewOrgName(e.target.value)}
               aria-label="New organization name"

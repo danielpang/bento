@@ -166,18 +166,15 @@ export function StageConfig({
             Close
           </button>
         </div>
-        <p className="muted">
-          Define who does the work and when a card moves forward.
-        </p>
       </header>
 
       <div className="drawer-body">
         <section className="section pipeline-stages" aria-label="Pipeline stages">
           <div className="settings-title-row">
             <h3 className="settings-title">Stage sequence</h3>
-            <span className="surface-count">{order.length} stages · Drag to reorder</span>
+            <span className="surface-count">{order.length} stages</span>
           </div>
-          {order.length === 0 && <p className="muted">Add the first stage to start shaping your workflow.</p>}
+          {order.length === 0 && <p className="muted">No stages yet. Add the first stage.</p>}
         {order.map((stage, index) => {
           const assigned = profiles.find((p) => p.id === stage.defaultAgentProfileId);
           const criteria = Array.isArray(stage.gateCriteria) ? stage.gateCriteria : [];
@@ -453,7 +450,7 @@ function StageEditor({
       }
     >
       <section className="editor-section">
-        <div className="editor-section-heading"><h3>Stage details</h3><p>Name the step and assign the agent responsible for it.</p></div>
+        <div className="editor-section-heading"><h3>Stage details</h3></div>
       <label className="field">
         <span className="label">Name</span>
         <input
@@ -486,7 +483,7 @@ function StageEditor({
 
       </section>
       <section className="editor-section">
-        <div className="editor-section-heading"><h3>Advancement</h3><p>Decide when the work is ready for the next stage.</p></div>
+        <div className="editor-section-heading"><h3>Advancement</h3></div>
         <fieldset className="editor-choices">
           <legend className="visually-hidden">Advance</legend>
           <label className="editor-choice" data-selected={draft.gateType === "manual" || undefined}>
@@ -581,7 +578,7 @@ function CriteriaEditor({
         <button
           className="btn"
           disabled={busy || has("run_succeeded")}
-          title="Simple and automatic: passes when the stage's agent finishes without an error"
+          title="Passes when the stage's agent finishes without an error"
           onClick={() => add({ type: "run_succeeded" })}
         >
           The agent finished

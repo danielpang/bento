@@ -499,7 +499,7 @@ export function SettingsPageSkeleton() {
         </TabScroll>
         </div>
         <div className="settings-content">
-          <div className="settings-section-heading skeleton-lines"><Skeleton height={22} width="8rem" /><Skeleton height={13} width="70%" /></div>
+          <div className="settings-section-heading skeleton-lines"><Skeleton height={22} width="8rem" /></div>
           <SettingsBodySkeleton />
         </div>
         </div>

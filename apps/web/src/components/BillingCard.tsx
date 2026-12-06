@@ -462,13 +462,6 @@ function AgentHoursCard({
           <span className="hours-usage-count">
             {formatHours(usage.used)} of {formatHours(usage.included)} used
           </span>
-          <span className="muted">
-            {usage.overage > 0
-              ? `${formatHoursPhrase(usage.overage)} over the included pool`
-              : usage.remaining === 0
-                ? "None left this period"
-                : `${formatHoursPhrase(usage.remaining)} left`}
-          </span>
         </div>
         <div
           className="hours-meter"
@@ -693,8 +686,7 @@ function ChoosePlan({
         {picked && (
           <footer className="plans-panel-foot">
             <span className="label">
-              One more thing, for {picked.name}: what happens when the{" "}
-              {picked.pricing.includedAgentHours} hours run out?
+              When the {picked.pricing.includedAgentHours} hours on {picked.name} run out
             </span>
             {OVERAGE_CHOICES.map((choice) => (
               <label key={choice.policy} className="overage-choice">

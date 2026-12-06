@@ -238,7 +238,7 @@ export function SwarmComposer({
         <div className="swarm-composer-intro">
           <h1 className="swarm-composer-title">What should the swarm build?</h1>
           <p className="swarm-composer-subtitle">
-            Describe the outcome. Attach a plan, a PRD or screenshots and the planner reads them first.
+            Attach a plan, a PRD or screenshots and the planner reads them first.
           </p>
         </div>
 
@@ -771,7 +771,6 @@ export function SwarmAgentPicker({
               }}
             />
           </div>
-          <Menu.Label className="swarm-agent-label">Agents</Menu.Label>
           <Menu.RadioGroup className="picker-group" value={value} onValueChange={onChange}>
             {showFallback && (
               <Menu.RadioItem value="" className="picker-item swarm-agent-item">

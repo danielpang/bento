@@ -12,7 +12,7 @@ export function plannerFailure(error: string | null): { title: string; summary: 
   return { title: "Stopped", summary: "The planner stopped before finishing the plan.", beforeAgent: false };
 }
 
-export const MERGE_QUEUE_FAILURE = "merge queue failure, see agent worker for more details";
+export const MERGE_QUEUE_FAILURE = "The merge queue could not merge this branch. See Worker logs for details.";
 
 /**
  * Why a merge queue landing failed, in a sentence, keyed by the code

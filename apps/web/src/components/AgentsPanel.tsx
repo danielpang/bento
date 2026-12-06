@@ -319,7 +319,7 @@ export function AgentsPanel({
             Close
           </button>
         </div>
-        <p className="muted">Pair a harness with a model, then assign that agent to a board stage or swarm role.</p>
+        <p className="muted">Pair a coding agent with a model, then assign that agent to a board stage or swarm role.</p>
         {beta && <div className="board-filters agent-sections" role="group" aria-label="Agent settings">
           {([["agents", "Agents"], ["connections", "Connections"], ["files", "Import / export"]] as const).map(([value, label]) => <button className="board-filter" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{label}</button>)}
         </div>}
@@ -405,7 +405,7 @@ export function AgentsPanel({
               were already failing.
             */}
             <p className="muted">
-              Use your Claude subscription instead of an API key, get a token with{" "}
+              Use your Claude subscription instead of an API key. Get a token with{" "}
               <code>claude setup-token</code>. Rotate the token if it has expired.
             </p>
             <SecretField
@@ -489,8 +489,8 @@ export function AgentsPanel({
             title={editingId ? `Edit ${profiles.find((p) => p.id === editingId)?.name ?? "agent"}` : "New agent"}
             description={
               editingId
-                ? "Configure the model and instructions this agent brings to every run."
-                : "Pair a coding agent with a model. Assign it to a stage afterwards under Pipeline."
+                ? undefined
+                : "Assign the agent to a stage afterwards under Pipeline."
             }
             large
             editor
@@ -530,14 +530,14 @@ export function AgentsPanel({
             }
           >
             <section className="editor-section">
-              <div className="editor-section-heading"><h3>Identity</h3><p>The role this agent plays in your pipeline.</p></div>
+              <div className="editor-section-heading"><h3>Identity</h3></div>
               <label className="field">
                 <span className="label">Name</span>
                 <input className="input" placeholder="Implementer" value={name} onChange={(e) => setName(e.target.value)} />
               </label>
             </section>
             <section className="editor-section">
-              <div className="editor-section-heading"><h3>Runtime</h3><p>Choose the coding tool and the model behind it.</p></div>
+              <div className="editor-section-heading"><h3>Runtime</h3></div>
             <label className="field">
               <span className="label">Coding agent</span>
               <select className="select" value={cli} onChange={(e) => pickCli(e.target.value as AgentCli)}>
@@ -660,7 +660,7 @@ export function AgentsPanel({
             </div>
             </section>
             <section className="editor-section">
-              <div className="editor-section-heading"><h3>Instructions</h3><p>Define how this agent works and what it hands to the next stage.</p></div>
+              <div className="editor-section-heading"><h3>Instructions</h3></div>
             {/*
               The skill is where an agent stops being a generic model and
               becomes a role: it rides into every stage prompt this agent
