@@ -10,7 +10,7 @@ use crate::data::{self, err};
 use crate::metal;
 use crate::pages::sessions::{HARNESSES, starting_model};
 use crate::screens::card::{Msg, StartNow};
-use crate::screens::parts::key;
+use crate::screens::parts::send_key;
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
@@ -118,7 +118,6 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let now = &s.card.start_now;
     let message = TextArea::new(&form.message)
         .label("What should this card do?")
-        .placeholder("Add a rate limit to the public API")
         .plain()
         .width(None)
         .auto_grow(3, 12)
@@ -158,8 +157,8 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
             .key("new-card-model");
         controls = controls.child(harness).child(model);
     }
-    let send = if now.on { "Start" } else { "Add card" };
-    controls = controls.child(spacer()).child(key(send, metal::KEY, t, ready(s).then_some(go)).key("new-card-add"));
+    let send = if now.on { "Start agent" } else { "Add card" };
+    controls = controls.child(spacer()).child(send_key(send, t, ready(s).then_some(go)).key("new-card-add"));
     let composer = composer("new-card-composer", t).child(message).child(controls);
     let mut column = col().w_full().max_w(680.0).gap(18.0).child(question("What should this card do?", "new-card-question", t)).child(composer);
     if let Some(e) = &form.error {
