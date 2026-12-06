@@ -31,17 +31,17 @@ pub static SEND: Icon = Icon {
     body: r#"<path d="M8 13V3.5M3.5 8L8 3.5L12.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-/// The send key at the end of a composer: a round metal key with an arrow. `name` is what
-/// it does, for VoiceOver and the tooltip. `None` draws it disabled.
+/// The send key at the end of a composer: the metal key's shape and height, holding an arrow.
+/// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.
 pub fn send_key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
     let k = row()
-        .size(32.0, 32.0)
-        .radius(16.0)
+        .size(40.0, 30.0)
+        .radius(9.0)
         .center()
         .role("button")
         .label(name)
         .help(name)
-        .child(face(metal::KEY, 0.0, 16.0))
+        .child(face(metal::KEY, 0.0, 9.0))
         .child(icon(&SEND, 16.0).color(t.on_brand));
     match on_press {
         Some(f) => k.focusable(true).on_press_tx(f),
