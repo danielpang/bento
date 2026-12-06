@@ -72,7 +72,16 @@ fn describe(e: &FeatureEvent, stages: &[(&str, &str)]) -> String {
         }
         return format!("{} to {}", stage_name(e.from_stage_id.as_deref(), stages), stage_name(e.to_stage_id.as_deref(), stages));
     }
-    format!("Status {} to {}", e.from_status.as_deref().unwrap_or("new"), e.to_status.as_deref().unwrap_or("unknown"))
+    let word = match e.to_status.as_deref() {
+        Some("backlog") => "in the backlog",
+        Some("active") => "working",
+        Some("gated") => "ready for review",
+        Some("done") => "done",
+        Some("cancelled") => "cancelled",
+        Some(other) => other,
+        None => "in an unknown state",
+    };
+    format!("Now {word}")
 }
 
 /// What the card's finished runs cost, as the console's `CardSpend`.
@@ -87,11 +96,11 @@ fn spend(runs: &[AgentRun]) -> Option<String> {
     }
     let total: f64 = measured.iter().sum();
     let silent = finished.len() - measured.len();
-    Some(if silent > 0 { format!("${total:.2}. May be higher because some agents don't report cost.") } else { format!("${total:.2}") })
+    Some(if silent > 0 { format!("${total:.2}+") } else { format!("${total:.2}") })
 }
 
 fn heading(name: &str, t: &Tokens) -> El {
-    label(name.to_uppercase(), 11.0, 500.0, t.faint)
+    label(name.to_owned(), 11.0, 500.0, t.faint)
 }
 
 fn section(key: &str, name: &str, t: &Tokens) -> El {
@@ -103,26 +112,24 @@ fn faint(text: impl Into<String>, t: &Tokens) -> El {
 }
 
 fn check(c: &GateCheck, t: &Tokens) -> El {
-    let (mark, color) = match c.status.as_str() {
-        "passed" => ("✓", t.succeeded),
-        "failed" => ("●", t.failed),
-        _ => ("●", t.gated),
+    let color = match c.status.as_str() {
+        "passed" => t.succeeded,
+        "failed" => t.failed,
+        _ => t.gated,
     };
+    let name = criterion_name(&c.criterion.kind);
     let detail = c.detail.as_ref().and_then(|d| d.message.clone()).unwrap_or_else(|| "Not evaluated yet".into());
+    let mut text = col().grow(1.0).shrink().gap(2.0).child(label(name, 12.5, 500.0, t.text).wrap());
+    if detail != name {
+        text = text.child(label(detail, 12.0, 400.0, t.dim).wrap().selectable(true));
+    }
     row()
         .key(format!("check-{}", c.id))
         .w_full()
         .gap(10.0)
         .items_start()
-        .child(label(mark, 12.0, 700.0, color).w(12.0))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .gap(2.0)
-                .child(label(criterion_name(&c.criterion.kind), 12.5, 500.0, t.text).wrap())
-                .child(label(detail, 12.0, 400.0, t.dim).wrap().selectable(true)),
-        )
+        .child(label("●", 12.0, 700.0, color).w(12.0))
+        .child(text)
 }
 
 fn requirements(s: &State, r: &Review, t: &Tokens, k: &Kit) -> Option<El> {
@@ -263,7 +270,7 @@ mod tests {
         assert_eq!(describe(&event("stage_moved", Some("s2"), None, "gate_auto"), &stages), "Finished Build");
         assert_eq!(describe(&event("stage_moved", Some("s1"), None, "manual"), &stages), "Completed from Plan");
         assert_eq!(describe(&event("stage_moved", Some("s1"), None, "manual_back"), &stages), "Plan to Backlog");
-        assert_eq!(describe(&event("status_changed", None, None, "system"), &stages), "Status active to gated");
+        assert_eq!(describe(&event("status_changed", None, None, "system"), &stages), "Now ready for review");
         assert_eq!(trigger_label(&event("stage_moved", None, None, "manual")), "by dana@example.com");
         assert_eq!(trigger_label(&event("stage_moved", None, None, "gate_auto_back")), "returned by a gate");
         assert_eq!(criterion_name("command"), "A command succeeds");
@@ -279,7 +286,7 @@ mod tests {
         assert_eq!(spend(&[run("succeeded", Some(0.5), None), run("succeeded", Some(0.25), None)]).as_deref(), Some("$0.75"));
         assert_eq!(
             spend(&[run("succeeded", Some(0.5), None), run("failed", None, None), run("succeeded", None, Some("judge"))]).as_deref(),
-            Some("$0.50. May be higher because some agents don't report cost.")
+            Some("$0.50+")
         );
     }
 }

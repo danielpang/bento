@@ -38,7 +38,7 @@ pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Exported(Ok(path)) => s.toast(format!("Saved {}", path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()))),
         Msg::AgentsImported(Ok(n)) => {
-            s.settings.config.agents_imported = format!("Imported {n} agent{}.", if n == 1 { "" } else { "s" });
+            s.settings.config.agents_imported = format!("Imported {n} agent{}.", plural(n));
             agents::reload_profiles(s);
             data::refetch_board(s);
         }
@@ -64,7 +64,7 @@ pub fn enter(s: &mut State) {
 }
 
 fn summary(r: &ConfigPipelineImport) -> String {
-    let mut parts = vec![format!("Imported {} stages and {} agents.", r.stages, r.agents)];
+    let mut parts = vec![format!("Imported {} stage{} and {} agent{}.", r.stages, plural(r.stages), r.agents, plural(r.agents))];
     if !r.removed_stages.is_empty() {
         parts.push(format!("Removed: {}.", r.removed_stages.join(", ")));
     }
@@ -72,6 +72,10 @@ fn summary(r: &ConfigPipelineImport) -> String {
         parts.push(format!("No repository here is called {}, so those commands were skipped.", r.skipped_repositories.join(" or ")));
     }
     parts.join(" ")
+}
+
+fn plural(n: u64) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 fn listed(s: &State) -> &[Project] {
@@ -142,8 +146,8 @@ fn actions(key: &str, busy: bool, disabled: bool, on_export: impl Fn(&mut State,
     row()
         .key(format!("{key}-actions"))
         .gap(8.0)
-        .child(Button::new("Export YAML").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_export).build(k).key(format!("{key}-export")))
-        .child(Button::new("Import YAML").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_import).build(k).key(format!("{key}-import")))
+        .child(Button::new("Export…").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_export).build(k).key(format!("{key}-export")))
+        .child(Button::new("Import…").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_import).build(k).key(format!("{key}-import")))
 }
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -152,7 +156,6 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
     let mut agents_panel = panel("config-agents", t)
         .child(title_row("Agents file", None, t))
-        .child(note("YAML file that defines each agent, model, and skill.", t))
         .child(actions("config-agents", busy, false, |_, tx| export(tx, AGENTS_FILE, None), |_, tx| import(tx, None), k));
     if !p.agents_imported.is_empty() {
         agents_panel = agents_panel.child(note(p.agents_imported.clone(), t).key("config-agents-imported"));
@@ -160,7 +163,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
     let mut pipeline_panel = panel("config-pipeline", t)
         .child(title_row("Pipeline file", None, t))
-        .child(note("YAML configuration that defines each pipeline (agent, repository, requirements, etc).", t));
+        .child(note("Stages, agents and requirements for one project.", t));
     pipeline_panel = match &s.settings.projects.list {
         Load::Loading => pipeline_panel.child(state_line("Loading the projects.", t)),
         Load::Failed(e) => pipeline_panel
@@ -215,7 +218,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(14.0)
-        .child(heading("Config", "Keep your agents and pipelines portable with YAML files.", t))
+        .child(heading("Config", "", t))
         .child(agents_panel)
         .child(pipeline_panel)
 }
@@ -242,6 +245,6 @@ mod tests {
         let r = ConfigPipelineImport { stages: 3, agents: 2, removed_stages: vec!["Spec".into(), "QA".into()], skipped_repositories: vec!["api".into(), "web".into()] };
         assert_eq!(summary(&r), "Imported 3 stages and 2 agents. Removed: Spec, QA. No repository here is called api or web, so those commands were skipped.");
         let plain = ConfigPipelineImport { stages: 1, agents: 0, removed_stages: vec![], skipped_repositories: vec![] };
-        assert_eq!(summary(&plain), "Imported 1 stages and 0 agents.");
+        assert_eq!(summary(&plain), "Imported 1 stage and 0 agents.");
     }
 }

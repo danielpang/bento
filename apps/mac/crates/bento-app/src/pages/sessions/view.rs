@@ -11,7 +11,6 @@ use crate::data;
 use crate::metal::{self, orb, ring};
 use crate::model::LaneKind;
 use crate::pages;
-use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono};
@@ -72,7 +71,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .gap(8.0)
                 .items_center()
                 .child(label("Could not load sessions.", 14.0, 600.0, t.text))
-                .child(label(e.clone(), 12.5, 400.0, t.failed).wrap().selectable(true).max_w(480.0))
+                .child(label(e.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_w(480.0))
                 .child(retry.build(k).key("sessions-retry"));
             match pane {
                 Some(pane) => pane,
@@ -84,20 +83,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
 
 fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
     let now = now_unix();
-    let count = if rows.len() == 1 { "1 conversation".to_owned() } else { format!("{} conversations", rows.len()) };
-    let head = row()
-        .key("sessions-head")
-        .w_full()
-        .px(10.0)
-        .pt(14.0)
-        .pb(8.0)
-        .gap(8.0)
-        .center_y()
-        .child(label("Conversations behind the work.", 12.0, 400.0, t.faint).truncate().shrink())
-        .child(spacer())
-        .child(label(count, 11.5, 400.0, t.faint));
     let open = s.sessions.open.as_ref().map(|o| o.feature.as_str());
-    let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pb(12.0).child(head), |c, r| c.child(list_row(r, open, now, t)));
+    let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0), |c, r| c.child(list_row(r, open, now, t)));
     col().key("session-list-scroll").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items)
 }
 
@@ -115,10 +102,10 @@ fn dot(c: rune::color::Color) -> El {
 }
 
 fn avatar(name: &str, active: bool, t: &Tokens) -> El {
-    let mut a = col().size(30.0, 30.0).radius(15.0).fill(t.raised).border(1.0, t.line).center().child(label(initials(name), 11.0, 600.0, t.dim));
+    let mut a = col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center().child(label(initials(name), 11.0, 600.0, t.dim));
     // Chrome flows round an agent that is working right now.
     if active {
-        a = a.child(ring(metal::CHROME, 2.0, 1.0, 15.0));
+        a = a.child(ring(metal::CHROME, 2.0, 1.0, 7.0));
     }
     a
 }
@@ -194,7 +181,7 @@ fn chip(o: &Open, t: &Tokens) -> El {
         .h(20.0)
         .px(8.0)
         .gap(6.0)
-        .radius(10.0)
+        .radius(5.0)
         .center_y()
         .border(1.0, t.line)
         .child(dot(color))
@@ -233,8 +220,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
             col()
                 .gap(6.0)
                 .items_center()
-                .child(label("This card was deleted.", 14.0, 600.0, t.text))
-                .child(label("It is no longer on the board, and its transcript went with it.", 12.5, 400.0, t.dim)),
+                .child(label("This card was deleted.", 14.0, 600.0, t.text)),
         )
     } else if let (Some(e), None) = (&o.error, &o.detail) {
         let feature = o.feature.clone();
@@ -248,7 +234,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(label("Could not load this card.", 14.0, 600.0, t.text))
-                .child(label(e.clone(), 12.5, 400.0, t.failed).wrap().selectable(true).max_w(480.0))
+                .child(label(e.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_w(480.0))
                 .child(again.build(k).key("session-retry")),
         )
     } else if o.pane == Pane::Changes && o.has_diff() {
@@ -304,28 +290,23 @@ fn transcript(o: &Open, t: &Tokens, k: &Kit) -> El {
         .child(c)
 }
 
-/// The sentence under the composer, as the console says it.
-fn hint(o: &Open) -> String {
-    let name = o.latest_agent().map_or("This agent".to_owned(), |a| a.name.clone());
-    let resumes = o.latest_agent().is_none_or(|a| !matches!(a.cli.as_str(), "pool" | "dsh"));
+/// The sentence under the composer, said only for a live session, where a message does
+/// something the placeholder cannot say.
+fn hint(o: &Open) -> Option<String> {
     if !o.run_active() {
-        return if resumes {
-            "Nothing is running. Your message starts a new run on this card, continuing the same conversation.".into()
-        } else {
-            "Nothing is running. Your message starts a new run on this card, with a compacted transcript of this conversation.".into()
-        };
+        return None;
     }
+    let name = o.latest_agent().map_or("This agent".to_owned(), |a| a.name.clone());
     match o.live_kind() {
-        Some("steer") => format!("{name} holds a live session: your message steers it while it works."),
-        Some(_) => format!("{name} holds a live session: your message is read after the current step, in the same conversation."),
-        None if resumes => "This tool takes messages between runs: yours is delivered the moment the current run ends.".into(),
-        None => "This tool takes messages between runs: yours is delivered the moment the current run ends, as a new run with a compacted transcript of this conversation.".into(),
+        Some("steer") => Some(format!("{name} holds a live session: your message steers it while it works.")),
+        Some(_) => Some(format!("{name} holds a live session: your message is read after the current step, in the same conversation.")),
+        None => None,
     }
 }
 
 fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     let queues = o.run_active() && o.live_kind() != Some("steer");
-    let (placeholder, name) = if queues { ("Queue a message...", "Queue a message") } else { ("Send a message...", "Send a message") };
+    let (placeholder, name) = if queues { ("Queue a message…", "Queue a message") } else { ("Send a message…", "Send a message") };
     let send = |s: &mut State, _: &mut Tx| super::send(s);
     let field = TextArea::new(&o.composer)
         .label(name)
@@ -345,7 +326,11 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         .on_submit(send)
         .build(k)
         .key("session-composer");
-    let mut buttons = row().w_full().gap(8.0).center_y().child(label(hint(o), 11.5, 400.0, t.faint).wrap().grow(1.0).shrink());
+    let mut buttons = row().w_full().gap(8.0).center_y();
+    buttons = match hint(o) {
+        Some(h) => buttons.child(label(h, 11.5, 400.0, t.faint).wrap().grow(1.0).shrink()),
+        None => buttons.child(spacer()),
+    };
     if o.run_active() {
         let does = o.stop_does();
         let help = crate::screens::card::stop::stop_help(does, &o.turn);
@@ -355,6 +340,8 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
             .help(help)
             .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
             .build(k)
+            .size(40.0, 30.0)
+            .radius(9.0)
             .key("session-stop");
         buttons = buttons.child(stop);
     }
@@ -422,25 +409,13 @@ fn composer(c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) 
         card = card.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("compose-error"));
     }
     card = card.child(tools);
-    let hint = if c.busy { "Starting the agent…" } else { "Cmd+Enter to send" };
-    let mut under = row().w_full().gap(8.0).center_y();
-    if alone {
-        under = under.child(
-            label("Or start an agent from a card on the board.", 12.0, 400.0, t.dim)
-                .role("link")
-                .label("Or start an agent from a card on the board.")
-                .focusable(true)
-                .on_press(|s: &mut State| pages::show(s, Screen::Board))
-                .key("compose-board"),
-        );
-    }
-    under = under.child(spacer()).child(label(hint, 11.5, 400.0, t.faint));
+    let hint = if c.busy { "Starting the agent…" } else { "⌘↩ to send" };
+    let under = row().w_full().gap(8.0).center_y().child(spacer()).child(label(hint, 11.5, 400.0, t.faint));
     let column = col()
         .w_full()
         .max_w(640.0)
         .gap(14.0)
         .child(label("What should the agent do?", 20.0, 600.0, t.text))
-        .child(label("Ask about the code or describe a change. The agent works on its own branch, outside the pipeline.", 13.0, 400.0, t.dim).wrap())
         .child(card)
         .child(under);
     col().key("compose").w_full().h_full().center().padding(24.0).child(column)
@@ -462,11 +437,12 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         (_, Some(id)) => s.lanes.iter().find(|l| l.kind == LaneKind::Stage(id.to_owned())).map_or_else(String::new, |l| l.name.clone()),
     };
     let agent = o.latest_agent().map(|a| (a.name.clone(), a.model.clone()));
-    let costs: Vec<f64> = d.runs.iter().filter_map(|r| r.cost_usd).collect();
+    // Judge runs are left out, as the session list counts them.
+    let runs: Vec<_> = d.runs.iter().filter(|r| r.role.as_deref() != Some("judge")).collect();
+    let costs: Vec<f64> = runs.iter().filter_map(|r| r.cost_usd).collect();
     let cost = if costs.is_empty() { "Not reported".to_owned() } else { format!("${:.2}", costs.iter().sum::<f64>()) };
     let tokens = o.tokens + o.live_tokens;
     let tokens = if tokens == 0 { "Not reported".to_owned() } else { token_count(tokens) };
-    let (material, flow) = metal_for(o);
     let id = f.id.clone();
     let open_card = Button::new("Open card")
         .variant(ButtonVariant::Neutral)
@@ -476,11 +452,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         })
         .build(k)
         .key("session-open-card");
-    let head = col()
-        .w_full()
-        .gap(10.0)
-        .child(row().gap(10.0).center_y().child(orb(material, flow, 18.0)).child(label(f.title.clone(), 14.0, 600.0, t.text).wrap().shrink()))
-        .child(row().gap(8.0).center_y().child(chip(o, t)).child(spacer()).child(open_card));
+    let head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer()).child(open_card);
     let field = |name: &str, value: El| row().w_full().gap(12.0).items_start().child(label(name.to_owned(), 12.0, 400.0, t.faint).w(72.0)).child(value.grow(1.0).shrink());
     let text = |v: String| label(v, 12.5, 400.0, t.text).wrap();
     let mut facts = col().key("session-facts").w_full().gap(10.0);
@@ -492,15 +464,9 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         facts = facts.child(field("Branch", mono(branch.clone(), 11.5, t.dim).wrap().selectable(true)));
     }
     facts = facts
-        .child(field("Runs", text(d.runs.len().to_string())))
+        .child(field("Runs", text(runs.len().to_string())))
         .child(field("Cost", text(cost)))
         .child(field("Tokens", text(tokens)));
-    let mut files = col().key("session-files").w_full().gap(2.0).child(label("FILES CHANGED", 11.0, 500.0, t.faint).pb(4.0));
-    match &o.changes {
-        None => files = files.child(note("Loading the changes.", t)),
-        Some(c) if changes::is_empty(c) => files = files.child(label("Nothing committed yet.", 12.5, 400.0, t.faint)),
-        Some(c) => files = files.child(changes::files(c, t, show_file)),
-    }
     Some(
         col()
             .key("session-inspector")
@@ -510,19 +476,8 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
             .gap(18.0)
             .child(head)
             .child(facts)
-            .child(files)
             .scroll(ScrollSpec { stick_bottom: false }),
     )
-}
-
-fn show_file(s: &mut State, path: &str, tx: &mut Tx) {
-    let p = &mut s.sessions;
-    if let Some(o) = p.open.as_mut().filter(|o| o.has_diff()) {
-        o.pane = Pane::Changes;
-        if let Some(i) = p.diff.file_index(path) {
-            p.diff.scroll_to_file(i, tx);
-        }
-    }
 }
 
 pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit) -> Option<El> {

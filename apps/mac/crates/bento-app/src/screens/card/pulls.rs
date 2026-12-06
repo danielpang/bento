@@ -1,4 +1,4 @@
-//! A card's pull requests: Create PR, each one's state and link, Fix conflicts and Fix CI Tests,
+//! A card's pull requests: Create PR, each one's state and link, Fix conflicts and Fix CI,
 //! offered when and how the console's drawer offers them.
 
 use bento_client::{CardPullRequest, Published, PullRequest};
@@ -47,7 +47,7 @@ impl CardState {
 }
 
 fn create_pr(s: &State, k: &Kit, refusal: Option<&'static str>, key: String) -> El {
-    let name = if s.card.publishing { "Creating..." } else { "Create PR" };
+    let name = if s.card.publishing { "Creating…" } else { "Create PR" };
     let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(s.busy || refusal.is_some()).on_press(publish);
     if let Some(r) = refusal {
         b = b.help(r);
@@ -160,10 +160,9 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     let mut buttons = row().w_full().gap(8.0).justify_end();
     let mut any = false;
     let busy = s.busy || c.run_active();
-    if r.pr.is_none() && r.live {
-        let refusal = if r.repo_url.is_none() && c.detail.as_ref().is_some_and(|d| d.feature.branch_name.is_some()) { Some(NO_REMOTE) } else { c.publish_refusal() };
-        buttons = buttons.child(create_pr(s, k, refusal, format!("pr-create-{n}")));
-        any = true;
+    // Create PR itself is in the actions bar; a row says only what keeps its repository out.
+    if r.pr.is_none() && r.live && r.repo_url.is_none() && c.detail.as_ref().is_some_and(|d| d.feature.branch_name.is_some()) {
+        line = line.child(label(NO_REMOTE, 11.5, 400.0, t.faint).wrap().shrink());
     }
     let working = c.run_active().then_some(());
     if conflicted && !finished {
@@ -175,14 +174,14 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
         any = true;
     }
     if ci_failed && !finished {
-        let help = working.map_or("The stage agent fixes the failing CI checks and commits the result.", |_| "An agent is working this card. Fix CI tests when it finishes.");
-        let b = Button::new("Fix CI Tests").variant(ButtonVariant::Ghost).disabled(busy).help(help).on_press(|s: &mut State| start(s, false));
+        let help = working.map_or("The stage agent fixes the failing CI checks and commits the result.", |_| "An agent is working this card. Fix CI when it finishes.");
+        let b = Button::new("Fix CI").variant(ButtonVariant::Ghost).disabled(busy).help(help).on_press(|s: &mut State| start(s, false));
         buttons = buttons.child(b.build(k).key(format!("pr-fix-ci-{n}")));
         any = true;
     }
     if let Some((number, url)) = r.pr {
         let url = url.to_owned();
-        let open = Button::new(format!("#{number} ↗"))
+        let open = Button::new(format!("#{number}"))
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{number} in {} on GitHub", r.name))
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
@@ -204,21 +203,7 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     if !show && listed.is_empty() {
         return None;
     }
-    let finished = c.finished();
-    let mut p = col().key("pull-requests").w_full().gap(8.0).child(label("PULL REQUESTS", 11.0, 500.0, t.faint));
-    let conflicted = c.merge.iter().filter(|m| m.state == "conflicted").count();
-    let failing = c.checks.iter().filter(|m| m.state == "failed").count();
-    if show && conflicted > 0 && !finished {
-        let which = if conflicted == 1 { "this card's pull request" } else { "some of this card's pull requests" };
-        p = p.child(
-            label(format!("GitHub cannot merge {which}: the base branch has moved and the changes collide. Use Fix conflicts on the row below."), 12.0, 400.0, t.gated)
-                .wrap(),
-        );
-    }
-    if show && failing > 0 && !finished {
-        let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
-        p = p.child(label(format!("{which} Use Fix CI Tests on the row below."), 12.0, 400.0, t.gated).wrap());
-    }
+    let mut p = col().key("pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
     let mut n = 0;
     let mut next = || {
         n += 1;

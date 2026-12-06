@@ -264,7 +264,7 @@ fn card(a: &Asked, n: usize, place: Place, agent: &str, t: &Tokens, k: &Kit) -> 
         .gap(8.0)
         .center_y()
         .child(orb(metal::GOLD, 0.0, 16.0))
-        .child(label(format!("{agent} is waiting for your answer."), 13.0, 600.0, t.text).wrap().shrink());
+        .child(label(format!("{agent} asks"), 13.0, 600.0, t.text).wrap().shrink());
     if review.is_some() {
         let count = if on_review { "Review".to_owned() } else { format!("{} of {}", a.step + 1, qs.len()) };
         top = top.child(spacer()).child(label(count, 11.5, 400.0, t.faint));
@@ -319,7 +319,7 @@ fn card(a: &Asked, n: usize, place: Place, agent: &str, t: &Tokens, k: &Kit) -> 
     let last = a.step == a.last_step();
     let primary = if last {
         let name = if a.busy {
-            "Sending..."
+            "Sending…"
         } else if qs.len() == 1 {
             "Send answer"
         } else {
@@ -354,9 +354,6 @@ fn step(a: &Asked, n: usize, place: Place, show_header: bool, t: &Tokens, k: &Ki
         c = c.child(row().child(label(h.clone(), 11.0, 500.0, t.dim).px(8.0).py(2.0).radius(9.0).border(1.0, t.line)));
     }
     c = c.child(label(q.question.clone(), 13.0, 500.0, t.text).wrap().selectable(true).key(format!("question-{n}-text")));
-    if !q.options.is_empty() {
-        c = c.child(label(if q.multi_select { "Choose any that apply." } else { "Choose one." }, 11.5, 400.0, t.faint));
-    }
     for (o, option) in q.options.iter().enumerate() {
         let on = a.picked[i].contains(&option.label);
         let (id, name) = (a.q.id.clone(), option.label.clone());

@@ -12,7 +12,7 @@ use crate::metal;
 use crate::model::{Card, LaneKind, Status};
 use crate::screens::parts::key;
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::Tokens;
 
 fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
@@ -59,12 +59,11 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
             if c.status == Status::Gated {
                 let approve = (!busy).then(|| action(&c.id, Action::Approve));
                 bar = bar
-                    .child(key("Approve and advance", metal::KEY_GOLD, t, approve).key("approve"))
+                    .child(key("Approve", metal::KEY_GOLD, t, approve).key("approve"))
                     .child(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
             } else if let Some(next) = s.lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
                 bar = bar.child(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
             }
-            bar = bar.child(button("Send back a stage", k, busy, action(&c.id, Action::Back)).key("back"));
         }
     }
     if s.card.feature.as_deref() == Some(&c.id)
@@ -72,14 +71,20 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
     {
         bar = bar.child(pr);
     }
+    // The icon buttons travel together, so a wrapping bar never leaves one alone on a line.
+    let mut icon_row = row().gap(8.0).center_y();
     let active = c.run_status.is_some_and(RunStatus::is_active);
     if active {
-        bar = bar.child(stop_button(s, k));
+        icon_row = icon_row.child(stop_button(s, k));
     } else if let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone()) {
         bar = bar.child(button(format!("Run {}", lane.agent), k, busy || no_repos, action(&c.id, Action::Run { profile })).key("run"));
     }
+    if let LaneKind::Stage(_) = lane.kind {
+        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
+    }
     let more = if s.card.more { "Fewer actions" } else { "More actions" };
-    bar = bar.child(icons::button(&icons::MORE, more).expanded(s.card.more).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
+    icon_row = icon_row.child(icons::button(&icons::MORE, more).expanded(s.card.more).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
+    bar = bar.child(icon_row);
     if !s.card.more {
         return bar;
     }
@@ -135,33 +140,24 @@ fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
 
 /// What goes with the card, and what does not, in the console's words.
 pub fn delete_consequences(branch: Option<&str>, runs: &[CardRunRow], prs: &[u64]) -> String {
-    if runs.is_empty() {
-        return "Nothing has run on this card, so nothing else goes with it. It leaves the board for everyone in this organization. There is no undo.".into();
-    }
     let finished: Vec<&CardRunRow> = runs.iter().filter(|r| r.status.is_terminal() && r.role.as_deref() != Some("judge")).collect();
     let measured: Vec<f64> = finished.iter().filter_map(|r| r.cost_usd).collect();
-    let going = if runs.len() == 1 {
-        "Its single run goes with it, transcript and recorded spend included".to_owned()
-    } else {
-        format!("Its {} runs go with it, transcripts and recorded spend included", runs.len())
-    };
-    let mut out = vec![if measured.is_empty() {
-        format!("{going}.")
-    } else {
-        format!("{going}, so this project's spend drops by ${:.2}.", measured.iter().sum::<f64>())
+    let mut out = vec![match (runs.len(), measured.is_empty()) {
+        (0, _) => "Deletes the card.".to_owned(),
+        (1, true) => "Deletes the card and its run.".to_owned(),
+        (n, true) => format!("Deletes the card and its {n} runs."),
+        (1, false) => format!("Deletes the card and its run (${:.2}).", measured.iter().sum::<f64>()),
+        (n, false) => format!("Deletes the card and its {n} runs (${:.2}).", measured.iter().sum::<f64>()),
     }];
-    if let Some(b) = branch {
-        out.push(format!("The branch {b} is left alone, and any pull request stays open."));
+    let verb = if prs.len() > 1 { "stay" } else { "stays" };
+    let prs = prs.iter().map(|n| format!("PR #{n}")).collect::<Vec<_>>().join(", ");
+    match (branch, prs.is_empty()) {
+        (Some(b), true) => out.push(format!("The branch {b} stays.")),
+        (Some(b), false) => out.push(format!("The branch {b} and {prs} stay on GitHub.")),
+        (None, false) => out.push(format!("{prs} {verb} on GitHub.")),
+        (None, true) => {}
     }
-    match prs {
-        [] => {}
-        [one] => out.push(format!("Bento stops tracking pull request #{one}. It stays open on GitHub, where you can merge or close it yourself.")),
-        many => out.push(format!(
-            "Bento stops tracking pull requests {}. They stay open on GitHub, where you can merge or close them yourself.",
-            many.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(", ")
-        )),
-    }
-    out.push("Its sandbox is thrown away, and there is no undo.".into());
+    out.push("This cannot be undone.".into());
     out.join(" ")
 }
 
@@ -179,7 +175,7 @@ fn buttons(k: &Kit, busy: bool, confirm: El) -> El {
         .child(confirm)
 }
 
-pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
+pub fn dialogs(s: &State, _t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let (Some(d), Some(feature)) = (&s.card.dialog, &s.card.detail) else { return };
     if s.screen != Screen::Board || s.selected.as_deref() != Some(&feature.feature.id) {
         return;
@@ -203,10 +199,9 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                         .key("reject-reason"),
                 )
                 .build(k);
-            let confirm = Button::new("Reject and send back").variant(ButtonVariant::Contrast).disabled(busy).on_press_tx(submit).build(k).key("reject-confirm");
+            let confirm = Button::new("Reject").variant(ButtonVariant::Contrast).disabled(busy).on_press_tx(submit).build(k).key("reject-confirm");
             dialog("reject-dialog", "Reject this card".into())
-                .description("It goes back a stage, to the backlog from the first, so the work can be redone.")
-                .child(col().w_full().px(16.0).child(field))
+                                .child(col().w_full().px(16.0).child(field))
                 .child(buttons(k, busy, confirm))
                 .build(k, layer);
         }
@@ -214,7 +209,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             let prs: Vec<u64> = feature.pull_requests.iter().map(|p| p.number).collect();
             let text = delete_consequences(feature.feature.branch_name.as_deref(), &feature.runs, &prs);
             let (id, title) = (feature.feature.id.clone(), feature.feature.title.clone());
-            let confirm = Button::new("Delete this card")
+            let confirm = Button::new("Delete")
                 .variant(ButtonVariant::Danger)
                 .disabled(busy)
                 .on_press(move |s: &mut State| {
@@ -232,7 +227,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         }
         Dialog::Rollback => {
             let Some(run) = feature.runs.first().map(|r| r.id.clone()) else { return };
-            let confirm = Button::new("Undo the run")
+            let confirm = Button::new("Undo")
                 .variant(ButtonVariant::Danger)
                 .disabled(busy)
                 .on_press(move |s: &mut State| {
@@ -252,8 +247,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             for lane in &s.lanes {
                 let dest = lane.kind.clone();
                 let current = here.as_deref() == Some(lane.key().as_str());
-                let name = if current { format!("{} (here now)", lane.name) } else { lane.name.clone() };
-                let mut b = Button::new(name)
+                let mut b = Button::new(lane.name.clone())
                     .variant(ButtonVariant::Outline)
                     .disabled(busy || current)
                     .on_press(move |s: &mut State| move_to(s, dest.clone()));
@@ -262,9 +256,8 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 }
                 list = list.child(b.build(k).w_full().key(format!("move-{}", lane.key())));
             }
-            let note = label("Entering a stage with an assigned agent starts that agent.", 12.0, 400.0, t.faint).wrap();
             dialog("move-dialog", "Move this card".into())
-                .child(list.child(note))
+                .child(list)
                 .child(row().w_full().padding(16.0).justify_end().child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(close).build(k).key("dialog-cancel")))
                 .build(k, layer);
         }

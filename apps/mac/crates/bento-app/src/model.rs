@@ -56,7 +56,7 @@ pub struct Lane {
     pub name: String,
     /// "Review before advancing" or "Advances automatically"; empty for Backlog and Completed.
     pub rule: String,
-    /// The assigned agent's name, "no agent assigned", or empty for Backlog and Completed.
+    /// The assigned agent's name, "No agent", or empty for Backlog and Completed.
     pub agent: String,
     pub agent_profile_id: Option<String>,
     pub cards: Vec<Card>,
@@ -74,7 +74,7 @@ impl Lane {
 
 pub const REVIEW_RULE: &str = "Review before advancing";
 pub const AUTO_RULE: &str = "Advances automatically";
-pub const NO_AGENT: &str = "no agent assigned";
+pub const NO_AGENT: &str = "No agent";
 
 /// A card's status from its feature and its newest run: an active run wins, then a gate,
 /// then how the last run ended.

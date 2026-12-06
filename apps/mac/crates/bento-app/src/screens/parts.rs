@@ -56,5 +56,5 @@ pub fn metal_of(st: Status) -> (u32, f32) {
 }
 
 pub fn section(name: &str, t: &Tokens) -> El {
-    el().key(format!("section-{name}")).pt(18.0).pb(6.0).px(10.0).child(label(name.to_uppercase(), 11.0, 500.0, t.faint))
+    el().key(format!("section-{name}")).pt(18.0).pb(6.0).px(10.0).child(label(name.to_owned(), 11.0, 500.0, t.faint))
 }

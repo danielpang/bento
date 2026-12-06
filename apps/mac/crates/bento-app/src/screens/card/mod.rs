@@ -134,7 +134,7 @@ pub enum Msg {
     Answered { place: Place, id: String, result: Result<(), String> },
     Stopped { feature: String, result: Result<InterruptResult, String> },
     Published { feature: String, result: Result<Published, String> },
-    /// Fix conflicts or Fix CI Tests started; the toast says what happens next.
+    /// Fix conflicts or Fix CI started; the toast says what happens next.
     Started { feature: String, note: &'static str, result: Result<(), String> },
     Deleted { feature: String, title: String, result: Result<(), bento_client::Error> },
     SessionStarted(Result<StartedSession, String>),

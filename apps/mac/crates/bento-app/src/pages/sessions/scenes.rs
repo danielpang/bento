@@ -57,7 +57,7 @@ fn session(id: &str, title: &str, status: &str, agent: &str, ago: i64, runs: u64
 
 fn sessions() -> Vec<ProjectSession> {
     vec![
-        session("webhooks", "Retry failed webhook deliveries", "running", "Software Engineer", 60, 3, Some(1.84)),
+        session("webhooks", "Retry failed webhook deliveries", "running", "Software Engineer", 60, 2, Some(1.84)),
         session("launcher", "Dark blue theme for the launcher", "running", "Claude Code (claude-sonnet-5)", 200, 1, None),
         session("contributing", "Add a CONTRIBUTING guide", "succeeded", "Product Manager", 7200, 2, Some(0.31)),
         session("events", "Paginate run events", "failed", "Code Reviewer", 90_000, 4, Some(2.07)),
@@ -135,7 +135,7 @@ pub const SCENES: &[Scene] = &[
     ("sessions/finished", |s| {
         base(s);
         if let List::Ready(rows) = &mut s.sessions.list {
-            rows[0] = session("webhooks", "Retry failed webhook deliveries", "succeeded", "Software Engineer", 30, 3, Some(1.84));
+            rows[0] = session("webhooks", "Retry failed webhook deliveries", "succeeded", "Software Engineer", 30, 2, Some(1.84));
         }
         open(s, "succeeded", false);
     }),

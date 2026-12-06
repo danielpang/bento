@@ -90,6 +90,7 @@ pub fn paused_words(status: SwarmStatus, reason: Option<&str>) -> Option<&'stati
         SwarmStatus::Paused => {}
         _ => return None,
     }
+    // A plain pause says nothing the status chip and the resume key do not.
     Some(match reason {
         Some("plan_limit") => AGENT_HOURS_WARNING,
         Some("budget") => BUDGET_LIMIT_WARNING,
@@ -97,7 +98,7 @@ pub fn paused_words(status: SwarmStatus, reason: Option<&str>) -> Option<&'stati
         Some("attention") => "Something in this swarm is waiting on you.",
         Some("error") => "This swarm stopped on an error. Its plan and everything that was committed are still here.",
         Some("usage_limit") => "Your agents hit their usage limit. This swarm starts again by itself once it resets.",
-        _ => "This swarm is paused. Resume it to continue.",
+        _ => return None,
     })
 }
 
@@ -244,7 +245,8 @@ pub fn attention_note(attention: Option<&str>) -> Option<&'static str> {
     Some(match attention? {
         "long_running" => "The agent has been running past the warning threshold. Check worker logs to verify.",
         "question" => "Planner is waiting for user response before continuing.",
-        "failed" => "The worker failed. Retry the task to start another attempt.",
+        // The status and the retry key already say it.
+        "failed" => return None,
         "conflict" => "This branch cannot be merged yet. An agent will try to resolve the conflict. If it conflicts again, the task will fail.",
         "budget" => BUDGET_LIMIT_WARNING,
         "plan_limit" => AGENT_HOURS_WARNING,
@@ -470,7 +472,7 @@ mod tests {
         assert_eq!(swarm_status("paused", Some("attention")), SwarmStatus::Paused);
         assert_eq!(swarm_words(SwarmStatus::Waiting), "waiting for you");
         assert_eq!(swarm_tone(SwarmStatus::BudgetExhausted), Status::Gated);
-        assert_eq!(paused_words(SwarmStatus::Paused, Some("manual")), Some("This swarm is paused. Resume it to continue."));
+        assert_eq!(paused_words(SwarmStatus::Paused, Some("manual")), None);
         assert_eq!(paused_words(SwarmStatus::Running, None), None);
     }
 

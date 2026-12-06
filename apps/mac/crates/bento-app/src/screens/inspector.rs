@@ -104,7 +104,7 @@ fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
     let send = |s: &mut State, _: &mut Tx| data::send_message(s);
     let field = TextArea::new(&s.composer)
         .label("Send a message")
-        .placeholder("Send a message...")
+        .placeholder("Send a message…")
         .width(None)
         .auto_grow(2, 6)
         .on_edit(|s: &mut State| &mut s.composer)

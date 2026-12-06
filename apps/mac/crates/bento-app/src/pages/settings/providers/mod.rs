@@ -244,7 +244,7 @@ fn save_key(s: &mut State, id: &str) {
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.providers;
-    let mut c = col().w_full().gap(14.0).child(heading("Providers", "Manage custom model providers and their API keys.", t));
+    let mut c = col().w_full().gap(14.0).child(heading("Providers", "", t));
     let list = match &p.list {
         Load::Loading => return c.child(panel("providers-list", t).child(state_line("Loading custom providers.", t))),
         Load::Failed(e) => {
@@ -267,10 +267,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.providers;
     let busy = p.busy;
-    let mut panel = panel("providers-list", t).child(title_row("Custom model providers", None, t)).child(note(
-        "Add an OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages endpoint. OpenCode, pi, and dsh can use all three. Claude Code uses Anthropic, Codex uses Responses, and fx uses Chat Completions. Keys are encrypted and personal by default.",
-        t,
-    ));
+    let mut panel = panel("providers-list", t).child(note("OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages endpoints.", t));
     if list.is_empty() {
         panel = panel.child(note("No custom providers yet.", t).key("providers-empty"));
     }
@@ -288,7 +285,7 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &
                         .child(label(provider.name.clone(), 13.0, 600.0, t.text).truncate().shrink())
                         .child(mono(format!("({}, {})", provider.slug, provider.protocol), 11.5, t.faint).truncate().shrink()),
                 )
-                .child(mono(format!("{} · {} models", provider.base_url, provider.models.len()), 11.5, t.faint).truncate()),
+                .child(mono(format!("{} · {} model{}", provider.base_url, provider.models.len(), if provider.models.len() == 1 { "" } else { "s" }), 11.5, t.faint).truncate()),
         );
         if p.can_manage {
             let edited = provider.clone();
@@ -390,10 +387,11 @@ fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("provider-models"),
         )
         .build(k);
-    let mut buttons = row().w_full().gap(8.0).center_y().child(key(if editing { "Save changes" } else { "Add provider" }, metal::KEY, t, (!busy).then_some(go)).key("provider-save"));
+    let mut buttons = row().w_full().gap(8.0).center_y().child(spacer());
     if editing {
         buttons = buttons.child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(reset).build(k).key("provider-cancel"));
     }
+    buttons = buttons.child(key(if editing { "Save changes" } else { "Add provider" }, metal::KEY, t, (!busy).then_some(go)).key("provider-save"));
     col()
         .key("provider-form")
         .w_full()
@@ -412,10 +410,9 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
     let p = &s.settings.providers;
     let busy = p.busy;
     let id = provider.id.clone();
-    let title = format!("{}: Personal API key", provider.name);
+    let title = format!("{} API key", provider.name);
     let mut f = panel(&format!("custom-provider-key-{id}"), t)
-        .child(title_row(&title, None, t))
-        .child(note("This key is private to you. Your stage runs use it before a shared key.", t));
+        .child(title_row(&title, None, t));
     if provider.has_api_key {
         f = f.child(note("A shared organization key is also available.", t));
     }
@@ -500,7 +497,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
             format!("Remove {name}?"),
             "Agents using this provider will stop running until another provider is selected. This provider ID cannot be reused.",
         ),
-        Removing::Key { name, .. } => (format!("Remove {name} personal api key?"), "Agents using this provider stop running until a key is saved again."),
+        Removing::Key { name, .. } => (format!("Remove the {name} API key?"), "Agents using this provider stop running until a key is saved again."),
     };
     let busy = p.busy;
     let close = |s: &mut State| page(s).removing = None;

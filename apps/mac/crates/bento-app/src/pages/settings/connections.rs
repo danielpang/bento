@@ -259,7 +259,7 @@ fn personal(s: &State, t: &Tokens, k: &Kit) -> El {
         if account.is_some() {
             r = r.child(
                 Button::new("Disconnect")
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::Neutral)
                     .disabled(c.busy)
                     .on_press(move |s: &mut State| disconnect(s, provider))
                     .build(k)
@@ -285,13 +285,18 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
         .radius(8.0)
         .fill(t.raised)
         .child(
-            row().child(
-                Button::new(format!("Open {name} sign in"))
-                    .variant(ButtonVariant::Neutral)
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
-                    .build(k)
-                    .key("subscription-open"),
-            ),
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    Button::new(format!("Open {name} sign in"))
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
+                        .build(k)
+                        .key("subscription-open"),
+                )
+                .child(spacer())
+                .child(icons::button(&icons::CLOSE, "Cancel connection").disabled(c.busy).on_press(cancel).build(k).key("subscription-cancel")),
         );
     match &l.user_code {
         Some(code) => {
@@ -341,7 +346,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
             );
         }
     }
-    b.child(row().child(Button::new("Cancel connection").variant(ButtonVariant::Ghost).disabled(c.busy).on_press(cancel).build(k).key("subscription-cancel")))
+    b
 }
 
 fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
@@ -367,7 +372,7 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
         .key("token-reveal");
     let field = TextInput::new(edit)
         .label("Claude subscription token")
-        .placeholder("sk-ant-oat01-...")
+        .placeholder("sk-ant-oat01-…")
         .width(None)
         .spellcheck(false)
         .secure()

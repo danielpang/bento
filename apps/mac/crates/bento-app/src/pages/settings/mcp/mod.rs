@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bento_client::{Client, McpCatalog, McpServer};
-use rune::{El, TextEdit, Tx, col, el, row};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextInput};
 
 pub use form::{AddForm, EditForm};
 
-use super::{Load, heading, note, panel, state_line, title_row};
+use super::{Load, heading, line, note, panel, state_line, title_row};
 use crate::icons;
 use crate::data;
 use crate::pages::Scene;
@@ -325,28 +325,28 @@ fn connected(x: &McpServer) -> bool {
     }
 }
 
-/// What a row says under its address; none for a connected OAuth server.
+/// What a row says under its address, for a key server only: a sign in server's Connect or
+/// Disconnect button already says whether it is connected.
 fn status_line(x: &McpServer) -> Option<String> {
     let on = connected(x);
     match x.auth_type.as_str() {
-        "none" => Some("No sign in needed.".into()),
         "api_key" if on => {
             let hint = if x.personal { x.user_credential.as_ref().and_then(|c| c.hint.clone()) } else { x.org_credential.as_ref().map(|c| c.hint.clone()) };
             Some(format!("Your key is stored: {}", hint.unwrap_or_default()))
         }
         "api_key" => Some("No key stored, so your runs do not get this server.".into()),
-        _ if on => None,
-        _ => Some("Not connected".into()),
+        _ => None,
     }
 }
 
-fn scope(x: &McpServer) -> &'static str {
+/// A chip for a server that is not yours alone; a personal one says nothing.
+fn scope(x: &McpServer) -> Option<&'static str> {
     if x.personal {
-        "personal"
+        None
     } else if x.credential_scope == "user" {
-        "each member"
+        Some("each member")
     } else {
-        "team"
+        Some("team")
     }
 }
 
@@ -427,13 +427,13 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.mcp;
     form::edit_dialog(s, t, k, layer);
     confirm(s, k, layer);
-    let out = col().w_full().gap(14.0).child(heading("MCP", "Give agents access to the tools and services they need.", t));
+    let out = col().w_full().gap(14.0).child(heading("MCP", "", t));
     let servers = match &p.servers {
         Load::Loading => return out.child(panel("mcp-servers", t).child(title_row("Existing connections", None, t)).child(state_line("Loading MCP servers.", t))),
         Load::Failed(e) => {
             return out.child(
                 panel("mcp-servers", t)
-                    .child(title_row("MCP servers", None, t))
+                    .child(title_row("Existing connections", None, t))
                     .child(label("Could not reach the server, so this cannot list MCP servers.", 12.5, 450.0, t.failed).wrap())
                     .child(note(e.clone(), t).selectable(true))
                     .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
@@ -443,39 +443,23 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     let mut mine = panel("mcp-servers", t)
         .child(title_row("Existing connections", None, t))
-        .child(note("Servers your runs get, with the credentials you connect here. Every run you start uses them.", t));
+        .child(note("Every run you start gets these servers.", t));
     let mut any = false;
     for x in yours(servers) {
+        if any {
+            mine = mine.child(line(t));
+        }
         any = true;
         mine = mine.child(server_row(s, x, t, k));
     }
     if !any {
-        mine = mine.child(note("Nothing to connect yet.", t));
+        mine = mine.child(note("No servers yet.", t));
     }
     out.child(mine).child(catalog(s, t, k, layer))
 }
 
 fn chip(text: &str, t: &Tokens) -> El {
-    row().h(18.0).px(7.0).radius(9.0).center_y().border(1.0, t.line).child(label(text.to_owned(), 11.0, 500.0, t.dim))
-}
-
-/// A service's monogram. Icons are third party files, so none is fetched or drawn here.
-fn mark(title: &str, t: &Tokens) -> El {
-    let letter = title.trim().chars().next().map_or('?', |c| c.to_ascii_uppercase());
-    el().size(20.0, 20.0).radius(5.0).center().fill(t.raised).border(1.0, t.line).child(label(letter.to_string(), 11.0, 650.0, t.dim))
-}
-
-fn dot(x: &McpServer, needs_me: bool, t: &Tokens) -> El {
-    let color = if !x.enabled {
-        t.idle
-    } else if x.auth_type == "none" || connected(x) {
-        t.succeeded
-    } else if needs_me {
-        t.failed
-    } else {
-        t.idle
-    };
-    el().size(7.0, 7.0).radius(3.5).fill(color)
+    row().h(18.0).px(7.0).radius(4.5).center_y().border(1.0, t.line).child(label(text.to_owned(), 11.0, 500.0, t.dim))
 }
 
 fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
@@ -483,9 +467,10 @@ fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
     let busy = p.busy;
     let on = connected(x);
     let needs_me = !on && x.auth_type != "none";
-    let mut head = row().w_full().gap(8.0).center_y().child(dot(x, needs_me, t)).child(mark(&x.name, t)).child(label(x.name.clone(), 13.0, 600.0, t.text).truncate().shrink()).child(chip(scope(x), t));
-    if !x.enabled {
-        head = head.child(chip("off", t));
+    // A disabled server reads dim; its Enable button says the rest.
+    let mut head = row().w_full().gap(8.0).center_y().child(label(x.name.clone(), 13.0, 600.0, if x.enabled { t.text } else { t.faint }).truncate().shrink());
+    if let Some(scope) = scope(x) {
+        head = head.child(chip(scope, t));
     }
     let mut info = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(head).child(mono(x.url.clone(), 11.5, t.faint).truncate().selectable(true));
     if let Some(line) = status_line(x) {
@@ -543,7 +528,7 @@ fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
             .build(k)
             .key(format!("mcp-remove-{}", x.id)),
     );
-    let mut r = col().key(format!("mcp-server-{}", x.id)).w_full().gap(10.0).padding(12.0).radius(8.0).border(1.0, t.line).child(info).child(actions);
+    let mut r = col().key(format!("mcp-server-{}", x.id)).w_full().gap(10.0).child(info).child(actions);
     if let Some(w) = p.waiting.as_ref().filter(|w| w.id == x.id) {
         r = r.child(waiting(w, t, k));
     }
@@ -627,7 +612,7 @@ fn pill(key: String, name: &str, on: bool, t: &Tokens) -> El {
         .key(key)
         .h(26.0)
         .px(10.0)
-        .radius(13.0)
+        .radius(6.5)
         .center_y()
         .border(1.0, if on { t.dim } else { t.line })
         .role("button")
@@ -642,7 +627,7 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = p.busy;
     let open = p.custom.is_some();
     let mut c = panel("mcp-catalog", t).child(title_row("Add a connection", None, t));
-    let toggle = Button::new(if open { "← Browse the registry" } else { "Custom MCP" })
+    let toggle = Button::new("Custom MCP")
         .variant(ButtonVariant::Ghost)
         .on_press(|s: &mut State| {
             let p = page(s);
@@ -651,8 +636,8 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .build(k)
         .key("mcp-custom");
+    // The form's own Cancel goes back to the registry.
     if open {
-        c = c.child(row().child(toggle));
         return c.child(form::add_form(s, t, k, layer));
     }
     c = c.child(
@@ -706,27 +691,22 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         return c.child(note("No connections match that search.", t));
     }
     for entry in cat.entries.iter().filter(|e| p.category.is_none() || e.category.as_deref() == p.category) {
-        let mut head = row().w_full().gap(8.0).center_y().child(mark(&entry.title, t)).child(label(entry.title.clone(), 13.0, 600.0, t.text).truncate().shrink());
-        if entry.featured {
-            head = head.child(chip("featured", t));
-        }
-        if !entry.publisher.is_empty() {
-            head = head.child(chip(&entry.publisher, t));
-        }
-        if entry.added {
-            head = head.child(chip("added", t));
-        }
+        let head = label(entry.title.clone(), 13.0, 600.0, t.text).truncate().shrink();
         let mut info = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(head);
         if !entry.description.is_empty() {
             info = info.child(note(entry.description.clone(), t));
         }
         let picked = entry.clone();
-        let add = Button::new(if entry.added { "✓" } else { "Add" })
-            .variant(ButtonVariant::Neutral)
-            .disabled(busy || entry.added)
-            .on_press(move |s: &mut State| add_from_catalog(s, &picked))
-            .build(k)
-            .key(format!("mcp-add-{}", entry.slug));
+        let add = if entry.added {
+            label("Added", 12.0, 450.0, t.faint).key(format!("mcp-add-{}", entry.slug))
+        } else {
+            icons::button(&icons::PLUS, &format!("Add {}", entry.title))
+                .variant(IconButtonVariant::Neutral)
+                .disabled(busy)
+                .on_press(move |s: &mut State| add_from_catalog(s, &picked))
+                .build(k)
+                .key(format!("mcp-add-{}", entry.slug))
+        };
         c = c.child(row().key(format!("mcp-entry-{}", entry.slug)).w_full().gap(10.0).py(4.0).center_y().child(info).child(add));
     }
     c
@@ -834,7 +814,7 @@ mod tests {
         assert_eq!(status_line(&server(v)), None);
         let mut v = base;
         v["authType"] = "none".into();
-        assert_eq!(status_line(&server(v)).as_deref(), Some("No sign in needed."));
+        assert_eq!(status_line(&server(v)), None);
     }
 
     #[test]

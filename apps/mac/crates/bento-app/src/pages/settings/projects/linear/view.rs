@@ -55,8 +55,11 @@ fn choice(s: &State, c: Choice, on_choose: impl Fn(&mut State, Option<String>) +
     )
 }
 
+/// A labeled control; an empty description adds no caption.
 fn field(key: &str, heading: &str, description: &str, control: El, t: &Tokens) -> El {
-    col().key(key.to_owned()).w_full().gap(6.0).pt(4.0).child(label(heading.to_owned(), 12.5, 600.0, t.text)).child(note(description, t)).child(control)
+    let c = col().key(key.to_owned()).w_full().gap(6.0).pt(4.0).child(label(heading.to_owned(), 12.5, 600.0, t.text));
+    let c = if description.is_empty() { c } else { c.child(note(description, t)) };
+    c.child(control)
 }
 
 fn team_label(name: &str, key: &str) -> String {
@@ -121,12 +124,12 @@ fn inbound(s: &State, project: &Project, st: &LinearStatus, t: &Tokens, k: &Kit,
     let on = l.auto_start_pipeline;
     panel("project-linear-inbound", t)
         .child(title_row("Issues from Linear", None, t))
-        .child(note("Open issues in the Linear project below become cards here. Start the pipeline and they go straight to the first stage; otherwise they wait in the backlog.", t))
-        .child(field("project-linear-import-team-field", "Team", "The team the Linear project belongs to.", team, t))
-        .child(field("project-linear-import-project-field", "Linear project", "Only issues in this Linear project become cards. Until one is picked, nothing arrives here.", linear_project, t))
+        .child(note("Open issues in the Linear project below become cards here. Until one is chosen, nothing arrives.", t))
+        .child(field("project-linear-import-team-field", "Team", "", team, t))
+        .child(field("project-linear-import-project-field", "Linear project", "", linear_project, t))
         .child(
             Checkbox::new(on)
-                .label("Start the pipeline when an issue arrives from Linear.")
+                .label("Start the pipeline when an issue arrives from Linear")
                 .disabled(busy)
                 .on_toggle(move |s: &mut State| set_auto_start(s, pid3.clone(), !on))
                 .build(k)
@@ -156,14 +159,14 @@ fn outbound(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<E
     let on = l.linear_create_issues;
     let mut c = c.child(
         Checkbox::new(on)
-            .label("File a Linear issue for every card created in this project.")
+            .label("File a Linear issue for every card created in this project")
             .disabled(disabled)
             .on_toggle(move |s: &mut State| save(s, pid.clone(), ProjectLinearPatch { create_issues: Some(!on), ..Default::default() }))
             .build(k)
             .key("project-linear-create-issues"),
     );
     if on && !mapped && team_id.is_none() {
-        c = c.child(note("No team yet, so cards here file nothing. Pick one below.", t).key("project-linear-no-team"));
+        c = c.child(note("No team yet, so cards here file nothing. Choose one below.", t).key("project-linear-no-team"));
     }
     let team = choice(
         s,
@@ -193,8 +196,8 @@ fn outbound(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<E
         k,
         layer,
     );
-    c.child(field("project-linear-team-field", "Team", "The team new issues are filed in. A team mapped to this project wins over this choice.", team, t))
-        .child(field("project-linear-project-field", "Linear project", "The Linear project those issues join. Optional, and it applies to the team above only.", linear_project, t))
+    c.child(field("project-linear-team-field", "Team", "A team mapped to this project wins over this choice.", team, t))
+        .child(field("project-linear-project-field", "Linear project", "Optional.", linear_project, t))
 }
 
 #[cfg(test)]

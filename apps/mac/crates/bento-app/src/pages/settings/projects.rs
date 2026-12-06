@@ -206,7 +206,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         None => list(s, t, k),
     };
     dialogs(s, t, k, layer);
-    col().w_full().gap(14.0).child(heading("Projects", "Manage the projects your agents work on.", t)).child(body)
+    col().w_full().gap(14.0).child(heading("Projects", "", t)).child(body)
 }
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {
@@ -217,7 +217,7 @@ fn list(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_press_tx(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
         .build(k)
         .key("project-new-button");
-    let mut out = panel("projects-list", t).child(title_row("Projects", Some(new), t));
+    let mut out = panel("projects-list", t).child(title_row("Your projects", Some(new), t));
     match &s.settings.projects.list {
         Load::Loading => out = out.child(state_line("Loading the projects.", t)),
         Load::Failed(e) => {
@@ -260,6 +260,7 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
     let ghost = |name: &str, key: String, f: Press| {
         Button::new(name).variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(f).build(k).key(key)
     };
+    let glyph = |glyph: &'static rune::Icon, name: &str, key: String, f: Press| icons::button(glyph, name).disabled(busy).on_press_tx(f).build(k).key(key);
     row()
         .key(format!("project-row-{}", project.id))
         .w_full()
@@ -267,15 +268,16 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
         .gap(6.0)
         .center_y()
         .child(info)
-        .child(ghost("Rename", format!("project-rename-{}", project.id), Box::new(rename)))
         .child(ghost("Settings", format!("project-settings-{}", project.id), Box::new(settings)))
-        .child(ghost("Remove", format!("project-remove-{}", project.id), Box::new(remove)))
+        .child(glyph(&icons::EDIT, "Rename", format!("project-rename-{}", project.id), Box::new(rename)))
+        .child(glyph(&icons::REMOVE, "Remove", format!("project-remove-{}", project.id), Box::new(remove)))
 }
 
 fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.settings.busy;
     let back = icons::button(&icons::BACK, "Back").on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
-    let mut head = panel("project-head", t).child(title_row(&project.name, Some(back), t));
+    let title = row().w_full().gap(8.0).center_y().child(back).child(label(project.name.clone(), 13.5, 600.0, t.text).truncate().shrink());
+    let mut head = panel("project-head", t).child(title);
     if let Some(path) = &project.local_path {
         head = head.child(mono(path.clone(), 11.5, t.faint).wrap().selectable(true));
     }
@@ -292,14 +294,12 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         })
         .build(k)
         .key("stage-add");
-    let mut pipe = panel("project-pipeline", t).child(title_row("Pipeline", Some(add), t)).child(note("Define who does the work and when a card moves forward.", t));
+    let mut pipe = panel("project-pipeline", t).child(title_row("Pipeline", Some(add), t));
     match &s.settings.projects.pipeline {
         Load::Loading => pipe = pipe.child(state_line("Loading the pipeline.", t)),
         Load::Failed(e) => pipe = pipe.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
-        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("Add the first stage to start shaping your workflow.", t)),
+        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No stages yet.", t)),
         Load::Ready((pipeline, features)) => {
-            let n = pipeline.stages.len();
-            pipe = pipe.child(mono(format!("{n} stage{}", if n == 1 { "" } else { "s" }), 11.0, t.faint));
             for (i, stage) in pipeline.stages.iter().enumerate() {
                 pipe = pipe.child(stage_row(s, i, stage, features, t, k));
             }
@@ -323,7 +323,7 @@ fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Token
         meta = meta.child(label(format!("{n} requirement{}", if n == 1 { "" } else { "s" }), 11.5, 400.0, t.faint));
     }
     if stage.create_pr {
-        meta = meta.child(row().h(18.0).px(7.0).radius(9.0).center_y().border(1.0, t.line).child(label("PR enabled", 10.5, 450.0, t.dim)));
+        meta = meta.child(label("PR enabled", 11.5, 400.0, t.faint));
     }
     let edit_stage = stage.clone();
     let edit = move |s: &mut State, _: &mut Tx| {
@@ -521,7 +521,7 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
     let editing = d.id.is_some();
     Dialog::new("stage-editor", d.title.clone())
         .description(if editing {
-            "Changes apply when you save. Cards already in the stage keep going."
+            "Cards already in the stage keep going."
         } else {
             "The stage joins the end of the pipeline, waiting for your approval until you say otherwise."
         })

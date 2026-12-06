@@ -327,14 +327,13 @@ pub fn toggle_select(s: &mut State, id: &'static str) {
     s.settings.open_select = if s.settings.open_select == Some(id) { None } else { Some(id) };
 }
 
+/// The page title. An empty description renders no subtitle line.
 pub fn heading(title: &str, description: &str, t: &Tokens) -> El {
-    col()
-        .key("settings-heading")
-        .w_full()
-        .gap(4.0)
-        .pb(2.0)
-        .child(label(title.to_owned(), 17.0, 600.0, t.text))
-        .child(label(description.to_owned(), 12.5, 400.0, t.dim).wrap())
+    let h = col().key("settings-heading").w_full().gap(4.0).pb(2.0).child(label(title.to_owned(), 17.0, 600.0, t.text));
+    if description.is_empty() {
+        return h;
+    }
+    h.child(label(description.to_owned(), 12.5, 400.0, t.dim).wrap())
 }
 
 pub fn panel(key: &str, t: &Tokens) -> El {
@@ -479,14 +478,11 @@ fn appearance(s: &State, t: &Tokens) -> El {
                 .focusable(true)
                 .on_press(move |s: &mut State| choose_theme(s, theme))
                 .child(preview(theme))
-                .child(row().w_full().px(2.0).child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text)).child(spacer()).child(label(if on { "✓" } else { "" }, 12.0, 600.0, t.text))),
+                .child(row().w_full().px(2.0).child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text))),
         );
     }
-    col().w_full().gap(14.0).child(heading("Appearance", "Make this workspace feel like yours.", t)).child(
-        panel("appearance-theme", t)
-            .child(title_row("Theme", None, t))
-            .child(note("Choose a palette, or follow your device's appearance.", t))
-            .child(options),
+    col().w_full().gap(14.0).child(heading("Appearance", "", t)).child(
+        panel("appearance-theme", t).child(title_row("Theme", None, t)).child(options),
     )
 }
 

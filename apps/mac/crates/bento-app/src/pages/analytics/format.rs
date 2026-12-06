@@ -112,20 +112,20 @@ pub enum Tone {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delta {
     pub text: String,
-    pub short: String,
     pub tone: Tone,
 }
 
-/// The line under a tile's figure: the change against the previous window of the same length.
-pub fn describe_delta(current: u64, previous: u64, days: i64) -> Delta {
+/// The line under a tile's figure: the change against the previous window of the same length,
+/// which the page's range line names once for every tile.
+pub fn describe_delta(current: u64, previous: u64) -> Delta {
     let diff = current as i64 - previous as i64;
-    let lead = if diff == 0 { "Same as previous".to_owned() } else { format!("{} {} vs previous", if diff > 0 { "▲" } else { "▼" }, diff.abs()) };
+    let text = if diff == 0 { "No change".to_owned() } else { format!("{} {}", if diff > 0 { "▲" } else { "▼" }, diff.abs()) };
     let tone = match diff.cmp(&0) {
         Ordering::Equal => Tone::Flat,
         Ordering::Greater => Tone::Good,
         Ordering::Less => Tone::Bad,
     };
-    Delta { text: format!("{lead} {}", days_phrase(days)), short: lead, tone }
+    Delta { text, tone }
 }
 
 /// The chart's series, one at a time.
@@ -224,15 +224,6 @@ pub fn at_midnight(start: &str) -> bool {
     parse_iso(start).is_some_and(|ms| ms.rem_euclid(DAY_MS) == 0)
 }
 
-pub fn bucket_phrase(unit: BucketUnit) -> &'static str {
-    match unit {
-        BucketUnit::SixHours => "one bar per six hours",
-        BucketUnit::Day => "one bar per day",
-        BucketUnit::Week => "one bar per week",
-        BucketUnit::Month => "one bar per month",
-    }
-}
-
 /// Which buckets get an x-axis label: about four, evenly spaced; the tip names the rest.
 pub fn axis_indices(count: usize, want: usize) -> Vec<usize> {
     if count <= want {
@@ -241,11 +232,10 @@ pub fn axis_indices(count: usize, want: usize) -> Vec<usize> {
     (0..count).step_by(count.div_ceil(want)).collect()
 }
 
-/// The chart's headline: the series' total and what one bar is.
-pub fn chart_headline(totals: &AnalyticsTotals, unit: BucketUnit, series: Series) -> String {
+/// The chart's empty line. A chart with bars says nothing: the tile above has the total.
+pub fn chart_headline(totals: &AnalyticsTotals, series: Series) -> Option<String> {
     let total = series.total(totals);
-    let noun = series.noun(total);
-    if total == 0 { format!("No {noun} in this window.") } else { format!("{total} {noun}, {}.", bucket_phrase(unit)) }
+    (total == 0).then(|| format!("No {} in this window.", series.noun(total)))
 }
 
 // Spend.
@@ -315,7 +305,7 @@ pub fn spend_figure(usd: f64) -> String {
 /// What a spend column says, including how much of it is actually known.
 pub fn format_spend(runs: u64, cost: Option<f64>, runs_without_cost: u64) -> String {
     if runs == 0 {
-        return "No runs".into();
+        return "$0".into();
     }
     let Some(cost) = cost else { return "Not reported".into() };
     let figure = spend_figure(cost);
@@ -456,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_missing_cost_is_not_formatted_as_zero() {
-        assert_eq!(spend(0, None, 0), "No runs");
+        assert_eq!(spend(0, None, 0), "$0");
         assert_eq!(spend(1, None, 0), "Not reported");
         assert_eq!(spend(3, Some(1.2), 1), "$1.20+");
         assert_eq!(spend(1, Some(0.4), 0), "$0.40");
@@ -482,7 +472,7 @@ mod tests {
     #[test]
     fn a_total_whose_every_run_was_silent_is_not_reported() {
         assert_eq!(format_total_spend(21, 21, 0.0), "Not reported");
-        assert_eq!(format_total_spend(0, 0, 0.0), "No runs");
+        assert_eq!(format_total_spend(0, 0, 0.0), "$0");
         assert_eq!(format_total_spend(64, 12, 42.18), "$42.18+");
         assert_eq!(format_total_spend(21, 0, 40.0), "$40.00");
     }
@@ -527,10 +517,9 @@ mod tests {
 
     #[test]
     fn a_delta_is_signed_against_the_previous_window_and_only_a_rise_is_good_news() {
-        assert_eq!(describe_delta(12, 8, 30), Delta { text: "▲ 4 vs previous 30 days".into(), short: "▲ 4 vs previous".into(), tone: Tone::Good });
-        assert_eq!(describe_delta(8, 12, 7), Delta { text: "▼ 4 vs previous 7 days".into(), short: "▼ 4 vs previous".into(), tone: Tone::Bad });
-        assert_eq!(describe_delta(3, 3, 14), Delta { text: "Same as previous 14 days".into(), short: "Same as previous".into(), tone: Tone::Flat });
-        assert_eq!(describe_delta(2, 1, 1).text, "▲ 1 vs previous day");
+        assert_eq!(describe_delta(12, 8), Delta { text: "▲ 4".into(), tone: Tone::Good });
+        assert_eq!(describe_delta(8, 12), Delta { text: "▼ 4".into(), tone: Tone::Bad });
+        assert_eq!(describe_delta(3, 3), Delta { text: "No change".into(), tone: Tone::Flat });
     }
 
     #[test]
@@ -567,11 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn the_headline_agrees_with_the_tile_and_says_what_a_bar_is() {
+    fn only_an_empty_chart_has_a_headline() {
         let t = AnalyticsTotals { cards_completed: 12, runs: 1, ..Default::default() };
-        assert_eq!(chart_headline(&t, BucketUnit::Day, Series::Completed), "12 cards completed, one bar per day.");
-        assert_eq!(chart_headline(&t, BucketUnit::Week, Series::Runs), "1 run finished, one bar per week.");
-        assert_eq!(chart_headline(&t, BucketUnit::Day, Series::StageMoves), "No stage moves in this window.");
+        assert_eq!(chart_headline(&t, Series::Completed), None);
+        assert_eq!(chart_headline(&t, Series::Runs), None);
+        assert_eq!(chart_headline(&t, Series::StageMoves).as_deref(), Some("No stage moves in this window."));
     }
 
     #[test]

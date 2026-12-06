@@ -33,12 +33,12 @@ fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
         lane = lane.child(rule);
     }
     for c in &l.cards {
-        lane = lane.child(card(c, s, t));
+        lane = lane.child(card(c, l, s, t));
     }
     lane
 }
 
-fn card(c: &Card, s: &State, t: &Tokens) -> El {
+fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let id = c.id.clone();
     let selected = s.selected.as_deref() == Some(&c.id);
     let mut card = col()
@@ -67,7 +67,8 @@ fn card(c: &Card, s: &State, t: &Tokens) -> El {
         card = card.child(note.wrap().max_h(48.0));
     }
     let mut foot = row().w_full().gap(8.0).center_y().child(status(c.status, t));
-    if !c.agent.is_empty() {
+    // The lane header already names its agent; a card repeats it only when it differs.
+    if !c.agent.is_empty() && c.agent != l.agent {
         foot = foot.child(label(c.agent.clone(), 11.5, 400.0, t.faint).truncate().shrink());
     }
     if let Some((number, url)) = &c.pr {

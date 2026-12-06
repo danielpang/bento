@@ -448,10 +448,10 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let mut body = col()
         .w_full()
         .px(16.0)
-        .gap(18.0)
-        .child(section("Identity", "The role this agent plays in your pipeline.", name, t))
-        .child(section("Runtime", "Choose the coding tool and the model behind it.", runtime, t))
-        .child(section("Instructions", "Define how this agent works and what it hands to the next stage.", col().w_full().gap(6.0).child(skill).child(note("Sent to the agent at the start of every run.", t)), t));
+        .gap(14.0)
+        .child(name)
+        .child(runtime)
+        .child(skill);
     if let Some(e) = &f.error {
         body = body.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("agent-error"));
     }
@@ -471,11 +471,6 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .key("agent-save"),
         );
     Dialog::new("agent-editor", f.title.clone())
-        .description(if editing {
-            "Configure the model and instructions this agent brings to every run."
-        } else {
-            "Pair a coding agent with a model. Assign it to a stage afterwards under Pipeline."
-        })
         .width(560.0)
         .fit()
         .open(true)
@@ -484,14 +479,6 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(col().key("agent-editor-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).child(body))
         .child(buttons)
         .build(k, layer);
-}
-
-fn section(title: &str, description: &str, content: El, t: &Tokens) -> El {
-    col()
-        .w_full()
-        .gap(10.0)
-        .child(col().w_full().gap(2.0).child(label(title.to_owned(), 13.0, 600.0, t.text)).child(note(description, t)))
-        .child(content)
 }
 
 /// Said while the tool is chosen, and only when the server knows: an unanswered probe stays quiet.

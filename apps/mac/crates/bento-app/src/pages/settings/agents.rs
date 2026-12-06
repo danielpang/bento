@@ -12,7 +12,6 @@ use super::connections::{self, Connections};
 use super::{Confirm, Load, Msg, Pending, heading, note, panel, state_line, title_row};
 use crate::icons;
 use crate::data;
-use crate::metal;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -149,7 +148,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(14.0)
-        .child(heading("Agents", "Pair a harness with a model, then assign that agent to a board stage or swarm role.", t))
+        .child(heading("Agents", "", t))
         .child(roster(s, t, k))
         .child(connections::view(s, t, k))
         .child(keys(s, t, k))
@@ -157,18 +156,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     let a = &s.settings.agents;
-    let count = match &a.profiles {
-        Load::Ready(p) => format!("{} configured", p.len()),
-        _ => String::new(),
-    };
     let busy = s.settings.busy;
     let add = |s: &mut State, _: &mut Tx| agent_form::open_new(s);
-    let trailing = row().gap(10.0).center_y().child(mono(count, 11.0, t.faint)).child(icons::key(&icons::PLUS, "New agent", metal::KEY, t, (!busy).then_some(add)).key("agent-new"));
-    let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(trailing), t));
+    let new = icons::button(&icons::PLUS, "New agent").variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(add).build(k).key("agent-new");
+    let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(new), t));
     match &a.profiles {
         Load::Loading => p = p.child(state_line("Loading the agents.", t)),
-        Load::Failed(e) => p = p.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
-        Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet. Add one for a board stage or swarm role.", t)),
+        Load::Failed(_) => p = p.child(label("Could not load the agents. Retry once the server is reachable.", 12.5, 450.0, t.failed).wrap()),
+        Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet.", t)),
         Load::Ready(list) => {
             for profile in list {
                 let (id, name) = (profile.id.clone(), profile.name.clone());

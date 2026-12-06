@@ -6,7 +6,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Markdown, TextArea};
 use serde_json::Value;
 
-use super::view::{act, agent_name, button, chip, dot, icon_button, key, leaf_counts};
+use super::view::{act, agent_name, button, capitalise, chip, dot, icon_button, key, leaf_counts};
 use super::words::{self, Landing, TaskAction};
 use super::{Act, Confirm, Load, Output, Selection, open_detail};
 use crate::icons;
@@ -36,24 +36,17 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
 }
 
 fn heading(name: &str, t: &Tokens) -> El {
-    label(name.to_uppercase(), 11.0, 500.0, t.faint)
+    label(name.to_owned(), 11.5, 500.0, t.faint)
 }
 
 fn queue(d: &SwarmDetail, t: &Tokens) -> El {
-    let waiting = d.landings.iter().filter(|l| matches!(l.status.as_str(), "queued" | "landing" | "conflicted")).count();
     let mut head = row().w_full().gap(8.0).center_y().child(label("Merge queue", 13.0, 600.0, t.text)).child(spacer());
-    if waiting > 0 {
-        head = head.child(label(format!("Branches: {waiting} waiting"), 11.5, 400.0, t.faint));
-    } else if let Some(branch) = &d.swarm.branch_name {
+    if let Some(branch) = &d.swarm.branch_name {
         head = head.child(mono(branch.clone(), 11.0, t.faint).truncate().shrink());
     }
     let mut c = col().key("queue").w_full().gap(8.0).pb(14.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).child(head);
     if d.landings.is_empty() {
-        return c.child(
-            label("No branches yet. Accepted work appears here before it is committed to the swarm branch.", 12.0, 400.0, t.faint)
-                .wrap()
-                .key("queue-empty"),
-        );
+        return c.child(label("No branches", 12.0, 400.0, t.faint).key("queue-empty"));
     }
     for (n, l) in d.landings.iter().enumerate() {
         let (words, tone) = words::landing_label(&l.status);
@@ -162,8 +155,7 @@ fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
                 .child(label(name, 14.0, 600.0, t.text).truncate().shrink())
                 .child(spacer())
                 .child(chip(words, tone, t)),
-        )
-        .child(label("Planner agent", 11.5, 400.0, t.faint));
+        );
     if let Some(e) = run.and_then(|r| r.error.clone()).filter(|_| run.is_some_and(|r| r.status == RunStatus::Failed)) {
         c = c.child(label(e, 12.0, 450.0, t.failed).wrap().selectable(true).key("planner-error"));
     }
@@ -176,14 +168,13 @@ fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
 }
 
 /// The console's drawer rules for one node: which controls, which is primary, and the
-/// sentence under "Next step".
+/// sentence above them.
 pub struct Controls {
     pub primary: Option<(String, Act)>,
     pub more: Vec<(String, Act)>,
     pub stop: bool,
     pub refusal: Option<&'static str>,
     pub next_step: Option<String>,
-    pub worker_active: bool,
     pub unmerged: bool,
 }
 
@@ -214,8 +205,6 @@ pub fn controls(d: &SwarmDetail, task: &SwarmTask) -> Controls {
     let can_start_over = allowed(TaskAction::Retry, leaf && !starting_over && !matches!(st, "cancelled" | "done"));
     let can_cancel = allowed(TaskAction::Cancel, st != "cancelled");
     let worker_active = leaf && st == "working" && (active || landing.is_none());
-    let retries = task.flag("retries").and_then(Value::as_u64).unwrap_or(0);
-    let so_far = |name: &str| if retries > 0 { format!("{name} ({retries} so far)") } else { name.to_owned() };
 
     #[derive(PartialEq)]
     enum P {
@@ -234,7 +223,7 @@ pub fn controls(d: &SwarmDetail, task: &SwarmTask) -> Controls {
     };
     let mut more = Vec::new();
     if can_start_over && primary != Some(P::StartOver) {
-        more.push((so_far("Retry task"), Act::StartOver));
+        more.push(("Retry task".into(), Act::StartOver));
     }
     if can_mark_done {
         more.push(("Mark done".into(), Act::MarkDone));
@@ -243,7 +232,7 @@ pub fn controls(d: &SwarmDetail, task: &SwarmTask) -> Controls {
         more.push(("Retry merge queue".into(), Act::RetryLanding));
     }
     if can_retry && primary != Some(P::Retry) {
-        more.push((if can_start_over { "Retry in the same sandbox".into() } else { so_far("Retry") }, Act::Retry));
+        more.push((if can_start_over { "Retry in the same sandbox".into() } else { "Retry".into() }, Act::Retry));
     }
     if can_cancel {
         more.push(("Cancel task".into(), Act::Cancel));
@@ -261,21 +250,21 @@ pub fn controls(d: &SwarmDetail, task: &SwarmTask) -> Controls {
         Some(r.into())
     } else if let (true, Some(b)) = (assigned_waiting, blocker) {
         Some(b)
-    } else if primary == Some(P::StartOver) {
-        Some("Start this task over in a new sandbox, or open More actions for other options.".into())
+    } else if primary == Some(P::StartOver) || active {
+        None
     } else if primary == Some(P::Retry) {
         (st == "assigned").then(|| "Start a new worker attempt.".into())
     } else if worker_active {
-        Some(if active { "The worker is running. Open Worker logs to follow its progress." } else { "Waiting for an agent to start." }.into())
+        Some("Waiting for an agent to start.".into())
     } else if !more.is_empty() {
-        Some("Open More actions for other options.".into())
+        None
     } else {
         Some("No action is available for this node.".into())
     };
     let primary = primary.map(|p| match p {
-        P::StartOver => (so_far("Retry task"), Act::StartOver),
+        P::StartOver => ("Retry task".into(), Act::StartOver),
         P::Landing => ("Retry merge queue".into(), Act::RetryLanding),
-        P::Retry => (so_far("Retry worker"), Act::Retry),
+        P::Retry => ("Retry worker".into(), Act::Retry),
     });
     Controls {
         primary,
@@ -283,7 +272,6 @@ pub fn controls(d: &SwarmDetail, task: &SwarmTask) -> Controls {
         stop: leaf && active,
         refusal,
         next_step,
-        worker_active,
         unmerged: leaf && (landing.is_some() || st == "landed"),
     }
 }
@@ -317,7 +305,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
                 .center_y()
                 .child(label(kicker, 11.5, 500.0, t.faint))
                 .child(spacer())
-                .child(row().gap(6.0).center_y().child(lead).child(label(words, 12.0, 450.0, t.dim)).key("task-status")),
+                .child(row().gap(6.0).center_y().child(lead).child(label(capitalise(&words), 12.0, 450.0, t.dim)).key("task-status")),
         )
         .child(label(task.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).key("task-title"));
 
@@ -363,8 +351,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
     let mut actions = col()
         .key("task-actions")
         .w_full()
-        .gap(8.0)
-        .child(label(if ctl.worker_active { "Current activity" } else { "Next step" }, 12.5, 600.0, t.text));
+        .gap(8.0);
     if let Some(n) = &ctl.next_step {
         actions = actions.child(label(n.clone(), 12.0, 400.0, t.dim).wrap());
     }
@@ -384,22 +371,22 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         for (n, (name, a)) in ctl.more.iter().enumerate() {
             more = more.child(button(name.clone(), k, busy, press(*a, &task.id, ctl.unmerged)).key(format!("more-{n}")));
         }
-        actions = actions.child(label("More actions", 11.5, 500.0, t.faint)).child(more);
+        actions = actions.child(more);
     }
     c = c.child(actions);
 
-    c = c.child(heading("Description", t));
-    c = c.child(if task.description.trim().is_empty() {
-        label("The planner left this one to its title.", 12.0, 400.0, t.faint)
-    } else {
-        label(task.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).key("description")
-    });
+    if !task.description.trim().is_empty() {
+        c = c.child(heading("Description", t)).child(label(task.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).key("description"));
+    }
     if let Some(report) = task.report.as_deref().filter(|r| !r.trim().is_empty()) {
         c = c.child(heading("Report", t)).child(Markdown::new(report.to_owned()).build(k).key("report").w_full());
     }
     if task.is_leaf() {
-        c = c.child(heading("Worker logs", t));
-        if let Some(e) = task.flag("landingError").and_then(Value::as_str) {
+        let landing_error = task.flag("landingError").and_then(Value::as_str);
+        if s.swarms.output.is_some() || landing_error.is_some() {
+            c = c.child(heading("Worker logs", t));
+        }
+        if let Some(e) = landing_error {
             c = c.child(
                 col()
                     .gap(4.0)
@@ -408,23 +395,24 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
                     .child(mono(e.to_owned(), 11.0, t.faint).wrap().selectable(true)),
             );
         }
-        c = c.child(output(s.swarms.output.as_ref(), "Worker logs will appear here when this task starts.", t, k));
+        if s.swarms.output.is_some() {
+            c = c.child(output(s.swarms.output.as_ref(), "", t, k));
+        }
         c = c.child(compose(s, task, t, k));
     }
-    c.child(commits(s, task, t))
+    match commits(s, task, t) {
+        Some(commits) => c.child(commits),
+        None => c,
+    }
 }
 
-fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> El {
+/// The task's commits, or None once it is known there are none.
+fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> Option<El> {
     let mut c = col().key("commits").w_full().gap(6.0).child(heading("Commits", t));
     match s.swarms.node.as_ref().filter(|(id, _)| *id == task.id).map(|(_, l)| l) {
         None | Some(Load::Loading) => c = c.child(label("Loading.", 12.0, 400.0, t.faint)),
         Some(Load::Failed(e)) => c = c.child(label(e.clone(), 12.0, 450.0, t.failed).wrap()),
-        Some(Load::Ready(n)) if n.commits.is_empty() => {
-            c = c.child(
-                label("No commits carry this task's trailer yet. They appear here once its agent has committed, and stay after the branch lands.", 12.0, 400.0, t.faint)
-                    .wrap(),
-            )
-        }
+        Some(Load::Ready(n)) if n.commits.is_empty() => return None,
         Some(Load::Ready(n)) => {
             for (i, commit) in n.commits.iter().enumerate() {
                 c = c.child(
@@ -438,7 +426,7 @@ fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> El {
             }
         }
     }
-    c
+    Some(c)
 }
 
 fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {

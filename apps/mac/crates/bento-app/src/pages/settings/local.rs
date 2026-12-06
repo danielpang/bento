@@ -151,7 +151,7 @@ pub fn checked(s: &mut State, result: Result<usize, String>) {
                 return;
             }
             s.settings.local.running = Some(next);
-            data::restart(s, "Restarting Bento with your new settings...");
+            data::restart(s, "Restarting Bento with your new settings…");
         }
     }
 }
@@ -162,7 +162,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let l = &s.settings.local;
     let d = l.draft.unwrap_or(Options::DEFAULT);
     let changed = l.running.is_some_and(|r| r != d);
-    let mut out = col().w_full().gap(14.0).child(heading("Local Bento", "How the server on this Mac runs your agents. Each change takes effect when it restarts.", t));
+    let mut out = col().w_full().gap(14.0).child(heading("Local Bento", "", t));
     if let Some(url) = attached() {
         return out.child(panel("local-attached", t).child(note(format!("This app is connected to {url}, which was started elsewhere, so these settings do not apply to it."), t)));
     }
@@ -194,7 +194,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let beta = switch_row(
         "local-beta",
         "Try beta and experimental features",
-        "Warning beta features can cause issues.",
+        "",
         d.beta,
         false,
         |s| draft(s).beta ^= true,
@@ -226,7 +226,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         })
     };
     let action = if changed {
-        key("Restart to save these settings", metal::KEY, t, (!busy).then_some(restart)).key("local-restart")
+        key("Restart", metal::KEY, t, (!busy).then_some(restart)).key("local-restart")
     } else {
         Button::new("Restart Bento").variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(restart).build(k).key("local-restart")
     };
@@ -271,7 +271,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     out.child(
         panel("local-facts", t)
             .child(fact("Data and worktrees", data::data_dir().display().to_string(), "fact-data"))
-            .child(fact("Server address", s.conn.base_url().unwrap_or("Not connected.").to_owned(), "fact-url"))
+            .child(fact("Server address", s.conn.base_url().unwrap_or("Not connected").to_owned(), "fact-url"))
             .child(fact("Sandbox in use", in_use, "fact-sandbox")),
     )
 }
@@ -283,7 +283,10 @@ fn switch_row(id: &str, name: &str, help: &str, on: bool, disabled: bool, flip: 
         .w_full()
         .gap(16.0)
         .items_start()
-        .child(col().grow(1.0).shrink().gap(3.0).child(label(name.to_owned(), 13.0, 500.0, t.text)).child(note(help, t)))
+        .child({
+            let text = col().grow(1.0).shrink().gap(3.0).child(label(name.to_owned(), 13.0, 500.0, t.text));
+            if help.is_empty() { text } else { text.child(note(help, t)) }
+        })
         .child(Switch::new(on).label(name.to_owned()).hide_label().disabled(disabled).on_toggle(flip).build(k).key(format!("{id}-switch")))
 }
 

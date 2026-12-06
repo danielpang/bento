@@ -70,7 +70,7 @@ pub fn act(a: Act, task: Option<&str>) -> impl Fn(&mut State, &mut Tx) + 'static
     move |s: &mut State, _: &mut Tx| super::act(s, a, task.clone())
 }
 
-fn capitalise(s: &str) -> String {
+pub fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
@@ -334,23 +334,20 @@ pub fn header(d: &SwarmDetail) -> Header {
         None
     };
     let next_step = if waiting_for_plan {
-        Some(match planner.map(|r| r.status) {
-            Some(RunStatus::Failed) => "Planner failed. Open its output below, then retry.",
-            Some(RunStatus::Queued) => "Your planner is queued. The plan will appear here after it starts.",
-            Some(RunStatus::Starting) => "Preparing a workspace for the planner. Your plan will appear here once it starts.",
-            _ if planner_active => "Planner is building the task tree. Review the plan here before starting work.",
-            _ => "The plan is not ready. Message the planner to finish it.",
-        })
+        match planner.map(|r| r.status) {
+            Some(RunStatus::Failed) => Some("Planner failed. Open its output below, then retry."),
+            Some(RunStatus::Queued) => Some("Your planner is queued. The plan will appear here after it starts."),
+            Some(RunStatus::Starting) => Some("Preparing a workspace for the planner. Your plan will appear here once it starts."),
+            _ if planner_active => None,
+            _ => Some("The plan is not ready. Message the planner to finish it."),
+        }
     } else if needs_approval {
-        Some("Review the diagram, then approve the plan to start ready workers.")
+        Some("Approve the plan to start workers.")
     } else {
         None
     };
-    let still = if status == SwarmStatus::Waiting {
-        Some("This swarm is waiting for you. Open the highlighted tasks in the diagram to see what each one needs.".to_owned())
-    } else {
-        words::idle_words(d)
-    };
+    // The status chip and the planner card already say these.
+    let still = if status == SwarmStatus::Waiting || (waiting_for_plan && planner_active) { None } else { words::idle_words(d) };
     let sentence = words::paused_words(status, d.swarm.paused_reason.as_deref())
         .map(str::to_owned)
         .or(next_step.map(str::to_owned))
@@ -373,7 +370,7 @@ fn stat(name: &str, value: String, sub: String, t: &Tokens) -> El {
         .min_w(96.0)
         .child(label(name.to_owned(), 11.0, 500.0, t.faint))
         .child(if name == "Agents" { label(value, 13.0, 500.0, t.text).truncate() } else { mono(value, 13.0, t.text) })
-        .child(label(sub, 11.0, 400.0, t.faint).truncate())
+        .child(if sub.is_empty() { el() } else { label(sub, 11.0, 400.0, t.faint).truncate() })
 }
 
 fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
@@ -469,14 +466,14 @@ fn stats(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
         .w_full()
         .gap(20.0)
         .flex_wrap()
-        .child(stat("Tasks", format!("{done} / {total}"), format!("{open} open · {blocked} blocked"), t))
-        .child(stat("Agent time", words::format_elapsed(d.agent_time_ms), "Not counting waits".into(), t));
+        .child(stat("Tasks", format!("{done} / {total}"), [(open, "open"), (blocked, "blocked")].iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect::<Vec<_>>().join(" · "), t))
+        .child(stat("Agent time", words::format_elapsed(d.agent_time_ms), String::new(), t));
     let spent = sw.spent_usd();
     if spent > 0.0 || sw.budget_usd.is_some() {
         let sub = sw.budget_usd.map_or("No budget cap".to_owned(), |b| format!("{} budget", words::format_usd(b)));
         r = r.child(stat("Spend estimate", words::format_usd(spent), sub, t));
     }
-    let active = if workers > 0 { format!("{workers} active") } else { "None active".into() };
+    let active = if workers > 0 { format!("{workers} active") } else { String::new() };
     r = r.child(stat("Workers", sw.max_workers.to_string(), active, t));
     let planner = agent_name(s, sw.planner_profile_id.as_deref(), d.planner_run.as_ref().and_then(|p| p.agent.as_ref()).map_or("Swarm Planner", |a| a.name.as_str()));
     let worker = agent_name(s, sw.worker_profile_id.as_deref(), "Swarm Worker");
@@ -489,10 +486,10 @@ fn tree(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
     let compact = d.tasks.len() > 12;
     if rows.is_empty() {
         let h = header(d);
-        let text = if h.waiting_for_plan { "The task tree appears here as the planner writes it." } else { "This swarm has no tasks." };
+        let text = if h.waiting_for_plan { "No tasks yet." } else { "This swarm has no tasks." };
         return c.child(label(text, 12.5, 400.0, t.faint).key("tree-empty").mt(8.0));
     }
-    c = c.child(label("TASKS", 11.0, 500.0, t.faint).mt(10.0).mb(2.0));
+    c = c.child(label("Tasks", 11.5, 500.0, t.faint).mt(10.0).mb(2.0));
     for (n, (i, depth)) in rows.into_iter().enumerate() {
         c = c.child(task_row(s, d, &d.tasks[i], depth, n, compact, t));
     }
@@ -534,7 +531,6 @@ fn planner_card(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
                 .grow(1.0)
                 .shrink()
                 .gap(2.0)
-                .child(label("Planner agent", 11.0, 500.0, t.faint))
                 .child(label(name, 13.0, 600.0, t.text).truncate())
                 .child(label(detail, 11.5, 400.0, t.faint).truncate()),
         );
@@ -609,7 +605,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
         let (done, total) = leaf_counts(d, Some(&task.id));
         Some(label(format!("{done} of {total} done"), 11.5, 400.0, t.faint))
     } else if let Some(words) = words::diagram_attention(task, active) {
-        Some(label(words.to_owned(), 11.5, 450.0, t.gated))
+        Some(label(capitalise(words), 11.5, 450.0, t.gated))
     } else if active {
         let agent = agent_name(s, task.agent_profile_id.as_deref().or(d.swarm.worker_profile_id.as_deref()), "Swarm Worker");
         let elapsed = words::agent_started_at(d, &task.id).and_then(words::epoch_ms).map(|at| words::format_elapsed((words::now_ms() - at) as f64));
@@ -620,7 +616,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
     if let Some(sub) = sub {
         body = body.child(sub.truncate());
     }
-    r.child(lead).child(body).child(chip(&words, tone, t))
+    r.child(lead).child(body).child(chip(&capitalise(&words), tone, t))
 }
 
 fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
@@ -638,21 +634,24 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
     let status = words::status_of(&d.swarm);
     let run = d.planner_run.as_ref().map(|r| r.status);
     let helper = if status == SwarmStatus::Paused {
-        "Your message waits until the swarm resumes."
+        Some("Your message waits until the swarm resumes.")
     } else if run == Some(RunStatus::Running) {
-        "Your message reaches the planner when its current turn ends."
+        Some("Your message reaches the planner when its current turn ends.")
     } else if matches!(run, Some(RunStatus::Queued | RunStatus::Starting)) {
-        "Your message waits for this planner run to start."
+        Some("Your message waits for this planner run to start.")
     } else {
-        "Your message starts another planner turn."
+        None
     };
     let send_button = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("planner-send");
-    col()
+    let c = col()
         .key("planner-compose")
         .w_full()
         .gap(6.0)
-        .child(row().w_full().gap(8.0).items_end().child(col().grow(1.0).shrink().child(field)).child(send_button))
-        .child(label(helper, 11.5, 400.0, t.faint))
+        .child(row().w_full().gap(8.0).items_end().child(col().grow(1.0).shrink().child(field)).child(send_button));
+    match helper {
+        Some(h) => c.child(label(h, 11.5, 400.0, t.faint)),
+        None => c,
+    }
 }
 
 #[cfg(test)]
