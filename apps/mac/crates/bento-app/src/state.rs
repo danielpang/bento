@@ -55,19 +55,52 @@ pub struct Transcript {
     pub sent: Vec<String>,
 }
 
+/// The New card chat: one message, whose first line names the card.
 pub struct NewCard {
-    pub title: TextEdit,
-    pub description: TextEdit,
+    pub message: TextEdit,
     pub busy: bool,
     pub error: Option<String>,
 }
 
 impl NewCard {
     pub fn new() -> NewCard {
-        let mut title = TextEdit::new("");
-        title.focused = true;
-        NewCard { title, description: TextEdit::new(""), busy: false, error: None }
+        let mut message = TextEdit::new("");
+        message.focused = true;
+        NewCard { message, busy: false, error: None }
     }
+
+    /// The card's title and description, read from the message.
+    pub fn parts(&self) -> (String, String) {
+        split_message(&self.message.text)
+    }
+}
+
+/// A title longer than this is cut to its first sentence, or failing that, at a word.
+pub const TITLE_MAX: usize = 80;
+
+/// The first line is the title and the rest the description. A long first line is cut to its
+/// first sentence; when even that is too long the title is cut at a word and the description
+/// keeps the whole message, so nothing written is lost.
+pub fn split_message(text: &str) -> (String, String) {
+    let text = text.trim();
+    let (first, rest) = text.split_once('\n').map_or((text, ""), |(a, b)| (a.trim(), b.trim()));
+    if first.chars().count() <= TITLE_MAX {
+        return (first.to_owned(), rest.to_owned());
+    }
+    let sentence = first.char_indices().find_map(|(i, ch)| {
+        let end = i + ch.len_utf8();
+        let ends = matches!(ch, '.' | '!' | '?') && first[end..].starts_with(char::is_whitespace);
+        ends.then(|| (&first[..end], first[end..].trim()))
+    });
+    if let Some((title, more)) = sentence.filter(|(title, _)| title.chars().count() <= TITLE_MAX) {
+        let description = [more, rest].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+        return (title.to_owned(), description);
+    }
+    let mut cut = first.char_indices().nth(TITLE_MAX).map_or(first.len(), |(i, _)| i);
+    if let Some(space) = first[..cut].rfind(char::is_whitespace) {
+        cut = space;
+    }
+    (format!("{}…", first[..cut].trim_end()), text.to_owned())
 }
 
 pub struct Toast {
@@ -180,6 +213,22 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_line_names_the_card() {
+        let parts = split_message;
+        assert_eq!(parts("  Add a rate limit  "), ("Add a rate limit".into(), String::new()));
+        assert_eq!(parts("Add a rate limit\n\n100 a minute.\nLeave webhooks."), ("Add a rate limit".into(), "100 a minute.\nLeave webhooks.".into()));
+        let long = "Add a rate limit to the public API. Limit each API key to 100 requests a minute and leave the webhooks alone.";
+        assert_eq!(parts(long), ("Add a rate limit to the public API.".into(), "Limit each API key to 100 requests a minute and leave the webhooks alone.".into()));
+        let run_on = "word ".repeat(30);
+        let (title, description) = parts(&run_on);
+        assert!(title.ends_with('…') && title.chars().count() <= TITLE_MAX + 1, "{title}");
+        assert_eq!(description, run_on.trim());
+        // A decimal point is not the end of a sentence.
+        let (title, _) = parts(&format!("Bump to 2.5 {}", "x".repeat(90)));
+        assert!(title.starts_with("Bump to 2.5"), "{title}");
+    }
 
     #[test]
     fn toasts_age_out_and_cap_at_three() {

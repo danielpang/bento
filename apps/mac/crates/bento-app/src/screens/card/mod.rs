@@ -38,7 +38,7 @@ pub enum Dialog {
     Move,
 }
 
-/// The New card dialog's choice of starting an agent at once, kept between cards.
+/// The New card chat's choice of starting an agent at once, kept between cards.
 pub struct StartNow {
     pub on: bool,
     pub cli: &'static str,

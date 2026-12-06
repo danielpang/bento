@@ -120,8 +120,15 @@ pub fn empty(s: &mut State) {
 
 pub fn new_card(s: &mut State) {
     board(s);
+    s.new_card = Some(NewCard::new());
+}
+
+pub fn new_card_typed(s: &mut State) {
+    board(s);
     let mut form = NewCard::new();
-    form.title = rune::TextEdit::new("Add a rate limit to the public API");
+    form.message = rune::TextEdit::new(
+        "Add a rate limit to the public API\nLimit each API key to 100 requests a minute on the public routes. Return 429 with a Retry-After header. Leave the webhooks alone.",
+    );
     s.new_card = Some(form);
 }
 
