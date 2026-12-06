@@ -6,7 +6,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Markdown, TextArea};
 use serde_json::Value;
 
-use super::view::{act, agent_name, button, chip, dot, key, leaf_counts};
+use super::view::{act, agent_name, button, chip, dot, icon_button, key, leaf_counts};
 use super::words::{self, Landing, TaskAction};
 use super::{Act, Confirm, Load, Output, Selection, open_detail};
 use crate::icons;
@@ -169,7 +169,7 @@ fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
     }
     let mut bar = row().gap(8.0).flex_wrap();
     if active {
-        bar = bar.child(button("Stop", k, s.swarms.busy, act(Act::StopPlanner, None)).key("stop-planner"));
+        bar = bar.child(icon_button(&icons::STOP, "Stop planner", k, s.swarms.busy, act(Act::StopPlanner, None)).key("stop-planner"));
     }
     c = c.child(bar).child(heading("Planner output", t));
     c.child(output(s.swarms.output.as_ref(), "The planner's output appears here once it starts.", t, k))
@@ -376,7 +376,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         bar = bar.child(key(name, t, (!busy).then(|| press(*a, &task.id, ctl.unmerged))).key("task-primary"));
     }
     if ctl.stop {
-        bar = bar.child(button("Stop", k, busy, act(Act::StopWorker, Some(&task.id))).key("stop-worker"));
+        bar = bar.child(icon_button(&icons::STOP, "Stop worker", k, busy, act(Act::StopWorker, Some(&task.id))).key("stop-worker"));
     }
     actions = actions.child(bar);
     if !ctl.more.is_empty() {

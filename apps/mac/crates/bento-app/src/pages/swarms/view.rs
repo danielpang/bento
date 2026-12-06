@@ -2,7 +2,7 @@
 
 use bento_client::{RunStatus, SwarmDetail, SwarmRow, SwarmTask};
 use rune::{Align, Cx, El, ScrollSpec, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, TextArea};
 
 use super::words::{self, SwarmStatus};
 use super::{Act, Load, Selection};
@@ -60,6 +60,11 @@ pub fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut Stat
     Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
 }
 
+/// An action with a sign everyone reads, as an icon named `name`.
+pub fn icon_button(glyph: &'static rune::Icon, name: &str, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    icons::button(glyph, name).variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
+}
+
 pub fn act(a: Act, task: Option<&str>) -> impl Fn(&mut State, &mut Tx) + 'static {
     let task = task.map(str::to_owned);
     move |s: &mut State, _: &mut Tx| super::act(s, a, task.clone())
@@ -111,7 +116,7 @@ fn failed(key: &str, e: &str, t: &Tokens, k: &Kit, retry: impl Fn(&mut State, &m
         .center()
         .gap(12.0)
         .child(label(e.to_owned(), 13.0, 450.0, t.failed).wrap().align(Align::Center).max_w(440.0).selectable(true))
-        .child(button("Retry", k, false, retry).key("retry"))
+        .child(icon_button(&icons::RETRY, "Retry", k, false, retry).key("retry"))
 }
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {
@@ -383,15 +388,26 @@ fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
         .key("back");
     let mut actions = row().gap(8.0).center_y();
     if status == SwarmStatus::Planning && h.planner_active {
-        actions = actions.child(button("Pause planner", k, busy, act(Act::Pause, None)).key("pause"));
+        actions = actions.child(icon_button(&icons::PAUSE, "Pause planner", k, busy, act(Act::Pause, None)).key("pause"));
     } else if matches!(status, SwarmStatus::Running | SwarmStatus::Waiting) {
-        actions = actions.child(button("Pause work", k, busy, act(Act::Pause, None)).key("pause"));
+        actions = actions.child(icon_button(&icons::PAUSE, "Pause work", k, busy, act(Act::Pause, None)).key("pause"));
     }
     if words::can_stop(status) {
-        actions = actions.child(button("Stop swarm", k, busy, act(Act::Stop, None)).key("stop"));
+        actions = actions.child(icon_button(&icons::STOP, "Stop swarm", k, busy, act(Act::Stop, None)).key("stop"));
     }
     if let Some((name, a)) = h.primary {
-        actions = actions.child(key(name, t, (!busy).then(|| act(a, None))).key("primary"));
+        // Resume and retry have a sign; approving a plan is a decision, and keeps its words.
+        let glyph = match a {
+            Act::Start if name == "Resume work" => Some(&icons::PLAY),
+            Act::RetryPlanner => Some(&icons::RETRY),
+            _ => None,
+        };
+        let press = (!busy).then(|| act(a, None));
+        let primary = match glyph {
+            Some(g) => icons::key(g, name, metal::KEY, t, press),
+            None => key(name, t, press),
+        };
+        actions = actions.child(primary.key("primary"));
     }
     let title = row()
         .w_full()
