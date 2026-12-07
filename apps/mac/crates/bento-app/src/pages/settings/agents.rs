@@ -162,7 +162,27 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(new), t));
     match &a.profiles {
         Load::Loading => p = p.child(state_line("Loading the agents.", t)),
-        Load::Failed(_) => p = p.child(label("Could not load the agents. Retry once the server is reachable.", 12.5, 450.0, t.failed).wrap()),
+        Load::Failed(e) => {
+            let retry = |s: &mut State| {
+                s.settings.agents.profiles = Load::Loading;
+                reload_profiles(s);
+            };
+            p = p.child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(label("Could not load the agents.", 12.5, 450.0, t.failed))
+                            .child(note(e.clone(), t).selectable(true)),
+                    )
+                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(retry).build(k).key("agents-retry")),
+            );
+        }
         Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet.", t)),
         Load::Ready(list) => {
             for profile in list {

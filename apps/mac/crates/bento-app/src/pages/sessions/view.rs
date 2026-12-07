@@ -11,6 +11,7 @@ use crate::data;
 use crate::metal::{self, orb, ring};
 use crate::model::LaneKind;
 use crate::pages;
+use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono};
@@ -290,11 +291,16 @@ fn transcript(o: &Open, t: &Tokens, k: &Kit) -> El {
         .child(c)
 }
 
-/// The sentence under the composer, said only for a live session, where a message does
-/// something the placeholder cannot say.
+/// The sentence under the composer, said wherever a message does something the placeholder
+/// cannot say: an idle card starts a new run, which costs, and a live session takes it mid turn.
 fn hint(o: &Open) -> Option<String> {
     if !o.run_active() {
-        return None;
+        let resumes = o.latest_agent().is_none_or(|a| !matches!(a.cli.as_str(), "pool" | "dsh"));
+        return Some(if resumes {
+            "Nothing is running. Your message starts a new run, in the same conversation.".into()
+        } else {
+            "Nothing is running. Your message starts a new run, with a compacted transcript of this conversation.".into()
+        });
     }
     let name = o.latest_agent().map_or("This agent".to_owned(), |a| a.name.clone());
     match o.live_kind() {
@@ -467,6 +473,12 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         .child(field("Runs", text(runs.len().to_string())))
         .child(field("Cost", text(cost)))
         .child(field("Tokens", text(tokens)));
+    let mut files = col().key("session-files").w_full().gap(2.0).child(label("Files changed", 11.0, 500.0, t.faint).pb(4.0));
+    match &o.changes {
+        None => files = files.child(note("Loading the changes.", t)),
+        Some(c) if changes::is_empty(c) => files = files.child(label("No changes yet.", 12.5, 400.0, t.faint)),
+        Some(c) => files = files.child(changes::files(c, t, show_file)),
+    }
     Some(
         col()
             .key("session-inspector")
@@ -476,8 +488,20 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
             .gap(18.0)
             .child(head)
             .child(facts)
+            .child(files)
             .scroll(ScrollSpec { stick_bottom: false }),
     )
+}
+
+/// A file picked in the inspector opens the Changes pane at that file.
+fn show_file(s: &mut State, path: &str, tx: &mut Tx) {
+    let p = &mut s.sessions;
+    if let Some(o) = p.open.as_mut().filter(|o| o.has_diff()) {
+        o.pane = Pane::Changes;
+        if let Some(i) = p.diff.file_index(path) {
+            p.diff.scroll_to_file(i, tx);
+        }
+    }
 }
 
 pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit) -> Option<El> {

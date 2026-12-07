@@ -442,9 +442,10 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
     let p = &s.settings.providers;
     let busy = p.busy;
     let id = provider.id.clone();
-    let title = format!("{} API key", provider.name);
+    let title = format!("{}: Your API key", provider.name);
     let mut f = panel(&format!("custom-provider-key-{id}"), t)
-        .child(title_row(&title, None, t));
+        .child(title_row(&title, None, t))
+        .child(note("Only you can use this key. Your stage runs use it before a shared key.", t));
     if provider.has_api_key {
         f = f.child(note("A shared organization key is also available.", t));
     }
@@ -529,7 +530,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
             format!("Remove {name}?"),
             "Agents using this provider will stop running until another provider is selected. This provider ID cannot be reused.",
         ),
-        Removing::Key { name, .. } => (format!("Remove the {name} API key?"), "Agents using this provider stop running until a key is saved again."),
+        Removing::Key { name, .. } => (format!("Remove your {name} API key?"), "Agents using this provider stop running until a key is saved again."),
     };
     let busy = p.busy;
     let close = |s: &mut State| page(s).removing = None;

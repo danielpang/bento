@@ -41,7 +41,8 @@ fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
 fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let id = c.id.clone();
     let selected = s.selected.as_deref() == Some(&c.id);
-    // Failed and finished cards say so with their border; running and gated ones with metal.
+    // Running and gated cards say so with metal, a failed one with its pill; a finished one's
+    // border agrees. VoiceOver hears the state with the title.
     let edge = match c.status {
         Status::Failed => t.failed.mix(t.panel, 0.45),
         Status::Succeeded => t.succeeded.mix(t.panel, 0.45),
@@ -57,7 +58,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .fill(if selected { t.raised } else { t.panel })
         .border(1.0, edge)
         .role("button")
-        .label(c.title.clone())
+        .label(spoken(c, s.card.asks(c)))
         .focusable(true)
         .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
@@ -98,14 +99,30 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     if empty { card } else { card.child(foot) }
 }
 
-/// The one status signal a card carries: its border or metal for a state with a colour of its
-/// own, and a pill only for one without (idle).
+/// The pill a card carries: idle and failed say so in words. Running and gated cards carry
+/// metal and a Review key, and a finished one sits in Completed, so a pill would repeat them.
 pub fn pill_word(st: Status, has_run: bool) -> Option<&'static str> {
     match st {
         Status::Idle if has_run => Some("Idle"),
         Status::Idle => Some("Not started"),
-        Status::Running | Status::Gated | Status::Failed | Status::Succeeded => None,
+        Status::Failed => Some("Failed"),
+        Status::Running | Status::Gated | Status::Succeeded => None,
     }
+}
+
+/// What VoiceOver reads for a card: its title and its state, which the board shows by colour
+/// and metal as much as by words.
+pub fn spoken(c: &Card, asks: bool) -> String {
+    let state = match c.status {
+        _ if asks => "waiting for your answer",
+        Status::Idle if c.run_status.is_some() => "idle",
+        Status::Idle => "not started",
+        Status::Running => "running",
+        Status::Gated => "ready for review",
+        Status::Failed => "failed",
+        Status::Succeeded => "finished",
+    };
+    format!("{}, {state}", c.title)
 }
 
 fn pill(word: &str, st: Status, t: &Tokens) -> El {
@@ -139,10 +156,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_state_without_a_colour_gets_a_pill() {
+    fn idle_and_failed_cards_say_so_in_words() {
         assert_eq!(pill_word(Status::Idle, false), Some("Not started"));
         assert_eq!(pill_word(Status::Idle, true), Some("Idle"));
-        for st in [Status::Running, Status::Gated, Status::Failed, Status::Succeeded] {
+        assert_eq!(pill_word(Status::Failed, true), Some("Failed"));
+        for st in [Status::Running, Status::Gated, Status::Succeeded] {
             assert_eq!(pill_word(st, true), None);
         }
     }

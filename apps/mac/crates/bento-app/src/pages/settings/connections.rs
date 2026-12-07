@@ -270,20 +270,22 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
             p = p.child(col().w_full().pl(17.0).child(login(c, l, t, k)));
         }
         if provider == "anthropic"
-            && let Some(m) = &c.machine
+            && c.machine.is_some()
         {
-            p = p.child(claude(s, m, t, k));
+            p = p.child(claude(s, t, k));
         }
+    }
+    // Sharing this machine's logins covers every agent CLI, not one subscription, so it is a
+    // row of its own, and its warning shows whenever it is on.
+    if let Some(m) = c.machine.as_ref().filter(|m| m.can_share_machine_login != Some(false)) {
+        p = p.child(line(t)).child(machine(s, m, t, k));
     }
     p
 }
 
-/// What else gives agents Claude: a saved token, or this machine's login when it is shared.
+/// What else gives agents Claude: a saved token.
 fn other_way(s: &State) -> Option<&'static str> {
-    let m = s.settings.agents.connections.machine.as_ref()?;
-    if m.share_agent_auth {
-        return Some("Using this machine's login");
-    }
+    s.settings.agents.connections.machine.as_ref()?;
     match &s.settings.agents.secrets {
         Load::Ready(list) if saved_secret(list, TOKEN).is_some() => Some("Token saved"),
         _ => None,
@@ -404,20 +406,21 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
     b
 }
 
-/// "Other ways to connect Claude": a `claude setup-token` token, and this machine's own login.
-fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
+/// "Use a Claude token instead": a `claude setup-token` token, for a Claude account that is not
+/// connected here.
+fn claude(s: &State, t: &Tokens, k: &Kit) -> El {
     let open = s.settings.agents.connections.other_open;
-    let mut section = Collapsible::new("Other ways to connect Claude", open)
+    let mut section = Collapsible::new("Use a Claude token instead", open)
         .ghost()
         .arrow_always()
         .on_toggle(|s: &mut State| s.settings.agents.connections.other_open ^= true);
     if open {
-        section = section.child(other_ways(s, m, t, k));
+        section = section.child(token(s, t, k));
     }
     col().key("agents-claude").w_full().pl(17.0).child(section.build(k))
 }
 
-fn other_ways(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
+fn token(s: &State, t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
     let saved = match &s.settings.agents.secrets {
         Load::Ready(list) => saved_secret(list, TOKEN).map(|x| x.hint.clone().unwrap_or_else(|| "saved".into())),
@@ -476,16 +479,25 @@ fn other_ways(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
     if let Some(hint) = saved {
         p = p.child(mono(format!("Saved ({hint})."), 12.0, t.dim).key("token-saved"));
     }
-    if m.can_share_machine_login == Some(false) {
-        return p;
-    }
+    p
+}
+
+/// What VoiceOver and the row say about sharing this machine's logins.
+pub fn machine_line(sharing: bool, who: &str) -> String {
+    let state = if sharing { "On" } else { "Off" };
+    format!("Claude Code, Codex and the other agent CLIs signed in on this Mac · {state} · {who}")
+}
+
+/// This machine's own logins, lent to every agent's sandbox while sharing is on.
+fn machine(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
+    let busy = s.settings.busy;
     let who = match &m.claude {
         Some(c) if c.logged_in => {
             let email = c.email.as_ref().map(|e| format!(" as {e}")).unwrap_or_default();
             let plan = c.subscription_type.as_ref().map(|p| format!(" on a {p} plan")).unwrap_or_default();
-            format!("Signed in{email}{plan}.")
+            format!("Claude Code is signed in{email}{plan}.")
         }
-        _ => "None found yet. Run claude auth login here, then reopen this panel.".into(),
+        _ => "Claude Code is not signed in. Run claude auth login here, then reopen this panel.".into(),
     };
     let share = !m.share_agent_auth;
     let toggle = move |s: &mut State, _: &mut Tx| {
@@ -494,34 +506,55 @@ fn other_ways(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
             s.settings.busy = false;
         }
     };
-    p = p.child(
-        row()
-            .key("machine-login")
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(note(format!("Use this machine's Claude Code login, so no token is needed. {who}"), t).grow(1.0).shrink())
-            .child(
-                Button::new(if m.share_agent_auth { "Stop using it" } else { "Use it" })
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(busy || m.pinned_by_env)
-                    .on_press_tx(toggle)
-                    .build(k)
-                    .key("machine-share"),
-            ),
-    );
+    let tone = if m.share_agent_auth { t.gated } else { t.idle };
+    let row = row()
+        .key("machine-login")
+        .w_full()
+        .py(2.0)
+        .gap(10.0)
+        .center_y()
+        .child(el().size(7.0, 7.0).radius(3.5).fill(tone))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .gap(2.0)
+                .child(label("This Mac's logins", 13.0, 550.0, t.text))
+                .child(note(machine_line(m.share_agent_auth, &who), t)),
+        )
+        .child(
+            Button::new(if m.share_agent_auth { "Stop sharing" } else { "Share" })
+                .variant(ButtonVariant::Neutral)
+                .disabled(busy || m.pinned_by_env)
+                .on_press_tx(toggle)
+                .build(k)
+                .key("machine-share"),
+        );
+    let mut c = col().key("machine").w_full().gap(8.0).child(row);
     if m.pinned_by_env {
-        p = p.child(note("BENTO_SHARE_AGENT_AUTH is set, so this is decided when the server starts.", t));
+        c = c.child(note("BENTO_SHARE_AGENT_AUTH is set, so this is decided when the server starts.", t).pl(17.0));
     }
     if m.share_agent_auth {
-        p = p.child(label("Sharing is on. An agent can read anything its sandbox can, so use it only on repositories you trust.", 12.0, 450.0, t.gated).wrap().key("machine-share-warning"));
+        c = c.child(
+            label("Sharing is on. Every agent sandbox gets these logins, and an agent can read anything its sandbox can, so use it only on repositories you trust.", 12.0, 450.0, t.gated)
+                .wrap()
+                .pl(17.0)
+                .key("machine-share-warning"),
+        );
     }
-    p
+    c
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_machine_row_names_every_cli_it_shares() {
+        let line = machine_line(true, "Claude Code is signed in.");
+        assert!(line.contains("Codex") && line.contains("· On ·"), "{line}");
+        assert!(machine_line(false, "").contains("· Off ·"));
+    }
 
     #[test]
     fn a_row_says_its_tools_and_standing() {

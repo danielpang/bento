@@ -16,10 +16,12 @@ use crate::theme::{Tokens, label, mono};
 
 pub struct Form {
     goal: TextEdit,
+    /// Empty names the swarm from its goal.
+    name: TextEdit,
     budget: TextEdit,
     time_limit: TextEdit,
     workers: u32,
-    /// The budget and time limit are showing.
+    /// The name, budget and time limit are showing.
     limits: bool,
     busy: bool,
     error: Option<String>,
@@ -29,7 +31,7 @@ impl Form {
     pub fn new() -> Form {
         let mut goal = TextEdit::new("");
         goal.focused = true;
-        Form { goal, budget: TextEdit::new(""), time_limit: TextEdit::new(""), workers: 2, limits: false, busy: false, error: None }
+        Form { goal, name: TextEdit::new(""), budget: TextEdit::new(""), time_limit: TextEdit::new(""), workers: 2, limits: false, busy: false, error: None }
     }
 
     /// A written goal, for a scene.
@@ -92,8 +94,10 @@ pub fn submit(s: &mut State) {
         }
         other => other.and_then(Result::ok),
     };
-    // Swarm settings renames it once it exists, as in the console.
-    let name = name_from_goal(&goal);
+    let name = match form.name.text.trim() {
+        "" => name_from_goal(&goal),
+        n => n.to_owned(),
+    };
     let input = NewSwarm {
         project_id: project,
         title: name,
@@ -179,7 +183,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(step("−", -1, f.workers > 1).key("fewer-workers"))
         .child(mono(f.workers.to_string(), 12.5, t.text).key("workers"))
         .child(step("+", 1, f.workers < MAX_WORKERS).key("more-workers"));
-    let limits = Button::new(if f.limits { "Hide limits" } else { "Limits" })
+    let limits = Button::new(if f.limits { "Hide options" } else { "Options" })
         .variant(ButtonVariant::Ghost)
         .disabled(f.busy)
         .on_press(|s: &mut State| form(s).limits = !form(s).limits)
@@ -196,12 +200,12 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(icons::send("Create swarm", t, ready.then_some(go)).key("new-swarm-create"));
     let mut card = composer("new-swarm-composer", t).child(goal);
     if f.limits {
-        let small = |title: &str, placeholder: &str, field: fn(&mut State) -> &mut TextEdit, edit: &TextEdit, key: &str| {
+        let small = |title: &str, placeholder: &str, field: fn(&mut State) -> &mut TextEdit, edit: &TextEdit, key: &str, width: f32| {
             row().gap(8.0).center_y().child(label(title.to_owned(), 12.0, 500.0, t.faint)).child(
                 TextInput::new(edit)
                     .label(title)
                     .placeholder(placeholder)
-                    .width(Some(120.0))
+                    .width(Some(width))
                     .disabled(f.busy)
                     .on_edit(field)
                     .on_submit(go)
@@ -216,8 +220,9 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
                 .gap(16.0)
                 .center_y()
                 .flex_wrap()
-                .child(small("Budget (USD)", "No cap", |s| &mut form(s).budget, &f.budget, "new-swarm-budget"))
-                .child(small("Time limit (min)", "No limit", |s| &mut form(s).time_limit, &f.time_limit, "new-swarm-time")),
+                .child(small("Name", "From the goal", |s| &mut form(s).name, &f.name, "new-swarm-name", 220.0))
+                .child(small("Budget (USD)", "No cap", |s| &mut form(s).budget, &f.budget, "new-swarm-budget", 120.0))
+                .child(small("Time limit (min)", "No limit", |s| &mut form(s).time_limit, &f.time_limit, "new-swarm-time", 120.0)),
         );
     }
     card = card.child(controls);
