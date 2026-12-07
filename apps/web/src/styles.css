@@ -3550,7 +3550,6 @@ a.pr-row:hover .pr-external {
 .skeleton-card {
   background: var(--panel-raised);
   border: 1px solid var(--line);
-  border-left: 2px solid var(--line-bright);
   border-radius: var(--radius-lg);
   padding: 14px 12px 12px;
   display: flex;
@@ -3628,7 +3627,6 @@ a.pr-row:hover .pr-external {
   padding: 14px;
   background: var(--panel-raised);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-bright);
   border-radius: 10px;
   box-shadow: 0 6px 22px var(--shadow-1);
   overflow: hidden;
@@ -7319,7 +7317,6 @@ button.lane-agent[data-saving] {
 .settings-navigation .tab-on {
   background: var(--panel-raised);
   border-color: var(--line);
-  box-shadow: inset 2px 0 0 var(--brand);
   color: var(--text);
 }
 .settings-navigation .tab::after { display: none; }
@@ -7548,7 +7545,6 @@ button.lane-agent[data-saving] {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line-bright);
-  border-left: 3px solid var(--text-dim);
   border-radius: var(--radius);
   background: var(--panel-raised);
   box-shadow: 0 6px 20px var(--shadow-2);
@@ -7559,16 +7555,11 @@ button.lane-agent[data-saving] {
 }
 
 .toast[data-tone="error"] {
-  border-left-color: var(--failed);
-}
-
-.toast[data-tone="info"] {
-  border-left-color: var(--succeeded);
+  border-color: color-mix(in srgb, var(--failed) 60%, var(--line));
 }
 
 /* The reload prompt after a deploy. */
 .toast[data-tone="update"] {
-  border-left-color: var(--brand);
   align-items: center;
 }
 
@@ -9369,21 +9360,18 @@ a.hours-person-name:hover {
   width: min(100%, 420px);
   padding: 17px 19px 18px;
   border: 1px solid var(--line-bright);
-  border-left: 3px solid var(--running);
   border-radius: 10px;
   background: color-mix(in srgb, var(--panel-raised) 92%, var(--running));
   box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 80%, transparent);
 }
 
 .swarm-planner-step[data-state="succeeded"] {
-  border-left-color: var(--succeeded);
   background: var(--panel-raised);
 }
 
 .swarm-planner-step[data-state="failed"] {
   width: min(100%, 520px);
   border-color: color-mix(in srgb, var(--failed) 60%, var(--line));
-  border-left-color: var(--failed);
   background: color-mix(in srgb, var(--failed) 7%, var(--panel-raised));
 }
 
@@ -9515,46 +9503,30 @@ a.hours-person-name:hover {
   /* One step softer than the controls inside it, the same as a card
      on the pipeline board. */
   border-radius: 8px;
-  border-left: 3px solid var(--idle);
   color: var(--text);
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
 
-.swarm-node[data-state="running"] .swarm-node-face {
-  border-left-color: var(--running);
-}
-.swarm-node[data-state="succeeded"] .swarm-node-face {
-  border-left-color: var(--succeeded);
-}
-.swarm-node[data-state="failed"] .swarm-node-face {
-  border-left-color: var(--failed);
-}
-.swarm-node[data-state="gated"] .swarm-node-face {
-  border-left-color: var(--gated);
-}
-
 /*
  * Attention, painted over the status rather than instead of it.
  *
- * The left rule still says what the node is doing; the outline says
- * somebody should look. That is why a long running worker can be blue
- * and yellow at once, and why switching to the outline keeps both.
+ * The status line still says what the node is doing; the outline says
+ * somebody should look.
  */
 .swarm-node[data-attention] .swarm-node-face {
   border-color: var(--gated);
   background: color-mix(in srgb, var(--gated) 7%, var(--panel-raised));
 }
 
-/* A running agent keeps the pipeline card's blue edge and halo. The
-   warning remains on its yellow label instead of masking that motion. */
+/* A running agent keeps the pipeline card's halo. The warning remains
+   on its yellow label instead of masking that motion. */
 .swarm-node[data-agent-active] {
   z-index: 2;
 }
 
 .swarm-node[data-agent-active] .swarm-node-face {
   border-color: var(--line);
-  border-left: 2px solid var(--running);
   background: var(--panel-raised);
 }
 
@@ -9728,7 +9700,6 @@ a.hours-person-name:hover {
 
 .swarm-row[data-agent-active] {
   z-index: 2;
-  border-left: 2px solid var(--running);
   background: var(--panel);
 }
 
@@ -10231,10 +10202,6 @@ a.hours-person-name:hover {
   overflow: hidden;
 }
 
-.related-card[data-role="parent"] {
-  border-left: 2px solid var(--brand);
-}
-
 /* The card this view was opened from, so it is findable in its group. */
 .related-card[data-current] {
   box-shadow: 0 0 0 1px var(--brand);
@@ -10550,16 +10517,14 @@ a.hours-person-name:hover {
 .swarm-paused {
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--gated);
   border-radius: var(--radius);
   background: var(--panel);
 }
 
 .swarm-attention-note {
   padding: 8px 10px;
-  border-left: 3px solid var(--gated);
   background: color-mix(in srgb, var(--gated) 8%, transparent);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-radius: var(--radius);
 }
 
 /* Why the planner withdrew a task, and what took its place. */
@@ -12313,7 +12278,6 @@ a.hours-person-name:hover {
   gap: 4px 10px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--gated);
   border-radius: var(--radius);
   background: var(--panel);
   font-size: 12px;
