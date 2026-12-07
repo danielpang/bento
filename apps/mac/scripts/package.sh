@@ -8,6 +8,10 @@
 # BENTO_NODE_BINARY picks the node to bundle (default: the `node` on PATH, which must be 22 or
 # later and an official build that links only system libraries). BENTO_RELEASE_TAG (v1.2.3) sets
 # the version, as it does for the Electron app. Sign it with scripts/sign.sh.
+#
+# Sparkle.framework (scripts/sparkle.sh) goes in Contents/Frameworks. A stable version (1.2.3)
+# with a public key in scripts/sparkle-public-key (or BENTO_SPARKLE_PUBLIC_KEY) also gets the
+# update feed for its architecture; any other build does not check for updates.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,8 +41,13 @@ tag=${BENTO_RELEASE_TAG:-$(git -C "$repo" describe --tags --match 'v[0-9]*.[0-9]
 version=$("$node_bin" "$repo/scripts/release-version.mjs" "$tag")
 
 rm -rf "$out"
-mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
+mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources" "$out/Contents/Frameworks"
 cp "$here/target/release/bento-mac" "$out/Contents/MacOS/bento-mac"
+# ditto keeps the framework's symlinks. The XPC services are for sandboxed apps, which Bento is
+# not (Sparkle's sandboxing guide, "Removing XPC Services"); sign.sh signs what is left.
+sparkle=$("$here/scripts/sparkle.sh")
+ditto "$sparkle/Sparkle.framework" "$out/Contents/Frameworks/Sparkle.framework"
+rm -rf "$out/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$out/Contents/Frameworks/Sparkle.framework/XPCServices"
 # ditto keeps the symlinks the Postgres libraries were thinned to.
 ditto "$dist" "$out/Contents/Resources/sidecar"
 cp "$node_bin" "$out/Contents/Resources/sidecar/bin/node"
@@ -53,6 +62,29 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$set_dir" -o "$out/Contents/Resources/Bento.icns"
 rm -rf "$(dirname "$set_dir")"
+
+case "$(lipo -archs "$out/Contents/MacOS/bento-mac")" in
+  arm64) arch=arm64 ;;
+  x86_64) arch=x64 ;;
+  *) echo "Expected a single architecture binary." >&2; exit 1 ;;
+esac
+public_key=${BENTO_SPARKLE_PUBLIC_KEY:-$(tr -d ' \n' < "$here/scripts/sparkle-public-key" 2>/dev/null || true)}
+# Sparkle reads these (its customization guide); crates/bento-app/src/updates.rs checks the
+# feed is this one and turns updates off for any build without it. Checks every six hours,
+# downloads in the background, and verifies the EdDSA signature before extracting.
+updates=
+if printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' && [ -n "$public_key" ]; then
+  updates="
+  <key>SUFeedURL</key><string>https://github.com/danielpang/bento/releases/download/native-updates/appcast-$arch.xml</string>
+  <key>SUPublicEDKey</key><string>$public_key</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>21600</integer>
+  <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUAllowsAutomaticUpdates</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>"
+else
+  echo "Packaging $version without an update feed: only a stable version with a Sparkle public key checks for updates." >&2
+fi
 
 cat > "$out/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,7 +103,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>$updates
 </dict>
 </plist>
 PLIST

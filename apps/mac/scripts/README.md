@@ -39,6 +39,21 @@ xcrun notarytool store-credentials bento-notary --apple-id <apple id> --team-id 
 
 A rejected submission prints Apple's log, which names each file it refused.
 
+## Sparkle
+
+`package.sh` copies Sparkle (the version and SHA-256 pinned in `sparkle.sh`) into `Contents/Frameworks` without its XPC services, which only sandboxed apps use. `sign.sh` signs its `Autoupdate` and `Updater.app`, then the framework, each with the hardened runtime, before the app.
+
+Only a stable version (`1.2.3`) packaged with a public key gets the update feed in its Info.plist; the app turns updates off for any other build. The public key is in `sparkle-public-key` (or `BENTO_SPARKLE_PUBLIC_KEY`). The private key that matches it is the `SPARKLE_ED_PRIVATE_KEY` repository secret, which `.github/workflows/mac-native.yml` uses to sign each release's zip. To set them up once, on a Mac, from the Sparkle folder `sparkle.sh` prints:
+
+```sh
+./bin/generate_keys                         # makes a key pair in the login keychain and prints the public key
+./bin/generate_keys -x sparkle-private-key  # writes the private key to a file
+```
+
+Put the printed public key in `apps/mac/scripts/sparkle-public-key`, add the file's one line as the `SPARKLE_ED_PRIVATE_KEY` secret, then delete the file. Keep the keychain copy: losing the private key means a new key pair, and installed apps accept a new key only through an update signed with the same Developer ID certificate.
+
+The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-Native-<version>-<arch>.zip`; the app refuses any other address.
+
 ## Entitlements
 
 Only the bundled `node` has any: `entitlements/node.plist` grants `com.apple.security.cs.allow-jit`, without which V8 crashes at its first compiled function under the hardened runtime. The Rust binary and Postgres need none. Postgres loads its own libraries and extension modules under library validation, which passes because the script signs every one of them with the same team.

@@ -10,12 +10,15 @@ mod pages;
 mod screens;
 mod shell_env;
 mod sidecar;
+mod sparkle;
 mod state;
 mod theme;
+mod updates;
 
+use std::cell::RefCell;
 use std::time::Duration;
 
-use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx, Waker};
+use rune::{AppHandle, AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx, Waker};
 use rune_kit::shell;
 
 use state::{NewCard, Phase, Screen, State};
@@ -52,7 +55,63 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     }
     let paged = pages::poll(s, t, tx);
     let carded = screens::card::poll(s, t, tx);
-    changed || aged || paged || carded
+    let updated = poll_updates(s, t, tx);
+    changed || aged || paged || carded || updated
+}
+
+thread_local! {
+    /// The app's handle, for the menu, and the update item's title and state it last showed.
+    static MENU: RefCell<Option<(AppHandle<State>, (&'static str, bool))>> = const { RefCell::new(None) };
+}
+
+/// Takes Sparkle's news, asks for the launch check when it is due, and keeps the app menu's
+/// update item in step with the phase.
+fn poll_updates(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    let events = sparkle::drain();
+    let changed = !events.is_empty();
+    for e in events {
+        s.updates.apply(e);
+    }
+    let (request, wait) = s.updates.tick(t);
+    if let Some(wait) = wait {
+        tx.wake_after(Duration::from_secs_f64(wait.max(0.05)));
+    }
+    if let Some(r) = request {
+        request_update(s, r);
+    }
+    let item = s.updates.menu();
+    MENU.with_borrow_mut(|m| {
+        if let Some((handle, shown)) = m.as_mut().filter(|(_, shown)| *shown != item) {
+            // Unsupported off macOS; the headless menu is rebuilt the same way.
+            let _ = handle.set_menu(menus(item));
+            *shown = item;
+        }
+    });
+    changed || request.is_some()
+}
+
+/// Hands a request to Sparkle. One it could not take is said in a sentence, except the launch
+/// check's: a background failure never interrupts work.
+pub(crate) fn request_update(s: &mut State, r: updates::Request) {
+    if sparkle::perform(r) {
+        return;
+    }
+    match r {
+        updates::Request::CheckInBackground => {}
+        updates::Request::CheckWithWindow => s.toast("Bento could not check for updates. Try again later."),
+        updates::Request::Install => {
+            s.updates.install_failed();
+            s.toast("Bento could not install the update. Quit Bento to install it, or try again later.");
+        }
+    }
+}
+
+fn check_for_updates(s: &mut State, _: &mut Tx) {
+    match s.updates.check() {
+        Ok(Some(r)) => request_update(s, r),
+        Ok(None) => {}
+        Err(why) => s.toast(why),
+    }
 }
 
 fn on_quit(s: &mut State, _: &mut Tx) {
@@ -68,6 +127,9 @@ const SCENES: &[pages::Scene] = &[
     ("empty", fixtures::empty),
     ("new-card", fixtures::new_card),
     ("boot-cancelled", boot_cancelled),
+    ("update-ready", fixtures::update_ready),
+    ("update-available", fixtures::update_available),
+    ("update-installing", fixtures::update_installing),
 ];
 
 fn boot_cancelled(s: &mut State) {
@@ -95,7 +157,8 @@ fn new_card(s: &mut State, _: &mut Tx) {
 
 /// The menu bar beside winit's app menu (About, Hide, Quit ⌘Q) and the standard Edit and
 /// Window menus (Close ⌘W). The View items are the sidebar's pages in its order, then Settings.
-fn menus() -> Vec<MenuItem<State>> {
+/// `update` is the update item's title and whether it can be picked (`Updates::menu`).
+fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
     let pages = [
         (Screen::Board, "Board"),
         (Screen::Sessions, "Sessions"),
@@ -105,6 +168,7 @@ fn menus() -> Vec<MenuItem<State>> {
         (Screen::Settings, "Settings"),
     ];
     let mut items = vec![
+        MenuItem::new(update.0, check_for_updates).id("app-updates").enabled(update.1),
         MenuItem::separator(),
         MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord("cmd+comma")),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord("cmd+n")),
@@ -154,9 +218,11 @@ fn main() {
             .leak(),
         ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)
     });
-    for item in menus() {
+    let update = updates::Updates::new(None).menu();
+    for item in menus(update) {
         app = app.menu_item(item);
     }
+    MENU.set(Some((app.handle(), update)));
     if let Some(i) = instance.as_mut() {
         let handle = app.handle();
         i.listen(move || handle.open());
@@ -170,7 +236,15 @@ fn main() {
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
         // The server starts after the first frame, so the window shows at once.
-        .on_ready(move |_| handle.update(|s, _| data::start_once(s)))
+        .on_ready(move |_| {
+            let waker = handle.clone();
+            handle.update(move |s, _| {
+                data::start_once(s);
+                if s.updates.disabled().is_none() {
+                    sparkle::start(move || waker.wake());
+                }
+            })
+        })
         .run();
     drop(instance);
 }
@@ -179,6 +253,6 @@ fn main() {
 mod tests {
     #[test]
     fn menus_build() {
-        assert_eq!(super::menus().len(), 9);
+        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 10);
     }
 }

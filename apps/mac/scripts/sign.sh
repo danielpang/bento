@@ -75,8 +75,9 @@ sign() {
 }
 
 xattr -cr "$app"
-# Every Mach-O file, deepest first, then the app. Symlinks are sealed with the bundle, not signed.
-find "$app/Contents" -type f -print0 | while IFS= read -r -d '' file; do
+# Every Mach-O file outside Contents/Frameworks, deepest first, then Sparkle, then the app.
+# Symlinks are sealed with the bundle, not signed.
+find "$app/Contents" -path "$app/Contents/Frameworks" -prune -o -type f -print0 | while IFS= read -r -d '' file; do
   case "$(file -b --mime-type "$file")" in application/x-mach-binary*) printf '%s\n' "$file" ;; esac
 done | awk -F/ '{ print NF "\t" $0 }' | sort -t "$(printf '\t')" -k1,1nr | cut -f2- > "$work/list"
 echo "Signing $(wc -l < "$work/list" | tr -d ' ') files in $app"
@@ -86,6 +87,15 @@ while IFS= read -r item; do
     *) sign "$item" ;;
   esac
 done < "$work/list"
+# Sparkle's helpers inside out, each with the hardened runtime, then the framework: the order
+# Sparkle's documentation gives. package.sh removed the XPC services, which only a sandboxed
+# app uses. Never --deep: it would sign the helpers as code of the framework.
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+[ -d "$sparkle/Versions/B" ] || die "No Sparkle.framework in $app. Run scripts/package.sh again."
+[ ! -e "$sparkle/Versions/B/XPCServices" ] || die "Sparkle's XPC services are still in $app; package.sh removes them."
+sign "$sparkle/Versions/B/Autoupdate"
+sign "$sparkle/Versions/B/Updater.app"
+sign "$sparkle"
 sign "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 [ "$mode" = sign-only ] && exit 0

@@ -131,3 +131,24 @@ pub fn gated(s: &mut State) {
     s.transcript = Transcript { feature: "contributing".into(), ..Transcript::default() };
     s.toast("feature is not in a stage");
 }
+
+/// The board with an update downloaded and waiting for a restart.
+pub fn update_ready(s: &mut State) {
+    board(s);
+    s.updates = crate::updates::Updates::new(None);
+    s.updates.apply(crate::updates::Event::Ready("0.4.0".into()));
+}
+
+/// The board with an update Sparkle has not downloaded (it needs a password to install).
+pub fn update_available(s: &mut State) {
+    board(s);
+    s.updates = crate::updates::Updates::new(None);
+    s.updates.apply(crate::updates::Event::Available("0.4.0".into()));
+}
+
+/// The board after Restart, while Sparkle quits Bento to install.
+pub fn update_installing(s: &mut State) {
+    update_ready(s);
+    s.updates.restart();
+    s.toast("Copied the branch name.");
+}

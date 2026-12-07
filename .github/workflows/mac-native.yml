@@ -56,6 +56,29 @@ jobs:
               exit 1
             fi
           done
+      # Every update is signed with this key, and installed apps accept only the public key they
+      # were packaged with, so a missing or mismatched key stops the build before it starts.
+      - name: Require the Sparkle update signing key
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo '::error::Missing SPARKLE_ED_PRIVATE_KEY. Mac native releases sign their updates with it. See "Sparkle" in apps/mac/scripts/README.md.'
+            exit 1
+          fi
+          PUBLIC="$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
+          if [ -z "$PUBLIC" ]; then
+            echo '::error::apps/mac/scripts/sparkle-public-key is empty. Add the public key that matches SPARKLE_ED_PRIVATE_KEY. See "Sparkle" in apps/mac/scripts/README.md.'
+            exit 1
+          fi
+          if ! DERIVED="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | node scripts/native-appcast.mjs public-key)"; then
+            echo '::error::SPARKLE_ED_PRIVATE_KEY is not a key exported with generate_keys -x.'
+            exit 1
+          fi
+          if [ "$DERIVED" != "$PUBLIC" ]; then
+            echo '::error::SPARKLE_ED_PRIVATE_KEY does not match apps/mac/scripts/sparkle-public-key. Installed apps would refuse every update.'
+            exit 1
+          fi
       - name: Install the Rust toolchain
         working-directory: apps/mac
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
@@ -117,10 +140,40 @@ jobs:
           codesign --verify --deep --strict -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$APP"
           TEAM="$(codesign -dv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
           test "$TEAM" = "$APPLE_TEAM_ID"
+          # Sparkle and its helpers: signed by the same team with the hardened runtime, and no
+          # XPC services (Bento is not sandboxed). Autoupdate runs on its own to install.
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+          test ! -e "$SPARKLE/Versions/B/XPCServices"
+          for CODE in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do
+            codesign --verify --strict -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$CODE"
+            INFO="$(codesign -dv "$CODE" 2>&1)"
+            test "$(printf '%s\n' "$INFO" | sed -n 's/^TeamIdentifier=//p')" = "$APPLE_TEAM_ID"
+            printf '%s\n' "$INFO" | grep -q '^CodeDirectory.*flags=.*(runtime)'
+          done
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
           cd apps/mac/target/bundle
           shasum -a 256 -- *.dmg *.zip > mac-native.sha256
+      # A prerelease is packaged without the update feed and offered to no one.
+      - name: Sign the update and write its Sparkle feed
+        if: ${{ !contains(inputs.tag, '-') }}
+        env:
+          TAG: ${{ inputs.tag }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          VERSION="$(node scripts/release-version.mjs "$TAG")"
+          APP="apps/mac/target/bundle/Bento Native.app"
+          case "$(lipo -archs "$APP/Contents/MacOS/bento-mac")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
+          ZIP="apps/mac/target/bundle/Bento-Native-$VERSION-$ARCH.zip"
+          FEED="https://github.com/danielpang/bento/releases/download/native-updates/appcast-$ARCH.xml"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "$FEED"
+          KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")"
+          test "$KEY" = "$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
+          SPARKLE="$(apps/mac/scripts/sparkle.sh)"
+          SIGNATURE="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE/bin/sign_update" --ed-key-file - -p "$ZIP")"
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE/bin/sign_update" --ed-key-file - --verify "$ZIP" "$SIGNATURE"
+          # Checks the signature against the key in the app's Info.plist before writing the feed.
+          node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$ZIP" "$SIGNATURE" "$KEY" "apps/mac/target/bundle/appcast-$ARCH.xml"
       # The window needs a display and a GPU, so this starts the bundle's signed Node and Postgres directly.
       - name: Start the signed local server
         timeout-minutes: 5
@@ -150,3 +203,4 @@ jobs:
             apps/mac/target/bundle/*.dmg
             apps/mac/target/bundle/*.zip
             apps/mac/target/bundle/mac-native.sha256
+            apps/mac/target/bundle/appcast-*.xml
