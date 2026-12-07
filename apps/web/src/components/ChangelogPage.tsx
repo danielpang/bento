@@ -35,7 +35,7 @@ export function ChangelogPage({ client }: { client: BentoClient }) {
         <header className="changelog-intro">
           <h1 className="changelog-title">Changelog</h1>
           <p className="changelog-lede">
-            What has changed in Bento, newest first. Each release has its own link.
+            Each release has its own link.
           </p>
         </header>
 

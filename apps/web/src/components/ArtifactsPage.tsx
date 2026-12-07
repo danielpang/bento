@@ -585,7 +585,7 @@ export function ArtifactsPage({
             When an agent produces a write up, mockup, or screenshot on a card, it will show up here.
           </p>
           <a className="btn" href="/">
-            Go to Board
+            Go to the board
           </a>
         </div>
       ) : results.length === 0 ? (

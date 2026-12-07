@@ -254,7 +254,6 @@ export function SessionComposer({
               </Menu.Trigger>
               <Menu.Portal>
                 <Menu.Content className="picker-menu swarm-agent-menu" align="start" sideOffset={6} data-portal-layer="">
-                  <Menu.Label className="swarm-agent-label">Harness</Menu.Label>
                   <Menu.RadioGroup className="picker-group" value={cli} onValueChange={(value) => pickCli(value as AgentCli)}>
                     {HARNESSES.map((option) => (
                       <Menu.RadioItem key={option.value} value={option.value} className="picker-item swarm-agent-item">

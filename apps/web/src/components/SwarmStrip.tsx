@@ -61,7 +61,6 @@ export function SwarmStrip({
             {swarms.length > 0 && <Menu.Separator className="picker-sep" />}
             {live.length > 0 && (
               <Menu.RadioGroup className="picker-group" value={selectedId ?? ""} onValueChange={onSelect}>
-                <Menu.Label className="swarm-switcher-label">Swarms</Menu.Label>
                 {live.map((swarm) => (
                   <SwarmItem key={swarm.id} swarm={swarm} completion={completionFor?.(swarm) ?? swarm.completion} />
                 ))}

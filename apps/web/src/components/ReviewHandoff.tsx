@@ -24,11 +24,11 @@ export function ReviewHandoff({ run, agentName, changes, gate, artifacts, pendin
     <div className="handoff-links">
       <button onClick={onChanges} className="handoff-link">
         <span>Changes across this card</span>
-        <strong>{changes === null ? "Changes unavailable" : files.length === 0 ? "No committed changes available" : `${files.length} file${files.length === 1 ? "" : "s"} changed`} <span aria-hidden="true">↗</span></strong>
+        <strong>{changes === null ? "Changes unavailable" : files.length === 0 ? "No committed changes available" : `${files.length} file${files.length === 1 ? "" : "s"} changed`}</strong>
       </button>
-      {run && <button onClick={onChat} className="handoff-link"><span>Agent notes</span><strong>Read the conversation <span aria-hidden="true">↗</span></strong></button>}
+      {run && <button onClick={onChat} className="handoff-link"><span>Agent notes</span><strong>Read the conversation</strong></button>}
     </div>
     {checks.length > 0 ? <p className="handoff-checks"><span className="dot" data-state={checks.some((c) => c.status === "failed") ? "failed" : passed === checks.length ? "succeeded" : "gated"} />{passed} of {checks.length} {checks.length === 1 ? "requirement" : "requirements"} passed{checks.some((c) => c.status === "failed") ? ". Some need attention." : passed < checks.length ? ". Others are still pending." : "."}</p> : <p className="handoff-checks">No automated requirements recorded.</p>}
-    {latestArtifacts.map((artifact) => <button key={artifact.id} className="handoff-artifact" onClick={() => onArtifact(artifact)}><span>{artifact.path.split("/").pop()}</span><span>View output ↗</span></button>)}
+    {latestArtifacts.map((artifact) => <button key={artifact.id} className="handoff-artifact" onClick={() => onArtifact(artifact)}><span>{artifact.path.split("/").pop()}</span><span>View output</span></button>)}
   </div>;
 }

@@ -139,7 +139,7 @@ function MultiAccountSettings({ client }: { client: BentoClient }) {
 
   return (
     <>
-      <p className="muted">Your sign in, and the door out. Both deletions below are permanent.</p>
+      <p className="muted">Both deletions below are permanent.</p>
 
       <OnboardingCard client={client} />
       <MascotsCard client={client} />
@@ -413,7 +413,7 @@ function BetaFeaturesCard({ client }: { client: BentoClient }) {
         />
         <span className="gate-check-text">Try beta and experimental features</span>
       </label>
-      <p className="muted">Warning beta features can cause issues.</p>
+      <p className="muted">Beta features can cause issues.</p>
       {state && !state.allowed && <p className="muted">Ask a team owner or admin to allow beta features.</p>}
     </section>
   );

@@ -103,13 +103,12 @@ export function OutOfCompute() {
           }
         >
           <p className="muted">
-            Cards stay exactly where they are. Nothing already running was stopped, and no work was
-            lost: the next agent simply does not start until there are hours for it.
+            Cards stay where they are. Nothing already running was stopped, and no work was
+            lost: the next agent does not start until there are hours for it.
           </p>
           {!canUpgrade && (
             <p className="muted">
-              Changing this is an owner or admin job, so it is not yours to fix. Whoever set this
-              team up can do it under Settings, Billing.
+              An owner or admin can change this under Settings, Billing.
             </p>
           )}
         </Modal>

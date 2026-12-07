@@ -478,9 +478,6 @@ export function NewProjectDialog({
           </div>
           {/* The order is the workspace order, and the first is where a
               stage's summary is written and its pull request opened. */}
-          <p className="muted">
-            Leave the base branch blank to use the repository's default, such as main or master.
-          </p>
           {filled.length > 1 && (
             <p className="muted">
               Each becomes its own checkout inside a card's workspace. The first is the main one.

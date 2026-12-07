@@ -1429,7 +1429,7 @@ function errorText(body: string): string {
   } catch {
     // Not JSON. The body is the best there is.
   }
-  return body || "something went wrong";
+  return body || "The request failed.";
 }
 
 /**

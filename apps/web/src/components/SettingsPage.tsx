@@ -39,20 +39,6 @@ import {
  */
 type Tab = SettingsTab;
 
-const SECTION_DESCRIPTIONS: Record<Tab, string> = {
-  appearance: "Make this workspace feel like yours.",
-  projects: "Manage the projects your agents work on.",
-  config: "Keep your agents and pipelines portable with YAML files.",
-  providers: "Manage custom model providers and their API keys.",
-  github: "Connect the identity and credentials agents use with GitHub.",
-  linear: "Bring issues into your pipeline and keep progress in sync.",
-  slack: "Connect your team and follow the work from Slack.",
-  mcp: "Give agents access to the tools and services they need.",
-  team: "Manage membership and shared access for your organization.",
-  billing: "Manage your plan and workspace billing.",
-  account: "Manage your personal account, onboarding, beta features, and organization ownership.",
-};
-
 export function SettingsPage({ client }: { client: BentoClient }) {
   const isBetaTester = useBetaTesters();
   const { data: session, isPending } = useSession();
@@ -163,7 +149,6 @@ export function SettingsPage({ client }: { client: BentoClient }) {
           <div className="settings-content">
             <header className="settings-section-heading">
               <h2>{tabs.find((entry) => entry.id === active)?.label}</h2>
-              <p>{SECTION_DESCRIPTIONS[active]}</p>
             </header>
           <Tabs.Content value="appearance" className="settings-body">
             <AppearanceSettings />

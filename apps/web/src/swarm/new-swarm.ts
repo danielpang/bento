@@ -187,7 +187,7 @@ export function base64Bytes(data: string): number {
 
 /** What the dialog says about a branch name git would refuse. */
 export const branchNameRefusal =
-  "A branch name has no spaces and no colons in it. Check what the branch is actually called, or leave this empty for a new one.";
+  "A branch name has no spaces and no colons in it. Check what the branch is called, or leave this empty for a new one.";
 
 /**
  * Whether this is a branch name, asked before the request is sent.

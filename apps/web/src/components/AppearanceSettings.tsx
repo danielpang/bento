@@ -115,7 +115,6 @@ export function AppearanceSettings() {
 
       <div className="section settings-card">
         <h3 className="settings-title">Theme</h3>
-        <p className="muted">Choose a palette, or follow your device's appearance.</p>
         <div className="theme-options" role="radiogroup" aria-label="Theme">
           {THEMES.map((option) => (
             <button

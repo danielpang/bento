@@ -115,11 +115,6 @@ export function RepositoriesPanel({
             Close
           </button>
         </div>
-        {/* What the list below does not show: a sandbox is not a machine
-            with everything already on it. */}
-        <p className="muted">
-          The code your agents work in, with setup and test commands for each checkout.
-        </p>
       </header>
 
       <div className="drawer-body">

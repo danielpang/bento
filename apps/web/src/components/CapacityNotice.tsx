@@ -33,7 +33,6 @@ export function CapacityNotice({ onRetry, busy = false, context = "run" }: {
           </g>
         </svg>
       </div>
-      <span className="capacity-notice-kicker">Making room for more</span>
       <h3>{SANDBOX_CAPACITY_TITLE}</h3>
       <p>{explanation}</p>
       <p className="capacity-notice-team">We're a small team, and we're working to add more capacity so everyone has room to build.</p>

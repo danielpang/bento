@@ -271,7 +271,6 @@ export function SessionsPage({
         <header className="surface-heading">
           <div>
             <h1>Sessions</h1>
-            <p>Conversations behind the work.</p>
           </div>
           <div className="surface-heading-actions">
             {sessions && <span className="surface-count">{sessions.length} conversations</span>}
@@ -298,7 +297,6 @@ export function SessionsPage({
                   key={session.featureId}
                   className="session-card"
                   href={`/session/${session.featureId}`}
-                  title="Open this conversation"
                   aria-current={selectedId === session.featureId ? "true" : undefined}
                   data-selected={selectedId === session.featureId ? "" : undefined}
                   onClick={(e) => {

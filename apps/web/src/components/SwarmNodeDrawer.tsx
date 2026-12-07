@@ -413,7 +413,7 @@ export function SwarmNodeDrawer({
           {workerQuiet && (
             <div className="swarm-worker-quiet" role="status">
               <p className="swarm-attention-note">
-                Haven&apos;t heard from agent in awhile, please retry the agent task if the agent is stuck
+                If the agent is stuck, retry the task.
               </p>
               <div className="action-grid">
                 {canRetry && (
@@ -644,7 +644,7 @@ export function SwarmNodeDrawer({
           {task.description ? (
             <p className="swarm-text">{task.description}</p>
           ) : (
-            <p className="muted">The planner left this one to its title.</p>
+            <p className="muted">No description.</p>
           )}
         </section>
 

@@ -307,7 +307,7 @@ export function AcceptInvitation() {
 
         {phase === "accepted" && (
           <>
-            <p className="muted">You are in. Open the board to see what the team is building.</p>
+            <p className="muted">You are in.</p>
             <button className="btn btn-primary" onClick={() => (window.location.href = "/")}>
               Go to the board
             </button>

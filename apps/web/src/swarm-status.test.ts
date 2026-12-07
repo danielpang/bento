@@ -168,7 +168,7 @@ test("attention is not a status: the same status carries either answer", () => {
    * wants a resolver, a question wants an answer, and a swarm out of
    * money wants a decision about money.
    */
-  assert.equal(attentionWords("question"), "Waiting for user approval");
+  assert.equal(attentionWords("question"), "Waiting for your answer");
   assert.equal(attentionWords("conflict"), "Merge conflict");
   assert.equal(attentionWords("budget"), "Budget limit reached");
   assert.equal(attentionWords("plan_limit"), "Out of Bento agent hours, enable overage billing to continue");
@@ -300,9 +300,9 @@ test("a reported leaf says where its review stands, and only while it waits for 
   assert.equal(nodeReview({ ...reported, report: null, review: "reviewing" }), null, "no report, nothing to review");
   for (const review of ["waiting", "reviewing", "restarting", "stopped", "undecided"] as const) {
     const sentence = reviewNextStep(review);
-    assert.match(sentence, /^(The worker finished\.|Swarm worker completed)/, review);
+    assert.match(sentence, /^The worker finished\./, review);
     assert.doesNotMatch(sentence, /[–—]| - /, `${review} has no dash`);
   }
   assert.match(reviewNextStep("reviewing"), /planner is reviewing/);
-  assert.match(reviewNextStep("restarting"), /Bento will restart planner to verify work/);
+  assert.match(reviewNextStep("restarting"), /Bento is restarting it/);
 });

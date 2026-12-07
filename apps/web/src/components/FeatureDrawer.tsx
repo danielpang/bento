@@ -717,7 +717,7 @@ export function FeatureDrawer({
               }
               onClick={() => void fixCiTestsNow()}
             >
-              Fix CI Tests
+              Fix CI tests
             </button>
           )}
         </span>
@@ -783,7 +783,6 @@ export function FeatureDrawer({
     >
       <header className="drawer-head">
         <div className="feature-topline">
-          <span className="feature-kicker">Feature</span>
           <span className="chip" data-status={runActive ? "active" : feature.status}>
             {runActive ? latestRun?.status === "queued" ? "Waiting to start" : latestRun?.status === "starting" ? "Starting agent" : "Agent working" : !finished && latestRun?.status === "failed" && isSandboxCapacityError(latestRun.error) ? "Waiting for capacity" : statusWords(feature.status)}
           </span>
@@ -856,8 +855,8 @@ export function FeatureDrawer({
             </div>
           )}
           <div className="feature-section-heading">
-            <h3>{beta && !finished ? runActive ? "Work in progress" : needsRecovery ? "Let's get this moving" : "Your next step" : "Next step"}</h3>
-            <span>{finished ? "Reopen to continue" : runActive ? "Agent at work" : stage ? `Next: ${stages[stages.indexOf(stage) + 1]?.name ?? "Completed"}` : "Begin implementation"}</span>
+            <h3>{beta && !finished ? runActive ? "Work in progress" : "Your next step" : "Next step"}</h3>
+            {!finished && !runActive && <span>{stage ? `Next: ${stages[stages.indexOf(stage) + 1]?.name ?? "Completed"}` : "Begin implementation"}</span>}
           </div>
           {beta && feature.currentStageId && !finished && <ReviewHandoff
             run={stageRun}
@@ -873,7 +872,7 @@ export function FeatureDrawer({
           />}
           {runActive && (
             <button className="feature-activity-link" onClick={showConversation}>
-              Follow the agent's progress <span aria-hidden="true">→</span>
+              Follow the agent's progress
             </button>
           )}
           {/*
@@ -913,7 +912,7 @@ export function FeatureDrawer({
                     const result = await client.approveFeature(feature.id);
                     if (beta) {
                       const destination = stages.find((s) => s.id === result.feature.currentStageId)?.name;
-                      toast.note(result.feature.status === "done" ? "Card completed. Nice work." : result.feature.currentStageId !== feature.currentStageId && destination ? `Moved to ${destination}.` : "Approval recorded.");
+                      toast.note(result.feature.status === "done" ? "Card completed." : result.feature.currentStageId !== feature.currentStageId && destination ? `Moved to ${destination}.` : "Approval recorded.");
                     }
                   })}
                 >
@@ -1215,7 +1214,7 @@ export function FeatureDrawer({
                 {failedCheckUrls.size === 1
                   ? "CI checks are failing on this card's pull request."
                   : "CI checks are failing on some of this card's pull requests."}{" "}
-                Use Fix CI Tests on the row below.
+                Use Fix CI tests on the row below.
               </p>
             )}
             {detailsPending ? (
@@ -1421,7 +1420,6 @@ export function FeatureDrawer({
           a gate rather than a person sent it back.
         */}
           <section className="section">
-            <span className="label">History</span>
             {detailsPending ? (
               <div className="skeleton-stack" aria-busy="true" aria-label="Loading history">
                 {[0, 1, 2, 3].map((i) => (

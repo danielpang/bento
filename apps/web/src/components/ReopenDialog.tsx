@@ -111,7 +111,7 @@ export function ReopenDialog({
         </label>
 
         <section className="swarm-reopen-ledger">
-          <span className="label">What it has cost so far</span>
+          <span className="label">Cost so far</span>
           <ul className="swarm-tiers swarm-tiers-inline">
             {spendParts(swarm.spend).map((part) => (
               <li key={part.tier} title={part.note}>
