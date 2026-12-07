@@ -1,7 +1,7 @@
 //! The drawer's actions bar and the dialogs behind Reject, Delete, Undo and Move.
 
 use bento_client::{CardRunRow, Client, RunStatus};
-use rune::{El, TextEdit, Tx, col, row};
+use rune::{El, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, IconButtonVariant, Kit, TextArea};
 
 use super::stop::{StopDoes, stop_help};
@@ -9,7 +9,8 @@ use super::{Dialog, Msg, pulls};
 use crate::data::{self, Action, err};
 use crate::icons;
 use crate::metal;
-use crate::model::{Card, LaneKind, Status};
+use crate::model::{Card, Lane, LaneKind, Status};
+use crate::screens::menu;
 use crate::screens::parts::key;
 use crate::state::{Screen, State};
 use crate::theme::Tokens;
@@ -40,7 +41,7 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
 
 const WORKING: &str = "An agent is working this card. Stop it or wait for it to finish.";
 
-pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
+pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
     let mut bar = row().key("actions").w_full().gap(8.0).flex_wrap().center_y();
     let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return bar };
@@ -71,24 +72,16 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
     {
         bar = bar.child(pr);
     }
-    // The icon buttons travel together, so a wrapping bar never leaves one alone on a line.
-    let mut icon_row = row().gap(8.0).center_y();
-    let active = c.run_status.is_some_and(RunStatus::is_active);
-    if active {
+    // The icon buttons travel together at the end, so a wrapping bar never leaves one alone on a line.
+    let mut icon_row = row().key("action-icons").gap(4.0).center_y();
+    if c.run_status.is_some_and(RunStatus::is_active) {
         icon_row = icon_row.child(stop_button(s, k));
-    } else if let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone()) {
-        bar = bar.child(button(format!("Run {}", lane.agent), k, busy || no_repos, action(&c.id, Action::Run { profile })).key("run"));
     }
     if let LaneKind::Stage(_) = lane.kind {
-        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
+        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
     }
-    let more = if s.card.more { "Fewer actions" } else { "More actions" };
-    icon_row = icon_row.child(icons::button(&icons::MORE, more).expanded(s.card.more).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
-    bar = bar.child(icon_row);
-    if !s.card.more {
-        return bar;
-    }
-    col().key("actions-box").w_full().gap(8.0).child(bar).child(more_actions(s, c, lane.kind == LaneKind::Completed, k))
+    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, more_actions(s, c, lane), k, layer);
+    bar.child(spacer()).child(icon_row.child(menu))
 }
 
 fn stop_button(s: &State, k: &Kit) -> El {
@@ -103,24 +96,38 @@ fn stop_button(s: &State, k: &Kit) -> El {
         .key("stop")
 }
 
-fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
+/// What the ⋯ menu holds: running the stage's agent, the moves a person makes by hand, undoing
+/// the last run, and deleting the card last.
+fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let busy = s.busy;
-    let mut more = row().key("more-actions").w_full().gap(8.0).flex_wrap().center_y();
+    let finished = lane.kind == LaneKind::Completed;
+    let active = c.run_status.is_some_and(RunStatus::is_active);
+    let mut more = Vec::new();
+    if !active
+        && let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone())
+    {
+        let no_repos = s.card.no_repositories();
+        more.push(
+            menu::Action::new("run", format!("Run {}", lane.agent), action(&c.id, Action::Run { profile }))
+                .disabled(busy || no_repos)
+                .note(no_repos.then_some("Add a repository to this project first.")),
+        );
+    }
     if !finished {
         let id = c.id.clone();
-        more = more.child(
-            button("Mark completed", k, busy, move |s: &mut State, _: &mut Tx| {
+        more.push(
+            menu::Action::new("finish", "Mark completed", move |s: &mut State, _: &mut Tx| {
                 let id = id.clone();
                 act(s, move |c| c.finish_feature(&id).map(drop));
             })
-            .key("finish"),
+            .disabled(busy),
         );
-        more = more.child(button("Move to…", k, busy, open(|| Dialog::Move)).key("move"));
+        more.push(menu::Action::new("move", "Move to…", open(|| Dialog::Move)).disabled(busy));
     }
     if !finished && s.card.latest_run().is_some_and(|r| r.checkpoint_id.is_some()) {
-        more = more.child(button("Undo this run", k, busy, open(|| Dialog::Rollback)).key("rollback"));
+        more.push(menu::Action::new("rollback", "Undo this run", open(|| Dialog::Rollback)).disabled(busy));
     }
-    let blocked = if c.run_status.is_some_and(RunStatus::is_active) || s.card.run_active() {
+    let blocked = if active || s.card.run_active() {
         Some(WORKING)
     } else if s.card.load_failed {
         Some("Reopen the card first. This cannot be done while its details are missing.")
@@ -128,14 +135,8 @@ fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
         None
     };
     let loaded = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
-    let mut delete = icons::button(&icons::REMOVE, "Delete card")
-        .variant(IconButtonVariant::GhostMuted)
-        .disabled(busy || !loaded || blocked.is_some())
-        .on_press(|s: &mut State| s.card.dialog = Some(Dialog::Delete));
-    if let Some(b) = blocked {
-        delete = delete.help(b);
-    }
-    more.child(delete.build(k).key("delete"))
+    more.push(menu::Action::new("delete", "Delete card…", open(|| Dialog::Delete)).danger().disabled(busy || !loaded || blocked.is_some()).note(blocked));
+    more
 }
 
 /// What goes with the card, and what does not, in the console's words.

@@ -2,7 +2,7 @@
 
 use bento_client::{RunStatus, SwarmDetail, SwarmRow, SwarmTask};
 use rune::{Align, Cx, El, ScrollSpec, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, TextArea};
+use rune_kit::{IconButtonVariant, Kit, TextArea};
 
 use super::words::{self, SwarmStatus};
 use super::{Act, Load, Selection};
@@ -54,10 +54,6 @@ pub fn key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx)
         Some(f) => k.focusable(true).on_press_tx(f),
         None => k.opacity(0.45),
     }
-}
-
-pub fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
 }
 
 /// An action with a sign everyone reads, as an icon named `name`.

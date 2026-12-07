@@ -523,6 +523,7 @@ const SCENES: &[Scene] = &[
     ("settings/agent-custom-removed", fixtures::agent_custom_removed),
     ("settings/claude-login", fixtures::claude_login),
     ("settings/chatgpt-login", fixtures::chatgpt_login),
+    ("settings/subscriptions", fixtures::subscriptions),
     ("settings/projects", fixtures::projects),
     ("settings/project", fixtures::project),
     ("settings/stage", fixtures::stage),

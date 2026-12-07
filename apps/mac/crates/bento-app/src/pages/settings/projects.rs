@@ -6,7 +6,7 @@ use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Pro
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
 use rune_kit::{IconButtonVariant, Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
 
-use super::{Confirm, Load, Msg, Pending, heading, note, panel, requirements, state_line, title_row, toggle_select};
+use super::{Confirm, Load, Msg, Pending, heading, line, note, panel, requirements, state_line, title_row, toggle_select};
 use crate::icons;
 use crate::data;
 use crate::state::{ProjectRow, State};
@@ -300,31 +300,38 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Load::Failed(e) => pipe = pipe.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
         Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No stages yet.", t)),
         Load::Ready((pipeline, features)) => {
+            // Plain rows with a divider between them, top to bottom in the order cards move.
+            let mut rows = col().key("stages").w_full();
             for (i, stage) in pipeline.stages.iter().enumerate() {
-                pipe = pipe.child(stage_row(s, i, stage, features, t, k));
+                if i > 0 {
+                    rows = rows.child(line(t));
+                }
+                rows = rows.child(stage_row(s, stage, features, t, k));
             }
+            pipe = pipe.child(rows);
         }
     }
     linear::view(s, project, t, k, layer).into_iter().fold(col().w_full().gap(14.0).child(head).child(pipe), El::child)
 }
 
-fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {
+/// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR]".
+pub fn stage_line(agent: Option<&str>, manual: bool, requirements: usize, create_pr: bool) -> String {
+    let mut parts = vec![agent.unwrap_or("No agent assigned").to_owned(), if manual { "Manual approval" } else { "Advances automatically" }.to_owned()];
+    if !manual && requirements > 0 {
+        parts.push(format!("{requirements} requirement{}", if requirements == 1 { "" } else { "s" }));
+    }
+    if create_pr {
+        parts.push("Opens a PR".into());
+    }
+    parts.join(" · ")
+}
+
+fn stage_row(s: &State, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
     let profiles = profiles(s);
     let assigned = stage.default_agent_profile_id.as_ref().and_then(|id| profiles.iter().find(|p| &p.id == id));
-    let mut meta = row().gap(10.0).flex_wrap().center_y().child(match assigned {
-        Some(p) => label(p.name.clone(), 11.5, 450.0, t.dim),
-        None => label("No agent assigned", 11.5, 400.0, t.faint),
-    });
     let manual = stage.gate_type == GateType::Manual;
-    meta = meta.child(label(if manual { "Manual approval" } else { "Automatic advancement" }, 11.5, 400.0, t.faint));
-    if !manual && !stage.gate_criteria.is_empty() {
-        let n = stage.gate_criteria.len();
-        meta = meta.child(label(format!("{n} requirement{}", if n == 1 { "" } else { "s" }), 11.5, 400.0, t.faint));
-    }
-    if stage.create_pr {
-        meta = meta.child(label("PR enabled", 11.5, 400.0, t.faint));
-    }
+    let meta = stage_line(assigned.map(|p| p.name.as_str()), manual, stage.gate_criteria.len(), stage.create_pr);
     let edit_stage = stage.clone();
     let edit = move |s: &mut State, _: &mut Tx| {
         let st = &edit_stage;
@@ -356,15 +363,12 @@ fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Token
     row()
         .key(format!("stage-{}", stage.id))
         .w_full()
-        .padding(10.0)
-        .gap(12.0)
-        .radius(8.0)
-        .border(1.0, t.line)
+        .py(8.0)
+        .gap(10.0)
         .center_y()
-        .child(mono(format!("{:02}", i + 1), 11.0, t.faint))
-        .child(col().grow(1.0).shrink().gap(4.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(meta))
-        .child(icons::button(&icons::EDIT, "Edit").disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
-        .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
+        .child(col().grow(1.0).shrink().gap(3.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(label(meta, 12.0, 400.0, t.faint).wrap()))
+        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
+        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
 }
 
 fn buttons(cancel: El, primary: El) -> El {
@@ -541,6 +545,15 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stage_line_says_agent_gate_requirements_and_pr() {
+        assert_eq!(stage_line(Some("Product Manager"), true, 0, false), "Product Manager · Manual approval");
+        assert_eq!(stage_line(Some("Software Engineer"), false, 2, true), "Software Engineer · Advances automatically · 2 requirements · Opens a PR");
+        assert_eq!(stage_line(None, false, 1, false), "No agent assigned · Advances automatically · 1 requirement");
+        // A manual gate's requirements are not used, so they are not counted.
+        assert_eq!(stage_line(Some("Reviewer"), true, 3, true), "Reviewer · Manual approval · Opens a PR");
+    }
 
     #[test]
     fn removal_says_what_goes() {

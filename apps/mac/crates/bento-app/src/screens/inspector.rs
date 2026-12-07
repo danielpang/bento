@@ -14,7 +14,7 @@ use crate::screens::parts::{metal_of, status};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mono};
 
-pub fn inspector(s: &State, t: &Tokens, k: &Kit) -> El {
+pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
@@ -40,7 +40,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit) -> El {
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
     }
-    head = head.child(card::actions(s, c, t, k));
+    head = head.child(card::actions(s, c, t, k, layer));
     let conversation = s.review.of(&c.id).is_none_or(|r| r.tab == Tab::Conversation);
     let mut pane = col()
         .key("inspector")

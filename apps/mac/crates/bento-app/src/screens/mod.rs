@@ -6,6 +6,7 @@ pub(crate) mod card;
 pub(crate) mod drawer;
 mod empty;
 pub(crate) mod inspector;
+pub(crate) mod menu;
 pub(crate) mod new_card;
 pub(crate) mod parts;
 mod sidebar;
@@ -74,7 +75,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     };
     let side = match s.screen {
         Screen::Board if composing => None,
-        Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k)),
+        Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
     card::dialogs(s, t, k, layer);

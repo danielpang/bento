@@ -85,6 +85,8 @@ pub struct PageState {
     creating: Option<create::Form>,
     busy: bool,
     confirm: Option<Confirm>,
+    /// The task whose ⋯ menu is open.
+    more: Option<String>,
     /// Seconds on the frame clock the elapsed figures were last drawn at.
     ticked: f64,
 }

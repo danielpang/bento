@@ -6,10 +6,11 @@ use rune::{El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Markdown, TextArea};
 use serde_json::Value;
 
-use super::view::{act, agent_name, button, capitalise, chip, dot, icon_button, key, leaf_counts};
+use super::view::{act, agent_name, capitalise, chip, dot, icon_button, key, leaf_counts};
 use super::words::{self, Landing, TaskAction};
 use super::{Act, Confirm, Load, Output, Selection, open_detail};
 use crate::icons;
+use crate::screens::menu;
 use crate::metal::{self, orb};
 use crate::model::{Entry, Status, tools_line};
 use crate::state::State;
@@ -27,7 +28,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
             .child(label("Select a task", 13.0, 400.0, t.faint)),
         Some(Selection::Planner) => planner(s, d, t, k),
         Some(Selection::Task(id)) => match d.tasks.iter().find(|x| &x.id == id) {
-            Some(task) => task_drawer(s, d, task, t, k),
+            Some(task) => task_drawer(s, d, task, t, k, layer),
             None => col(),
         },
     };
@@ -286,7 +287,7 @@ fn press(a: Act, task: &str, unmerged: bool) -> impl Fn(&mut State, &mut Tx) + '
     }
 }
 
-fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
+fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let active = words::agent_active(d, &task.id);
     let busy = s.swarms.busy;
     let words = words::diagram_words(task, active);
@@ -358,21 +359,35 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
     if let Some(r) = ctl.refusal {
         actions = actions.child(label(r, 11.5, 400.0, t.faint).wrap());
     }
-    let mut bar = row().gap(8.0).flex_wrap().center_y();
+    let mut bar = row().w_full().gap(8.0).center_y();
+    // With no primary key, the first ordinary action stays a button, so a person still sees
+    // what can be done without opening the menu.
+    let mut more: Vec<&(String, Act)> = ctl.more.iter().collect();
     if let Some((name, a)) = &ctl.primary {
         bar = bar.child(key(name, t, (!busy).then(|| press(*a, &task.id, ctl.unmerged))).key("task-primary"));
+    } else if let Some(i) = more.iter().position(|(_, a)| !matches!(a, Act::Cancel)) {
+        let (name, a) = more.remove(i);
+        bar = bar.child(Button::new(name.clone()).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(press(*a, &task.id, ctl.unmerged)).build(k).key("task-lead"));
     }
+    bar = bar.child(spacer());
     if ctl.stop {
         bar = bar.child(icon_button(&icons::STOP, "Stop worker", k, busy, act(Act::StopWorker, Some(&task.id))).key("stop-worker"));
     }
-    actions = actions.child(bar);
-    if !ctl.more.is_empty() {
-        let mut more = row().key("more-actions").gap(8.0).flex_wrap();
-        for (n, (name, a)) in ctl.more.iter().enumerate() {
-            more = more.child(button(name.clone(), k, busy, press(*a, &task.id, ctl.unmerged)).key(format!("more-{n}")));
-        }
-        actions = actions.child(more);
+    if !more.is_empty() {
+        let items = more
+            .into_iter()
+            .enumerate()
+            .map(|(n, (name, a))| {
+                let item = menu::Action::new(format!("more-{n}"), name.clone(), press(*a, &task.id, ctl.unmerged)).disabled(busy);
+                if matches!(a, Act::Cancel) { item.danger() } else { item }
+            })
+            .collect();
+        let open = s.swarms.more.as_deref() == Some(&task.id);
+        let id = task.id.clone();
+        let set_open = move |s: &mut State, open: bool| s.swarms.more = open.then(|| id.clone());
+        bar = bar.child(menu::more("task-more", open, set_open, items, k, layer));
     }
+    actions = actions.child(bar);
     c = c.child(actions);
 
     if !task.description.trim().is_empty() {

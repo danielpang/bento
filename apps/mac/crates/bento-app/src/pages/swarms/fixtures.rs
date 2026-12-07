@@ -18,6 +18,7 @@ pub const SCENES: &[Scene] = &[
     ("swarms/planning", planning),
     ("swarms/waiting", waiting),
     ("swarms/failed-task", failed_task),
+    ("swarms/task-menu", task_menu),
     ("swarms/confirm", confirm),
     ("swarms/big", big),
     ("swarms/paused", paused),
@@ -235,6 +236,11 @@ fn failed_task(s: &mut State) {
     out.entries.push(crate::model::Entry::Failed("auth.e2e.test.ts: 2 failed, 41 passed".into()));
     out.ended = Some(RunStatus::Failed);
     s.swarms.output = Some(out);
+}
+
+fn task_menu(s: &mut State) {
+    failed_task(s);
+    s.swarms.more = Some("matrix".into());
 }
 
 fn confirm(s: &mut State) {
