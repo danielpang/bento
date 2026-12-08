@@ -222,3 +222,44 @@ jobs:
           gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest-mac.yml artifacts/install.sh artifacts/SHA256SUMS --repo "$REPO" --clobber
           node scripts/release-target.mjs "$TAG"
           gh release edit "$TAG" --repo "$REPO" --draft=false --notes-file notes.md "${flags[@]}"
+      # The native app's Sparkle feed lives on one fixed release, so a release whose native build
+      # failed leaves it offering the last good one. It changes only after the release above is
+      # public (the feed points at its zip), and never to an older or prerelease version.
+      - name: Publish the Mac native update feed
+        if: ${{ needs.mac_native.result == 'success' && !contains(needs.resolve.outputs.tag, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EXPECTED_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          shopt -s nullglob
+          FEEDS=(artifacts/appcast-*.xml)
+          if [ "${#FEEDS[@]}" = 0 ]; then
+            echo 'This release has no native update feed.'
+            exit 0
+          fi
+          if ! gh release view native-updates --repo "$REPO" > /dev/null 2>&1; then
+            # A prerelease never becomes "latest", which the Electron app's updates read.
+            gh release create native-updates --repo "$REPO" --target "$EXPECTED_COMMIT" --prerelease --latest=false \
+              --title "Bento Native updates" --notes "The update feed the Mac native app reads. Its files change with each stable release; download Bento from the latest release instead."
+          fi
+          for FEED in "${FEEDS[@]}"; do
+            NAME="$(basename "$FEED")"
+            rm -f current.xml
+            # Only a 404 means there is no feed yet. Any other failure stops here rather than
+            # letting this release replace a feed it could not read.
+            STATUS="$(curl -sSL --retry 3 -o current.xml -w '%{http_code}' "https://github.com/$REPO/releases/download/native-updates/$NAME")"
+            case "$STATUS" in
+              200) CURRENT=(current.xml) ;;
+              404) CURRENT=() ;;
+              *) echo "::error::Could not read the current $NAME (HTTP $STATUS)."; exit 1 ;;
+            esac
+            # On its own line, so an error (another architecture, a feed it cannot read) fails the step.
+            ANSWER="$(node scripts/native-appcast.mjs should-publish "$FEED" "${CURRENT[@]}")"
+            if [ "$ANSWER" = yes ]; then
+              gh release upload native-updates "$FEED" --repo "$REPO" --clobber
+              echo "Published $NAME."
+            else
+              echo "$NAME already offers this release or a newer one; left as it is."
+            fi
+          done

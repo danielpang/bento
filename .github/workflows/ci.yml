@@ -55,6 +55,10 @@ jobs:
         env:
           NODE_OPTIONS: ${{ env.BENTO_TEST_REPORTERS }}
         run: node --test scripts/release-target.test.mjs || { node "$GITHUB_WORKSPACE/scripts/test-failures-summary.mjs"; exit 1; }
+      - name: Test the Mac native update feed
+        env:
+          NODE_OPTIONS: ${{ env.BENTO_TEST_REPORTERS }}
+        run: node --test scripts/native-appcast.test.mjs || { node "$GITHUB_WORKSPACE/scripts/test-failures-summary.mjs"; exit 1; }
       - name: Verify the failing test recap
         env:
           NODE_OPTIONS: ${{ env.BENTO_TEST_REPORTERS }}

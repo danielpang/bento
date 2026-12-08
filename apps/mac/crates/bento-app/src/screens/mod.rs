@@ -30,14 +30,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Phase::Failed(message) => boot::failed(message, &t, &k),
         Phase::Ready => shell(s, cx, &t, &k, &mut layer),
     };
-    if !s.toasts.is_empty() {
-        let region = s.toasts.iter().fold(ToastRegion::new(), |r, toast| {
+    let update = s.updates.notice();
+    if !s.toasts.is_empty() || update.is_some() {
+        let region = update.map_or_else(ToastRegion::new, |n| ToastRegion::new().toast(update_toast(&n, &k)));
+        let region = s.toasts.iter().fold(region, |r, toast| {
             let id = toast.id;
             r.toast(Toast::new(format!("toast-{id}"), toast.text.clone()).on_close(move |s: &mut State| s.dismiss(id)).build(&k))
         });
         layer.push(region.build(&k));
     }
     rune_kit::root(base, layer)
+}
+
+/// The update toast stays until the person restarts or dismisses it (`updates.rs`).
+fn update_toast(n: &crate::updates::Notice, k: &Kit) -> El {
+    let mut toast = Toast::new(format!("update-{}", n.version), n.title()).description(n.description());
+    if let Some(label) = n.button() {
+        toast = toast.action(k, label, true, |s: &mut State, _| {
+            if let Some(r) = s.updates.restart() {
+                crate::request_update(s, r);
+            }
+        });
+    }
+    toast.on_close(|s: &mut State| s.updates.dismiss()).build(k)
 }
 
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
