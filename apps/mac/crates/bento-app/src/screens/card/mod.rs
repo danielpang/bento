@@ -38,7 +38,7 @@ pub enum Dialog {
     Move,
 }
 
-/// The New card dialog's choice of starting an agent at once, kept between cards.
+/// The New card chat's choice of starting an agent at once, kept between cards.
 pub struct StartNow {
     pub on: bool,
     pub cli: &'static str,
@@ -134,7 +134,7 @@ pub enum Msg {
     Answered { place: Place, id: String, result: Result<(), String> },
     Stopped { feature: String, result: Result<InterruptResult, String> },
     Published { feature: String, result: Result<Published, String> },
-    /// Fix conflicts or Fix CI Tests started; the toast says what happens next.
+    /// Fix conflicts or Fix CI started; the toast says what happens next.
     Started { feature: String, note: &'static str, result: Result<(), String> },
     Deleted { feature: String, title: String, result: Result<(), bento_client::Error> },
     SessionStarted(Result<StartedSession, String>),

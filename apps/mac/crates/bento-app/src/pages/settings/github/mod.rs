@@ -11,6 +11,7 @@ use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit,
 
 use super::agents::{input, save, saved_secret};
 use super::{Confirm, Load, Pending, heading, line, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::Scene;
@@ -138,7 +139,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
     let mut c = col()
         .w_full()
         .gap(14.0)
-        .child(heading("GitHub", "Pushes branches and opens pull requests, using a fine grained token with Contents and Pull requests write access that stays on the server.", t))
+        .child(heading("GitHub", "Needs a fine grained token with Contents and Pull requests write access.", t))
         .child(token(s, t, k));
     if let Some(i) = identity(s, t, k) {
         c = c.child(i);
@@ -148,7 +149,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
 
 fn token(s: &State, t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
-    let mut p = panel("github-token", t).child(title_row("GitHub token", None, t));
+    let mut p = panel("github-token", t).child(title_row("Token", None, t));
     let secrets = match &s.settings.agents.secrets {
         Load::Ready(list) => list.as_slice(),
         Load::Loading => return p.child(state_line("Loading the saved token.", t)),
@@ -173,12 +174,13 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
                     .radius(7.0)
                     .center_y()
                     .fill(t.raised)
-                    .child(mono(format!("Token saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
+                    .child(label("Saved", 12.0, 450.0, t.dim))
+                    .child(mono(x.hint.clone().unwrap_or_default(), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key("github-token-remove")),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key("github-token-remove")),
             )
         }
-        None => p.child(note("No token saved yet, so creating a pull request will refuse.", t).key("github-token-none")),
+        None => p.child(note("No token saved. Pull requests cannot be opened.", t).key("github-token-none")),
     };
 
     let empty = TextEdit::new("");
@@ -197,7 +199,7 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
         .key("github-token-reveal");
     let field = TextInput::new(edit)
         .label("GitHub token")
-        .placeholder("github_pat_...")
+        .placeholder("github_pat_…")
         .width(None)
         .spellcheck(false)
         .secure()
@@ -276,10 +278,11 @@ fn identity(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
         _ => return None,
     };
     let busy = g.identity_busy;
-    let current = match &i.git_identity {
-        Some(a) => format!("Commits are currently attributed to {} <{}>.", a.name, a.email),
-        None => "Commits are currently attributed to Bento Agent <no-reply@usebento.ai>.".into(),
-    };
+    // Only worth saying while the fields are blank: otherwise they already show it.
+    let current = (stored(i) == ("", "")).then(|| match &i.git_identity {
+        Some(a) => format!("Commits are attributed to {} <{}>.", a.name, a.email),
+        None => "Commits are attributed to Bento Agent <no-reply@usebento.ai>.".into(),
+    });
     let go = |s: &mut State, _: &mut Tx| save_identity(s);
     let name = TextInput::new(&g.name)
         .label("Name")
@@ -305,14 +308,12 @@ fn identity(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     if changed {
         actions = actions.child(Button::new("Discard").variant(ButtonVariant::Ghost).disabled(busy).on_press(discard_identity).build(k).key("github-identity-discard"));
     }
-    actions = actions.child(Button::new("Save identity").variant(ButtonVariant::Neutral).disabled(busy || !changed).on_press_tx(go).build(k).key("github-identity-save"));
-    p = p
-        .child(note("The name and email on commits your agents make.", t))
-        .child(label(current, 12.5, 450.0, t.dim).wrap().selectable(true).key("github-identity-current"))
-        .child(Field::new().label("Name").control(name).build(k))
-        .child(Field::new().label("Email").control(email).build(k))
-        .child(actions)
-        .child(note("Leave both blank to fall back to this machine's own git config.", t));
+    actions = actions.child(key("Save identity", metal::KEY, t, (!busy && changed).then_some(go)).key("github-identity-save"));
+    p = p.child(note("Leave both blank to use this machine's git config.", t));
+    if let Some(current) = current {
+        p = p.child(label(current, 12.5, 450.0, t.dim).wrap().selectable(true).key("github-identity-current"));
+    }
+    p = p.child(Field::new().label("Name").control(name).build(k)).child(Field::new().label("Email").control(email).build(k)).child(actions);
     Some(p)
 }
 

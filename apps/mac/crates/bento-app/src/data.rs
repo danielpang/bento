@@ -411,11 +411,10 @@ pub fn send_message(s: &mut State) {
 pub fn create_card(s: &mut State) {
     let (Some(c), Some(project)) = (s.conn.client.clone(), s.project.clone()) else { return };
     let Some(form) = s.new_card.as_mut() else { return };
-    let title = form.title.text.trim().to_owned();
+    let (title, description) = form.parts();
     if title.is_empty() || form.busy {
         return;
     }
-    let description = form.description.text.trim().to_owned();
     form.busy = true;
     form.error = None;
     s.conn.bus.spawn(move || {

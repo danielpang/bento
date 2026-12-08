@@ -8,7 +8,9 @@ mod scenes;
 use bento_client::{AnalyticsRange, CardActivity, ProjectAnalytics, StageFlow, SwarmActivity};
 use rune::color::Color;
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune_kit::{IconButtonVariant, Kit, TextInput};
+
+use crate::icons;
 
 use crate::data;
 use crate::pages::{self, Scene};
@@ -216,9 +218,11 @@ fn failed(message: &str, t: &Tokens, k: &Kit) -> El {
         .key("analytics-error")
         .w_full()
         .gap(8.0)
-        .child(label("Could not load analytics.", 13.5, 600.0, t.failed))
-        .child(label(message.to_owned(), 12.5, 400.0, t.dim).wrap().selectable(true).key("analytics-error-message"))
-        .child(row().pt(4.0).child(Button::new("Retry").variant(ButtonVariant::Neutral).on_press_tx(|s: &mut State, _: &mut Tx| refresh(s)).build(k).key("analytics-retry")))
+        .pt(80.0)
+        .items_center()
+        .child(label("Could not load analytics.", 14.0, 600.0, t.text))
+        .child(label(message.to_owned(), 12.5, 400.0, t.dim).wrap().selectable(true).max_w(480.0).key("analytics-error-message"))
+        .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(|s: &mut State| refresh(s)).build(k).key("analytics-retry"))
 }
 
 /// The page before its figures arrive, at the page's own sizes so nothing jumps.
@@ -280,9 +284,8 @@ fn body(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
 /// completions is colored: a change in anything else is just a change.
 fn tiles(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
     let (now, before) = (&d.totals, &d.previous);
-    let days = format::window_days(&d.window);
-    let completed = format::describe_delta(now.cards_completed, before.cards_completed, days);
-    let created = format::describe_delta(now.cards_created, before.cards_created, days);
+    let completed = format::describe_delta(now.cards_completed, before.cards_completed);
+    let created = format::describe_delta(now.cards_created, before.cards_created);
     let mut runs_note = format!("{} succeeded, {} failed", now.runs_succeeded, now.runs_failed);
     if now.runs_cancelled > 0 {
         runs_note.push_str(&format!(", {} stopped", now.runs_cancelled));
@@ -307,7 +310,7 @@ fn tiles(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
 fn tile(key: &str, name: &str, value: String, note: Option<(String, bool)>, t: &Tokens) -> El {
     let mut tile = tile_frame(t)
         .key(format!("tile-{key}"))
-        .child(label(name.to_uppercase(), 11.0, 650.0, t.faint).truncate())
+        .child(label(name.to_owned(), 12.0, 600.0, t.dim).truncate())
         .child(label(value, 30.0, 600.0, t.text).truncate().key(format!("tile-{key}-value")));
     if let Some((note, good)) = note {
         tile = tile.child(label(note, 12.0, 400.0, if good { t.succeeded } else { t.dim }).wrap().key(format!("tile-{key}-note")));
@@ -339,13 +342,11 @@ fn over_time(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
         picker = picker.child(segment(series.label(), p.series == series, t).key(format!("series-{}", series.label().to_lowercase().replace(' ', "-"))).on_press(move |s: &mut State| s.analytics.series = series));
     }
     let head = row().w_full().gap(12.0).center_y().child(section_title("Over time", t)).child(spacer()).child(picker);
-    col()
-        .key("analytics-over-time")
-        .w_full()
-        .gap(10.0)
-        .child(head)
-        .child(label(format::chart_headline(&d.totals, d.window.bucket_unit, p.series), 13.5, 600.0, t.text).key("analytics-chart-total"))
-        .child(chart(d, p, t))
+    let mut c = col().key("analytics-over-time").w_full().gap(10.0).child(head);
+    if let Some(empty) = format::chart_headline(&d.totals, p.series) {
+        c = c.child(label(empty, 13.0, 400.0, t.dim).key("analytics-chart-total"));
+    }
+    c.child(chart(d, p, t))
 }
 
 const PLOT_H: f32 = 180.0;
@@ -450,11 +451,17 @@ fn tip(i: usize, n: usize, value: u64, scale: u64, start: &str, unit: bento_clie
 /// many sit in it now. Done is the last row.
 fn stage_flow(rows: &[StageFlow], t: &Tokens) -> El {
     let max = rows.iter().map(|r| r.moves_in).max().unwrap_or(0).max(1);
-    let mut list = col().key("analytics-stages").w_full().gap(10.0).mt(4.0);
+    let head = row()
+        .w_full()
+        .gap(16.0)
+        .child(spacer())
+        .child(row().w(56.0).justify_end().child(header_cell("Moved in", t)))
+        .child(row().w(56.0).justify_end().child(header_cell("Now", t)));
+    let mut list = col().key("analytics-stages").w_full().gap(10.0).mt(4.0).child(head);
     for r in rows {
         let key = r.stage_id.clone().unwrap_or_else(|| "done".into());
         let frac = r.moves_in as f32 / max as f32;
-        let now = format!("{} card{} now", r.cards_now, if r.cards_now == 1 { "" } else { "s" });
+        let now = r.cards_now.to_string();
         let mut track = row().grow(1.0).w(0.0).h(10.0).radius(4.0).fill(t.raised).clip_rounded(4.0);
         if r.moves_in > 0 {
             track = track.child(el().w_frac(frac).h_full().radius(4.0).fill(t.brand));
@@ -468,7 +475,7 @@ fn stage_flow(rows: &[StageFlow], t: &Tokens) -> El {
                 .child(label(r.name.clone(), 13.5, 600.0, t.text).truncate().w(180.0))
                 .child(track)
                 .child(row().w(56.0).justify_end().label(format!("{} moved in", r.moves_in)).child(label(r.moves_in.to_string(), 13.5, 450.0, t.text)))
-                .child(row().w(96.0).justify_end().child(label(now, 12.0, 400.0, t.faint))),
+                .child(row().w(56.0).justify_end().label(format!("{} now", r.cards_now)).child(label(now, 12.0, 400.0, t.faint))),
         );
     }
     col().w_full().gap(10.0).child(section_title("Moves into each stage", t)).child(list)
@@ -477,7 +484,7 @@ fn stage_flow(rows: &[StageFlow], t: &Tokens) -> El {
 const NUM_W: f32 = 96.0;
 
 fn header_cell(text: &str, t: &Tokens) -> El {
-    label(text.to_uppercase(), 11.0, 650.0, t.faint)
+    label(text.to_owned(), 12.0, 600.0, t.dim)
 }
 
 fn num_cell(text: String, t: &Tokens) -> El {
@@ -490,15 +497,11 @@ fn table_row(key: String, t: &Tokens) -> El {
 
 /// A sortable header: the active direction marked, the other arrow faint.
 fn sort_header(text: &str, active: bool, descending: bool, t: &Tokens, on: fn(&mut State)) -> El {
-    let arrow = |up: bool| label(if up { "▲" } else { "▼" }, 7.0, 400.0, t.faint).opacity(if active && (up != descending) { 1.0 } else { 0.35 });
-    row()
-        .gap(6.0)
-        .center_y()
-        .role("button")
-        .focusable(true)
-        .on_press(on)
-        .child(header_cell(text, t))
-        .child(col().gap(0.0).child(arrow(true)).child(arrow(false)))
+    let mut r = row().gap(6.0).center_y().role("button").focusable(true).on_press(on).child(header_cell(text, t));
+    if active {
+        r = r.child(label(if descending { "▼" } else { "▲" }, 8.0, 400.0, t.dim));
+    }
+    r
 }
 
 /// The cards worked in the window, ranked by what they cost.

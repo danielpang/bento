@@ -93,7 +93,7 @@ pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         Load::Ready(c) => c,
     };
     if c.repositories.is_empty() || is_empty(c) {
-        return frame.child(note("Nothing committed yet. Changes and stage write-ups appear once an agent commits.", t));
+        return frame.child(note("No changes yet.", t));
     }
     let mut head = col().key("drawer-files").w_full().gap(6.0);
     for repo in &c.repositories {

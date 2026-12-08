@@ -3,6 +3,7 @@
 
 mod data;
 mod fixtures;
+mod icons;
 mod instance;
 mod metal;
 mod model;
@@ -33,7 +34,11 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.inspector.toggle();
         return true;
     }
-    if ev.key == rune::Key::Escape && s.screen == state::Screen::Board && s.new_card.is_none() && s.selected.is_some() {
+    if ev.key == rune::Key::Escape && s.screen == state::Screen::Board && s.new_card.is_some() {
+        screens::new_card::close(s);
+        return true;
+    }
+    if ev.key == rune::Key::Escape && s.screen == state::Screen::Board && s.selected.is_some() {
         s.selected = None;
         return true;
     }
@@ -67,6 +72,7 @@ const SCENES: &[pages::Scene] = &[
     ("boot-failed", fixtures::boot_failed),
     ("empty", fixtures::empty),
     ("new-card", fixtures::new_card),
+    ("new-card-typed", fixtures::new_card_typed),
     ("boot-cancelled", boot_cancelled),
 ];
 
@@ -89,7 +95,9 @@ fn go(screen: Screen) -> impl Fn(&mut State, &mut Tx) + Send + Sync + 'static {
 fn new_card(s: &mut State, _: &mut Tx) {
     if s.phase == Phase::Ready && s.project.is_some() {
         pages::show(s, Screen::Board);
-        s.new_card = Some(NewCard::new());
+        if s.new_card.is_none() {
+            s.new_card = Some(NewCard::new());
+        }
     }
 }
 

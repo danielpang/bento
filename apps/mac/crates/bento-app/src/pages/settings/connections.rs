@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bento_client::{AccountLogin, AgentAccount, Client, MachineSettings};
-use rune::{El, TextEdit, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextInput};
+use rune::{El, TextEdit, Tx, col, el, row, spacer};
+use rune_kit::{Button, ButtonVariant, Collapsible, IconButton, IconButtonVariant, Kit, TextInput};
 
 use super::agents::{input, save, saved_secret};
-use super::{Load, Msg, Reload, note, panel, state_line, title_row};
+use super::{Load, Msg, Reload, line, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
@@ -22,8 +23,39 @@ pub const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 const LOGIN_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// (provider, name, tools), as the console lists them.
-const ACCOUNTS: [(&str, &str, &str); 2] =
-    [("anthropic", "Claude", "Claude Code and Pi with Anthropic models"), ("openai-codex", "ChatGPT", "Codex and Pi with OpenAI models")];
+const ACCOUNTS: [(&str, &str, &str); 2] = [("anthropic", "Claude", "Claude Code and Pi"), ("openai-codex", "ChatGPT", "Codex and Pi")];
+
+/// How a subscription stands, as its row says it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Standing {
+    Connected,
+    Reconnect,
+    NotConnected,
+}
+
+impl Standing {
+    fn of(account: Option<&AgentAccount>) -> Standing {
+        match account {
+            Some(a) if a.reconnect_required => Standing::Reconnect,
+            Some(_) => Standing::Connected,
+            None => Standing::NotConnected,
+        }
+    }
+}
+
+/// The row's second line: the tools the account serves, how it stands, and for Claude the
+/// other way it is reached when the account itself is not connected.
+pub fn account_line(tools: &str, standing: Standing, other: Option<&str>) -> String {
+    let status = match standing {
+        Standing::Connected => "Connected",
+        Standing::Reconnect => "Reconnect required",
+        Standing::NotConnected => "Not connected",
+    };
+    match other.filter(|_| standing != Standing::Connected) {
+        Some(o) => format!("{tools} · {status} · {o}"),
+        None => format!("{tools} · {status}"),
+    }
+}
 
 pub struct Login {
     pub provider: &'static str,
@@ -57,6 +89,8 @@ pub struct Connections {
     pub busy: bool,
     /// Present only on a local server.
     pub machine: Option<MachineSettings>,
+    /// "Other ways to connect Claude" is open.
+    pub other_open: bool,
 }
 
 pub fn enter(s: &mut State) {
@@ -203,19 +237,10 @@ fn open(s: &mut State, tx: &mut Tx, url: &str) {
 }
 
 pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
-    let mut c = col().w_full().gap(14.0).child(personal(s, t, k));
-    if let Some(m) = &s.settings.agents.connections.machine {
-        c = c.child(claude(s, m, t, k));
-    }
-    c
-}
-
-fn personal(s: &State, t: &Tokens, k: &Kit) -> El {
     let c = &s.settings.agents.connections;
     let mut p = panel("agents-subscriptions", t)
-        .child(title_row("Personal subscriptions", None, t))
-        .child(note("Connect your own Claude or ChatGPT account for Claude Code, Codex, and Pi. Only runs you start use these connections. Your team cannot use your login. Background stages, swarms, and remote runners keep using their existing credentials.", t))
-        .child(note("Connected subscriptions take priority for matching models. Custom provider URLs keep using their API keys. Disconnect to return to API keys. Usage remains subject to your subscription limits.", t));
+        .child(title_row("Subscriptions", None, t))
+        .child(note("Runs you start use your own plan before API keys. Nobody else on the team can use it.", t));
     if let Some(e) = &c.error {
         p = p.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("subscription-error"));
     }
@@ -230,47 +255,80 @@ fn personal(s: &State, t: &Tokens, k: &Kit) -> El {
                     .center_y()
                     .child(note("Account connection status is unavailable.", t))
                     .child(spacer())
-                    .child(Button::new("Retry").variant(ButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
+                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
             );
         }
     };
-    for (provider, name, tools) in ACCOUNTS {
-        let account = accounts.iter().find(|a| a.provider == provider);
-        let status = match account {
-            Some(a) if a.reconnect_required => "Reconnect required.",
-            Some(_) => "Connected to your account.",
-            None => "Not connected.",
-        };
-        let mut r = row()
-            .key(format!("subscription-{provider}"))
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(col().grow(1.0).shrink().gap(2.0).child(label(name, 13.0, 550.0, t.text)).child(note(format!("{tools}. {status}"), t)))
-            .child(
-                Button::new(if account.is_some() { "Reconnect".to_owned() } else { format!("Connect {name}") })
-                    .variant(ButtonVariant::Neutral)
-                    .disabled(c.busy || c.login.is_some())
-                    .on_press(move |s: &mut State| connect(s, provider))
-                    .build(k)
-                    .key(format!("subscription-connect-{provider}")),
-            );
-        if account.is_some() {
-            r = r.child(
-                Button::new("Disconnect")
-                    .variant(ButtonVariant::Ghost)
-                    .disabled(c.busy)
-                    .on_press(move |s: &mut State| disconnect(s, provider))
-                    .build(k)
-                    .key(format!("subscription-disconnect-{provider}")),
-            );
+    for (n, (provider, name, tools)) in ACCOUNTS.into_iter().enumerate() {
+        if n > 0 {
+            p = p.child(line(t));
         }
-        p = p.child(r);
+        let standing = Standing::of(accounts.iter().find(|a| a.provider == provider));
+        let other = if provider == "anthropic" { other_way(s) } else { None };
+        p = p.child(account_row(c, provider, name, &account_line(tools, standing, other), standing, t, k));
+        if let Some(l) = c.login.as_ref().filter(|l| l.provider == provider) {
+            p = p.child(col().w_full().pl(17.0).child(login(c, l, t, k)));
+        }
+        if provider == "anthropic"
+            && c.machine.is_some()
+        {
+            p = p.child(claude(s, t, k));
+        }
     }
-    if let Some(l) = &c.login {
-        p = p.child(login(c, l, t, k));
+    // Sharing this machine's logins covers every agent CLI, not one subscription, so it is a
+    // row of its own, and its warning shows whenever it is on.
+    if let Some(m) = c.machine.as_ref().filter(|m| m.can_share_machine_login != Some(false)) {
+        p = p.child(line(t)).child(machine(s, m, t, k));
     }
     p
+}
+
+/// What else gives agents Claude: a saved token.
+fn other_way(s: &State) -> Option<&'static str> {
+    s.settings.agents.connections.machine.as_ref()?;
+    match &s.settings.agents.secrets {
+        Load::Ready(list) if saved_secret(list, TOKEN).is_some() => Some("Token saved"),
+        _ => None,
+    }
+}
+
+fn account_row(c: &Connections, provider: &'static str, name: &str, detail: &str, standing: Standing, t: &Tokens, k: &Kit) -> El {
+    let tone = match standing {
+        Standing::Connected => t.succeeded,
+        Standing::Reconnect => t.gated,
+        Standing::NotConnected => t.idle,
+    };
+    let mut r = row()
+        .key(format!("subscription-{provider}"))
+        .w_full()
+        .py(2.0)
+        .gap(10.0)
+        .center_y()
+        .child(el().size(7.0, 7.0).radius(3.5).fill(tone))
+        .child(col().grow(1.0).shrink().gap(2.0).child(label(name.to_owned(), 13.0, 550.0, t.text)).child(note(detail.to_owned(), t)));
+    // One button: connect what is not connected, disconnect what is. An account that needs
+    // signing in again offers that first, and keeps Disconnect beside it.
+    if standing != Standing::Connected {
+        r = r.child(
+            Button::new(if standing == Standing::Reconnect { "Reconnect" } else { "Connect" })
+                .variant(ButtonVariant::Neutral)
+                .disabled(c.busy || c.login.is_some())
+                .on_press(move |s: &mut State| connect(s, provider))
+                .build(k)
+                .key(format!("subscription-connect-{provider}")),
+        );
+    }
+    if standing != Standing::NotConnected {
+        r = r.child(
+            Button::new("Disconnect")
+                .variant(ButtonVariant::Neutral)
+                .disabled(c.busy)
+                .on_press(move |s: &mut State| disconnect(s, provider))
+                .build(k)
+                .key(format!("subscription-disconnect-{provider}")),
+        );
+    }
+    r
 }
 
 fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
@@ -284,13 +342,18 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
         .radius(8.0)
         .fill(t.raised)
         .child(
-            row().child(
-                Button::new(format!("Open {name} sign in"))
-                    .variant(ButtonVariant::Neutral)
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
-                    .build(k)
-                    .key("subscription-open"),
-            ),
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    Button::new(format!("Open {name} sign in"))
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
+                        .build(k)
+                        .key("subscription-open"),
+                )
+                .child(spacer())
+                .child(icons::button(&icons::CLOSE, "Cancel connection").disabled(c.busy).on_press(cancel).build(k).key("subscription-cancel")),
         );
     match &l.user_code {
         Some(code) => {
@@ -340,10 +403,24 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
             );
         }
     }
-    b.child(row().child(Button::new("Cancel connection").variant(ButtonVariant::Ghost).disabled(c.busy).on_press(cancel).build(k).key("subscription-cancel")))
+    b
 }
 
-fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
+/// "Use a Claude token instead": a `claude setup-token` token, for a Claude account that is not
+/// connected here.
+fn claude(s: &State, t: &Tokens, k: &Kit) -> El {
+    let open = s.settings.agents.connections.other_open;
+    let mut section = Collapsible::new("Use a Claude token instead", open)
+        .ghost()
+        .arrow_always()
+        .on_toggle(|s: &mut State| s.settings.agents.connections.other_open ^= true);
+    if open {
+        section = section.child(token(s, t, k));
+    }
+    col().key("agents-claude").w_full().pl(17.0).child(section.build(k))
+}
+
+fn token(s: &State, t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
     let saved = match &s.settings.agents.secrets {
         Load::Ready(list) => saved_secret(list, TOKEN).map(|x| x.hint.clone().unwrap_or_else(|| "saved".into())),
@@ -366,7 +443,7 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
         .key("token-reveal");
     let field = TextInput::new(edit)
         .label("Claude subscription token")
-        .placeholder("sk-ant-oat01-...")
+        .placeholder("Paste a claude setup-token")
         .width(None)
         .spellcheck(false)
         .secure()
@@ -377,9 +454,13 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
         .on_submit(|s: &mut State, _: &mut Tx| save(s, TOKEN))
         .build(k)
         .key("token-input");
-    let mut p = panel("agents-claude", t)
-        .child(title_row("Claude subscription", None, t))
-        .child(note("Use your Claude subscription instead of an API key, get a token with claude setup-token. Rotate the token if it has expired.", t))
+    let mut p = col()
+        .key("claude-other")
+        .w_full()
+        .gap(10.0)
+        .pt(4.0)
+        .pb(4.0)
+        .child(note("Get a token with claude setup-token. Replace it once it has expired.", t))
         .child(
             row()
                 .w_full()
@@ -387,7 +468,7 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
                 .center_y()
                 .child(col().grow(1.0).shrink().child(field))
                 .child(
-                    Button::new(if saved.is_some() { "Replace token" } else { "Save token" })
+                    Button::new(if saved.is_some() { "Replace" } else { "Save" })
                         .variant(ButtonVariant::Neutral)
                         .disabled(busy || edit.text.trim().is_empty())
                         .on_press_tx(|s: &mut State, _: &mut Tx| save(s, TOKEN))
@@ -398,23 +479,26 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
     if let Some(hint) = saved {
         p = p.child(mono(format!("Saved ({hint})."), 12.0, t.dim).key("token-saved"));
     }
-    if m.can_share_machine_login == Some(false) {
-        return p;
-    }
+    p
+}
+
+/// What VoiceOver and the row say about sharing this machine's logins.
+pub fn machine_line(sharing: bool, who: &str) -> String {
+    let state = if sharing { "On" } else { "Off" };
+    format!("Claude Code, Codex and the other agent CLIs signed in on this Mac · {state} · {who}")
+}
+
+/// This machine's own logins, lent to every agent's sandbox while sharing is on.
+fn machine(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
+    let busy = s.settings.busy;
     let who = match &m.claude {
         Some(c) if c.logged_in => {
             let email = c.email.as_ref().map(|e| format!(" as {e}")).unwrap_or_default();
             let plan = c.subscription_type.as_ref().map(|p| format!(" on a {p} plan")).unwrap_or_default();
-            format!("Signed in{email}{plan}.")
+            format!("Claude Code is signed in{email}{plan}.")
         }
-        _ => "None found in the server's home directory.".into(),
+        _ => "Claude Code is not signed in. Run claude auth login here, then reopen this panel.".into(),
     };
-    p = p
-        .child(label("Or share this machine's login", 12.5, 600.0, t.text).key("machine-login"))
-        .child(note(format!("Agents borrow this server's Claude Code login, so no token is needed. {who}"), t));
-    if !m.claude.as_ref().is_some_and(|c| c.logged_in) {
-        p = p.child(note("Run claude auth login here, then reopen this panel.", t));
-    }
     let share = !m.share_agent_auth;
     let toggle = move |s: &mut State, _: &mut Tx| {
         s.settings.busy = true;
@@ -422,21 +506,64 @@ fn claude(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
             s.settings.busy = false;
         }
     };
-    p = p.child(
-        row().child(
-            Button::new(if m.share_agent_auth { "Stop sharing this machine's logins" } else { "Use this machine's logins" })
+    let tone = if m.share_agent_auth { t.gated } else { t.idle };
+    let row = row()
+        .key("machine-login")
+        .w_full()
+        .py(2.0)
+        .gap(10.0)
+        .center_y()
+        .child(el().size(7.0, 7.0).radius(3.5).fill(tone))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .gap(2.0)
+                .child(label("This Mac's logins", 13.0, 550.0, t.text))
+                .child(note(machine_line(m.share_agent_auth, &who), t)),
+        )
+        .child(
+            Button::new(if m.share_agent_auth { "Stop sharing" } else { "Share" })
                 .variant(ButtonVariant::Neutral)
                 .disabled(busy || m.pinned_by_env)
                 .on_press_tx(toggle)
                 .build(k)
                 .key("machine-share"),
-        ),
-    );
+        );
+    let mut c = col().key("machine").w_full().gap(8.0).child(row);
     if m.pinned_by_env {
-        p = p.child(note("BENTO_SHARE_AGENT_AUTH is set, so this is decided when the server starts", t));
+        c = c.child(note("BENTO_SHARE_AGENT_AUTH is set, so this is decided when the server starts.", t).pl(17.0));
     }
     if m.share_agent_auth {
-        p = p.child(label("Sharing is on. An agent can read anything its sandbox can, so use it only on repositories you trust.", 12.0, 450.0, t.gated).wrap().key("machine-share-warning"));
+        c = c.child(
+            label("Sharing is on. Every agent sandbox gets these logins, and an agent can read anything its sandbox can, so use it only on repositories you trust.", 12.0, 450.0, t.gated)
+                .wrap()
+                .pl(17.0)
+                .key("machine-share-warning"),
+        );
     }
-    p
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_machine_row_names_every_cli_it_shares() {
+        let line = machine_line(true, "Claude Code is signed in.");
+        assert!(line.contains("Codex") && line.contains("· On ·"), "{line}");
+        assert!(machine_line(false, "").contains("· Off ·"));
+    }
+
+    #[test]
+    fn a_row_says_its_tools_and_standing() {
+        assert_eq!(account_line("Codex and Pi", Standing::NotConnected, None), "Codex and Pi · Not connected");
+        assert_eq!(account_line("Claude Code and Pi", Standing::Connected, Some("Token saved")), "Claude Code and Pi · Connected");
+        assert_eq!(
+            account_line("Claude Code and Pi", Standing::NotConnected, Some("Token saved")),
+            "Claude Code and Pi · Not connected · Token saved"
+        );
+        assert_eq!(account_line("Codex and Pi", Standing::Reconnect, None), "Codex and Pi · Reconnect required");
+    }
 }

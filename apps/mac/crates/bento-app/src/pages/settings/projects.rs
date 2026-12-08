@@ -4,9 +4,10 @@ pub(super) mod linear;
 
 use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, RequirementsPatch, Stage, StagePatch, requirements_payload};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
 
-use super::{Confirm, Load, Msg, Pending, heading, note, panel, requirements, state_line, title_row, toggle_select};
+use super::{Confirm, Load, Msg, Pending, heading, line, note, panel, requirements, state_line, title_row, toggle_select};
+use crate::icons;
 use crate::data;
 use crate::state::{ProjectRow, State};
 use crate::theme::{Tokens, label, mono};
@@ -205,18 +206,18 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         None => list(s, t, k),
     };
     dialogs(s, t, k, layer);
-    col().w_full().gap(14.0).child(heading("Projects", "Manage the projects your agents work on.", t)).child(body)
+    col().w_full().gap(14.0).child(heading("Projects", "", t)).child(body)
 }
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
-    let new = Button::new("New project")
-        .variant(ButtonVariant::Neutral)
+    let new = icons::button(&icons::PLUS, "New project")
+        .variant(IconButtonVariant::Neutral)
         .disabled(busy || s.creating_project)
         .on_press_tx(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
         .build(k)
         .key("project-new-button");
-    let mut out = panel("projects-list", t).child(title_row("Projects", Some(new), t));
+    let mut out = panel("projects-list", t).child(title_row("Your projects", Some(new), t));
     match &s.settings.projects.list {
         Load::Loading => out = out.child(state_line("Loading the projects.", t)),
         Load::Failed(e) => {
@@ -259,6 +260,7 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
     let ghost = |name: &str, key: String, f: Press| {
         Button::new(name).variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(f).build(k).key(key)
     };
+    let glyph = |glyph: &'static rune::Icon, name: &str, key: String, f: Press| icons::button(glyph, name).disabled(busy).on_press_tx(f).build(k).key(key);
     row()
         .key(format!("project-row-{}", project.id))
         .w_full()
@@ -266,21 +268,22 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
         .gap(6.0)
         .center_y()
         .child(info)
-        .child(ghost("Rename", format!("project-rename-{}", project.id), Box::new(rename)))
         .child(ghost("Settings", format!("project-settings-{}", project.id), Box::new(settings)))
-        .child(ghost("Remove", format!("project-remove-{}", project.id), Box::new(remove)))
+        .child(glyph(&icons::EDIT, "Rename", format!("project-rename-{}", project.id), Box::new(rename)))
+        .child(glyph(&icons::REMOVE, "Remove", format!("project-remove-{}", project.id), Box::new(remove)))
 }
 
 fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.settings.busy;
-    let back = Button::new("Back").variant(ButtonVariant::Ghost).on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
-    let mut head = panel("project-head", t).child(title_row(&project.name, Some(back), t));
+    let back = icons::button(&icons::BACK, "Back").on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
+    let title = row().w_full().gap(8.0).center_y().child(back).child(label(project.name.clone(), 13.5, 600.0, t.text).truncate().shrink());
+    let mut head = panel("project-head", t).child(title);
     if let Some(path) = &project.local_path {
         head = head.child(mono(path.clone(), 11.5, t.faint).wrap().selectable(true));
     }
     let can_add = matches!(s.settings.projects.pipeline, Load::Ready(_)) && !busy;
-    let add = Button::new("Add stage")
-        .variant(ButtonVariant::Neutral)
+    let add = icons::button(&icons::PLUS, "Add stage")
+        .variant(IconButtonVariant::Neutral)
         .disabled(!can_add)
         .on_press_tx(|s: &mut State, _: &mut Tx| {
             let mut name = TextEdit::new("");
@@ -291,39 +294,44 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         })
         .build(k)
         .key("stage-add");
-    let mut pipe = panel("project-pipeline", t).child(title_row("Pipeline", Some(add), t)).child(note("Define who does the work and when a card moves forward.", t));
+    let mut pipe = panel("project-pipeline", t).child(title_row("Pipeline", Some(add), t));
     match &s.settings.projects.pipeline {
         Load::Loading => pipe = pipe.child(state_line("Loading the pipeline.", t)),
         Load::Failed(e) => pipe = pipe.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
-        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("Add the first stage to start shaping your workflow.", t)),
+        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No stages yet.", t)),
         Load::Ready((pipeline, features)) => {
-            let n = pipeline.stages.len();
-            pipe = pipe.child(mono(format!("{n} stage{}", if n == 1 { "" } else { "s" }), 11.0, t.faint));
+            // Plain rows with a divider between them, top to bottom in the order cards move.
+            let mut rows = col().key("stages").w_full();
             for (i, stage) in pipeline.stages.iter().enumerate() {
-                pipe = pipe.child(stage_row(s, i, stage, features, t, k));
+                if i > 0 {
+                    rows = rows.child(line(t));
+                }
+                rows = rows.child(stage_row(s, stage, features, t, k));
             }
+            pipe = pipe.child(rows);
         }
     }
     linear::view(s, project, t, k, layer).into_iter().fold(col().w_full().gap(14.0).child(head).child(pipe), El::child)
 }
 
-fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {
+/// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR]".
+pub fn stage_line(agent: Option<&str>, manual: bool, requirements: usize, create_pr: bool) -> String {
+    let mut parts = vec![agent.unwrap_or("No agent assigned").to_owned(), if manual { "Manual approval" } else { "Advances automatically" }.to_owned()];
+    if !manual && requirements > 0 {
+        parts.push(format!("{requirements} requirement{}", if requirements == 1 { "" } else { "s" }));
+    }
+    if create_pr {
+        parts.push("Opens a PR".into());
+    }
+    parts.join(" · ")
+}
+
+fn stage_row(s: &State, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
     let profiles = profiles(s);
     let assigned = stage.default_agent_profile_id.as_ref().and_then(|id| profiles.iter().find(|p| &p.id == id));
-    let mut meta = row().gap(10.0).flex_wrap().center_y().child(match assigned {
-        Some(p) => label(p.name.clone(), 11.5, 450.0, t.dim),
-        None => label("No agent assigned", 11.5, 400.0, t.faint),
-    });
     let manual = stage.gate_type == GateType::Manual;
-    meta = meta.child(label(if manual { "Manual approval" } else { "Automatic advancement" }, 11.5, 400.0, t.faint));
-    if !manual && !stage.gate_criteria.is_empty() {
-        let n = stage.gate_criteria.len();
-        meta = meta.child(label(format!("{n} requirement{}", if n == 1 { "" } else { "s" }), 11.5, 400.0, t.faint));
-    }
-    if stage.create_pr {
-        meta = meta.child(row().h(18.0).px(7.0).radius(9.0).center_y().border(1.0, t.line).child(label("PR enabled", 10.5, 450.0, t.dim)));
-    }
+    let meta = stage_line(assigned.map(|p| p.name.as_str()), manual, stage.gate_criteria.len(), stage.create_pr);
     let edit_stage = stage.clone();
     let edit = move |s: &mut State, _: &mut Tx| {
         let st = &edit_stage;
@@ -355,15 +363,12 @@ fn stage_row(s: &State, i: usize, stage: &Stage, features: &[Feature], t: &Token
     row()
         .key(format!("stage-{}", stage.id))
         .w_full()
-        .padding(10.0)
-        .gap(12.0)
-        .radius(8.0)
-        .border(1.0, t.line)
+        .py(8.0)
+        .gap(10.0)
         .center_y()
-        .child(mono(format!("{:02}", i + 1), 11.0, t.faint))
-        .child(col().grow(1.0).shrink().gap(4.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(meta))
-        .child(Button::new("Edit").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
-        .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
+        .child(col().grow(1.0).shrink().gap(3.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(label(meta, 12.0, 400.0, t.faint).wrap()))
+        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
+        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
 }
 
 fn buttons(cancel: El, primary: El) -> El {
@@ -520,7 +525,7 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
     let editing = d.id.is_some();
     Dialog::new("stage-editor", d.title.clone())
         .description(if editing {
-            "Changes apply when you save. Cards already in the stage keep going."
+            "Cards already in the stage keep going."
         } else {
             "The stage joins the end of the pipeline, waiting for your approval until you say otherwise."
         })
@@ -540,6 +545,15 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stage_line_says_agent_gate_requirements_and_pr() {
+        assert_eq!(stage_line(Some("Product Manager"), true, 0, false), "Product Manager · Manual approval");
+        assert_eq!(stage_line(Some("Software Engineer"), false, 2, true), "Software Engineer · Advances automatically · 2 requirements · Opens a PR");
+        assert_eq!(stage_line(None, false, 1, false), "No agent assigned · Advances automatically · 1 requirement");
+        // A manual gate's requirements are not used, so they are not counted.
+        assert_eq!(stage_line(Some("Reviewer"), true, 3, true), "Reviewer · Manual approval · Opens a PR");
+    }
 
     #[test]
     fn removal_says_what_goes() {

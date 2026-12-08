@@ -6,6 +6,7 @@ pub(crate) mod card;
 pub(crate) mod drawer;
 mod empty;
 pub(crate) mod inspector;
+pub(crate) mod menu;
 pub(crate) mod new_card;
 pub(crate) mod parts;
 mod sidebar;
@@ -14,6 +15,7 @@ use rune::{Cx, El, Tx};
 use rune_kit::shell::{SplitView, Toolbar};
 use rune_kit::{Kit, Toast, ToastRegion};
 
+use crate::icons;
 use crate::metal;
 use crate::pages;
 use crate::state::{NewCard, Phase, Screen, State};
@@ -39,13 +41,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    // The New card chat takes the board's place until the card is added or the chat closed.
+    let composing = s.screen == Screen::Board && s.project.is_some() && s.new_card.is_some();
     let title = sidebar::NAV.iter().find(|(screen, _)| *screen == s.screen).map_or(pages::settings::TITLE, |(_, name)| name);
-    let can_add = s.project.is_some() && s.screen == Screen::Board;
-    let open_dialog: fn(&mut State, &mut Tx) = |s, _| s.new_card = Some(NewCard::new());
-    let open = can_add.then_some(open_dialog);
+    let title = if composing {
+        "New card"
+    } else if s.screen == Screen::Swarms && pages::swarms::composing(s) {
+        "New swarm"
+    } else {
+        title
+    };
     let mut toolbar = Toolbar::new().title(title);
-    if s.project.is_some() && s.screen == Screen::Board {
-        toolbar = toolbar.trailing(parts::key("New card", metal::KEY, t, open).key("new-card"));
+    if composing {
+        let busy = s.new_card.as_ref().is_some_and(|f| f.busy);
+        toolbar = toolbar.trailing(
+            icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(new_card::close).build(k).key("new-card-close"),
+        );
+    } else if s.project.is_some() && s.screen == Screen::Board {
+        let open: fn(&mut State, &mut Tx) = |s, _| s.new_card = Some(NewCard::new());
+        toolbar = toolbar.trailing(icons::key(&icons::PLUS, "New card", metal::KEY, t, Some(open)).key("new-card"));
     }
     if let Some(trailing) = pages::toolbar(s, cx, t, k) {
         toolbar = toolbar.trailing(trailing);
@@ -54,15 +68,16 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         empty::no_projects(s, t)
     } else {
         match s.screen {
+            Screen::Board if composing => new_card::view(s, t, k, layer),
             Screen::Board => board::board(s, t),
             _ => pages::view(s, cx, t, k, layer),
         }
     };
     let side = match s.screen {
-        Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k)),
+        Screen::Board if composing => None,
+        Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
-    new_card::dialog(s, t, k, layer);
     card::dialogs(s, t, k, layer);
     let mut split = SplitView::new(main).sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::sidebar(s, t, k));
     if let Some(side) = side {

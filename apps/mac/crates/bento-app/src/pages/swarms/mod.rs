@@ -13,6 +13,7 @@ use bento_client::{AgentEvent, AgentProfile, MessageReceipt, MessageRole, RunSta
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::Kit;
 
+use crate::icons;
 use crate::data;
 use crate::model::{self, Entry};
 use crate::state::{Screen, State};
@@ -84,6 +85,8 @@ pub struct PageState {
     creating: Option<create::Form>,
     busy: bool,
     confirm: Option<Confirm>,
+    /// The task whose ⋯ menu is open.
+    more: Option<String>,
     /// Seconds on the frame clock the elapsed figures were last drawn at.
     ticked: f64,
 }
@@ -339,7 +342,13 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::List { result, .. } => {
             s.swarms.list_loading = false;
             match result {
-                Ok(rows) => s.swarms.list = Load::Ready(rows),
+                Ok(rows) => {
+                    // A project with no swarms opens on the composer, as the console does.
+                    if s.swarms.list.ready().is_none() && no_swarms(&rows) && s.swarms.creating.is_none() {
+                        s.swarms.creating = Some(create::Form::new());
+                    }
+                    s.swarms.list = Load::Ready(rows);
+                }
                 // A refetch that fails keeps the list it had, and says so once.
                 Err(e) if s.swarms.list.ready().is_some() => s.toast(e),
                 Err(e) => s.swarms.list = Load::Failed(e),
@@ -473,16 +482,43 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
+fn no_swarms(rows: &[SwarmRow]) -> bool {
+    rows.iter().all(|r| r.swarm.archived_at.is_some())
+}
+
+/// With no swarm to go back to, the composer is the page, and nothing closes it.
+pub(super) fn alone(s: &State) -> bool {
+    s.swarms.list.ready().is_some_and(|rows| no_swarms(rows))
+}
+
+/// New swarm takes the list's place until the swarm is made or the composer closed.
+pub fn composing(s: &State) -> bool {
+    s.project.is_some() && s.swarms.open.is_none() && s.swarms.creating.is_some()
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
-    create::dialog(s, t, k, layer);
+    if composing(s) {
+        return create::view(s, t, k);
+    }
     view::main(s, cx, t, k, layer)
 }
 
 pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    if composing(s) {
+        return None;
+    }
     drawer::inspector(s, t, k, layer)
 }
 
-pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit) -> Option<El> {
+pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit) -> Option<El> {
+    if composing(s) {
+        if alone(s) {
+            return None;
+        }
+        let busy = s.swarms.creating.as_ref().is_some_and(|f| f.busy());
+        let close = |s: &mut State| create::close(s);
+        return Some(icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(close).build(k).key("new-swarm-close"));
+    }
     if s.project.is_none() || s.swarms.open.is_some() {
         return None;
     }
@@ -507,7 +543,7 @@ fn neighbour(s: &State, step: isize) -> Option<Selection> {
 pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     match ev.key {
         Key::Escape if s.swarms.confirm.is_some() => s.swarms.confirm = None,
-        Key::Escape if s.swarms.creating.as_ref().is_some_and(|f| !f.busy()) => s.swarms.creating = None,
+        Key::Escape if s.swarms.creating.is_some() && !alone(s) => create::close(s),
         Key::Escape if s.swarms.selected.is_some() => select(s, None),
         Key::Escape if s.swarms.open.is_some() => close_swarm(s),
         Key::Down | Key::Up if s.swarms.open.is_some() => {

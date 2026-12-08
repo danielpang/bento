@@ -1,0 +1,63 @@
+//! The app's icons, and the two buttons that carry one. An action with a sign everyone reads
+//! (send, close, add, pause, resume, stop, retry, edit, remove, back) is an icon; its name stays on the button
+//! for VoiceOver and the tooltip. An action without one, and the choice a dialog asks for,
+//! keeps its words.
+
+use rune::{El, Icon, Tx, icon, row};
+use rune_kit::{IconButton, IconButtonVariant};
+
+use crate::metal::face;
+use crate::state::State;
+use crate::theme::Tokens;
+
+macro_rules! glyph {
+    ($id:ident, $name:literal, $body:literal) => {
+        pub static $id: Icon = Icon { name: $name, view: 16.0, body: $body };
+    };
+}
+
+glyph!(SEND, "bento-send", r#"<path d="M8 13V3.5M3.5 8L8 3.5L12.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#);
+glyph!(CLOSE, "bento-close", r#"<path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
+glyph!(PLUS, "bento-plus", r#"<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>"#);
+glyph!(STOP, "bento-stop", r#"<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>"#);
+glyph!(PAUSE, "bento-pause", r#"<rect x="4.5" y="3.5" width="2.5" height="9" rx="0.8" fill="currentColor"/><rect x="9" y="3.5" width="2.5" height="9" rx="0.8" fill="currentColor"/>"#);
+glyph!(PLAY, "bento-play", r#"<path d="M5 3.5L12.5 8L5 12.5Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>"#);
+glyph!(RETRY, "bento-retry", r#"<path d="M12.5 8A4.5 4.5 0 1 1 11.2 4.8M12.5 2.5V5H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(EDIT, "bento-edit", r#"<path d="M10.5 3L13 5.5L6 12.5H3.5V10L10.5 3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/>"#);
+glyph!(REMOVE, "bento-remove", r#"<path d="M3 4.5H13M6.5 4.5V3H9.5V4.5M4.5 4.5L5.2 13H10.8L11.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(BACK, "bento-back", r#"<path d="M13 8H3.5M7.5 4L3.5 8L7.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(DOWN, "bento-down", r#"<path d="M8 3V12.5M3.5 8L8 12.5L12.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(DOWNLOAD, "bento-download", r#"<path d="M8 2.5V10M4.5 6.5L8 10L11.5 6.5M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(OPEN, "bento-open", r#"<path d="M9 3H13V7M13 3L7.5 8.5M11 9.5V12.5C11 12.8 10.8 13 10.5 13H3.5C3.2 13 3 12.8 3 12.5V5.5C3 5.2 3.2 5 3.5 5H6.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(MORE, "bento-more", r#"<circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/>"#);
+glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
+
+/// A view's one primary action as an icon: the metal key's shape and height, holding `glyph`.
+/// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.
+pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
+    let k = row()
+        .size(40.0, 30.0)
+        .radius(9.0)
+        .center()
+        .role("button")
+        .label(name)
+        .help(name)
+        .child(face(material, 0.0, 9.0))
+        .child(icon(glyph, 16.0).color(t.on_brand));
+    match on_press {
+        Some(f) => k.focusable(true).on_press_tx(f),
+        // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
+        None => k.opacity(0.45).disabled(true),
+    }
+}
+
+/// The send key at the end of a composer.
+pub fn send(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
+    key(&SEND, name, crate::metal::KEY, t, on_press)
+}
+
+/// Any other action as an icon: a square kit button named `name`. Chain `on_press`,
+/// `disabled` and `build` as on any kit button.
+pub fn button(glyph: &'static Icon, name: &str) -> IconButton {
+    IconButton::new(glyph).variant(IconButtonVariant::Ghost).label(name).help(name)
+}

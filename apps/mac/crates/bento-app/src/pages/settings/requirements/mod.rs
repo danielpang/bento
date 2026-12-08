@@ -2,13 +2,14 @@
 
 use bento_client::{AgentProfile, GateCriterion};
 use rune::{El, TextEdit, col, row};
-use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Select, SelectAppearance, TextInput};
 
 use super::projects::StageDraft;
 use super::{Load, note, toggle_select};
+use crate::icons;
 use crate::pages::Scene;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label};
 
 /// What the console gives a command it adds; there is no field for it.
 const COMMAND_TIMEOUT_SEC: u32 = 600;
@@ -101,31 +102,27 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
                 .radius(7.0)
                 .border(1.0, t.line)
                 .center_y()
-                .child(mono(describe(c, profiles), 11.5, t.dim).wrap().grow(1.0).shrink().selectable(true))
-                .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}"))),
+                .child(label(describe(c, profiles), 12.0, 450.0, t.dim).wrap().grow(1.0).shrink().selectable(true))
+                .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}"))),
         );
     }
 
-    let simple = |name: &str, c: GateCriterion, key: &str| {
-        let taken = has(&d.criteria, &c);
-        Button::new(name).variant(ButtonVariant::Neutral).disabled(busy || taken).on_press(move |s: &mut State| add(s, c.clone())).build(k).key(key.to_owned())
-    };
-    let kinds = row()
-        .key("requirements-kinds")
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .child(
-            Button::new("The agent finished")
-                .variant(ButtonVariant::Neutral)
-                .disabled(busy || has(&d.criteria, &GateCriterion::RunSucceeded))
-                .help("Simple and automatic: passes when the stage's agent finishes without an error")
-                .on_press(|s: &mut State| add(s, GateCriterion::RunSucceeded))
-                .build(k)
-                .key("requirement-add-run"),
-        )
-        .child(simple("Verify no unresolved review comments", GateCriterion::PrCommentsResolved, "requirement-add-comments"))
-        .child(simple("GitHub checks pass", GateCriterion::ChecksPass, "requirement-add-checks"));
+    // A kind already in the list is not offered again, so its text is never on screen twice.
+    let mut kinds = row().key("requirements-kinds").w_full().gap(8.0).flex_wrap();
+    for (name, c, key, help) in [
+        ("The agent finished", GateCriterion::RunSucceeded, "requirement-add-run", Some("Passes when the stage's agent finishes without an error")),
+        ("No unresolved review comments", GateCriterion::PrCommentsResolved, "requirement-add-comments", None),
+        ("GitHub checks pass", GateCriterion::ChecksPass, "requirement-add-checks", None),
+    ] {
+        if has(&d.criteria, &c) {
+            continue;
+        }
+        let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(busy);
+        if let Some(help) = help {
+            b = b.help(help);
+        }
+        kinds = kinds.child(b.on_press(move |s: &mut State| add(s, c.clone())).build(k).key(key));
+    }
 
     let page = &s.settings.requirements;
     let choices: Vec<(String, String)> = profiles.iter().map(|p| (format!("{} ({})", p.name, p.cli), p.id.clone())).collect();
@@ -133,7 +130,7 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
     let current = page.judge.as_ref().and_then(|id| choices.iter().find(|(_, x)| x == id)).map(|(l, _)| l.as_str());
     let judge = Select::new(JUDGE_SELECT, &labels)
         .current(current)
-        .placeholder("Choose a judge agent...")
+        .placeholder("Choose a judge agent…")
         .label("Judge agent")
         .appearance(SelectAppearance::Field)
         .fill()
@@ -153,14 +150,7 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
         .gap(8.0)
         .center_y()
         .child(col().grow(1.0).shrink().min_w(0.0).child(judge))
-        .child(
-            Button::new("Add judge")
-                .variant(ButtonVariant::Neutral)
-                .disabled(busy || page.judge.is_none() || judge_taken)
-                .on_press(add_judge)
-                .build(k)
-                .key("requirement-add-judge"),
-        );
+        .child(icons::button(&icons::PLUS, "Add judge").variant(IconButtonVariant::Neutral).disabled(busy || page.judge.is_none()).on_press(add_judge).build(k).key("requirement-add-judge"));
 
     let command = TextInput::new(&page.command)
         .label("Command to run")
@@ -178,25 +168,14 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
         .center_y()
         .child(col().grow(1.0).shrink().min_w(0.0).child(command))
         // Disabled while empty, so the placeholder never becomes a requirement nobody typed.
-        .child(
-            Button::new("Add command")
-                .variant(ButtonVariant::Neutral)
-                .disabled(busy || page.command.text.trim().is_empty())
-                .on_press(add_command)
-                .build(k)
-                .key("requirement-add-command"),
-        );
+        .child(icons::button(&icons::PLUS, "Add command").variant(IconButtonVariant::Neutral).disabled(busy || page.command.text.trim().is_empty()).on_press(add_command).build(k).key("requirement-add-command"));
 
-    col()
-        .key("stage-requirements")
-        .w_full()
-        .gap(10.0)
-        .child(label("Requirements", 12.5, 600.0, t.text))
-        .child(list)
-        .child(kinds)
-        .child(judges)
-        .child(note("A judge is a second agent that reviews the work and rules on it. Give it its own skill and a different model from the agent doing the work.", t))
-        .child(commands)
+    // A stage has one judge, so the picker goes once it has one.
+    let mut c = col().key("stage-requirements").w_full().gap(10.0).child(label("Requirements", 12.5, 600.0, t.text)).child(list).child(kinds);
+    if !judge_taken {
+        c = c.child(judges).child(note("A judge is a second agent that reviews the work. Give it its own skill and a different model.", t));
+    }
+    c.child(commands)
 }
 
 mod scenes {

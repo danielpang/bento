@@ -10,12 +10,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bento_client::{AgentRun, BoardEvent, BoardUpdate, Client, ProjectArtifactCard, RunArtifact, RunStatus};
 use rune::{Align, Cx, El, Image, ImageCache, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Markdown, TextInput};
 
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::{self, Scene};
-use crate::screens::parts::key;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono};
 
@@ -452,6 +452,10 @@ fn button(name: impl Into<String>, k: &Kit, f: impl Fn(&mut State, &mut Tx) + 's
     Button::new(name).variant(ButtonVariant::Neutral).on_press_tx(f).build(k)
 }
 
+fn retry_button(k: &Kit, f: impl Fn(&mut State) + 'static) -> El {
+    icons::button(&icons::RETRY, "Try again").variant(IconButtonVariant::Neutral).on_press(f).build(k)
+}
+
 pub(crate) fn ext_badge(text: String, t: &Tokens, w: f32) -> El {
     row().w(w).h(20.0).radius(5.0).center().border(1.0, t.line).fill(t.raised).child(mono(text, 9.5, t.dim))
 }
@@ -468,9 +472,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
             Load::Failed { message, .. } => centered(
                 "artifacts-error",
                 vec![
-                    label("Couldn't load artifacts.", 13.0, 500.0, t.text),
-                    label(message.clone(), 12.0, 400.0, t.failed).wrap().selectable(true).max_w(420.0),
-                    button("Try again", k, |s, _| enter(s)).key("artifacts-retry"),
+                    label("Could not load artifacts.", 13.0, 500.0, t.text),
+                    label(message.clone(), 12.0, 400.0, t.dim).wrap().selectable(true).max_w(420.0),
+                    retry_button(k, |s: &mut State| enter(s)).key("artifacts-retry"),
                 ],
             ),
             _ => centered("artifacts-loading", vec![note("Loading artifacts.", t)]),
@@ -481,7 +485,6 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
             "artifacts-empty",
             vec![
                 label("No artifacts yet", 14.0, 600.0, t.text),
-                cnote("When an agent produces a write up, mockup, or screenshot on a card, it will show up here.", t).max_w(360.0),
                 button("Go to Board", k, |s, _| pages::show(s, Screen::Board)).key("go-to-board"),
             ],
         ));
@@ -511,7 +514,7 @@ fn search(s: &State, count: usize, t: &Tokens, k: &Kit) -> El {
         .build(k)
         .key("artifacts-search");
     let mut c = col().w_full().gap(6.0).child(field);
-    if !needle(s).is_empty() {
+    if !needle(s).is_empty() && count > 0 {
         let status = if count == 1 { "1 card".to_owned() } else { format!("{count} cards") };
         c = c.child(label(status, 11.5, 400.0, t.faint).key("artifacts-search-count"));
     }
@@ -531,9 +534,7 @@ fn list(s: &State, cards: &[ProjectArtifactCard], t: &Tokens, k: &Kit) -> El {
                 .w_full()
                 .padding(12.0)
                 .gap(8.0)
-                .child(label(format!("No artifacts match \u{201c}{query}\u{201d}"), 13.0, 500.0, t.text).wrap())
-                .child(note("Search looks at card titles and file names.", t))
-                .child(button("Clear search", k, |s, _| s.artifacts.query = TextEdit::new("")).key("clear-search")),
+                .child(label(format!("No artifacts match \u{201c}{query}\u{201d}"), 13.0, 500.0, t.text).wrap()),
         );
     }
     let now = now();
@@ -549,7 +550,6 @@ fn card_row(s: &State, card: &ProjectArtifactCard, matched: &[&str], q: &str, no
     // A search shows the matching files of every card it keeps, as the console's tiles name them.
     let open = s.artifacts.expanded.contains(&card.feature_id) || !q.is_empty();
     let id = card.feature_id.clone();
-    let kinds = card.kinds.iter().fold(row().gap(4.0), |r, kind| r.child(mono(kind_ext(kind, None), 9.5, t.faint)));
     let meta = format!("{} · {}", count_label(card.artifact_count), updated_ago(&card.latest_created_at, now));
     let head = row()
         .key(format!("artifact-card-{}", card.feature_id))
@@ -571,7 +571,7 @@ fn card_row(s: &State, card: &ProjectArtifactCard, matched: &[&str], q: &str, no
                 .shrink()
                 .gap(3.0)
                 .child(label(card.title.clone(), 13.0, 500.0, t.text).wrap())
-                .child(row().w_full().gap(8.0).flex_wrap().center_y().child(label(meta, 11.5, 400.0, t.faint)).child(kinds)),
+                .child(label(meta, 11.5, 400.0, t.faint)),
         );
     let mut c = col().w_full().gap(1.0).child(head);
     if !open {
@@ -588,10 +588,10 @@ fn card_row(s: &State, card: &ProjectArtifactCard, matched: &[&str], q: &str, no
             let id = card.feature_id.clone();
             col()
                 .gap(6.0)
-                .child(label("Couldn't load artifacts.", 12.5, 500.0, t.text))
-                .child(label(message.clone(), 11.5, 400.0, t.failed).wrap().selectable(true))
+                .child(label("Could not load artifacts.", 12.5, 500.0, t.text))
+                .child(label(message.clone(), 11.5, 400.0, t.dim).wrap().selectable(true))
                 .child(
-                    button("Try again", k, move |s, _| {
+                    retry_button(k, move |s: &mut State| {
                         s.artifacts.files.remove(&id);
                         load_files(s, &id);
                     })
@@ -665,8 +665,7 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
     let mut head = row().key("artifact-reader-head").w_full().px(16.0).py(12.0).gap(10.0).center_y();
     if stacked {
         head = head.child(
-            Button::new("All artifacts")
-                .variant(ButtonVariant::Ghost)
+            icons::button(&icons::BACK, "All artifacts")
                 .on_press(|s: &mut State| s.artifacts.reading = false)
                 .build(k)
                 .key("artifact-back"),
@@ -685,11 +684,8 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
         head = head.child(open);
     }
     let body = s.artifacts.body.as_ref().filter(|(id, _)| *id == a.id).map(|(_, b)| b);
-    let made_by = match s.artifacts.runs.get(&a.run_id) {
-        Some(Load::Ready(RunInfo { agent: Some(agent), .. })) => format!("{agent}, run {}", short_id(&a.run_id)),
-        _ => format!("Run {}", short_id(&a.run_id)),
-    };
-    frame.child(head).child(el().w_full().h(1.0).fill(t.line)).child(preview(a, body, &made_by, client, t, k))
+    // The inspector beside the reader names the run and its agent.
+    frame.child(head).child(el().w_full().h(1.0).fill(t.line)).child(preview(a, body, "", client, t, k))
 }
 
 /// HTML gets the copper key in its own panel; everything else can open the console's page, or
@@ -697,8 +693,8 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
 pub(crate) fn open_button(a: &RunArtifact, client: Option<&Client>, k: &Kit) -> Option<El> {
     let c = client.filter(|_| a.kind != "html")?;
     let url = if fetches(a).is_some() { c.artifact_console_url(&a.id) } else { c.artifact_content_url(&a.id) };
-    let name = if fetches(a).is_some() { "Open in browser" } else { "Download" };
-    Some(button(name, k, open_in_browser(url)).key("artifact-open"))
+    let (glyph, name) = if fetches(a).is_some() { (&icons::OPEN, "Open in browser") } else { (&icons::DOWNLOAD, "Download") };
+    Some(icons::button(glyph, name).variant(IconButtonVariant::Neutral).on_press_tx(open_in_browser(url)).build(k).key("artifact-open"))
 }
 
 /// One artifact read in place. HTML, SVG and other files are never fetched or drawn here.
@@ -710,23 +706,23 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
     if fetches(a).is_none() {
         return centered(
             "artifact-no-preview",
-            vec![ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 52.0), cnote("This file has no preview. Download it to look at it.", t).max_w(320.0)],
+            vec![ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 52.0), cnote("No preview", t)],
         );
     }
-    let Some(body) = body else { return centered("artifact-loading", vec![note("Loading artifacts.", t)]) };
+    let Some(body) = body else { return centered("artifact-loading", vec![note("Loading.", t)]) };
     match body {
-        Load::Loading => centered("artifact-loading", vec![note("Loading artifacts.", t)]),
+        Load::Loading => centered("artifact-loading", vec![note("Loading.", t)]),
         Load::Failed { message, .. } => centered(
             "artifact-error",
             vec![
-                label("Could not load this artifact. Check the connection and open it again.", 12.5, 450.0, t.failed).wrap().max_w(380.0),
-                label(message.clone(), 11.5, 400.0, t.faint).wrap().selectable(true).max_w(380.0),
+                label("Could not load this artifact.", 13.0, 500.0, t.text),
+                label(message.clone(), 12.0, 400.0, t.dim).wrap().selectable(true).max_w(380.0),
             ],
         ),
         Load::Ready(Body::Image(img)) => match (img.error(), img.size()) {
             (Some(_), _) => centered(
                 "artifact-no-preview",
-                vec![ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 52.0), cnote("This file has no preview. Download it to look at it.", t).max_w(320.0)],
+                vec![ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 52.0), cnote("No preview", t)],
             ),
             (None, Some([w, h])) if w > 0 && h > 0 => col()
                 .key("artifact-image")
@@ -737,7 +733,7 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
                 .padding(20.0)
                 .center()
                 .child(el().aspect_fit(w as f32 / h as f32).max_w(w as f32).max_h(h as f32).radius(4.0).pixels_fit(img.pixels(), SurfaceFit::Fill)),
-            _ => centered("artifact-loading", vec![note("Loading artifacts.", t)]),
+            _ => centered("artifact-loading", vec![note("Loading.", t)]),
         },
         Load::Ready(Body::Text(text)) if a.kind == "markdown" => {
             scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(Markdown::new(text.clone()).selectable(true).build(k).w_full()))
@@ -757,21 +753,14 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
 /// HTML is never fetched or drawn here: the console renders it in a sandboxed frame.
 fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {
     let url = client.map(|c| c.artifact_console_url(&a.id));
-    let facts = col()
-        .gap(4.0)
-        .items_center()
-        .child(label(base_name(&a.path).to_owned(), 13.5, 600.0, t.text).truncate())
-        .child(label(format!("{} · {}", size_label(a.size), made_by), 12.0, 400.0, t.dim).truncate());
-    let open = key("Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
-    centered(
-        "artifact-html",
-        vec![
-            ext_badge("HTML".into(), t, 52.0),
-            facts,
-            cnote("HTML previews open in the browser, where they run sandboxed.", t).max_w(340.0),
-            open,
-        ],
-    )
+    let open = icons::key(&icons::OPEN, "Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
+    let mut parts = vec![ext_badge("HTML".into(), t, 52.0)];
+    // Where no inspector sits beside it (the card drawer), say who made it here.
+    if !made_by.is_empty() {
+        parts.push(label(format!("{} · {}", size_label(a.size), made_by), 12.0, 400.0, t.dim).truncate());
+    }
+    parts.push(open);
+    centered("artifact-html", parts)
 }
 
 pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &mut Vec<El>) -> Option<El> {
@@ -800,7 +789,6 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &
         .w_full()
         .padding(16.0)
         .gap(14.0)
-        .child(label(base_name(&a.path).to_owned(), 14.0, 600.0, t.text).wrap())
         .child(fact("Card", card, false))
         .child(fact("Stage", a.stage_name.clone(), false))
         .child(fact("Run", run, true));
@@ -810,8 +798,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &
     c = c
         .child(fact("Created", created_label(&a.created_at), false))
         .child(fact("Size", size_label(a.size), false))
-        .child(fact("Type", format!("{} · {}", kind_label(&a.kind), a.mime), false))
-        .child(fact("Path", a.path.clone(), true));
+        .child(fact("Type", format!("{} · {}", kind_label(&a.kind), a.mime), false));
     Some(col().key("artifact-inspector-scroll").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(c))
 }
 

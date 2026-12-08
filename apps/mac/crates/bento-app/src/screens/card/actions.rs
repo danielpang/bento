@@ -1,14 +1,16 @@
 //! The drawer's actions bar and the dialogs behind Reject, Delete, Undo and Move.
 
 use bento_client::{CardRunRow, Client, RunStatus};
-use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, Kit, TextArea};
+use rune::{El, TextEdit, Tx, col, row, spacer};
+use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, IconButtonVariant, Kit, TextArea};
 
 use super::stop::{StopDoes, stop_help};
 use super::{Dialog, Msg, pulls};
 use crate::data::{self, Action, err};
+use crate::icons;
 use crate::metal;
-use crate::model::{Card, LaneKind, Status};
+use crate::model::{Card, Lane, LaneKind, Status};
+use crate::screens::menu;
 use crate::screens::parts::key;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label};
@@ -39,7 +41,7 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
 
 const WORKING: &str = "An agent is working this card. Stop it or wait for it to finish.";
 
-pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
+pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
     let mut bar = row().key("actions").w_full().gap(8.0).flex_wrap().center_y();
     let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return bar };
@@ -58,12 +60,11 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
             if c.status == Status::Gated {
                 let approve = (!busy).then(|| action(&c.id, Action::Approve));
                 bar = bar
-                    .child(key("Approve and advance", metal::KEY_GOLD, t, approve).key("approve"))
+                    .child(key("Approve", metal::KEY_GOLD, t, approve).key("approve"))
                     .child(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
             } else if let Some(next) = s.lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
                 bar = bar.child(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
             }
-            bar = bar.child(button("Send back a stage", k, busy, action(&c.id, Action::Back)).key("back"));
         }
     }
     if s.card.feature.as_deref() == Some(&c.id)
@@ -71,25 +72,34 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit) -> El {
     {
         bar = bar.child(pr);
     }
+    // Running the stage's agent is how work starts, so it stays on the bar, not in the menu.
     let active = c.run_status.is_some_and(RunStatus::is_active);
+    if !active
+        && let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone())
+    {
+        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press_tx(action(&c.id, Action::Run { profile }));
+        if no_repos {
+            run = run.help(pulls::REPOSITORY_SETUP_MESSAGE);
+        }
+        bar = bar.child(run.build(k).key("run"));
+    }
+    // The icon buttons travel together at the end, so a wrapping bar never leaves one alone on a line.
+    let mut icon_row = row().key("action-icons").gap(4.0).center_y();
     if active {
-        bar = bar.child(stop_button(s, k));
-    } else if let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone()) {
-        bar = bar.child(button(format!("Run {}", lane.agent), k, busy || no_repos, action(&c.id, Action::Run { profile })).key("run"));
+        icon_row = icon_row.child(stop_button(s, k));
     }
-    let more = if s.card.more { "Fewer actions" } else { "More actions" };
-    bar = bar.child(Button::new(more).variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.card.more = !s.card.more).build(k).key("more"));
-    if !s.card.more {
-        return bar;
+    if let LaneKind::Stage(_) = lane.kind {
+        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
     }
-    col().key("actions-box").w_full().gap(8.0).child(bar).child(more_actions(s, c, lane.kind == LaneKind::Completed, k))
+    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, more_actions(s, c, lane), k, layer);
+    bar.child(spacer()).child(icon_row.child(menu))
 }
 
 fn stop_button(s: &State, k: &Kit) -> El {
     // Until the card's runs are read, Stop ends the run, which is always safe to offer.
     let does = if s.card.detail.is_some() { s.card.stop_does() } else { StopDoes::End };
-    Button::new("Stop")
-        .variant(ButtonVariant::Neutral)
+    icons::button(&icons::STOP, "Stop")
+        .variant(IconButtonVariant::Neutral)
         .disabled(s.busy || s.card.stopping || does == StopDoes::None)
         .help(stop_help(does, &s.card.turn))
         .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
@@ -97,24 +107,28 @@ fn stop_button(s: &State, k: &Kit) -> El {
         .key("stop")
 }
 
-fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
+/// What the ⋯ menu holds: the moves a person makes by hand, undoing the last run, and deleting
+/// the card last.
+fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let busy = s.busy;
-    let mut more = row().key("more-actions").w_full().gap(8.0).flex_wrap().center_y();
+    let finished = lane.kind == LaneKind::Completed;
+    let active = c.run_status.is_some_and(RunStatus::is_active);
+    let mut more = Vec::new();
     if !finished {
         let id = c.id.clone();
-        more = more.child(
-            button("Mark completed", k, busy, move |s: &mut State, _: &mut Tx| {
+        more.push(
+            menu::Action::new("finish", "Mark completed", move |s: &mut State, _: &mut Tx| {
                 let id = id.clone();
                 act(s, move |c| c.finish_feature(&id).map(drop));
             })
-            .key("finish"),
+            .disabled(busy),
         );
-        more = more.child(button("Move to…", k, busy, open(|| Dialog::Move)).key("move"));
+        more.push(menu::Action::new("move", "Move to…", open(|| Dialog::Move)).disabled(busy));
     }
     if !finished && s.card.latest_run().is_some_and(|r| r.checkpoint_id.is_some()) {
-        more = more.child(button("Undo this run", k, busy, open(|| Dialog::Rollback)).key("rollback"));
+        more.push(menu::Action::new("rollback", "Undo this run", open(|| Dialog::Rollback)).disabled(busy));
     }
-    let blocked = if c.run_status.is_some_and(RunStatus::is_active) || s.card.run_active() {
+    let blocked = if active || s.card.run_active() {
         Some(WORKING)
     } else if s.card.load_failed {
         Some("Reopen the card first. This cannot be done while its details are missing.")
@@ -122,42 +136,35 @@ fn more_actions(s: &State, c: &Card, finished: bool, k: &Kit) -> El {
         None
     };
     let loaded = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
-    let mut delete = Button::new("Delete card").variant(ButtonVariant::GhostMuted).disabled(busy || !loaded || blocked.is_some()).on_press(|s: &mut State| s.card.dialog = Some(Dialog::Delete));
-    if let Some(b) = blocked {
-        delete = delete.help(b);
-    }
-    more.child(delete.build(k).key("delete"))
+    more.push(menu::Action::new("delete", "Delete card…", open(|| Dialog::Delete)).danger().disabled(busy || !loaded || blocked.is_some()).note(blocked));
+    more
 }
 
 /// What goes with the card, and what does not, in the console's words.
 pub fn delete_consequences(branch: Option<&str>, runs: &[CardRunRow], prs: &[u64]) -> String {
-    if runs.is_empty() {
-        return "Nothing has run on this card, so nothing else goes with it. It leaves the board for everyone in this organization. There is no undo.".into();
-    }
     let finished: Vec<&CardRunRow> = runs.iter().filter(|r| r.status.is_terminal() && r.role.as_deref() != Some("judge")).collect();
     let measured: Vec<f64> = finished.iter().filter_map(|r| r.cost_usd).collect();
-    let going = if runs.len() == 1 {
-        "Its single run goes with it, transcript and recorded spend included".to_owned()
-    } else {
-        format!("Its {} runs go with it, transcripts and recorded spend included", runs.len())
-    };
-    let mut out = vec![if measured.is_empty() {
-        format!("{going}.")
-    } else {
-        format!("{going}, so this project's spend drops by ${:.2}.", measured.iter().sum::<f64>())
+    let mut out = vec![match (runs.len(), measured.is_empty()) {
+        (0, _) => "Deletes the card.".to_owned(),
+        (1, true) => "Deletes the card and its run.".to_owned(),
+        (n, true) => format!("Deletes the card and its {n} runs."),
+        (1, false) => format!("Deletes the card and its run (${:.2}).", measured.iter().sum::<f64>()),
+        (n, false) => format!("Deletes the card and its {n} runs (${:.2}).", measured.iter().sum::<f64>()),
     }];
-    if let Some(b) = branch {
-        out.push(format!("The branch {b} is left alone, and any pull request stays open."));
+    // A branch Bento never pushed lives only in the sandbox, so the dialog never says it stays.
+    let (pronoun, verb) = if prs.len() > 1 { ("them", "stay") } else { ("it", "stays") };
+    let prs = prs.iter().map(|n| format!("PR #{n}")).collect::<Vec<_>>().join(", ");
+    if !prs.is_empty() {
+        out.push(format!("{prs} {verb} open on GitHub, and Bento stops tracking {pronoun}."));
     }
-    match prs {
-        [] => {}
-        [one] => out.push(format!("Bento stops tracking pull request #{one}. It stays open on GitHub, where you can merge or close it yourself.")),
-        many => out.push(format!(
-            "Bento stops tracking pull requests {}. They stay open on GitHub, where you can merge or close them yourself.",
-            many.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(", ")
-        )),
+    // A card nothing ran on has no sandbox.
+    if !runs.is_empty() {
+        out.push(match branch {
+            Some(b) => format!("Its sandbox goes too, with any commits on {b} that were never pushed."),
+            None => "Its sandbox goes too.".to_owned(),
+        });
     }
-    out.push("Its sandbox is thrown away, and there is no undo.".into());
+    out.push("This cannot be undone.".into());
     out.join(" ")
 }
 
@@ -199,9 +206,8 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                         .key("reject-reason"),
                 )
                 .build(k);
-            let confirm = Button::new("Reject and send back").variant(ButtonVariant::Contrast).disabled(busy).on_press_tx(submit).build(k).key("reject-confirm");
+            let confirm = Button::new("Reject").variant(ButtonVariant::Contrast).disabled(busy).on_press_tx(submit).build(k).key("reject-confirm");
             dialog("reject-dialog", "Reject this card".into())
-                .description("It goes back a stage, to the backlog from the first, so the work can be redone.")
                 .child(col().w_full().px(16.0).child(field))
                 .child(buttons(k, busy, confirm))
                 .build(k, layer);
@@ -210,7 +216,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             let prs: Vec<u64> = feature.pull_requests.iter().map(|p| p.number).collect();
             let text = delete_consequences(feature.feature.branch_name.as_deref(), &feature.runs, &prs);
             let (id, title) = (feature.feature.id.clone(), feature.feature.title.clone());
-            let confirm = Button::new("Delete this card")
+            let confirm = Button::new("Delete")
                 .variant(ButtonVariant::Danger)
                 .disabled(busy)
                 .on_press(move |s: &mut State| {
@@ -228,7 +234,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         }
         Dialog::Rollback => {
             let Some(run) = feature.runs.first().map(|r| r.id.clone()) else { return };
-            let confirm = Button::new("Undo the run")
+            let confirm = Button::new("Undo")
                 .variant(ButtonVariant::Danger)
                 .disabled(busy)
                 .on_press(move |s: &mut State| {
@@ -258,6 +264,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 }
                 list = list.child(b.build(k).w_full().key(format!("move-{}", lane.key())));
             }
+            // Moving is how a run starts by hand, so the dialog says so before anyone picks.
             let note = label("Entering a stage with an assigned agent starts that agent.", 12.0, 400.0, t.faint).wrap();
             dialog("move-dialog", "Move this card".into())
                 .child(list.child(note))
@@ -293,4 +300,20 @@ fn move_to(s: &mut State, dest: LaneKind) {
         LaneKind::Stage(stage) => c.move_feature(&id, Some(&stage)).map(drop),
         LaneKind::Completed => c.finish_feature(&id).map(drop),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleting_never_says_an_unpushed_branch_survives() {
+        assert_eq!(delete_consequences(None, &[], &[]), "Deletes the card. This cannot be undone.");
+        let run: CardRunRow = serde_json::from_value(serde_json::json!({"id": "r1", "status": "succeeded", "agentProfileId": "p1", "costUsd": 0.5})).unwrap();
+        let text = delete_consequences(Some("feat/x"), std::slice::from_ref(&run), &[]);
+        assert!(text.contains("Its sandbox goes too, with any commits on feat/x that were never pushed."), "{text}");
+        assert!(!text.contains("stays") && !text.contains("stay on"), "{text}");
+        let text = delete_consequences(Some("feat/x"), &[run], &[7, 8]);
+        assert!(text.contains("PR #7, PR #8 stay open on GitHub, and Bento stops tracking them."), "{text}");
+    }
 }

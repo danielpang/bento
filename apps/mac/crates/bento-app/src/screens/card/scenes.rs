@@ -197,8 +197,7 @@ pub const SCENES: &[Scene] = &[
     ("card/new-start-now", |s| {
         crate::fixtures::board(s);
         let mut form = NewCard::new();
-        form.title = TextEdit::new("Add a rate limit to the public API");
-        form.description = TextEdit::new("Limit each API key to 100 requests a minute on the public routes. Leave the webhooks alone.");
+        form.message = TextEdit::new("Add a rate limit to the public API\nLimit each API key to 100 requests a minute on the public routes. Leave the webhooks alone.");
         s.new_card = Some(form);
         s.card.start_now.on = true;
     }),

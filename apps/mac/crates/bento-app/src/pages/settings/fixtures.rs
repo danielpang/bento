@@ -141,6 +141,14 @@ pub fn claude_login(s: &mut State) {
     }
 }
 
+/// Claude connected, ChatGPT not, and the other ways to reach Claude open.
+pub fn subscriptions(s: &mut State) {
+    agents(s);
+    let c = &mut s.settings.agents.connections;
+    c.accounts = Load::Ready(from!(json!([{"id": "a1", "provider": "anthropic", "reconnectRequired": false}])));
+    c.other_open = true;
+}
+
 pub fn chatgpt_login(s: &mut State) {
     agents(s);
     let c = &mut s.settings.agents.connections;

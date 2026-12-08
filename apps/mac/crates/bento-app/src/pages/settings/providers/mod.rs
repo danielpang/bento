@@ -7,10 +7,11 @@ mod fixtures;
 use std::collections::{HashMap, HashSet};
 
 use bento_client::{CustomProvider, CustomProviderInput, CustomProviderList, CustomProviderModel};
-use rune::{El, TextEdit, Tx, col, row, spacer};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, TextArea, TextInput};
 
-use super::{Load, heading, line, note, panel, state_line, title_row, toggle_select};
+use super::{Load, heading, note, panel, state_line, title_row, toggle_select};
+use crate::icons;
 use crate::data;
 use crate::metal;
 use crate::pages::Scene;
@@ -33,7 +34,9 @@ pub enum Removing {
 pub struct Page {
     pub list: Load<Vec<CustomProvider>>,
     pub can_manage: bool,
-    /// The provider in the form; none adds a new one.
+    /// The add dialog is open.
+    pub adding: bool,
+    /// The provider in the edit dialog; none adds a new one.
     pub editing: Option<String>,
     pub name: TextEdit,
     pub slug: TextEdit,
@@ -135,6 +138,7 @@ fn load(s: &mut State) {
 
 fn reset(s: &mut State) {
     let p = page(s);
+    p.adding = false;
     p.editing = None;
     p.name = TextEdit::default();
     p.slug = TextEdit::default();
@@ -149,6 +153,7 @@ fn reset(s: &mut State) {
 fn edit(s: &mut State, provider: &CustomProvider) {
     let lines: Vec<String> = provider.models.iter().map(|m| format!("{} | {}", m.id, m.name)).collect();
     let p = page(s);
+    p.adding = false;
     p.editing = Some(provider.id.clone());
     p.name = TextEdit::new(&provider.name);
     p.slug = TextEdit::new(&provider.slug);
@@ -243,7 +248,7 @@ fn save_key(s: &mut State, id: &str) {
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.providers;
-    let mut c = col().w_full().gap(14.0).child(heading("Providers", "Manage custom model providers and their API keys.", t));
+    let mut c = col().w_full().gap(14.0).child(heading("Providers", "", t));
     let list = match &p.list {
         Load::Loading => return c.child(panel("providers-list", t).child(state_line("Loading custom providers.", t))),
         Load::Failed(e) => {
@@ -255,21 +260,32 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         Load::Ready(list) => list,
     };
-    c = c.child(definitions(s, list, t, k, layer));
+    c = c.child(definitions(s, list, t, k));
     for provider in list {
         c = c.child(key_field(s, provider, t, k));
     }
+    form(s, t, k, layer);
     confirm(s, k, layer);
     c
 }
 
-fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+/// Opens the add dialog with an empty form.
+fn open_new(s: &mut State) {
+    reset(s);
+    let p = page(s);
+    p.name.focused = true;
+    p.adding = true;
+}
+
+fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit) -> El {
     let p = &s.settings.providers;
     let busy = p.busy;
-    let mut panel = panel("providers-list", t).child(title_row("Custom model providers", None, t)).child(note(
-        "Add an OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages endpoint. OpenCode, pi, and dsh can use all three. Claude Code uses Anthropic, Codex uses Responses, and fx uses Chat Completions. Keys are encrypted and personal by default.",
-        t,
-    ));
+    let add = p.can_manage.then(|| {
+        icons::button(&icons::PLUS, "Add provider").variant(IconButtonVariant::Neutral).disabled(busy).on_press(open_new).build(k).key("provider-add")
+    });
+    let mut panel = panel("providers-list", t)
+        .child(title_row("Your providers", add, t))
+        .child(note("OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages endpoints.", t));
     if list.is_empty() {
         panel = panel.child(note("No custom providers yet.", t).key("providers-empty"));
     }
@@ -287,23 +303,21 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &
                         .child(label(provider.name.clone(), 13.0, 600.0, t.text).truncate().shrink())
                         .child(mono(format!("({}, {})", provider.slug, provider.protocol), 11.5, t.faint).truncate().shrink()),
                 )
-                .child(mono(format!("{} · {} models", provider.base_url, provider.models.len()), 11.5, t.faint).truncate()),
+                .child(mono(format!("{} · {} model{}", provider.base_url, provider.models.len(), if provider.models.len() == 1 { "" } else { "s" }), 11.5, t.faint).truncate()),
         );
         if p.can_manage {
             let edited = provider.clone();
             let (id, name) = (provider.id.clone(), provider.name.clone());
             r = r
                 .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::EDIT, "Edit")
                         .disabled(busy)
                         .on_press(move |s: &mut State| edit(s, &edited))
                         .build(k)
                         .key(format!("custom-provider-edit-{}", provider.id)),
                 )
                 .child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::REMOVE, "Remove")
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Provider { id: id.clone(), name: name.clone() }))
                         .build(k)
@@ -318,11 +332,15 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit, layer: &
             t,
         ));
     }
-    panel.child(line(t)).child(form(s, t, k, layer))
+    panel
 }
 
-fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The add or edit dialog, while one is open.
+fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let p = &s.settings.providers;
+    if !p.can_manage || !(p.adding || p.editing.is_some()) {
+        return;
+    }
     let busy = p.busy;
     let editing = p.editing.is_some();
     let go = |s: &mut State, _: &mut Tx| save(s);
@@ -391,21 +409,32 @@ fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .key("provider-models"),
         )
         .build(k);
-    let mut buttons = row().w_full().gap(8.0).center_y().child(key(if editing { "Save changes" } else { "Add provider" }, metal::KEY, t, (!busy).then_some(go)).key("provider-save"));
-    if editing {
-        buttons = buttons.child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(reset).build(k).key("provider-cancel"));
-    }
-    col()
+    let buttons = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(reset).build(k).key("provider-cancel"))
+        .child(key(if editing { "Save changes" } else { "Add provider" }, metal::KEY, t, (!busy).then_some(go)).key("provider-save"));
+    let body = col()
         .key("provider-form")
         .w_full()
+        .px(16.0)
         .gap(12.0)
-        .child(label(if editing { "Edit provider" } else { "Add provider" }, 12.5, 600.0, t.text))
         .child(name)
         .child(col().w_full().gap(6.0).child(slug).child(note("Used in model IDs such as my-provider/my-model.", t)))
         .child(Field::new().label("Protocol").control(protocol).build(k))
         .child(base_url)
-        .child(col().w_full().gap(6.0).child(models).child(note("Use the API model ID, optionally followed by | and a display name.", t)))
+        .child(col().w_full().gap(6.0).child(models).child(note("Use the API model ID, optionally followed by | and a display name.", t)));
+    Dialog::new("provider-editor", if editing { "Edit provider" } else { "Add provider" })
+        .width(480.0)
+        .fit()
+        .open(true)
+        .close_disabled(busy)
+        .on_close(reset)
+        .child(col().key("provider-editor-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).child(body))
         .child(buttons)
+        .build(k, layer);
 }
 
 /// Local mode has no organization, so the key is always the person's own.
@@ -413,10 +442,10 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
     let p = &s.settings.providers;
     let busy = p.busy;
     let id = provider.id.clone();
-    let title = format!("{}: Personal API key", provider.name);
+    let title = format!("{}: Your API key", provider.name);
     let mut f = panel(&format!("custom-provider-key-{id}"), t)
         .child(title_row(&title, None, t))
-        .child(note("This key is private to you. Your stage runs use it before a shared key.", t));
+        .child(note("Only you can use this key. Your stage runs use it before a shared key.", t));
     if provider.has_api_key {
         f = f.child(note("A shared organization key is also available.", t));
     }
@@ -436,8 +465,7 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
                 .child(mono(format!("Saved {}", provider.personal_key_hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                 .child(spacer())
                 .child(
-                    Button::new("Remove")
-                        .variant(ButtonVariant::Ghost)
+                    icons::button(&icons::REMOVE, "Remove")
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Key { id: rid.clone(), name: name.clone() }))
                         .build(k)
@@ -502,7 +530,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
             format!("Remove {name}?"),
             "Agents using this provider will stop running until another provider is selected. This provider ID cannot be reused.",
         ),
-        Removing::Key { name, .. } => (format!("Remove {name} personal api key?"), "Agents using this provider stop running until a key is saved again."),
+        Removing::Key { name, .. } => (format!("Remove your {name} API key?"), "Agents using this provider stop running until a key is saved again."),
     };
     let busy = p.busy;
     let close = |s: &mut State| page(s).removing = None;
@@ -521,6 +549,7 @@ pub const SCENES: &[Scene] = &[
     ("settings/providers-empty", fixtures::empty),
     ("settings/providers-loading", fixtures::loading),
     ("settings/providers-failed", fixtures::failed),
+    ("settings/providers-add", fixtures::adding),
     ("settings/providers-edit", fixtures::editing),
     ("settings/providers-protocol", fixtures::protocol),
     ("settings/providers-remove", fixtures::remove),

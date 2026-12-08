@@ -10,9 +10,8 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextIn
 use super::agent_form::{self, Form};
 use super::connections::{self, Connections};
 use super::{Confirm, Load, Msg, Pending, heading, note, panel, state_line, title_row};
+use crate::icons;
 use crate::data;
-use crate::metal;
-use crate::screens::parts::key;
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -149,7 +148,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     col()
         .w_full()
         .gap(14.0)
-        .child(heading("Agents", "Pair a harness with a model, then assign that agent to a board stage or swarm role.", t))
+        .child(heading("Agents", "", t))
         .child(roster(s, t, k))
         .child(connections::view(s, t, k))
         .child(keys(s, t, k))
@@ -157,18 +156,34 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     let a = &s.settings.agents;
-    let count = match &a.profiles {
-        Load::Ready(p) => format!("{} configured", p.len()),
-        _ => String::new(),
-    };
     let busy = s.settings.busy;
     let add = |s: &mut State, _: &mut Tx| agent_form::open_new(s);
-    let trailing = row().gap(10.0).center_y().child(mono(count, 11.0, t.faint)).child(key("New agent", metal::KEY, t, (!busy).then_some(add)).key("agent-new"));
-    let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(trailing), t));
+    let new = icons::button(&icons::PLUS, "New agent").variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(add).build(k).key("agent-new");
+    let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(new), t));
     match &a.profiles {
         Load::Loading => p = p.child(state_line("Loading the agents.", t)),
-        Load::Failed(e) => p = p.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
-        Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet. Add one for a board stage or swarm role.", t)),
+        Load::Failed(e) => {
+            let retry = |s: &mut State| {
+                s.settings.agents.profiles = Load::Loading;
+                reload_profiles(s);
+            };
+            p = p.child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(label("Could not load the agents.", 12.5, 450.0, t.failed))
+                            .child(note(e.clone(), t).selectable(true)),
+                    )
+                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(retry).build(k).key("agents-retry")),
+            );
+        }
+        Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet.", t)),
         Load::Ready(list) => {
             for profile in list {
                 let (id, name) = (profile.id.clone(), profile.name.clone());
@@ -199,16 +214,14 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                                 .child(mono(format!("{} · {}", profile.cli, profile.model), 11.5, t.faint).truncate()),
                         )
                         .child(
-                            Button::new("Edit")
-                                .variant(ButtonVariant::Ghost)
+                            icons::button(&icons::EDIT, "Edit")
                                 .disabled(busy)
                                 .on_press_tx(edit)
                                 .build(k)
                                 .key(format!("agent-edit-{}", profile.id)),
                         )
                         .child(
-                            Button::new("Remove")
-                                .variant(ButtonVariant::Ghost)
+                            icons::button(&icons::REMOVE, "Remove")
                                 .disabled(busy)
                                 .on_press_tx(remove)
                                 .build(k)
@@ -301,7 +314,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
                     .fill(t.raised)
                     .child(mono(format!("Saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(Button::new("Remove").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}"))),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}"))),
             )
         }
         None => f.child(note(if base { "Not set: requests go to the provider directly." } else { "Not set." }, t)),

@@ -2,9 +2,10 @@
 //! run's tail on request, a sign of life while the agent works, and a way back to the newest line.
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Markdown};
 
 use super::{RunPage, load_earlier, toggle, track_end, track_viewport};
+use crate::icons;
 use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
 use crate::screens::inspector::{block_head, entry, user};
@@ -25,7 +26,7 @@ fn state_word(call: &ToolCall, running: bool) -> &'static str {
     if call.failed {
         "Failed"
     } else if call.done {
-        "Completed"
+        ""
     } else if !running {
         "Result not recorded"
     } else {
@@ -50,8 +51,8 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
         .focusable(true)
         .on_press(move |s: &mut State| toggle(s, &k))
         .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
-        .child(mono(call.summary.clone(), 11.5, t.dim).truncate().grow(1.0).shrink())
-        .child(label(word, 11.0, 450.0, if call.failed { t.failed } else { t.faint }));
+        .child(mono(call.summary.clone(), 11.5, t.dim).truncate().grow(1.0).shrink());
+    let head = if word.is_empty() { head } else { head.child(label(word, 11.0, 450.0, if call.failed { t.failed } else { t.faint })) };
     let mut c = col().w_full().child(head);
     if !open {
         return c;
@@ -96,7 +97,7 @@ fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) ->
         .on_press(move |s: &mut State| toggle(s, &k))
         .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
         .child(label(if active { "Tool calling…" } else { "Tool calls" }, 11.5, 500.0, t.dim))
-        .child(label(format!("{n} {}", if n == 1 { "call" } else { "calls" }), 11.5, 400.0, t.faint));
+        .child(label(n.to_string(), 11.5, 400.0, t.faint));
     if failed > 0 {
         head = head.child(label(format!("{failed} failed"), 11.5, 500.0, t.failed));
     }
@@ -125,7 +126,7 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
     if let Some(p) = page {
         if p.earlier > 0 && p.first_seq.is_some() {
             let words = if p.loading {
-                "Loading earlier output...".to_owned()
+                "Loading earlier output…".to_owned()
             } else {
                 format!("Show {} earlier {}", p.earlier, if p.earlier == 1 { "line" } else { "lines" })
             };
@@ -145,7 +146,7 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
 /// The agent is in its run and has nothing on the way yet.
 fn working(agent: &str, started: bool, t: &Tokens) -> El {
     let name = if agent.is_empty() { "The agent" } else { agent };
-    let words = if started { format!("{name} is working") } else { format!("{name} is getting started...") };
+    let words = if started { format!("{name} is working") } else { format!("{name} is getting started…") };
     row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(label(words, 12.0, 400.0, t.faint))
 }
 
@@ -172,7 +173,7 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     if tr.loading && tr.blocks.is_empty() {
         c = c.child(label("Loading the conversation.", 12.0, 400.0, t.faint));
     } else if tr.blocks.is_empty() && tr.live.is_none() && tr.pending.is_empty() && tr.sent.is_empty() {
-        c = c.child(label("No agent has run on this card yet. Start it from the card's Actions, and the conversation appears here.", 12.0, 400.0, t.faint).wrap());
+        c = c.child(label("No runs yet.", 12.0, 400.0, t.faint).wrap());
     }
     c = c.child(el().key("transcript-end").w_full().h(1.0).on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| track_end(s, r[1], tx)));
     let scroll = col()
@@ -186,8 +187,8 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         .child(c);
     let mut pane = col().key("conversation").w_full().grow(1.0).shrink().min_h(0.0).child(scroll);
     if s.review.of(card).is_some_and(|r| r.scrolled_up) {
-        let jump = Button::new("Jump to latest ↓")
-            .variant(ButtonVariant::Neutral)
+        let jump = icons::button(&icons::DOWN, "Jump to latest")
+            .variant(IconButtonVariant::Neutral)
             .on_press_tx(|s: &mut State, tx: &mut Tx| {
                 s.review.scrolled_up = false;
                 tx.scroll_to_bottom("transcript-scroll");

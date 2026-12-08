@@ -20,7 +20,8 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
         .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
     match on_press {
         Some(f) => k.focusable(true).on_press_tx(f),
-        None => k.opacity(0.45),
+        // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
+        None => k.opacity(0.45).disabled(true),
     }
 }
 
@@ -56,5 +57,5 @@ pub fn metal_of(st: Status) -> (u32, f32) {
 }
 
 pub fn section(name: &str, t: &Tokens) -> El {
-    el().key(format!("section-{name}")).pt(18.0).pb(6.0).px(10.0).child(label(name.to_uppercase(), 11.0, 500.0, t.faint))
+    el().key(format!("section-{name}")).pt(18.0).pb(6.0).px(10.0).child(label(name.to_owned(), 11.0, 500.0, t.faint))
 }

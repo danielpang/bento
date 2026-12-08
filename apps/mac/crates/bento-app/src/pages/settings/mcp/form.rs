@@ -1,7 +1,7 @@
 //! Adding a server by URL, as the console's personal Custom MCP form, and editing one.
 
 use bento_client::{McpServer, McpServerInput, McpServerPatch};
-use rune::{El, TextEdit, Tx, col, row};
+use rune::{El, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Collapsible, Dialog, Field, Kit, RadioGroup, RadioItem, Select, SelectAppearance, TextInput};
 
 use super::{Msg, page};
@@ -218,10 +218,12 @@ pub fn add_form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(advanced.build(k).key("mcp-advanced"))
         .child(
             row()
+                .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(key("Add server", metal::KEY, t, ready.then_some(|s: &mut State, _: &mut Tx| submit_add(s))).key("mcp-add-server"))
-                .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| page(s).custom = None).build(k).key("mcp-add-cancel")),
+                .child(spacer())
+                .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| page(s).custom = None).build(k).key("mcp-add-cancel"))
+                .child(key("Add server", metal::KEY, t, ready.then_some(|s: &mut State, _: &mut Tx| submit_add(s))).key("mcp-add-server")),
         )
 }
 

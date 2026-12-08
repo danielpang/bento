@@ -1,22 +1,28 @@
-//! The New swarm dialog: a goal, a name, and the ceilings. The agents are the install's own
-//! Swarm Planner and Swarm Worker; they can be changed in the console's settings.
+//! New swarm, as the start of a conversation in the middle of the page, like the console's
+//! composer: one goal, which names the swarm, with the workers and the limits on the composer's
+//! own toolbar. The agents are the install's own Swarm Planner and Swarm Worker; they can be
+//! changed in the console's settings.
 
 use bento_client::NewSwarm;
-use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, TextArea, TextInput};
+use rune::{El, KeyEvent, TextEdit, Tx, col, row, spacer};
+use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
 
 use super::Msg;
-use super::view::key;
 use crate::data;
+use crate::icons;
+use crate::screens::new_card::{composer, question, screen};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
 pub struct Form {
     goal: TextEdit,
+    /// Empty names the swarm from its goal.
     name: TextEdit,
     budget: TextEdit,
     time_limit: TextEdit,
     workers: u32,
+    /// The name, budget and time limit are showing.
+    limits: bool,
     busy: bool,
     error: Option<String>,
 }
@@ -25,7 +31,12 @@ impl Form {
     pub fn new() -> Form {
         let mut goal = TextEdit::new("");
         goal.focused = true;
-        Form { goal, name: TextEdit::new(""), budget: TextEdit::new(""), time_limit: TextEdit::new(""), workers: 2, busy: false, error: None }
+        Form { goal, name: TextEdit::new(""), budget: TextEdit::new(""), time_limit: TextEdit::new(""), workers: 2, limits: false, busy: false, error: None }
+    }
+
+    /// A written goal, for a scene.
+    pub fn with_goal(goal: &str, limits: bool) -> Form {
+        Form { goal: TextEdit::new(goal), limits, ..Form::new() }
     }
 }
 
@@ -70,11 +81,17 @@ pub fn submit(s: &mut State) {
         return;
     }
     let budget = match parse::<f64>(&form.budget.text) {
-        Some(Err(())) => return form.error = Some("Budget (USD): enter an amount above zero, or leave it empty for no cap.".into()),
+        Some(Err(())) => {
+            form.limits = true;
+            return form.error = Some("Budget (USD): enter an amount above zero, or leave it empty for no cap.".into());
+        }
         other => other.and_then(Result::ok),
     };
     let time_limit = match parse::<u32>(&form.time_limit.text) {
-        Some(Err(())) => return form.error = Some("Time limit (minutes): enter whole minutes, or leave it empty for no limit.".into()),
+        Some(Err(())) => {
+            form.limits = true;
+            return form.error = Some("Time limit (minutes): enter whole minutes, or leave it empty for no limit.".into());
+        }
         other => other.and_then(Result::ok),
     };
     let name = match form.name.text.trim() {
@@ -112,98 +129,110 @@ pub fn created(s: &mut State, result: Result<String, String>) {
 }
 
 fn form(s: &mut State) -> &mut Form {
-    s.swarms.creating.as_mut().expect("the dialog is open")
+    s.swarms.creating.as_mut().expect("the composer is open")
 }
 
-pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
-    let Some(f) = &s.swarms.creating else { return };
-    let submit_tx = |s: &mut State, _: &mut Tx| submit(s);
-    let goal = Field::new()
-        .label("Goal")
-        .control(
-            TextArea::new(&f.goal)
-                .label("Goal")
-                .placeholder("Migrate from JavaScript to TypeScript")
-                .width(None)
-                .rows(4)
-                .on_edit(|s: &mut State| &mut form(s).goal)
-                .build(k)
-                .key("new-swarm-goal"),
-        )
-        .build(k);
-    let suggested = name_from_goal(&f.goal.text);
-    let name = Field::new()
-        .label("Name")
-        .control(
-            TextInput::new(&f.name)
-                .label("Name")
-                .placeholder(if suggested.is_empty() { "Named from the goal".to_owned() } else { suggested })
-                .width(None)
-                .on_edit(|s: &mut State| &mut form(s).name)
-                .on_submit(submit_tx)
-                .build(k)
-                .key("new-swarm-name"),
-        )
-        .build(k);
-    let small = |title: &str, placeholder: &str, field: fn(&mut State) -> &mut TextEdit, edit: &TextEdit, key: &str| {
-        Field::new()
-            .label(title)
-            .control(TextInput::new(edit).label(title).placeholder(placeholder).width(None).on_edit(field).on_submit(submit_tx).build(k).key(key.to_owned()))
-            .build(k)
-    };
-    let budget = small("Budget (USD)", "No cap", |s| &mut form(s).budget, &f.budget, "new-swarm-budget");
-    let time = small("Time limit (minutes)", "No limit", |s| &mut form(s).time_limit, &f.time_limit, "new-swarm-time");
+pub fn close(s: &mut State) {
+    if s.swarms.creating.as_ref().is_some_and(|f| !f.busy) {
+        s.swarms.creating = None;
+    }
+}
+
+fn escape(s: &mut State, ev: &KeyEvent, _: &mut Tx) -> bool {
+    if ev.key != rune::Key::Escape || super::alone(s) {
+        return false;
+    }
+    close(s);
+    true
+}
+
+pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
+    let Some(f) = &s.swarms.creating else { return rune::el() };
+    let go = |s: &mut State, _: &mut Tx| submit(s);
+    let goal = TextArea::new(&f.goal)
+        .label("What should the swarm build?")
+        .placeholder("Migrate from JavaScript to TypeScript")
+        .plain()
+        .width(None)
+        .auto_grow(3, 12)
+        .disabled(f.busy)
+        .on_edit(|s: &mut State| &mut form(s).goal)
+        .on_submit(go)
+        .on_key(escape)
+        .build(k)
+        .key("new-swarm-goal");
     let step = |name: &str, delta: i32, enabled: bool| {
         Button::new(name)
-            .variant(ButtonVariant::Neutral)
-            .disabled(!enabled)
+            .variant(ButtonVariant::Ghost)
+            .disabled(!enabled || f.busy)
             .on_press(move |s: &mut State| {
                 let f = form(s);
                 f.workers = (f.workers as i32 + delta).clamp(1, MAX_WORKERS as i32) as u32;
             })
             .build(k)
     };
-    let workers = col()
-        .gap(6.0)
-        .child(label("Workers at once", 13.0, 600.0, t.text))
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(step("−", -1, f.workers > 1).key("fewer-workers"))
-                .child(mono(f.workers.to_string(), 13.0, t.text).key("workers"))
-                .child(step("+", 1, f.workers < MAX_WORKERS).key("more-workers")),
-        );
-    let ceilings = row().w_full().gap(12.0).child(workers).child(col().grow(1.0).shrink().child(budget)).child(col().grow(1.0).shrink().child(time));
-    let mut body = col()
-        .w_full()
-        .px(16.0)
-        .gap(14.0)
-        .child(goal)
-        .child(name)
-        .child(ceilings)
-        .child(label("The install's own Swarm Planner and Swarm Worker do the work. The plan waits for your approval before any worker starts.", 11.5, 400.0, t.faint).wrap());
-    if let Some(e) = &f.error {
-        body = body.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-swarm-error"));
-    }
+    let workers = row()
+        .key("new-swarm-workers")
+        .h(30.0)
+        .pl(10.0)
+        .gap(2.0)
+        .radius(8.0)
+        .center_y()
+        .border(1.0, t.line)
+        .child(label("Workers", 12.0, 500.0, t.faint).mr(4.0))
+        .child(step("−", -1, f.workers > 1).key("fewer-workers"))
+        .child(mono(f.workers.to_string(), 12.5, t.text).key("workers"))
+        .child(step("+", 1, f.workers < MAX_WORKERS).key("more-workers"));
+    let limits = Button::new(if f.limits { "Hide options" } else { "Options" })
+        .variant(ButtonVariant::Ghost)
+        .disabled(f.busy)
+        .on_press(|s: &mut State| form(s).limits = !form(s).limits)
+        .build(k)
+        .key("new-swarm-limits");
     let ready = !f.goal.text.trim().is_empty() && !f.busy;
-    let buttons = row()
+    let controls = row()
         .w_full()
-        .padding(16.0)
         .gap(8.0)
-        .justify_end()
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(f.busy).on_press(|s: &mut State| s.swarms.creating = None).build(k).key("new-swarm-cancel"))
-        .child(key("Create swarm", t, ready.then_some(submit_tx)).key("new-swarm-create"));
-    Dialog::new("new-swarm", "New swarm")
-        .description("One goal, which a planner splits into tasks for workers to take.")
-        .width(540.0)
-        .fit()
-        .open(true)
-        .close_disabled(f.busy)
-        .on_close(|s: &mut State| s.swarms.creating = None)
-        .child(body)
-        .child(buttons)
-        .build(k, layer);
+        .center_y()
+        .child(workers)
+        .child(limits)
+        .child(spacer())
+        .child(icons::send("Create swarm", t, ready.then_some(go)).key("new-swarm-create"));
+    let mut card = composer("new-swarm-composer", t).child(goal);
+    if f.limits {
+        let small = |title: &str, placeholder: &str, field: fn(&mut State) -> &mut TextEdit, edit: &TextEdit, key: &str, width: f32| {
+            row().gap(8.0).center_y().child(label(title.to_owned(), 12.0, 500.0, t.faint)).child(
+                TextInput::new(edit)
+                    .label(title)
+                    .placeholder(placeholder)
+                    .width(Some(width))
+                    .disabled(f.busy)
+                    .on_edit(field)
+                    .on_submit(go)
+                    .build(k)
+                    .key(key.to_owned()),
+            )
+        };
+        card = card.child(
+            row()
+                .key("new-swarm-limit-fields")
+                .w_full()
+                .gap(16.0)
+                .center_y()
+                .flex_wrap()
+                .child(small("Name", "From the goal", |s| &mut form(s).name, &f.name, "new-swarm-name", 220.0))
+                .child(small("Budget (USD)", "No cap", |s| &mut form(s).budget, &f.budget, "new-swarm-budget", 120.0))
+                .child(small("Time limit (min)", "No limit", |s| &mut form(s).time_limit, &f.time_limit, "new-swarm-time", 120.0)),
+        );
+    }
+    card = card.child(controls);
+    let mut column = col().w_full().max_w(680.0).gap(18.0).child(question("What should the swarm build?", "new-swarm-question", t)).child(card);
+    if let Some(e) = &f.error {
+        column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-swarm-error"));
+    }
+    let hint = if f.busy { "Creating the swarm…" } else { "⌘↩ to send" };
+    column = column.child(row().w_full().justify_end().child(label(hint, 11.5, 400.0, t.faint)));
+    screen("new-swarm", column)
 }
 
 #[cfg(test)]

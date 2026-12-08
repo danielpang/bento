@@ -5,7 +5,7 @@ use rune::{El, col, row, spacer};
 use crate::data;
 use crate::metal::{self, ring};
 use crate::model::{Card, Lane, LaneKind, Status};
-use crate::screens::parts::{key, status};
+use crate::screens::parts::{key, status_color};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -33,14 +33,22 @@ fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
         lane = lane.child(rule);
     }
     for c in &l.cards {
-        lane = lane.child(card(c, s, t));
+        lane = lane.child(card(c, l, s, t));
     }
     lane
 }
 
-fn card(c: &Card, s: &State, t: &Tokens) -> El {
+fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let id = c.id.clone();
     let selected = s.selected.as_deref() == Some(&c.id);
+    // Running and gated cards say so with metal, a failed one with its pill; a finished one's
+    // border agrees. VoiceOver hears the state with the title.
+    let edge = match c.status {
+        Status::Failed => t.failed.mix(t.panel, 0.45),
+        Status::Succeeded => t.succeeded.mix(t.panel, 0.45),
+        _ if selected => t.dim,
+        _ => t.line,
+    };
     let mut card = col()
         .key(format!("card-{}", c.id))
         .w_full()
@@ -48,9 +56,9 @@ fn card(c: &Card, s: &State, t: &Tokens) -> El {
         .gap(8.0)
         .radius(10.0)
         .fill(if selected { t.raised } else { t.panel })
-        .border(1.0, if selected { t.dim } else { t.line })
+        .border(1.0, edge)
         .role("button")
-        .label(c.title.clone())
+        .label(spoken(c, s.card.asks(c)))
         .focusable(true)
         .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
@@ -66,8 +74,14 @@ fn card(c: &Card, s: &State, t: &Tokens) -> El {
         let note = if c.status == Status::Running { mono(c.note.clone(), 11.5, t.dim) } else { label(c.note.clone(), 11.5, 400.0, t.faint) };
         card = card.child(note.wrap().max_h(48.0));
     }
-    let mut foot = row().w_full().gap(8.0).center_y().child(status(c.status, t));
-    if !c.agent.is_empty() {
+    let mut foot = row().w_full().gap(8.0).center_y();
+    let word = pill_word(c.status, c.run_status.is_some());
+    let empty = word.is_none() && (c.agent.is_empty() || c.agent == l.agent) && c.pr.is_none() && !(c.status == Status::Gated || asks);
+    if let Some(word) = word {
+        foot = foot.child(pill(word, c.status, t));
+    }
+    // The lane header already names its agent; a card repeats it only when it differs.
+    if !c.agent.is_empty() && c.agent != l.agent {
         foot = foot.child(label(c.agent.clone(), 11.5, 400.0, t.faint).truncate().shrink());
     }
     if let Some((number, url)) = &c.pr {
@@ -82,7 +96,46 @@ fn card(c: &Card, s: &State, t: &Tokens) -> El {
         }
         foot = foot.child(review.key("review"));
     }
-    card.child(foot)
+    if empty { card } else { card.child(foot) }
+}
+
+/// The pill a card carries: idle and failed say so in words. Running and gated cards carry
+/// metal and a Review key, and a finished one sits in Completed, so a pill would repeat them.
+pub fn pill_word(st: Status, has_run: bool) -> Option<&'static str> {
+    match st {
+        Status::Idle if has_run => Some("Idle"),
+        Status::Idle => Some("Not started"),
+        Status::Failed => Some("Failed"),
+        Status::Running | Status::Gated | Status::Succeeded => None,
+    }
+}
+
+/// What VoiceOver reads for a card: its title and its state, which the board shows by colour
+/// and metal as much as by words.
+pub fn spoken(c: &Card, asks: bool) -> String {
+    let state = match c.status {
+        _ if asks => "waiting for your answer",
+        Status::Idle if c.run_status.is_some() => "idle",
+        Status::Idle => "not started",
+        Status::Running => "running",
+        Status::Gated => "ready for review",
+        Status::Failed => "failed",
+        Status::Succeeded => "finished",
+    };
+    format!("{}, {state}", c.title)
+}
+
+fn pill(word: &str, st: Status, t: &Tokens) -> El {
+    row()
+        .key("status-pill")
+        .h(20.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(10.0)
+        .center_y()
+        .border(1.0, t.line)
+        .child(rune::el().size(7.0, 7.0).radius(3.5).fill(status_color(st, t)))
+        .child(label(word.to_owned(), 11.0, 450.0, t.dim))
 }
 
 /// The card's pull request: a link when its address is known.
@@ -95,5 +148,20 @@ fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {
             }
         }),
         None => chip,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_and_failed_cards_say_so_in_words() {
+        assert_eq!(pill_word(Status::Idle, false), Some("Not started"));
+        assert_eq!(pill_word(Status::Idle, true), Some("Idle"));
+        assert_eq!(pill_word(Status::Failed, true), Some("Failed"));
+        for st in [Status::Running, Status::Gated, Status::Succeeded] {
+            assert_eq!(pill_word(st, true), None);
+        }
     }
 }

@@ -18,10 +18,13 @@ pub const SCENES: &[Scene] = &[
     ("swarms/planning", planning),
     ("swarms/waiting", waiting),
     ("swarms/failed-task", failed_task),
+    ("swarms/task-menu", task_menu),
     ("swarms/confirm", confirm),
     ("swarms/big", big),
     ("swarms/paused", paused),
     ("swarms/new", new),
+    ("swarms/new-typed", new_typed),
+    ("swarms/new-first", new_first),
 ];
 
 fn base(s: &mut State) {
@@ -235,6 +238,11 @@ fn failed_task(s: &mut State) {
     s.swarms.output = Some(out);
 }
 
+fn task_menu(s: &mut State) {
+    failed_task(s);
+    s.swarms.more = Some("matrix".into());
+}
+
 fn confirm(s: &mut State) {
     failed_task(s);
     s.swarms.confirm = Some(Confirm::StartOver("matrix".into()));
@@ -286,5 +294,16 @@ fn big(s: &mut State) {
 
 fn new(s: &mut State) {
     list(s);
+    s.swarms.creating = Some(super::create::Form::new());
+}
+
+fn new_typed(s: &mut State) {
+    list(s);
+    let goal = "Migrate the console from JavaScript to TypeScript, one package at a time. Keep every route's behaviour the same.";
+    s.swarms.creating = Some(super::create::Form::with_goal(goal, true));
+}
+
+fn new_first(s: &mut State) {
+    empty(s);
     s.swarms.creating = Some(super::create::Form::new());
 }

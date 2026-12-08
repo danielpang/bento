@@ -55,8 +55,14 @@ pub fn editing(s: &mut State) {
     edit(s, &p);
 }
 
+pub fn adding(s: &mut State) {
+    filled(s);
+    super::open_new(s);
+}
+
 pub fn protocol(s: &mut State) {
     empty(s);
+    super::open_new(s);
     s.settings.open_select = Some(SELECT);
 }
 

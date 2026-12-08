@@ -4,6 +4,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, IconButton, IconButtonVa
 
 use super::super::{Load, heading, note, panel, state_line, title_row, toggle_select};
 use super::{Page, browse, connect, disconnect, import, load_more, map_team, page, remove_mapping, retry, set_default, sync, toggle};
+use crate::icons;
 use crate::metal;
 use crate::screens::parts::key;
 use crate::state::State;
@@ -14,15 +15,15 @@ const ALREADY_IN_BENTO: &str = "This issue is already a card in Bento, so it can
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.linear;
-    let c = col().w_full().gap(14.0).child(heading("Linear", "Bring issues into your pipeline and keep progress in sync.", t));
+    let c = col().w_full().gap(14.0).child(heading("Linear", "", t));
     match &p.status {
-        Load::Loading => c.child(panel("linear", t).child(title_row("Linear", None, t)).child(state_line("Loading the Linear connection.", t))),
+        Load::Loading => c.child(panel("linear", t).child(title_row("Connection", None, t)).child(state_line("Loading the Linear connection.", t))),
         Load::Failed(e) => c.child(
             panel("linear", t)
-                .child(title_row("Linear", None, t))
+                .child(title_row("Connection", None, t))
                 .child(label("Could not reach the server, so this cannot say whether Linear is connected.", 12.5, 450.0, t.failed).wrap().key("linear-failed"))
                 .child(note(e.clone(), t).selectable(true))
-                .child(row().child(Button::new("Retry").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
+                .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
         ),
         Load::Ready(st) if !st.connected => c.child(connect_card(p, t, k)),
         Load::Ready(st) => {
@@ -51,7 +52,7 @@ fn connect_card(p: &Page, t: &Tokens, k: &Kit) -> El {
         .key("linear-reveal");
     let field = TextInput::new(&p.key)
         .label(NAME)
-        .placeholder("lin_api_...")
+        .placeholder("lin_api_…")
         .width(None)
         .spellcheck(false)
         .secure()
@@ -64,11 +65,8 @@ fn connect_card(p: &Page, t: &Tokens, k: &Kit) -> El {
         .key("linear-key");
     let ready = !p.busy && !p.key.text.trim().is_empty();
     panel("linear", t)
-        .child(title_row("Linear", None, t))
-        .child(note(
-            "Syncs both ways: Linear issues become cards, and cards file and update Linear issues as they move through the pipeline. Which projects sync, and in which direction, is set under Settings, then Projects.",
-            t,
-        ))
+        .child(title_row("Connection", None, t))
+        .child(note("Linear issues become cards, and cards update their Linear issues. Each project picks what syncs in Settings, then Projects.", t))
         .child(
             row()
                 .w_full()
@@ -80,24 +78,23 @@ fn connect_card(p: &Page, t: &Tokens, k: &Kit) -> El {
 }
 
 fn connection(p: &Page, st: &LinearStatus, t: &Tokens, k: &Kit) -> El {
-    let mut actions = row().gap(8.0).child(Button::new("Sync now").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(sync).build(k).key("linear-sync"));
+    let mut actions = row().gap(8.0).center_y().child(icons::button(&icons::RETRY, "Sync now").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(sync).build(k).key("linear-sync"));
     if st.can_manage {
         actions = actions.child(
             Button::new("Disconnect").variant(ButtonVariant::Ghost).disabled(p.busy).on_press(|s: &mut State| page(s).disconnecting = true).build(k).key("linear-disconnect"),
         );
     }
     panel("linear", t)
-        .child(title_row("Linear", None, t))
-        .child(mono(format!("Connected. Key saved {}.", st.hint.as_deref().unwrap_or_default()), 12.0, t.dim).key("linear-saved"))
+        .child(title_row("Connection", None, t))
+        .child(row().key("linear-saved").gap(6.0).center_y().child(label("Connected, key saved", 12.0, 450.0, t.dim)).child(mono(st.hint.clone().unwrap_or_default(), 12.0, t.dim)))
         .child(note(
             if st.webhook {
                 "Linear notifies this server as issues change, so imports and updates arrive on their own."
             } else {
-                "Linear cannot reach this server, so changes arrive on a sweep every 15 minutes. Use Sync now to pull each project's Linear project immediately."
+                "Linear cannot reach this server, so changes arrive every 15 minutes. Sync now pulls them at once."
             },
             t,
         ))
-        .child(note("Which projects sync, and in which direction, is set under Settings, then Projects.", t))
         .child(actions)
 }
 
@@ -139,10 +136,7 @@ fn team_label(name: &str, key: &str) -> String {
 
 fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.settings.linear;
-    let mut c = panel("linear-mappings", t).child(title_row("Team mappings", None, t)).child(note(
-        "A mapped team is where its project's cards file their Linear issues, and where an issue labeled \"bento\" from that team lands. Issues arrive as cards only from the Linear project each project picks in its settings.",
-        t,
-    ));
+    let mut c = panel("linear-mappings", t).child(title_row("Team mappings", None, t)).child(note("A project's cards file their Linear issues in its mapped team, and that team's issues labeled \"bento\" land in the project.", t));
     if st.mappings.is_empty() {
         c = c.child(note("No teams mapped yet.", t).key("linear-no-mappings"));
     }
@@ -162,8 +156,7 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
         if st.can_manage {
             let id = m.id.clone();
             r = r.child(
-                Button::new("Remove")
-                    .variant(ButtonVariant::Ghost)
+                icons::button(&icons::REMOVE, "Remove")
                     .disabled(p.busy)
                     .on_press(move |s: &mut State| remove_mapping(s, id.clone()))
                     .build(k)
@@ -180,9 +173,9 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
         let project_labels: Vec<String> = projects.iter().map(|x| x.name.clone()).collect();
         let team_at = p.map_team.as_ref().and_then(|id| team_ids.iter().position(|x| x == id));
         let project_at = p.map_project.as_ref().and_then(|id| project_ids.iter().position(|x| x == id));
-        let team = select(s, Pick { id: "linear-map-team", name: "Linear team", placeholder: "Pick a Linear team", options: &team_labels, current: team_at, disabled: p.busy }, move |s, i| page(s).map_team = Some(team_ids[i].clone()), k, layer);
+        let team = select(s, Pick { id: "linear-map-team", name: "Linear team", placeholder: "Choose a Linear team", options: &team_labels, current: team_at, disabled: p.busy }, move |s, i| page(s).map_team = Some(team_ids[i].clone()), k, layer);
         let project =
-            select(s, Pick { id: "linear-map-project", name: "Bento project", placeholder: "Pick a project", options: &project_labels, current: project_at, disabled: p.busy }, move |s, i| page(s).map_project = Some(project_ids[i].clone()), k, layer);
+            select(s, Pick { id: "linear-map-project", name: "Bento project", placeholder: "Choose a project", options: &project_labels, current: project_at, disabled: p.busy }, move |s, i| page(s).map_project = Some(project_ids[i].clone()), k, layer);
         let ready = !p.busy && team_at.is_some() && project_at.is_some();
         c = c.child(
             row()
@@ -191,7 +184,7 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
                 .center_y()
                 .child(col().grow(1.0).shrink().child(team))
                 .child(col().grow(1.0).shrink().child(project))
-                .child(Button::new("Map team").variant(ButtonVariant::Neutral).disabled(!ready).on_press(map_team).build(k).key("linear-map")),
+                .child(icons::button(&icons::PLUS, "Map team").variant(IconButtonVariant::Neutral).disabled(!ready).on_press(map_team).build(k).key("linear-map")),
         );
     }
     let ids: Vec<Option<String>> = std::iter::once(None).chain(projects.iter().map(|x| Some(x.id.clone()))).collect();
@@ -227,14 +220,14 @@ fn import_card(s: &State, projects: &[Project], t: &Tokens, k: &Kit, layer: &mut
     let project_labels: Vec<String> = projects.iter().map(|x| x.name.clone()).collect();
     let team_at = i.team.as_ref().and_then(|id| team_ids.iter().position(|x| x == id));
     let project_at = i.project.as_ref().and_then(|id| project_ids.iter().position(|x| x == id));
-    let team = select(s, Pick { id: "linear-import-team", name: "Browse team", placeholder: "Pick a team to browse", options: &team_labels, current: team_at, disabled: false }, move |s, n| browse(s, team_ids[n].clone()), k, layer);
+    let team = select(s, Pick { id: "linear-import-team", name: "Browse team", placeholder: "Choose a team to browse", options: &team_labels, current: team_at, disabled: false }, move |s, n| browse(s, team_ids[n].clone()), k, layer);
     let project =
         select(s, Pick { id: "linear-import-project", name: "Import into project", placeholder: "Import into project", options: &project_labels, current: project_at, disabled: false }, move |s, n| page(s).import.project = Some(project_ids[n].clone()), k, layer);
     let count = i.selected.len();
     let ready = !i.busy && count > 0 && project_at.is_some();
     let mut c = panel("linear-import", t)
         .child(title_row("Import issues", None, t))
-        .child(note("Pull specific issues in without following a Linear project. Imported issues become backlog cards and stay linked to Linear.", t))
+        .child(note("Imported issues become backlog cards and stay linked to Linear.", t))
         .child(
             row()
                 .w_full()
@@ -271,16 +264,7 @@ fn import_card(s: &State, projects: &[Project], t: &Tokens, k: &Kit, layer: &mut
             )
             .child(spacer());
         if issue.imported {
-            r = r.help(ALREADY_IN_BENTO).child(
-                row()
-                    .h(20.0)
-                    .px(8.0)
-                    .radius(10.0)
-                    .center_y()
-                    .fill(t.raised)
-                    .child(label("Already in Bento", 11.0, 500.0, t.dim))
-                    .key(format!("linear-issue-imported-{}", issue.id)),
-            );
+            r = r.help(ALREADY_IN_BENTO);
         }
         c = c.child(r);
     }
