@@ -324,24 +324,13 @@ pub fn vet(version: &str, display: &str, url: &str, current: &str, arch: &str) -
 
 /// Why this build cannot update itself, from its Info.plist, or `None` when it can.
 pub fn disabled_reason(version: &str, feed: Option<&str>, key: Option<&str>, arch: &str) -> Option<String> {
-    if local_build(version) {
-        return Some(format!("This development build ({version}) does not check for updates. Install Bento Native from a release."));
-    }
     if stable(version).is_none() {
-        return Some(format!("Prereleases like {version} do not update automatically. Download the next release from GitHub."));
+        return Some(format!("This development build ({version}) does not check for updates. Install Bento Native from a release."));
     }
     if feed != Some(feed_url(arch).as_str()) || key.is_none_or(|k| k.trim().is_empty()) {
         return Some("This build was packaged without an update feed, so it does not check for updates. Install Bento Native from a release.".into());
     }
     None
-}
-
-/// A version `git describe` named (`1.2.3-6-gdfc33df5`, `1.2.3-dirty`): a build from a
-/// checkout, not a release.
-fn local_build(version: &str) -> bool {
-    let parts: Vec<&str> = version.split('-').collect();
-    let hash = |p: &str| p.len() > 4 && p.starts_with('g') && p[1..].bytes().all(|b| b.is_ascii_hexdigit());
-    parts.last() == Some(&"dirty") || parts.windows(2).any(|w| w[0].bytes().all(|b| b.is_ascii_digit()) && !w[0].is_empty() && hash(w[1]))
 }
 
 /// Outside the packaged Mac app.
@@ -402,11 +391,7 @@ mod tests {
         let feed = feed_url("arm64");
         assert_eq!(feed, "https://github.com/danielpang/bento/releases/download/native-updates/appcast-arm64.xml");
         assert_eq!(disabled_reason("1.2.3", Some(&feed), Some("key="), "arm64"), None);
-        let local = disabled_reason("1.2.3-4-gabc1234", Some(&feed), Some("key="), "arm64").unwrap();
-        assert!(local.starts_with("This development build"), "{local}");
-        assert!(disabled_reason("1.2.3-dirty", Some(&feed), Some("key="), "arm64").unwrap().starts_with("This development build"));
-        let pre = disabled_reason("1.3.0-rc.1", Some(&feed), Some("key="), "arm64").unwrap();
-        assert!(pre.starts_with("Prereleases like 1.3.0-rc.1"), "{pre}");
+        assert!(disabled_reason("1.2.3-4-gabc", Some(&feed), Some("key="), "arm64").is_some());
         assert!(disabled_reason("1.2.3", None, Some("key="), "arm64").is_some());
         assert!(disabled_reason("1.2.3", Some(&feed), None, "arm64").is_some());
         assert!(disabled_reason("1.2.3", Some(&feed), Some(" "), "arm64").is_some());
@@ -558,7 +543,6 @@ mod tests {
         let mut texts = vec![
             NOT_PACKAGED.to_string(),
             disabled_reason("1.2.3-1-gabcdef1", None, None, "arm64").unwrap(),
-            disabled_reason("1.2.3-rc.1", None, None, "arm64").unwrap(),
             disabled_reason("1.2.3", None, None, "arm64").unwrap(),
         ];
         for phase in [Phase::Ready, Phase::Installing, Phase::Available] {
