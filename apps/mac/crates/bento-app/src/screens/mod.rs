@@ -44,15 +44,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn update_toast(n: &crate::updates::Notice, k: &Kit) -> El {
     let mut toast = Toast::new(format!("update-{}", n.version), n.title()).description(n.description());
     if let Some(label) = n.button() {
-        toast = toast
-            .action(k, label, true, |s: &mut State, _| {
-                if let Some(r) = s.updates.restart() {
-                    crate::request_update(s, r);
-                }
-            })
-            .on_close(|s: &mut State| s.updates.dismiss());
+        toast = toast.action(k, label, true, |s: &mut State, _| {
+            if let Some(r) = s.updates.restart() {
+                crate::request_update(s, r);
+            }
+        });
     }
-    toast.build(k)
+    toast.on_close(|s: &mut State| s.updates.dismiss()).build(k)
 }
 
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {

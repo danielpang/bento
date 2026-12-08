@@ -56,7 +56,8 @@ test("the feed offers one release from its own GitHub release", () => {
 
 test("a feed is replaced only by a newer release for the same architecture", () => {
   assert.equal(shouldPublish(feed("1.3.0"), undefined), true);
-  assert.equal(shouldPublish(feed("1.3.0"), "<html>Not Found</html>"), true);
+  assert.throws(() => shouldPublish(feed("1.3.0"), "<html>Server Error</html>"), /cannot be read/);
+  assert.throws(() => shouldPublish(feed("1.3.0"), ""), /cannot be read/);
   assert.equal(shouldPublish(feed("1.3.0"), feed("1.2.9")), true);
   assert.equal(shouldPublish(feed("1.3.0"), feed("1.3.0")), false);
   assert.equal(shouldPublish(feed("1.2.0"), feed("1.3.0")), false);
@@ -76,6 +77,7 @@ test("the command line writes a feed only for a signature the app will accept", 
   assert.deepEqual(offered(readFileSync(out, "utf8")), { version: "1.3.0", arch: "arm64" });
   assert.match(readFileSync(out, "utf8"), /length="9"/);
   assert.throws(() => run("write", "1.3.0", "arm64", zip, good, keys().raw, path.join(dir, "bad.xml")), /SUPublicEDKey/);
-  assert.equal(run("should-publish", out, path.join(dir, "missing.xml")).trim(), "yes");
+  assert.equal(run("should-publish", out).trim(), "yes");
+  assert.throws(() => run("should-publish", out, path.join(dir, "missing.xml")), /ENOENT/);
   assert.equal(run("should-publish", out, out).trim(), "no");
 });

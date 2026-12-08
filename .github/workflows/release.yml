@@ -246,8 +246,17 @@ jobs:
           for FEED in "${FEEDS[@]}"; do
             NAME="$(basename "$FEED")"
             rm -f current.xml
-            curl -fsSL -o current.xml "https://github.com/$REPO/releases/download/native-updates/$NAME" || rm -f current.xml
-            if [ "$(node scripts/native-appcast.mjs should-publish "$FEED" current.xml)" = yes ]; then
+            # Only a 404 means there is no feed yet. Any other failure stops here rather than
+            # letting this release replace a feed it could not read.
+            STATUS="$(curl -sSL --retry 3 -o current.xml -w '%{http_code}' "https://github.com/$REPO/releases/download/native-updates/$NAME")"
+            case "$STATUS" in
+              200) CURRENT=(current.xml) ;;
+              404) CURRENT=() ;;
+              *) echo "::error::Could not read the current $NAME (HTTP $STATUS)."; exit 1 ;;
+            esac
+            # On its own line, so an error (another architecture, a feed it cannot read) fails the step.
+            ANSWER="$(node scripts/native-appcast.mjs should-publish "$FEED" "${CURRENT[@]}")"
+            if [ "$ANSWER" = yes ]; then
               gh release upload native-updates "$FEED" --repo "$REPO" --clobber
               echo "Published $NAME."
             else

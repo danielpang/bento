@@ -7,7 +7,8 @@
 //     packaged with, then writes a feed with that one release.
 //   node scripts/native-appcast.mjs should-publish <new.xml> [current.xml]
 //     Prints "yes" when the new feed may replace the current one: it offers a stable release
-//     from Bento's own GitHub release, newer than what the current feed offers.
+//     from Bento's own GitHub release, newer than what the current feed offers. Leave out
+//     <current.xml> only when there is no feed yet; one that cannot be read is an error.
 import { createPrivateKey, createPublicKey, verify } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -90,12 +91,16 @@ export function offered(feed) {
   return { version, arch };
 }
 
-/** Whether `next` may replace `current` (absent the first time): never a downgrade, never another architecture. */
+/**
+ * Whether `next` may replace `current` (absent only when the feed does not exist yet): never a
+ * downgrade, never another architecture. A current feed that cannot be read is an error, not a
+ * missing one, so a bad download never lets an older release replace a newer one.
+ */
 export function shouldPublish(next, current) {
   const n = offered(next);
-  if (!current) return true;
+  if (current === undefined) return true;
   let c;
-  try { c = offered(current); } catch { return true; }
+  try { c = offered(current); } catch (error) { throw new Error(`The current feed cannot be read (${error.message}); it was left as it is.`); }
   if (c.arch !== n.arch) throw new Error(`The ${n.arch} feed cannot replace the ${c.arch} feed.`);
   return compare(n.version, c.version) > 0;
 }
@@ -114,10 +119,9 @@ function main([command, ...args]) {
       return console.log(out);
     }
     case "should-publish": {
+      // Without <current.xml>, the feed does not exist yet.
       const [next, current] = args;
-      let existing;
-      try { existing = current && readFileSync(current, "utf8"); } catch { existing = undefined; }
-      return console.log(shouldPublish(readFileSync(next, "utf8"), existing) ? "yes" : "no");
+      return console.log(shouldPublish(readFileSync(next, "utf8"), current ? readFileSync(current, "utf8") : undefined) ? "yes" : "no");
     }
     default:
       throw new Error("Use public-key, write, or should-publish.");

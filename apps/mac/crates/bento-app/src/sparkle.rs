@@ -216,6 +216,13 @@ mod mac {
                 }
             }
 
+            /// The person opened Sparkle's window for the update (the toast's Update, or the
+            /// menu): the toast goes.
+            #[unsafe(method(standardUserDriverDidReceiveUserAttentionForUpdate:))]
+            fn did_receive_attention(&self, _update: &AnyObject) {
+                push(Event::Attended);
+            }
+
             #[unsafe(method(standardUserDriverWillFinishUpdateSession))]
             fn will_finish_session(&self) {
                 push(Event::SessionEnded);

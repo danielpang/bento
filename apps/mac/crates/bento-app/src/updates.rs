@@ -51,6 +51,8 @@ pub enum Event {
     Finished,
     /// Sparkle's window for an update closed (installed, dismissed or skipped).
     SessionEnded,
+    /// The person brought Sparkle's window for an update to the front: it owns the update now.
+    Attended,
 }
 
 /// What Sparkle should do.
@@ -191,8 +193,13 @@ impl Updates {
         Ok(match self.phase {
             Phase::Ready => self.restart(),
             Phase::Installing => None,
-            // A check already running shows its window; Sparkle joins the two.
-            Phase::Checking | Phase::Downloading | Phase::Available => Some(Request::CheckWithWindow),
+            // A check already running shows its window; Sparkle joins the two, and what it
+            // finds is the window's to show rather than a background download.
+            Phase::Checking => {
+                self.windowed = true;
+                Some(Request::CheckWithWindow)
+            }
+            Phase::Downloading | Phase::Available => Some(Request::CheckWithWindow),
             Phase::Idle => {
                 self.phase = Phase::Checking;
                 self.windowed = true;
@@ -245,9 +252,14 @@ impl Updates {
                 if matches!(self.phase, Phase::Checking | Phase::Downloading) {
                     self.phase = Phase::Idle;
                 }
+                // Sparkle could not install (the installer failed, or the quit was cancelled): the
+                // update is still staged, so Restart is offered again.
+                if e == Event::Failed {
+                    self.install_failed();
+                }
                 self.windowed = false;
             }
-            Event::SessionEnded => {
+            Event::SessionEnded | Event::Attended => {
                 if self.phase == Phase::Available {
                     self.phase = Phase::Idle;
                 }
@@ -445,6 +457,29 @@ mod tests {
     }
 
     #[test]
+    fn an_install_sparkle_could_not_finish_is_offered_again() {
+        let mut u = Updates::new(None);
+        ready(&mut u);
+        assert_eq!(u.restart(), Some(Request::Install));
+        u.apply(Event::Finished);
+        assert_eq!(u.phase(), Phase::Installing);
+        u.apply(Event::Failed);
+        assert_eq!(u.phase(), Phase::Ready);
+        assert_eq!(u.menu(), ("Restart to Update…", true));
+        assert_eq!(u.notice().and_then(|n| n.button()), Some("Restart"));
+    }
+
+    #[test]
+    fn the_menu_during_the_launch_check_leaves_the_find_to_sparkles_window() {
+        let mut u = Updates::new(None);
+        u.tick(0.0);
+        assert_eq!(u.tick(30.0).0, Some(Request::CheckInBackground));
+        assert_eq!(u.check(), Ok(Some(Request::CheckWithWindow)));
+        u.apply(Event::Found("1.3.0".into()));
+        assert_eq!(u.menu(), ("Checking for Updates…", true));
+    }
+
+    #[test]
     fn the_menu_installs_a_ready_update() {
         let mut u = Updates::new(None);
         ready(&mut u);
@@ -488,6 +523,11 @@ mod tests {
         let n = u.notice().expect("a toast");
         assert_eq!((n.title().as_str(), n.button()), ("Bento 1.3.0 is available", Some("Update")));
         assert_eq!(u.restart(), Some(Request::CheckWithWindow));
+        // Sparkle's window took it: the toast goes, and comes back with the next reminder.
+        u.apply(Event::Attended);
+        assert_eq!(u.notice(), None);
+        u.apply(Event::Available("1.3.0".into()));
+        assert!(u.notice().is_some());
         u.apply(Event::SessionEnded);
         assert_eq!(u.notice(), None);
         // A ready update is not demoted by a later reminder.
@@ -500,7 +540,11 @@ mod tests {
     fn copy_has_no_dashes() {
         let mut u = Updates::new(None);
         ready(&mut u);
-        let mut texts = vec![NOT_PACKAGED.to_string(), disabled_reason("1.2.3-1", None, None, "arm64").unwrap(), disabled_reason("1.2.3", None, None, "arm64").unwrap()];
+        let mut texts = vec![
+            NOT_PACKAGED.to_string(),
+            disabled_reason("1.2.3-1-gabcdef1", None, None, "arm64").unwrap(),
+            disabled_reason("1.2.3", None, None, "arm64").unwrap(),
+        ];
         for phase in [Phase::Ready, Phase::Installing, Phase::Available] {
             u.phase = phase;
             let n = u.notice().unwrap();
