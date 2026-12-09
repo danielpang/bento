@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { parseLocalAllowedHosts } from "./local-host.js";
 
 const envSchema = z.object({
   BENTO_MODE: z.enum(["local", "multi"]).default("local"),
@@ -204,6 +205,28 @@ const envSchema = z.object({
   BENTO_HOST: z.string().optional(),
 
   /**
+   * Host names a local-mode server answers to besides loopback (comma
+   * separated, no ports). Local mode has no sign in, so it refuses any
+   * request addressed to another name: that is what keeps a web page
+   * from pointing its own domain at 127.0.0.1 (DNS rebinding) and using
+   * the API as the local user. List a name only when you reach this
+   * server by it on purpose, and only on a network you trust, because
+   * everyone who can reach it by that name is you. Multi mode signs
+   * every request in and refuses this setting at boot.
+   */
+  BENTO_LOCAL_ALLOWED_HOSTS: z
+    .string()
+    .optional()
+    .transform((value, issue) => {
+      try {
+        return parseLocalAllowedHosts(value);
+      } catch (err) {
+        issue.addIssue({ code: z.ZodIssueCode.custom, message: (err as Error).message });
+        return z.NEVER;
+      }
+    }),
+
+  /**
    * Share the user's own agent logins with sandboxes, so a Claude,
    * Codex, or Cursor subscription works without a separate API key.
    * Local mode only, and ignored in multi mode: an operator's logins
@@ -374,6 +397,13 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   if (env.BENTO_MODE === "multi" && env.BENTO_MODEL_PROXY === false) {
     throw new Error(
       "BENTO_MODEL_PROXY=false applies to local mode only. In multi mode provider keys always go through Bento's model proxy, so unset it.",
+    );
+  }
+  // Refused for the same reason: multi mode signs every request in, so
+  // the list would do nothing while looking like it did something.
+  if (env.BENTO_MODE === "multi" && env.BENTO_LOCAL_ALLOWED_HOSTS.length > 0) {
+    throw new Error(
+      "BENTO_LOCAL_ALLOWED_HOSTS applies to local mode only. Multi mode signs every request in, so unset it.",
     );
   }
   return env;

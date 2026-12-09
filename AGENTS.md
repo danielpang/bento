@@ -58,6 +58,22 @@ Requests switch to `bento_user`, which has neither. If you find yourself
 adding a query that "mysteriously sees everything", check which role it
 is running as before concluding the policies are wrong.
 
+## Local mode trusts only a loopback Host
+
+Local mode has no sign in, so `actorMiddleware` grants the local user
+only to a request addressed to `localhost`, `127.x.x.x` or `[::1]`, or
+to a name in `BENTO_LOCAL_ALLOWED_HOSTS`, and answers anything else 403.
+Listening on 127.0.0.1 kept other machines out but not a web page in the
+user's browser that pointed its own domain at 127.0.0.1 (DNS rebinding):
+that page read every project, saved a repository setup command, and
+started a run that executed it on the user's machine. `local-host.ts`
+holds the rule, and it reads the Host header rather than the request
+URL, because an absolute request line makes the URL ignore the header.
+A route that acts as the local user must sit behind `actorMiddleware`;
+only token authenticated routes (the model proxy, the MCP gateway,
+webhooks) may be mounted outside it, because a sandbox reaches them as
+`host.docker.internal`. The test is `local-host.e2e.test.ts`.
+
 ## Artifacts are agent output, and must never run as the console
 
 Run artifacts (stage write-ups, mockups, HTML previews) are captured
