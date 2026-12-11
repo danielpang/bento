@@ -97,6 +97,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     };
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
+    onboarding::warning(s, k, layer);
     let mut split = SplitView::new(main).sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::sidebar(s, t, k));
     if let Some(side) = side {
         split = split.inspector(&s.inspector, |s: &mut State| &mut s.inspector, side);

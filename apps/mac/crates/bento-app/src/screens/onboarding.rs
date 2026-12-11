@@ -112,6 +112,8 @@ pub struct Facts {
     pub agents: Option<usize>,
     /// (stages, stages with an agent).
     pub stages: Option<(usize, usize)>,
+    /// Connected subscriptions (Claude, ChatGPT) that do not need a reconnect.
+    pub subscriptions: Option<usize>,
 }
 
 #[derive(Default)]
@@ -128,6 +130,8 @@ pub struct Onboarding {
     pub facts: Facts,
     /// Skip, Finish, or the Account switch is saving.
     pub busy: bool,
+    /// Skip or Finish was pressed with the essentials missing, and the warning asks first.
+    pub warning: bool,
     /// The sheet showed on the last poll, so it reads again each time it comes back.
     shown: bool,
     /// The project the facts were read for.
@@ -228,11 +232,13 @@ pub fn shows_intro(s: &State) -> bool {
 pub fn poll(s: &mut State) -> bool {
     let up = visible(s);
     let mut changed = false;
-    if up && (!s.onboarding.shown || s.onboarding.read_for != s.project) {
+    // The intro reads too, so its Skip knows what is missing.
+    let read_now = up || (s.screen == Screen::Board && shows_intro(s));
+    if read_now && (!s.onboarding.shown || s.onboarding.read_for != s.project) {
         read(s);
         changed = true;
     }
-    s.onboarding.shown = up;
+    s.onboarding.shown = read_now;
     if s.onboarding.intro == Intro::Started && !up {
         intro_played(s);
         changed = true;
@@ -255,6 +261,7 @@ fn read(s: &mut State) {
             can_publish: c.github_status().ok().map(|g| g.can_publish),
             agents: profiles.map(|p| p.len()),
             stages: pipeline.map(|p| (p.stages.len(), p.stages.iter().filter(|st| st.default_agent_profile_id.is_some()).count())),
+            subscriptions: c.agent_accounts().ok().map(|a| a.accounts.iter().filter(|x| !x.reconnect_required).count()),
         };
         Msg::Facts { project, facts }
     });
@@ -270,8 +277,36 @@ fn intro_played(s: &mut State) {
     let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "played"));
 }
 
-/// Skip and Finish: the flag goes off on the server.
+/// What Bento cannot run a card without and is known to be missing: somewhere for agents to
+/// work, and something for them to run on (a provider key or a connected subscription). A fact
+/// still being read is not counted, so the warning never claims something is missing.
+pub fn missing(s: &State) -> Vec<&'static str> {
+    let f = &s.onboarding.facts;
+    let mut out = Vec::new();
+    if s.projects.is_empty() || f.repos == Some(0) {
+        out.push("a repository to work in");
+    }
+    if has_key(s) == Some(false) && f.subscriptions == Some(0) {
+        out.push("a model provider key or a connected subscription to run on");
+    }
+    out
+}
+
+/// Skip and Finish: with the essentials missing, warn first; otherwise put it away.
+fn request_close(s: &mut State) {
+    if s.onboarding.busy {
+        return;
+    }
+    if missing(s).is_empty() {
+        close(s);
+    } else {
+        s.onboarding.warning = true;
+    }
+}
+
+/// The flag goes off on the server.
 fn close(s: &mut State) {
+    s.onboarding.warning = false;
     if s.onboarding.busy {
         return;
     }
@@ -485,7 +520,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .padding(16.0)
         .gap(8.0)
         .center_y()
-        .child(Button::new("Skip").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("onboarding-skip"))
+        .child(Button::new("Skip").variant(ButtonVariant::Ghost).disabled(busy).on_press(request_close).build(k).key("onboarding-skip"))
         .child(spacer());
     if let Some(step) = back {
         buttons = buttons.child(Button::new("Back").disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-back"));
@@ -494,7 +529,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         Some(step) if !last => buttons.child(
             Button::new("Next").variant(ButtonVariant::Contrast).disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-next"),
         ),
-        _ => buttons.child(Button::new(if busy { "Saving..." } else { "Finish" }).variant(ButtonVariant::Contrast).disabled(busy).on_press(close).build(k).key("onboarding-finish")),
+        _ => buttons.child(Button::new(if busy { "Saving..." } else { "Finish" }).variant(ButtonVariant::Contrast).disabled(busy).on_press(request_close).build(k).key("onboarding-finish")),
     };
 
     let content = row()
@@ -522,6 +557,54 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     settings::confirm_over(s, k, layer);
 }
 
+/// Asked before Skip or Finish puts the walkthrough away with the essentials missing: every
+/// card's run would fail, so the person hears it now rather than from the first failed run.
+pub fn warning(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let o = &s.onboarding;
+    if !o.warning || o.flag != Some(true) {
+        return;
+    }
+    let missing = missing(s);
+    let needs = match missing.as_slice() {
+        [] => return,
+        [one] => (*one).to_owned(),
+        [first, rest @ ..] => format!("{first} and {}", rest.join(" and ")),
+    };
+    let description = format!(
+        "Agents need {needs}. Until then every card's run fails. You can set them up later: projects from the board, and keys or subscriptions in Settings, Agents."
+    );
+    let busy = o.busy;
+    let buttons = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(Button::new("Skip anyway").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("onboarding-warning-skip"))
+        .child(
+            Button::new("Keep setting up")
+                .variant(ButtonVariant::Contrast)
+                .disabled(busy)
+                .on_press(|s: &mut State| {
+                    s.onboarding.warning = false;
+                    // From the intro, keeping on means starting.
+                    if s.onboarding.intro == Intro::Waiting && s.projects.is_empty() {
+                        s.onboarding.intro = Intro::Started;
+                    }
+                })
+                .build(k)
+                .key("onboarding-warning-keep"),
+        );
+    Dialog::new("onboarding-warning", "Bento won't work yet")
+        .description(description)
+        .width(460.0)
+        .fit()
+        .open(true)
+        .close_disabled(busy)
+        .on_close(|s: &mut State| s.onboarding.warning = false)
+        .child(buttons)
+        .build(k, layer);
+}
+
 fn badge(text: &str, color: rune::color::Color, t: &Tokens) -> El {
     row()
         .h(20.0)
@@ -544,7 +627,7 @@ pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
         stages = stages.child(row().h(26.0).px(12.0).radius(13.0).center().fill(t.raised).border(1.0, t.line).child(label(name, 12.0, 500.0, t.dim)));
     }
     let start: Option<Press> = (!started && !busy).then_some(|s, _| s.onboarding.intro = Intro::Started);
-    let skip: Option<Press> = (!started && !busy).then_some(|s, _| close(s));
+    let skip: Option<Press> = (!started && !busy).then_some(|s, _| request_close(s));
     let skip_button = Button::new(if busy { "Saving..." } else { "Skip setup, use defaults" }).disabled(skip.is_none());
     let skip_button = match skip {
         Some(f) => skip_button.on_press_tx(f),
@@ -621,7 +704,7 @@ fn with_project(s: &mut State) {
     ready(s);
     s.selected = None;
     s.onboarding.intro = Intro::Played;
-    s.onboarding.facts = Facts { repos: Some(1), can_publish: Some(false), agents: Some(3), stages: Some((4, 4)) };
+    s.onboarding.facts = Facts { repos: Some(1), can_publish: Some(false), agents: Some(3), stages: Some((4, 4)), subscriptions: Some(0) };
     // The fixture board is not shown on a poll, so nothing reads over these.
     s.onboarding.shown = true;
     s.onboarding.read_for = s.project.clone();
@@ -657,6 +740,12 @@ pub const SCENES: &[Scene] = &[
         s.screen = Screen::Settings;
         s.settings.section = settings::Section::Account;
     }),
+    ("onboarding/warning", |s| {
+        crate::fixtures::empty(s);
+        ready(s);
+        s.onboarding.facts = Facts { repos: Some(0), subscriptions: Some(0), ..Facts::default() };
+        s.onboarding.warning = true;
+    }),
     ("onboarding/pipeline", |s| {
         with_project(s);
         s.onboarding.step = Step::Pipeline;
@@ -669,7 +758,7 @@ mod tests {
     use super::*;
 
     fn facts() -> Facts {
-        Facts { repos: Some(1), can_publish: Some(true), agents: Some(2), stages: Some((3, 3)) }
+        Facts { repos: Some(1), can_publish: Some(true), agents: Some(2), stages: Some((3, 3)), subscriptions: Some(0) }
     }
 
     fn board() -> State {
@@ -733,6 +822,27 @@ mod tests {
         s.onboarding.dismissed = false;
         s.onboarding.flag = None;
         assert!(!visible(&s), "an unread flag never opens it");
+    }
+
+    #[test]
+    fn skipping_without_the_essentials_warns_first() {
+        let mut s = board();
+        s.onboarding.facts = facts();
+        s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+        assert_eq!(missing(&s), ["a model provider key or a connected subscription to run on"]);
+        // A subscription is enough to run on.
+        s.onboarding.facts.subscriptions = Some(1);
+        assert!(missing(&s).is_empty());
+        s.onboarding.facts.repos = Some(0);
+        assert_eq!(missing(&s), ["a repository to work in"]);
+        // Unread is not missing.
+        s.onboarding.facts = Facts { repos: Some(1), ..Facts::default() };
+        s.settings.agents.secrets = settings::Load::Loading;
+        assert!(missing(&s).is_empty());
+        s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+        s.onboarding.facts.subscriptions = Some(0);
+        request_close(&mut s);
+        assert!(s.onboarding.warning, "Skip asks before putting it away");
     }
 
     #[test]
