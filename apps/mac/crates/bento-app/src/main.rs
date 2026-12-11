@@ -34,7 +34,7 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if ev.is_command('i') && ev.mods.alt {
-        s.inspector.toggle();
+        s.inspector_mut().toggle();
         return true;
     }
     if ev.key == rune::Key::Escape && s.screen == state::Screen::Board && s.new_card.is_some() {
