@@ -47,7 +47,7 @@ impl Client {
 
     // `send` labels every body as JSON, and these bodies are YAML.
     fn post_yaml<T: DeserializeOwned>(&self, path: &str, yaml: &str) -> Result<T> {
-        let body = match self.request("POST", path).set("content-type", "application/yaml").send_string(yaml) {
+        let body = match crate::client::dispatch(self.request("POST", path).set("content-type", "application/yaml"), Some(yaml)) {
             Ok(res) => res.into_string().map_err(|e| Error::Transport(e.to_string()))?,
             Err(ureq::Error::Status(status, res)) => return Err(Error::from_response(status, res.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(t)) => return Err(Error::Transport(t.to_string())),

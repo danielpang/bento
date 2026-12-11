@@ -68,7 +68,7 @@ impl Client {
     /// One artifact's bytes, refused past `ARTIFACT_PREVIEW_MAX_BYTES`.
     pub fn artifact_content(&self, artifact_id: &str) -> Result<Vec<u8>> {
         let req = self.request("GET", &format!("/api/artifacts/{}/content", encode(artifact_id))).set("accept", "*/*");
-        let res = match req.call() {
+        let res = match crate::client::dispatch(req, None) {
             Ok(res) => res,
             Err(ureq::Error::Status(status, res)) => return Err(Error::from_response(status, res.into_string().unwrap_or_default())),
             Err(ureq::Error::Transport(t)) => return Err(Error::Transport(t.to_string())),
