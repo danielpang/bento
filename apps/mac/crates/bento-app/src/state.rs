@@ -139,6 +139,7 @@ pub struct State {
     pub card: crate::screens::card::CardState,
     pub review: crate::screens::drawer::Review,
     pub updates: crate::updates::Updates,
+    pub onboarding: crate::screens::onboarding::Onboarding,
 }
 
 impl State {
@@ -170,6 +171,7 @@ impl State {
             card: Default::default(),
             review: Default::default(),
             updates: crate::updates::Updates::new(crate::sparkle::policy()),
+            onboarding: Default::default(),
         }
     }
 

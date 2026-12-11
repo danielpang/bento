@@ -37,9 +37,10 @@ pub enum Section {
     Providers,
     Local,
     Appearance,
+    Account,
 }
 
-const SECTIONS: [(Section, &str, &str); 9] = [
+const SECTIONS: [(Section, &str, &str); 10] = [
     (Section::Agents, "agents", "Agents"),
     (Section::Projects, "projects", "Projects"),
     (Section::Github, "github", "GitHub"),
@@ -49,6 +50,7 @@ const SECTIONS: [(Section, &str, &str); 9] = [
     (Section::Providers, "providers", "Providers"),
     (Section::Local, "local", "Local Bento"),
     (Section::Appearance, "appearance", "Appearance"),
+    (Section::Account, "account", "Account"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -252,7 +254,48 @@ pub fn enter(s: &mut State) {
     mcp::enter(s);
     config::enter(s);
     providers::enter(s);
+    crate::screens::onboarding::load_flag(s);
     s.conn.spawn(|c| Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
+}
+
+/// The API key each provider tab is lit by: saving any one lets an agent run, as the console's
+/// `PROVIDER_API_KEYS`.
+pub const PROVIDER_API_KEYS: [&str; agents::PROVIDERS.len()] = {
+    let mut keys = [""; agents::PROVIDERS.len()];
+    let mut i = 0;
+    while i < keys.len() {
+        keys[i] = agents::PROVIDERS[i].1[0];
+        i += 1;
+    }
+    keys
+};
+
+/// Reads the saved keys, for the walkthrough's provider step.
+pub fn load_keys(s: &mut State) {
+    agents::load_secrets(s);
+}
+
+/// The model provider keys panel from Agents, which the walkthrough embeds so it cannot drift.
+pub fn provider_keys(s: &State, t: &Tokens, k: &Kit) -> El {
+    agents::keys(s, t, k)
+}
+
+/// Opens on `section` the next time the page shows.
+pub fn show_section(s: &mut State, section: Section) {
+    s.settings.section = section;
+    s.settings.open_select = None;
+}
+
+/// Opens on a project's pipeline the next time the page shows.
+pub fn show_project(s: &mut State, project: Option<String>) {
+    show_section(s, Section::Projects);
+    s.settings.projects.open = project;
+    s.settings.projects.pipeline = Load::Loading;
+}
+
+/// The confirm dialog, for a view outside this page that embeds one of its panels.
+pub fn confirm_over(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    confirm(s, k, layer);
 }
 
 pub fn leave(s: &mut State) {
@@ -371,6 +414,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Providers => providers::view(s, t, k, layer),
         Section::Local => local::view(s, t, k, layer),
         Section::Appearance => appearance(s, t),
+        Section::Account => crate::screens::onboarding::account(s, t, k),
     };
     confirm(s, k, layer);
     let content = col().key("settings-content").w_full().max_w(680.0).px(28.0).py(22.0).gap(14.0).child(body);

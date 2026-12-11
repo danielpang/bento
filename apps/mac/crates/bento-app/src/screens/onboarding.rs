@@ -1,0 +1,749 @@
+//! The first run walkthrough, as the web console and the Electron app have it
+//! (`apps/web/src/components/OnboardingWalkthrough.tsx` and `OnboardingIntro.tsx`): a
+//! repository, GitHub, a model provider key, agents, and the pipeline, in the order a card
+//! needs them. Same steps, same words, same order.
+//!
+//! A guide rather than a form. Every step opens the Settings section that already does the job,
+//! so it cannot drift from it, and the sheet steps aside while that section shows and comes back
+//! on the same step when the board does. The provider key step is the exception, as on the
+//! web: it embeds the keys panel from Settings, Agents, because people set up agents without
+//! ever scrolling to it and then watched every run fail for want of a key.
+//!
+//! Shown while the person's `onboarding_walkthrough` flag is on. Skip and Finish turn it off on
+//! the server, so it stays away here and in every browser; Settings, Account turns it back on.
+//! Escape only puts it away until the app restarts.
+//!
+//! An account with no projects whose walkthrough is on first sees the intro in place of the
+//! empty board, once per Mac: start, or skip and use the defaults.
+
+use bento_client::{AgentProfile, Pipeline, ProjectRepository};
+use rune::{Align, El, Tx, col, el, row, spacer};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
+
+use crate::data;
+use crate::metal;
+use crate::pages::{self, Scene, settings};
+use crate::screens::parts::key;
+use crate::state::{Screen, State};
+use crate::theme::{Tokens, label};
+
+/// Where the walkthrough can be brought back from, said whenever it is put away.
+pub const REENABLE_NOTE: &str = "You can bring this walkthrough back any time from Settings, Account.";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Step {
+    #[default]
+    Repository,
+    Github,
+    Providers,
+    Agents,
+    Pipeline,
+}
+
+pub const STEPS: [Step; 5] = [Step::Repository, Step::Github, Step::Providers, Step::Agents, Step::Pipeline];
+
+impl Step {
+    fn id(self) -> &'static str {
+        match self {
+            Step::Repository => "repository",
+            Step::Github => "github",
+            Step::Providers => "providers",
+            Step::Agents => "agents",
+            Step::Pipeline => "pipeline",
+        }
+    }
+
+    fn index(self) -> usize {
+        STEPS.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+/// The intro waits on a choice; once started it stays behind the sheet until that is put away
+/// or a step leaves the board, and from then on it has played.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Intro {
+    #[default]
+    Waiting,
+    Started,
+    Played,
+}
+
+/// True is done, `Defaults` is done by Bento's seeding but not looked at yet, `Unknown` is still
+/// being read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Done {
+    No,
+    Yes,
+    Defaults,
+    Unknown,
+}
+
+impl Done {
+    fn known(known: Option<bool>) -> Done {
+        match known {
+            None => Done::Unknown,
+            Some(true) => Done::Yes,
+            Some(false) => Done::No,
+        }
+    }
+
+    /// Agents and the pipeline arrive filled in with Bento's defaults, so they only count as the
+    /// person's own once they have looked.
+    fn reviewed_or(ready: bool, reviewed: bool) -> Done {
+        match (ready, reviewed) {
+            (false, _) => Done::No,
+            (true, true) => Done::Yes,
+            (true, false) => Done::Defaults,
+        }
+    }
+
+    fn checked(self) -> bool {
+        matches!(self, Done::Yes | Done::Defaults)
+    }
+}
+
+/// What the server says about this workspace, so each step can say whether it is done rather
+/// than asking somebody to check. None is unread, or a read that failed: a slow read never
+/// claims something is missing.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub repos: Option<usize>,
+    pub can_publish: Option<bool>,
+    pub agents: Option<usize>,
+    /// (stages, stages with an agent).
+    pub stages: Option<(usize, usize)>,
+}
+
+#[derive(Default)]
+pub struct Onboarding {
+    /// The person's flag; None until the server answers, and a failed read leaves it None, so an
+    /// unwanted sheet never covers the board.
+    pub flag: Option<bool>,
+    /// Put away with Escape, until the app restarts.
+    pub dismissed: bool,
+    pub step: Step,
+    pub reviewed_agents: bool,
+    pub reviewed_pipeline: bool,
+    pub intro: Intro,
+    pub facts: Facts,
+    /// Skip, Finish, or the Account switch is saving.
+    pub busy: bool,
+    /// The sheet showed on the last poll, so it reads again each time it comes back.
+    shown: bool,
+    /// The project the facts were read for.
+    read_for: Option<String>,
+}
+
+pub enum Msg {
+    Flag(Result<bool, String>),
+    Facts { project: Option<String>, facts: Facts },
+    /// Skip or Finish saved the flag off.
+    Closed(Result<(), String>),
+    /// The Account switch saved.
+    Switched(Result<bool, String>),
+}
+
+impl From<Msg> for data::Msg {
+    fn from(m: Msg) -> data::Msg {
+        data::Msg::Onboarding(m)
+    }
+}
+
+fn intro_file() -> std::path::PathBuf {
+    data::data_dir().join("mac-app").join("onboarding-intro")
+}
+
+/// Asks the server whether the walkthrough is on. Called once the projects arrive, and again
+/// when Settings opens, so the Account switch shows the flag as it is.
+pub fn load_flag(s: &mut State) {
+    s.conn.spawn(|c| Msg::Flag(c.onboarding().map(|o| o.walkthrough).map_err(data::err)));
+}
+
+pub fn apply(s: &mut State, m: Msg) {
+    let o = &mut s.onboarding;
+    match m {
+        Msg::Flag(Ok(on)) => {
+            if on && o.flag.is_none() && std::fs::read_to_string(intro_file()).is_ok_and(|v| v.trim() == "played") {
+                o.intro = Intro::Played;
+            }
+            o.flag = Some(on);
+        }
+        // Left closed. Settings, Account can still bring it back.
+        Msg::Flag(Err(_)) => {}
+        Msg::Facts { project, facts } => {
+            if project == s.project {
+                o.facts = facts;
+            }
+        }
+        Msg::Closed(result) => {
+            o.busy = false;
+            match result {
+                Ok(()) => {
+                    o.flag = Some(false);
+                    intro_played(s);
+                    s.toast(REENABLE_NOTE);
+                }
+                Err(e) => s.toast(e),
+            }
+        }
+        Msg::Switched(result) => {
+            o.busy = false;
+            match result {
+                Ok(on) => {
+                    o.flag = Some(on);
+                    if on {
+                        o.dismissed = false;
+                        s.toast("The walkthrough opens the next time you visit the board.");
+                    }
+                }
+                Err(e) => s.toast(e),
+            }
+        }
+    }
+}
+
+/// Whether the sheet is up: the flag is on, nothing put it away, the board is showing with
+/// nothing of its own open over it, and the intro (when there is one) was started.
+pub fn visible(s: &State) -> bool {
+    let o = &s.onboarding;
+    o.flag == Some(true)
+        && !o.dismissed
+        && s.phase == crate::state::Phase::Ready
+        && s.screen == Screen::Board
+        && s.new_card.is_none()
+        && s.card.dialog.is_none()
+        && !s.creating_project
+        && (o.intro != Intro::Waiting || !s.projects.is_empty())
+}
+
+/// Whether the intro takes the empty board's place.
+pub fn shows_intro(s: &State) -> bool {
+    let o = &s.onboarding;
+    o.flag == Some(true) && !o.dismissed && s.projects.is_empty() && o.intro != Intro::Played
+}
+
+/// Reads the facts each time the sheet comes back (which includes returning from the Settings
+/// section a step opened, where the thing was just done) and when the open project changes;
+/// and marks the intro played once its walkthrough is put away or a step leaves the board.
+pub fn poll(s: &mut State) -> bool {
+    let up = visible(s);
+    let mut changed = false;
+    if up && (!s.onboarding.shown || s.onboarding.read_for != s.project) {
+        read(s);
+        changed = true;
+    }
+    s.onboarding.shown = up;
+    if s.onboarding.intro == Intro::Started && !up {
+        intro_played(s);
+        changed = true;
+    }
+    changed
+}
+
+fn read(s: &mut State) {
+    s.onboarding.read_for = s.project.clone();
+    settings::load_keys(s);
+    let project = s.project.clone();
+    s.conn.spawn(move |c| {
+        let profiles: Option<Vec<AgentProfile>> = c.profiles().ok();
+        let (pipeline, repos): (Option<Pipeline>, Option<Vec<ProjectRepository>>) = match &project {
+            Some(id) => (c.pipeline(id).ok(), c.project_repositories(id).ok()),
+            None => (None, Some(Vec::new())),
+        };
+        let facts = Facts {
+            repos: repos.map(|r| r.len()),
+            can_publish: c.github_status().ok().map(|g| g.can_publish),
+            agents: profiles.map(|p| p.len()),
+            stages: pipeline.map(|p| (p.stages.len(), p.stages.iter().filter(|st| st.default_agent_profile_id.is_some()).count())),
+        };
+        Msg::Facts { project, facts }
+    });
+}
+
+fn intro_played(s: &mut State) {
+    if s.onboarding.intro == Intro::Played {
+        return;
+    }
+    s.onboarding.intro = Intro::Played;
+    let path = intro_file();
+    // Without the file it shows again next launch, which is harmless.
+    let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "played"));
+}
+
+/// Skip and Finish: the flag goes off on the server.
+fn close(s: &mut State) {
+    if s.onboarding.busy {
+        return;
+    }
+    s.onboarding.busy = true;
+    if !s.conn.spawn(|c| Msg::Closed(c.set_onboarding(false).map(drop).map_err(data::err))) {
+        s.onboarding.busy = false;
+    }
+}
+
+/// Escape: put away until the app restarts, saving nothing.
+fn dismiss(s: &mut State) {
+    s.onboarding.dismissed = true;
+    intro_played(s);
+}
+
+fn open_settings(s: &mut State, section: settings::Section) {
+    settings::show_section(s, section);
+    pages::show(s, Screen::Settings);
+}
+
+/// The Account switch.
+pub fn switch(s: &mut State, on: bool) {
+    if s.onboarding.busy {
+        return;
+    }
+    s.onboarding.busy = true;
+    if !s.conn.spawn(move |c| Msg::Switched(c.set_onboarding(on).map(|o| o.walkthrough).map_err(data::err))) {
+        s.onboarding.busy = false;
+    }
+}
+
+/// "Open it on the board", under the Account switch.
+pub fn reopen(s: &mut State) {
+    s.onboarding.dismissed = false;
+    pages::show(s, Screen::Board);
+}
+
+type Press = fn(&mut State, &mut Tx);
+
+struct Entry {
+    step: Step,
+    title: &'static str,
+    done: Done,
+    body: &'static str,
+    action: Option<(&'static str, Press)>,
+    hint: Option<&'static str>,
+}
+
+fn has_key(s: &State) -> Option<bool> {
+    match &s.settings.agents.secrets {
+        settings::Load::Ready(list) => Some(list.iter().any(|x| settings::PROVIDER_API_KEYS.contains(&x.name.as_str()))),
+        _ => None,
+    }
+}
+
+fn entries(s: &State) -> [Entry; 5] {
+    let o = &s.onboarding;
+    let f = &o.facts;
+    let has_projects = !s.projects.is_empty();
+    let choose: Press = |s, tx| {
+        intro_played(s);
+        data::choose_folder(tx);
+    };
+    let repo_done = if has_projects { Done::known(f.repos.map(|n| n > 0)) } else { Done::No };
+    [
+        Entry {
+            step: Step::Repository,
+            title: "Connect a repository",
+            done: repo_done,
+            body: if has_projects {
+                "Agents work in a checkout of your code. Add the repository this project builds, and every card on the board gets a branch of it."
+            } else {
+                "Agents work in a checkout of your code. Create a project and point it at the repository it builds. Every card on that board gets a branch of it."
+            },
+            // This app makes a project from a folder, so a project already has its repository;
+            // a new one is the way to point Bento at another.
+            action: if has_projects && repo_done != Done::No { None } else { Some(("New project", choose)) },
+            hint: has_projects.then_some("Bento makes a project from a git repository on this Mac, and that folder is its repository."),
+        },
+        Entry {
+            step: Step::Github,
+            title: "Connect GitHub",
+            done: Done::known(f.can_publish),
+            // This app runs local Bento, so it has the console's local wording.
+            body: "Save a GitHub token so agents can push branches, open pull requests, and leave review comments on the code.",
+            action: Some(("Open GitHub settings", |s, _| open_settings(s, settings::Section::Github))),
+            hint: Some("You will come back to this step when you return to the board."),
+        },
+        Entry {
+            step: Step::Providers,
+            title: "Add a model provider",
+            done: Done::known(has_key(s)),
+            body: "Agents run on a model provider's API, billed to your own key. Save a key for at least one provider before you set up agents: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
+            action: None,
+            hint: Some("Keys are stored encrypted and never shown again. You can change them later under Agents."),
+        },
+        Entry {
+            step: Step::Agents,
+            title: "Set up your agents",
+            done: Done::reviewed_or(f.agents.is_some_and(|n| n > 0), o.reviewed_agents),
+            body: "Agents are a coding harness paired with a model and skill. Each stage in the pipeline has an agent and will repeat their actions for every card that enters their stage.",
+            action: Some(("Open agents", |s, _| {
+                s.onboarding.reviewed_agents = true;
+                open_settings(s, settings::Section::Agents);
+            })),
+            hint: None,
+        },
+        Entry {
+            step: Step::Pipeline,
+            title: "Shape your pipeline",
+            done: Done::reviewed_or(f.stages.is_some_and(|(n, with)| n > 0 && with == n), o.reviewed_pipeline),
+            body: "Pipeline defines your software development cycle. Define how your team ships features (i.e. product investigation, code spec, implementation, code review, QA).",
+            action: has_projects.then_some((
+                "Open pipeline",
+                (|s, _| {
+                    s.onboarding.reviewed_pipeline = true;
+                    let project = s.project.clone();
+                    settings::show_project(s, project);
+                    pages::show(s, Screen::Settings);
+                }) as Press,
+            )),
+            hint: (!has_projects).then_some("Create a project first. Its pipeline arrives with it."),
+        },
+    ]
+}
+
+/// The sheet, over the board. Laid out like a Mac setup assistant: the steps down the left,
+/// the chosen one on the right, Skip on the left of the buttons and Back and Next on the right.
+pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
+    if !visible(s) {
+        return;
+    }
+    let o = &s.onboarding;
+    let busy = o.busy;
+    let steps = entries(s);
+    let index = o.step.index();
+    let current = &steps[index];
+    let last = index == STEPS.len() - 1;
+
+    let mut list = col().key("onboarding-steps").w(196.0).gap(2.0).role("list").label("Onboarding steps");
+    for (i, entry) in steps.iter().enumerate() {
+        let on = entry.step == o.step;
+        let step = entry.step;
+        let mark_fill = match entry.done {
+            Done::Yes => t.succeeded,
+            Done::Defaults => t.idle,
+            _ => t.raised,
+        };
+        let mark = row()
+            .size(20.0, 20.0)
+            .radius(10.0)
+            .center()
+            .fill(mark_fill)
+            .border(1.0, if entry.done.checked() { mark_fill } else { t.line })
+            .child(label(if entry.done.checked() { "✓".to_owned() } else { (i + 1).to_string() }, 11.0, 600.0, if entry.done.checked() { t.on_brand } else { t.dim }));
+        let spoken = match entry.done {
+            Done::Yes => format!("{} (done)", entry.title),
+            Done::Defaults => format!("{} (using Bento's defaults)", entry.title),
+            _ => entry.title.to_owned(),
+        };
+        let mut r = row()
+            .key(format!("onboarding-step-{}", step.id()))
+            .w_full()
+            .h(32.0)
+            .px(8.0)
+            .gap(10.0)
+            .radius(7.0)
+            .center_y()
+            .role("tab")
+            .label(spoken)
+            .focusable(true)
+            .on_press(move |s: &mut State| s.onboarding.step = step)
+            .child(mark)
+            .child(label(entry.title, 13.0, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }).truncate().shrink());
+        if on {
+            r = r.fill(t.raised);
+        }
+        list = list.child(r);
+    }
+
+    let mut title = row().w_full().gap(8.0).center_y().child(label(current.title, 15.0, 600.0, t.text));
+    match current.done {
+        Done::Yes => title = title.child(badge("Done", t.succeeded, t)),
+        Done::Defaults => title = title.child(badge("Using defaults", t.idle, t)),
+        _ => {}
+    }
+    let mut body = col()
+        .key(format!("onboarding-body-{}", current.step.id()))
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(12.0)
+        .child(title)
+        .child(label(current.body, 13.0, 400.0, t.dim).wrap());
+    if let Some((name, press)) = current.action {
+        // Once the step is done its action is an ordinary button; until then it is the key.
+        let action = if current.done == Done::Yes { Button::new(name).on_press_tx(press).build(k) } else { key(name, metal::KEY, t, Some(press)) };
+        body = body.child(row().child(action.key("onboarding-action")));
+    }
+    if current.step == Step::Providers {
+        body = body.child(settings::provider_keys(s, t, k));
+    }
+    if let Some(hint) = current.hint {
+        body = body.child(label(hint, 12.0, 400.0, t.faint).wrap());
+    }
+
+    let back: Option<Step> = index.checked_sub(1).map(|i| STEPS[i]);
+    let next: Option<Step> = STEPS.get(index + 1).copied();
+    let mut buttons = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .center_y()
+        .child(Button::new("Skip").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("onboarding-skip"))
+        .child(spacer());
+    if let Some(step) = back {
+        buttons = buttons.child(Button::new("Back").disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-back"));
+    }
+    buttons = match next {
+        Some(step) if !last => buttons.child(
+            Button::new("Next").variant(ButtonVariant::Contrast).disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-next"),
+        ),
+        _ => buttons.child(Button::new(if busy { "Saving..." } else { "Finish" }).variant(ButtonVariant::Contrast).disabled(busy).on_press(close).build(k).key("onboarding-finish")),
+    };
+
+    let content = row()
+        .key("onboarding")
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .px(16.0)
+        .pt(4.0)
+        .gap(20.0)
+        .child(list)
+        .child(el().w(1.0).h_full().fill(t.line))
+        .child(body);
+    Dialog::new("onboarding-walkthrough", "Welcome to Bento")
+        .description("Five steps take a card from an idea to a pull request. Do them now, or skip and come back later.")
+        .width(760.0)
+        .fit()
+        .open(true)
+        .close_disabled(busy)
+        .on_close(dismiss)
+        .child(content)
+        .child(buttons)
+        .build(k, layer);
+    // A key removed from the embedded panel asks first, over the sheet.
+    settings::confirm_over(s, k, layer);
+}
+
+fn badge(text: &str, color: rune::color::Color, t: &Tokens) -> El {
+    row()
+        .h(20.0)
+        .px(8.0)
+        .radius(10.0)
+        .center_y()
+        .border(1.0, color)
+        .child(label(text.to_owned(), 11.0, 500.0, t.dim))
+}
+
+/// The intro, in the empty board's place: the pipeline it will run, a line on what Bento does,
+/// and the choice. Skipping turns the walkthrough off and leaves the defaults to arrive with
+/// the first project, as Skip inside the walkthrough does. Starting opens the walkthrough over
+/// it, and the intro stays behind as its backdrop.
+pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
+    let started = s.onboarding.intro == Intro::Started;
+    let busy = s.onboarding.busy;
+    let mut stages = row().key("onboarding-intro-pipeline").gap(8.0);
+    for name in ["Brief", "Build", "Review", "Ship"] {
+        stages = stages.child(row().h(26.0).px(12.0).radius(13.0).center().fill(t.raised).border(1.0, t.line).child(label(name, 12.0, 500.0, t.dim)));
+    }
+    let start: Option<Press> = (!started && !busy).then_some(|s, _| s.onboarding.intro = Intro::Started);
+    let skip: Option<Press> = (!started && !busy).then_some(|s, _| close(s));
+    let skip_button = Button::new(if busy { "Saving..." } else { "Skip setup, use defaults" }).disabled(skip.is_none());
+    let skip_button = match skip {
+        Some(f) => skip_button.on_press_tx(f),
+        None => skip_button,
+    };
+    col()
+        .key("onboarding-intro")
+        .w_full()
+        .h_full()
+        .center()
+        .gap(16.0)
+        .child(stages)
+        .child(label("Your next feature starts here.", 26.0, 650.0, t.text).align(Align::Center))
+        .child(
+            label(
+                "Connect a repository, describe the work, and let your agents take it through the pipeline. You decide when it moves forward.",
+                14.0,
+                400.0,
+                t.dim,
+            )
+            .wrap()
+            .align(Align::Center)
+            .max_w(460.0),
+        )
+        .child(
+            row()
+                .gap(10.0)
+                .center_y()
+                .child(key("Start onboarding", metal::KEY, t, start).key("onboarding-start"))
+                .child(skip_button.build(k).key("onboarding-intro-skip")),
+        )
+}
+
+/// Settings, Account: the way back into the walkthrough.
+pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
+    let o = &s.onboarding;
+    let on = o.flag == Some(true);
+    let mut p = settings::panel("account-onboarding", t)
+        .child(settings::title_row("Onboarding walkthrough", None, t))
+        .child(settings::note(
+            "A short guide on the board through connecting a repository, connecting GitHub so agents can open pull requests and comment on code, and setting up your agents and pipeline.",
+            t,
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(label("Show the onboarding walkthrough on the board", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+                .child(
+                    Switch::new(on)
+                        .label("Show the onboarding walkthrough on the board")
+                        .hide_label()
+                        .disabled(o.busy || o.flag.is_none())
+                        .on_toggle(move |s: &mut State| switch(s, !on))
+                        .build(k)
+                        .key("account-onboarding-switch"),
+                ),
+        );
+    if on {
+        p = p.child(row().child(Button::new("Open it on the board").on_press(reopen).build(k).key("account-onboarding-open")));
+    }
+    col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p)
+}
+
+fn ready(s: &mut State) {
+    s.phase = crate::state::Phase::Ready;
+    s.onboarding.flag = Some(true);
+    s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+}
+
+fn with_project(s: &mut State) {
+    crate::fixtures::board(s);
+    ready(s);
+    s.selected = None;
+    s.onboarding.intro = Intro::Played;
+    s.onboarding.facts = Facts { repos: Some(1), can_publish: Some(false), agents: Some(3), stages: Some((4, 4)) };
+    // The fixture board is not shown on a poll, so nothing reads over these.
+    s.onboarding.shown = true;
+    s.onboarding.read_for = s.project.clone();
+}
+
+pub const SCENES: &[Scene] = &[
+    ("onboarding/intro", |s| {
+        crate::fixtures::empty(s);
+        ready(s);
+    }),
+    ("onboarding/intro-started", |s| {
+        crate::fixtures::empty(s);
+        ready(s);
+        s.onboarding.intro = Intro::Started;
+        s.onboarding.facts = Facts { repos: Some(0), ..Facts::default() };
+        s.onboarding.shown = true;
+    }),
+    ("onboarding/repository", with_project),
+    ("onboarding/github", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Github;
+    }),
+    ("onboarding/providers", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Providers;
+    }),
+    ("onboarding/agents", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Agents;
+    }),
+    ("onboarding/account", |s| {
+        ready(s);
+        s.screen = Screen::Settings;
+        s.settings.section = settings::Section::Account;
+    }),
+    ("onboarding/pipeline", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Pipeline;
+        s.onboarding.reviewed_agents = true;
+    }),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        Facts { repos: Some(1), can_publish: Some(true), agents: Some(2), stages: Some((3, 3)) }
+    }
+
+    fn board() -> State {
+        let mut s = State::new();
+        crate::fixtures::board(&mut s);
+        s.phase = crate::state::Phase::Ready;
+        s.onboarding.flag = Some(true);
+        s.onboarding.intro = Intro::Played;
+        s
+    }
+
+    #[test]
+    fn the_steps_are_the_consoles_in_its_order() {
+        let s = board();
+        let titles = entries(&s).map(|e| e.title);
+        assert_eq!(titles, ["Connect a repository", "Connect GitHub", "Add a model provider", "Set up your agents", "Shape your pipeline"]);
+        assert_eq!(STEPS.map(Step::id), ["repository", "github", "providers", "agents", "pipeline"]);
+    }
+
+    #[test]
+    fn seeded_steps_wait_for_a_look() {
+        let mut s = board();
+        s.onboarding.facts = facts();
+        let done = |s: &State| entries(s).map(|e| e.done);
+        assert_eq!(done(&s)[3], Done::Defaults);
+        assert_eq!(done(&s)[4], Done::Defaults);
+        s.onboarding.reviewed_agents = true;
+        s.onboarding.reviewed_pipeline = true;
+        assert_eq!(done(&s)[3], Done::Yes);
+        assert_eq!(done(&s)[4], Done::Yes);
+        // A stage with no agent is not a finished pipeline, looked at or not.
+        s.onboarding.facts.stages = Some((3, 2));
+        assert_eq!(done(&s)[4], Done::No);
+    }
+
+    #[test]
+    fn an_unread_fact_is_unknown_not_missing() {
+        let mut s = board();
+        s.onboarding.facts = Facts::default();
+        s.settings.agents.secrets = settings::Load::Loading;
+        let done = entries(&s).map(|e| e.done);
+        assert_eq!(done[0], Done::Unknown);
+        assert_eq!(done[1], Done::Unknown);
+        assert_eq!(done[2], Done::Unknown);
+        s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+        assert_eq!(entries(&s)[2].done, Done::No);
+    }
+
+    #[test]
+    fn it_steps_aside_for_the_rest_of_the_app() {
+        let mut s = board();
+        assert!(visible(&s));
+        s.screen = Screen::Settings;
+        assert!(!visible(&s));
+        s.screen = Screen::Board;
+        s.new_card = Some(crate::state::NewCard::new());
+        assert!(!visible(&s));
+        s.new_card = None;
+        s.onboarding.dismissed = true;
+        assert!(!visible(&s));
+        s.onboarding.dismissed = false;
+        s.onboarding.flag = None;
+        assert!(!visible(&s), "an unread flag never opens it");
+    }
+
+    #[test]
+    fn the_intro_comes_first_with_no_projects() {
+        let mut s = State::new();
+        crate::fixtures::empty(&mut s);
+        s.phase = crate::state::Phase::Ready;
+        s.onboarding.flag = Some(true);
+        assert!(shows_intro(&s));
+        assert!(!visible(&s), "the walkthrough waits for Start");
+        s.onboarding.intro = Intro::Started;
+        assert!(shows_intro(&s) && visible(&s));
+    }
+}

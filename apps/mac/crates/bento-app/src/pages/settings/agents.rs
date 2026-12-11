@@ -234,7 +234,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     p
 }
 
-fn keys(s: &State, t: &Tokens, k: &Kit) -> El {
+pub(super) fn keys(s: &State, t: &Tokens, k: &Kit) -> El {
     let a = &s.settings.agents;
     let mut p = panel("agents-keys", t).child(title_row("Model provider keys", None, t)).child(note(
         "Keys are encrypted and personal by default. Your stage runs use your keys first; shared keys serve other runs. A personal key uses only your own endpoint settings.",
