@@ -5,7 +5,7 @@ use rune::{El, col, row, spacer};
 use crate::data;
 use crate::metal::{self, ring};
 use crate::model::{Card, Lane, LaneKind, Status};
-use crate::screens::parts::{key, status_color};
+use crate::screens::parts::{key, no_stage_chip, status_color};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
@@ -76,9 +76,13 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     }
     let mut foot = row().w_full().gap(8.0).center_y();
     let word = pill_word(c.status, c.run_status.is_some());
-    let empty = word.is_none() && (c.agent.is_empty() || c.agent == l.agent) && c.pr.is_none() && !(c.status == Status::Gated || asks);
+    let empty = word.is_none() && !c.stageless && (c.agent.is_empty() || c.agent == l.agent) && c.pr.is_none() && !(c.status == Status::Gated || asks);
     if let Some(word) = word {
         foot = foot.child(pill(word, c.status, t));
+    }
+    // A session's agent works with its card in the backlog; the chip says that is on purpose.
+    if c.stageless {
+        foot = foot.child(no_stage_chip(t));
     }
     // The lane header already names its agent; a card repeats it only when it differs.
     if !c.agent.is_empty() && c.agent != l.agent {
@@ -122,7 +126,7 @@ pub fn spoken(c: &Card, asks: bool) -> String {
         Status::Failed => "failed",
         Status::Succeeded => "finished",
     };
-    format!("{}, {state}", c.title)
+    if c.stageless { format!("{}, {state}, no stage", c.title) } else { format!("{}, {state}", c.title) }
 }
 
 fn pill(word: &str, st: Status, t: &Tokens) -> El {

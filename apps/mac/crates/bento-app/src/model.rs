@@ -48,6 +48,8 @@ pub struct Card {
     pub run_status: Option<RunStatus>,
     /// The pull request's number, and its link when known.
     pub pr: Option<(u64, Option<String>)>,
+    /// A session's card: its agent works while the card waits in the backlog, in no stage.
+    pub stageless: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +96,13 @@ pub fn status(feature: FeatureStatus, run: Option<&CardRun>) -> Status {
     }
 }
 
+/// Whether a card is a session that was never moved into a stage, as the console's
+/// `isSessionCard`. Its runs name the first stage only because every card run must name one, so
+/// nothing should read that stage back as where the card is.
+pub fn stageless(f: &Feature) -> bool {
+    f.standalone && f.current_stage_id.is_none() && !f.status.is_finished()
+}
+
 fn board_order(a: &Feature, b: &Feature) -> std::cmp::Ordering {
     // board_position is a decimal string; lexical order is not numeric order.
     let pos = |f: &Feature| f.board_position.as_deref().and_then(|p| p.parse::<f64>().ok()).unwrap_or(f64::MAX);
@@ -115,6 +124,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             run_id: run.and_then(|r| r.run_id.clone()),
             run_status: run.map(|r| r.status),
             pr: f.pr_number.map(|n| (n, f.pr_url.clone())),
+            stageless: stageless(f),
         }
     };
     fn sorted<'a>(it: impl Iterator<Item = &'a Feature>) -> Vec<&'a Feature> {
@@ -236,6 +246,21 @@ mod tests {
         assert_eq!(status(FeatureStatus::Done, None), Status::Succeeded);
         assert_eq!(status(FeatureStatus::Active, Some(&run(RunStatus::Cancelled, None))), Status::Idle);
         assert_eq!(status(FeatureStatus::Backlog, None), Status::Idle);
+    }
+
+    #[test]
+    fn only_a_session_waiting_in_the_backlog_is_stageless() {
+        let with = |standalone: bool, status: &str, stage: Option<&str>| -> Feature {
+            serde_json::from_value(serde_json::json!({"id": "f", "projectId": "p", "title": "f", "status": status, "currentStageId": stage, "standalone": standalone})).unwrap()
+        };
+        assert!(stageless(&with(true, "active", None)));
+        assert!(stageless(&with(true, "backlog", None)));
+        // Moved into a stage, it is in the pipeline like any card.
+        assert!(!stageless(&with(true, "active", Some("s1"))));
+        // A finished session sits in Completed, which says where it is.
+        assert!(!stageless(&with(true, "done", None)));
+        // An ordinary backlog card is waiting for the pipeline, not working outside it.
+        assert!(!stageless(&with(false, "backlog", None)));
     }
 
     #[test]

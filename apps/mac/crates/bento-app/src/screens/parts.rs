@@ -47,6 +47,14 @@ pub fn status(st: Status, t: &Tokens) -> El {
         .child(label(st.word(), 11.0, 450.0, t.dim))
 }
 
+/// Said beside a session's card, whose agent works with the card in the backlog: it is in no
+/// stage, which a running card in the backlog would otherwise leave a person to guess.
+pub const NO_STAGE: &str = "No stage";
+
+pub fn no_stage_chip(t: &Tokens) -> El {
+    label(NO_STAGE, 11.0, 500.0, t.faint).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("no-stage")
+}
+
 /// The material and flow that say what a card is doing.
 pub fn metal_of(st: Status) -> (u32, f32) {
     match st {

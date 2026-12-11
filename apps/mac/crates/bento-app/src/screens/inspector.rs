@@ -10,7 +10,7 @@ use crate::metal::orb;
 use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
-use crate::screens::parts::{metal_of, status};
+use crate::screens::parts::{metal_of, no_stage_chip, status};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mono};
 
@@ -19,7 +19,12 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
     let (material, flow) = metal_of(c.status);
-    let lane = s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default();
+    // A session's card sits in the backlog while its agent works, in no stage, and says so.
+    let lane = if c.stageless { "Outside the pipeline".to_owned() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
+    let mut place = row().gap(8.0).center_y().child(status(c.status, t));
+    if c.stageless {
+        place = place.child(no_stage_chip(t));
+    }
     let mut head = col()
         .key("inspector-head")
         .w_full()
@@ -33,7 +38,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(spacer())
                 .child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
         )
-        .child(row().gap(8.0).center_y().child(status(c.status, t)).child(label(lane, 11.5, 400.0, t.faint)));
+        .child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
         head = head.child(label(c.description.clone(), 12.5, 400.0, t.dim).wrap().max_h(120.0).key("description"));
     }

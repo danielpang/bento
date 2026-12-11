@@ -4,6 +4,7 @@ import { childBadgeLabel, childStatsFrom, childTone, relatedRootId, type ChildSt
 import { useBetaTesters } from "../beta.js";
 import { LaneAgentMenu } from "./LaneAgentMenu.js";
 import { formatCardSpend } from "./spend-format.js";
+import { isSessionCard } from "./ui.js";
 import { attentionLabel, readBoardFocus, workGroup, type BoardFocus, type WorkGroup } from "../board-focus.js";
 import { showBoardMascots } from "../board-mascots.js";
 import { BoardMascots } from "./BoardMascots.js";
@@ -816,6 +817,9 @@ const Card = memo(function Card({
   const finished = feature.status === "done" || feature.status === "cancelled";
   const spendLabel = finished && !session ? formatCardSpend(spend) : null;
   const runActive = RUN_ACTIVE.has(runStatus ?? "");
+  // A card started as a session waits in the backlog while its agent works: it is in no stage,
+  // and says so, so a running card in the backlog does not read as one that missed its move.
+  const stageless = !finished && isSessionCard(feature);
   const self = useRef<HTMLButtonElement>(null);
   // A card in a right lane opens under the drawer; bring it out.
   useEffect(() => {
@@ -889,8 +893,13 @@ const Card = memo(function Card({
         {/* Spend sits with the PR chip in the existing meta row, not
             in a section of its own. Only a finished card prints it,
             and only when a CLI actually reported a figure. */}
-        {(spendLabel || feature.prNumber || childStats) && (
+        {(spendLabel || feature.prNumber || childStats || stageless) && (
           <span className="card-meta-end">
+            {stageless && (
+              <span className="chip chip-stageless" title="This agent works outside the pipeline. Start the pipeline to move the card into its first stage.">
+                No stage
+              </span>
+            )}
             {/*
               A card that was split says so where it stands, so a group
               can be spotted without opening anything. It sits with the

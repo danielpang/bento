@@ -50,6 +50,35 @@ fn running(s: &mut State, live: bool) {
     );
 }
 
+/// A session started from New card: its agent works while the card waits in the backlog.
+fn stageless(s: &mut State) {
+    open(
+        s,
+        "ratelimit",
+        json!({"id": "ratelimit", "projectId": "bento", "title": "Add a rate limit to the public API", "status": "active", "currentStageId": null, "standalone": true,
+            "description": "Limit each API key to 100 requests a minute on the public routes.",
+            "branchName": "bento/add-a-rate-limit-to-the-public-api-4b7e",
+            "runs": [{"id": "run-ratelimit", "featureId": "ratelimit", "stageId": "investigation", "agentProfileId": "agent-implementation", "status": "running", "role": "stage"}]}),
+        false,
+    );
+    let backlog = s.lanes.iter_mut().find(|l| l.kind == crate::model::LaneKind::Backlog).expect("the backlog");
+    backlog.cards.insert(
+        0,
+        crate::model::Card {
+            id: "ratelimit".into(),
+            title: "Add a rate limit to the public API".into(),
+            description: "Limit each API key to 100 requests a minute on the public routes.".into(),
+            note: "Reading src/routes/public.ts".into(),
+            agent: String::new(),
+            status: crate::model::Status::Running,
+            run_id: Some("run-ratelimit".into()),
+            run_status: Some(bento_client::RunStatus::Running),
+            pr: None,
+            stageless: true,
+        },
+    );
+}
+
 fn ask(s: &mut State, questions: Value) {
     let q: RunQuestion = serde_json::from_value(json!({"id": "q1", "runId": "run-webhooks", "questions": questions})).unwrap();
     s.card.questions.feature = "webhooks".into();
@@ -151,6 +180,7 @@ pub const SCENES: &[Scene] = &[
         s.card.turn.on_turn(TurnState::Working);
     }),
     ("card/pull-requests", with_pull_requests),
+    ("card/stageless", stageless),
     ("card/publish", |s| publishable(s, Some(true))),
     ("card/publish-no-github", |s| publishable(s, Some(false))),
     ("card/publish-nothing", |s| {

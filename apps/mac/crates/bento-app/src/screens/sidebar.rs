@@ -72,7 +72,9 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         sb = sb.child(section("Running now", t));
     }
     for (lane, card) in running {
-        let detail = if card.agent.is_empty() { lane.name.clone() } else { format!("{} · {}", lane.name, card.agent) };
+        // A session's card works in the backlog without a stage, and the row says so.
+        let place = if card.stageless { crate::screens::parts::NO_STAGE.to_owned() } else { lane.name.clone() };
+        let detail = if card.agent.is_empty() { place } else { format!("{place} · {}", card.agent) };
         sb = sb.child(live(card, &detail, metal::CHROME, 1.0, s, t));
     }
     let waiting: Vec<_> = cards().filter(|(_, c)| c.status == Status::Gated || s.card.asks(c)).collect();
