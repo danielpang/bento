@@ -70,7 +70,9 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         _ => {}
     }
     card = card.child(label(c.title.clone(), 13.0, 500.0, t.text).wrap());
-    if !c.note.is_empty() {
+    // A failed card says so with its pill and nothing more: the error is often long, and the
+    // card is no place to read it. The drawer's details show the run's error in full.
+    if !c.note.is_empty() && c.status != Status::Failed {
         let note = if c.status == Status::Running { mono(c.note.clone(), 11.5, t.dim) } else { label(c.note.clone(), 11.5, 400.0, t.faint) };
         card = card.child(note.wrap().max_h(48.0));
     }
