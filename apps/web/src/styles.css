@@ -1253,6 +1253,11 @@ select.input,
   color: var(--text-faint);
 }
 
+/* A card whose agent works with no stage: dashed, like an empty slot in the pipeline. */
+.chip-stageless {
+  border-style: dashed;
+}
+
 /* Analytics is a destination: an icon link, labelled for screen readers and by its tooltip. */
 .spend-button {
   display: inline-flex;

@@ -23,6 +23,7 @@ fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card 
         run_id: run_status.map(|_| format!("run-{id}")),
         run_status,
         pr: None,
+        stageless: false,
     }
 }
 

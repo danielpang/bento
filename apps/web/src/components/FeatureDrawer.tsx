@@ -799,9 +799,16 @@ export function FeatureDrawer({
         )}
         <div className="feature-stage">
           <div className="feature-stage-heading">
-            <span>{finished ? "Finished" : stage?.name ?? "Backlog"}</span>
+            {/* A session's agent works while its card waits in the backlog, in no stage. */}
+            <span>{finished ? "Finished" : stage?.name ?? (isSessionCard(feature) ? "No stage" : "Backlog")}</span>
             <span className="feature-stage-position">
-              {stage && !finished ? `Stage ${stages.indexOf(stage) + 1} of ${stages.length}` : finished ? "End of pipeline" : "Before the first stage"}
+              {stage && !finished
+                ? `Stage ${stages.indexOf(stage) + 1} of ${stages.length}`
+                : finished
+                  ? "End of pipeline"
+                  : isSessionCard(feature)
+                    ? "Outside the pipeline"
+                    : "Before the first stage"}
             </span>
           </div>
           <ol className="feature-progress" aria-label="Pipeline position">
