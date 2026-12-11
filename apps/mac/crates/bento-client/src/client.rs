@@ -85,8 +85,8 @@ impl Client {
 
     pub(crate) fn send(&self, req: ureq::Request, body: Option<String>) -> Result<String> {
         let result = match body {
-            Some(b) => req.set("content-type", "application/json").send_string(&b),
-            None => req.call(),
+            Some(b) => dispatch(req.set("content-type", "application/json"), Some(&b)),
+            None => dispatch(req, None),
         };
         match result {
             Ok(res) => read_body(res),
@@ -274,6 +274,75 @@ impl Client {
     }
 }
 
+/// Sends a request, and sends it once more on a fresh connection when the
+/// first attempt hit a connection the server had already dropped.
+///
+/// The agent pools keep-alive connections, and a pooled connection can die
+/// while it sits idle (the server's keep-alive timeout, a restart of the
+/// local server). ureq 2 checks a pooled socket before reusing it, but when
+/// that check itself fails with a reset it returns the error instead of
+/// discarding the socket and dialing again, so the call fails with
+/// "Connection reset by peer" though the server is up, for a GET as much as
+/// for a POST. ureq's own retry covers only an idempotent request that
+/// failed after it was written, so creating a card or sending a message got
+/// no retry at all.
+///
+/// Every request that goes through the pool must come through here.
+#[allow(clippy::result_large_err)] // ureq's own error type
+pub(crate) fn dispatch(
+    req: ureq::Request,
+    body: Option<&str>,
+) -> std::result::Result<ureq::Response, ureq::Error> {
+    let attempt = |req: ureq::Request| match body {
+        Some(b) => req.send_string(b),
+        None => req.call(),
+    };
+    match attempt(req.clone()) {
+        Err(ureq::Error::Transport(t)) if retry_after(&t, is_idempotent(req.method())) => {
+            attempt(req)
+        }
+        other => other,
+    }
+}
+
+fn is_idempotent(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS")
+}
+
+/// Whether a transport failure is a dropped connection that a second attempt
+/// on a fresh connection can safely repeat.
+///
+/// An idempotent request is repeated after any dropped connection. Any other
+/// request is repeated only when the server cannot have acted on it: the
+/// failure is the operating system's own reset or broken pipe, which ureq
+/// raises while checking a pooled socket or writing the request. Once the
+/// request is written, ureq wraps every read failure with what it was
+/// reading, and a POST that failed there may have been carried out, so it is
+/// not sent twice.
+fn retry_after(t: &ureq::Transport, idempotent: bool) -> bool {
+    use std::error::Error as _;
+    use std::io::ErrorKind;
+    if t.kind() != ureq::ErrorKind::Io {
+        return false;
+    }
+    let Some(io) = t.source().and_then(|e| e.downcast_ref::<std::io::Error>()) else {
+        return false;
+    };
+    let dropped = matches!(
+        io.kind(),
+        ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::UnexpectedEof
+    );
+    let before_the_server_read_it = io.get_ref().is_none()
+        && matches!(
+            io.kind(),
+            ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+        );
+    dropped && (idempotent || before_the_server_read_it)
+}
+
 fn read_body(res: ureq::Response) -> Result<String> {
     let mut body = String::new();
     res.into_reader()
@@ -305,5 +374,139 @@ mod tests {
         // Port 9 (discard) on loopback is closed on a normal machine.
         let err = Client::new("http://127.0.0.1:9").unwrap().health().unwrap_err();
         assert!(matches!(err, Error::Transport(_)), "{err:?}");
+    }
+
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const OK: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\n\r\n{\"ok\":true}";
+
+    /// Reads one request's head, and its body when `whole`. Returns false
+    /// when the client closed without sending one.
+    fn read_request(conn: &TcpStream, whole: bool) -> bool {
+        let mut reader = BufReader::new(conn);
+        let mut length = 0usize;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                return false;
+            }
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            if line == "\r\n" {
+                break;
+            }
+        }
+        if whole {
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+        }
+        true
+    }
+
+    /// The first connection answers one request and is then reset while it
+    /// sits in the client's pool, the way a dropped keep-alive connection
+    /// looks to the next request. Later connections answer normally.
+    fn server_that_resets_the_pooled_connection() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = served.clone();
+        std::thread::spawn(move || {
+            for (i, conn) in listener.incoming().enumerate() {
+                let mut conn = conn.unwrap();
+                if i == 0 {
+                    // Answer without reading the body: closing a socket with
+                    // unread input sends a reset rather than a FIN.
+                    read_request(&conn, false);
+                    conn.write_all(OK).unwrap();
+                    std::thread::sleep(Duration::from_millis(50));
+                    drop(conn);
+                    continue;
+                }
+                while read_request(&conn, true) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    conn.write_all(OK).unwrap();
+                }
+            }
+        });
+        (url, served)
+    }
+
+    #[test]
+    fn a_post_on_a_reset_pooled_connection_is_sent_again() {
+        let (url, served) = server_that_resets_the_pooled_connection();
+        let client = Client::new(&url).unwrap();
+        let _: serde_json::Value = client
+            .post(
+                "/first",
+                Some(&serde_json::json!({"pad": "x".repeat(64 * 1024)})),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let got: serde_json::Value = client
+            .post("/cards", Some(&serde_json::json!({"title": "t"})))
+            .unwrap();
+        assert_eq!(got["ok"], true);
+        assert_eq!(
+            served.load(Ordering::SeqCst),
+            1,
+            "the card was created exactly once"
+        );
+    }
+
+    #[test]
+    fn a_get_on_a_reset_pooled_connection_is_sent_again() {
+        let (url, _) = server_that_resets_the_pooled_connection();
+        let client = Client::new(&url).unwrap();
+        let _: serde_json::Value = client
+            .post(
+                "/first",
+                Some(&serde_json::json!({"pad": "x".repeat(64 * 1024)})),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let got: serde_json::Value = client.get("/api/projects/p/artifacts").unwrap();
+        assert_eq!(got["ok"], true);
+    }
+
+    /// A server that reads each request whole and then closes without
+    /// answering, counting what it received.
+    fn server_that_hangs_up_after_reading() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let received = Arc::new(AtomicUsize::new(0));
+        let count = received.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let conn = conn.unwrap();
+                if read_request(&conn, true) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        (url, received)
+    }
+
+    #[test]
+    fn a_post_the_server_may_have_acted_on_is_not_sent_twice() {
+        let (url, received) = server_that_hangs_up_after_reading();
+        let client = Client::new(&url).unwrap();
+        let err = client
+            .post::<serde_json::Value>("/cards", Some(&serde_json::json!({"title": "t"})))
+            .unwrap_err();
+        assert!(matches!(err, Error::Transport(_)), "{err:?}");
+        assert_eq!(received.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_get_whose_connection_dropped_mid_answer_is_sent_again() {
+        let (url, received) = server_that_hangs_up_after_reading();
+        let client = Client::new(&url).unwrap();
+        assert!(client.get::<serde_json::Value>("/api/health").is_err());
+        assert_eq!(received.load(Ordering::SeqCst), 2);
     }
 }
