@@ -39,7 +39,6 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
     }
 }
 
-const WORKING: &str = "An agent is working this card. Stop it or wait for it to finish.";
 
 pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
@@ -112,7 +111,6 @@ fn stop_button(s: &State, k: &Kit) -> El {
 fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let busy = s.busy;
     let finished = lane.kind == LaneKind::Completed;
-    let active = c.run_status.is_some_and(RunStatus::is_active);
     let mut more = Vec::new();
     if !finished {
         let id = c.id.clone();
@@ -128,9 +126,10 @@ fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     if !finished && s.card.latest_run().is_some_and(|r| r.checkpoint_id.is_some()) {
         more.push(menu::Action::new("rollback", "Undo this run", open(|| Dialog::Rollback)).disabled(busy));
     }
-    let blocked = if active || s.card.run_active() {
-        Some(WORKING)
-    } else if s.card.load_failed {
+    // An agent on the card does not block a delete: the dialog says so, and Delete ends the run
+    // first. After Stop, a live agent waits for the next message and its run stays active for
+    // that window, so blocking here left a stopped card undeletable for a minute and a half.
+    let blocked = if s.card.load_failed {
         Some("Reopen the card first. This cannot be done while its details are missing.")
     } else {
         None
@@ -138,6 +137,20 @@ fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let loaded = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
     more.push(menu::Action::new("delete", "Delete card…", open(|| Dialog::Delete)).danger().disabled(busy || !loaded || blocked.is_some()).note(blocked));
     more
+}
+
+/// Ends the card's active run, then deletes the card. The server refuses to delete a card with an
+/// active run, and cancelling marks the run cancelled before it answers. A run that ended on its
+/// own in between answers 409, which is what we wanted anyway.
+fn delete_card(c: &Client, feature: &str, active: Option<&str>) -> bento_client::Result<()> {
+    if let Some(run) = active {
+        match c.cancel_run(run) {
+            Ok(_) => {}
+            Err(e) if e.status() == Some(409) || e.is_not_found() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    c.delete_feature(feature)
 }
 
 /// What goes with the card, and what does not, in the console's words.
@@ -214,7 +227,13 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         }
         Dialog::Delete => {
             let prs: Vec<u64> = feature.pull_requests.iter().map(|p| p.number).collect();
-            let text = delete_consequences(feature.feature.branch_name.as_deref(), &feature.runs, &prs);
+            let mut text = delete_consequences(feature.feature.branch_name.as_deref(), &feature.runs, &prs);
+            // The board may know of a run the drawer's read predates.
+            let on_board = s.card(&feature.feature.id).filter(|c| c.run_status.is_some_and(RunStatus::is_active)).and_then(|c| c.run_id.clone());
+            let active = feature.runs.iter().find(|r| r.status.is_active()).map(|r| r.id.clone()).or(on_board);
+            if active.is_some() {
+                text = format!("Stops the agent working this card. {text}");
+            }
             let (id, title) = (feature.feature.id.clone(), feature.feature.title.clone());
             let confirm = Button::new("Delete")
                 .variant(ButtonVariant::Danger)
@@ -222,8 +241,8 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .on_press(move |s: &mut State| {
                     s.busy = true;
                     s.card.dialog = None;
-                    let (feature, title) = (id.clone(), title.clone());
-                    s.conn.spawn(move |c| Msg::Deleted { result: c.delete_feature(&feature), feature, title });
+                    let (feature, title, active) = (id.clone(), title.clone(), active.clone());
+                    s.conn.spawn(move |c| Msg::Deleted { result: delete_card(&c, &feature, active.as_deref()), feature, title });
                 })
                 .build(k)
                 .key("delete-confirm");

@@ -102,6 +102,8 @@ pub(crate) fn block(b: &Block, i: usize, t: &Tokens, k: &Kit) -> El {
 
 fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
     let send = |s: &mut State, _: &mut Tx| data::send_message(s);
+    let empty = s.composer.text.trim().is_empty();
+    // Send sits inside the field, at its bottom end; the editor wraps clear of it.
     let field = TextArea::new(&s.composer)
         .label("Send a message")
         .placeholder("Send a message…")
@@ -109,13 +111,8 @@ fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
         .auto_grow(2, 6)
         .on_edit(|s: &mut State| &mut s.composer)
         .on_submit(send)
+        .trailing(icons::send("Send", t, (!empty).then_some(send)).key("send"))
         .build(k)
         .key("composer");
-    let empty = s.composer.text.trim().is_empty();
-    col()
-        .key("composer-box")
-        .w_full()
-        .gap(8.0)
-        .child(field)
-        .child(row().w_full().justify_end().child(icons::send("Send", t, (!empty).then_some(send)).key("send")))
+    col().key("composer-box").w_full().child(field)
 }

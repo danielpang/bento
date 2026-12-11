@@ -449,6 +449,7 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
         return col();
     }
     let send = |s: &mut State, _: &mut Tx| super::send_task(s);
+    let empty = s.swarms.task_text.text.trim().is_empty();
     let field = TextArea::new(&s.swarms.task_text)
         .label("Message the worker")
         .placeholder("Message the worker")
@@ -456,15 +457,10 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
         .auto_grow(1, 4)
         .on_edit(|s: &mut State| &mut s.swarms.task_text)
         .on_submit(send)
+        .trailing(icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send"))
         .build(k)
         .key("task-composer");
-    let empty = s.swarms.task_text.text.trim().is_empty();
-    let mut c = col()
-        .key("task-compose")
-        .w_full()
-        .gap(6.0)
-        .child(field)
-        .child(row().w_full().justify_end().child(icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send")));
+    let mut c = col().key("task-compose").w_full().gap(6.0).child(field);
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));
     }

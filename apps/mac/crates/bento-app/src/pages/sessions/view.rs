@@ -206,7 +206,11 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     head = head.child(label(title, 14.0, 600.0, t.text).truncate().grow(1.0).shrink().min_w(60.0));
     if o.has_diff() {
         let picked = if o.pane == Pane::Changes { 1 } else { 0 };
-        let toggle = SegmentedControl::new(&["Conversation", "Changes"], Some(picked))
+        // Icons only; each segment's help is its name, for the tooltip and VoiceOver.
+        let toggle = SegmentedControl::new(&["", ""], Some(picked))
+            .icons(&[Some(&icons::CHAT), Some(&icons::GIT)])
+            .help(0, "Conversation")
+            .help(1, "Changes")
             .label("Pane")
             .fit()
             .on_pick(|s: &mut State, i: usize, _: &mut Tx| open_mut(s).pane = if i == 1 { Pane::Changes } else { Pane::Conversation })
@@ -291,16 +295,10 @@ fn transcript(o: &Open, t: &Tokens, k: &Kit) -> El {
         .child(c)
 }
 
-/// The sentence under the composer, said wherever a message does something the placeholder
-/// cannot say: an idle card starts a new run, which costs, and a live session takes it mid turn.
+/// The sentence under the composer, said only where a live session takes a message mid turn.
 fn hint(o: &Open) -> Option<String> {
     if !o.run_active() {
-        let resumes = o.latest_agent().is_none_or(|a| !matches!(a.cli.as_str(), "pool" | "dsh"));
-        return Some(if resumes {
-            "Nothing is running. Your message starts a new run, in the same conversation.".into()
-        } else {
-            "Nothing is running. Your message starts a new run, with a compacted transcript of this conversation.".into()
-        });
+        return None;
     }
     let name = o.latest_agent().map_or("This agent".to_owned(), |a| a.name.clone());
     match o.live_kind() {
@@ -314,6 +312,24 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     let queues = o.run_active() && o.live_kind() != Some("steer");
     let (placeholder, name) = if queues { ("Queue a message…", "Queue a message") } else { ("Send a message…", "Send a message") };
     let send = |s: &mut State, _: &mut Tx| super::send(s);
+    // Stop and Send sit inside the field, at its bottom end; the editor wraps clear of them.
+    let mut keys = row().gap(6.0).center_y();
+    if o.run_active() {
+        let does = o.stop_does();
+        let help = crate::screens::card::stop::stop_help(does, &o.turn);
+        let stop = icons::button(&icons::STOP, "Stop")
+            .variant(IconButtonVariant::Neutral)
+            .disabled(o.busy || does == StopDoes::None)
+            .help(help)
+            .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
+            .build(k)
+            .size(40.0, 30.0)
+            .radius(9.0)
+            .key("session-stop");
+        keys = keys.child(stop);
+    }
+    let empty = o.composer.text.trim().is_empty();
+    keys = keys.child(icons::send("Send", t, (!(empty || o.busy)).then_some(send)).key("session-send"));
     let field = TextArea::new(&o.composer)
         .label(name)
         .placeholder(placeholder)
@@ -330,30 +346,13 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
             false
         })
         .on_submit(send)
+        .trailing(keys)
         .build(k)
         .key("session-composer");
-    let mut buttons = row().w_full().gap(8.0).center_y();
-    buttons = match hint(o) {
-        Some(h) => buttons.child(label(h, 11.5, 400.0, t.faint).wrap().grow(1.0).shrink()),
-        None => buttons.child(spacer()),
-    };
-    if o.run_active() {
-        let does = o.stop_does();
-        let help = crate::screens::card::stop::stop_help(does, &o.turn);
-        let stop = icons::button(&icons::STOP, "Stop")
-            .variant(IconButtonVariant::Neutral)
-            .disabled(o.busy || does == StopDoes::None)
-            .help(help)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
-            .build(k)
-            .size(40.0, 30.0)
-            .radius(9.0)
-            .key("session-stop");
-        buttons = buttons.child(stop);
+    let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
+    if let Some(h) = hint(o) {
+        c = c.child(label(h, 11.5, 400.0, t.faint).wrap().key("session-hint"));
     }
-    let empty = o.composer.text.trim().is_empty();
-    buttons = buttons.child(icons::send("Send", t, (!(empty || o.busy)).then_some(send)).key("session-send"));
-    let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field).child(buttons);
     if let Some(p) = &o.problem {
         c = c.child(label(p.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("session-problem"));
     }

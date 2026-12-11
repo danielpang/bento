@@ -358,7 +358,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
     match &l.user_code {
         Some(code) => {
             b = b
-                .child(row().gap(8.0).center_y().child(label("Enter this code:", 12.5, 450.0, t.text)).child(mono(code.clone(), 14.0, t.text).selectable(true).key("subscription-code")))
+                .child(device_code(code, t, k))
                 .child(note("Waiting for you to approve this connection. The code expires after 15 minutes.", t));
         }
         None => {
@@ -566,4 +566,34 @@ mod tests {
         );
         assert_eq!(account_line("Codex and Pi", Standing::Reconnect, None), "Codex and Pi · Reconnect required");
     }
+}
+
+/// The device code a person types on the provider's page: selectable, with a copy button beside
+/// it, because retyping eight characters from one window into another is where codes go wrong.
+fn device_code(code: &str, t: &Tokens, k: &Kit) -> El {
+    let copied = code.to_owned();
+    let copy = icons::button(&icons::COPY, "Copy the code")
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.copy(copied.clone());
+            s.toast("Copied the code.");
+        })
+        .build(k)
+        .key("subscription-copy");
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(label("Enter this code:", 12.5, 450.0, t.text))
+        .child(
+            row()
+                .gap(4.0)
+                .center_y()
+                .pl(10.0)
+                .pr(2.0)
+                .py(2.0)
+                .radius(6.0)
+                .fill(t.panel)
+                .border(1.0, t.line)
+                .child(mono(code.to_owned(), 14.0, t.text).selectable(true).key("subscription-code"))
+                .child(copy),
+        )
 }
