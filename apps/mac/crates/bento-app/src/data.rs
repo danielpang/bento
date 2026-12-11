@@ -351,12 +351,12 @@ fn load_detail(s: &mut State) {
     });
 }
 
-fn follow_run(s: &mut State, run_id: &str, agent: String) {
+fn follow_run(s: &mut State, run_id: &str, agent: String, continues: bool) {
     if s.conn.streaming_run() == Some(run_id) {
         return;
     }
     let Some(c) = s.conn.client.clone() else { return };
-    s.transcript.live = Some(Block { agent, status: RunStatus::Running, entries: Vec::new() });
+    s.transcript.live = Some(Block { agent, status: RunStatus::Running, continues, entries: Vec::new() });
     s.transcript.draft.clear();
     let (bus, run) = (s.conn.bus.clone(), run_id.to_owned());
     match c.stream_run(run_id, 0, move |update| bus.send(Msg::RunStream { run: run.clone(), update })) {
@@ -548,7 +548,7 @@ fn apply(s: &mut State, m: Msg) {
                     for e in &b.events {
                         model::push_event(&mut entries, e);
                     }
-                    Block { agent: b.agent_name.clone(), status: b.status, entries }
+                    Block { agent: b.agent_name.clone(), status: b.status, continues: b.continues, entries }
                 })
                 .collect();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
@@ -557,8 +557,8 @@ fn apply(s: &mut State, m: Msg) {
             match newest {
                 Some(run) => {
                     let agent = s.lanes.iter().find(|l| l.agent_profile_id.as_deref() == Some(&run.agent_profile_id)).map(|l| l.agent.clone()).unwrap_or_default();
-                    let id = run.id.clone();
-                    follow_run(s, &id, agent);
+                    let (id, continues) = (run.id.clone(), run.continues);
+                    follow_run(s, &id, agent, continues);
                 }
                 None => {
                     s.transcript.live = None;

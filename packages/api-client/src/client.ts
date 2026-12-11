@@ -52,6 +52,12 @@ export interface ConversationBlock {
   agentName: string;
   queuedAt: string;
   status: string;
+  /**
+   * This run is the next message of the conversation in the block
+   * above it (a follow-up answered in the same session), so it is drawn
+   * without a header of its own. Absent from older servers.
+   */
+  continues?: boolean;
   events: AgentEvent[];
   firstSeq: number | null;
   earlier: number;

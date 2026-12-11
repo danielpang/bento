@@ -87,13 +87,18 @@ const envSchema = z.object({
    */
   BENTO_RUN_TIMEOUT_MIN: z.coerce.number().int().positive().default(120),
   /**
-   * After a live agent (pi, Claude Code) finishes a turn on a manual
-   * stage, how long to keep the process open for another message, in
+   * After a live agent finishes a turn on a manual stage or in a
+   * session, how long to keep the process open for another message, in
    * seconds. 0 closes stdin as soon as the queue is empty, which is
    * the old one-shot behaviour. Automatic stages and judge runs ignore
    * this: their gate has to run when the turn ends.
+   *
+   * Unset, the wait follows the sandbox: half an hour where the agent
+   * runs on this machine (the local process driver, Docker), ninety
+   * seconds in a hosted sandbox that bills while it is awake. Read it
+   * through liveIdleSeconds in @bento/core, never directly.
    */
-  BENTO_LIVE_IDLE_SEC: z.coerce.number().int().min(0).default(90),
+  BENTO_LIVE_IDLE_SEC: z.coerce.number().int().min(0).optional(),
   /**
    * After a swarm planner finishes a turn while its workers are still
    * going, how long to keep its process open for the next report or

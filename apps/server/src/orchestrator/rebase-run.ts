@@ -9,6 +9,7 @@ import { CARD_BUSY, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } fr
 import { enqueueRun } from "./queue.js";
 import { latestConversationRun, resolveFollowUpRun } from "./stage-agent.js";
 import { refreshBaseBranches } from "./repo-remote.js";
+import { releaseHeldRuns } from "./held-run.js";
 import { isAncestryPublishFailure, publishFeatureBranches, type PublishedPullRequest, type PublishableRepository } from "./publish.js";
 import { buildRebaseForPublishPrompt } from "./prompt.js";
 
@@ -97,6 +98,9 @@ export async function startFeatureFollowUpRun(
     await refreshBaseBranches(repos);
   }
 
+  // A rebase is not a message to the agent held open on this card, so
+  // that agent is let go first; the rebase run continues its session.
+  await releaseHeldRuns(ctx, feature.id);
   const run = await startRunIfIdle(
     db,
     {

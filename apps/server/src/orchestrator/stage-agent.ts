@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
-import { agentRuns, projects, stages, type Db } from "@bento/db";
+import { agentProfiles, agentRuns, features, projects, sandboxes, stages, type Db } from "@bento/db";
+import { forgetsBetweenRuns } from "@bento/core";
 import type { AppContext } from "../context.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { requestRunAbort } from "./run-ownership.js";
@@ -7,6 +8,7 @@ import { enqueueRun } from "./queue.js";
 import { requeueUndelivered } from "./messages.js";
 import { followUpSource, type FollowUpWorkRun } from "./follow-up-source.js";
 import { asPipelineRun, type PipelineRun } from "./pipeline-run.js";
+import { afterRelease, releaseHeldRuns } from "./held-run.js";
 
 export { followUpSource, type FollowUpWorkRun };
 
@@ -54,12 +56,88 @@ export async function resolveFollowUpRun(
       .limit(1);
     assignedAgentProfileId = stage?.defaultAgentProfileId ?? null;
   }
+  const stageChanged = Boolean(feature.currentStageId) && lastWorkRun.stageId !== feature.currentStageId;
   return followUpSource({
     currentStageId: feature.currentStageId,
     assignedAgentProfileId,
     lastWorkRun,
+    carriedSessionId: stageChanged
+      ? await sessionToCarry(db, lastWorkRun, {
+          agentProfileId: assignedAgentProfileId ?? lastWorkRun.agentProfileId,
+          executor: lastWorkRun.executor,
+        })
+      : null,
   });
 }
+
+/**
+ * The CLI session a run on another stage may continue, or null when it
+ * has to start its own.
+ *
+ * A card is one conversation. Each stage used to start its agent on a
+ * fresh session, so the agent of the second stage knew nothing the
+ * first one had read, tried or been told, and a person who answered
+ * the card after it advanced was talking to somebody new. The session
+ * now follows the card from stage to stage, and each stage's prompt
+ * arrives in it as the next message.
+ *
+ * Only where the session can actually be opened:
+ *
+ * - The same agent. A session id means something to the CLI that wrote
+ *   it and to no other, and a stage given a different agent on the
+ *   same tool (a reviewer, say) was given it to look with fresh eyes,
+ *   its own model and its own skill. That stage starts fresh, with the
+ *   compacted history a cold follow-up gets.
+ * - A tool that keeps sessions at all (not pool or dsh).
+ * - The server's executor. A runner builds its prompt on its own
+ *   machine, and one running an older build would resume the session
+ *   without this stage's instructions.
+ * - A machine that still holds it. The session is a file in the
+ *   sandbox: a run whose machine was destroyed since (an idle card
+ *   reaped, a reopened card) has nothing to resume, and every tool but
+ *   Claude Code fails such a resume outright. A run with no sandbox
+ *   row ran on this host (the local process driver), where the file
+ *   outlives everything.
+ *
+ * A judge's session is never the card's conversation; callers pass the
+ * run latestConversationRun picked, which already leaves judges out.
+ */
+export async function sessionToCarry(
+  db: Db,
+  lastWorkRun: {
+    agentProfileId: string;
+    cliSessionId: string | null;
+    executor: "server" | "runner";
+    sandboxId?: string | null;
+  },
+  next: { agentProfileId: string; executor: string },
+): Promise<string | null> {
+  if (!lastWorkRun.cliSessionId) return null;
+  if (lastWorkRun.executor !== "server" || next.executor !== "server") return null;
+  if (lastWorkRun.agentProfileId !== next.agentProfileId) return null;
+  const [profile] = await db
+    .select({ cli: agentProfiles.cli })
+    .from(agentProfiles)
+    .where(eq(agentProfiles.id, next.agentProfileId))
+    .limit(1);
+  if (!profile || forgetsBetweenRuns(profile.cli)) return null;
+  if (lastWorkRun.sandboxId) {
+    const [box] = await db
+      .select({ status: sandboxes.status })
+      .from(sandboxes)
+      .where(eq(sandboxes.id, lastWorkRun.sandboxId))
+      .limit(1);
+    if (!box || box.status === "destroyed") return null;
+  }
+  return lastWorkRun.cliSessionId;
+}
+
+/**
+ * How long a move waits, in the request that made it, for the agent it
+ * released. Short, because the request holds a pooled connection while
+ * it waits; a release that takes longer is followed up after it.
+ */
+const STAGE_START_RELEASE_MS = 4_000;
 
 /**
  * Starts the agent assigned to this stage, the same way arriving by
@@ -73,15 +151,54 @@ export async function startAssignedStageAgent(
   ctx: AppContext,
   feature: { id: string; projectId: string },
   stage: { id: string; defaultAgentProfileId: string | null },
+  /** Set by the retry below, which has already waited for the held agent. */
+  { released = false }: { released?: boolean } = {},
 ): Promise<void> {
-  if (!stage.defaultAgentProfileId) return;
+  if (!stage.defaultAgentProfileId) {
+    // Nobody starts here, but the stage the card left may still hold
+    // its agent open. Left alone it would keep the card busy on a stage
+    // it is no longer in, and the next message would go to it.
+    await releaseHeldRuns(ctx, feature.id, { waitMs: 0, keepStageId: stage.id });
+    return;
+  }
   if (await stageIsLooping(ctx, feature.id, stage.id)) return;
   // Nowhere to check the code out. Starting a run would only cancel
   // it a moment later. The board says how to add a repository.
   if (!(await projectHasRepositories(ctx.db, feature.projectId))) return;
 
+  /**
+   * The stage the card just left may still have its agent held open,
+   * waiting for a message (an approval given while it waits is the
+   * ordinary case). That agent has nothing to do, so it is let go
+   * first, and the stage's own agent starts on the session it leaves
+   * behind. One still settling after the wait is followed up here
+   * rather than skipped: a skipped start left the card on a stage
+   * whose agent nobody had asked for.
+   */
+  if (
+    !released &&
+    (await releaseHeldRuns(ctx, feature.id, { waitMs: STAGE_START_RELEASE_MS, keepStageId: stage.id })) === "releasing"
+  ) {
+    afterRelease(ctx, feature.id, async () => {
+      const [current] = await ctx.db
+        .select({ currentStageId: features.currentStageId, status: features.status })
+        .from(features)
+        .where(eq(features.id, feature.id))
+        .limit(1);
+      // Only if the card is still where this start was meant for it.
+      if (current?.currentStageId !== stage.id || current.status !== "active") return;
+      await startAssignedStageAgent(ctx, feature, stage, { released: true });
+    });
+    return;
+  }
+
   const [project] = await ctx.db.select().from(projects).where(eq(projects.id, feature.projectId));
   const executor = project?.executor ?? "server";
+  // The card's conversation so far, for the stage's agent to continue.
+  const previous = await latestConversationRun(ctx.db, feature.id);
+  const cliSessionId = previous
+    ? await sessionToCarry(ctx.db, previous, { agentProfileId: stage.defaultAgentProfileId, executor })
+    : null;
   const run = await startRunIfIdle(
     ctx.db,
     {
@@ -90,6 +207,7 @@ export async function startAssignedStageAgent(
       stageId: stage.id,
       agentProfileId: stage.defaultAgentProfileId,
       prompt: "",
+      cliSessionId,
       executor,
     },
     ctx.entitlements,

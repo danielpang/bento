@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { messageAttachments, writeMessageAttachments } from "../message-attachments.js";
 import { z } from "zod";
-import { parentDeleteRefusal } from "@bento/core";
+import { continuedRunIds, parentDeleteRefusal, withoutBootSteps } from "@bento/core";
 import {
   agentProfiles,
   agentRuns,
@@ -50,6 +50,7 @@ import {
   requeueMessages,
 } from "../orchestrator/messages.js";
 import { latestConversationRun, resolveFollowUpRun } from "../orchestrator/stage-agent.js";
+import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
 import { publishFeatureBranches, type PublishableRepository } from "../orchestrator/publish.js";
@@ -417,9 +418,12 @@ export function featureRoutes(ctx: AppContext) {
        * /pull-request-status.
        */
       const history = await featurePullRequestHistory(db(c, ctx), feature);
+      // Which runs are the next message of a conversation and not the
+      // start of one, so every console draws them the same way.
+      const continued = continuedRunIds([...runs].reverse());
       return c.json({
         ...(withUrl ?? feature),
-        runs: await runsForCaller(ctx, c, runs),
+        runs: (await runsForCaller(ctx, c, runs)).map((run) => ({ ...run, continues: continued.has(run.id) })),
         pullRequests: pullRequests.map((pr) => ({
           // A repository removed from the project leaves its pull
           // request behind, so the name falls back to the address it
@@ -458,6 +462,8 @@ export function featureRoutes(ctx: AppContext) {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
 
+      // An agent only waiting to be spoken to is not a reason to refuse.
+      await releaseHeldRuns(ctx, feature.id);
       const outcome = await db(c, ctx)
         .transaction(async (tx) => {
           /**
@@ -628,6 +634,9 @@ export function featureRoutes(ctx: AppContext) {
        * one sits, and the runs route serves the rest a page at a time
        * when somebody asks for them (GET /api/runs/:id/events/before).
        */
+      // Decided over every run, not only the finished ones shown: the
+      // run a block continues may be older than the thirty kept here.
+      const continued = continuedRunIds(runRows);
       const blocks = [];
       for (const run of finishedRuns) {
         const tail = await db(c, ctx)
@@ -650,7 +659,16 @@ export function featureRoutes(ctx: AppContext) {
           agentName: names.get(run.agentProfileId) ?? "agent",
           queuedAt: run.queuedAt,
           status: run.status,
-          events: tail.map((e) => e.payload),
+          /**
+           * A run that continues the one above it reads as more of the
+           * same exchange: clients leave its header out, and its boot
+           * steps are left out here, where every client gets the same
+           * answer.
+           */
+          continues: continued.has(run.id),
+          events: continued.has(run.id)
+            ? withoutBootSteps(tail.map((e) => e.payload as { type: string; progress?: boolean }), true)
+            : tail.map((e) => e.payload),
           firstSeq,
           earlier,
         });

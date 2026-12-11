@@ -97,8 +97,14 @@ pub(crate) fn block_head(b: &Block, t: &Tokens) -> El {
     row().gap(8.0).child(label(b.agent.clone(), 11.5, 600.0, t.dim)).child(label(word, 11.5, 400.0, t.faint))
 }
 
+/// A block's column under its header. A run that carries on the one
+/// before it has none: it reads as the next message, not a new run.
+pub(crate) fn headed(c: El, b: &Block, t: &Tokens) -> El {
+    if b.continues { c } else { c.child(block_head(b, t)) }
+}
+
 pub(crate) fn block(b: &Block, i: usize, t: &Tokens, k: &Kit) -> El {
-    let mut c = col().key(format!("block-{i}")).w_full().gap(10.0).child(block_head(b, t));
+    let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     for (n, e) in b.entries.iter().enumerate() {
         c = c.child(entry(e, &n.to_string(), t, k));
     }

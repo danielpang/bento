@@ -87,6 +87,7 @@ fn open(s: &mut State, status: &str, live: bool) {
     let first = Block {
         agent: "Software Engineer".into(),
         status: RunStatus::Succeeded,
+        continues: false,
         entries: data::entries(&[
             msg(MessageRole::User, "Failed deliveries are dropped. Retry them with backoff and stop after a day."),
             tool("Read"),
@@ -104,14 +105,14 @@ fn open(s: &mut State, status: &str, live: bool) {
         Transcript {
             feature: "webhooks".into(),
             blocks: vec![first],
-            live: Some(Block { agent: "Software Engineer".into(), status: RunStatus::Running, entries: follow_up }),
+            live: Some(Block { agent: "Software Engineer".into(), status: RunStatus::Running, continues: false, entries: follow_up }),
             draft: "Running the webhook tests now. Two of them".into(),
             ..Transcript::default()
         }
     } else {
         let mut entries = follow_up;
         entries.extend(data::entries(&[msg(MessageRole::Assistant, "Done. Deliveries now retry with exponential backoff and stop after **twelve** attempts; the tests pass.")]));
-        Transcript { feature: "webhooks".into(), blocks: vec![first, Block { agent: "Software Engineer".into(), status: RunStatus::Succeeded, entries }], ..Transcript::default() }
+        Transcript { feature: "webhooks".into(), blocks: vec![first, Block { agent: "Software Engineer".into(), status: RunStatus::Succeeded, continues: false, entries }], ..Transcript::default() }
     };
     o.streaming = live.then(|| "run-webhooks".into());
     s.sessions.diff = DiffState::new(diff::parse(DIFF));

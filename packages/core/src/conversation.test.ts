@@ -6,6 +6,9 @@ import {
   forgetsBetweenRuns,
   hasNoLiveTranscript,
   quietRunMessage,
+  continuedRunIds,
+  liveIdleSeconds,
+  withoutBootSteps,
   shouldHoldLiveSession,
   shouldHoldPlannerSession,
 } from "./conversation.js";
@@ -151,6 +154,55 @@ test("a live session holds only a successful turn on a manual stage", () => {
   assert.equal(shouldHoldLiveSession({ ok: true, role: "stage", gateType: "manual", idleSec: 0 }), false);
 });
 
+/**
+ * A session's runs name the pipeline's first stage as bookkeeping. On
+ * a pipeline that opens with an automatic stage, reading the hold off
+ * that stage closed the agent after every answer, so each reply to a
+ * session started a new run.
+ */
+test("a session holds its agent whatever gate its bookkeeping stage has", () => {
+  assert.equal(shouldHoldLiveSession({ ok: true, role: "stage", gateType: "auto", idleSec: 90, session: true }), true);
+  assert.equal(shouldHoldLiveSession({ ok: false, role: "stage", gateType: "auto", idleSec: 90, session: true }), false);
+  assert.equal(shouldHoldLiveSession({ ok: true, role: "stage", gateType: "auto", idleSec: 0, session: true }), false);
+  assert.equal(shouldHoldLiveSession({ ok: true, role: "stage", gateType: "auto", idleSec: 90, session: false }), false);
+});
+
+test("a held session waits half an hour on this machine and ninety seconds in a hosted sandbox", () => {
+  assert.equal(liveIdleSeconds({ provider: "local-process" }), 30 * 60);
+  assert.equal(liveIdleSeconds({ provider: "docker" }), 30 * 60);
+  assert.equal(liveIdleSeconds({ provider: "sprite" }), 90);
+  assert.equal(liveIdleSeconds({ provider: "modal" }), 90);
+  // A configured value is the operator's answer for every driver, zero included.
+  assert.equal(liveIdleSeconds({ configured: 0, provider: "local-process" }), 0);
+  assert.equal(liveIdleSeconds({ configured: 600, provider: "sprite" }), 600);
+});
+
+/**
+ * A session carried in from another stage holds the conversation, and
+ * has never been told what this stage is for.
+ */
+test("a follow-up on a session carried from another stage brings the stage's prompt and no compacted history", () => {
+  const prompt = agentRunPrompt({
+    cli: "claude-code",
+    followUp: "Use the smaller fix.",
+    stagePrompt: "Review the change.",
+    resume: true,
+    carried: true,
+    compacted: "you: earlier\nagent: earlier answer",
+  });
+  assert.equal(prompt, "Review the change.\n\nUser follow-up:\nUse the smaller fix.");
+  // With no follow-up the stage prompt is the whole message, as on any fresh stage run.
+  assert.equal(
+    agentRunPrompt({ cli: "claude-code", followUp: null, stagePrompt: "Review the change.", resume: true, carried: true }),
+    "Review the change.",
+  );
+  // The same stage's session already has the instructions.
+  assert.equal(
+    agentRunPrompt({ cli: "claude-code", followUp: "Use the smaller fix.", stagePrompt: "Review the change.", resume: true }),
+    "Use the smaller fix.",
+  );
+});
+
 test("a planner session holds only a successful turn of a running swarm with leaves in progress", () => {
   assert.equal(shouldHoldPlannerSession({ ok: true, swarmStatus: "running", leavesInProgress: 2, idleSec: 900 }), true);
   // Nobody to wait for: the next wake starts a run the ordinary way.
@@ -161,4 +213,35 @@ test("a planner session holds only a successful turn of a running swarm with lea
   assert.equal(shouldHoldPlannerSession({ ok: true, swarmStatus: "planning", leavesInProgress: 2, idleSec: 900 }), false);
   assert.equal(shouldHoldPlannerSession({ ok: false, swarmStatus: "running", leavesInProgress: 2, idleSec: 900 }), false);
   assert.equal(shouldHoldPlannerSession({ ok: true, swarmStatus: "running", leavesInProgress: 2, idleSec: 0 }), false);
+});
+
+test("a follow-up answered in the session the last run left continues the conversation", () => {
+  const runs = [
+    { id: "start", role: "stage", prompt: "", agentProfileId: "eng", cliSessionId: "s1" },
+    { id: "reply", role: "stage", prompt: "also the empty case", agentProfileId: "eng", cliSessionId: "s1" },
+    { id: "judge", role: "judge", prompt: "Judge it.", agentProfileId: "judge", cliSessionId: "j1" },
+    { id: "again", role: "stage", prompt: "one more thing", agentProfileId: "eng", cliSessionId: "s1" },
+    // The next stage's own start is new work, with or without the session.
+    { id: "review", role: "stage", prompt: "", agentProfileId: "eng", cliSessionId: "s1" },
+    // A different agent answering is somebody new, whatever was said.
+    { id: "other", role: "stage", prompt: "take over", agentProfileId: "qa", cliSessionId: null },
+    // Nothing to continue: the run before recorded no session.
+    { id: "cold", role: "stage", prompt: "hello again", agentProfileId: "qa", cliSessionId: null },
+    { id: "rebase", role: "rebase", prompt: "Rebase.", agentProfileId: "qa", cliSessionId: "q1" },
+  ];
+  assert.deepEqual([...continuedRunIds(runs)], ["reply", "again"]);
+  assert.equal(continuedRunIds([]).size, 0);
+});
+
+test("a continued run's boot steps are dropped, except while it is still coming up", () => {
+  const step = (text: string) => ({ type: "message", role: "system", text, progress: true });
+  const said = (role: string, text: string) => ({ type: "message", role, text });
+  const booting = [said("user", "and the empty case"), step("Starting sandbox."), step("Starting agent.")];
+  assert.deepEqual(withoutBootSteps(booting, false), booting, "the only sign of life while the agent comes up");
+  assert.deepEqual(withoutBootSteps(booting, true), [said("user", "and the empty case")]);
+  const answered = [...booting, step("Agent started."), said("assistant", "Done.")];
+  assert.deepEqual(withoutBootSteps(answered, false), [said("user", "and the empty case"), said("assistant", "Done.")]);
+  // A line somebody should keep reading is not a step and stays.
+  const warned = [step("Starting sandbox."), said("system", "Failed to provision sandbox, retrying."), step("Starting sandbox.")];
+  assert.deepEqual(withoutBootSteps(warned, true), [said("system", "Failed to provision sandbox, retrying.")]);
 });

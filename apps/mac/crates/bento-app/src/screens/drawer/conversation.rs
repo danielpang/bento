@@ -8,7 +8,7 @@ use super::{RunPage, load_earlier, toggle, track_end, track_viewport};
 use crate::icons;
 use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
-use crate::screens::inspector::{block_head, entry, user};
+use crate::screens::inspector::{entry, headed, user};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mono};
 
@@ -122,7 +122,7 @@ fn entries(out: El, items: &[Entry], prefix: &str, running: bool, s: &State, t: 
 }
 
 fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, k: &Kit) -> El {
-    let mut c = col().key(format!("block-{i}")).w_full().gap(10.0).child(block_head(b, t));
+    let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     if let Some(p) = page {
         if p.earlier > 0 && p.first_seq.is_some() {
             let words = if p.loading {
@@ -159,7 +159,7 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         c = c.child(finished(s, b, i, page, t, k));
     }
     if let Some(live) = &tr.live {
-        let mut b = entries(col().key("block-live").w_full().gap(10.0).child(block_head(live, t)), &live.entries, "live", true, s, t, k);
+        let mut b = entries(headed(col().key("block-live").w_full().gap(10.0), live, t), &live.entries, "live", true, s, t, k);
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         } else {

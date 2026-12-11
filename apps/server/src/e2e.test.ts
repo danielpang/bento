@@ -1332,7 +1332,7 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
     assert.equal(run.cliSessionId, "fake-live-1", "the session the next message continues");
     const transcript = await (await app.request(`/api/runs/${first.id}/transcript`)).text();
     assert.match(transcript, /\[turn stopped\]/);
-    assert.match(transcript, /If no follow up message is sent after 3s the agent run will end\. Sending a follow up message will restart the stage\./);
+    assert.match(transcript, /If no follow up message is sent after 3 seconds the agent run will end\. Sending a follow up message will restart the stage\./);
     assert.match(transcript, /Session paused\. Your next message will resume it\./);
     assert.doesNotMatch(transcript, /\[failed/);
     const after = await json<{ currentStageId: string | null }>(await app.request(`/api/features/${feature.id}`));
@@ -3748,6 +3748,162 @@ test("each stage can run a different agent, and advancing chains the next run", 
   const chained = await runByProfile(feature.id, implementer.id);
   assert.equal(chained.stageId, stages[1]!.id);
 });
+
+/**
+ * A card is one conversation. A stage whose agent is the one that just
+ * worked the card continues that agent's session, with the stage's own
+ * instructions as the next message, and the console is told the run
+ * carries on the one before it so it can draw it without a new header
+ * and without the boot lines.
+ */
+test("a stage on the same agent continues the card's session", { timeout: 180_000 }, async () => {
+  const { project, stages } = await setupProject("Carried session");
+  const feature = await createFeature(project.id, "Carried card");
+  const agent = await fakeProfile("carried-agent");
+
+  await patchStage(stages[0]!.id, {
+    defaultAgentProfileId: agent.id,
+    gateType: "auto",
+    gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }],
+  });
+  await patchStage(stages[1]!.id, { defaultAgentProfileId: agent.id });
+
+  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
+  await waitForStage(feature.id, stages[1]!.id, 120_000);
+
+  const deadline = Date.now() + 45_000;
+  let second: typeof agentRuns.$inferSelect | undefined;
+  while (Date.now() < deadline && !second) {
+    [second] = await ctx.db
+      .select()
+      .from(agentRuns)
+      .where(and(eq(agentRuns.featureId, feature.id), eq(agentRuns.stageId, stages[1]!.id)));
+    if (!second) await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.ok(second, "the second stage's agent started");
+  assert.equal(second.cliSessionId, "fake-session-1", "it resumes the session the first stage left");
+  assert.equal(await waitForRun(second.id), "succeeded");
+
+  // A message after that is the next line of the same conversation:
+  // the same session again, and marked so the console draws it without
+  // a run header or the boot lines.
+  const reply = await json<{ run?: { id: string; cliSessionId: string | null } }>(
+    await app.request(`/api/features/${feature.id}/message`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "also cover the empty case" }),
+    }),
+  );
+  assert.ok(reply.run, "an idle card answers a message with a run");
+  assert.equal(reply.run.cliSessionId, "fake-session-1");
+  assert.equal(await waitForRun(reply.run.id), "succeeded");
+
+  const detail = await json<{ runs: { id: string; continues?: boolean }[] }>(await app.request(`/api/features/${feature.id}`));
+  assert.equal(detail.runs.find((r) => r.id === reply.run!.id)?.continues, true);
+  assert.equal(detail.runs.find((r) => r.id === second!.id)?.continues, false, "a stage's own run keeps its header");
+
+  const conversation = await json<{ blocks: { runId: string; continues?: boolean; events: { type: string; progress?: boolean }[] }[] }>(
+    await app.request(`/api/features/${feature.id}/conversation`),
+  );
+  const block = conversation.blocks.find((b) => b.runId === reply.run!.id);
+  assert.equal(block?.continues, true);
+  assert.equal(
+    block?.events.some((e) => e.progress),
+    false,
+    "a run that carries on shows no boot lines once it has finished",
+  );
+  const stageBlock = conversation.blocks.find((b) => b.runId === second!.id);
+  assert.equal(stageBlock?.events.some((e) => e.progress), true, "a stage's own run still shows how it started");
+});
+
+/**
+ * A session is a conversation with nobody but the person, so its agent
+ * waits for the next message whatever the pipeline's first stage says.
+ * It used to borrow that stage's gate, and on a pipeline whose first
+ * stage is automatic every message started a new run.
+ */
+test("a session holds its agent open between messages, whatever the first stage's gate", { timeout: 120_000 }, async () => {
+  const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
+  ctx.env.BENTO_LIVE_IDLE_SEC = 20;
+  try {
+    const { project, stages } = await setupProject("Held session");
+    await patchStage(stages[0]!.id, { gateType: "auto", gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }] });
+    const started = await app.request(`/api/projects/${project.id}/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cli: "fake", model: "fake-held-1", prompt: "LIVE hello" }),
+    });
+    assert.equal(started.status, 201, await started.clone().text());
+    const session = (await started.json()) as { featureId: string; run: { id: string } };
+
+    await waitForTurn(session.run.id);
+    const sent = await json<{ queued: boolean; live?: boolean }>(
+      await app.request(`/api/features/${session.featureId}/message`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "one more thing" }),
+      }),
+    );
+    assert.equal(sent.live, true, "the message reached the agent that was still there");
+    assert.equal(await waitForRun(session.run.id, 90_000), "succeeded");
+    const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${session.featureId}`));
+    assert.equal(runs.length, 1, "the follow-up needed no second run");
+  } finally {
+    ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
+  }
+});
+
+/**
+ * An agent held open keeps its card busy, and the hold can be half an
+ * hour. Approving the stage must not wait for that: the held agent has
+ * finished its turn, so it is let go (succeeded, not stopped) and the
+ * next stage's agent starts.
+ */
+test("approving a stage lets go of the agent it was holding open", { timeout: 120_000 }, async () => {
+  const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
+  ctx.env.BENTO_LIVE_IDLE_SEC = 600;
+  try {
+    const { project, stages } = await setupProject("Held then approved");
+    const feature = await createFeature(project.id, "Approved while held");
+    const first = await fakeProfile("held-first");
+    const next = await fakeProfile("held-next");
+    await patchStage(stages[0]!.id, { gateType: "manual" });
+    await patchStage(stages[1]!.id, { defaultAgentProfileId: next.id });
+    await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
+
+    const held = await json<{ id: string }>(
+      await app.request("/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ featureId: feature.id, agentProfileId: first.id, prompt: "LIVE hello" }),
+      }),
+    );
+    await waitForTurn(held.id);
+
+    const approved = await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
+    assert.equal(approved.status, 200, await approved.clone().text());
+    assert.equal(await waitForRun(held.id, 30_000), "succeeded", "the held agent ended as finished, long before its window");
+    const chained = await runByProfile(feature.id, next.id);
+    assert.equal(chained.stageId, stages[1]!.id, "the next stage's agent started");
+    await waitForRun(chained.id);
+  } finally {
+    ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
+  }
+});
+
+/** Polls until a live run has finished a turn and is still open. */
+async function waitForTurn(runId: string, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const current = await json<{ status: string }>(await app.request(`/api/runs/${runId}`));
+    if (TERMINAL_STATUSES.includes(current.status)) {
+      assert.fail(`the run ended (${current.status}) instead of waiting for the next message`);
+    }
+    if (current.status === "running" && ctx.bus.runTurn(runId) === "waiting") return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail("the run never finished a turn and waited");
+}
 
 /** Polls until the feature has a run by the given agent, however it was started. */
 async function runByProfile(featureId: string, profileId: string, timeoutMs = 45_000) {

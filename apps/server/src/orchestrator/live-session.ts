@@ -429,28 +429,53 @@ export function attachLiveConversation(input: {
 }
 
 /**
+ * A wait as a person would say it: whole minutes once it is one, since
+ * a local hold is half an hour and "1800 seconds" reads as a mistake.
+ */
+export function silenceFor(seconds: number): string {
+  if (seconds === 1) return "1 second";
+  if (seconds < 60 || seconds % 60 !== 0) return `${seconds} seconds`;
+  const minutes = seconds / 60;
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+}
+
+/**
  * A card's conversation: messages park on the feature, the stage's
  * gate decides whether the process waits, and the feature message
  * route delivers through the executor's handle.
  */
 export function cardConversation(
   ctx: Pick<AppContext, "db">,
-  input: { featureId: string; runId: string; role: string; gateType: string; idleSec: number },
+  input: {
+    featureId: string;
+    runId: string;
+    role: string;
+    gateType: string;
+    idleSec: number;
+    /** A session card: a conversation whatever its bookkeeping stage's gate says. */
+    session?: boolean;
+  },
 ): LiveConversation {
   return {
     claim: () => claimQueuedMessages(ctx.db, input.featureId, { runId: input.runId }),
     markSent: (ids) => markMessagesSent(ctx.db, ids, input.runId),
     requeue: (ids) => requeueMessages(ctx.db, ids),
     holdFor: async (ok) =>
-      shouldHoldLiveSession({ ok, role: input.role, gateType: input.gateType, idleSec: input.idleSec }) ? input.idleSec : 0,
+      shouldHoldLiveSession({
+        ok,
+        role: input.role,
+        gateType: input.gateType,
+        idleSec: input.idleSec,
+        session: input.session === true,
+      })
+        ? input.idleSec
+        : 0,
     waitingNotice: (seconds) =>
-      seconds === 1
-        ? "The agent is waiting. Send a message to keep talking in this session. The run ends after 1 second of silence."
-        : `The agent is waiting. Send a message to keep talking in this session. The run ends after ${seconds} seconds of silence.`,
+      `The agent is waiting. Send a message to keep talking in this session. The run ends after ${silenceFor(seconds)} of silence.`,
     // Every stage, manual or not: the person stopped the turn to redirect it.
     holdAfterInterrupt: () => input.idleSec,
     interruptedNotice: (seconds) =>
-      `If no follow up message is sent after ${seconds}s the agent run will end. Sending a follow up message will restart the stage.`,
+      `If no follow up message is sent after ${silenceFor(seconds)} the agent run will end. Sending a follow up message will restart the stage.`,
     questions: {
       record: (ask) => recordQuestion(ctx.db, input.runId, ask),
       claimAnswers: () => claimAnswers(ctx.db, input.runId),

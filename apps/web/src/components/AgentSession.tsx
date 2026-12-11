@@ -1,4 +1,4 @@
-import { foldProgress, isSandboxCapacityError } from "@bento/core";
+import { foldProgress, isSandboxCapacityError, withoutBootSteps } from "@bento/core";
 import { CapacityNotice } from "./CapacityNotice.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -445,14 +445,25 @@ export function AgentSession({
    * left to read). A run picked from the list shows alone.
    */
   const sections = useMemo(() => {
-    const out: { key: string; runId: string; agentName: string; when: string; status: string; items: ChatItem[]; earlier?: number }[] = [];
+    const out: {
+      key: string;
+      runId: string;
+      agentName: string;
+      when: string;
+      status: string;
+      items: ChatItem[];
+      earlier?: number;
+      /** The next message of the section above: drawn without a header. */
+      continues?: boolean;
+    }[] = [];
     const itemsFor = (runId: string, runEvents: AgentEvent[], agentName: string, prefix: string): ChatItem[] => {
       const sourceRun = runs.find((run) => run.id === runId);
       const sourceAgent = profiles.find((profile) => profile.id === sourceRun?.agentProfileId);
-      const items = withProviderOutageErrors(
-        toChatItems(runEvents, agentName, prefix, Boolean(sourceRun && !TERMINAL_RUN.has(sourceRun.status))),
-        sourceAgent,
-      );
+      const working = Boolean(sourceRun && !TERMINAL_RUN.has(sourceRun.status));
+      // A run that continues the conversation shows no sandbox boot
+      // under the reply, except while that boot is all there is to see.
+      const shown = sourceRun?.continues ? withoutBootSteps(runEvents, !working) : runEvents;
+      const items = withProviderOutageErrors(toChatItems(shown, agentName, prefix, working), sourceAgent);
       if (
         sourceRun &&
         TERMINAL_RUN.has(sourceRun.status) &&
@@ -491,6 +502,7 @@ export function AgentSession({
         status: runWords(block.status),
         items: itemsFor(block.runId, block.events, block.agentName, block.runId),
         earlier: block.earlier,
+        continues: block.continues === true,
       });
     }
     if (latestRun && !inBlocks.has(latestRun.id)) {
@@ -501,6 +513,7 @@ export function AgentSession({
         when: runTime(latestRun.queuedAt),
         status: runActive ? "working" : runWords(latestRun.status),
         items: itemsFor(latestRun.id, events, latestAgent?.name ?? "agent", latestRun.id),
+        continues: latestRun.continues === true,
       });
     }
     return out;
@@ -665,14 +678,22 @@ export function AgentSession({
         ) : (
           <div className="chat" ref={paneRef} onScroll={readPosition}>
             {sections.length === 0 && !hasMessages && !draft && !quietTool && <p className="muted">Waiting for output...</p>}
-            {sections.map((section) => (
+            {sections.map((section, index) => (
               <div className="chat-section" key={section.key}>
-                <div className="chat-run">
-                  <span>
-                    {section.agentName} · {section.when} · {section.status}
-                    {showsSandbox && sandboxLabel(runs, section.runId)}
-                  </span>
-                </div>
+                {/*
+                  A follow-up answered in the same session is the next
+                  message of the exchange above, so it gets no header.
+                  The first section shown always has one: with nothing
+                  above it, there is nothing for it to continue.
+                */}
+                {(!section.continues || index === 0) && (
+                  <div className="chat-run">
+                    <span>
+                      {section.agentName} · {section.when} · {section.status}
+                      {showsSandbox && sandboxLabel(runs, section.runId)}
+                    </span>
+                  </div>
+                )}
                 {(section.earlier ?? 0) > 0 && (
                   <button
                     type="button"
@@ -870,7 +891,7 @@ export function AgentSession({
               had already finished. */}
           {!runActive
             ? resumes
-              ? "Nothing is running. Your message starts a new run on this card, continuing the same conversation."
+              ? "The agent has stopped for now. Your message picks this conversation up where it left off."
               : "Nothing is running. Your message starts a new run on this card, with a compacted transcript of this conversation."
             : liveKind === "steer"
               ? `${latestAgent?.name ?? "This agent"} holds a live session: your message steers it while it works.`

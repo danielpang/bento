@@ -307,6 +307,9 @@ pub struct AgentRun {
     /// Whether a message reaches the agent mid run. Null until it starts.
     #[serde(default)]
     pub live_session: Option<bool>,
+    /// Whether this run carries on the conversation of the run before it.
+    #[serde(default)]
+    pub continues: bool,
     #[serde(default)]
     pub queued_at: Option<String>,
     #[serde(default)]
@@ -383,6 +386,10 @@ pub struct ConversationBlock {
     #[serde(default)]
     pub queued_at: Option<String>,
     pub status: RunStatus,
+    /// Whether this run carries on the conversation of the run before it,
+    /// so it reads as the next message rather than a new run.
+    #[serde(default)]
+    pub continues: bool,
     pub events: Vec<AgentEvent>,
     /// The seq of `events[0]`; page earlier lines from there.
     #[serde(default)]

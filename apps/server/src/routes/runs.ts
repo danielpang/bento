@@ -11,6 +11,7 @@ import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { actor } from "../middleware/actor.js";
 import { markCancelled } from "../orchestrator/run-executor.js";
 import { nudgeRun, requestRunAbort, requestRunInterrupt } from "../orchestrator/run-ownership.js";
+import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { answersFor, openQuestions, storeAnswer } from "../orchestrator/questions.js";
 import { getAdapter } from "@bento/agents";
 import { modalNetworkForProject } from "../orchestrator/sandbox-network.js";
@@ -62,6 +63,10 @@ export function runRoutes(ctx: AppContext) {
       const [project] = await db(c, ctx).select().from(projects).where(eq(projects.id, feature.projectId));
       const executor = project?.executor ?? "server";
 
+      // An agent held open between turns is not work in progress: it
+      // is let go, so starting a run by hand never answers "busy" for
+      // an agent that is only waiting to be spoken to.
+      await releaseHeldRuns(ctx, feature.id);
       const run = await startRunIfIdle(db(c, ctx), {
         type: "pipeline" as const,
         featureId: feature.id,
@@ -108,6 +113,7 @@ export function runRoutes(ctx: AppContext) {
         return c.json({ error: NO_REPOSITORIES }, 409);
       }
 
+      await releaseHeldRuns(ctx, previous.featureId);
       const run = await startRunIfIdle(db(c, ctx), {
         type: "pipeline" as const,
         featureId: previous.featureId,

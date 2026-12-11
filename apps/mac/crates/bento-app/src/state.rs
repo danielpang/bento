@@ -37,6 +37,8 @@ pub struct ProjectRow {
 pub struct Block {
     pub agent: String,
     pub status: RunStatus,
+    /// It carries on the run before it: drawn without a header of its own.
+    pub continues: bool,
     pub entries: Vec<Entry>,
 }
 
