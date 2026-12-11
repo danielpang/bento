@@ -96,7 +96,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     card::dialogs(s, t, k, layer);
     let mut split = SplitView::new(main).sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::sidebar(s, t, k));
     if let Some(side) = side {
-        split = split.inspector(&s.inspector, |s: &mut State| &mut s.inspector, side);
+        let pane = if s.screen == Screen::Sessions { &s.session_inspector } else { &s.inspector };
+        split = split.inspector(pane, |s: &mut State| s.inspector_mut(), side);
     }
     split
         .toolbar(toolbar)

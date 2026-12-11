@@ -113,7 +113,10 @@ pub struct Toast {
 pub struct State {
     pub screen: Screen,
     pub sidebar: PaneState,
+    /// The board's card drawer. Every page but Sessions shares it.
     pub inspector: PaneState,
+    /// The Sessions page's side pane, sized on its own: it holds less than a card drawer.
+    pub session_inspector: PaneState,
     pub phase: Phase,
     pub projects: Vec<ProjectRow>,
     pub project: Option<String>,
@@ -142,11 +145,17 @@ pub struct State {
 }
 
 impl State {
+    /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
+    pub fn inspector_mut(&mut self) -> &mut PaneState {
+        if self.screen == Screen::Sessions { &mut self.session_inspector } else { &mut self.inspector }
+    }
+
     pub fn new() -> State {
         State {
             screen: Screen::Board,
             sidebar: PaneState::new(232.0).range(180.0, 360.0),
-            inspector: PaneState::new(400.0).range(320.0, 760.0),
+            inspector: PaneState::new(480.0).range(320.0, 760.0),
+            session_inspector: PaneState::new(360.0).range(280.0, 760.0),
             phase: Phase::Booting("Starting Bento.".into()),
             projects: Vec::new(),
             project: None,
