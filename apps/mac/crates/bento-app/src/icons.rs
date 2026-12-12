@@ -35,6 +35,14 @@ glyph!(CHAT, "bento-chat", r#"<path d="M3 4.2C3 3.5 3.5 3 4.2 3H11.8C12.5 3 13 3
 glyph!(GIT, "bento-git", r#"<circle cx="5" cy="3.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="5" cy="12.25" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="11" cy="5.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.25V10.75M11 7.25C11 9.5 8 9.5 5.6 10.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/>"#);
 glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 
+// The sidebar's pages, drawn as the native design drew them: 1.6 point strokes, round ends.
+glyph!(BOARD, "bento-board", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="2" width="5" height="12" rx="1"/><rect x="9" y="2" width="5" height="7" rx="1"/></g>"#);
+glyph!(SESSIONS, "bento-sessions", r#"<path d="M2 3H14V11H7L4 14V11H2Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(ARTIFACTS, "bento-artifacts", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 2H9L12 5V14H4Z"/><path d="M9 2V5H12"/></g>"#);
+glyph!(SWARMS, "bento-swarms", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="8" cy="3.5" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/><path d="M8 5V8M8 8L4 10.6M8 8L12 10.6"/></g>"#);
+glyph!(ANALYTICS, "bento-analytics", r#"<path d="M2 14H14M4 11V7M8 11V3M12 11V8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(SETTINGS, "bento-settings", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4"/></g>"#);
+
 /// A view's one primary action as an icon: the metal key's shape and height, holding `glyph`.
 /// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.
 pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {

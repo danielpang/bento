@@ -142,6 +142,11 @@ pub const SCENES: &[Scene] = &[
         base(s);
         open(s, "running", true);
     }),
+    ("sessions/sidebar-hidden", |s| {
+        base(s);
+        open(s, "running", true);
+        s.sidebar.set_open(false);
+    }),
     ("sessions/list", base),
     ("sessions/finished", |s| {
         base(s);

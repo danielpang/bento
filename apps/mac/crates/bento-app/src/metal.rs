@@ -31,9 +31,17 @@ pub fn orb(kind: u32, flow: f32, size: f32) -> El {
     effect(kind).effect_data([0.0, flow, 0.0, 0.0]).size(size, size).radius(size / 2.0)
 }
 
+/// Seconds for a flowing ring's light to go once round it, as the design's conic sweep did.
+const LAP: f32 = 6.0;
+
 fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)> {
     let metal = |p: LiquidMetalParams| {
-        let p = LiquidMetalParams { flow: p.flow * d[1], bevel: if d[0] > 0.0 { p.bevel } else { 5.0 }, ..p };
+        // The ripple alone moves too little on a 2 point tube to read as alive, so a flowing
+        // ring also turns its studio: the highlights travel round the border, a lap every LAP
+        // seconds. A still ring and a face keep their light where it is.
+        let ring = d[0] > 0.0;
+        let angle = if ring && d[1] > 0.0 { p.angle + t * std::f32::consts::TAU / LAP * d[1] } else { p.angle };
+        let p = LiquidMetalParams { flow: p.flow * d[1], bevel: if ring { p.bevel } else { 5.0 }, angle, ..p };
         let fx = if d[0] > 0.0 { Fx::fill(p.border(d[0])) } else { Fx::fill(p) };
         Some((fx.on(shape).at(t), d[1] > 0.0))
     };

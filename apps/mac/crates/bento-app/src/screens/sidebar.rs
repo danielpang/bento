@@ -1,24 +1,28 @@
 //! The sidebar: the project, the screens, and the two live lists.
 
-use rune::{El, Tx, col, row};
+use rune::{El, Icon, Tx, col, el, icon, row, spacer};
 use rune_kit::Kit;
 use rune_kit::shell::{Sidebar, SidebarRow};
 
 use crate::data;
+use crate::icons;
 use crate::pages;
 use crate::metal::{self, orb};
-use crate::model::{Card, Status};
+use crate::model::{Card, Lane, Status};
 use crate::screens::parts::section;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label};
 
-pub const NAV: [(Screen, &str); 5] = [
-    (Screen::Board, "Board"),
-    (Screen::Sessions, "Sessions"),
-    (Screen::Artifacts, "Artifacts"),
-    (Screen::Swarms, "Swarms"),
-    (Screen::Analytics, "Analytics"),
+pub const NAV: [(Screen, &str, &Icon); 5] = [
+    (Screen::Board, "Board", &icons::BOARD),
+    (Screen::Sessions, "Sessions", &icons::SESSIONS),
+    (Screen::Artifacts, "Artifacts", &icons::ARTIFACTS),
+    (Screen::Swarms, "Swarms", &icons::SWARMS),
+    (Screen::Analytics, "Analytics", &icons::ANALYTICS),
 ];
+
+/// The hidden sidebar's width: the pages as icons alone, wide enough to clear the traffic lights.
+pub const RAIL: f32 = 76.0;
 
 pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Bento").inset(0.0).row_gap(2.0);
@@ -56,9 +60,10 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                 .key("project-new"),
         );
     }
-    for (screen, name) in NAV {
+    for (screen, name, glyph) in NAV {
         sb = sb.header(
             SidebarRow::new(name)
+                .icon(glyph)
                 .height(32.0)
                 .selected(s.screen == screen)
                 .on_select(move |s: &mut State, _: &mut Tx| pages::show(s, screen))
@@ -66,8 +71,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                 .key(name),
         );
     }
-    let cards = || s.lanes.iter().flat_map(|l| l.cards.iter().map(move |c| (l, c)));
-    let running: Vec<_> = cards().filter(|(_, c)| c.status == Status::Running && !s.card.asks(c)).collect();
+    let (running, waiting) = live_cards(s);
     if !running.is_empty() {
         sb = sb.child(section("Running now", t));
     }
@@ -77,7 +81,6 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         let detail = if card.agent.is_empty() { place } else { format!("{place} · {}", card.agent) };
         sb = sb.child(live(card, &detail, metal::CHROME, 1.0, s, t));
     }
-    let waiting: Vec<_> = cards().filter(|(_, c)| c.status == Status::Gated || s.card.asks(c)).collect();
     if !waiting.is_empty() {
         sb = sb.child(section("Needs you", t));
     }
@@ -87,6 +90,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     sb.footer(
         SidebarRow::new("Settings")
+            .icon(&icons::SETTINGS)
             .detail("⌘,")
             .height(32.0)
             .selected(s.screen == Screen::Settings)
@@ -95,6 +99,80 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
             .key("settings"),
     )
     .build(k)
+}
+
+type Live<'a> = Vec<(&'a Lane, &'a Card)>;
+
+/// The cards an agent is working on, and the ones waiting on a person.
+fn live_cards(s: &State) -> (Live<'_>, Live<'_>) {
+    let cards = || s.lanes.iter().flat_map(|l| l.cards.iter().map(move |c| (l, c)));
+    let running = cards().filter(|(_, c)| c.status == Status::Running && !s.card.asks(c)).collect();
+    let waiting = cards().filter(|(_, c)| c.status == Status::Gated || s.card.asks(c)).collect();
+    (running, waiting)
+}
+
+/// The sidebar while it is hidden: every page as its icon, each named for VoiceOver and the
+/// tooltip. The live cards follow as their orbs only when Settings, Appearance turns them on.
+/// Showing the sidebar again brings the words.
+pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
+    let mut r = col().key("rail").w_full().h_full().gap(2.0).items_center();
+    r = r.child(
+        icons::button(&rune_kit::shell::SIDEBAR, "Show sidebar")
+            .on_press(|s: &mut State| s.sidebar.set_open(true))
+            .build(k)
+            .key("rail-show")
+            .mb(10.0),
+    );
+    for (screen, name, glyph) in NAV {
+        r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| pages::show(s, screen)).key(format!("rail-{name}")));
+    }
+    let (running, waiting) = if s.settings.rail_live { live_cards(s) } else { (Vec::new(), Vec::new()) };
+    if !running.is_empty() || !waiting.is_empty() {
+        r = r.child(el().key("rail-rule").w(24.0).h(1.0).fill(t.line).my(12.0));
+    }
+    let orbs = running.iter().map(|(_, c)| (*c, metal::CHROME, 1.0)).chain(waiting.iter().map(|(_, c)| (*c, metal::GOLD, 0.0)));
+    for (card, material, flow) in orbs {
+        let id = card.id.clone();
+        let selected = s.selected.as_deref() == Some(&card.id);
+        let mut o = row()
+            .key(format!("rail-live-{}", card.id))
+            .size(44.0, 34.0)
+            .radius(7.0)
+            .center()
+            .role("button")
+            .label(card.title.clone())
+            .help(card.title.clone())
+            .focusable(true)
+            .on_press(move |s: &mut State| {
+                pages::show(s, Screen::Board);
+                data::select_card(s, &id);
+            })
+            .child(orb(material, flow, 18.0));
+        if selected {
+            o = o.fill(t.panel);
+        }
+        r = r.child(o);
+    }
+    r.child(spacer())
+        .child(rail_item(&icons::SETTINGS, "Settings", s.screen == Screen::Settings, t, |s| pages::show(s, Screen::Settings)).key("rail-settings").mb(10.0))
+}
+
+fn rail_item(glyph: &'static Icon, name: &str, selected: bool, t: &Tokens, go: impl Fn(&mut State) + 'static) -> El {
+    let mut item = row()
+        .size(44.0, 34.0)
+        .radius(7.0)
+        .center()
+        .role("button")
+        .label(name.to_owned())
+        .help(name.to_owned())
+        .focus_selected(selected)
+        .focusable(true)
+        .on_press(go)
+        .child(icon(glyph, 16.0).color(if selected { t.text } else { t.dim }));
+    if selected {
+        item = item.fill(t.raised);
+    }
+    item
 }
 
 fn live(card: &Card, detail: &str, material: u32, flow: f32, s: &State, t: &Tokens) -> El {

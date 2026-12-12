@@ -102,13 +102,8 @@ fn dot(c: rune::color::Color) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(c)
 }
 
-fn avatar(name: &str, active: bool, t: &Tokens) -> El {
-    let mut a = col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center().child(label(initials(name), 11.0, 600.0, t.dim));
-    // Chrome flows round an agent that is working right now.
-    if active {
-        a = a.child(ring(metal::CHROME, 2.0, 1.0, 7.0));
-    }
-    a
+fn avatar(name: &str, t: &Tokens) -> El {
+    col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center().child(label(initials(name), 11.0, 600.0, t.dim))
 }
 
 fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El {
@@ -147,10 +142,14 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .label(r.title.clone())
         .focusable(true)
         .on_press(move |s: &mut State| super::open_session(s, &id))
-        .child(avatar(&agent, run.status.is_active(), t))
+        .child(avatar(&agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
     if selected {
         item = item.fill(t.raised).border(1.0, t.line);
+    }
+    // Chrome flows round a conversation whose agent is working, as round a running card.
+    if run.status.is_active() {
+        item = item.child(ring(metal::CHROME, 2.0, 1.0, 8.0));
     }
     item
 }

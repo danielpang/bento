@@ -14,7 +14,7 @@ pub(crate) mod parts;
 mod sidebar;
 
 use rune::{Cx, El, Tx};
-use rune_kit::shell::{SplitView, Toolbar};
+use rune_kit::shell::{PaneState, SplitView, Toolbar};
 use rune_kit::{Kit, Toast, ToastRegion};
 
 use crate::icons;
@@ -60,7 +60,7 @@ fn update_toast(n: &crate::updates::Notice, k: &Kit) -> El {
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     // The New card chat takes the board's place until the card is added or the chat closed.
     let composing = s.screen == Screen::Board && s.project.is_some() && s.new_card.is_some();
-    let title = sidebar::NAV.iter().find(|(screen, _)| *screen == s.screen).map_or(pages::settings::TITLE, |(_, name)| name);
+    let title = sidebar::NAV.iter().find(|(screen, ..)| *screen == s.screen).map_or(pages::settings::TITLE, |(_, name, _)| name);
     let title = if composing {
         "New card"
     } else if s.screen == Screen::Swarms && pages::swarms::composing(s) {
@@ -99,7 +99,15 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, k, layer);
-    let mut split = SplitView::new(main).sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::sidebar(s, t, k));
+    // A hidden sidebar leaves its pages as a rail of icons: the split sees an open pane the
+    // rail's width, and the toggle (in the rail, and on its shortcut) still opens the sidebar.
+    let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);
+    let open = s.sidebar.is_open();
+    let (pane, content) = if open { (&s.sidebar, sidebar::sidebar(s, t, k)) } else { (&rail, sidebar::rail(s, t, k)) };
+    let mut split = SplitView::new(main).sidebar(pane, |s: &mut State| &mut s.sidebar, content);
+    if !open {
+        split = split.hide_sidebar_toggle();
+    }
     if let Some(side) = side {
         let pane = if s.screen == Screen::Sessions { &s.session_inspector } else { &s.inspector };
         split = split.inspector(pane, |s: &mut State| s.inspector_mut(), side);
@@ -109,7 +117,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
         .toolbar_in_panel()
-        .sidebar_padding(18.0, 10.0)
+        .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
         .reduced_motion(cx.is_reduced_motion())
         .build(k)
 }
