@@ -40,6 +40,7 @@ import type {
   SwarmRow,
   SwarmSummaryRow,
   FlagSnapshot,
+  AgentModels,
 } from "./types.js";
 
 /**
@@ -1566,6 +1567,16 @@ export class BentoClient {
    */
   getModelCatalog() {
     return this.request<CatalogProvider[]>("/api/catalog/models");
+  }
+
+  /**
+   * The models one coding agent offers: its own CLI's list where a local
+   * server could ask it (`source: "cli"`), else the catalog's providers
+   * for that tool. Cached on the server for a day. Public.
+   */
+  getAgentModels(cli: AgentCli, options: { refresh?: boolean } = {}) {
+    const query = options.refresh ? "?refresh=1" : "";
+    return this.request<AgentModels>(`/api/catalog/models/${encodeURIComponent(cli)}${query}`);
   }
 
   /**

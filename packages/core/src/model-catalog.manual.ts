@@ -32,6 +32,22 @@ import type { CatalogProvider } from "./models.js";
  */
 export const MANUAL_CATALOG: readonly CatalogProvider[] = [
   {
+    // OpenAI's own logo and key come from the generated provider; these
+    // are only the ids it shipped after the snapshot. GPT-6.2 Astra and
+    // Sol were released on 2026-11-17 at $8/$40 and $2/$10 per million
+    // tokens. GPT-6.3 Astra reached the API on 2026-12-11 with no price
+    // published yet, so it records no cost.
+    id: "openai",
+    name: "OpenAI",
+    env: ["OPENAI_API_KEY"],
+    logo: "",
+    models: [
+      { id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", cost: { input: 8, output: 40 } },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", cost: { input: 2, output: 10 } },
+    ],
+  },
+  {
     id: "deepseek",
     name: "DeepSeek",
     env: ["DEEPSEEK_API_KEY"],

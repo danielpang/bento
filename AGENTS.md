@@ -1244,6 +1244,29 @@ that cannot close. The feeder's exit is also waited on for at most
 unbounded wait there is what kept even the command timeout from
 ending the run.
 
+## A harness's models come from its own CLI, once a day
+
+The catalog trails releases, and a model a CLI already serves could not
+be picked. So, as T3 Code and Paseo do, a local server on the local
+process driver asks the CLI (`apps/server/src/agent-models.ts`,
+`GET /api/catalog/models/:cli`), because only there is the CLI it asks
+the one a run gets:
+Claude Code's control protocol answers `initialize` with its models,
+Codex's app server answers `model/list`, opencode and pi print theirs.
+Each answer replaces the catalog's list for the providers the CLI named;
+the ones Bento routes a tool to (OpenRouter, Ollama, Gateway) keep the
+catalog's. Cursor, pool, dsh, Antigravity, Muse and fx have no listing
+we could verify and are the catalog alone, as is every tool under
+Docker (the image's CLI, not the host's) or on a hosted server. A list
+is kept a day per process and merged into the catalog as it is served;
+a failed ask keeps the last good list and asks again after ten minutes. A new
+lister must be checked against the real CLI first, as these were.
+
+A typed model the harness cannot run is refused by `checkAgentPairing`,
+which also reads a bare id's family (`gpt-`, `claude-`, `gemini-`) for a
+model newer than the catalog, so `gpt-6.2` on Claude Code is refused
+before a sandbox starts. The pickers do not offer it at all.
+
 ## Queue workers poll slowly on purpose
 
 pg-boss has no push, so every idle worker costs a query per poll. The

@@ -1,7 +1,7 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { BentoClient } from "@bento/api-client";
-import { MODEL_GUIDANCE, modelStringFor, providersForCli, sessionTitle, type AgentCli } from "@bento/core";
+import { MODEL_GUIDANCE, checkAgentPairing, modelStringFor, providersForCli, sessionTitle, type AgentCli, type CatalogProvider } from "@bento/core";
 import { growComposer, SendMark } from "./ChatComposer.js";
 import { CheckMark } from "./SwarmMarks.js";
 import { DropdownMark } from "./DropdownMark.js";
@@ -29,9 +29,13 @@ interface ModelOption {
   provider: string;
 }
 
-/** The models a harness can run, as the model string the harness takes. */
-function modelOptionsFor(cli: AgentCli): ModelOption[] {
-  return providersForCli(cli).flatMap((provider) =>
+/**
+ * The models a harness can run, as the model string the harness takes:
+ * the server's list for it (what the CLI itself reported, on a local
+ * server) once it has answered, the bundled catalog until then.
+ */
+function modelOptionsFor(cli: AgentCli, providers: readonly CatalogProvider[] = providersForCli(cli)): ModelOption[] {
+  return providers.flatMap((provider) =>
     provider.models.map((model) => ({
       value: modelStringFor(cli, provider.id, model.id),
       name: model.name,
@@ -101,7 +105,21 @@ export function SessionComposer({
     growComposer(input.current);
   }, [prompt]);
 
-  const models = useMemo(() => modelOptionsFor(cli), [cli]);
+  const [listed, setListed] = useState<{ cli: AgentCli; providers: CatalogProvider[] } | null>(null);
+  useEffect(() => {
+    let current = true;
+    client
+      .getAgentModels(cli)
+      .then((answer) => current && setListed({ cli, providers: answer.providers }))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [client, cli]);
+  const models = useMemo(
+    () => modelOptionsFor(cli, listed?.cli === cli ? listed.providers : undefined),
+    [cli, listed],
+  );
   const harness = HARNESSES.find((h) => h.value === cli);
   const ready = !busy && prompt.trim() !== "" && (!startNow || model.trim() !== "");
   const modifier = sendModifierName(isApplePlatform());
@@ -271,7 +289,7 @@ export function SessionComposer({
               </Menu.Portal>
             </Menu.Root>
 
-            <ModelPicker models={models} value={model} onChange={setModel} disabled={busy} />
+            <ModelPicker cli={cli} models={models} value={model} onChange={setModel} disabled={busy} />
             </>
             )}
 
@@ -317,11 +335,13 @@ export function SessionComposer({
  * because model names change faster than this app ships.
  */
 function ModelPicker({
+  cli,
   models,
   value,
   onChange,
   disabled,
 }: {
+  cli: AgentCli;
   models: ModelOption[];
   value: string;
   onChange: (model: string) => void;
@@ -336,7 +356,11 @@ function ModelPicker({
   );
   const listed = models.find((m) => m.value === value);
   const typed = query.trim();
-  const offerTyped = typed !== "" && !models.some((m) => m.value === typed);
+  const unlisted = typed !== "" && !models.some((m) => m.value === typed);
+  // A typed id this harness cannot run (gpt-6.2 on Claude Code) is not
+  // offered at all; the reason takes its row.
+  const refusal = unlisted ? checkAgentPairing(cli, typed) : null;
+  const offerTyped = unlisted && refusal?.status !== "impossible";
 
   return (
     <Menu.Root
@@ -410,7 +434,8 @@ function ModelPicker({
                 <Menu.ItemIndicator className="swarm-agent-check"><CheckMark /></Menu.ItemIndicator>
               </Menu.RadioItem>
             ))}
-            {matches.length === 0 && !offerTyped && <p className="swarm-agent-none">No model matches.</p>}
+            {refusal?.status === "impossible" && <p className="swarm-agent-none">{refusal.detail}</p>}
+            {matches.length === 0 && !offerTyped && refusal?.status !== "impossible" && <p className="swarm-agent-none">No model matches.</p>}
           </Menu.RadioGroup>
         </Menu.Content>
       </Menu.Portal>

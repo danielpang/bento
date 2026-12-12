@@ -331,7 +331,12 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
 
   // The model catalog is the same for everyone and carries no tenant
   // data, so it sits outside the authenticated routes.
-  app.route("/api/catalog", catalogRoutes());
+  // Only a local server whose agents run on this machine asks their CLIs;
+  // see agent-models.ts.
+  app.route(
+    "/api/catalog",
+    catalogRoutes({ askClis: ctx.env.BENTO_MODE === "local" && ctx.drivers?.default?.provider === "local-process" }),
+  );
 
   // The invitation email's pre-session read: who was invited, which
   // team, and whether that address already has an account. Public on

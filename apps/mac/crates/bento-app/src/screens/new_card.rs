@@ -4,13 +4,14 @@
 
 use bento_client::{NewSession, StartedSession};
 use rune::{El, KeyEvent, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Kit, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{Kit, SegmentedControl, Select, TextArea};
 
 use crate::data::{self, err};
 use crate::icons;
 use crate::metal;
 use crate::pages::sessions::{HARNESSES, starting_model};
 use crate::screens::card::{Msg, StartNow};
+use crate::screens::model_picker;
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
@@ -146,15 +147,19 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_close(|s: &mut State| start_now(s).harness_open = false)
             .on_choose(|s: &mut State, v: &str, _: &mut Tx| pick_harness(s, v))
             .build(k, layer);
-        let model = TextInput::new(&now.model)
-            .label("Model")
-            .placeholder("Model id")
-            .width(Some(190.0))
-            .disabled(form.busy)
-            .on_edit(|s: &mut State| &mut start_now(s).model)
-            .on_submit(go)
-            .build(k)
-            .key("new-card-model");
+        let model = model_picker::picker(
+            "new-card-model",
+            s,
+            now.cli,
+            now.model.text.trim(),
+            &now.models,
+            |s: &mut State| &mut start_now(s).models,
+            170.0,
+            form.busy,
+            |s: &mut State, v: &str, _: &mut Tx| start_now(s).model = TextEdit::new(v),
+            k,
+            layer,
+        );
         controls = controls.child(harness).child(model);
     }
     let send = if now.on { "Start agent" } else { "Add card" };

@@ -1,9 +1,9 @@
 //! The Sessions page's panes: the list, an open conversation, the composer, and the inspector.
 
 use bento_client::{FeatureStatus, ProjectSession, PullRequest, RunStatus};
-use rune::{Cx, El, Key, ScrollSpec, Tx, col, el, row, spacer};
+use rune::{Cx, El, Key, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
-use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea};
 
 use super::{Compose, HARNESSES, List, Open, Pane, StopDoes, ago, feature_word, initials, now_unix, run_words, token_count};
 use crate::icons;
@@ -42,7 +42,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
     let alone = p.alone();
     let pane = match (&p.compose, &p.open) {
-        (Some(c), _) => Some(composer(c, alone, t, k, layer)),
+        (Some(c), _) => Some(composer(s, c, alone, t, k, layer)),
         (None, Some(o)) => Some(session(s, o, t, k)),
         _ => None,
     };
@@ -359,7 +359,7 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     col().key("session-composer-box").w_full().items_center().border_sides([0.0, 0.0, 0.0, 0.0], t.line).child(c)
 }
 
-fn composer(c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let start = |s: &mut State, _: &mut Tx| super::start(s);
     let prompt = TextArea::new(&c.prompt)
         .label("Message")
@@ -385,15 +385,19 @@ fn composer(c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) 
         .on_close(|s: &mut State| compose_mut(s).harness_open = false)
         .on_choose(|s: &mut State, v: &str, _: &mut Tx| super::pick_harness(s, v))
         .build(k, layer);
-    let model = TextInput::new(&c.model)
-        .label("Model")
-        .placeholder("Type a model id")
-        .width(Some(220.0))
-        .disabled(c.busy)
-        .on_edit(|s: &mut State| &mut compose_mut(s).model)
-        .on_submit(start)
-        .build(k)
-        .key("compose-model");
+    let model = crate::screens::model_picker::picker(
+        "compose-model",
+        s,
+        c.cli,
+        c.model.text.trim(),
+        &c.models,
+        |s: &mut State| &mut compose_mut(s).models,
+        190.0,
+        c.busy,
+        |s: &mut State, v: &str, _: &mut Tx| compose_mut(s).model = TextEdit::new(v),
+        k,
+        layer,
+    );
     let tool_key = |name: &str| label(name.to_owned(), 11.5, 500.0, t.faint);
     let mut tools = row()
         .w_full()

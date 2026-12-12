@@ -180,6 +180,7 @@ pub struct Compose {
     pub cli: &'static str,
     pub model: TextEdit,
     pub harness_open: bool,
+    pub models: rune_kit::ComboboxState,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -190,7 +191,7 @@ impl Compose {
         let cli = recent.and_then(|(cli, _)| HARNESSES.iter().find(|h| h.0 == cli)).map_or(HARNESSES[0].0, |h| h.0);
         let mut prompt = TextEdit::new("");
         prompt.focused = true;
-        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), harness_open: false, busy: false, error: None }
+        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), harness_open: false, models: Default::default(), busy: false, error: None }
     }
 
     pub fn label(&self) -> &'static str {

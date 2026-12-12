@@ -44,12 +44,13 @@ pub struct StartNow {
     pub cli: &'static str,
     pub model: TextEdit,
     pub harness_open: bool,
+    pub models: rune_kit::ComboboxState,
 }
 
 impl Default for StartNow {
     fn default() -> Self {
         let cli = crate::pages::sessions::HARNESSES[0].0;
-        StartNow { on: false, cli, model: TextEdit::new(crate::pages::sessions::starting_model(cli, None)), harness_open: false }
+        StartNow { on: false, cli, model: TextEdit::new(crate::pages::sessions::starting_model(cli, None)), harness_open: false, models: Default::default() }
     }
 }
 

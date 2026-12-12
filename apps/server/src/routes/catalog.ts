@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { MODEL_CATALOG } from "@bento/core";
+import { MODEL_CATALOG, agentCli } from "@bento/core";
+import { AgentModelLists } from "../agent-models.js";
 
 /**
  * The provider and model choices, served rather than bundled.
@@ -18,7 +19,23 @@ import { MODEL_CATALOG } from "@bento/core";
  * as every provider quotes them. They are public for the same reason
  * the names are: a published price is not anybody's secret.
  */
-export function catalogRoutes() {
+export function catalogRoutes(options: { askClis: boolean }) {
+  const lists = new AgentModelLists(options.askClis);
   return new Hono()
-    .get("/models", (c) => c.json(MODEL_CATALOG));
+    .get("/models", (c) => c.json(MODEL_CATALOG))
+    /**
+     * The models one coding agent offers, as its own CLI lists them where
+     * it can, else the catalog (see agent-models.ts). Public like the
+     * catalog: the same list of names for everyone. `?refresh=1` asks the
+     * CLI again, at most once a minute, and only for the console or an
+     * app: a page on another site could otherwise start CLIs on this
+     * machine at will, since the route needs no sign in.
+     */
+    .get("/models/:cli", async (c) => {
+      const cli = agentCli.safeParse(c.req.param("cli"));
+      if (!cli.success) return c.json({ error: "not found" }, 404);
+      const site = c.req.header("sec-fetch-site");
+      const ownSite = site === undefined || site === "same-origin" || site === "same-site" || site === "none";
+      return c.json(await lists.get(cli.data, ownSite && c.req.query("refresh") === "1"));
+    });
 }

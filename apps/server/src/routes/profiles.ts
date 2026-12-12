@@ -247,8 +247,11 @@ export function profileRoutes(ctx: AppContext) {
 
       const cli = body.cli ?? existing.cli;
       const model = body.model ?? existing.model;
-      const pairing = checkAgentPairing(cli, model);
-      if (pairing.status === "impossible") {
+      // Only a change of tool or model is judged. A pairing saved under
+      // an older, looser rule must still be renameable, and its runs say
+      // whether it works.
+      const pairing = cli !== existing.cli || model !== existing.model ? checkAgentPairing(cli, model) : null;
+      if (pairing?.status === "impossible") {
         return c.json({ error: pairing.detail, cli, model }, 400);
       }
 

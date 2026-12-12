@@ -476,6 +476,41 @@ function providerOfModel(model: string): CatalogProvider | undefined {
 }
 
 /**
+ * The model families whose maker a bare id names, newest releases
+ * included: the catalog trails releases by days or weeks, and a model
+ * it has not listed yet still says whose it is. `gpt-6.2` is OpenAI's
+ * whether or not the snapshot has heard of it, so Claude Code cannot
+ * run it. Only bare, untagged ids: a slash is a provider or a router,
+ * which providerForProfile already reads.
+ */
+const MODEL_FAMILIES: readonly (readonly [RegExp, string])[] = [
+  [/^(gpt-|chatgpt-|o[1-9](-|$)|codex-)/, "openai"],
+  [/^claude-/, "anthropic"],
+  [/^(gemini-|gemma-)/, "google"],
+  [/^grok-/, "xai"],
+  [/^deepseek-/, "deepseek"],
+];
+
+/**
+ * The provider a bare model id's family belongs to, when its name says
+ * so. A tool whose own providers list that family already (Antigravity
+ * serves gemini- ids under its own provider, Cursor serves claude- ids)
+ * is not told it belongs elsewhere.
+ */
+export function providerOfFamily(model: string, allowed: readonly CatalogProvider[] = []): CatalogProvider | undefined {
+  // A tag (deepseek-r1:8b, gpt-oss:20b) is a model pulled onto a server
+  // of someone's own, reached through a base URL Bento cannot see, so it
+  // names no maker's API.
+  if (model.includes("/") || model.includes(":")) return undefined;
+  const family = MODEL_FAMILIES.find(([pattern]) => pattern.test(model));
+  if (!family) return undefined;
+  // Ollama's bare ids reuse other makers' names (gpt-oss, deepseek-v4),
+  // and only its ollama/ prefix sends a run there.
+  if (allowed.some((p) => p.id !== "ollama" && p.models.some((m) => family[0].test(m.id)))) return undefined;
+  return MODEL_CATALOG.find((p) => p.id === family[1]);
+}
+
+/**
  * Checks a coding agent against a model, so an impossible pairing is
  * caught where it is chosen rather than inside a sandbox thirty seconds
  * into a run.
@@ -514,7 +549,7 @@ export function checkAgentPairing(cli: string, model: string): AgentPairing {
     // unlisted OpenRouter id. An ollama/ string reaches this point only
     // on a tool Bento does not point at Ollama, where it names nothing
     // Bento can judge.
-    const elsewhere = providerOfModel(model);
+    const elsewhere = providerOfModel(model) ?? providerOfFamily(model, allowed);
     if (elsewhere && elsewhere.id !== "ollama" && !allowed.some((p) => p.id === elsewhere.id)) {
       const reachable = allowed.map((p) => p.name).join(", ");
       return {
