@@ -18,9 +18,25 @@ pub fn is_empty(c: &FeatureChanges) -> bool {
     c.repositories.iter().all(|r| r.files.is_empty())
 }
 
+/// A patch's files, each hunk without the enclosing function git names after its `@@` range:
+/// the kit draws that header on one line, which a side pane cut off mid word.
+pub fn parse(patch: &str) -> Vec<diff::FileDiff> {
+    let mut files = diff::parse(patch);
+    for h in files.iter_mut().flat_map(|f| f.hunks.iter_mut()) {
+        h.section.clear();
+    }
+    files
+}
+
+/// A diff that wraps its long lines, as both side panes show one.
+pub fn wrapped(mut d: DiffState) -> DiffState {
+    d.set_wrap(true);
+    d
+}
+
 /// Puts the changes' diff in `state`, keeping how it is shown when it already held one.
 pub fn show(state: &mut DiffState, c: &FeatureChanges) {
-    let files = c.repositories.iter().flat_map(|r| diff::parse(&r.diff)).collect::<Vec<_>>();
+    let files = c.repositories.iter().flat_map(|r| parse(&r.diff)).collect::<Vec<_>>();
     if state.files().is_empty() {
         let wrap = state.wrap();
         *state = DiffState::new(files);

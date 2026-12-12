@@ -232,7 +232,7 @@ impl Default for PageState {
             board_seen: 0,
             open: None,
             compose: None,
-            diff: DiffState::default(),
+            diff: drawer::changes::wrapped(DiffState::default()),
         }
     }
 }
@@ -320,7 +320,7 @@ pub fn open_session(s: &mut State, feature: &str) {
     }
     s.conn.release(Screen::Sessions, Some("run"));
     s.sessions.open = Some(Open::new(feature));
-    s.sessions.diff = DiffState::default();
+    s.sessions.diff = drawer::changes::wrapped(DiffState::default());
     load_detail(s, feature);
     load_changes(s, feature);
     s.conn.spawn(|c| Msg::CanPublish(c.github_status().ok().map(|g| g.can_publish)));

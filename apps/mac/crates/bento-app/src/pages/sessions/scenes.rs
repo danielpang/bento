@@ -1,7 +1,7 @@
 //! Headless fixture scenes. Nothing here reaches a server.
 
 use bento_client::{AgentEvent, AgentProfile, FeatureChanges, FeatureDetail, MessageRole, ProjectSession, RunStatus, ToolPhase};
-use rune_kit::diff::{self, DiffState};
+use rune_kit::diff::DiffState;
 use serde_json::json;
 
 use super::{Compose, List, Open, Pane};
@@ -115,7 +115,7 @@ fn open(s: &mut State, status: &str, live: bool) {
         Transcript { feature: "webhooks".into(), blocks: vec![first, Block { agent: "Software Engineer".into(), status: RunStatus::Succeeded, continues: true, entries }], ..Transcript::default() }
     };
     o.streaming = live.then(|| "run-webhooks".into());
-    s.sessions.diff = DiffState::new(diff::parse(DIFF));
+    s.sessions.diff = crate::screens::drawer::changes::wrapped(DiffState::new(crate::screens::drawer::changes::parse(DIFF)));
     o.changes = Some(changes);
     s.sessions.open = Some(o);
 }
