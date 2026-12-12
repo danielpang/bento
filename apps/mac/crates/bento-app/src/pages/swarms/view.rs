@@ -438,7 +438,7 @@ fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
     }
     head = head.child(stats(s, d, t));
 
-    let tree = tree(s, d, t);
+    let tree = tree(s, d, t, k);
     col()
         .key("swarm")
         .w_full()
@@ -476,8 +476,11 @@ fn stats(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
     r.child(stat("Agents", planner, worker, t))
 }
 
-fn tree(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
+fn tree(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
     let mut c = col().key("tree").w_full().gap(6.0).pr(4.0).child(planner_card(s, d, t));
+    if let Some(prs) = super::publish::card(s, d, super::publish_shown(s), t, k) {
+        c = c.child(prs.mt(4.0));
+    }
     let rows = visible_rows(d, &s.swarms.toggled);
     let compact = d.tasks.len() > 12;
     if rows.is_empty() {

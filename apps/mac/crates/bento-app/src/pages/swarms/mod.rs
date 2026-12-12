@@ -6,10 +6,11 @@
 mod create;
 mod drawer;
 mod fixtures;
+mod publish;
 mod view;
 mod words;
 
-use bento_client::{AgentEvent, AgentProfile, MessageReceipt, MessageRole, RunStatus, RunUpdate, SwarmDetail, SwarmRow, SwarmUpdate, TaskDetail};
+use bento_client::{AgentEvent, AgentProfile, MessageReceipt, MessageRole, PublishMode, SwarmPublishOutcome, RunStatus, RunUpdate, SwarmDetail, SwarmRow, SwarmUpdate, TaskDetail};
 use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::Kit;
 
@@ -87,8 +88,17 @@ pub struct PageState {
     confirm: Option<Confirm>,
     /// The task whose ⋯ menu is open.
     more: Option<String>,
+    /// The publish started here: the swarm, the mode still in flight, then what it opened.
+    publish: Option<Publish>,
     /// Seconds on the frame clock the elapsed figures were last drawn at.
     ticked: f64,
+}
+
+/// A publish this person started from the swarm's page, as the console keeps one.
+pub struct Publish {
+    pub swarm: String,
+    pub in_flight: Option<PublishMode>,
+    pub outcome: Option<SwarmPublishOutcome>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +129,7 @@ pub enum Msg {
     Messaged { swarm: String, task: Option<String>, result: Result<MessageReceipt, String> },
     /// The new swarm's id.
     Created(Result<String, String>),
+    Published { swarm: String, result: Result<SwarmPublishOutcome, String> },
 }
 
 impl PageState {
@@ -311,6 +322,24 @@ pub fn act(s: &mut State, act: Act, task: Option<String>) {
     s.swarms.busy = started;
 }
 
+/// Opens the swarm's pull requests, combined or stacked, and keeps what came back to show.
+pub fn publish(s: &mut State, mode: PublishMode) {
+    let Some(swarm) = s.swarms.open.clone() else { return };
+    if s.swarms.busy {
+        return;
+    }
+    let (sw, id) = (swarm.clone(), swarm.clone());
+    if s.conn.spawn(move |c| Msg::Published { swarm: sw, result: c.publish_swarm(&swarm, mode).map_err(data::err) }) {
+        s.swarms.busy = true;
+        s.swarms.publish = Some(Publish { swarm: id, in_flight: Some(mode), outcome: None });
+    }
+}
+
+/// The publish to show on the open swarm, if it was started there.
+pub fn publish_shown(s: &State) -> Option<&Publish> {
+    s.swarms.publish.as_ref().filter(|p| s.swarms.open.as_deref() == Some(p.swarm.as_str()))
+}
+
 pub fn send_planner(s: &mut State) {
     let text = s.swarms.planner_text.text.trim().to_owned();
     let Some(swarm) = s.swarms.open.clone() else { return };
@@ -459,6 +488,20 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Created(result) => create::created(s, result),
+        Msg::Published { swarm, result } => {
+            s.swarms.busy = false;
+            match result {
+                Ok(outcome) => s.swarms.publish = Some(Publish { swarm: swarm.clone(), in_flight: None, outcome: Some(outcome) }),
+                Err(e) => {
+                    s.swarms.publish = None;
+                    s.toast(e);
+                }
+            }
+            // A publish cut off after GitHub opened the pull request still opened it.
+            if s.swarms.open.as_deref() == Some(&swarm) {
+                load_detail(s);
+            }
+        }
         Msg::Messaged { swarm, task, result } => {
             s.swarms.busy = false;
             let here = s.swarms.open.as_deref() == Some(&swarm);

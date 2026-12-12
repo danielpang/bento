@@ -21,6 +21,9 @@ pub const SCENES: &[Scene] = &[
     ("swarms/task-menu", task_menu),
     ("swarms/confirm", confirm),
     ("swarms/big", big),
+    ("swarms/published", published),
+    ("swarms/stacked", stacked),
+    ("swarms/publish-outcome", publish_outcome),
     ("swarms/paused", paused),
     ("swarms/new", new),
     ("swarms/new-typed", new_typed),
@@ -183,6 +186,45 @@ fn detail(s: &mut State) {
         {"sha": "9f1c2ab77", "subject": "Cover cursors from another run in the matrix", "at": AGO}
     ]})).unwrap())));
     s.swarms.output = Some(worker_output());
+}
+
+/// One pull request of the swarm's branch, open on GitHub.
+fn published(s: &mut State) {
+    detail(s);
+    let Load::Ready(d) = &mut s.swarms.detail else { return };
+    d.pull_requests = serde_json::from_value(json!([
+        {"id": "pr1", "repoUrl": "https://github.com/acme/bento", "number": 431, "url": "https://github.com/acme/bento/pull/431"}
+    ]))
+    .unwrap();
+}
+
+/// A stack of one pull request per task, with a task committed since.
+fn stacked(s: &mut State) {
+    detail(s);
+    let Load::Ready(d) = &mut s.swarms.detail else { return };
+    let repo = "https://github.com/acme/bento";
+    for (i, (id, n)) in [("codec", 428), ("query", 429)].into_iter().enumerate() {
+        let t = d.tasks.iter_mut().find(|t| t.id == id).unwrap();
+        t.flags = json!({
+            "landedHeads": {repo: format!("{i}abc")},
+            "pullRequests": {repo: {"number": n, "url": format!("{repo}/pull/{n}")}}
+        });
+    }
+    d.tasks.iter_mut().find(|t| t.id == "route").unwrap().flags = json!({"landedHeads": {repo: "2abc"}});
+}
+
+/// What a publish started here opened.
+fn publish_outcome(s: &mut State) {
+    published(s);
+    s.swarms.publish = Some(super::Publish {
+        swarm: "cursor".into(),
+        in_flight: None,
+        outcome: Some(serde_json::from_value(json!({
+            "pullRequests": [{"name": "bento", "prNumber": 431, "url": "https://github.com/acme/bento/pull/431"}],
+            "failures": [{"name": "docs", "reason": "GitHub refused the push: the branch is protected."}],
+            "behind": false
+        })).unwrap()),
+    });
 }
 
 fn planner(s: &mut State) {
