@@ -1,3 +1,4 @@
+import { plannerSessionStillThere } from "./swarm/planner-session.js";
 import { hasPersonalKeys } from "../agent-accounts/credentials.js";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
@@ -920,6 +921,21 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       sessionId: run.cliSessionId,
       cwd: workdir,
     });
+  }
+
+  /**
+   * A planner run resumes the planner's session (plannerSessionToCarry),
+   * and the session is a file in the swarm's machine. A machine made
+   * again since does not have it, so the file is looked for first, and
+   * a run that would have failed at the resume goes in fresh instead,
+   * with the opening prompt every planner run used to get.
+   */
+  if (run.cliSessionId && subject.kind === "swarm" && run.role === "planner") {
+    const there = await plannerSessionStillThere({ driver, handle, adapter, sessionId: run.cliSessionId, cwd: workdir });
+    if (!there) {
+      await ctx.db.update(agentRuns).set({ cliSessionId: null }).where(eq(agentRuns.id, runId));
+      run.cliSessionId = null;
+    }
   }
 
   /**
@@ -1948,7 +1964,7 @@ async function liveConversationFor(
       idleSec: liveIdleSeconds({ configured: ctx.env.BENTO_LIVE_IDLE_SEC, provider: driver.provider }),
     });
   }
-  return swarmLiveConversation(ctx, subject);
+  return swarmLiveConversation(ctx, subject, driver.provider);
 }
 
 async function buildRunCommand(

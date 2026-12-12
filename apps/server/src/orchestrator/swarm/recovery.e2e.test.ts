@@ -15,6 +15,9 @@ import {
 } from "@bento/db";
 import { LocalProcessDriver, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import { singleDriver } from "../sandbox-driver.js";
+import { startRunIfIdle } from "../start-run.js";
+import { claudeCodeAdapter } from "@bento/agents";
+import { plannerSessionStillThere } from "./planner-session.js";
 import type { AppContext } from "../../context.js";
 import { EventBus, type BoardEvent } from "../../events.js";
 import { loadEnv } from "../../env.js";
@@ -779,4 +782,67 @@ test("a run whose machine is up, is unreachable, or spoke recently is left alone
     const [row] = await db.select().from(agentRuns).where(eq(agentRuns.id, run.id));
     assert.equal(row!.status, "running");
   }
+});
+
+/**
+ * A planner is one conversation: each planner run resumes the session
+ * the one before it left, whichever door starts it, so a wake is the
+ * next message rather than a cold start with the opening prompt. Only
+ * for the same agent, on a tool whose session record can be looked for
+ * in the machine first, and never a session a run already failed to open.
+ */
+test("a planner run continues the session of the planner run before it", async () => {
+  const CLAUDE = "66666666-6666-6666-6666-666666666666";
+  const OTHER = "77777777-7777-7777-7777-777777777777";
+  await pool.query(
+    `insert into agent_profiles (id,owner_id,organization_id,name,cli,model) values
+       ($1,'u1',null,'Planner','claude-code','claude-sonnet-5'), ($2,'u1',null,'Other','claude-code','claude-sonnet-5')
+     on conflict (id) do nothing`,
+    [CLAUDE, OTHER],
+  );
+  const swarm = await makeSwarm();
+  const plan = async (agentProfileId: string, ended: { cliSessionId?: string; error?: string }) => {
+    const run = await startRunIfIdle(db, { type: "swarm", swarmId: swarm.id, role: "planner", agentProfileId, prompt: "wake", executor: "server" });
+    assert.ok(run !== "busy" && run !== "gone" && typeof run === "object" && "id" in run, "the planner run started");
+    await db
+      .update(agentRuns)
+      .set({ status: ended.error ? "failed" : "succeeded", endedAt: new Date(), ...ended })
+      .where(eq(agentRuns.id, run.id));
+    return run;
+  };
+
+  const first = await plan(CLAUDE, { cliSessionId: "sess-1" });
+  assert.equal(first.cliSessionId, null, "the first plan has nothing to continue");
+  const second = await plan(CLAUDE, { cliSessionId: "sess-1" });
+  assert.equal(second.cliSessionId, "sess-1", "a wake resumes the planner's session");
+
+  // A tool with no readable session record cannot be checked, so it starts fresh.
+  const fake = await plan(PROFILE, { cliSessionId: "fake-session-1" });
+  assert.equal(fake.cliSessionId, null);
+  assert.equal((await plan(PROFILE, {})).cliSessionId, null);
+
+  // Another agent is another conversation.
+  await plan(CLAUDE, { cliSessionId: "sess-2" });
+  assert.equal((await plan(OTHER, { cliSessionId: "sess-3" })).cliSessionId, null);
+
+  // A session a run could not open is not handed to the next one.
+  await plan(OTHER, { cliSessionId: "sess-3", error: "No conversation found with session ID: sess-3" });
+  assert.equal((await plan(OTHER, {})).cliSessionId, null);
+});
+
+test("a planner's session is looked for in its machine before it is resumed", async () => {
+  const answering = (exitCode: number, stdout: string): SandboxDriver =>
+    ({
+      async *exec() {
+        if (stdout) yield { kind: "stdout" as const, data: stdout };
+        yield { kind: "exit" as const, exitCode };
+      },
+    }) as unknown as SandboxDriver;
+  const ask = (driver: SandboxDriver, sessionId = "sess-1") =>
+    plannerSessionStillThere({ driver, handle: {} as SandboxHandle, adapter: claudeCodeAdapter, sessionId, cwd: "/work" });
+  assert.equal(await ask(answering(0, '{"type":"user"}\n')), true);
+  assert.equal(await ask(answering(1, "")), false, "no file: the run goes in fresh");
+  assert.equal(await ask(answering(0, "")), false);
+  assert.equal(await ask(answering(-1, "")), true, "a dropped connection is not an answer");
+  assert.equal(await ask(answering(0, "x"), "bad id; rm"), false);
 });

@@ -114,6 +114,21 @@ export function liveIdleSeconds(input: { configured?: number | undefined; provid
   return input.provider === "local-process" || input.provider === "docker" ? LOCAL_LIVE_IDLE_SEC : HOSTED_LIVE_IDLE_SEC;
 }
 
+/** How long a hosted planner waits between turns: short, because the swarm's machine bills while it does. */
+export const HOSTED_PLANNER_HOLD_SEC = 180;
+
+/**
+ * How long a held planner waits for the next report or message, in
+ * seconds. The same rule as liveIdleSeconds, for the same reason: on
+ * the person's own machine the wait costs nothing, and a worker takes
+ * far longer than three minutes, so a local planner waits half an hour
+ * and is usually still there when its workers report.
+ */
+export function plannerHoldSeconds(input: { configured?: number | undefined; provider: string }): number {
+  if (input.configured !== undefined) return input.configured;
+  return input.provider === "local-process" || input.provider === "docker" ? LOCAL_LIVE_IDLE_SEC : HOSTED_PLANNER_HOLD_SEC;
+}
+
 /**
  * Whether a swarm planner's live session stays open after a finished
  * turn, so the next report from a worker, and the next message from a

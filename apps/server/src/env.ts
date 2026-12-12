@@ -105,9 +105,11 @@ const envSchema = z.object({
    * message, in seconds. The hold keeps the swarm's machine awake, so
    * it is re-armed after every turn only while a leaf is assigned or
    * being worked, and ends before the run limit. 0 closes the planner
-   * after every turn, which is the one-run-per-wake behaviour.
+   * after every turn, which is the one-run-per-wake behaviour. Unset,
+   * it follows the sandbox (plannerHoldSeconds): half an hour on this
+   * machine or its Docker, three minutes on a hosted one.
    */
-  BENTO_SWARM_PLANNER_HOLD_SEC: z.coerce.number().int().min(0).default(180),
+  BENTO_SWARM_PLANNER_HOLD_SEC: z.coerce.number().int().min(0).optional(),
 
   /** Required in multi mode. Generate with: openssl rand -hex 32 */
   BETTER_AUTH_SECRET: z.string().optional(),

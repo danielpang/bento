@@ -8,6 +8,7 @@ import {
   quietRunMessage,
   continuedRunIds,
   liveIdleSeconds,
+  plannerHoldSeconds,
   withoutBootSteps,
   shouldHoldLiveSession,
   shouldHoldPlannerSession,
@@ -244,4 +245,14 @@ test("a continued run's boot steps are dropped, except while it is still coming 
   // A line somebody should keep reading is not a step and stays.
   const warned = [step("Starting sandbox."), said("system", "Failed to provision sandbox, retrying."), step("Starting sandbox.")];
   assert.deepEqual(withoutBootSteps(warned, true), [said("system", "Failed to provision sandbox, retrying.")]);
+});
+
+test("a planner is held half an hour on the person's own machine and three minutes on a hosted one", () => {
+  assert.equal(plannerHoldSeconds({ provider: "docker" }), 1800);
+  assert.equal(plannerHoldSeconds({ provider: "local-process" }), 1800);
+  assert.equal(plannerHoldSeconds({ provider: "sprite" }), 180);
+  assert.equal(plannerHoldSeconds({ provider: "modal" }), 180);
+  // A configured value is the answer everywhere, zero included.
+  assert.equal(plannerHoldSeconds({ configured: 0, provider: "docker" }), 0);
+  assert.equal(plannerHoldSeconds({ configured: 600, provider: "sprite" }), 600);
 });

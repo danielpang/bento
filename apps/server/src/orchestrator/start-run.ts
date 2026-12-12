@@ -5,6 +5,7 @@ import type { Entitlements } from "../context.js";
 import { personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
 import { pinPersonalCredentials } from "../agent-accounts/credentials.js";
 import { budgetRefusal } from "./swarm/ledger.js";
+import { plannerSessionToCarry } from "./swarm/planner-session.js";
 
 type AgentRun = typeof agentRuns.$inferSelect;
 /**
@@ -383,7 +384,16 @@ async function insertSwarmRun(
   const refused = await computeRefusalFor(swarm, entitlements);
   if (refused) return refused;
 
-  const [run] = await tx.insert(agentRuns).values(values).returning();
+  /*
+   * A planner run continues the conversation the planner run before it
+   * left, whichever door starts it (a wake, a restart, a retry, a
+   * reopen), so the rule is here rather than at each of them.
+   */
+  const cliSessionId =
+    values.role === "planner" && !values.cliSessionId
+      ? await plannerSessionToCarry(tx, { swarmId: values.swarmId, agentProfileId: values.agentProfileId })
+      : (values.cliSessionId ?? null);
+  const [run] = await tx.insert(agentRuns).values({ ...values, cliSessionId }).returning();
   if (!run) throw new Error("run insert returned no row");
   return run;
 }

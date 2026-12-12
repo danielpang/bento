@@ -1,5 +1,5 @@
 import { and, eq, inArray } from "drizzle-orm";
-import { shouldHoldPlannerSession } from "@bento/core";
+import { plannerHoldSeconds, shouldHoldPlannerSession } from "@bento/core";
 import { swarmTasks, swarms } from "@bento/db";
 import type { AppContext } from "../../context.js";
 import type { LiveConversation } from "../live-session.js";
@@ -121,11 +121,16 @@ export function workerConversation(
 export async function swarmLiveConversation(
   ctx: AppContext,
   subject: SwarmSubject,
+  /** The sandbox provider the run is on, which decides how long a planner is held. */
+  provider: string,
 ): Promise<LiveConversation | null> {
   const { run, task } = subject;
   if (run.role !== "planner" && !(run.role === "worker" && task)) return null;
   if (run.role === "planner") {
-    return plannerConversation(ctx, { swarmId: subject.swarm.id, idleSec: ctx.env.BENTO_SWARM_PLANNER_HOLD_SEC });
+    return plannerConversation(ctx, {
+      swarmId: subject.swarm.id,
+      idleSec: plannerHoldSeconds({ configured: ctx.env.BENTO_SWARM_PLANNER_HOLD_SEC, provider }),
+    });
   }
   return workerConversation(ctx, { taskId: task!.id, runId: run.id });
 }
