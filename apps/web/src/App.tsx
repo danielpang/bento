@@ -35,6 +35,7 @@ import { SignOutButton } from "./components/IconButtons.js";
 import { GearMark } from "./components/GearMark.js";
 import { CHANGELOG_URL } from "./changelog.js";
 import { FlagsProvider, useBetaTesters, useSwarmFlag } from "./beta.js";
+import { isTypingTarget } from "./keyboard-shortcuts.js";
 import { SwarmSubscribe, SwarmUnavailable, SwarmWaitlist, type WaitlistState } from "./components/SwarmGatePage.js";
 import { signInCallbackURL, takeWaitlistIntent } from "./swarm/waitlist-intent.js";
 import { BoardModeToggle } from "./components/BoardModeToggle.js";
@@ -599,19 +600,22 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
    * against.
    */
   const [query, setQuery] = useState("");
+  // The keys Settings lists under Keyboard shortcuts (keyboard-shortcuts.ts).
+  // N and / work for everyone; the command menu is a beta tester's.
+  // sessionsList is a dependency because N starts a session there and a
+  // card on the board, and workScreen is true on both.
   useEffect(() => {
-    if (!beta) return;
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
       if (document.querySelector('[role="dialog"]:not(.feature-drawer), [role="menu"]')) return;
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (!event.metaKey && ((event.ctrlKey && event.key === "p") || (!event.ctrlKey && (event.key === ":" || event.key === "?")))) {
+      if (isTypingTarget(event.target)) return;
+      if (beta && !event.metaKey && ((event.ctrlKey && event.key === "p") || (!event.ctrlKey && (event.key === ":" || event.key === "?")))) {
         event.preventDefault();
         setCommandsOpen(true);
         return;
       }
       if (event.metaKey || event.ctrlKey || event.shiftKey || !workScreen) return;
-      if (event.key === "n" && projectId && loadedFor === projectId) {
+      if (event.key.toLowerCase() === "n" && projectId && loadedFor === projectId) {
         event.preventDefault(); startNew();
       } else if (event.key === "/") {
         event.preventDefault(); document.querySelector<HTMLInputElement>(".search-input")?.focus();
@@ -619,7 +623,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     };
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, [beta, workScreen, projectId, loadedFor]);
+  }, [beta, workScreen, sessionsList, projectId, loadedFor]);
   /** Opened from the bottom bar and from the menu; one dialog either way. */
   const [contactOpen, setContactOpen] = useState(false);
   const [usage, setUsage] = useState<ProjectUsage | null>(null);
@@ -1499,7 +1503,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
                 New session
               </button>
             ) : (
-              <button className="btn btn-primary" title={beta ? "New card (n)" : undefined} onClick={() => setDialog("feature")}>
+              <button className="btn btn-primary" title="New card (n)" onClick={() => setDialog("feature")}>
                 New card
               </button>
             )

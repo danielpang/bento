@@ -7,6 +7,7 @@ mod config;
 mod connections;
 mod fixtures;
 mod github;
+mod keyboard;
 mod linear;
 mod local;
 mod mcp;
@@ -37,10 +38,11 @@ pub enum Section {
     Providers,
     Local,
     Appearance,
+    Shortcuts,
     Account,
 }
 
-const SECTIONS: [(Section, &str, &str); 10] = [
+const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Agents, "agents", "Agents"),
     (Section::Projects, "projects", "Projects"),
     (Section::Github, "github", "GitHub"),
@@ -50,6 +52,7 @@ const SECTIONS: [(Section, &str, &str); 10] = [
     (Section::Providers, "providers", "Providers"),
     (Section::Local, "local", "Local Bento"),
     (Section::Appearance, "appearance", "Appearance"),
+    (Section::Shortcuts, "shortcuts", "Keyboard shortcuts"),
     (Section::Account, "account", "Account"),
 ];
 
@@ -414,6 +417,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Providers => providers::view(s, t, k, layer),
         Section::Local => local::view(s, t, k, layer),
         Section::Appearance => appearance(s, t),
+        Section::Shortcuts => keyboard::view(t),
         Section::Account => crate::screens::onboarding::account(s, t, k),
     };
     confirm(s, k, layer);
@@ -575,6 +579,7 @@ const SCENES: &[Scene] = &[
     ("settings/local", fixtures::local),
     ("settings/local-changed", fixtures::local_changed),
     ("settings/appearance", fixtures::appearance),
+    ("settings/shortcuts", fixtures::shortcuts),
     ("settings/loading", fixtures::loading),
     ("settings/failed", fixtures::failed),
     ("settings/no-projects", fixtures::no_projects),
