@@ -239,7 +239,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                         .key("reject-reason"),
                 )
                 .build(k);
-            let confirm = Button::new("Reject").variant(ButtonVariant::Contrast).disabled(busy).on_press_tx(submit).build(k).key("reject-confirm");
+            let confirm = crate::screens::parts::primary("Reject", t, !(busy), submit).key("reject-confirm");
             dialog("reject-dialog", "Reject this card".into())
                 .child(col().w_full().px(16.0).child(field))
                 .child(buttons(k, busy, confirm))

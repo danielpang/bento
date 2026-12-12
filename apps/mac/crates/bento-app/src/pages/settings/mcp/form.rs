@@ -311,7 +311,7 @@ pub fn edit_dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .gap(8.0)
         .justify_end()
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(close_edit).build(k).key("mcp-edit-cancel"))
-        .child(Button::new("Save changes").variant(ButtonVariant::Contrast).disabled(!edit_ready(s, f)).on_press(submit_edit).build(k).key("mcp-edit-save"));
+        .child(crate::screens::parts::primary("Save changes", t, !(!edit_ready(s, f)), crate::screens::parts::tx(submit_edit)).key("mcp-edit-save"));
     Dialog::new("mcp-editor", f.title.clone())
         .description("A new address drops the stored credentials, so you connect again.")
         .width(520.0)

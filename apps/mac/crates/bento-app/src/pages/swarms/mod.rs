@@ -523,7 +523,7 @@ pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit) -> Option<El
         return None;
     }
     let open: Option<fn(&mut State, &mut Tx)> = s.conn.client.as_ref().map(|_| (|s: &mut State, _: &mut Tx| create::open(s)) as fn(&mut State, &mut Tx));
-    Some(view::key("New swarm", t, open).key("new-swarm"))
+    Some(icons::key(&icons::PLUS, "New swarm", crate::metal::KEY, t, open).key("new-swarm"))
 }
 
 /// The tree's rows in order, for moving the selection with the arrow keys.

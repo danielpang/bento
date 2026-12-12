@@ -309,8 +309,8 @@ pub fn show_project(s: &mut State, project: Option<String>) {
 }
 
 /// The confirm dialog, for a view outside this page that embeds one of its panels.
-pub fn confirm_over(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    confirm(s, k, layer);
+pub fn confirm_over(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
+    confirm(s, t, k, layer);
 }
 
 pub fn leave(s: &mut State) {
@@ -450,7 +450,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Shortcuts => keyboard::view(t),
         Section::Account => crate::screens::onboarding::account(s, t, k),
     };
-    confirm(s, k, layer);
+    confirm(s, t, k, layer);
     let content = col().key("settings-content").w_full().max_w(680.0).px(28.0).py(22.0).gap(14.0).child(body);
     row()
         .key("settings")
@@ -496,7 +496,7 @@ fn nav(s: &State, t: &Tokens) -> El {
     n
 }
 
-fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
+fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = &s.settings.confirm else { return };
     let busy = s.settings.busy;
     let go = |s: &mut State, _: &mut Tx| {
@@ -521,12 +521,12 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .justify_end()
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.confirm = None).build(k).key("confirm-cancel"))
         .child(
-            Button::new(c.label)
-                .variant(if c.danger { ButtonVariant::Danger } else { ButtonVariant::Contrast })
-                .disabled(busy)
-                .on_press_tx(go)
-                .build(k)
-                .key("confirm-ok"),
+            if c.danger {
+                Button::new(c.label).variant(ButtonVariant::Danger).disabled(busy).on_press_tx(go).build(k)
+            } else {
+                crate::screens::parts::primary(c.label, t, !busy, go)
+            }
+            .key("confirm-ok"),
         );
     Dialog::new("settings-confirm", c.title.clone())
         .description(c.description.clone())

@@ -106,7 +106,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     };
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
-    onboarding::warning(s, k, layer);
+    onboarding::warning(s, t, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an open pane the
     // rail's width, and the toggle (in the rail, and on its shortcut) still opens the sidebar.
     let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);
