@@ -11,6 +11,7 @@
 
 export type SettingsTab =
   | "appearance"
+  | "shortcuts"
   | "projects"
   | "config"
   | "providers"
@@ -32,6 +33,7 @@ const MULTI_ONLY: SettingsTab[] = ["slack"];
 
 const ALWAYS: { id: SettingsTab; label: string }[] = [
   { id: "appearance", label: "Appearance" },
+  { id: "shortcuts", label: "Keyboard shortcuts" },
   { id: "projects", label: "Projects" },
   { id: "config", label: "Config" },
   { id: "providers", label: "Providers" },

@@ -1,0 +1,134 @@
+//! Every keyboard shortcut the app answers, in one table. The menu bar and the key handler read
+//! their chords from here, and Settings lists the table, so the list cannot drift from the keys.
+
+use rune::{Chord, KeyEvent, KeyPlatform, Tx};
+
+use crate::state::Screen;
+
+/// File > New Card.
+pub const NEW_CARD: &str = "cmd+n";
+/// N alone on the board, when no field has the keys.
+pub const NEW_CARD_ON_BOARD: &str = "n";
+pub const SETTINGS: &str = "cmd+comma";
+pub const INSPECTOR: &str = "cmd+alt+i";
+/// rune-kit's sidebar toggle (`shell::is_sidebar_toggle`), which also takes ⇧⌘B.
+pub const SIDEBAR: &str = "cmd+ctrl+s";
+
+/// The View menu's pages, in the sidebar's order. Page `n` (from 0) is ⌘ and `n + 1`.
+pub const PAGES: [(Screen, &str); 6] = [
+    (Screen::Board, "Board"),
+    (Screen::Sessions, "Sessions"),
+    (Screen::Artifacts, "Artifacts"),
+    (Screen::Swarms, "Swarms"),
+    (Screen::Analytics, "Analytics"),
+    (Screen::Settings, "Settings"),
+];
+
+pub fn page(n: usize) -> String {
+    format!("cmd+{}", n + 1)
+}
+
+/// One line of the list: the keys (any one of them works) and what they do.
+pub struct Binding {
+    pub keys: Vec<String>,
+    pub action: String,
+}
+
+pub struct Group {
+    pub title: &'static str,
+    pub bindings: Vec<Binding>,
+}
+
+fn bind(keys: &[&str], action: &str) -> Binding {
+    Binding { keys: keys.iter().map(|k| (*k).to_owned()).collect(), action: action.to_owned() }
+}
+
+/// What Settings shows, grouped by where the keys work.
+pub fn groups() -> Vec<Group> {
+    let mut general = vec![
+        bind(&[NEW_CARD], "New card"),
+        bind(&[SETTINGS], "Settings"),
+        bind(&[SIDEBAR, "cmd+shift+b"], "Show or hide the sidebar"),
+        bind(&[INSPECTOR], "Show or hide the inspector"),
+    ];
+    for (n, (_, name)) in PAGES.iter().enumerate() {
+        general.push(Binding { keys: vec![page(n)], action: format!("Go to {name}") });
+    }
+    general.push(bind(&["cmd+w"], "Close the window (agents keep working)"));
+    general.push(bind(&["cmd+q"], "Quit Bento"));
+    vec![
+        Group { title: "General", bindings: general },
+        Group {
+            title: "Board",
+            bindings: vec![
+                bind(&[NEW_CARD_ON_BOARD], "New card"),
+                bind(&["escape"], "Close the new card, or the open card"),
+            ],
+        },
+        Group {
+            title: "Writing",
+            bindings: vec![
+                bind(&["cmd+enter"], "Add the new card, or start a session"),
+                bind(&["enter"], "Send a message to an open session"),
+                bind(&["shift+enter"], "New line in a session message"),
+                bind(&["escape"], "Close an empty new session"),
+            ],
+        },
+        Group {
+            title: "Artifacts and Swarms",
+            bindings: vec![
+                bind(&["cmd+f"], "Search artifacts"),
+                bind(&["up", "down"], "Previous or next file, or swarm task"),
+                bind(&["escape"], "Close the file or task"),
+            ],
+        },
+    ]
+}
+
+/// The keycaps a chord is drawn as, in macOS's order and glyphs ("⌘", "N").
+pub fn keycaps(chord: &str) -> Vec<String> {
+    // ⎋ is the standard glyph, but few people read it; the menu bar never shows Escape.
+    let caps = Chord::parse(chord).expect("a valid chord").keycaps_on(KeyPlatform::Mac);
+    caps.into_iter().map(|c| if c == "⎋" { "Esc".to_owned() } else { c }).collect()
+}
+
+/// N on the board: a new card. Only reached when no text field took the key, since a focused
+/// field is offered every typed character before the app (rune's `route_key`).
+pub fn new_card_on_board(ev: &KeyEvent, tx: &Tx) -> bool {
+    Chord::parse(NEW_CARD_ON_BOARD).is_ok_and(|c| c.matches_tx(ev, tx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Key, Mods};
+
+    #[test]
+    fn every_listed_chord_parses() {
+        for g in groups() {
+            for b in g.bindings {
+                for k in b.keys {
+                    assert!(Chord::parse(&k).is_ok(), "{k} does not parse");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keycaps_read_as_the_menu_bar_does() {
+        assert_eq!(keycaps(NEW_CARD), ["⌘", "N"]);
+        assert_eq!(keycaps(INSPECTOR), ["⌥", "⌘", "I"]);
+        assert_eq!(keycaps(NEW_CARD_ON_BOARD), ["N"]);
+        assert_eq!(keycaps("escape"), ["Esc"]);
+    }
+
+    #[test]
+    fn only_a_bare_n_is_the_board_shortcut() {
+        let chord = Chord::parse(NEW_CARD_ON_BOARD).unwrap();
+        let n = |mods: Mods| KeyEvent { key: Key::Text("n".into()), mods };
+        assert!(chord.matches_on(&n(Mods::default()), KeyPlatform::Mac));
+        assert!(!chord.matches_on(&n(Mods { shift: true, ..Mods::default() }), KeyPlatform::Mac));
+        assert!(!chord.matches_on(&n(Mods { alt: true, ..Mods::default() }), KeyPlatform::Mac));
+        assert!(!chord.matches_on(&KeyEvent { key: Key::Text("m".into()), mods: Mods::default() }, KeyPlatform::Mac));
+    }
+}

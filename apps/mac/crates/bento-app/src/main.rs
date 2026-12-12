@@ -10,6 +10,7 @@ mod model;
 mod pages;
 mod screens;
 mod shell_env;
+mod shortcuts;
 mod sidecar;
 mod sparkle;
 mod state;
@@ -27,6 +28,15 @@ use state::{NewCard, Phase, Screen, State};
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
+        return true;
+    }
+    // N on the board, unless the walkthrough or its warning is over the board.
+    if s.screen == state::Screen::Board
+        && !screens::onboarding::visible(s)
+        && !s.onboarding.warning
+        && shortcuts::new_card_on_board(ev, tx)
+    {
+        new_card(s, tx);
         return true;
     }
     if ev.is_command(',') && s.phase == state::Phase::Ready {
@@ -168,22 +178,14 @@ fn new_card(s: &mut State, _: &mut Tx) {
 /// Window menus (Close ⌘W). The View items are the sidebar's pages in its order, then Settings.
 /// `update` is the update item's title and whether it can be picked (`Updates::menu`).
 fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
-    let pages = [
-        (Screen::Board, "Board"),
-        (Screen::Sessions, "Sessions"),
-        (Screen::Artifacts, "Artifacts"),
-        (Screen::Swarms, "Swarms"),
-        (Screen::Analytics, "Analytics"),
-        (Screen::Settings, "Settings"),
-    ];
     let mut items = vec![
         MenuItem::new(update.0, check_for_updates).id("app-updates").enabled(update.1),
         MenuItem::separator(),
-        MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord("cmd+comma")),
-        MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord("cmd+n")),
+        MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord(shortcuts::SETTINGS)),
+        MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
     ];
-    for (n, (screen, name)) in pages.into_iter().enumerate() {
-        items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&format!("cmd+{}", n + 1))));
+    for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
+        items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));
     }
     items
 }

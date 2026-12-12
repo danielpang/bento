@@ -207,6 +207,10 @@ pub fn appearance(s: &mut State) {
     s.settings.theme = Theme::Dark;
 }
 
+pub fn shortcuts(s: &mut State) {
+    base(s, Section::Shortcuts);
+}
+
 pub fn loading(s: &mut State) {
     base(s, Section::Agents);
     s.settings.agents.profiles = Load::Loading;

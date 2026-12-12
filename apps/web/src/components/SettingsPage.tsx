@@ -4,6 +4,7 @@ import type { BentoClient } from "@bento/api-client";
 import { useSession } from "../auth-client.js";
 import { AccountSettings } from "./AccountSettings.js";
 import { AppearanceSettings } from "./AppearanceSettings.js";
+import { KeyboardShortcutsSettings } from "./KeyboardShortcutsSettings.js";
 import { BillingCard } from "./BillingCard.js";
 import { BrandLockup } from "./BrandLockup.js";
 import { ConfigSettings } from "./ConfigSettings.js";
@@ -152,6 +153,9 @@ export function SettingsPage({ client }: { client: BentoClient }) {
             </header>
           <Tabs.Content value="appearance" className="settings-body">
             <AppearanceSettings />
+          </Tabs.Content>
+          <Tabs.Content value="shortcuts" className="settings-body">
+            <KeyboardShortcutsSettings />
           </Tabs.Content>
           <Tabs.Content value="projects" className="settings-body">
             <ProjectsSettings client={client} />
