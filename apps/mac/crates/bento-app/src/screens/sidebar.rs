@@ -111,8 +111,9 @@ fn live_cards(s: &State) -> (Live<'_>, Live<'_>) {
     (running, waiting)
 }
 
-/// The sidebar while it is hidden: every page as its icon, then the live cards as their
-/// orbs, each named for VoiceOver and the tooltip. Showing the sidebar again brings the words.
+/// The sidebar while it is hidden: every page as its icon, each named for VoiceOver and the
+/// tooltip. The live cards follow as their orbs only when Settings, Appearance turns them on.
+/// Showing the sidebar again brings the words.
 pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut r = col().key("rail").w_full().h_full().gap(2.0).items_center();
     r = r.child(
@@ -125,7 +126,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
     for (screen, name, glyph) in NAV {
         r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| pages::show(s, screen)).key(format!("rail-{name}")));
     }
-    let (running, waiting) = live_cards(s);
+    let (running, waiting) = if s.settings.rail_live { live_cards(s) } else { (Vec::new(), Vec::new()) };
     if !running.is_empty() || !waiting.is_empty() {
         r = r.child(el().key("rail-rule").w(24.0).h(1.0).fill(t.line).my(12.0));
     }

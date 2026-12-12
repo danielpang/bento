@@ -17,7 +17,7 @@ mod requirements;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
 use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 
 use crate::data;
 use crate::pages::Scene;
@@ -116,6 +116,9 @@ pub struct PageState {
     pub confirm: Option<Confirm>,
     pub beta: bool,
     pub theme: Theme,
+    /// Whether the hidden sidebar's rail shows the live cards as orbs under the pages. Off
+    /// until the person turns it on here.
+    pub rail_live: bool,
     pub agents: agents::Agents,
     pub projects: projects::Projects,
     pub local: local::Local,
@@ -351,7 +354,12 @@ fn appearance_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("appearance")
 }
 
+fn rail_live_file() -> std::path::PathBuf {
+    data::data_dir().join("mac-app").join("rail-live-cards")
+}
+
 pub fn load_appearance(s: &mut State) {
+    s.settings.rail_live = rail_live_file().exists();
     s.settings.theme = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
         Ok("dark") => Theme::Dark,
         Ok("light") => Theme::Light,
@@ -367,6 +375,19 @@ fn choose_theme(s: &mut State, theme: Theme) {
         Theme::Dark | Theme::Light => {
             path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, if theme == Theme::Dark { "dark" } else { "light" }))
         }
+    };
+    if let Err(e) = result {
+        s.toast(e.to_string());
+    }
+}
+
+fn choose_rail_live(s: &mut State, on: bool) {
+    s.settings.rail_live = on;
+    let path = rail_live_file();
+    let result = if on {
+        path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "on"))
+    } else {
+        std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
     };
     if let Err(e) = result {
         s.toast(e.to_string());
@@ -425,7 +446,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Config => config::view(s, t, k, layer),
         Section::Providers => providers::view(s, t, k, layer),
         Section::Local => local::view(s, t, k, layer),
-        Section::Appearance => appearance(s, t),
+        Section::Appearance => appearance(s, t, k),
         Section::Shortcuts => keyboard::view(t),
         Section::Account => crate::screens::onboarding::account(s, t, k),
     };
@@ -518,7 +539,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
-fn appearance(s: &State, t: &Tokens) -> El {
+fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut options = row().key("themes").w_full().gap(12.0).flex_wrap();
     for (theme, id, name) in [(Theme::System, "system", "System"), (Theme::Dark, "dark", "Dark"), (Theme::Light, "light", "Light")] {
         let on = s.settings.theme == theme;
@@ -538,9 +559,32 @@ fn appearance(s: &State, t: &Tokens) -> El {
                 .child(row().w_full().px(2.0).child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text))),
         );
     }
-    col().w_full().gap(14.0).child(heading("Appearance", "", t)).child(
-        panel("appearance-theme", t).child(title_row("Theme", None, t)).child(options),
-    )
+    const RAIL_LIVE: &str = "Show running and waiting cards in the hidden sidebar";
+    let on = s.settings.rail_live;
+    let rail = panel("appearance-rail", t)
+        .child(title_row("Hidden sidebar", None, t))
+        .child(note("With the sidebar hidden, its pages stay as icons. This adds a dot under them for each card an agent is working on (silver) or that needs you (gold).", t))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(label(RAIL_LIVE, 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+                .child(
+                    Switch::new(on)
+                        .label(RAIL_LIVE)
+                        .hide_label()
+                        .on_toggle(move |s: &mut State| choose_rail_live(s, !on))
+                        .build(k)
+                        .key("appearance-rail-live"),
+                ),
+        );
+    col()
+        .w_full()
+        .gap(14.0)
+        .child(heading("Appearance", "", t))
+        .child(panel("appearance-theme", t).child(title_row("Theme", None, t)).child(options))
+        .child(rail)
 }
 
 /// A small drawing of the window in a palette; System is split down the middle.

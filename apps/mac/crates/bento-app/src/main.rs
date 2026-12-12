@@ -138,6 +138,7 @@ const SCENES: &[pages::Scene] = &[
     ("board", fixtures::board),
     ("no-inspector", fixtures::no_inspector),
     ("sidebar-hidden", fixtures::sidebar_hidden),
+    ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
     ("boot", fixtures::boot),
     ("boot-failed", fixtures::boot_failed),
