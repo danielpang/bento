@@ -119,6 +119,10 @@ pub struct State {
     pub inspector: PaneState,
     /// The Sessions page's side pane, sized on its own: it holds less than a card drawer.
     pub session_inspector: PaneState,
+    /// The window's width in points, from its last layout (0 before the first).
+    pub window_w: f32,
+    /// The person opened the sidebar while the window was narrow, which otherwise shows the rail.
+    pub narrow_sidebar: bool,
     pub phase: Phase,
     pub projects: Vec<ProjectRow>,
     pub project: Option<String>,
@@ -153,12 +157,43 @@ impl State {
         if self.screen == Screen::Sessions { &mut self.session_inspector } else { &mut self.inspector }
     }
 
+    /// A window narrower than this shows the sidebar as its rail and the side pane at its
+    /// narrowest, so the main pane keeps room for a page (the window's minimum is 900).
+    pub const NARROW_BELOW: f32 = 1180.0;
+
+    pub fn narrow(&self) -> bool {
+        self.window_w > 0.0 && self.window_w < Self::NARROW_BELOW
+    }
+
+    /// The sidebar shows its words: open, and in a narrow window only once the person asked.
+    pub fn sidebar_shown(&self) -> bool {
+        self.sidebar.is_open() && (!self.narrow() || self.narrow_sidebar)
+    }
+
+    pub fn show_sidebar(&mut self) {
+        self.sidebar.set_open(true);
+        self.narrow_sidebar = true;
+    }
+
+    /// ⌘B and the menu: hides the sidebar showing, shows the one hidden (or railed).
+    pub fn toggle_sidebar(&mut self) {
+        if !self.sidebar_shown() {
+            self.show_sidebar();
+        } else if self.narrow() {
+            self.narrow_sidebar = false;
+        } else {
+            self.sidebar.set_open(false);
+        }
+    }
+
     pub fn new() -> State {
         State {
             screen: Screen::Board,
             sidebar: PaneState::new(232.0).range(180.0, 360.0),
             inspector: PaneState::new(480.0).range(320.0, 760.0),
             session_inspector: PaneState::new(360.0).range(280.0, 760.0),
+            window_w: 0.0,
+            narrow_sidebar: false,
             phase: Phase::Booting("Starting Bento.".into()),
             projects: Vec::new(),
             project: None,

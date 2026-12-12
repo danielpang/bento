@@ -1,7 +1,7 @@
 //! The drawer's actions bar and the dialogs behind Reject, Delete, Undo and Move.
 
 use bento_client::{CardRunRow, Client, RunStatus};
-use rune::{El, TextEdit, Tx, col, row, spacer};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, IconButtonVariant, Kit, TextArea};
 
 use super::stop::{StopDoes, stop_help};
@@ -40,10 +40,16 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
 }
 
 
+/// The most text buttons the bar holds before the rest move into the ⋯ menu: fewer in a narrow
+/// window, where the drawer is at its narrowest. The icons stay on the first line, at its end.
+fn bar_room(s: &State) -> usize {
+    if s.narrow() { 2 } else { 3 }
+}
+
 pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
-    let mut bar = row().key("actions").w_full().gap(8.0).flex_wrap().center_y();
-    let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return bar };
+    let mut buttons: Vec<El> = Vec::new();
+    let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return row().key("actions").w_full() };
     let lane = &s.lanes[index];
     let no_repos = s.card.no_repositories();
     match &lane.kind {
@@ -52,37 +58,49 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
             if no_repos {
                 b = b.help(pulls::REPOSITORY_SETUP_MESSAGE);
             }
-            bar = bar.child(b.build(k).key("advance"));
+            buttons.push(b.build(k).key("advance"));
         }
-        LaneKind::Completed => bar = bar.child(button("Reopen", k, busy, action(&c.id, Action::Back)).key("reopen")),
+        LaneKind::Completed => buttons.push(button("Reopen", k, busy, action(&c.id, Action::Back)).key("reopen")),
         LaneKind::Stage(_) => {
             if c.status == Status::Gated {
                 let approve = (!busy).then(|| action(&c.id, Action::Approve));
-                bar = bar
-                    .child(key("Approve", metal::KEY_GOLD, t, approve).key("approve"))
-                    .child(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
+                buttons.push(key("Approve", metal::KEY_GOLD, t, approve).key("approve"));
+                buttons.push(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
             } else if let Some(next) = s.lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
-                bar = bar.child(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
+                buttons.push(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
             }
         }
     }
+    // Create PR and Run, each as a button and as the menu row it becomes when the bar is full.
+    // Running the stage's agent is how work starts, so it keeps its place longest.
+    let mut extra: Vec<(El, menu::Action)> = Vec::new();
     if s.card.feature.as_deref() == Some(&c.id)
         && let Some(pr) = pulls::create_pr_action(s, k)
     {
-        bar = bar.child(pr);
+        let refusal = s.card.publish_refusal();
+        let item = menu::Action::new("create-pr", "Create PR", |s: &mut State, _: &mut Tx| pulls::publish(s)).disabled(busy || refusal.is_some()).note(refusal);
+        extra.push((pr, item));
     }
-    // Running the stage's agent is how work starts, so it stays on the bar, not in the menu.
     let active = c.run_status.is_some_and(RunStatus::is_active);
     if !active
         && let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone())
     {
-        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press_tx(action(&c.id, Action::Run { profile }));
+        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press_tx(action(&c.id, Action::Run { profile: profile.clone() }));
         if no_repos {
             run = run.help(pulls::REPOSITORY_SETUP_MESSAGE);
         }
-        bar = bar.child(run.build(k).key("run"));
+        let item = menu::Action::new("run", format!("Run {}", lane.agent), action(&c.id, Action::Run { profile }))
+            .disabled(busy || no_repos)
+            .note(no_repos.then_some(pulls::REPOSITORY_SETUP_MESSAGE));
+        extra.push((run.build(k).key("run"), item));
     }
-    // The icon buttons travel together at the end, so a wrapping bar never leaves one alone on a line.
+    let room = bar_room(s).saturating_sub(buttons.len());
+    let overflow = extra.len().saturating_sub(room);
+    let mut moved = Vec::new();
+    for (n, (el, item)) in extra.into_iter().enumerate() {
+        if n < overflow { moved.push(item) } else { buttons.push(el) }
+    }
+    let group = buttons.into_iter().fold(row().key("action-buttons").gap(8.0).flex_wrap().center_y().grow(1.0).shrink().min_w(0.0), |g, b| g.child(b));
     let mut icon_row = row().key("action-icons").gap(4.0).center_y();
     if active {
         icon_row = icon_row.child(stop_button(s, k));
@@ -90,8 +108,10 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
     if let LaneKind::Stage(_) = lane.kind {
         icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
     }
-    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, more_actions(s, c, lane), k, layer);
-    bar.child(spacer()).child(icon_row.child(menu))
+    let mut items = moved;
+    items.extend(more_actions(s, c, lane));
+    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, items, k, layer);
+    row().key("actions").w_full().gap(8.0).items_start().child(group).child(icon_row.child(menu))
 }
 
 fn stop_button(s: &State, k: &Kit) -> El {

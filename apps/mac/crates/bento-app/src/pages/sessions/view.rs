@@ -47,7 +47,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         _ => None,
     };
     match (&p.list, pane) {
-        (List::Ready(_), Some(pane)) if alone => pane,
+        // A narrow window gives the open conversation the whole pane; closing it brings the list.
+        (List::Ready(_), Some(pane)) if alone || s.narrow() => pane,
         (List::Ready(rows), None) if rows.is_empty() => centered("sessions", note("Loading sessions.", t)),
         (List::Ready(rows), None) => col()
             .key("sessions")
