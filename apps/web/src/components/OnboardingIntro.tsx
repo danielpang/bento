@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BentoClient } from "@bento/api-client";
-import { ONBOARDING_REENABLE_NOTE } from "../onboarding.js";
+import { MISSING_REPOSITORY, ONBOARDING_REENABLE_NOTE, onboardingWarning } from "../onboarding.js";
+import { OnboardingSkipWarning } from "./OnboardingSkipWarning.js";
 import { useToast } from "./Toasts.js";
 
 /**
@@ -28,6 +29,8 @@ export function OnboardingIntro({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  /** The intro only shows with no projects, so a repository is always missing here. */
+  const [warning, setWarning] = useState(false);
 
   async function skip() {
     setBusy(true);
@@ -56,11 +59,23 @@ export function OnboardingIntro({
           <button type="button" className="btn btn-primary" disabled={busy || started} onClick={onStart} autoFocus>
             Start onboarding
           </button>
-          <button type="button" className="btn onboarding-intro-skip" disabled={busy || started} onClick={() => void skip()}>
+          <button type="button" className="btn onboarding-intro-skip" disabled={busy || started} onClick={() => setWarning(true)}>
             {busy ? "Saving..." : "Skip setup, use defaults"}
           </button>
         </div>
       </div>
+      {warning && (
+        <OnboardingSkipWarning
+          text={onboardingWarning([MISSING_REPOSITORY]) ?? ""}
+          busy={busy}
+          onKeep={() => {
+            setWarning(false);
+            onStart();
+          }}
+          onSkip={() => void skip()}
+          onClose={() => setWarning(false)}
+        />
+      )}
     </section>
   );
 }
