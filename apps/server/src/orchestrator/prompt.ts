@@ -105,7 +105,7 @@ export function buildStagePrompt(
     "Bento's server owns GitHub publication. Commit locally; do not run git push or gh pr create, and do not ask the user for GitHub tokens inside the sandbox.",
     stage.createPr
       ? "Automatic PR creation is enabled for this stage. After a successful run, Bento pushes the committed changes and opens or updates the pull requests using its GitHub connection."
-      : "Automatic PR creation is off for this stage. To publish, the user can choose Create or update PRs in the card's Pull requests panel or enable automatic PR creation in stage settings.",
+      : "Automatic PR creation is off for this stage. To publish, the user can press Create PR on the card or enable automatic PR creation in stage settings.",
     "",
   );
   const artifactRepo = repositories[0];
@@ -223,7 +223,7 @@ export function buildSessionPrompt(
     "Bento's server owns GitHub publication. Commit locally; do not run git push or gh pr create, and do not ask the user for GitHub tokens inside the sandbox.",
     "Nothing is published automatically from this conversation. When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +
-      "; the person can open a pull request from the card's Pull requests panel.",
+      "; the person opens the pull request with Create PR, on the card or on the Sessions page.",
   );
   if (cardTools) {
     lines.push(

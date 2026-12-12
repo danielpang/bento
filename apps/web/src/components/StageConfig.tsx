@@ -272,7 +272,7 @@ export function StageConfig({
                       {`${criteria.length} requirement${criteria.length === 1 ? "" : "s"}`}
                     </span>
                   )}
-                  {stage.createPr && <span className="chip chip-soft">PR enabled</span>}
+                  {stage.createPr && <span className="chip chip-soft">Auto PR</span>}
                 </div>
               </div>
               <div className="stage-card-actions">
@@ -508,8 +508,8 @@ function StageEditor({
             onChange={(e) => setDraft((d) => ({ ...d, createPr: e.target.checked }))}
           />
           <span>
-            <strong>Create or update a pull request</strong>
-            <span>Push the card's branch and open a pull request, or update the one already open.</span>
+            <strong>Open a pull request automatically</strong>
+            <span>When the agent finishes, push the card's branch and open a pull request, or update the one already open. Create PR on the card works either way.</span>
           </span>
         </label>
         {canPublish === false && <p className="muted">Connect GitHub under Settings before publishing a pull request.</p>}
