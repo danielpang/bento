@@ -497,12 +497,16 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
 }
 
 fn search(s: &State, count: usize, t: &Tokens, k: &Kit) -> El {
-    let field = TextInput::new(&s.artifacts.query)
+    let mut field = TextInput::new(&s.artifacts.query)
         .label("Search artifacts")
         .placeholder("Search cards and file names")
         .leading_icon(&rune_kit::glyphs::SEARCH)
-        .clear_button()
-        .width(None)
+        .width(None);
+    // Clearing an empty field does nothing, so the button comes with the first letter.
+    if !s.artifacts.query.text.is_empty() {
+        field = field.clear_button();
+    }
+    let field = field
         .on_edit(|s: &mut State| &mut s.artifacts.query)
         .on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if ev.key == Key::Escape && !s.artifacts.query.text.is_empty() {
@@ -777,10 +781,11 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &
                 RunStatus::Cancelled => "cancelled",
                 RunStatus::Unknown => "",
             };
-            let run = if word.is_empty() { short_id(&a.run_id).to_owned() } else { format!("{} · {word}", short_id(&a.run_id)) };
+            // The inspector has room for the whole id, and a whole id is one a person can copy.
+            let run = if word.is_empty() { a.run_id.clone() } else { format!("{} · {word}", a.run_id) };
             (run, info.agent.clone().unwrap_or_default())
         }
-        _ => (short_id(&a.run_id).to_owned(), String::new()),
+        _ => (a.run_id.clone(), String::new()),
     };
     let fact = |name: &str, value: String, mono_: bool| {
         let v = if mono_ { mono(value, 12.0, t.text) } else { label(value, 12.5, 400.0, t.text) };
