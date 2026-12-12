@@ -284,6 +284,14 @@ fn connected(s: &mut State, url: &str) {
             load_projects(s);
             // The models every model picker lists; Settings, Agents reads the same list again.
             s.conn.spawn(|c| crate::pages::settings::Msg::Catalog(c.model_catalog().map_err(err)));
+            // And each harness's own list, which a local server asks its CLI for once a day.
+            for (cli, ..) in crate::pages::sessions::HARNESSES {
+                let cli = (*cli).to_owned();
+                s.conn.spawn(move |c| {
+                    let listed = c.agent_models(&cli).map(|m| m.providers).map_err(err);
+                    crate::pages::settings::Msg::AgentModels(cli, listed)
+                });
+            }
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
     }

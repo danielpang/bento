@@ -52,12 +52,37 @@ pub fn model_catalog(s: &mut State) {
     );
 }
 
+/// What a local server answers once it has asked Claude Code and Codex for their models.
+pub fn listed_models(s: &mut State) {
+    let list = |v: serde_json::Value| serde_json::from_value(v).expect("the fixture list");
+    s.settings.agents.listed.insert(
+        "claude-code".into(),
+        list(serde_json::json!([
+            {"id": "anthropic", "name": "Anthropic", "models": [
+                {"id": "claude-fable-5-2", "name": "Claude Fable 5.2"}, {"id": "claude-opus-5-5", "name": "Claude Opus 5.5"},
+                {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5"}, {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5"},
+                {"id": "claude-fable-5-1", "name": "Claude Fable 5.1"}, {"id": "claude-sonnet-5", "name": "Claude Sonnet 5"}]},
+            {"id": "openrouter", "name": "OpenRouter", "models": [{"id": "z-ai/glm-4.6", "name": "GLM 4.6"}]},
+            {"id": "ollama", "name": "Ollama", "models": [{"id": "glm-5.1", "name": "GLM 5.1"}]},
+        ])),
+    );
+    s.settings.agents.listed.insert(
+        "codex".into(),
+        list(serde_json::json!([
+            {"id": "openai", "name": "OpenAI", "models": [
+                {"id": "gpt-6.3-astra", "name": "GPT-6.3 Astra"}, {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol"}, {"id": "gpt-6.2-astra", "name": "GPT-6.2 Astra"}]},
+            {"id": "openrouter", "name": "OpenRouter", "models": [{"id": "z-ai/glm-4.6", "name": "GLM 4.6"}]},
+        ])),
+    );
+}
+
 pub fn board(s: &mut State) {
     s.phase = Phase::Ready;
     s.loaded = true;
     s.projects = vec![ProjectRow { id: "bento".into(), name: "bento".into() }, ProjectRow { id: "site".into(), name: "usebento.ai".into() }];
     s.project = Some("bento".into());
     model_catalog(s);
+    listed_models(s);
     let other = |id, name| Lane { kind: id, name, rule: String::new(), agent: String::new(), agent_profile_id: None, cards: Vec::new() };
     let mut backlog = other(LaneKind::Backlog, "Backlog".into());
     backlog.cards = vec![card("image", "Audit sandbox image size", "", "", Status::Idle)];

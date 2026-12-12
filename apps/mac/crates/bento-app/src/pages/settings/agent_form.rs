@@ -61,7 +61,7 @@ fn tool(cli: &str) -> Option<&'static (&'static str, &'static str, &'static str,
 }
 
 /// `BY_CLI` from `@bento/core`: which catalog providers each tool can reach, in order.
-fn provider_ids(cli: &str) -> &'static [&'static str] {
+pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
     match cli {
         "claude-code" => &["anthropic", "openrouter", "ollama"],
         "codex" => &["openai", "openrouter", "vercel"],
@@ -172,6 +172,11 @@ pub(crate) fn catalog(s: &State) -> &[CatalogProvider] {
     }
 }
 
+/// The providers a tool reaches, with the models its own CLI listed where the server could ask.
+pub(crate) fn catalog_for<'a>(s: &'a State, cli: &str) -> &'a [CatalogProvider] {
+    s.settings.agents.listed.get(cli).map_or_else(|| catalog(s), Vec::as_slice)
+}
+
 /// Custom providers are beta, and their list is the one Settings, Providers loads.
 pub(crate) fn custom(s: &State) -> &[CustomProvider] {
     match &s.settings.providers.list {
@@ -200,7 +205,7 @@ pub fn open_new(s: &mut State) {
 }
 
 pub fn open_edit(s: &mut State, p: &AgentProfile) {
-    let provider = owning(&p.cli, &p.model, catalog(s), custom(s));
+    let provider = owning(&p.cli, &p.model, catalog_for(s, &p.cli), custom(s));
     s.settings.agents.form = Some(Form {
         id: Some(p.id.clone()),
         title: format!("Edit {}", p.name),
@@ -216,7 +221,7 @@ pub fn open_edit(s: &mut State, p: &AgentProfile) {
 
 /// Choosing a tool changes which providers and models apply.
 fn pick_cli(s: &mut State, cli: &str) {
-    let first = choices(cli, catalog(s), custom(s)).first().map(|p| (p.id.to_owned(), p.models.first().map(|(m, _)| p.model(cli, m))));
+    let first = choices(cli, catalog_for(s, cli), custom(s)).first().map(|p| (p.id.to_owned(), p.models.first().map(|(m, _)| p.model(cli, m))));
     let f = form(s);
     f.cli = cli.to_owned();
     f.error = None;
@@ -231,7 +236,7 @@ fn pick_cli(s: &mut State, cli: &str) {
 
 pub(super) fn pick_provider(s: &mut State, id: &str) {
     let cli = form(s).cli.clone();
-    let first = choices(&cli, catalog(s), custom(s)).into_iter().find(|p| p.id == id).and_then(|p| p.models.first().map(|(m, _)| p.model(&cli, m)));
+    let first = choices(&cli, catalog_for(s, &cli), custom(s)).into_iter().find(|p| p.id == id).and_then(|p| p.models.first().map(|(m, _)| p.model(&cli, m)));
     let f = form(s);
     f.provider = id.to_owned();
     f.error = None;
@@ -357,7 +362,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         runtime = runtime.child(missing);
     }
 
-    let options = choices(&f.cli, catalog(s), custom(s));
+    let options = choices(&f.cli, catalog_for(s, &f.cli), custom(s));
     if !options.is_empty() {
         let mut chips = row().key("agent-providers").w_full().gap(6.0).flex_wrap();
         let chip = |key: String, name: &str, on: bool| {

@@ -25,6 +25,7 @@ import {
   providersForCli,
   supportsCustomProvider,
   type AgentCli,
+  type CatalogProvider,
 } from "@bento/core";
 
 /** One catalog, shared with `bento setup`, so the two cannot drift. */
@@ -85,6 +86,20 @@ export function AgentsPanel({
   const [model, setModel] = useState(CLIS[0]!.model);
   /** Empty means the model is typed by hand rather than picked. */
   const [providerId, setProviderId] = useState(() => providersForCli("claude-code")[0]?.id ?? "");
+  /** Each tool's models as the server lists them (its own CLI's list on a local server). */
+  const [listedByCli, setListedByCli] = useState<Partial<Record<string, CatalogProvider[]>>>({});
+  const builtInFor = (tool: string) => listedByCli[tool] ?? providersForCli(tool);
+  useEffect(() => {
+    if (listedByCli[cli]) return;
+    let current = true;
+    client
+      .getAgentModels(cli)
+      .then((answer) => current && setListedByCli((known) => ({ ...known, [cli]: answer.providers })))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [client, cli, listedByCli]);
   const [customProviders, setCustomProviders] = useState<CustomModelProvider[]>([]);
   useEffect(() => {
     if (!beta) return;
@@ -183,7 +198,7 @@ export function AgentsPanel({
     ? { status: "ok" as const, detail: `Runs on ${selectedCustom.name}.` }
     : checkAgentPairing(cli, model.trim());
   const providers = [
-    ...providersForCli(cli),
+    ...builtInFor(cli),
     ...customOptionsFor(cli),
   ];
   const provider = providers.find((p) => p.id === providerId);
@@ -191,7 +206,7 @@ export function AgentsPanel({
   /** Selecting a tool changes which providers and models apply. */
   function pickCli(next: AgentCli) {
     setCli(next);
-    const options = [...providersForCli(next), ...customOptionsFor(next)];
+    const options = [...builtInFor(next), ...customOptionsFor(next)];
     const first = options[0];
     setProviderId(first?.id ?? "");
     setModel(
@@ -224,7 +239,7 @@ export function AgentsPanel({
     setCli(editedCli);
     setModel(profile.model);
     setSkill(profile.skill ?? "");
-    const owning = [...providersForCli(editedCli), ...customOptionsFor(editedCli)].find((p) =>
+    const owning = [...builtInFor(editedCli), ...customOptionsFor(editedCli)].find((p) =>
       p.models.some((m) => modelFor(editedCli, p.id, m.id) === profile.model),
     );
     setProviderId(owning?.id ?? "");

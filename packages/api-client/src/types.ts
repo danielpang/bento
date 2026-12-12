@@ -1,4 +1,4 @@
-import type { AgentCli, FeatureStatus, GateCriteria, RunStatus, SandboxProvider, SwarmAccessState } from "@bento/core";
+import type { AgentCli, CatalogProvider, FeatureStatus, GateCriteria, RunStatus, SandboxProvider, SwarmAccessState } from "@bento/core";
 
 export interface Project {
   id: string;
@@ -639,4 +639,12 @@ export interface SwarmDetailResponse {
     error: string | null;
   }[];
   pullRequests?: { id: string; repoUrl: string; number: number; url: string; headSha: string | null }[];
+}
+
+/** What `GET /api/catalog/models/:cli` answers. */
+export interface AgentModels {
+  cli: string;
+  source: "cli" | "catalog";
+  refreshedAt?: string;
+  providers: CatalogProvider[];
 }

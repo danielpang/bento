@@ -612,3 +612,28 @@ test("a result event on an Ollama run loses its cost, and nothing else does", ()
   const message = { type: "message", role: "assistant", text: "done" };
   assert.equal(withTrustedCost("claude-code", "ollama/glm-5.1", message), message);
 });
+
+test("a model newer than the catalog is still refused on a tool that cannot reach its maker", () => {
+  // The family names the maker even before the snapshot lists the id.
+  assert.equal(checkAgentPairing("claude-code", "gpt-6.2").status, "impossible");
+  assert.equal(checkAgentPairing("claude-code", "o5").status, "impossible");
+  assert.equal(checkAgentPairing("codex", "claude-sonnet-6").status, "impossible");
+  assert.equal(checkAgentPairing("fx", "gpt-7").status, "impossible");
+  // Its own maker's tool, a tool that serves the family itself, and a
+  // name no family claims stay typeable.
+  assert.equal(checkAgentPairing("codex", "gpt-7").status, "unknown");
+  assert.equal(checkAgentPairing("claude-code", "claude-next-9").status, "unknown");
+  assert.equal(checkAgentPairing("antigravity", "gemini-4-pro-high").status, "unknown");
+  assert.equal(checkAgentPairing("cursor", "gpt-7").status, "unknown");
+  assert.equal(checkAgentPairing("claude-code", "kimi-k4").status, "unknown");
+  // Ollama reuses makers' names, which does not make Claude Code an OpenAI tool.
+  assert.equal(checkAgentPairing("claude-code", "ollama/gpt-oss:20b").status, "ok");
+});
+
+test("the latest OpenAI models are listed for Codex", () => {
+  const openai = providersForCli("codex").find((p) => p.id === "openai");
+  for (const id of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]) {
+    assert.ok(openai?.models.some((m) => m.id === id), id);
+  }
+  assert.ok(providersForCli("claude-code").find((p) => p.id === "anthropic")?.models.some((m) => m.id === "claude-fable-5-2"));
+});

@@ -86,6 +86,9 @@ pub struct Agents {
     /// Which tools the server's sandbox has; only read to warn about a missing one.
     pub tools: Load<Vec<AgentTool>>,
     pub catalog: Load<Vec<CatalogProvider>>,
+    /// Each tool's providers and models as the server lists them for it: its own CLI's list on a
+    /// local server. A tool missing here falls back to the catalog.
+    pub listed: HashMap<String, Vec<CatalogProvider>>,
     pub form: Option<Form>,
     pub connections: Connections,
 }

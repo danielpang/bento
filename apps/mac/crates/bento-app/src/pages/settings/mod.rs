@@ -143,6 +143,8 @@ pub enum Msg {
     Active(Result<usize, String>),
     Tools(Result<Vec<AgentTool>, String>),
     Catalog(Result<Vec<CatalogProvider>, String>),
+    /// One tool's models, as `/api/catalog/models/:cli` lists them.
+    AgentModels(String, Result<Vec<CatalogProvider>, String>),
     ProfileSaved(Result<(), String>),
     Machine(Option<MachineSettings>),
     Accounts(Result<Vec<AgentAccount>, String>),
@@ -230,6 +232,11 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Active(result) => local::checked(s, result),
         Msg::Tools(r) => s.settings.agents.tools = r.into(),
         Msg::Catalog(r) => s.settings.agents.catalog = r.into(),
+        // A failed ask leaves the catalog standing in for that tool.
+        Msg::AgentModels(cli, Ok(providers)) => {
+            s.settings.agents.listed.insert(cli, providers);
+        }
+        Msg::AgentModels(_, Err(_)) => {}
         Msg::ProfileSaved(result) => agent_form::saved(s, result),
         Msg::Machine(m) => s.settings.agents.connections.machine = m,
         Msg::Accounts(r) => s.settings.agents.connections.accounts = r.into(),

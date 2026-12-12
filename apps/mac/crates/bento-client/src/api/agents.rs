@@ -37,6 +37,15 @@ pub struct CatalogProvider {
     pub models: Vec<CatalogModel>,
 }
 
+/// `/api/catalog/models/:cli`: one tool's models, from its own CLI on a local server (`source`
+/// "cli"), else the catalog's providers for it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AgentModels {
+    pub source: String,
+    #[serde(default)]
+    pub providers: Vec<CatalogProvider>,
+}
+
 /// What `POST /api/profiles` and `PATCH /api/profiles/:id` take.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProfileInput {
@@ -117,6 +126,11 @@ impl Client {
 
     pub fn model_catalog(&self) -> Result<Vec<CatalogProvider>> {
         self.get("/api/catalog/models")
+    }
+
+    /// The models one tool offers; the server asks its CLI at most once a day.
+    pub fn agent_models(&self, cli: &str) -> Result<AgentModels> {
+        self.get(&format!("/api/catalog/models/{cli}"))
     }
 
     /// 400 with the reason when the tool cannot run the model.
