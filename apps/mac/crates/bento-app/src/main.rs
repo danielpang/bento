@@ -61,7 +61,8 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let paged = pages::poll(s, t, tx);
     let carded = screens::card::poll(s, t, tx);
     let updated = poll_updates(s, t, tx);
-    changed || aged || paged || carded || updated
+    let onboarded = screens::onboarding::poll(s);
+    changed || aged || paged || carded || updated || onboarded
 }
 
 thread_local! {
@@ -222,6 +223,7 @@ fn main() {
             .chain(pages::scenes())
             .chain(screens::card::SCENES.iter().copied())
             .chain(screens::drawer::SCENES.iter().copied())
+            .chain(screens::onboarding::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
         ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)

@@ -8,6 +8,7 @@ mod empty;
 pub(crate) mod inspector;
 pub(crate) mod menu;
 pub(crate) mod new_card;
+pub(crate) mod onboarding;
 pub(crate) mod parts;
 mod sidebar;
 
@@ -80,7 +81,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         toolbar = toolbar.trailing(trailing);
     }
     let main = if s.projects.is_empty() && s.screen != Screen::Settings {
-        empty::no_projects(s, t)
+        // The first run intro takes the empty board's place until it has played.
+        if s.screen == Screen::Board && onboarding::shows_intro(s) { onboarding::intro(s, t, k) } else { empty::no_projects(s, t) }
     } else {
         match s.screen {
             Screen::Board if composing => new_card::view(s, t, k, layer),
@@ -94,6 +96,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         _ => pages::inspector(s, cx, t, k, layer),
     };
     card::dialogs(s, t, k, layer);
+    onboarding::walkthrough(s, t, k, layer);
+    onboarding::warning(s, k, layer);
     let mut split = SplitView::new(main).sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar::sidebar(s, t, k));
     if let Some(side) = side {
         let pane = if s.screen == Screen::Sessions { &s.session_inspector } else { &s.inspector };

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { BentoClient } from "@bento/api-client";
-import { ONBOARDING_REENABLE_NOTE } from "../onboarding.js";
+import { ONBOARDING_REENABLE_NOTE, onboardingMissing, onboardingWarning } from "../onboarding.js";
 import { hasProviderKey } from "../provider-tabs.js";
 import { ProviderKeysCard } from "./Credentials.js";
 import { Modal } from "./Modal.js";
+import { OnboardingSkipWarning } from "./OnboardingSkipWarning.js";
 import { useToast } from "./Toasts.js";
 
 
@@ -97,6 +98,25 @@ export function OnboardingWalkthrough({
   /** Null until the keys card has read what is saved. */
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const onSecrets = useCallback((names: string[]) => setHasKey(hasProviderKey(names)), []);
+  /** Connected subscriptions that need no reconnect; null until read. */
+  const [subscriptions, setSubscriptions] = useState<number | null>(null);
+  /** Skip or Finish was pressed with the essentials missing, and the warning asks first. */
+  const [warning, setWarning] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void client
+      .listAgentAccounts()
+      .then((result) => {
+        if (!cancelled) setSubscriptions(result.accounts.filter((account) => !account.reconnectRequired).length);
+      })
+      .catch(() => {
+        if (!cancelled) setSubscriptions(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
 
   // Read here too, so the step's check is right before it is opened.
   useEffect(() => {
@@ -130,6 +150,16 @@ export function OnboardingWalkthrough({
       cancelled = true;
     };
   }, [client]);
+
+  const warningText = onboardingWarning(
+    onboardingMissing({ hasProjects: state.hasProjects, repoCount: state.repoCount, hasKey, subscriptions }),
+  );
+
+  /** Skip and Finish: with a repository or a way to run missing, ask first. */
+  function requestFinish() {
+    if (warningText) setWarning(true);
+    else void finish();
+  }
 
   async function finish() {
     setBusy(true);
@@ -212,6 +242,17 @@ export function OnboardingWalkthrough({
   const current = steps[index]!;
   const last = index === steps.length - 1;
 
+  if (warning && warningText) {
+    return (
+      <OnboardingSkipWarning
+        text={warningText}
+        busy={busy}
+        onKeep={() => setWarning(false)}
+        onSkip={() => void finish()}
+      />
+    );
+  }
+
   return (
     <Modal
       title="Welcome to Bento"
@@ -220,7 +261,7 @@ export function OnboardingWalkthrough({
       large
       actions={
         <>
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void finish()}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={requestFinish}>
             Skip
           </button>
           <span className="onboarding-spacer" />
@@ -235,7 +276,7 @@ export function OnboardingWalkthrough({
             </button>
           )}
           {last ? (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void finish()}>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={requestFinish}>
               {busy ? "Saving..." : "Finish"}
             </button>
           ) : (

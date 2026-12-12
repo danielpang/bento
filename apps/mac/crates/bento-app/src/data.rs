@@ -33,6 +33,7 @@ pub enum Msg {
     Settings(settings::Msg),
     Card(crate::screens::card::Msg),
     Review(crate::screens::drawer::Msg),
+    Onboarding(crate::screens::onboarding::Msg),
     /// The old server has stopped for a restart.
     Restarted(u64),
 }
@@ -485,6 +486,7 @@ fn apply(s: &mut State, m: Msg) {
             if let Some(id) = pick {
                 select_project(s, &id);
             }
+            crate::screens::onboarding::load_flag(s);
         }
         Msg::ProjectCreated(result) => {
             s.creating_project = false;
@@ -629,6 +631,7 @@ fn apply(s: &mut State, m: Msg) {
         }
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
+        Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }
 }
