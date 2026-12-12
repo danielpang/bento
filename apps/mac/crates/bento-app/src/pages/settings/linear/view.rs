@@ -23,7 +23,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(title_row("Connection", None, t))
                 .child(label("Could not reach the server, so this cannot say whether Linear is connected.", 12.5, 450.0, t.failed).wrap().key("linear-failed"))
                 .child(note(e.clone(), t).selectable(true))
-                .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
+                .child(row().child(Button::new("Try again").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(retry).build(k).key("linear-retry"))),
         ),
         Load::Ready(st) if !st.connected => c.child(connect_card(p, t, k)),
         Load::Ready(st) => {
@@ -78,7 +78,7 @@ fn connect_card(p: &Page, t: &Tokens, k: &Kit) -> El {
 }
 
 fn connection(p: &Page, st: &LinearStatus, t: &Tokens, k: &Kit) -> El {
-    let mut actions = row().gap(8.0).center_y().child(icons::button(&icons::RETRY, "Sync now").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(sync).build(k).key("linear-sync"));
+    let mut actions = row().gap(8.0).center_y().child(Button::new("Sync now").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(sync).build(k).key("linear-sync"));
     if st.can_manage {
         actions = actions.child(
             Button::new("Disconnect").variant(ButtonVariant::Ghost).disabled(p.busy).on_press(|s: &mut State| page(s).disconnecting = true).build(k).key("linear-disconnect"),

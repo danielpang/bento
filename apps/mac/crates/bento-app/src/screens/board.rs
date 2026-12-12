@@ -10,15 +10,32 @@ use crate::state::State;
 use crate::theme::{Tokens, label, mono};
 
 const LANE_W: f32 = 248.0;
+const LANE_GAP: f32 = 12.0;
+const BOARD_PAD: f32 = 16.0;
+/// How far the right edge fades when lanes run past it, the sign that the board scrolls.
+const EDGE_FADE: f32 = 64.0;
 
 pub fn board(s: &State, t: &Tokens) -> El {
     if !s.loaded {
         return col().key("board").w_full().h_full().center().child(label("Loading the board.", 13.0, 400.0, t.faint));
     }
-    s.lanes
+    let n = s.lanes.len() as f32;
+    let content = n * LANE_W + (n - 1.0).max(0.0) * LANE_GAP + 2.0 * BOARD_PAD;
+    let overflows = s.board_w > 0.0 && content > s.board_w + 0.5;
+    // Lanes past the edge fade out rather than end in a hard cut; the last lane gets room to
+    // scroll clear of the fade.
+    let pad_right = if overflows { BOARD_PAD + EDGE_FADE } else { BOARD_PAD };
+    let lanes = s
+        .lanes
         .iter()
-        .fold(row().key("board").w_full().h_full().padding(16.0).gap(12.0).items_start(), |b, l| b.child(lane(l, s, t)))
+        .fold(row().key("board").w_full().h_full().padding(BOARD_PAD).pr(pad_right).gap(LANE_GAP).items_start(), |b, l| b.child(lane(l, s, t)))
         .scroll_xy()
+        .on_layout(|s: &mut State, r: [f32; 4]| {
+            if (s.board_w - r[2]).abs() >= 1.0 {
+                s.board_w = r[2];
+            }
+        });
+    if overflows { lanes.clip_fade(0.0, 0.0, EDGE_FADE, 0.0) } else { lanes }
 }
 
 fn lane(l: &Lane, s: &State, t: &Tokens) -> El {

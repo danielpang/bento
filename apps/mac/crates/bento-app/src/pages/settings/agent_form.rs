@@ -468,11 +468,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .justify_end()
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("agent-cancel"))
         .child(
-            Button::new(if editing { "Save changes" } else { "Add agent" })
-                .variant(ButtonVariant::Contrast)
-                .disabled(!ready(s, f))
-                .on_press_tx(go)
-                .build(k)
+            crate::screens::parts::primary(if editing { "Save changes" } else { "Add agent" }, t, ready(s, f), go)
                 .key("agent-save"),
         );
     Dialog::new("agent-editor", f.title.clone())

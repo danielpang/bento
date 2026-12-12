@@ -403,7 +403,7 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             .child(col().w_full().px(16.0).child(field))
             .child(buttons(
                 Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.projects.rename = None).build(k).key("rename-cancel"),
-                Button::new("Rename").variant(ButtonVariant::Contrast).disabled(!ready).on_press_tx(submit).build(k).key("rename-submit"),
+                crate::screens::parts::primary("Rename", t, ready, submit).key("rename-submit"),
             ))
             .build(k, layer);
     }
@@ -537,7 +537,7 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
         .child(body)
         .child(buttons(
             Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.projects.stage = None).build(k).key("stage-cancel"),
-            Button::new(if editing { "Save changes" } else { "Add stage" }).variant(ButtonVariant::Contrast).disabled(!ready).on_press_tx(submit).build(k).key("stage-save"),
+            crate::screens::parts::primary(if editing { "Save changes" } else { "Add stage" }, t, ready, submit).key("stage-save"),
         ))
         .build(k, layer);
 }

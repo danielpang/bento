@@ -241,6 +241,37 @@ pub struct SwarmPullRequest {
     pub url: Option<String>,
 }
 
+/// How a swarm's work goes to GitHub: one pull request of the swarm's branch, or one per landed
+/// task, each against the task landed before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PublishMode {
+    Combined,
+    Stacked,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmOpenedPullRequest {
+    pub name: String,
+    pub pr_number: u64,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// The pull requests one publish opened, and the repositories it could not.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmPublishOutcome {
+    #[serde(default)]
+    pub pull_requests: Vec<SwarmOpenedPullRequest>,
+    #[serde(default)]
+    pub failures: Vec<super::card::PublishFailure>,
+    /// GitHub's copy of the branch predates the last landing, and the machine that had the rest is gone.
+    #[serde(default)]
+    pub behind: bool,
+}
+
 /// One swarm with its plan, its runs and its merge queue.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -423,6 +454,12 @@ impl Client {
     /// Stops the swarm for good, agents included.
     pub fn cancel_swarm(&self, swarm_id: &str) -> Result<()> {
         self.swarm_action(swarm_id, "cancel")
+    }
+
+    /// Opens the swarm's pull requests. The server does the work in the request, and a publish
+    /// cut off midway is finished by the next one.
+    pub fn publish_swarm(&self, swarm_id: &str, mode: PublishMode) -> Result<SwarmPublishOutcome> {
+        self.post(&format!("/api/swarms/{}/publish", encode(swarm_id)), Some(&serde_json::json!({ "mode": mode })))
     }
 
     pub fn retry_planner(&self, swarm_id: &str) -> Result<()> {

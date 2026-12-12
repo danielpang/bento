@@ -3,7 +3,7 @@
 
 use bento_client::{CardPullRequest, Published, PullRequest};
 use rune::{El, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use super::stop::StopDoes;
 use super::{CardState, Msg};
@@ -65,9 +65,11 @@ fn create_pr(s: &State, k: &Kit, refusal: Option<&'static str>, key: String) -> 
     b.build(k).key(key)
 }
 
-/// Create PR beside the other card actions.
+/// Create PR beside the other card actions, for a card whose Pull requests section has no
+/// row to offer it on (a project with no repositories says why there instead).
 pub fn create_pr_action(s: &State, k: &Kit) -> Option<El> {
-    s.card.shows_pull_requests().then(|| create_pr(s, k, s.card.publish_refusal(), "create-pr".into()))
+    let rows = s.card.repos.as_ref().is_some_and(|r| !r.is_empty());
+    (s.card.shows_pull_requests() && !rows).then(|| create_pr(s, k, s.card.publish_refusal(), "create-pr".into()))
 }
 
 pub fn publish(s: &mut State) {
@@ -166,6 +168,18 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     if let Some(b) = r.branch {
         line = line.child(label(b.to_owned(), 11.5, 400.0, t.faint).truncate().shrink());
     }
+    if let Some((number, url)) = r.pr {
+        let url = url.to_owned();
+        let open = Button::new(format!("#{number}"))
+            .variant(ButtonVariant::Ghost)
+            .help(format!("Open pull request #{number} in {} on GitHub", r.name))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                if let Err(e) = tx.open_url(&url) {
+                    s.toast(e.to_string());
+                }
+            });
+        line = line.child(open.build(k).key(format!("pr-open-{n}")));
+    }
     if conflicted {
         line = line.child(chip("Merge conflict", t.failed, t));
     }
@@ -180,42 +194,58 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
         };
         line = line.child(chip(word, color, t));
     }
+    if r.pr.is_none() && r.live {
+        line = line.child(label("No pull request yet", 11.5, 400.0, t.faint));
+    }
     line = line.child(spacer());
-    let mut buttons = row().w_full().gap(8.0).justify_end();
-    let mut any = false;
     let busy = s.busy || c.run_active();
-    // Create PR itself is in the actions bar; a row says only what keeps its repository out.
-    if r.pr.is_none() && r.live && r.repo_url.is_none() && c.detail.as_ref().is_some_and(|d| d.feature.branch_name.is_some()) {
-        line = line.child(label(NO_REMOTE, 11.5, 400.0, t.faint).wrap().shrink());
+    // A repository with no pull request offers Create PR on its own row, as the console's does;
+    // one with no remote says why it cannot.
+    if r.pr.is_none() && r.live {
+        if r.repo_url.is_none() && c.detail.as_ref().is_some_and(|d| d.feature.branch_name.is_some()) {
+            line = line.child(label(NO_REMOTE, 11.5, 400.0, t.faint).wrap().shrink());
+        } else {
+            line = line.child(create_pr(s, k, c.publish_refusal(), format!("pr-create-{n}")));
+        }
     }
     let working = c.run_active().then_some(());
     if conflicted && !finished {
         let help = working.map_or("The stage agent rebases the branch onto the latest base branch and resolves the conflicts.", |_| {
             "An agent is working this card. Fix conflicts when it finishes."
         });
-        let b = Button::new("Fix conflicts").variant(ButtonVariant::Ghost).disabled(busy).help(help).on_press(|s: &mut State| start(s, true));
-        buttons = buttons.child(b.build(k).key(format!("pr-fix-conflicts-{n}")));
-        any = true;
+        let b = Button::new("Fix conflicts").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(busy).help(help).on_press(|s: &mut State| start(s, true));
+        line = line.child(b.build(k).key(format!("pr-fix-conflicts-{n}")));
     }
     if ci_failed && !finished {
         let help = working.map_or("The stage agent fixes the failing CI checks and commits the result.", |_| "An agent is working this card. Fix CI when it finishes.");
-        let b = Button::new("Fix CI").variant(ButtonVariant::Ghost).disabled(busy).help(help).on_press(|s: &mut State| start(s, false));
-        buttons = buttons.child(b.build(k).key(format!("pr-fix-ci-{n}")));
-        any = true;
+        let b = Button::new("Fix CI").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(busy).help(help).on_press(|s: &mut State| start(s, false));
+        line = line.child(b.build(k).key(format!("pr-fix-ci-{n}")));
     }
-    if let Some((number, url)) = r.pr {
-        let url = url.to_owned();
-        let open = Button::new(format!("#{number}"))
-            .variant(ButtonVariant::Ghost)
-            .help(format!("Open pull request #{number} in {} on GitHub", r.name))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                if let Err(e) = tx.open_url(&url) {
-                    s.toast(e.to_string());
-                }
-            });
-        line = line.child(open.build(k).key(format!("pr-open-{n}")));
+    line
+}
+
+/// The console's sentence above the rows when GitHub cannot merge, or CI fails on, a live
+/// pull request: the row's chip says which, this says what to do about it.
+fn warnings(s: &State, t: &Tokens) -> Vec<El> {
+    let c = &s.card;
+    let Some(d) = c.detail.as_ref() else { return Vec::new() };
+    if c.finished() {
+        return Vec::new();
     }
-    if any { col().w_full().gap(4.0).child(line).child(buttons) } else { line }
+    let live = || d.pull_requests.iter().map(|pr| pr.url.as_str());
+    let conflicted = live().filter(|u| CardState::state_of(&c.merge, u) == Some("conflicted")).count();
+    let failing = live().filter(|u| CardState::state_of(&c.checks, u) == Some("failed")).count();
+    let mut out = Vec::new();
+    if conflicted > 0 {
+        let which = if conflicted == 1 { "this card's pull request" } else { "some of this card's pull requests" };
+        let text = format!("GitHub cannot merge {which}: the base branch has moved and the changes collide. Use Fix conflicts on the row below.");
+        out.push(label(text, 12.0, 400.0, t.failed).wrap().key("pr-warn-conflicts"));
+    }
+    if failing > 0 {
+        let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
+        out.push(label(format!("{which} Use Fix CI on the row below."), 12.0, 400.0, t.failed).wrap().key("pr-warn-ci"));
+    }
+    out
 }
 
 /// The Pull requests section, with a row for every repository.
@@ -227,7 +257,12 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     if !show && listed.is_empty() {
         return None;
     }
-    let mut p = col().key("pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
+    let mut p = col().key("pull-requests").w_full().gap(8.0).pb(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
+    if show {
+        for w in warnings(s, t) {
+            p = p.child(w);
+        }
+    }
     let mut n = 0;
     let mut next = || {
         n += 1;

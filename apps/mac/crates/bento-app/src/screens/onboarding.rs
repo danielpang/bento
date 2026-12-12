@@ -17,7 +17,7 @@
 //! empty board, once per Mac: start, or skip and use the defaults.
 
 use bento_client::{AgentProfile, Pipeline, ProjectRepository};
-use rune::{Align, El, Tx, col, el, row, spacer};
+use rune::{Align, El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 
 use crate::data;
@@ -527,14 +527,18 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     }
     buttons = match next {
         Some(step) if !last => buttons.child(
-            Button::new("Next").variant(ButtonVariant::Contrast).disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-next"),
+            crate::screens::parts::primary("Next", t, !(busy), crate::screens::parts::tx(move |s: &mut State| s.onboarding.step = step)).key("onboarding-next"),
         ),
-        _ => buttons.child(Button::new(if busy { "Saving..." } else { "Finish" }).variant(ButtonVariant::Contrast).disabled(busy).on_press(request_close).build(k).key("onboarding-finish")),
+        _ => buttons.child(crate::screens::parts::primary(if busy { "Saving..." } else { "Finish" }, t, !(busy), crate::screens::parts::tx(request_close)).key("onboarding-finish")),
     };
 
+    // One height for every step, the tallest step's, so the sheet does not jump as the person
+    // moves through it; a step taller than that scrolls inside it.
+    let body = col().key("onboarding-body-scroll").grow(1.0).shrink().min_w(0.0).h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body.w_full());
     let content = row()
         .key("onboarding")
         .w_full()
+        .h(STEP_H)
         .shrink()
         .min_h(0.0)
         .px(16.0)
@@ -554,12 +558,15 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(buttons)
         .build(k, layer);
     // A key removed from the embedded panel asks first, over the sheet.
-    settings::confirm_over(s, k, layer);
+    settings::confirm_over(s, t, k, layer);
 }
+
+/// The walkthrough's step area, tall enough for the model provider keys without scrolling.
+const STEP_H: f32 = 420.0;
 
 /// Asked before Skip or Finish puts the walkthrough away with the essentials missing: every
 /// card's run would fail, so the person hears it now rather than from the first failed run.
-pub fn warning(s: &State, k: &Kit, layer: &mut Vec<El>) {
+pub fn warning(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let o = &s.onboarding;
     if !o.warning || o.flag != Some(true) {
         return;
@@ -581,17 +588,13 @@ pub fn warning(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .justify_end()
         .child(Button::new("Skip anyway").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("onboarding-warning-skip"))
         .child(
-            Button::new("Keep setting up")
-                .variant(ButtonVariant::Contrast)
-                .disabled(busy)
-                .on_press(|s: &mut State| {
+            crate::screens::parts::primary("Keep setting up", t, !(busy), crate::screens::parts::tx(|s: &mut State| {
                     s.onboarding.warning = false;
                     // From the intro, keeping on means starting.
                     if s.onboarding.intro == Intro::Waiting && s.projects.is_empty() {
                         s.onboarding.intro = Intro::Started;
                     }
-                })
-                .build(k)
+                }))
                 .key("onboarding-warning-keep"),
         );
     Dialog::new("onboarding-warning", "Bento won't work yet")

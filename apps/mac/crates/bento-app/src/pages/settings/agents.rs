@@ -183,7 +183,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                             .child(label("Could not load the agents.", 12.5, 450.0, t.failed))
                             .child(note(e.clone(), t).selectable(true)),
                     )
-                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(retry).build(k).key("agents-retry")),
+                    .child(Button::new("Try again").variant(ButtonVariant::Neutral).on_press(retry).build(k).key("agents-retry")),
             );
         }
         Load::Ready(list) if list.is_empty() => p = p.child(note("No agents yet.", t)),

@@ -436,7 +436,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                     .child(title_row("Existing connections", None, t))
                     .child(label("Could not reach the server, so this cannot list MCP servers.", 12.5, 450.0, t.failed).wrap())
                     .child(note(e.clone(), t).selectable(true))
-                    .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
+                    .child(row().child(Button::new("Try again").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
             );
         }
         Load::Ready(list) => list,
@@ -482,7 +482,7 @@ fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
     let mut actions = row().w_full().gap(8.0).center_y().flex_wrap();
     if x.auth_type == "oauth" && !on {
         let (id, name) = (x.id.clone(), x.name.clone());
-        actions = actions.child(Button::new("Connect").variant(ButtonVariant::Contrast).disabled(busy).on_press(move |s: &mut State| connect(s, &id, &name)).build(k).key(format!("mcp-connect-{}", x.id)));
+        actions = actions.child(crate::screens::parts::primary("Connect", t, !(busy), crate::screens::parts::tx(move |s: &mut State| connect(s, &id, &name))).key(format!("mcp-connect-{}", x.id)));
     }
     if x.auth_type == "oauth" && on {
         let (id, title, user) = (x.id.clone(), format!("Disconnect {}?", x.name), per_member(x) || x.personal);

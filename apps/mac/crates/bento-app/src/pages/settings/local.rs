@@ -205,7 +205,8 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         "local-proxy",
         "Model proxy",
         "Agents call models through Bento, which adds your API key, so the key never enters the sandbox. Turn off if a model provider setup stops working.",
-        d.model_proxy,
+        // A local process is never proxied, so the switch reads off there whatever was saved.
+        d.model_proxy && d.docker,
         !d.docker,
         |s| draft(s).model_proxy ^= true,
         t,

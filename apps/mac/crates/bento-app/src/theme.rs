@@ -67,6 +67,10 @@ pub fn tokens(dark: bool) -> Tokens {
 pub fn kit(t: &Tokens) -> Kit {
     let mut k = Kit::from_palette(PaletteSeed { bg: t.bg, fg: t.text, accent: t.brand });
     k.radius.md = 7.0;
+    // The kit's scrim (black at 30%) is invisible over a near black window, so a dialog sat on
+    // the board as if it were part of it; a dark theme needs more.
+    let dark = t.bg.luminance() < 0.2;
+    k.c.scrim = Color::BLACK.alpha(if dark { 0.62 } else { 0.28 });
     k
 }
 

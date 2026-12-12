@@ -255,7 +255,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
                     .center_y()
                     .child(note("Account connection status is unavailable.", t))
                     .child(spacer())
-                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
+                    .child(Button::new("Try again").variant(ButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
             );
         }
     };
@@ -393,11 +393,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
                     .center_y()
                     .child(col().grow(1.0).shrink().child(field))
                     .child(
-                        Button::new("Finish connection")
-                            .variant(ButtonVariant::Contrast)
-                            .disabled(c.busy || l.code.text.trim().is_empty())
-                            .on_press_tx(finish_tx)
-                            .build(k)
+                        crate::screens::parts::primary("Finish connection", t, !(c.busy || l.code.text.trim().is_empty()), finish_tx)
                             .key("subscription-finish"),
                     ),
             );

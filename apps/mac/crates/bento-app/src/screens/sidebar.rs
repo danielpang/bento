@@ -118,7 +118,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut r = col().key("rail").w_full().h_full().gap(2.0).items_center();
     r = r.child(
         icons::button(&rune_kit::shell::SIDEBAR, "Show sidebar")
-            .on_press(|s: &mut State| s.sidebar.set_open(true))
+            .on_press(|s: &mut State| s.show_sidebar())
             .build(k)
             .key("rail-show")
             .mb(10.0),

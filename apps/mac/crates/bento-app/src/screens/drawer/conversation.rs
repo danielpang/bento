@@ -2,7 +2,7 @@
 //! run's tail on request, a sign of life while the agent works, and a way back to the newest line.
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Markdown};
+use rune_kit::{IconButtonVariant, Kit, Markdown};
 
 use super::{RunPage, load_earlier, toggle, track_end, track_viewport};
 use crate::icons;
@@ -130,12 +130,22 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
             } else {
                 format!("Show {} earlier {}", p.earlier, if p.earlier == 1 { "line" } else { "lines" })
             };
-            let more = Button::new(words)
-                .variant(ButtonVariant::Ghost)
-                .disabled(p.loading)
-                .on_press(move |s: &mut State| load_earlier(s, i))
-                .build(k)
-                .key(format!("earlier-{i}"));
+            // The console's small outlined pill: plainly something to press, never a heading.
+            let loading = p.loading;
+            let mut pill = row()
+                .key(format!("earlier-{i}"))
+                .h(24.0)
+                .px(10.0)
+                .radius(12.0)
+                .center()
+                .border(1.0, t.line)
+                .role("button")
+                .label(words.clone())
+                .child(label(words, 12.0, 400.0, t.dim));
+            if !loading {
+                pill = pill.focusable(true).hover_fill(t.raised).on_press(move |s: &mut State| load_earlier(s, i));
+            }
+            let more = row().w_full().center().child(pill);
             c = c.child(more);
         }
         return entries(c, &p.entries, &i.to_string(), false, s, t, k);

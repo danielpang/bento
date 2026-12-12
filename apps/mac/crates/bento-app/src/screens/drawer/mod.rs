@@ -102,7 +102,7 @@ impl Default for Review {
             gate: Load::Loading,
             history: Load::Loading,
             changes: Load::Loading,
-            diff: wrapped(DiffState::default()),
+            diff: changes::wrapped(DiffState::default()),
             artifacts: Load::Loading,
             all_artifacts: false,
             reading: None,
@@ -119,10 +119,6 @@ impl Default for Review {
     }
 }
 
-fn wrapped(mut d: DiffState) -> DiffState {
-    d.set_wrap(true);
-    d
-}
 
 impl Review {
     /// What the drawer knows about `feature`, or nothing while another card's is held.

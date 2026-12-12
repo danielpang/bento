@@ -19,8 +19,9 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
     let (material, flow) = metal_of(c.status);
-    // A session's card sits in the backlog while its agent works, in no stage, and says so.
-    let lane = if c.stageless { "Outside the pipeline".to_owned() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
+    // A session's card sits in the backlog while its agent works, in no stage; the chip says
+    // so, and a second line saying the same would only repeat it.
+    let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
     let mut place = row().gap(8.0).center_y().child(status(c.status, t));
     if c.stageless {
         place = place.child(no_stage_chip(t));

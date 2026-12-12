@@ -27,7 +27,7 @@ use state::{NewCard, Phase, Screen, State};
 
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
-        s.sidebar.toggle();
+        s.toggle_sidebar();
         return true;
     }
     // N on the board, unless the walkthrough or its warning is over the board.

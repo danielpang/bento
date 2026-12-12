@@ -453,7 +453,7 @@ fn button(name: impl Into<String>, k: &Kit, f: impl Fn(&mut State, &mut Tx) + 's
 }
 
 fn retry_button(k: &Kit, f: impl Fn(&mut State) + 'static) -> El {
-    icons::button(&icons::RETRY, "Try again").variant(IconButtonVariant::Neutral).on_press(f).build(k)
+    Button::new("Try again").variant(ButtonVariant::Neutral).on_press(f).build(k)
 }
 
 pub(crate) fn ext_badge(text: String, t: &Tokens, w: f32) -> El {
@@ -497,12 +497,16 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
 }
 
 fn search(s: &State, count: usize, t: &Tokens, k: &Kit) -> El {
-    let field = TextInput::new(&s.artifacts.query)
+    let mut field = TextInput::new(&s.artifacts.query)
         .label("Search artifacts")
         .placeholder("Search cards and file names")
         .leading_icon(&rune_kit::glyphs::SEARCH)
-        .clear_button()
-        .width(None)
+        .width(None);
+    // Clearing an empty field does nothing, so the button comes with the first letter.
+    if !s.artifacts.query.text.is_empty() {
+        field = field.clear_button();
+    }
+    let field = field
         .on_edit(|s: &mut State| &mut s.artifacts.query)
         .on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if ev.key == Key::Escape && !s.artifacts.query.text.is_empty() {
@@ -753,8 +757,10 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
 /// HTML is never fetched or drawn here: the console renders it in a sandboxed frame.
 fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {
     let url = client.map(|c| c.artifact_console_url(&a.id));
-    let open = icons::key(&icons::OPEN, "Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
+    let open = crate::screens::parts::key("Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
     let mut parts = vec![ext_badge("HTML".into(), t, 52.0)];
+    // Agent HTML never runs in the app: the console shows it in a sandboxed frame.
+    parts.push(label("HTML pages open in your browser, where Bento shows them in a sandbox.", 12.5, 400.0, t.dim).wrap().align(rune::Align::Center).max_w(320.0));
     // Where no inspector sits beside it (the card drawer), say who made it here.
     if !made_by.is_empty() {
         parts.push(label(format!("{} · {}", size_label(a.size), made_by), 12.0, 400.0, t.dim).truncate());
@@ -775,10 +781,11 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &
                 RunStatus::Cancelled => "cancelled",
                 RunStatus::Unknown => "",
             };
-            let run = if word.is_empty() { short_id(&a.run_id).to_owned() } else { format!("{} · {word}", short_id(&a.run_id)) };
+            // The inspector has room for the whole id, and a whole id is one a person can copy.
+            let run = if word.is_empty() { a.run_id.clone() } else { format!("{} · {word}", a.run_id) };
             (run, info.agent.clone().unwrap_or_default())
         }
-        _ => (short_id(&a.run_id).to_owned(), String::new()),
+        _ => (a.run_id.clone(), String::new()),
     };
     let fact = |name: &str, value: String, mono_: bool| {
         let v = if mono_ { mono(value, 12.0, t.text) } else { label(value, 12.5, 400.0, t.text) };

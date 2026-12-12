@@ -15,7 +15,7 @@ mod sidebar;
 
 use rune::{Cx, El, Tx};
 use rune_kit::shell::{PaneState, SplitView, Toolbar};
-use rune_kit::{Kit, Toast, ToastRegion};
+use rune_kit::{Kit, Toast};
 
 use crate::icons;
 use crate::metal;
@@ -34,19 +34,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let update = s.updates.notice();
     if !s.toasts.is_empty() || update.is_some() {
-        let region = update.map_or_else(ToastRegion::new, |n| ToastRegion::new().toast(update_toast(&n, &k)));
-        let region = s.toasts.iter().fold(region, |r, toast| {
+        let mut toasts: Vec<El> = update.map(|n| update_toast(&n, &k)).into_iter().collect();
+        for toast in &s.toasts {
             let id = toast.id;
-            r.toast(Toast::new(format!("toast-{id}"), toast.text.clone()).on_close(move |s: &mut State| s.dismiss(id)).build(&k))
-        });
-        layer.push(region.build(&k));
+            toasts.push(Toast::new(format!("toast-{id}"), toast.text.clone()).on_close(move |s: &mut State| s.dismiss(id)).build(&k));
+        }
+        layer.push(toast_region(toasts));
     }
     rune_kit::root(base, layer)
 }
 
+/// Notices sit at the bottom left, above Settings, where the sidebar and the board are mostly
+/// empty: the kit's region is at the bottom right, over every message box and send button in
+/// the app, and the top right holds the drawer's actions.
+fn toast_region(toasts: Vec<El>) -> El {
+    rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(56.0)).gap(12.0).children(toasts)
+}
+
 /// The update toast stays until the person restarts or dismisses it (`updates.rs`).
 fn update_toast(n: &crate::updates::Notice, k: &Kit) -> El {
-    let mut toast = Toast::new(format!("update-{}", n.version), n.title()).description(n.description());
+    // The icon gives the action the indent the kit lines it up with.
+    let mut toast = Toast::new(format!("update-{}", n.version), n.title()).description(n.description()).icon(k, &icons::DOWNLOAD);
     if let Some(label) = n.button() {
         toast = toast.action(k, label, true, |s: &mut State, _| {
             if let Some(r) = s.updates.restart() {
@@ -98,19 +106,24 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     };
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
-    onboarding::warning(s, k, layer);
+    onboarding::warning(s, t, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an open pane the
     // rail's width, and the toggle (in the rail, and on its shortcut) still opens the sidebar.
     let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);
-    let open = s.sidebar.is_open();
+    let open = s.sidebar_shown();
     let (pane, content) = if open { (&s.sidebar, sidebar::sidebar(s, t, k)) } else { (&rail, sidebar::rail(s, t, k)) };
     let mut split = SplitView::new(main).sidebar(pane, |s: &mut State| &mut s.sidebar, content);
     if !open {
         split = split.hide_sidebar_toggle();
     }
     if let Some(side) = side {
-        let pane = if s.screen == Screen::Sessions { &s.session_inspector } else { &s.inspector };
-        split = split.inspector(pane, |s: &mut State| s.inspector_mut(), side);
+        let mut pane = if s.screen == Screen::Sessions { s.session_inspector } else { s.inspector };
+        // A narrow window shows the pane at its narrowest; dragging it still sets the width kept
+        // for a wider window.
+        if s.narrow() {
+            pane.set_width(pane.min_width());
+        }
+        split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
     }
     split
         .toolbar(toolbar)
@@ -120,4 +133,9 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
         .reduced_motion(cx.is_reduced_motion())
         .build(k)
+        .on_layout(|s: &mut State, r: [f32; 4]| {
+            if (s.window_w - r[2]).abs() >= 1.0 {
+                s.window_w = r[2];
+            }
+        })
 }

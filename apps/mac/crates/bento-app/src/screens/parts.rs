@@ -25,6 +25,17 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
     }
 }
 
+/// The copper key for a dialog's or a form's confirming button, so every primary action in the
+/// app looks the same: `enabled` false draws it disabled.
+pub fn primary(name: &str, t: &Tokens, enabled: bool, on_press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    key(name, metal::KEY, t, enabled.then_some(on_press))
+}
+
+/// A press handler that needs no `Tx`, for `primary`.
+pub fn tx(f: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &mut Tx) + 'static {
+    move |s: &mut State, _: &mut Tx| f(s)
+}
+
 pub fn status_color(st: Status, t: &Tokens) -> rune::color::Color {
     match st {
         Status::Idle => t.idle,
