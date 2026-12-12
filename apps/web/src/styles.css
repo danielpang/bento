@@ -2995,9 +2995,10 @@ a.pr-row:hover .pr-external {
   word-break: break-word;
   line-height: 1.45;
 }
-.chat-result[data-ok="true"] {
-  color: var(--succeeded);
-  border-color: color-mix(in srgb, var(--succeeded) 40%, transparent);
+/* A turn that finished: one quiet line, the way the agent's CLI ends a turn. */
+.chat-worked {
+  font-size: 11px;
+  color: var(--text-dim);
 }
 /* A turn a person stopped: the session goes on, so it is not a failure. */
 .chat-result[data-ok="interrupted"] {

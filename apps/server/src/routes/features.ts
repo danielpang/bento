@@ -1,3 +1,4 @@
+import { recordedRunEvent } from "../events.js";
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -640,7 +641,7 @@ export function featureRoutes(ctx: AppContext) {
       const blocks = [];
       for (const run of finishedRuns) {
         const tail = await db(c, ctx)
-          .select({ seq: runEvents.seq, payload: runEvents.payload })
+          .select({ seq: runEvents.seq, payload: runEvents.payload, ts: runEvents.ts })
           .from(runEvents)
           .where(eq(runEvents.runId, run.id))
           .orderBy(desc(runEvents.seq))
@@ -667,8 +668,8 @@ export function featureRoutes(ctx: AppContext) {
            */
           continues: continued.has(run.id),
           events: continued.has(run.id)
-            ? withoutBootSteps(tail.map((e) => e.payload as { type: string; progress?: boolean }), true)
-            : tail.map((e) => e.payload),
+            ? withoutBootSteps(tail.map(recordedRunEvent), true)
+            : tail.map(recordedRunEvent),
           firstSeq,
           earlier,
         });
