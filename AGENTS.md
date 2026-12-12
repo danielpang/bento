@@ -755,6 +755,95 @@ The design note follows it in the body, because the push strips
 `docs/bento` from the branch and the body is the only place a reviewer
 can read it. `fitPullRequestBody` cuts any body to the limit.
 
+## A card is one conversation: its session follows it, and a held agent is let go, never waited out
+
+Every message on a card used to read as a restarted CLI. Bento already
+kept a live agent's stdin open after a turn, but for ninety seconds,
+on a manual stage only; past that a message was a new run (queue,
+sandbox, boot lines, `--resume`), and a stage change dropped the
+session id, so the next stage's agent knew nothing the last one had
+read. A session card borrowed the first stage's gate and so never
+held at all on a pipeline whose first stage is automatic. Paseo and
+T3 Code, which people compared it to, speak the same protocols and
+differ only in how long they keep the process (an hour, and two
+minutes with a pin).
+
+Four rules came out of that.
+
+The session follows the card. `sessionToCarry` in
+`orchestrator/stage-agent.ts` hands a stage's run the session of the
+card's last conversation run when the agent is the same profile, the
+tool keeps sessions, the executor is the server's, and the machine
+that holds the session file is not destroyed. Both doors use it: the
+stage's own start (`startAssignedStageAgent`) and a follow-up after a
+stage change (`followUpSource`). A different agent starts fresh on
+purpose: a reviewer on its own profile was given the stage to look
+with its own eyes. A resumed session that came from another stage
+gets the stage's prompt before the person's words (`carried` in
+`agentRunPrompt`, from `sessionCameFromAnotherStage`), because the
+session knows the card and not the stage.
+
+The hold is as long as the machine is cheap. `liveIdleSeconds` in
+`@bento/core` answers thirty minutes for the local process and Docker
+drivers and ninety seconds for a hosted sandbox, which is awake and
+billed (a run's hours are its start to its end) for as long as it is
+held. `BENTO_LIVE_IDLE_SEC`, when set, is the answer everywhere. A
+session card holds whatever its pipeline says (`session` in
+`shouldHoldLiveSession`).
+
+A held agent is released, not waited for and not stopped. For as long
+as it is held the card has an active run, and one card has one agent,
+so every door that needs the card asks `releaseHeldRuns`
+(`orchestrator/held-run.ts`) first: a stage's agent starting, a run or
+resume started by hand, a rebase, a delete. It publishes a
+`run_control` "release", and the holder closes the session only if it
+is `waiting()`, so the run ends succeeded with its cost, artifacts and
+branch settled and its session kept for the next run. An agent in the
+middle of a turn is "working" and nothing is asked of it. A move into
+a stage with no agent releases too, or the next message would go to
+the stage the card left. A send-back still aborts
+(`stopRunsOutsideStage`): a run that ended as succeeded there would
+queue the evaluation that bounces the card forward again. A new door
+that starts work on a card calls `releaseHeldRuns` before
+`startRunIfIdle`, or it answers "busy" for half an hour.
+
+A resumed follow-up reads as the next message. `continuedRunIds` in
+`@bento/core` marks a stage run that answers a person in the session
+of the run before it, the card routes send it as `continues` on runs
+and conversation blocks, and the consoles draw such a run without its
+header and without its boot steps (`withoutBootSteps`; the steps stay
+in `run_events`, and stay on screen while the run is still coming up,
+because they are then the only sign of life). A stage's own start is
+never marked: that header is the stage changing.
+
+Not done here: an automatic stage still ends its run when its turn
+ends, because the gate (`run_succeeded`, the judge), the publish and
+the charge all hang off the run's end. Splitting the turn from the run
+for those is its own change.
+
+A swarm's planner follows the same two rules, in its own terms. Every
+wake used to start it cold: a new CLI session, the opening prompt
+again, the tree listed back, and none of what it had read the turn
+before; only the three minute hold kept its thread, and a worker takes
+far longer than that. Now `insertSwarmRun` gives every planner run the
+session of the planner run before it (`plannerSessionToCarry` in
+`orchestrator/swarm/planner-session.ts`), whichever door starts it, so
+a wake is the wake message alone in a conversation the planner still
+has. Only the same agent, and only a tool whose session record can be
+read back (`sessionRecovery`: Claude Code and opencode today), because
+the session is a file in the swarm's machine, a machine made again
+from GitHub does not have it, and a swarm has no automatic retry for a
+failed planner the way a card has for a lost session. So the executor
+looks for the file before the CLI is asked to resume it
+(`plannerSessionStillThere`), and a run whose session is gone has it
+cleared and goes in fresh with the opening prompt, as every planner
+run once did. The hold follows the machine too (`plannerHoldSeconds`:
+half an hour on the local drivers, three minutes hosted,
+`BENTO_SWARM_PLANNER_HOLD_SEC` overriding both), still only while a
+leaf is assigned or being worked. And the planner's drawer, which
+already drew its runs as one transcript, leaves the boot steps out of
+every run after the first.
+
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
 A run on a live adapter (Claude Code, pi) reads its prompt from stdin
@@ -771,10 +860,10 @@ builds a live channel and attaches no conversation.
 
 The planner stays open between turns while its swarm is running and a
 leaf is assigned or being worked (`shouldHoldPlannerSession`, re-asked
-after every turn, `BENTO_SWARM_PLANNER_HOLD_SEC` per wait, and never
+after every turn, `plannerHoldSeconds` per wait, and never
 past the run limit less a minute). A held planner keeps the swarm's
-machine awake and billing, which is why the hold is short (three
-minutes by default), ends by itself once there is nobody to wait for,
+machine awake and billing, which is why the hold is short on a hosted
+machine (three minutes), ends by itself once there is nobody to wait for,
 and why a swarm paused on a question closes its planner. The
 coordinator's `deliverPlannerWake` hands the folded wake to a held
 planner (`deps.liveInputs`, only while `waiting()`, so a planner mid

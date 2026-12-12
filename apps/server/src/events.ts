@@ -104,6 +104,11 @@ export type BusWirePayload =
  * - close: end the run's live session once nothing is waiting to be
  *   read. The swarm coordinator's answer to a held planner refused
  *   another turn, when the tick ran on a process that does not hold it.
+ * - release: end the run's live session only if it is held open
+ *   between turns, waiting for a message. Sent when the card needs to
+ *   move on (an approval, a drag, a run somebody started) and the only
+ *   thing in its way is an agent with nothing to do. An agent that is
+ *   working ignores it, which is the difference from close.
  * - tick: the holder of this run (a swarm planner held open between
  *   turns) should run its swarm's tick itself, because a tick elsewhere
  *   had news for the planner and only the holder can write it in.
@@ -115,7 +120,7 @@ export type BusWirePayload =
  * holder reads, so the wire carries ids and the database stays the
  * one source of what was said.
  */
-export type RunControlAction = "cancel" | "nudge" | "released" | "close" | "tick" | "queued" | "interrupt";
+export type RunControlAction = "cancel" | "nudge" | "released" | "close" | "release" | "tick" | "queued" | "interrupt";
 
 export interface RunControl {
   runId: string;

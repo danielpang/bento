@@ -99,7 +99,7 @@ fn fixture(s: &mut State) {
     ];
     s.transcript = Transcript {
         feature: "contributing".into(),
-        blocks: vec![Block { agent: "Product Manager".into(), status: RunStatus::Succeeded, entries: data::entries(&events) }],
+        blocks: vec![Block { agent: "Product Manager".into(), status: RunStatus::Succeeded, continues: false, entries: data::entries(&events) }],
         ..Transcript::default()
     };
     let detail: FeatureDetail = serde_json::from_value(json!({

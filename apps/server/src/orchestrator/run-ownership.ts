@@ -441,6 +441,12 @@ export function handleRunControl(ctx: AppContext, control: RunControl, deps: Run
     case "close":
       ctx.liveInputs.get(control.runId)?.close?.();
       return;
+    case "release": {
+      // Only a session with nothing to do: a working agent keeps its turn.
+      const live = ctx.liveInputs.get(control.runId);
+      if (live?.waiting?.()) live.close?.();
+      return;
+    }
     case "interrupt":
       ctx.liveInputs.get(control.runId)?.interrupt?.();
       return;

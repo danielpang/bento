@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentEvent } from "@bento/core";
 import { toolActivity, toolDetail } from "./tool-activity.js";
-import { toChatItems } from "./components/AgentSession.js";
+import { ChatRow, toChatItems, workedFor } from "./components/AgentSession.js";
 import { ToolActivityGroup } from "./components/ToolActivityGroup.js";
 
 function cursor(
@@ -282,4 +282,34 @@ test("Cursor call IDs are not presented as output when a result was not recorded
   const tool = calls([cursor("internal-id", "readToolCall", "end", { path: "a.ts" })])[0]!;
   assert.equal(tool.output, "");
   assert.doesNotMatch(toolDetail(tool), /internal-id/);
+});
+
+/**
+ * A finished turn ends the way the agent's own CLI ends one: a quiet
+ * "Worked for 1m 12s", not a "finished · $0.01" chip. The boot is not
+ * work, so the clock starts at the agent's init; after a wait it
+ * starts at the message that woke the agent, not at the wait.
+ */
+test("a finished turn says how long the agent worked, and nothing about cost", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
+  const events = [
+    { type: "message", role: "user", text: "do it", recordedAt: at(0) },
+    { type: "message", role: "system", text: "Starting sandbox.", progress: true, recordedAt: at(1) },
+    { type: "init", sessionId: "s", recordedAt: at(30) },
+    { type: "message", role: "assistant", text: "Done.", recordedAt: at(100) },
+    { type: "result", ok: true, costUsd: 0.01, recordedAt: at(102) },
+    { type: "message", role: "system", text: "The agent is waiting.", recordedAt: at(103) },
+    { type: "message", role: "user", text: "and this", recordedAt: at(600) },
+    { type: "message", role: "assistant", text: "Also done.", recordedAt: at(608) },
+    { type: "result", ok: true, recordedAt: at(608) },
+    { type: "result", ok: true },
+  ] as unknown as AgentEvent[];
+  const results = toChatItems(events, "Claude", "run").filter((item) => item.kind === "result");
+  assert.deepEqual(results.map((item) => (item.kind === "result" ? item.workedMs : null)), [72_000, 8_000, undefined]);
+  const html = results.map((item) => renderToStaticMarkup(createElement(ChatRow, { item, showDetail: false })));
+  assert.match(html[0]!, /Worked for 1m 12s/);
+  assert.match(html[1]!, /Worked for 8s/);
+  assert.match(html[2]!, /Done/);
+  assert.doesNotMatch(html.join(""), /finished|\$/);
+  assert.equal(workedFor(3_840_000), "1h 4m");
 });

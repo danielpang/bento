@@ -228,6 +228,13 @@ export interface AgentRun {
    * reaches it mid-run. Null until the agent starts, and on older runs.
    */
   liveSession?: boolean | null;
+  /**
+   * Whether this run continues the conversation of the run before it:
+   * a follow-up, answered by the same agent in the session that run
+   * left. Set on a card's own runs (the card route); absent elsewhere
+   * and from older servers.
+   */
+  continues?: boolean;
 }
 
 /** One multiple choice question an agent put to a person. */

@@ -84,6 +84,7 @@ pub fn board(s: &mut State) {
         blocks: vec![Block {
             agent: "Software Engineer".into(),
             status: RunStatus::Succeeded,
+            continues: false,
             entries: data::entries(&[
                 msg(MessageRole::User, "Retry deliveries that fail with a 5xx, with backoff, at most five times."),
                 tool("Read"),
@@ -95,6 +96,7 @@ pub fn board(s: &mut State) {
         live: Some(Block {
             agent: "Software Engineer".into(),
             status: RunStatus::Running,
+            continues: false,
             entries: data::entries(&[tool("Edit"), tool("Bash")]),
         }),
         draft: "Running the webhook tests now".into(),

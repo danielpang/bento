@@ -1,3 +1,4 @@
+import type { RecordedRunEvent } from "@bento/core";
 import { SANDBOX_CAPACITY_MESSAGE } from "@bento/core";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -2211,4 +2212,23 @@ test("a worker capacity failure explains that the worker never started and offer
   assert.match(html, /This worker couldn&#x27;t start/);
   assert.match(html, />Retry worker</);
   assert.doesNotMatch(html, /Start this task over in a new sandbox/);
+});
+
+/**
+ * A planner's later runs carry on its conversation, so they are drawn
+ * without the boot steps. While such a run is still coming up the
+ * steps stay, because nothing else says it is alive.
+ */
+test("a planner run after the first is drawn without its boot steps", () => {
+  const events = [
+    { type: "message", role: "system", text: "Starting sandbox.", progress: true },
+    { type: "message", role: "system", text: "Agent started.", progress: true },
+    { type: "message", role: "assistant", text: "Two leaves landed." },
+  ] as RecordedRunEvent[];
+  const render = (props: { continues?: boolean; running?: boolean; events?: RecordedRunEvent[] }) =>
+    renderToStaticMarkup(createElement("div", null, createElement(RunConversationRows, { runId: "run-2", agentName: "Planner", events, ...props })));
+  assert.match(render({}), /Agent started\./, "the first run shows how it started");
+  assert.doesNotMatch(render({ continues: true }), /Starting sandbox|Agent started/);
+  assert.match(render({ continues: true }), /Two leaves landed\./);
+  assert.match(render({ continues: true, running: true, events: events.slice(0, 1) }), /Starting sandbox\./);
 });

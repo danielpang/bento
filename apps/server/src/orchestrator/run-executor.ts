@@ -1,13 +1,15 @@
+import { plannerSessionStillThere } from "./swarm/planner-session.js";
 import { hasPersonalKeys } from "../agent-accounts/credentials.js";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
-import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import {
   WORKSPACE_ARTIFACT_DIR,
   type AgentCli,
   agentRunPrompt,
   customProviderRunError,
   forgetsBetweenRuns,
+  liveIdleSeconds,
   modelGuidanceFor,
   resolveRepositoryCommands,
   trustedCostUsd,
@@ -922,6 +924,21 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   /**
+   * A planner run resumes the planner's session (plannerSessionToCarry),
+   * and the session is a file in the swarm's machine. A machine made
+   * again since does not have it, so the file is looked for first, and
+   * a run that would have failed at the resume goes in fresh instead,
+   * with the opening prompt every planner run used to get.
+   */
+  if (run.cliSessionId && subject.kind === "swarm" && run.role === "planner") {
+    const there = await plannerSessionStillThere({ driver, handle, adapter, sessionId: run.cliSessionId, cwd: workdir });
+    if (!there) {
+      await ctx.db.update(agentRuns).set({ cliSessionId: null }).where(eq(agentRuns.id, runId));
+      run.cliSessionId = null;
+    }
+  }
+
+  /**
    * One task, one agent, in the machine as well as in the rows. A
    * restart that could not reattach closed its run and left the agent
    * running, and a second one started here would commit to the same
@@ -967,7 +984,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    * for delivery.
    */
   if (live && liveChannel && wire) {
-    const conversation = await liveConversationFor(ctx, subject);
+    const conversation = await liveConversationFor(ctx, subject, driver);
     const liveHold = attachLiveConversation({
       runId,
       wire,
@@ -1010,9 +1027,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   /**
    * A live conversation can settle rather than exit: after each
    * finished turn, messages that parked meanwhile are fed in, oldest
-   * first. On a manual stage with nothing waiting, the process stays
-   * open for BENTO_LIVE_IDLE_SEC so the user can keep talking without
-   * a second run, and a swarm planner stays open while its workers are
+   * first. On a manual stage or in a session, with nothing waiting,
+   * the process stays open for the idle window (liveIdleSeconds) so
+   * the user can keep talking without a second run, and a swarm planner stays open while its workers are
    * going. Automatic stages, failed turns, judge runs, and swarm
    * workers still close stdin immediately, because their gate, or the
    * planner, has to run.
@@ -1931,17 +1948,23 @@ const HOLD_MARGIN_MS = 60_000;
  * can message. A card's agent talks through its feature; a swarm's
  * planner and workers through the swarm's thread (swarm/live.ts).
  */
-async function liveConversationFor(ctx: AppContext, subject: RunSubject): Promise<LiveConversation | null> {
+async function liveConversationFor(
+  ctx: AppContext,
+  subject: RunSubject,
+  /** The driver the agent runs in, which decides how long a hold may last. */
+  driver: Pick<SandboxDriver, "provider">,
+): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
     return cardConversation(ctx, {
       featureId: subject.feature.id,
       runId: subject.run.id,
       role: subject.run.role,
       gateType: subject.stage.gateType,
-      idleSec: ctx.env.BENTO_LIVE_IDLE_SEC,
+      session: isSessionCard(subject.feature),
+      idleSec: liveIdleSeconds({ configured: ctx.env.BENTO_LIVE_IDLE_SEC, provider: driver.provider }),
     });
   }
-  return swarmLiveConversation(ctx, subject);
+  return swarmLiveConversation(ctx, subject, driver.provider);
 }
 
 async function buildRunCommand(
@@ -2032,6 +2055,12 @@ async function buildRunCommand(
     resume,
     compacted,
     role: run.role,
+    // A session carried in from another stage has the conversation and
+    // not this stage's instructions, so a follow-up brings them along.
+    carried:
+      resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
+        ? await sessionCameFromAnotherStage(ctx.db, subject.run)
+        : false,
   });
 
   const prompt = [basePrompt, resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", input.setupWarning ?
@@ -2079,6 +2108,30 @@ async function buildRunCommand(
     toolEnv: adapter.env?.(commandInput) ?? {},
     files: adapter.files?.(commandInput) ?? [],
   };
+}
+
+/**
+ * Whether the session this run resumes was last used on another stage
+ * of the card (see sessionToCarry): the newest conversation run queued
+ * before this one names a different stage. A session card's runs all
+ * name one stage, so it never reads as carried.
+ */
+async function sessionCameFromAnotherStage(db: AppContext["db"], run: PipelineRun): Promise<boolean> {
+  const [previous] = await db
+    .select({ stageId: agentRuns.stageId })
+    .from(agentRuns)
+    .where(
+      and(
+        eq(agentRuns.featureId, run.featureId),
+        eq(agentRuns.type, "pipeline"),
+        ne(agentRuns.role, "judge"),
+        ne(agentRuns.id, run.id),
+        lte(agentRuns.queuedAt, run.queuedAt),
+      ),
+    )
+    .orderBy(desc(agentRuns.queuedAt))
+    .limit(1);
+  return previous !== undefined && previous.stageId !== run.stageId;
 }
 
 /**
@@ -4002,7 +4055,7 @@ async function resumeInterruptedRun(
   // The same conversation the first life had, for the reason the first
   // run attaches one: it is what ends the process.
   if (live && liveChannel && wire) {
-    const conversation = await liveConversationFor(ctx, subject);
+    const conversation = await liveConversationFor(ctx, subject, driver);
     liveSession = attachLiveConversation({
       runId: run.id,
       wire,

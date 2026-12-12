@@ -1,4 +1,4 @@
-import { isSandboxCapacityError } from "@bento/core";
+import { isSandboxCapacityError, withoutBootSteps } from "@bento/core";
 import { CapacityNotice } from "./CapacityNotice.js";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { BentoClient } from "@bento/api-client";
@@ -153,7 +153,7 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
             const chat = chatRef.current;
             if (chat && stickToBottom.current) chat.scrollTop = chat.scrollHeight;
           }} />
-        <RunConversationRows events={events} runId={runId} agentName={agentName} messages={messagesFor(runId)} running={running} />
+        <RunConversationRows events={events} runId={runId} agentName={agentName} messages={messagesFor(runId)} running={running} continues={historyRunIds.length > 0} />
         {error && <p className="error" role="alert">{error}</p>}
         {/* Nothing said yet and the agent is in its sandbox: the large
             orb, the way a card's conversation opens. */}
@@ -177,13 +177,21 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
 }
 
 /** Guidance and replies share the same transcript, including across runs. */
-export function RunConversationRows({ events, runId, agentName, messages, running = false }: {
+export function RunConversationRows({ events: recorded, runId, agentName, messages, running = false, continues = false }: {
   events: RecordedRunEvent[];
+  /**
+   * A planner run after the first carries on the planner's conversation,
+   * so it is drawn without its boot steps: "Starting sandbox." under
+   * every wake is the restart nobody needs to read. They stay while the
+   * run is still coming up, when they are the only sign of life.
+   */
+  continues?: boolean;
   runId: string;
   agentName: string;
   messages?: SwarmPlannerMessage[];
   running?: boolean;
 }) {
+  const events = continues ? withoutBootSteps(recorded, !running) : recorded;
   const conversation = messages ? plannerConversationEvents(events, messages) : null;
   let nextMessage = 0;
   return <>{toChatItems(conversation?.events ?? events, agentName, runId, running).map((item) => {
@@ -347,7 +355,7 @@ function PlannerHistory({ client, runIds, agentName, messagesFor, onLoaded }: {
               {loadingEarlier ? "Loading..." : "Load earlier output"}
             </button>
           )}
-          <RunConversationRows events={page?.events ?? []} runId={id} agentName={agentName} messages={messagesFor(id)} />
+          <RunConversationRows events={page?.events ?? []} runId={id} agentName={agentName} messages={messagesFor(id)} continues={id !== runIds[0]} />
         </Fragment>
       );
     })}

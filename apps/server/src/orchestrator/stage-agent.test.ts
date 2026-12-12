@@ -59,3 +59,21 @@ test("a follow-up from the backlog keeps the last work conversation", () => {
   });
   assert.deepEqual(source, qa);
 });
+
+/**
+ * A card is one conversation. When the destination stage's agent can
+ * open the session the last run left (the same agent, in a machine that
+ * still holds it: sessionToCarry decides), the follow-up continues it
+ * under the destination's agent instead of starting cold.
+ */
+test("a follow-up after a stage change continues the card's session when the stage's agent can open it", () => {
+  const source = followUpSource({
+    currentStageId: impl.stageId,
+    assignedAgentProfileId: impl.agentProfileId,
+    lastWorkRun: qa,
+    carriedSessionId: "qa-sess",
+  });
+  assert.equal(source.agentProfileId, impl.agentProfileId, "the destination stage's agent, not the one that last ran");
+  assert.equal(source.stageId, impl.stageId);
+  assert.equal(source.cliSessionId, "qa-sess");
+});

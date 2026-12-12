@@ -422,13 +422,13 @@ pub fn stop(s: &mut State, now: f64) {
     });
 }
 
-fn follow(s: &mut State, run: &str, agent: String) {
+fn follow(s: &mut State, run: &str, agent: String, continues: bool) {
     let Some(o) = s.sessions.open.as_mut() else { return };
     if o.streaming.as_deref() == Some(run) && s.conn.holds(Screen::Sessions, "run") {
         return;
     }
     let Some(client) = s.conn.client.clone() else { return };
-    o.transcript.live = Some(Block { agent, status: RunStatus::Running, entries: Vec::new() });
+    o.transcript.live = Some(Block { agent, status: RunStatus::Running, continues, entries: Vec::new() });
     o.transcript.draft.clear();
     o.turn = Turn::default();
     o.live_tokens = 0;
@@ -495,21 +495,21 @@ pub fn apply(s: &mut State, m: Msg) {
             t.blocks = conversation
                 .blocks
                 .iter()
-                .map(|b| Block { agent: b.agent_name.clone(), status: b.status, entries: data::entries(&b.events) })
+                .map(|b| Block { agent: b.agent_name.clone(), status: b.status, continues: b.continues, entries: data::entries(&b.events) })
                 .collect();
             o.tokens = conversation.blocks.iter().flat_map(|b| &b.events).map(tokens_of).sum();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
             o.profiles = profiles;
-            let newest = detail.runs.first().filter(|r| r.status.is_active()).map(|r| (r.id.clone(), r.agent_profile_id.clone()));
+            let newest = detail.runs.first().filter(|r| r.status.is_active()).map(|r| (r.id.clone(), r.agent_profile_id.clone(), r.continues));
             o.detail = Some(detail);
-            let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, _)| run.clone()));
+            let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, ..)| run.clone()));
             crate::screens::card::follow_session(s, &feature, asking.as_deref());
             let Some(o) = s.sessions.open.as_mut() else { return };
             match newest {
-                Some((run, profile)) => {
+                Some((run, profile, continues)) => {
                     let agent = o.agent(&profile).map(|a| a.name.clone()).unwrap_or_default();
-                    follow(s, &run, agent);
+                    follow(s, &run, agent, continues);
                 }
                 None => {
                     o.transcript.live = None;

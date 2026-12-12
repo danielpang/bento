@@ -1,4 +1,4 @@
-import { foldProgress, isSandboxCapacityError } from "@bento/core";
+import { foldProgress, isSandboxCapacityError, withoutBootSteps, type RecordedRunEvent } from "@bento/core";
 import { CapacityNotice } from "./CapacityNotice.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -50,6 +50,8 @@ export type ChatItem =
       kind: "result";
       ok: boolean;
       costUsd?: number | undefined;
+      /** How long the turn took, when the events say when it began and ended. */
+      workedMs?: number | undefined;
       error?: string | undefined;
       /** A turn a person stopped, which is not a failure: the session goes on. */
       interrupted?: boolean | undefined;
@@ -445,14 +447,25 @@ export function AgentSession({
    * left to read). A run picked from the list shows alone.
    */
   const sections = useMemo(() => {
-    const out: { key: string; runId: string; agentName: string; when: string; status: string; items: ChatItem[]; earlier?: number }[] = [];
+    const out: {
+      key: string;
+      runId: string;
+      agentName: string;
+      when: string;
+      status: string;
+      items: ChatItem[];
+      earlier?: number;
+      /** The next message of the section above: drawn without a header. */
+      continues?: boolean;
+    }[] = [];
     const itemsFor = (runId: string, runEvents: AgentEvent[], agentName: string, prefix: string): ChatItem[] => {
       const sourceRun = runs.find((run) => run.id === runId);
       const sourceAgent = profiles.find((profile) => profile.id === sourceRun?.agentProfileId);
-      const items = withProviderOutageErrors(
-        toChatItems(runEvents, agentName, prefix, Boolean(sourceRun && !TERMINAL_RUN.has(sourceRun.status))),
-        sourceAgent,
-      );
+      const working = Boolean(sourceRun && !TERMINAL_RUN.has(sourceRun.status));
+      // A run that continues the conversation shows no sandbox boot
+      // under the reply, except while that boot is all there is to see.
+      const shown = sourceRun?.continues ? withoutBootSteps(runEvents, !working) : runEvents;
+      const items = withProviderOutageErrors(toChatItems(shown, agentName, prefix, working), sourceAgent);
       if (
         sourceRun &&
         TERMINAL_RUN.has(sourceRun.status) &&
@@ -491,6 +504,7 @@ export function AgentSession({
         status: runWords(block.status),
         items: itemsFor(block.runId, block.events, block.agentName, block.runId),
         earlier: block.earlier,
+        continues: block.continues === true,
       });
     }
     if (latestRun && !inBlocks.has(latestRun.id)) {
@@ -501,6 +515,7 @@ export function AgentSession({
         when: runTime(latestRun.queuedAt),
         status: runActive ? "working" : runWords(latestRun.status),
         items: itemsFor(latestRun.id, events, latestAgent?.name ?? "agent", latestRun.id),
+        continues: latestRun.continues === true,
       });
     }
     return out;
@@ -665,14 +680,22 @@ export function AgentSession({
         ) : (
           <div className="chat" ref={paneRef} onScroll={readPosition}>
             {sections.length === 0 && !hasMessages && !draft && !quietTool && <p className="muted">Waiting for output...</p>}
-            {sections.map((section) => (
+            {sections.map((section, index) => (
               <div className="chat-section" key={section.key}>
-                <div className="chat-run">
-                  <span>
-                    {section.agentName} · {section.when} · {section.status}
-                    {showsSandbox && sandboxLabel(runs, section.runId)}
-                  </span>
-                </div>
+                {/*
+                  A follow-up answered in the same session is the next
+                  message of the exchange above, so it gets no header.
+                  The first section shown always has one: with nothing
+                  above it, there is nothing for it to continue.
+                */}
+                {(!section.continues || index === 0) && (
+                  <div className="chat-run">
+                    <span>
+                      {section.agentName} · {section.when} · {section.status}
+                      {showsSandbox && sandboxLabel(runs, section.runId)}
+                    </span>
+                  </div>
+                )}
                 {(section.earlier ?? 0) > 0 && (
                   <button
                     type="button"
@@ -870,7 +893,7 @@ export function AgentSession({
               had already finished. */}
           {!runActive
             ? resumes
-              ? "Nothing is running. Your message starts a new run on this card, continuing the same conversation."
+              ? "The agent has stopped for now. Your message picks this conversation up where it left off."
               : "Nothing is running. Your message starts a new run on this card, with a compacted transcript of this conversation."
             : liveKind === "steer"
               ? `${latestAgent?.name ?? "This agent"} holds a live session: your message steers it while it works.`
@@ -941,13 +964,24 @@ export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: bool
   }
   return (
     <div className="chat-row chat-row-system">
-      <span className="chat-result" data-ok={item.ok}>
-        {item.ok
-          ? `finished${item.costUsd !== undefined ? ` · $${item.costUsd.toFixed(2)}` : ""}`
-          : <>failed: {linkifiedError(item.error ?? "no reason reported")}</>}
-      </span>
+      {/* A finished turn is said the way the agent's own CLI says it:
+          one quiet line with how long it worked. A bordered "finished"
+          chip with a price under every reply read as a receipt, and the
+          card's header already carries the cost. */}
+      {item.ok
+        ? <span className="chat-worked">{item.workedMs !== undefined ? `Worked for ${workedFor(item.workedMs)}` : "Done"}</span>
+        : <span className="chat-result" data-ok={false}>failed: {linkifiedError(item.error ?? "no reason reported")}</span>}
     </div>
   );
+}
+
+/** A turn's length the way a CLI prints it: "8s", "1m 12s", "1h 4m". */
+export function workedFor(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
+  return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 60)}h`;
 }
 
 /**
@@ -967,6 +1001,18 @@ export function toChatItems(
   const byId = new Map<string, ToolCall>();
   let callNumber = 0;
   let n = 0;
+  /**
+   * When the turn being read began: the agent's own start when the turn
+   * has one (so a boot is not counted as work), else the first thing in
+   * it that is not a notice from Bento, which after a wait is the
+   * message that woke the agent.
+   */
+  let turnStart: number | undefined;
+  let turnStartIsInit = false;
+  const stamp = (event: AgentEvent) => {
+    const at = Date.parse((event as RecordedRunEvent).recordedAt ?? "");
+    return Number.isNaN(at) ? undefined : at;
+  };
   const flush = () => {
     if (calls.length === 0) return;
     items.push({ key: `${keyPrefix}-tools-${n}`, kind: "tools", calls });
@@ -976,6 +1022,12 @@ export function toChatItems(
   // A boot's steps are one row that changes, not a row each. Keys are
   // positions, so the row keeps its place as its text moves on.
   for (const event of foldProgress(events)) {
+    if (event.type === "init" && !turnStartIsInit) {
+      turnStart = stamp(event);
+      turnStartIsInit = true;
+    } else if (turnStart === undefined && event.type !== "result" && !(event.type === "message" && event.role === "system")) {
+      turnStart = stamp(event);
+    }
     if (event.type === "tool") {
       const call = toolActivity(event);
       call.stopped = !running && call.phase === "start";
@@ -1016,9 +1068,15 @@ export function toChatItems(
       kind: "result",
       ok: event.ok,
       costUsd: event.costUsd,
+      workedMs: (() => {
+        const end = stamp(event);
+        return end !== undefined && turnStart !== undefined && end >= turnStart ? end - turnStart : undefined;
+      })(),
       error: event.error,
       interrupted: event.interrupted,
     });
+    turnStart = undefined;
+    turnStartIsInit = false;
     n += 1;
   }
   flush();
