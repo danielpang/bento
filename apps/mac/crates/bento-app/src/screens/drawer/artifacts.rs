@@ -13,6 +13,8 @@ use crate::theme::{Tokens, label, mono};
 
 /// How many the tab lists before asking, as the console's drawer does.
 const PREVIEW: usize = 6;
+/// One width for every kind chip, the widest word's, so the names line up.
+const KIND_W: f32 = 58.0;
 
 /// The console's drawer words for an artifact's kind.
 fn kind_words(kind: &str) -> &'static str {
@@ -46,7 +48,7 @@ fn artifact_row(a: &RunArtifact, t: &Tokens) -> El {
         .label(base_name(&a.path).to_owned())
         .focusable(true)
         .on_press(move |s: &mut State| read(s, &id))
-        .child(row().h(20.0).px(7.0).radius(10.0).center().border(1.0, t.line).child(label(kind_words(&a.kind), 10.5, 500.0, t.dim)))
+        .child(row().w(KIND_W).h(20.0).radius(10.0).center().border(1.0, t.line).child(label(kind_words(&a.kind), 10.5, 500.0, t.dim)))
         .child(label(base_name(&a.path).to_owned(), 12.5, 450.0, t.text).truncate().grow(1.0).shrink())
         .child(label(a.stage_name.clone(), 11.0, 400.0, t.faint).truncate().max_w(140.0))
 }

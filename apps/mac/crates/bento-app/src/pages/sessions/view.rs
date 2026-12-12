@@ -145,9 +145,9 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .on_press(move |s: &mut State| super::open_session(s, &id))
         .child(avatar(&agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
-    if selected {
-        item = item.fill(t.raised).border(1.0, t.line);
-    }
+    // The open conversation gets a fill as plain as the sidebar's current page, so it reads
+    // as selected even when the chrome of a working agent rings every row near it.
+    item = if selected { item.fill(t.text.alpha(0.10)) } else { item.hover_fill(t.text.alpha(0.04)) };
     // Chrome flows round a conversation whose agent is working, as round a running card.
     if run.status.is_active() {
         item = item.child(ring(metal::CHROME, 2.0, 1.0, 8.0));
