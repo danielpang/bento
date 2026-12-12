@@ -335,7 +335,14 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // see agent-models.ts.
   app.route(
     "/api/catalog",
-    catalogRoutes({ askClis: ctx.env.BENTO_MODE === "local" && ctx.drivers?.default?.provider === "local-process" }),
+    catalogRoutes({
+      // Local: only where the CLI on this machine is the one a run gets.
+      // Hosted: the image carries the listable CLIs (MODEL_LISTER_CLIS),
+      // asked with none of this process's environment. A hosted image
+      // built without them fails the ask and serves the catalog.
+      askClis: ctx.env.BENTO_MODE === "multi" || ctx.drivers?.default?.provider === "local-process",
+      isolated: ctx.env.BENTO_MODE === "multi",
+    }),
   );
 
   // The invitation email's pre-session read: who was invited, which
