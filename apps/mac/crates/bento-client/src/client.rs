@@ -48,11 +48,7 @@ impl Client {
         if host.is_none_or(str::is_empty) {
             return Err(Error::Url(format!("{base_url:?} must start with http:// or https://")));
         }
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(60))
-            .timeout_write(Duration::from_secs(60))
-            .build();
+        let agent = agent_builder().build();
         Ok(Self { base: base.into(), token: Arc::new(RwLock::new(None)), agent })
     }
 
@@ -299,10 +295,32 @@ pub(crate) fn dispatch(
     };
     match attempt(req.clone()) {
         Err(ureq::Error::Transport(t)) if retry_after(&t, is_idempotent(req.method())) => {
-            attempt(req)
+            attempt(on_fresh_connection(&req))
         }
         other => other,
     }
+}
+
+fn agent_builder() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(60))
+        .timeout_write(Duration::from_secs(60))
+}
+
+/// The same request on an agent that keeps no pool, so the retry always
+/// dials a new connection. Sent through the shared agent again, it could
+/// draw another pooled socket that died the same way (several workers
+/// return sockets to the pool at once), and fail a second time.
+fn on_fresh_connection(req: &ureq::Request) -> ureq::Request {
+    static UNPOOLED: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = UNPOOLED.get_or_init(|| agent_builder().max_idle_connections(0).build());
+    req.header_names().iter().fold(agent.request(req.method(), req.url()), |fresh, name| {
+        match req.header(name) {
+            Some(value) => fresh.set(name, value),
+            None => fresh,
+        }
+    })
 }
 
 fn is_idempotent(method: &str) -> bool {
@@ -471,6 +489,18 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         let got: serde_json::Value = client.get("/api/projects/p/artifacts").unwrap();
         assert_eq!(got["ok"], true);
+    }
+
+    #[test]
+    fn the_retry_keeps_the_method_address_and_headers() {
+        let client = Client::new("http://127.0.0.1:4400").unwrap().with_token("t");
+        let req = client.request("POST", "/api/secrets").set("content-type", "application/json");
+        let fresh = on_fresh_connection(&req);
+        assert_eq!(fresh.method(), "POST");
+        assert_eq!(fresh.url(), "http://127.0.0.1:4400/api/secrets");
+        assert_eq!(fresh.header("authorization"), Some("Bearer t"));
+        assert_eq!(fresh.header("content-type"), Some("application/json"));
+        assert_eq!(fresh.header("accept"), Some("application/json"));
     }
 
     /// A server that reads each request whole and then closes without
