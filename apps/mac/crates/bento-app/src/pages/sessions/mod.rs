@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bento_client::{
     AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, FeatureStatus, InterruptResult, MessageResult, MessageRole, NewSession,
-    ProjectSession, RunStatus, RunUpdate, StartedSession,
+    ProjectSession, Published, RunStatus, RunUpdate, StartedSession,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::DiffState;
@@ -72,6 +72,11 @@ pub struct Open {
     pub problem: Option<String>,
     pub changes: Option<FeatureChanges>,
     pub pane: Pane,
+    /// None until read, or when the read failed.
+    pub can_publish: Option<bool>,
+    pub publishing: bool,
+    /// What the last publish said, when it did not simply work; true for a failure.
+    pub notes: Vec<(String, bool)>,
 }
 
 impl Open {
@@ -93,6 +98,9 @@ impl Open {
             problem: None,
             changes: None,
             pane: Pane::Conversation,
+            can_publish: None,
+            publishing: false,
+            notes: Vec::new(),
         }
     }
 
@@ -125,6 +133,30 @@ impl Open {
             Some(true) => live(cli),
             None if matches!(cli, "codex" | "opencode") => None,
             None => live(cli),
+        }
+    }
+
+    /// Whether the agent is doing something now; one waiting for the next message is not.
+    pub fn agent_working(&self) -> bool {
+        self.run_active() && !(self.stop_does() == StopDoes::None && self.turn.interrupt_sent.is_none())
+    }
+
+    /// Every conversation offers Create PR, as every card does; the button says why when it cannot.
+    pub fn offers_publish(&self) -> bool {
+        self.detail.is_some()
+    }
+
+    /// Why Create PR cannot be pressed, in the card's words; None when it can.
+    pub fn publish_refusal(&self) -> Option<&'static str> {
+        let d = self.detail.as_ref()?;
+        if d.feature.branch_name.is_none() {
+            Some("Run an agent on this card first.")
+        } else if self.can_publish == Some(false) {
+            Some("Needs a GitHub connection. Save a GitHub token under Settings, GitHub.")
+        } else if self.agent_working() {
+            Some(crate::screens::card::pulls::AGENT_WORKING)
+        } else {
+            None
         }
     }
 
@@ -226,6 +258,8 @@ pub enum Msg {
     Sent { feature: String, text: String, result: Result<MessageResult, String> },
     Stopped { feature: String, result: Result<Option<InterruptResult>, String> },
     Started(Result<StartedSession, String>),
+    CanPublish(Option<bool>),
+    Published { feature: String, result: Result<Published, String> },
 }
 
 pub fn enter(s: &mut State) {
@@ -288,6 +322,23 @@ pub fn open_session(s: &mut State, feature: &str) {
     s.sessions.diff = DiffState::default();
     load_detail(s, feature);
     load_changes(s, feature);
+    s.conn.spawn(|c| Msg::CanPublish(c.github_status().ok().map(|g| g.can_publish)));
+}
+
+/// Pushes the branch and opens or updates its pull requests, as the card's Create PR does.
+pub fn publish(s: &mut State) {
+    let Some(o) = s.sessions.open.as_mut() else { return };
+    if o.publishing || o.publish_refusal().is_some() {
+        return;
+    }
+    o.publishing = true;
+    o.notes.clear();
+    let feature = o.feature.clone();
+    if s.conn.spawn(move |c| Msg::Published { result: c.publish_feature(&feature).map_err(err), feature }) {
+        s.toast("Creating the pull request. It will show up here shortly.");
+    } else if let Some(o) = s.sessions.open.as_mut() {
+        o.publishing = false;
+    }
 }
 
 pub fn close(s: &mut State) {
@@ -541,6 +592,40 @@ pub fn apply(s: &mut State, m: Msg) {
                 }
                 Err(e) => o.problem = Some(e),
             }
+        }
+        Msg::CanPublish(can) => {
+            if let Some(o) = s.sessions.open.as_mut() {
+                o.can_publish = can;
+            }
+        }
+        Msg::Published { feature, result } => {
+            let open = s.sessions.open.as_mut().filter(|o| o.feature == feature);
+            let p = match result {
+                Ok(p) => p,
+                Err(e) => {
+                    if let Some(o) = open {
+                        o.publishing = false;
+                    }
+                    s.toast(e);
+                    return;
+                }
+            };
+            if let Some(note) = crate::screens::card::pulls::publish_toast(&p) {
+                s.toast(note);
+            }
+            if let Some(o) = s.sessions.open.as_mut().filter(|o| o.feature == feature) {
+                o.publishing = false;
+                o.notes = crate::screens::card::pulls::publish_notes(&p);
+                // Merge rather than replace: a repository with no new commits is not in this answer.
+                if let Some(d) = o.detail.as_mut() {
+                    for pr in &p.published {
+                        d.pull_requests.retain(|x| x.url != pr.url);
+                        d.pull_requests.push(bento_client::PullRequest { name: pr.name.clone(), number: pr.pr_number, url: pr.url.clone() });
+                    }
+                }
+                load_detail(s, &feature);
+            }
+            data::refetch_board(s);
         }
         Msg::Stopped { feature, .. } if s.sessions.open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Stopped { feature, result } => {

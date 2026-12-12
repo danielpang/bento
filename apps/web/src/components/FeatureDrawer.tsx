@@ -580,18 +580,15 @@ export function FeatureDrawer({
   );
   const hasConflicts = conflictedUrls.size > 0;
   const hasFailedChecks = failedCheckUrls.size > 0;
-  /** Shown on stages that push a branch and open pull requests when work lands. */
-  const showPullRequests = stage?.createPr === true && !!feature.currentStageId;
   /**
-   * The pull requests listed as history rather than as rows to act on.
-   *
-   * A stage that publishes gives every repository a row of its own
-   * with its buttons, so the card's live pull requests are already up
-   * there and only the branches it has left are left to list. A card
-   * on a stage that publishes nothing has no such rows, and then this
-   * list is the only place its pull requests appear at all.
+   * Every card offers Create PR and a row per repository, whatever its
+   * stage says: a stage that does not publish by itself, and a session
+   * outside the pipeline (whose agent is told to send the person here),
+   * still have a branch the person may want on GitHub. The button says
+   * why when it cannot be pressed. The live pull requests are on those
+   * rows, so only the branches the card has left are listed below them.
    */
-  const listedPullRequests = showPullRequests ? earlierPullRequests : pullRequestHistory;
+  const listedPullRequests = earlierPullRequests;
   const publishDisabled = busy || runActive || canPublish === false || !feature.branchName;
   const publishDisabledReason = !feature.branchName
     ? "Run an agent on this card first."
@@ -600,13 +597,8 @@ export function FeatureDrawer({
       : runActive
         ? "An agent is working this card. Publish when it finishes."
         : undefined;
-  /**
-   * Manual publish, beside the other card actions. The stage toggle is
-   * what decides it exists: a stage that does not open a pull request
-   * has no button, and one that does can be published before the run
-   * finishes.
-   */
-  const createPrAction = showPullRequests ? (
+  /** Manual publish, beside the other card actions, on every card. */
+  const createPrAction = (
     <button
       className="btn"
       disabled={publishDisabled || noRepositories}
@@ -615,7 +607,7 @@ export function FeatureDrawer({
     >
       {publishing ? "Creating..." : "Create PR"}
     </button>
-  ) : null;
+  );
   const resolveDisabled = busy || runActive;
   const resolveDisabledReason = runActive
     ? "An agent is working this card. Fix conflicts when it finishes."
@@ -931,22 +923,24 @@ export function FeatureDrawer({
                 {createPrAction}
               </>
             ) : (
-              <button
-                className="btn btn-primary"
-                disabled={busy || noRepositories}
-                title={noRepositories ? REPOSITORY_SETUP_MESSAGE : undefined}
-                onClick={() => act(() => client.advanceFeature(feature.id))}
-              >
-                Start pipeline
-              </button>
+              <>
+                <button
+                  className="btn btn-primary"
+                  disabled={busy || noRepositories}
+                  title={noRepositories ? REPOSITORY_SETUP_MESSAGE : undefined}
+                  onClick={() => act(() => client.advanceFeature(feature.id))}
+                >
+                  Start pipeline
+                </button>
+                {createPrAction}
+              </>
             )}
           </div>
-          {showPullRequests &&
-            publishNotes.map((note, i) => (
-              <p key={i} className={note.failed ? "warn" : "muted"}>
-                {note.text}
-              </p>
-            ))}
+          {publishNotes.map((note, i) => (
+            <p key={i} className={note.failed ? "warn" : "muted"}>
+              {note.text}
+            </p>
+          ))}
           {needsRecovery && stageAgent && !finished && !noRepositories && !isSandboxCapacityError(latestRun?.error) && <button className="btn btn-primary recovery-action" disabled={busy || detailsPending || loadFailed} onClick={() => act(() => client.startRun({ featureId: feature.id, agentProfileId: stageAgent.id }))}>Try again with {stageAgent.name}</button>}
           {needsRecovery && !stageAgent && !finished && <button className="btn btn-primary recovery-action" onClick={showConversation}>Review the last run</button>}
           {/* Why the last run failed, where the eye lands. The same
@@ -1207,64 +1201,58 @@ export function FeatureDrawer({
 
         </Tabs.Content>
         <Tabs.Content value="changes" forceMount hidden={activeDrawerTab !== "changes"} className="feature-pane">
-        {(showPullRequests || listedPullRequests.length > 0) && (
-          <section className="section">
-            <span className="label">Pull requests</span>
-            {showPullRequests && hasConflicts && !finished && (
-              <p className="warn">
-                GitHub cannot merge {conflictedUrls.size === 1 ? "this card's pull request" : "some of this card's pull requests"}:
-                the base branch has moved and the changes collide. Use Fix conflicts on the row below.
-              </p>
-            )}
-            {showPullRequests && hasFailedChecks && !finished && (
-              <p className="warn">
-                {failedCheckUrls.size === 1
-                  ? "CI checks are failing on this card's pull request."
-                  : "CI checks are failing on some of this card's pull requests."}{" "}
-                Use Fix CI tests on the row below.
-              </p>
-            )}
-            {detailsPending ? (
-              <div className="skeleton-stack">
-                <Skeleton height={36} />
-                <Skeleton height={36} />
-              </div>
-            ) : showPullRequests && noRepositories ? (
-              <p className="muted">{REPOSITORY_SETUP_MESSAGE}</p>
-            ) : (
-              <div className="pr-list">
-                {showPullRequests && (
-                  <>
-                    {knownRepos.map((repo) => renderPullRequestRow(repo, pullRequestByName.get(repo.name)))}
-                    {orphanPullRequests.map((pr) =>
-                      renderPullRequestRow({ id: pr.url, name: pr.name, repoUrl: pr.url }, pr),
-                    )}
-                  </>
-                )}
-                {/*
-                  And the branches this card has already merged, in the
-                  same table rather than a second one below it: they are
-                  the same question, and listing the live pull requests
-                  twice was the answer to none of it. The branch is what
-                  tells them apart, so it is the column they carry.
-                */}
-                {listedPullRequests.map((pr) =>
-                  renderPullRequestRow({ id: pr.url, name: pr.name, repoUrl: pr.url }, pr, {
-                    // Named only when it is not the branch the card is
-                    // on, which the drawer's header already carries.
-                    ...(pr.current ? {} : { branch: pr.branch }),
-                    live: false,
-                  }),
-                )}
-              </div>
-            )}
-            {publishNotes.map((note, i) => (
-              <p key={i} className={note.failed ? "warn" : "muted"}>
-                {note.text}
-              </p>
-            ))}
-          </section>
-        )}
+        <section className="section">
+          <span className="label">Pull requests</span>
+          {hasConflicts && !finished && (
+            <p className="warn">
+              GitHub cannot merge {conflictedUrls.size === 1 ? "this card's pull request" : "some of this card's pull requests"}:
+              the base branch has moved and the changes collide. Use Fix conflicts on the row below.
+            </p>
+          )}
+          {hasFailedChecks && !finished && (
+            <p className="warn">
+              {failedCheckUrls.size === 1
+                ? "CI checks are failing on this card's pull request."
+                : "CI checks are failing on some of this card's pull requests."}{" "}
+              Use Fix CI tests on the row below.
+            </p>
+          )}
+          {detailsPending ? (
+            <div className="skeleton-stack">
+              <Skeleton height={36} />
+              <Skeleton height={36} />
+            </div>
+          ) : noRepositories ? (
+            <p className="muted">{REPOSITORY_SETUP_MESSAGE}</p>
+          ) : (
+            <div className="pr-list">
+              {knownRepos.map((repo) => renderPullRequestRow(repo, pullRequestByName.get(repo.name)))}
+              {orphanPullRequests.map((pr) =>
+                renderPullRequestRow({ id: pr.url, name: pr.name, repoUrl: pr.url }, pr),
+              )}
+              {/*
+                And the branches this card has already merged, in the
+                same table rather than a second one below it: they are
+                the same question, and listing the live pull requests
+                twice was the answer to none of it. The branch is what
+                tells them apart, so it is the column they carry.
+              */}
+              {listedPullRequests.map((pr) =>
+                renderPullRequestRow({ id: pr.url, name: pr.name, repoUrl: pr.url }, pr, {
+                  // Named only when it is not the branch the card is
+                  // on, which the drawer's header already carries.
+                  ...(pr.current ? {} : { branch: pr.branch }),
+                  live: false,
+                }),
+              )}
+            </div>
+          )}
+          {publishNotes.map((note, i) => (
+            <p key={i} className={note.failed ? "warn" : "muted"}>
+              {note.text}
+            </p>
+          ))}
+        </section>
 
         {/*
           What each stage produced for people: write-ups rendered as

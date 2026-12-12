@@ -314,14 +314,14 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     linear::view(s, project, t, k, layer).into_iter().fold(col().w_full().gap(14.0).child(head).child(pipe), El::child)
 }
 
-/// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR]".
+/// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR automatically]".
 pub fn stage_line(agent: Option<&str>, manual: bool, requirements: usize, create_pr: bool) -> String {
     let mut parts = vec![agent.unwrap_or("No agent assigned").to_owned(), if manual { "Manual approval" } else { "Advances automatically" }.to_owned()];
     if !manual && requirements > 0 {
         parts.push(format!("{requirements} requirement{}", if requirements == 1 { "" } else { "s" }));
     }
     if create_pr {
-        parts.push("Opens a PR".into());
+        parts.push("Opens a PR automatically".into());
     }
     parts.join(" · ")
 }
@@ -511,8 +511,8 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
     }
     body = body.child(
         Checkbox::new(d.create_pr)
-            .label("Create or update a pull request")
-            .description("Push the card's branch and open a pull request, or update the one already open.")
+            .label("Open a pull request automatically")
+            .description("When the agent finishes, push the card's branch and open a pull request, or update the one already open. Create PR on the card works either way.")
             .on_toggle(|s: &mut State| {
                 if let Some(d) = s.settings.projects.stage.as_mut() {
                     d.create_pr ^= true;
@@ -549,10 +549,10 @@ mod tests {
     #[test]
     fn a_stage_line_says_agent_gate_requirements_and_pr() {
         assert_eq!(stage_line(Some("Product Manager"), true, 0, false), "Product Manager · Manual approval");
-        assert_eq!(stage_line(Some("Software Engineer"), false, 2, true), "Software Engineer · Advances automatically · 2 requirements · Opens a PR");
+        assert_eq!(stage_line(Some("Software Engineer"), false, 2, true), "Software Engineer · Advances automatically · 2 requirements · Opens a PR automatically");
         assert_eq!(stage_line(None, false, 1, false), "No agent assigned · Advances automatically · 1 requirement");
         // A manual gate's requirements are not used, so they are not counted.
-        assert_eq!(stage_line(Some("Reviewer"), true, 3, true), "Reviewer · Manual approval · Opens a PR");
+        assert_eq!(stage_line(Some("Reviewer"), true, 3, true), "Reviewer · Manual approval · Opens a PR automatically");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use bento_client::{CardPullRequest, Published, PullRequest};
 use rune::{El, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Kit};
 
+use super::stop::StopDoes;
 use super::{CardState, Msg};
 use crate::data::err;
 use crate::state::State;
@@ -14,15 +15,24 @@ pub const REPOSITORY_SETUP_MESSAGE: &str = "This project has no repositories, so
 const NO_BRANCH: &str = "Run an agent on this card first.";
 const NO_GITHUB: &str = "Needs a GitHub connection. Save a GitHub token under Settings, GitHub.";
 const NO_REMOTE: &str = "This repository has no GitHub remote configured.";
+pub const AGENT_WORKING: &str = "An agent is working this card. Publish when it finishes.";
 
 impl CardState {
     fn finished(&self) -> bool {
         self.detail.as_ref().is_some_and(|d| d.feature.status.is_finished())
     }
 
-    /// The stage pushes a branch and opens pull requests, so every repository gets a row.
+    /// Every card offers Create PR, whatever its stage says: a stage that does not publish by
+    /// itself, and a session outside the pipeline, still have a branch a person may want on GitHub.
+    /// The button says why when it cannot be pressed.
     pub fn shows_pull_requests(&self) -> bool {
-        self.stage().is_some_and(|st| st.create_pr)
+        self.detail.is_some()
+    }
+
+    /// Whether the agent is doing something now. A live session waiting for the next message has
+    /// committed what it did, so its branch can be published while its run stays open.
+    pub fn agent_working(&self) -> bool {
+        self.run_active() && !(self.stop_does() == StopDoes::None && self.turn.interrupt_sent.is_none())
     }
 
     /// Why Create PR cannot be pressed, in the console's words; None when it can.
@@ -32,8 +42,8 @@ impl CardState {
             Some(NO_BRANCH)
         } else if self.can_publish == Some(false) {
             Some(NO_GITHUB)
-        } else if self.run_active() {
-            Some("An agent is working this card. Publish when it finishes.")
+        } else if self.agent_working() {
+            Some(AGENT_WORKING)
         } else if self.no_repositories() {
             Some(REPOSITORY_SETUP_MESSAGE)
         } else {
@@ -55,7 +65,7 @@ fn create_pr(s: &State, k: &Kit, refusal: Option<&'static str>, key: String) -> 
     b.build(k).key(key)
 }
 
-/// Create PR beside the other card actions, on a stage that opens pull requests.
+/// Create PR beside the other card actions.
 pub fn create_pr_action(s: &State, k: &Kit) -> Option<El> {
     s.card.shows_pull_requests().then(|| create_pr(s, k, s.card.publish_refusal(), "create-pr".into()))
 }
@@ -80,21 +90,13 @@ pub fn published(s: &mut State, feature: &str, result: Result<Published, String>
             return;
         }
     };
-    if p.rebase_run.is_some() {
-        s.toast("The branch is behind the base branch. A rebase run was started; the pull request will be created when it finishes.");
-    } else if p.published.iter().any(|pr| pr.draft == Some(true)) {
-        s.toast("Opened draft pull requests for repositories that could not be rebased automatically. They may have merge conflicts until rebased.");
+    if let Some(note) = publish_toast(&p) {
+        s.toast(note);
     }
     if s.card.feature.as_deref() != Some(feature) {
         return;
     }
-    s.card.notes = if !p.failures.is_empty() {
-        p.failures.iter().map(|f| (format!("Could not publish {}: {}", f.name, f.reason), true)).collect()
-    } else if p.published.is_empty() {
-        vec![("Nothing to publish: the branch has no commits beyond the base branch.".into(), false)]
-    } else {
-        Vec::new()
-    };
+    s.card.notes = publish_notes(&p);
     // Merge rather than replace: a repository with no new commits is not in this answer.
     if let Some(d) = s.card.detail.as_mut() {
         for pr in &p.published {
@@ -104,6 +106,28 @@ pub fn published(s: &mut State, feature: &str, result: Result<Published, String>
     }
     crate::data::refetch_board(s);
     super::load(s);
+}
+
+/// What a publish that started something else says, for a toast.
+pub fn publish_toast(p: &Published) -> Option<&'static str> {
+    if p.rebase_run.is_some() {
+        Some("The branch is behind the base branch. A rebase run was started; the pull request will be created when it finishes.")
+    } else if p.published.iter().any(|pr| pr.draft == Some(true)) {
+        Some("Opened draft pull requests for repositories that could not be rebased automatically. They may have merge conflicts until rebased.")
+    } else {
+        None
+    }
+}
+
+/// What a publish that did not simply work says, under the button; true for a failure.
+pub fn publish_notes(p: &Published) -> Vec<(String, bool)> {
+    if !p.failures.is_empty() {
+        p.failures.iter().map(|f| (format!("Could not publish {}: {}", f.name, f.reason), true)).collect()
+    } else if p.published.is_empty() {
+        vec![("Nothing to publish: the branch has no commits beyond the base branch.".into(), false)]
+    } else {
+        Vec::new()
+    }
 }
 
 fn start(s: &mut State, conflicts: bool) {
@@ -194,11 +218,11 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     if any { col().w_full().gap(4.0).child(line).child(buttons) } else { line }
 }
 
-/// The Pull requests section, when the stage opens them or the card has opened any.
+/// The Pull requests section, with a row for every repository.
 pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let c = &s.card;
     let d = c.detail.as_ref()?;
-    let show = c.shows_pull_requests() && d.feature.current_stage_id.is_some();
+    let show = c.shows_pull_requests();
     let listed: Vec<&CardPullRequest> = d.pull_request_history.iter().filter(|pr| !show || !pr.current).collect();
     if !show && listed.is_empty() {
         return None;

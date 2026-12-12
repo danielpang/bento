@@ -181,6 +181,13 @@ pub const SCENES: &[Scene] = &[
     }),
     ("card/pull-requests", with_pull_requests),
     ("card/stageless", stageless),
+    ("card/stageless-waiting", |s| {
+        stageless(s);
+        if let Some(r) = s.card.detail.as_mut().and_then(|d| d.runs.first_mut()) {
+            r.live_session = Some(true);
+        }
+        s.card.turn.on_turn(TurnState::Waiting);
+    }),
     ("card/publish", |s| publishable(s, Some(true))),
     ("card/publish-no-github", |s| publishable(s, Some(false))),
     ("card/publish-nothing", |s| {
