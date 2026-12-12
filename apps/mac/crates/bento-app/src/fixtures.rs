@@ -194,6 +194,12 @@ pub fn gated(s: &mut State) {
     s.toast("feature is not in a stage");
 }
 
+/// The board with a notice too long for one line, which the toast shows whole.
+pub fn toast_long(s: &mut State) {
+    board(s);
+    s.toast("Could not start the agent: git refused the checkout of /Users/ada/code/bento/.bento/worktrees/add-rate-limit because the branch is already checked out in another worktree. Remove that worktree, or pick another branch.");
+}
+
 /// The board with an update downloaded and waiting for a restart.
 pub fn update_ready(s: &mut State) {
     board(s);

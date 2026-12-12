@@ -14,6 +14,7 @@ mod shortcuts;
 mod sidecar;
 mod sparkle;
 mod state;
+mod suggestions;
 mod theme;
 mod updates;
 
@@ -72,7 +73,8 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let carded = screens::card::poll(s, t, tx);
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
-    changed || aged || paged || carded || updated || onboarded
+    let suggested = suggestions::poll(s, t, tx);
+    changed || aged || paged || carded || updated || onboarded || suggested
 }
 
 thread_local! {
@@ -140,6 +142,7 @@ const SCENES: &[pages::Scene] = &[
     ("sidebar-hidden", fixtures::sidebar_hidden),
     ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
+    ("toast-long", fixtures::toast_long),
     ("boot", fixtures::boot),
     ("boot-failed", fixtures::boot_failed),
     ("empty", fixtures::empty),

@@ -15,7 +15,7 @@ mod sidebar;
 
 use rune::{Cx, El, Tx};
 use rune_kit::shell::{PaneState, SplitView, Toolbar};
-use rune_kit::{Kit, Toast};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Toast};
 
 use crate::icons;
 use crate::metal;
@@ -37,7 +37,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let mut toasts: Vec<El> = update.map(|n| update_toast(&n, &k)).into_iter().collect();
         for toast in &s.toasts {
             let id = toast.id;
-            toasts.push(Toast::new(format!("toast-{id}"), toast.text.clone()).on_close(move |s: &mut State| s.dismiss(id)).build(&k));
+            toasts.push(message_toast(id, &toast.text, &k));
         }
         layer.push(toast_region(toasts));
     }
@@ -49,6 +49,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// the app, and the top right holds the drawer's actions.
 fn toast_region(toasts: Vec<El>) -> El {
     rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(56.0)).gap(12.0).children(toasts)
+}
+
+/// A notice in its own words, all of them. The kit's toast cuts its title to one line, and a
+/// notice here is a whole sentence (often the server's, sometimes with a path in it), so the
+/// text wraps instead and the toast grows to hold it. The rest is the kit's toast: its width,
+/// padding, surface, shadow, motion, and a close button the same size in the same place.
+fn message_toast(id: u64, text: &str, k: &Kit) -> El {
+    let c = &k.c;
+    let words = rune::text(text.to_owned())
+        .key("title")
+        .font(rune::TextStyle { line_height: 20.0, ..k.ty.ui_medium })
+        .color(c.text_base)
+        .wrap()
+        .w_full();
+    let content = rune::col().key("content").grow(1.0).shrink().a11y_hidden().child(words);
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Close")
+        .on_press(move |s: &mut State| s.dismiss(id))
+        .build(k)
+        .key("close");
+    let top = rune::row().key("top").w_full().gap(12.0).items_start().child(content).child(close);
+    let root = rune::col().key(format!("toast-{id}")).role("status").label(text.to_owned()).w(320.0).padding(12.0).radius(8.0).fill(c.layer_01);
+    k.elevate(root, &k.elevation.floating)
+        .child(top)
+        .transition(rune::Transition::move_edge(rune::Edge::Bottom))
+        .motion(rune::Spring::new(0.28, 0.0))
 }
 
 /// The update toast stays until the person restarts or dismisses it (`updates.rs`).

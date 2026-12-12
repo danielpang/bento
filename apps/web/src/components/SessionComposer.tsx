@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { BentoClient } from "@bento/api-client";
 import { MODEL_GUIDANCE, checkAgentPairing, modelStringFor, providersForCli, sessionTitle, type AgentCli, type CatalogProvider } from "@bento/core";
 import { growComposer, SendMark } from "./ChatComposer.js";
+import { CARD_SUGGESTIONS, SESSION_SUGGESTIONS, useRotatingSuggestion } from "./composer-suggestions.js";
 import { CheckMark } from "./SwarmMarks.js";
 import { DropdownMark } from "./DropdownMark.js";
 import { PREVIEW_TOOLS } from "./ui.js";
@@ -104,6 +105,8 @@ export function SessionComposer({
   useLayoutEffect(() => {
     growComposer(input.current);
   }, [prompt]);
+
+  const suggestion = useRotatingSuggestion(card ? CARD_SUGGESTIONS : SESSION_SUGGESTIONS, prompt === "" && !busy);
 
   const [listed, setListed] = useState<{ cli: AgentCli; providers: CatalogProvider[] } | null>(null);
   useEffect(() => {
@@ -224,11 +227,7 @@ export function SessionComposer({
             value={prompt}
             autoFocus
             disabled={busy}
-            placeholder={
-              card
-                ? "Add a rate limit to the public API. Which endpoints, the limits, and what to leave alone."
-                : "Where does the login flow live, and why does it redirect twice?"
-            }
+            placeholder={suggestion}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={onKey}
           />

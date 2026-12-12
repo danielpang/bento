@@ -363,7 +363,7 @@ fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mu
     let start = |s: &mut State, _: &mut Tx| super::start(s);
     let prompt = TextArea::new(&c.prompt)
         .label("Message")
-        .placeholder("Where does the login flow live, and why does it redirect twice?")
+        .placeholder(crate::suggestions::pick(crate::suggestions::SESSION, s))
         .width(None)
         .auto_grow(4, 12)
         .disabled(c.busy)

@@ -119,6 +119,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let now = &s.card.start_now;
     let message = TextArea::new(&form.message)
         .label("What should this card do?")
+        .placeholder(crate::suggestions::pick(crate::suggestions::CARD, s))
         .plain()
         .width(None)
         .auto_grow(3, 12)
