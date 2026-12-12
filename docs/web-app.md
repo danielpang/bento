@@ -112,7 +112,7 @@ Console: [http://localhost:4400](http://localhost:4400).
 
 | Mode              | Behavior                                           |
 | ----------------- | -------------------------------------------------- |
-| `local` (default) | Single user, no auth, no organizations             |
+| `local` (default) | Single user, no auth, no organizations; answers only `localhost`, `127.0.0.1` and `[::1]` |
 | `multi`           | Auth, organizations, encrypted personal and shared organization credentials |
 
 
@@ -126,6 +126,13 @@ BETTER_AUTH_URL=http://your-bento-url..
 ```
 
 Server startup fails in multi mode without `BENTO_SECRET_KEY`.
+
+Local mode refuses any API request addressed to a name other than
+`localhost`, `127.0.0.1` or `[::1]`, so a web page cannot point its own
+domain at your server (DNS rebinding) and act as you. To reach a local
+server by another name on purpose, list it in
+`BENTO_LOCAL_ALLOWED_HOSTS` (comma separated host names, no ports). See
+[security.md](./security.md#a-local-server-answers-only-to-this-machine).
 
 ## Sandbox driver
 
@@ -261,6 +268,7 @@ The boot summary prints the destination as `log export: ...`.
 | Postgres connection refused               | Start postgres: `docker compose ps` (port 5439)          |
 | Relation does not exist                   | Run `pnpm db:migrate`                                    |
 | Container server not reachable on 4400    | `BENTO_HOST=0.0.0.0`; published as `127.0.0.1:4400:4400` |
+| Local API answers 403 "answers only requests addressed to localhost" | Open `http://localhost:4400`, or list the name you use in `BENTO_LOCAL_ALLOWED_HOSTS` |
 
 
 

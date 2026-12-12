@@ -57,6 +57,12 @@ See [API key setup and scope changes](./agents.md#personal-and-shared-api-keys).
 
 MCP servers go through Bento's **MCP gateway** (`/api/mcp-gateway/<server>`), the model proxy's counterpart for tools: the agent's MCP config points every server, Bento's own tools and the team's and members' servers alike, at the gateway, with the agent session's proxy token. The gateway checks the token, attaches the server's credential, and calls the server from Bento's side. The sandbox never stores an MCP credential, and a server disabled mid run is refused on its next call. See [mcp.md](./mcp.md).
 
+## A local server answers only to this machine
+
+Local Bento has no sign in: whoever reaches its API is you. It listens on `127.0.0.1`, which keeps other machines out, but a web page you have open could still point its own domain name at `127.0.0.1` (DNS rebinding) and use the API as you: read your projects and transcripts, or save a repository setup command that the next run executes. Such a page always arrives under its own domain name, so a local server refuses every API request that is not addressed to `localhost`, `127.0.0.1` (any `127.x.x.x`) or `[::1]`, with a 403 that says so.
+
+If you reach a local server by another name on purpose (a reverse proxy, a name on your own network), list it in `BENTO_LOCAL_ALLOWED_HOSTS`, comma separated, host names only, then restart Bento. Everyone who can reach the server by a listed name is you, so list one only on a network you trust. Multi mode signs every request in and refuses the setting at startup. The routes a sandbox calls back on (the model proxy and the MCP gateway, reached from Docker as `host.docker.internal`) authenticate by run token and are not affected.
+
 ## Git access
 
 On hosted Bento, git uses short lived GitHub App installation tokens, each scoped to one of the project's repositories, never the host's SSH keys or git config. The server mints them and uses them itself (to read a repository into the bundle a sandbox starts from, and to push), so they never enter the sandbox. See [pull-requests.md](./pull-requests.md).

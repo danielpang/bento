@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppContext } from "../context.js";
+import { LOCAL_HOST_REFUSED, localRequestAllowed, warnRefusedHost } from "../local-host.js";
 
 export const ACTOR_KEY = "bentoUserId";
 export const ORG_KEY = "bentoOrgId";
@@ -8,7 +9,11 @@ export const ORG_KEY = "bentoOrgId";
  * Resolves who is making the request, and which organization they are
  * acting in.
  *
- * Local mode: always the auto-provisioned local user, no sign in, no org.
+ * Local mode: always the auto-provisioned local user, no sign in, no org,
+ * but only for a request addressed to a loopback name (or one listed in
+ * BENTO_LOCAL_ALLOWED_HOSTS). Without that check a web page could point
+ * its own domain at 127.0.0.1 and use the whole API as the local user
+ * (DNS rebinding); see local-host.ts.
  * Multi mode: the better-auth session, from either the session cookie
  * (browser) or a bearer token (Mac app, TUI). Unauthenticated requests
  * are rejected; health and the auth routes are mounted outside this
@@ -17,6 +22,10 @@ export const ORG_KEY = "bentoOrgId";
 export function actorMiddleware(ctx: AppContext): MiddlewareHandler {
   return async (c, next) => {
     if (ctx.env.BENTO_MODE !== "multi" || !ctx.auth) {
+      if (!localRequestAllowed(c.req.raw, ctx.env.BENTO_LOCAL_ALLOWED_HOSTS ?? [])) {
+        warnRefusedHost(c.req.raw);
+        return c.json({ error: LOCAL_HOST_REFUSED }, 403);
+      }
       c.set(ACTOR_KEY, ctx.userId);
       c.set(ORG_KEY, null);
       return next();
