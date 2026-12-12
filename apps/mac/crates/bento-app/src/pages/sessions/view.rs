@@ -1,6 +1,6 @@
 //! The Sessions page's panes: the list, an open conversation, the composer, and the inspector.
 
-use bento_client::{FeatureStatus, ProjectSession, RunStatus};
+use bento_client::{FeatureStatus, ProjectSession, PullRequest, RunStatus};
 use rune::{Cx, El, Key, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
 use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
@@ -478,18 +478,57 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         Some(c) if changes::is_empty(c) => files = files.child(label("No changes yet.", 12.5, 400.0, t.faint)),
         Some(c) => files = files.child(changes::files(c, t, show_file)),
     }
-    Some(
-        col()
-            .key("session-inspector")
-            .w_full()
-            .h_full()
-            .padding(16.0)
-            .gap(18.0)
-            .child(head)
-            .child(facts)
-            .child(files)
-            .scroll(ScrollSpec { stick_bottom: false }),
-    )
+    let mut body = col().key("session-inspector").w_full().h_full().padding(16.0).gap(18.0).child(head).child(facts);
+    if let Some(prs) = pull_requests(o, &d.pull_requests, t, k) {
+        body = body.child(prs);
+    }
+    Some(body.child(files).scroll(ScrollSpec { stick_bottom: false }))
+}
+
+/// The conversation's pull requests, and Create PR when nothing publishes its branch for it: a
+/// session's agent commits, and is told the person opens the pull request.
+fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<El> {
+    let offer = o.offers_publish();
+    if !offer && prs.is_empty() {
+        return None;
+    }
+    let mut p = col().key("session-pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
+    for (n, pr) in prs.iter().enumerate() {
+        let url = pr.url.clone();
+        let open = Button::new(format!("#{}", pr.number))
+            .variant(ButtonVariant::Ghost)
+            .help(format!("Open pull request #{} in {} on GitHub", pr.number, pr.name))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                if let Err(e) = tx.open_url(&url) {
+                    s.toast(e.to_string());
+                }
+            })
+            .build(k)
+            .key(format!("session-pr-{n}"));
+        p = p.child(row().w_full().gap(8.0).center_y().child(label(pr.name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer()).child(open));
+    }
+    if offer {
+        let refusal = o.publish_refusal();
+        let name = match (o.publishing, prs.is_empty()) {
+            (true, _) => "Creating…",
+            (false, true) => "Create PR",
+            (false, false) => "Update PR",
+        };
+        let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some()).on_press(super::publish);
+        b = match refusal {
+            Some(r) => b.help(r),
+            None if prs.is_empty() => b.help("Push this branch and open a pull request on GitHub"),
+            None => b.help("Push the newest commits to the pull request"),
+        };
+        p = p.child(row().w_full().child(b.build(k).key("session-create-pr")));
+        if let Some(r) = refusal.filter(|_| prs.is_empty()) {
+            p = p.child(label(r, 12.0, 400.0, t.faint).wrap().key("session-publish-refusal"));
+        }
+    }
+    for (i, (text, failed)) in o.notes.iter().enumerate() {
+        p = p.child(label(text.clone(), 12.0, 400.0, if *failed { t.failed } else { t.dim }).wrap().selectable(true).key(format!("session-publish-note-{i}")));
+    }
+    Some(p)
 }
 
 /// A file picked in the inspector opens the Changes pane at that file.

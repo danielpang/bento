@@ -80,21 +80,20 @@ test("a finished card on a publishing stage still offers Create PR", () => {
   assert.match(actions, />Create PR<\/button>/);
 });
 
-test("Create PR stays out of the actions when the stage toggle is off", () => {
+test("Create PR is offered when the stage toggle is off", () => {
   const actions = nextStep(drawer(card(), [stage(false)]));
-  assert.doesNotMatch(actions, />Create PR<\/button>/);
+  assert.match(actions, />Create PR<\/button>/);
 });
 
-test("Create PR follows the card's stage, not another stage's toggle", () => {
-  const actions = nextStep(
-    drawer(card({ currentStageId: "plan" }), [stage(false, "plan"), stage(true, "build")]),
-  );
-  assert.doesNotMatch(actions, />Create PR<\/button>/);
+test("a session outside the pipeline offers Create PR, as its agent says", () => {
+  const actions = nextStep(drawer(card({ currentStageId: null, standalone: true }), [stage(false)]));
+  assert.match(actions, />Create PR<\/button>/);
+  assert.doesNotMatch(actions, /disabled=""[^>]*>Create PR/);
 });
 
-test("a backlog card has no Create PR action", () => {
+test("a backlog card with no branch offers Create PR, disabled until an agent has run", () => {
   const actions = nextStep(drawer(card({ currentStageId: null, branchName: null }), [stage(true)]));
-  assert.doesNotMatch(actions, />Create PR<\/button>/);
+  assert.match(actions, /disabled=""[^>]*title="Run an agent on this card first."[^>]*>Create PR/);
 });
 
 test("Create PR explains why it is waiting when the card has no branch yet", () => {

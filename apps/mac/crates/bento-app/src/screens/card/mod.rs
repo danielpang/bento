@@ -2,7 +2,7 @@
 //! agent's questions, Stop, and the dialogs behind Reject, Delete, Undo and Move.
 
 mod actions;
-mod pulls;
+pub mod pulls;
 mod scenes;
 pub mod questions;
 pub mod stop;
@@ -97,11 +97,6 @@ impl CardState {
 
     pub fn profile(&self, id: &str) -> Option<&AgentProfile> {
         self.profiles.iter().find(|p| p.id == id)
-    }
-
-    pub fn stage(&self) -> Option<&Stage> {
-        let id = self.detail.as_ref()?.feature.current_stage_id.as_deref()?;
-        self.stages.iter().find(|s| s.id == id)
     }
 
     pub fn stop_does(&self) -> StopDoes {

@@ -119,6 +119,16 @@ fn open(s: &mut State, status: &str, live: bool) {
     s.sessions.open = Some(o);
 }
 
+/// A conversation started from the Sessions page, which never joined the pipeline.
+fn outside_pipeline(s: &mut State) {
+    let Some(o) = s.sessions.open.as_mut() else { return };
+    o.can_publish = Some(true);
+    if let Some(d) = o.detail.as_mut() {
+        d.feature.current_stage_id = None;
+        d.feature.standalone = true;
+    }
+}
+
 fn base(s: &mut State) {
     crate::fixtures::board(s);
     s.screen = Screen::Sessions;
@@ -164,6 +174,27 @@ pub const SCENES: &[Scene] = &[
     ("sessions/loading", |s| {
         base(s);
         s.sessions.list = List::Loading;
+    }),
+    ("sessions/publish", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+    }),
+    ("sessions/published", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+        if let Some(d) = s.sessions.open.as_mut().and_then(|o| o.detail.as_mut()) {
+            d.pull_requests = serde_json::from_value(json!([{"name": "bento", "number": 418, "url": "https://github.com/acme/bento/pull/418"}])).unwrap();
+        }
+    }),
+    ("sessions/publish-no-github", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.can_publish = Some(false);
+        }
     }),
     ("sessions/deleted", |s| {
         base(s);
