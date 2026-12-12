@@ -112,7 +112,7 @@ fn failed(key: &str, e: &str, t: &Tokens, k: &Kit, retry: impl Fn(&mut State, &m
         .center()
         .gap(12.0)
         .child(label(e.to_owned(), 13.0, 450.0, t.failed).wrap().align(Align::Center).max_w(440.0).selectable(true))
-        .child(icon_button(&icons::RETRY, "Retry", k, false, retry).key("retry"))
+        .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press_tx(retry).build(k).key("retry"))
 }
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {

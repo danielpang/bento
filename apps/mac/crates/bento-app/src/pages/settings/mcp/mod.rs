@@ -436,7 +436,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                     .child(title_row("Existing connections", None, t))
                     .child(label("Could not reach the server, so this cannot list MCP servers.", 12.5, 450.0, t.failed).wrap())
                     .child(note(e.clone(), t).selectable(true))
-                    .child(row().child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
+                    .child(row().child(Button::new("Try again").variant(ButtonVariant::Neutral).disabled(p.busy).on_press(reload).build(k).key("mcp-retry"))),
             );
         }
         Load::Ready(list) => list,

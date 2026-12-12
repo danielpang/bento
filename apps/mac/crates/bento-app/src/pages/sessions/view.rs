@@ -65,7 +65,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         (List::Loading, Some(pane)) => pane,
         (List::Loading, None) => centered("sessions", note("Loading sessions.", t)),
         (List::Failed(e), pane) => {
-            let retry = icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(|s: &mut State| {
+            let retry = Button::new("Try again").variant(ButtonVariant::Neutral).on_press(|s: &mut State| {
                 s.sessions.list = List::Loading;
                 super::enter(s);
             });
@@ -229,7 +229,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         )
     } else if let (Some(e), None) = (&o.error, &o.detail) {
         let feature = o.feature.clone();
-        let again = icons::button(&icons::RETRY, "Try again").variant(IconButtonVariant::Neutral).on_press(move |s: &mut State| {
+        let again = Button::new("Try again").variant(ButtonVariant::Neutral).on_press(move |s: &mut State| {
             open_mut(s).error = None;
             super::load_detail(s, &feature);
         });

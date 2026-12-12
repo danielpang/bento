@@ -255,7 +255,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
                     .center_y()
                     .child(note("Account connection status is unavailable.", t))
                     .child(spacer())
-                    .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
+                    .child(Button::new("Try again").variant(ButtonVariant::Neutral).disabled(c.busy).on_press(load_accounts).build(k).key("subscriptions-retry")),
             );
         }
     };

@@ -8,9 +8,8 @@ mod scenes;
 use bento_client::{AnalyticsRange, CardActivity, ProjectAnalytics, StageFlow, SwarmActivity};
 use rune::color::Color;
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{IconButtonVariant, Kit, TextInput};
+use rune_kit::{Kit, TextInput};
 
-use crate::icons;
 
 use crate::data;
 use crate::pages::{self, Scene};
@@ -222,7 +221,7 @@ fn failed(message: &str, t: &Tokens, k: &Kit) -> El {
         .items_center()
         .child(label("Could not load analytics.", 14.0, 600.0, t.text))
         .child(label(message.to_owned(), 12.5, 400.0, t.dim).wrap().selectable(true).max_w(480.0).key("analytics-error-message"))
-        .child(icons::button(&icons::RETRY, "Retry").variant(IconButtonVariant::Neutral).on_press(|s: &mut State| refresh(s)).build(k).key("analytics-retry"))
+        .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press(|s: &mut State| refresh(s)).build(k).key("analytics-retry"))
 }
 
 /// The page before its figures arrive, at the page's own sizes so nothing jumps.
