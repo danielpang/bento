@@ -1,5 +1,9 @@
 import { spawn } from "node:child_process";
-import { MODEL_GUIDANCE, providersForCli, type CatalogModel, type CatalogProvider } from "@bento/core";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MODEL_GUIDANCE, providersForCli, type AgentCli, type CatalogModel, type CatalogProvider } from "@bento/core";
+import { agentToolchainScript, toolchainBinaries } from "@bento/sandbox";
 
 /**
  * Which models a coding agent can run, asked of the agent's own CLI.
@@ -186,6 +190,17 @@ export function canListModels(cli: string): boolean {
 }
 
 /**
+ * The toolchain script for the CLIs that can be listed, and only those.
+ * The server image runs it when it is built for a hosted deployment
+ * (infra/docker/Dockerfile, `MODEL_LISTER_CLIS`), so a hosted server can
+ * ask the same CLIs its sandboxes install, by the same installers,
+ * without starting a sandbox to do it.
+ */
+export function modelListerToolchainScript(): string {
+  return agentToolchainScript(toolchainBinaries(Object.keys(LISTERS) as AgentCli[]));
+}
+
+/**
  * The catalog's providers for a tool, with each provider the CLI listed
  * models for replaced by that list. A provider the CLI listed nothing for
  * keeps the catalog's models: Claude Code says nothing of OpenRouter.
@@ -212,43 +227,55 @@ export function mergeListed(cli: string, listed: readonly ListedModel[]): Catalo
  * process driver does, because that is where agent installers put
  * themselves. The binary and its arguments are arguments to the shell,
  * never part of its script.
+ *
+ * Local mode hands the CLI this process's environment, because there it
+ * is the user's, and their sign in and settings are what a run sees.
+ * A hosted server (`isolated`) gives it a PATH and an empty home and
+ * nothing else: its environment holds the database URL and the
+ * deployment's secrets, and a vendor CLI listing model names needs none
+ * of them. The home is made for the one ask and removed after it.
  */
-export const hostProbe: Probe = (binary, args, input, done) =>
-  new Promise((resolve, reject) => {
-    const child = spawn("sh", ["-lc", 'exec "$0" "$@"', binary, ...args], { stdio: ["pipe", "pipe", "ignore"] });
-    const lines: string[] = [];
-    let buffer = "";
-    let settled = false;
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.kill();
-      if (error && lines.length === 0) reject(error);
-      else resolve(lines);
-    };
-    const timer = setTimeout(() => finish(new Error(`${binary} did not list its models in time`)), PROBE_TIMEOUT_MS);
-    child.on("error", (error) => finish(error));
-    // A CLI that is missing or exits early closes its stdin under the
-    // writes below; unheard, that EPIPE would take the server down.
-    child.stdin.on("error", () => finish());
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffer += chunk;
-      const parts = buffer.split("\n");
-      buffer = parts.pop() ?? "";
-      lines.push(...parts);
-      if (done(lines)) finish();
+export function hostProbe(options: { isolated?: boolean } = {}): Probe {
+  return (binary, args, input, done) =>
+    new Promise((resolve, reject) => {
+      const home = options.isolated ? mkdtempSync(join(tmpdir(), "bento-models-")) : undefined;
+      const env = home ? { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" } : process.env;
+      const child = spawn("sh", ["-lc", 'exec "$0" "$@"', binary, ...args], { stdio: ["pipe", "pipe", "ignore"], env });
+      const lines: string[] = [];
+      let buffer = "";
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        child.kill();
+        if (home) rmSync(home, { recursive: true, force: true });
+        if (error && lines.length === 0) reject(error);
+        else resolve(lines);
+      };
+      const timer = setTimeout(() => finish(new Error(`${binary} did not list its models in time`)), PROBE_TIMEOUT_MS);
+      child.on("error", (error) => finish(error));
+      // A CLI that is missing or exits early closes its stdin under the
+      // writes below; unheard, that EPIPE would take the server down.
+      child.stdin.on("error", () => finish());
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        buffer += chunk;
+        const parts = buffer.split("\n");
+        buffer = parts.pop() ?? "";
+        lines.push(...parts);
+        if (done(lines)) finish();
+      });
+      child.on("close", (code) => {
+        if (buffer) lines.push(buffer);
+        finish(code === 0 || lines.length > 0 ? undefined : new Error(`${binary} exited ${code}`));
+      });
+      // A protocol CLI keeps reading after its answer, so stdin stays open
+      // until the answer arrives and the process is killed.
+      for (const line of input) child.stdin.write(`${line}\n`);
+      if (input.length === 0) child.stdin.end();
     });
-    child.on("close", (code) => {
-      if (buffer) lines.push(buffer);
-      finish(code === 0 || lines.length > 0 ? undefined : new Error(`${binary} exited ${code}`));
-    });
-    // A protocol CLI keeps reading after its answer, so stdin stays open
-    // until the answer arrives and the process is killed.
-    for (const line of input) child.stdin.write(`${line}\n`);
-    if (input.length === 0) child.stdin.end();
-  });
+}
 
 interface Entry {
   /** When the CLI was last asked. */
@@ -266,7 +293,7 @@ export class AgentModelLists {
 
   constructor(
     private readonly enabled: boolean,
-    private readonly probe: Probe = hostProbe,
+    private readonly probe: Probe = hostProbe(),
     private readonly now: () => number = Date.now,
   ) {}
 

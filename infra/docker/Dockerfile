@@ -38,6 +38,11 @@ RUN --mount=type=secret,id=posthog_api_key \
     fi; \
     find apps/web/dist -name '*.map' -delete
 
+# The installer for the agent CLIs a hosted server asks for their models
+# (apps/server/src/agent-models.ts), rendered while the build has the
+# workspace's dependencies. The final stage runs it only when asked.
+RUN node --input-type=module -e "const m = await import('./apps/server/dist/agent-models.js'); process.stdout.write(m.modelListerToolchainScript())" > /app/model-lister-clis.sh
+
 RUN pnpm prune --prod
 
 FROM node:22-slim
@@ -54,6 +59,34 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app ./
+
+# A hosted server lists each harness's models by asking its CLI, as a
+# local one does, so the pickers offer what a run can actually use
+# rather than a catalog that trails releases. Its runs happen in
+# sandboxes, and starting one to read a list would cost a machine, so
+# the image carries the four CLIs that can list (Claude Code, Codex,
+# opencode, pi), installed by the same script and installers a sandbox
+# uses. Off unless MODEL_LISTER_CLIS=1 (the hosted deploy sets it):
+# the whole-stack docker compose run is local mode on Docker, where the
+# server never asks, and would carry about a gigabyte of CLIs for
+# nothing. A CLI whose installer fails is left out rather than failing
+# the build; the server then serves the catalog for it.
+# GIT_CONFIG_SYSTEM keeps the script's sandbox git identity and
+# safe.directory out of this image's /etc/gitconfig, since the server
+# makes worktrees with git itself. pi is an npm package the script
+# installs with a private Node; this image's own Node 22 passes that
+# Node's version check, so it is lent instead of downloading another
+# 200 MB copy.
+ARG MODEL_LISTER_CLIS
+RUN set -eu; \
+    if [ "${MODEL_LISTER_CLIS:-}" = "1" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends curl tar unzip xz-utils bash; \
+      mkdir -p /opt/bento; ln -s /usr/local /opt/bento/node; \
+      GIT_CONFIG_SYSTEM=/tmp/bento-discard.gitconfig sh /app/model-lister-clis.sh; \
+      rm -rf /var/lib/apt/lists/* /tmp/bento-*; \
+    fi; \
+    rm -f /app/model-lister-clis.sh
 EXPOSE 8080
 # Migrations run at boot, guarded by an advisory lock so concurrent
 # machines cannot race the same DDL.

@@ -1247,20 +1247,32 @@ ending the run.
 ## A harness's models come from its own CLI, once a day
 
 The catalog trails releases, and a model a CLI already serves could not
-be picked. So, as T3 Code and Paseo do, a local server on the local
-process driver asks the CLI (`apps/server/src/agent-models.ts`,
-`GET /api/catalog/models/:cli`), because only there is the CLI it asks
-the one a run gets:
+be picked. So, as T3 Code and Paseo do, the server asks the CLI
+(`apps/server/src/agent-models.ts`, `GET /api/catalog/models/:cli`):
 Claude Code's control protocol answers `initialize` with its models,
 Codex's app server answers `model/list`, opencode and pi print theirs.
 Each answer replaces the catalog's list for the providers the CLI named;
 the ones Bento routes a tool to (OpenRouter, Ollama, Gateway) keep the
 catalog's. Cursor, pool, dsh, Antigravity, Muse and fx have no listing
-we could verify and are the catalog alone, as is every tool under
-Docker (the image's CLI, not the host's) or on a hosted server. A list
-is kept a day per process and merged into the catalog as it is served;
-a failed ask keeps the last good list and asks again after ten minutes. A new
-lister must be checked against the real CLI first, as these were.
+we could verify and are the catalog alone. A list is kept a day per
+process and merged into the catalog as it is served; a failed ask keeps
+the last good list and asks again after ten minutes. A new lister must
+be checked against the real CLI first, as these were.
+
+Where it asks follows where the CLI a run gets lives. A local server on
+the local process driver asks the host's CLI with the user's
+environment, because that is the run's CLI. A local server on Docker
+serves the catalog, because the host's CLI is not the image's. A hosted
+server (multi mode) asks CLIs baked into its own image: the hosted
+deploy builds with `MODEL_LISTER_CLIS=1`, which runs the sandbox
+toolchain script for the listable CLIs alone
+(`modelListerToolchainScript`), so they come from the same installers a
+sandbox uses and no machine is started to read a list. That adds about
+a gigabyte to the image, which is why the compose build leaves it off.
+The hosted ask is `isolated`: a PATH and a home made for the one ask,
+never the server's environment, which holds the database URL and the
+deployment's secrets. An image built without the CLIs fails the ask and
+serves the catalog.
 
 A typed model the harness cannot run is refused by `checkAgentPairing`,
 which also reads a bare id's family (`gpt-`, `claude-`, `gemini-`) for a
