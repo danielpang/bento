@@ -76,6 +76,12 @@ pub fn listed_models(s: &mut State) {
     );
 }
 
+/// The board with the sidebar hidden: its pages and live cards as a rail of icons.
+pub fn sidebar_hidden(s: &mut State) {
+    board(s);
+    s.sidebar.set_open(false);
+}
+
 pub fn board(s: &mut State) {
     s.phase = Phase::Ready;
     s.loaded = true;

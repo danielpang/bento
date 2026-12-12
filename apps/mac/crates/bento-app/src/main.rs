@@ -137,6 +137,7 @@ fn on_quit(s: &mut State, _: &mut Tx) {
 const SCENES: &[pages::Scene] = &[
     ("board", fixtures::board),
     ("no-inspector", fixtures::no_inspector),
+    ("sidebar-hidden", fixtures::sidebar_hidden),
     ("gated", fixtures::gated),
     ("boot", fixtures::boot),
     ("boot-failed", fixtures::boot_failed),
