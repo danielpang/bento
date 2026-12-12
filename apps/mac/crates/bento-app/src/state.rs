@@ -123,6 +123,8 @@ pub struct State {
     pub window_w: f32,
     /// The person opened the sidebar while the window was narrow, which otherwise shows the rail.
     pub narrow_sidebar: bool,
+    /// The board's visible width, from its last layout, to tell whether its lanes overflow.
+    pub board_w: f32,
     pub phase: Phase,
     pub projects: Vec<ProjectRow>,
     pub project: Option<String>,
@@ -194,6 +196,7 @@ impl State {
             session_inspector: PaneState::new(360.0).range(280.0, 760.0),
             window_w: 0.0,
             narrow_sidebar: false,
+            board_w: 0.0,
             phase: Phase::Booting("Starting Bento.".into()),
             projects: Vec::new(),
             project: None,
