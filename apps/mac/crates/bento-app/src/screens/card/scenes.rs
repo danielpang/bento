@@ -238,6 +238,16 @@ pub const SCENES: &[Scene] = &[
         s.new_card = Some(form);
         s.card.start_now.on = true;
     }),
+    ("card/new-start-now-models", |s| {
+        crate::fixtures::board(s);
+        let mut form = NewCard::new();
+        form.message = TextEdit::new("Add a rate limit to the public API\nLimit each API key to 100 requests a minute on the public routes. Leave the webhooks alone.");
+        s.new_card = Some(form);
+        let now = &mut s.card.start_now;
+        now.on = true;
+        let current = now.model.text.clone();
+        now.models.step(rune_kit::ComboboxEvent::Toggle { current: Some(&current) });
+    }),
     ("card/session-question", |s| {
         let (_, live) = crate::pages::sessions::SCENES.iter().find(|(name, _)| *name == "sessions").expect("the Sessions scene");
         live(s);

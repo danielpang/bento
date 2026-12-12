@@ -38,11 +38,26 @@ fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Car
     }
 }
 
+/// The models the server's catalog lists, as the app loads them once it connects.
+pub fn model_catalog(s: &mut State) {
+    s.settings.agents.catalog = crate::pages::settings::Load::Ready(
+        serde_json::from_value(serde_json::json!([
+            {"id": "anthropic", "name": "Anthropic", "models": [
+                {"id": "claude-sonnet-5", "name": "Claude Sonnet 5"}, {"id": "claude-opus-5", "name": "Claude Opus 5"}, {"id": "claude-haiku-5", "name": "Claude Haiku 5"}]},
+            {"id": "openai", "name": "OpenAI", "models": [{"id": "gpt-5-codex", "name": "GPT-5 Codex"}, {"id": "gpt-5.4", "name": "GPT-5.4"}]},
+            {"id": "openrouter", "name": "OpenRouter", "models": [{"id": "z-ai/glm-4.6", "name": "GLM 4.6"}]},
+            {"id": "ollama", "name": "Ollama", "models": [{"id": "glm-5.1", "name": "GLM 5.1"}]},
+        ]))
+        .expect("the fixture catalog"),
+    );
+}
+
 pub fn board(s: &mut State) {
     s.phase = Phase::Ready;
     s.loaded = true;
     s.projects = vec![ProjectRow { id: "bento".into(), name: "bento".into() }, ProjectRow { id: "site".into(), name: "usebento.ai".into() }];
     s.project = Some("bento".into());
+    model_catalog(s);
     let other = |id, name| Lane { kind: id, name, rule: String::new(), agent: String::new(), agent_profile_id: None, cards: Vec::new() };
     let mut backlog = other(LaneKind::Backlog, "Backlog".into());
     backlog.cards = vec![card("image", "Audit sandbox image size", "", "", Status::Idle)];

@@ -78,21 +78,21 @@ fn provider_ids(cli: &str) -> &'static [&'static str] {
 }
 
 /// A provider the form offers: one from the catalog, or a custom one from Settings, Providers.
-struct Choice<'a> {
-    id: &'a str,
-    name: &'a str,
-    models: Vec<(&'a str, &'a str)>,
+pub(crate) struct Choice<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub models: Vec<(&'a str, &'a str)>,
     custom: bool,
 }
 
 impl Choice<'_> {
-    fn model(&self, cli: &str, model: &str) -> String {
+    pub fn model(&self, cli: &str, model: &str) -> String {
         if self.custom { custom_model_string(self.id, model) } else { model_string(cli, self.id, model) }
     }
 }
 
 /// The catalog's providers for this tool, then the custom ones it can speak to, as the console lists them.
-fn choices<'a>(cli: &str, catalog: &'a [CatalogProvider], custom: &'a [CustomProvider]) -> Vec<Choice<'a>> {
+pub(crate) fn choices<'a>(cli: &str, catalog: &'a [CatalogProvider], custom: &'a [CustomProvider]) -> Vec<Choice<'a>> {
     let built_in = provider_ids(cli).iter().filter_map(|id| catalog.iter().find(|p| p.id == *id)).map(|p| Choice {
         id: &p.id,
         name: &p.name,
@@ -165,7 +165,7 @@ pub struct Form {
     pub error: Option<String>,
 }
 
-fn catalog(s: &State) -> &[CatalogProvider] {
+pub(crate) fn catalog(s: &State) -> &[CatalogProvider] {
     match &s.settings.agents.catalog {
         Load::Ready(c) => c,
         _ => &[],
@@ -173,7 +173,7 @@ fn catalog(s: &State) -> &[CatalogProvider] {
 }
 
 /// Custom providers are beta, and their list is the one Settings, Providers loads.
-fn custom(s: &State) -> &[CustomProvider] {
+pub(crate) fn custom(s: &State) -> &[CustomProvider] {
     match &s.settings.providers.list {
         Load::Ready(list) if s.settings.beta => list,
         _ => &[],

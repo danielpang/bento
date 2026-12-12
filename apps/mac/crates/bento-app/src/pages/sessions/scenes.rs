@@ -163,6 +163,13 @@ pub const SCENES: &[Scene] = &[
         c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
         s.sessions.compose = Some(c);
     }),
+    ("sessions/compose-models", |s| {
+        base(s);
+        let mut c = Compose::new(Some(("claude-code", "claude-sonnet-5")));
+        c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
+        c.models.step(rune_kit::ComboboxEvent::Toggle { current: Some("claude-sonnet-5") });
+        s.sessions.compose = Some(c);
+    }),
     ("sessions/empty", |s| {
         base(s);
         s.sessions.list = List::Ready(Vec::new());

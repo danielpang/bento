@@ -282,6 +282,8 @@ fn connected(s: &mut State, url: &str) {
         Ok(c) => {
             s.conn.client = Some(c);
             load_projects(s);
+            // The models every model picker lists; Settings, Agents reads the same list again.
+            s.conn.spawn(|c| crate::pages::settings::Msg::Catalog(c.model_catalog().map_err(err)));
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
     }

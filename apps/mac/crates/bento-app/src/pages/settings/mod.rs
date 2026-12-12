@@ -1,7 +1,7 @@
 //! The Settings page: what a local person can set from this Mac. A section list on the left,
 //! the chosen section at reading width on the right.
 
-mod agent_form;
+pub(crate) mod agent_form;
 mod agents;
 mod config;
 mod connections;
