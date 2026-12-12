@@ -335,7 +335,7 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // see agent-models.ts.
   app.route(
     "/api/catalog",
-    catalogRoutes({ askClis: ctx.env.BENTO_MODE === "local" && ctx.drivers.default.provider === "local-process" }),
+    catalogRoutes({ askClis: ctx.env.BENTO_MODE === "local" && ctx.drivers?.default?.provider === "local-process" }),
   );
 
   // The invitation email's pre-session read: who was invited, which
