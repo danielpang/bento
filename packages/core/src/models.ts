@@ -480,8 +480,8 @@ function providerOfModel(model: string): CatalogProvider | undefined {
  * included: the catalog trails releases by days or weeks, and a model
  * it has not listed yet still says whose it is. `gpt-6.2` is OpenAI's
  * whether or not the snapshot has heard of it, so Claude Code cannot
- * run it. Only bare ids: a slash is a provider or a router, which
- * providerForProfile already reads.
+ * run it. Only bare, untagged ids: a slash is a provider or a router,
+ * which providerForProfile already reads.
  */
 const MODEL_FAMILIES: readonly (readonly [RegExp, string])[] = [
   [/^(gpt-|chatgpt-|o[1-9](-|$)|codex-)/, "openai"],
@@ -498,7 +498,10 @@ const MODEL_FAMILIES: readonly (readonly [RegExp, string])[] = [
  * is not told it belongs elsewhere.
  */
 export function providerOfFamily(model: string, allowed: readonly CatalogProvider[] = []): CatalogProvider | undefined {
-  if (model.includes("/")) return undefined;
+  // A tag (deepseek-r1:8b, gpt-oss:20b) is a model pulled onto a server
+  // of someone's own, reached through a base URL Bento cannot see, so it
+  // names no maker's API.
+  if (model.includes("/") || model.includes(":")) return undefined;
   const family = MODEL_FAMILIES.find(([pattern]) => pattern.test(model));
   if (!family) return undefined;
   // Ollama's bare ids reuse other makers' names (gpt-oss, deepseek-v4),

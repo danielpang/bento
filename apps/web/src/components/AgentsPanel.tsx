@@ -100,6 +100,23 @@ export function AgentsPanel({
       current = false;
     };
   }, [client, cli, listedByCli]);
+
+  /**
+   * When a tool's own list arrives, the provider chosen from the catalog
+   * may no longer hold the model in the form, and a select whose value
+   * is none of its options shows one model and saves another. So the
+   * model is looked up again: under the provider that now lists it, or
+   * typed by hand when none does. The model itself never changes here.
+   */
+  const listedForCli = listedByCli[cli];
+  useEffect(() => {
+    if (!listedForCli || providerId === "") return;
+    const options = [...listedForCli, ...customOptionsFor(cli)];
+    const holds = (p: (typeof options)[number]) => p.models.some((m) => modelFor(cli, p.id, m.id) === model.trim());
+    if (options.some((p) => p.id === providerId && holds(p))) return;
+    setProviderId(options.find(holds)?.id ?? "");
+    // Only a new list asks; a person's own choice of provider is theirs.
+  }, [listedForCli]);
   const [customProviders, setCustomProviders] = useState<CustomModelProvider[]>([]);
   useEffect(() => {
     if (!beta) return;

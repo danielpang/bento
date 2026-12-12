@@ -236,7 +236,9 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::AgentModels(cli, Ok(providers)) => {
             s.settings.agents.listed.insert(cli, providers);
         }
-        Msg::AgentModels(_, Err(_)) => {}
+        Msg::AgentModels(cli, Err(_)) => {
+            s.settings.agents.listed.remove(&cli);
+        }
         Msg::ProfileSaved(result) => agent_form::saved(s, result),
         Msg::Machine(m) => s.settings.agents.connections.machine = m,
         Msg::Accounts(r) => s.settings.agents.connections.accounts = r.into(),

@@ -27,11 +27,15 @@ export function catalogRoutes(options: { askClis: boolean }) {
      * The models one coding agent offers, as its own CLI lists them where
      * it can, else the catalog (see agent-models.ts). Public like the
      * catalog: the same list of names for everyone. `?refresh=1` asks the
-     * CLI again, at most once a minute.
+     * CLI again, at most once a minute, and only for the console or an
+     * app: a page on another site could otherwise start CLIs on this
+     * machine at will, since the route needs no sign in.
      */
     .get("/models/:cli", async (c) => {
       const cli = agentCli.safeParse(c.req.param("cli"));
       if (!cli.success) return c.json({ error: "not found" }, 404);
-      return c.json(await lists.get(cli.data, c.req.query("refresh") === "1"));
+      const site = c.req.header("sec-fetch-site");
+      const ownSite = site === undefined || site === "same-origin" || site === "same-site" || site === "none";
+      return c.json(await lists.get(cli.data, ownSite && c.req.query("refresh") === "1"));
     });
 }

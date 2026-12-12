@@ -15,9 +15,11 @@ import { MODEL_GUIDANCE, providersForCli, type CatalogModel, type CatalogProvide
  * the CLI knows nothing of them. A tool with no way to list its models
  * (Cursor, pool, dsh, Antigravity, Muse, fx) is the catalog alone.
  *
- * Only in local mode, where the CLIs run on this machine. A hosted
- * server's agents live in sandboxes it cannot ask without starting one,
- * so it serves the catalog.
+ * Only on a local server whose agents run as processes on this machine
+ * (the local process driver), because only there is the CLI asked the
+ * one a run gets. Docker runs whichever version the toolchain installed
+ * in the image, and a hosted server's agents live in sandboxes it cannot
+ * ask without starting one, so both serve the catalog.
  *
  * Asked at most once a day per tool (`MODEL_LIST_TTL_MS`), because each
  * answer costs a process start; a failed answer is retried after
@@ -83,13 +85,26 @@ export function parseClaudeCodeModels(lines: readonly string[]): ListedModel[] {
     const message = isJson(line);
     if (message?.type !== "control_response") continue;
     const reply = (message.response as { response?: { models?: unknown } } | undefined)?.response;
-    const models = Array.isArray(reply?.models) ? reply.models : [];
+    const models = (Array.isArray(reply?.models) ? reply.models : []) as {
+      value?: string;
+      resolvedModel?: string;
+      displayName?: string;
+      description?: string;
+    }[];
     const listed: ListedModel[] = [];
-    for (const entry of models as { value?: string; resolvedModel?: string; displayName?: string }[]) {
-      const id = entry.resolvedModel ?? entry.value;
-      if (!id || id === "default" || listed.some((m) => m.id === id)) continue;
-      listed.push({ provider: "anthropic", id, ...(entry.displayName ? { name: claudeName(entry.displayName) } : {}) });
+    const add = (id: string | undefined, name: string | undefined) => {
+      if (!id || id === "default" || listed.some((m) => m.id === id)) return;
+      listed.push({ provider: "anthropic", id, ...(name ? { name: claudeName(name) } : {}) });
+    };
+    // The "default" alias is named "Default (recommended)", which says
+    // nothing about the model, so every named entry goes first.
+    for (const entry of models) {
+      if (entry.value !== "default") add(entry.resolvedModel ?? entry.value, entry.displayName);
     }
+    // A default no named entry covers is named by its description
+    // ("Fable 5.2 · For your toughest challenges").
+    const fallback = models.find((entry) => entry.value === "default");
+    if (fallback) add(fallback.resolvedModel, fallback.description?.split(" · ")[0]);
     return listed;
   }
   return [];
@@ -162,6 +177,9 @@ const LISTERS: Record<string, Lister> = {
   pi: { args: ["--list-models"], input: [], done: () => false, parse: parsePiModels },
 };
 
+/** Providers Bento points a tool at, rather than ones the tool serves itself. */
+const ROUTED_PROVIDERS = new Set(["openrouter", "ollama", "vercel"]);
+
 /** Whether this tool can be asked for its models at all. */
 export function canListModels(cli: string): boolean {
   return cli in LISTERS;
@@ -174,6 +192,9 @@ export function canListModels(cli: string): boolean {
  */
 export function mergeListed(cli: string, listed: readonly ListedModel[]): CatalogProvider[] {
   return providersForCli(cli).map((provider) => {
+    // Bento's routes keep Bento's list: what opencode or pi print for
+    // them comes from this machine's own config, not from what a run gets.
+    if (ROUTED_PROVIDERS.has(provider.id)) return provider;
     const own = listed.filter((m) => m.provider === provider.id);
     if (own.length === 0) return provider;
     const models: CatalogModel[] = [];
@@ -208,6 +229,9 @@ export const hostProbe: Probe = (binary, args, input, done) =>
     };
     const timer = setTimeout(() => finish(new Error(`${binary} did not list its models in time`)), PROBE_TIMEOUT_MS);
     child.on("error", (error) => finish(error));
+    // A CLI that is missing or exits early closes its stdin under the
+    // writes below; unheard, that EPIPE would take the server down.
+    child.stdin.on("error", () => finish());
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       buffer += chunk;
@@ -227,15 +251,18 @@ export const hostProbe: Probe = (binary, args, input, done) =>
   });
 
 interface Entry {
+  /** When the CLI was last asked. */
   at: number;
   ok: boolean;
-  value: AgentModels;
+  /** What the CLI last listed successfully, kept through a failed ask. */
+  listed?: ListedModel[];
+  listedAt?: number;
 }
 
 /** The lists, per tool, for this process. */
 export class AgentModelLists {
   private readonly entries = new Map<string, Entry>();
-  private readonly pending = new Map<string, Promise<AgentModels>>();
+  private readonly pending = new Map<string, Promise<Entry>>();
 
   constructor(
     private readonly enabled: boolean,
@@ -244,35 +271,48 @@ export class AgentModelLists {
   ) {}
 
   async get(cli: string, refresh = false): Promise<AgentModels> {
-    const catalog: AgentModels = { cli, source: "catalog", providers: providersForCli(cli) };
     const lister = LISTERS[cli];
     const binary = MODEL_GUIDANCE.find((tool) => tool.cli === cli)?.binary;
-    if (!this.enabled || !lister || !binary) return catalog;
+    if (!this.enabled || !lister || !binary) return this.serve(cli, undefined);
     const entry = this.entries.get(cli);
     const age = entry ? this.now() - entry.at : Infinity;
     const fresh = entry && age < (entry.ok ? MODEL_LIST_TTL_MS : FAILED_LIST_TTL_MS);
-    if (entry && fresh && !(refresh && age >= REFRESH_MIN_MS)) return entry.value;
-    const inFlight = this.pending.get(cli);
-    if (inFlight) return inFlight;
-    const asking = this.ask(cli, binary, lister, catalog).finally(() => this.pending.delete(cli));
-    this.pending.set(cli, asking);
-    return asking;
+    if (entry && fresh && !(refresh && age >= REFRESH_MIN_MS)) return this.serve(cli, entry);
+    let inFlight = this.pending.get(cli);
+    if (!inFlight) {
+      inFlight = this.ask(cli, binary, lister).finally(() => this.pending.delete(cli));
+      this.pending.set(cli, inFlight);
+    }
+    return this.serve(cli, await inFlight);
   }
 
-  private async ask(cli: string, binary: string, lister: Lister, catalog: AgentModels): Promise<AgentModels> {
+  /**
+   * The answer, merged into the catalog as it is now, so a models.dev
+   * refresh reaches the providers the CLI did not name without waiting
+   * out the CLI's day.
+   */
+  private serve(cli: string, entry: Entry | undefined): AgentModels {
+    if (!entry?.listed || entry.listedAt === undefined) return { cli, source: "catalog", providers: providersForCli(cli) };
+    return { cli, source: "cli", refreshedAt: new Date(entry.listedAt).toISOString(), providers: mergeListed(cli, entry.listed) };
+  }
+
+  private async ask(cli: string, binary: string, lister: Lister): Promise<Entry> {
     const at = this.now();
+    const previous = this.entries.get(cli);
+    let entry: Entry;
     try {
       const lines = await this.probe(binary, lister.args, lister.input, lister.done);
       const listed = lister.parse(lines);
       if (listed.length === 0) throw new Error(`${binary} listed no models`);
-      const value: AgentModels = { cli, source: "cli", refreshedAt: new Date(at).toISOString(), providers: mergeListed(cli, listed) };
-      this.entries.set(cli, { at, ok: true, value });
-      return value;
+      entry = { at, ok: true, listed, listedAt: at };
     } catch {
       // Not installed, not answering, or an answer this version does not
-      // shape the way the parser expects: the catalog stands in.
-      this.entries.set(cli, { at, ok: false, value: catalog });
-      return catalog;
+      // shape the way the parser expects. A list it gave before still
+      // stands, and the catalog stands in when there is none; either way
+      // it is asked again sooner than a day.
+      entry = { at, ok: false, ...(previous?.listed ? { listed: previous.listed, listedAt: previous.listedAt } : {}) };
     }
+    this.entries.set(cli, entry);
+    return entry;
   }
 }

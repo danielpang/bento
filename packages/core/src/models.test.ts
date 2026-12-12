@@ -628,6 +628,9 @@ test("a model newer than the catalog is still refused on a tool that cannot reac
   assert.equal(checkAgentPairing("claude-code", "kimi-k4").status, "unknown");
   // Ollama reuses makers' names, which does not make Claude Code an OpenAI tool.
   assert.equal(checkAgentPairing("claude-code", "ollama/gpt-oss:20b").status, "ok");
+  // A tagged id is a model on someone's own server, behind a base URL.
+  assert.equal(checkAgentPairing("claude-code", "deepseek-r1:8b").status, "unknown");
+  assert.equal(checkAgentPairing("claude-code", "gpt-oss:20b").status, "unknown");
 });
 
 test("the latest OpenAI models are listed for Codex", () => {

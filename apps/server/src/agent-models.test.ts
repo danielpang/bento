@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AgentModelLists,
   FAILED_LIST_TTL_MS,
+  hostProbe,
   MODEL_LIST_TTL_MS,
   mergeListed,
   parseClaudeCodeModels,
@@ -47,9 +48,28 @@ const CODEX = [
 ];
 
 test("Claude Code's initialize reply lists each model once, by the id it resolves to", () => {
-  const ids = parseClaudeCodeModels(CLAUDE).map((m) => m.id);
-  assert.deepEqual(ids, ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5"]);
-  assert.equal(parseClaudeCodeModels(CLAUDE)[1]?.name, "Claude Opus 5.5");
+  assert.deepEqual(parseClaudeCodeModels(CLAUDE), [
+    { provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+    { provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" },
+    { provider: "anthropic", id: "claude-sonnet-5", name: "Claude Sonnet 5" },
+  ]);
+});
+
+test("the default alias never names a model, and a default nothing else covers is named by its description", () => {
+  const reply = (models: unknown[]) => [JSON.stringify({ type: "control_response", response: { response: { models } } })];
+  assert.deepEqual(
+    parseClaudeCodeModels(
+      reply([
+        { value: "default", resolvedModel: "claude-x-6", displayName: "Default (recommended)", description: "X 6 · For everything" },
+        { value: "x", resolvedModel: "claude-x-6", displayName: "X 6" },
+      ]),
+    ),
+    [{ provider: "anthropic", id: "claude-x-6", name: "Claude X 6" }],
+  );
+  assert.deepEqual(
+    parseClaudeCodeModels(reply([{ value: "default", resolvedModel: "claude-x-6", displayName: "Default (recommended)", description: "X 6 · For everything" }])),
+    [{ provider: "anthropic", id: "claude-x-6", name: "Claude X 6" }],
+  );
 });
 
 test("Codex's model/list leaves hidden models out", () => {
@@ -57,6 +77,10 @@ test("Codex's model/list leaves hidden models out", () => {
     { provider: "openai", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
     { provider: "openai", id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
   ]);
+});
+
+test("a CLI that is not there fails the probe without taking the process down", async () => {
+  await assert.rejects(hostProbe("bento-no-such-cli", ["x"], ["one", "two", "three"], () => false));
 });
 
 test("opencode and pi print provider and model", () => {
@@ -82,6 +106,10 @@ test("a CLI's list replaces only the providers it named", () => {
   assert.deepEqual(providers.find((p) => p.id === "openai")?.models.map((m) => m.id), ["gpt-6.3-astra", "gpt-6.2-sol"]);
   // OpenRouter is Bento's route, which Codex knows nothing of: the catalog's list stays.
   assert.ok((providers.find((p) => p.id === "openrouter")?.models.length ?? 0) > 0);
+  // Bento's routes keep Bento's list, whatever this machine's opencode configures for them.
+  const opencode = mergeListed("opencode", [{ provider: "ollama", id: "llama3" }, { provider: "anthropic", id: "claude-x-6" }]);
+  assert.ok(!opencode.find((p) => p.id === "ollama")?.models.some((m) => m.id === "llama3"));
+  assert.deepEqual(opencode.find((p) => p.id === "anthropic")?.models.map((m) => m.id), ["claude-x-6"]);
   // A provider the tool cannot reach is never added, whatever the CLI printed.
   assert.ok(!mergeListed("pi", [{ provider: "amazon-bedrock", id: "x" }]).some((p) => p.id === "amazon-bedrock"));
 });
@@ -102,7 +130,10 @@ test("the list is asked for once a day, a failure is retried sooner, and a tool 
   assert.equal(calls, 1);
   now += 1;
   fail = true;
-  assert.equal((await lists.get("codex")).source, "catalog");
+  // A failed ask keeps the list the CLI gave before.
+  const kept = await lists.get("codex");
+  assert.equal(kept.source, "cli");
+  assert.ok(kept.providers.find((p) => p.id === "openai")?.models.some((m) => m.id === "gpt-6.3-astra"));
   assert.equal(calls, 2);
   now += FAILED_LIST_TTL_MS - 1;
   await lists.get("codex");
@@ -119,6 +150,11 @@ test("the list is asked for once a day, a failure is retried sooner, and a tool 
   assert.equal(calls, 4);
 
   assert.equal((await lists.get("dsh")).source, "catalog");
+  // A tool that never answered is the catalog.
+  const never = new AgentModelLists(true, async () => {
+    throw new Error("not installed");
+  });
+  assert.equal((await never.get("pi")).source, "catalog");
   assert.equal((await new AgentModelLists(false, probe).get("codex")).source, "catalog");
   assert.equal(calls, 4);
 });
