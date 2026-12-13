@@ -186,34 +186,23 @@ import {
 } from "./messages.js";
 
 /**
- * Executes one agent run end to end: sandbox, worktree, agent CLI,
- * event streaming, terminal status. Invoked by the run.execute pg-boss
- * worker; safe to retry because terminal states are only written once.
+ * Executes one agent run end to end. Invoked by the run.execute worker; safe
+ * to retry because terminal states are written once.
  */
 export async function executeRun(ctx: AppContext, runId: string): Promise<void> {
   const [found] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId));
   if (!found) throw new Error(`run ${runId} not found`);
   if (found.status !== "queued") return; // already picked up
   /**
-   * Which board this run belongs to, and everything that follows from
-   * it, resolved once. The executor is one function for both: what
-   * differs is the rows, the workspace, the prompt, the tools, the
-   * artifact target, the board events and what settlement queues, and
-   * every one of those is read off this rather than branched on here.
+   * Everything that differs between a card's run and a swarm's is read off
+   * the subject.
    */
   const subject = await describeRunSubject(ctx, found);
   const { run, profile, project, repoRows } = subject;
   const emitBoard = (status: string) => subject.emitBoard(status);
   /**
-   * An agent needs a checkout. The console warns and refuses to start
-   * one; this is the run that was queued before that check, or by a
-   * door that did not have it.
-   *
-   * Cancelled, not failed, and not thrown. A throw left the row
-   * queued, so the job retried and every boot requeued it. Failing it
-   * told the card the agent had run and lost. Cancelling drops the
-   * queued work without a failure, and the warning on the board is
-   * what says why nothing started.
+   * No checkout: cancelled, not failed and not thrown. A throw left the row
+   * queued to retry forever, and a failure reads as the agent having run.
    */
   if (repoRows.length === 0) {
     console.warn(`run ${runId} cannot start: project ${project.id} has no repositories`);
@@ -225,33 +214,19 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     if (!closed) return;
     emitBoard("cancelled");
     ctx.bus.emitRunDone(runId, "cancelled");
-    // Not billed: the agent never started. Announced so a queued run
-    // does not sit open in analytics after the row is closed.
+    // Not billed: the agent never started.
     await announceRunFinished(ctx, runId, "cancelled", false);
-    // Settlement is what tells the card and the tree this run is over.
-    // A pipeline card otherwise waits on an evaluation that never
-    // comes, and a swarm leaf stays working with nobody on it. The
-    // tick that follows does not start another agent while the project
-    // still has no checkout.
+    // Settlement tells the card or the tree this run is over.
     await subject.settle(ctx);
     return;
   }
 
   /**
-   * Claimed atomically rather than checked then set. Boot recovery
-   * re-queues run.execute for every run still waiting (its original
-   * job may have died with the last process, or may still be sitting
-   * in pg-boss), and a plain read-then-write would let two workers
-   * both think they picked the run up. The compare-and-set makes
-   * exactly one of them run the agent.
+   * Claimed by compare-and-set: boot recovery re-queues every waiting run, so
+   * two workers can pick up the same one.
    */
-  // The queue wait comes back with the claim, computed by the database
-  // from its own queued_at and its own now(), so the number never
-  // mixes this host's clock with the database's. Everything the
-  // sandbox metric adds after this is a monotonic interval from here.
-  // The claim names this process as the run's owner in the same
-  // statement (run-ownership.ts), so no other server's boot or sweep
-  // mistakes a run that is being provisioned here for an orphan.
+  // The database computes the queue wait from its own clock. The claim also
+  // names this process as the run's owner (run-ownership.ts).
   const [claimed] = await ctx.db
     .update(agentRuns)
     .set({ status: "starting", startedAt: new Date(), ...ownershipClaim(ctx) })
@@ -265,10 +240,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const claimedTick = performance.now();
   emitBoard("starting");
 
-  // A live sandbox keeps the driver that created it. A card or swarm
-  // with none follows the project's provider: "auto" on every project,
-  // which on a hosted deployment is a sprite with Modal behind it,
-  // unless an operator pinned the row by hand.
+  // A live sandbox keeps the driver that created it; otherwise the project's
+  // provider decides.
   let driver: SandboxDriver;
   let chosenDrivers: ProvisionDrivers;
   try {
@@ -276,8 +249,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     driver = chosenDrivers.driver;
   } catch (err) {
     console.error(`sandbox provisioning failed for run ${runId}:`, err);
-    // Choosing a driver reads only this deployment's configuration and
-    // database, so its failure is Bento's.
+    // Choosing a driver reads only this deployment's configuration, so its
+    // failure is Bento's.
     await finishRun(
       ctx,
       runId,
@@ -290,20 +263,11 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   const adapter = getAdapter(profile.cli);
-  // Resolved before provisioning because two places need it: the
-  // sandbox mounts them, and the credential check below counts a
-  // mounted login as a credential. A subscription login and an API key
-  // are alternatives, and demanding the key while the login sits
-  // mounted right there failed runs for people who had already paid.
-  // Logins that live outside the filesystem (macOS keychain) travel as
-  // env vars; a mount cannot carry them.
-  //
-  // Never for an ollama/ model: the run goes to Ollama, and a shared
-  // Claude login would be sent to whatever server OLLAMA_BASE_URL names.
-  //
-  // Hosted credentials come from personal or organization storage,
-  // never from the server's own environment: see resolveAgentEnv. Resolved here, ahead
-  // of the logins, because it decides whether the run goes to Ollama.
+  // Resolved before provisioning: the sandbox mounts logins, and a mounted
+  // login counts as a credential below. Keychain logins travel as env vars.
+  // Never for an ollama/ model, whose server would receive the shared login.
+  // Hosted credentials never come from the server's environment (see
+  // resolveAgentEnv).
   let resolvedCredentials: Awaited<ReturnType<typeof resolveAgentEnv>>;
   let customProvider: Awaited<ReturnType<typeof customProviderRunEnv>>;
   try {
@@ -326,9 +290,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
   const { env: resolvedEnv, missing, ollama: onOllama } = resolvedCredentials;
-  // A custom provider key is sufficient. Forwarding every other
-  // provider key would give this sandbox credentials it does
-  // not need, and a shared local login can mount read-only state.
+  // A custom provider key is sufficient; forwarding other keys would hand the
+  // sandbox credentials it does not need.
   const subscriptionProvider = run.personalAccountId && personalProvider(profile.cli, profile.model);
   const redirectedSubscription = subscriptionProvider && await personalEndpointRedirected(
     ctx.db, project.organizationId, subscriptionProvider, ctx.env.BENTO_MODE, run.personalCredentialIds,
@@ -346,27 +309,14 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const sharesLogin = !onOllama && !customProvider && !personalAccount && !hasPersonalKeys(run.personalCredentialIds);
   const authEnv = sharesLogin ? await agentAuthEnv(ctx, adapter) : {};
   /**
-   * When the login arrives as an env token, the config mounts are not
-   * just redundant, they are harmful: they arrive read-only, and Claude
-   * Code's Bash tool writes session state under ~/.claude, so every
-   * shell call in the sandbox died with EROFS. A writable, empty config
-   * home plus the token is a working agent; a mounted read-only one is
-   * an agent that cannot run a single command.
+   * With an env token the config mounts are dropped: they are read-only, and
+   * Claude Code's Bash tool writes session state under ~/.claude (EROFS).
    */
   const authMounts = !sharesLogin || Object.keys(authEnv).length > 0 ? [] : await agentAuthMounts(ctx, adapter);
   /**
-   * Whether this run is about to spend a subscription rather than a
-   * key, recorded now rather than asked at the end.
-   *
-   * The ledger needs it to decide whether a printed cost is a real
-   * charge or a list price somebody had already paid, and the setting
-   * behind it can be changed while a run is in flight. Asked at the
-   * end, a run that borrowed a login would be billed against the
-   * budget because somebody turned sharing off in the meantime.
-   *
-   * It is what was actually handed over, not what the setting says: a
-   * deployment with sharing on but no login on disk gives the agent an
-   * API key, and that run's spend is as real as any other.
+   * Whether this run spends a subscription rather than a key, recorded now
+   * because the setting can change mid-run. It is what was actually handed
+   * over, not what the setting says.
    */
   const sharedAgentAuth = Boolean(personalAccount) || authMounts.length > 0 || Object.keys(authEnv).length > 0;
   if (sharedAgentAuth) {
@@ -374,24 +324,19 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   /**
-   * The transcript starts before the sandbox does. Provisioning a cold
-   * sprite is minutes of real work (machine creation, tool install,
-   * clones), and a card that sits silent for all of it reads as hung,
-   * so the driver reports each step through saySystem as it happens.
+   * The transcript starts before the sandbox: provisioning can take minutes,
+   * and the driver reports each step through saySystem.
    */
   const sayAsUser = (text: string) =>
     appendRunEvent(ctx, runId, { type: "message", role: "user", text });
   /**
-   * `step` marks the routine line of a boot step that is under way.
-   * Every one is still a row in the transcript; a console draws a run
-   * of them as one line that changes (`foldProgress` in @bento/core).
+   * `step` marks a routine boot line, which consoles fold into one changing
+   * line (`foldProgress`).
    */
   const saySystem = (text: string, options?: { step?: boolean }) =>
     appendRunEvent(ctx, runId, { type: "message", role: "system", text, ...(options?.step ? { progress: true } : {}) });
-  // The prompt the user typed is their own line in the conversation,
-  // so it opens the transcript the way it would in a chat. Generated
-  // prompts stay out: a stage run's prompt is empty here, and the
-  // judge's and the rebase run's would read as messages nobody sent.
+  // Only a prompt the user typed opens the transcript; generated prompts stay
+  // out.
   if (run.prompt && run.role === "stage") await sayAsUser(run.prompt);
   if (run.role === "rebase") {
     await saySystem(
@@ -408,9 +353,6 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       error: customProviderError ?? "This custom provider is not available for this run.",
     }, null);
     emitBoard("failed");
-    // Through the subject, like every other failure here: a card's
-    // settlement is its gate, a swarm's is the reconciler, and a swarm
-    // run has no feature to name.
     await subject.settle(ctx);
     return;
   }
@@ -421,28 +363,15 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   let handle: SandboxHandle;
   let executionSandbox: { id: string; generation: number } | undefined;
   let prepared: PreparedRepository[] = [];
-  /**
-   * How long the driver alone took, and what it did, for the sandbox
-   * metric. Timed around the provisionWorkspace call itself, after
-   * its input is built: the input's own queries and bundling are not
-   * the driver's to answer for.
-   */
+  /** Timed around provisionWorkspace alone, for the sandbox metric. */
   let provisionMs = 0;
   let readyPhases: SandboxReadyPhases = {};
   let sandboxOrigin: SandboxOrigin = "new";
   const publisher = await githubConnectionFor(ctx, subject.organizationId);
   /**
-   * Named out here because publishing needs it again once the run ends.
-   *
-   * A card whose pull request has been merged gets a new branch here,
-   * off the base branch, rather than going on committing to the one
-   * that landed. Only for work runs: a judge reads what a stage did,
-   * and a rebase run exists to fix a pull request that is still open,
-   * so neither is a card being asked for something new.
-   *
-   * Only a card rotates at all. A swarm's branches belong to the merge
-   * queue, and a worker's is per task rather than per pull request, so
-   * a swarm run has no landed pull request to be moved off.
+   * A card whose pull request merged gets a new branch off the base. Work
+   * runs only: a judge or rebase is not new work, and a swarm's branches
+   * belong to the merge queue.
    */
   const rotation =
     subject.kind === "pipeline" && subject.run.role === "stage"
@@ -458,27 +387,21 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     await saySystem(
       `${landed}, so this card continues on a new branch, ${branch}, started from the base branch. The next publish opens a new pull request.`,
     );
-    // The new branch starts at origin/<base>, so origin/<base> had
-    // better be the merge. Clone drivers fetch it themselves. Host
-    // drivers share a checkout and only see what was last fetched there.
+    // The new branch starts at origin/<base>. Host drivers share a checkout,
+    // so fetch it first.
     if (driver.workspace === "host") {
       await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
     }
   }
-  // Hoisted above provisioning because both the provision guard and the
-  // MCP attach after it read this.
   const restrictNetwork = await organizationRestrictsNetwork(ctx, subject.organizationId);
   try {
-    // The allowlist is built when Modal may make this machine, which
-    // on "auto" includes a Modal fallback behind a sprite that cannot
-    // honor the restriction and so is never asked.
+    // The allowlist is built whenever Modal may make this machine, including
+    // as the fallback behind a sprite.
     const modalNetwork =
       restrictNetwork && allCandidates(chosenDrivers).some((d) => d.provider === "modal")
         ? await modalNetworkForProject(ctx, project.id, subject.organizationId, profile.cli, profile.model, run.startedBy, run.personalCredentialIds)
         : {};
-    // The workspace, from the function both boards provision through.
-    // Modal restore, the restricted-host list, and the sandboxes row
-    // live in that function, so a swarm and a card take the same path.
+    // Both boards provision through provisionWorkspace.
     const provisionInput: Parameters<typeof provisionWorkspace>[1] = {
       driver,
       fallbackDrivers: chosenDrivers.fallbacks,
@@ -496,33 +419,15 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       restartedRepoUrls: replaced.map((pr) => pr.repoUrl),
       ...(modalNetwork.allowedHosts ? { allowedHosts: modalNetwork.allowedHosts } : {}),
       /**
-       * Install only the CLI this run spawns. Every other agent is an
-       * installer on the critical path of a run that will never call
-       * it: a card's first stage used to wait for the agents of every
-       * later stage, and a swarm's machine for all ten.
-       *
-       * Safe because this is asked before every run. A stage that runs
-       * a different agent, one whose agent was changed after the card
-       * got its machine, a judge, or an agent a person picks by hand
-       * names its own CLI here, and the driver installs it when the
-       * machine does not have it.
+       * Install only the CLI this run spawns. Safe because every run
+       * provisions for its own agent first.
        */
       agentBinaries: toolchainBinaries([profile.cli]),
       /**
-       * A Modal machine comes from an image built once per set of
-       * CLIs, so there the wider set costs nothing and is still worth
-       * asking for: a later run finds its agent already there,
-       * including on a locked network no installer can cross. A card
-       * asks for its pipeline's agents. A swarm has no pipeline to
-       * ask, and its planner, resolvers and workers can each run a
-       * different agent in one machine, so it asks for all of them,
-       * which is what every swarm image held before runs named their
-       * own CLI. Without this a swarm's image would hold the first
-       * run's agent alone.
-       *
-       * Only when Modal may make the machine. Nothing else reads it,
-       * and the pipeline's set is two queries between the claim and
-       * the agent.
+       * Modal's image is built once per set of CLIs, so the wider set costs
+       * nothing and covers a locked network that cannot install later. A
+       * swarm asks for all agents. Computed only when Modal may make the
+       * machine.
        */
       ...(allCandidates(chosenDrivers).some((candidate) => candidate.provider === "modal")
         ? {
@@ -532,60 +437,34 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
                 : AGENT_BINARIES,
           }
         : {}),
-      /**
-       * A leaf's branch starts from the swarm's branch, never from the
-       * repository's default branch: the swarm's branch is where every
-       * leaf before it landed, and a worker that did not start there
-       * writes against code the swarm has already moved past.
-       */
+      /** A leaf's branch starts from the swarm's branch, where earlier leaves landed. */
       ...(subject.kind === "swarm" && subject.task && subject.swarm.branchName
         ? { startFromBranch: subject.swarm.branchName }
         : {}),
       /**
-       * And the swarm's own branch starts from the branch a person
-       * named, when they named one.
-       *
-       * Only for the swarm's own workspace, which is where the planner
-       * works and where the merge queue lands: once the swarm's branch
-       * exists, every leaf is cut from it by the clause above, so this
-       * decides only where the swarm itself began. Naming a branch
-       * that is not there is a refusal from git at this point rather
-       * than a silent start from the default branch, which is the
-       * right way round: a swarm quietly started from main when a
-       * person asked for their feature branch would produce a pull
-       * request undoing everything on it.
+       * The swarm's own branch starts from the branch a person named. A
+       * missing branch is git's refusal here, not a silent start from the
+       * default branch.
        */
       ...(subject.kind === "swarm" && !subject.task && subject.swarm.startBranch
         ? { startFromBranch: subject.swarm.startBranch }
         : {}),
-      // What the swarm says about where its agents work.
-      // A card has no such promise, so it passes none.
       ...(subject.kind === "swarm" ? { workerIsolation: subject.workerIsolation } : {}),
       /**
-       * And, on a driver whose sandboxes hold their own clones, the
-       * swarm's branch itself. It is not on any remote until the swarm
-       * finishes, so a worker there has no other way to reach it, and
-       * a worker that started from the repository's default branch
-       * would be writing against code every landed leaf has moved
-       * past. Read out of the swarm's own machine.
+       * On a clone driver the swarm's unpushed branch is read out of the
+       * swarm's own machine.
        */
       ...(subject.kind === "swarm" && subject.task && subject.swarm.branchName && driver.workspace === "clone"
         ? { startFromBundles: await swarmBranchBundles(ctx, subject.swarm, repoRows) }
         : {}),
       /**
-       * And the swarm's own machine, made again after it was lost, is
-       * made on the branch GitHub holds for it, so every task that
-       * landed is still there. A first machine, or one still standing,
-       * has nothing to restore.
+       * A swarm machine made again after it was lost starts on the branch
+       * GitHub holds.
        */
       ...(subject.kind === "swarm" && !subject.task && driver.workspace === "clone"
         ? await swarmRestoreBundles(ctx, subject.swarm, repoRows)
         : {}),
-      /**
-       * And a card whose machine is gone (released after it sat idle, or
-       * lost) is made again on the branch Bento pushed for it, rather
-       * than cut from the base branch without its work.
-       */
+      /** A card whose machine is gone is made again on the branch Bento pushed for it. */
       ...(subject.kind === "pipeline" && driver.workspace === "clone"
         ? await cardRestoreBundles(ctx, subject.feature, branch, repoRows, saySystem)
         : {}),
@@ -599,22 +478,16 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     handle = workspace.handle;
     executionSandbox = workspace.sandboxRow;
     prepared = workspace.prepared;
-    // The driver that made the machine, which on "auto" is the fallback
-    // when the first choice could not. Everything from here (exec,
-    // attach, destroy) goes through the owner of the handle.
+    // The driver that made the machine, which on "auto" may be the fallback.
+    // Everything from here goes through it.
     driver = workspace.driver;
-    // A swarm records the branch and the machine it just got, so
-    // stopping it can find both without rebuilding their names.
     if (subject.kind === "swarm" && workspace.sandboxRow) {
       await recordSwarmWorkspace(ctx, subject, workspace.sandboxRow.id, branch);
     }
 
-    // Link the run to its sandbox so rollback can find it later. The
-    // upsert always returns the row, so there is no fallback select to
-    // race with anything. The provider goes on the run as well, from
-    // the handle the driver that answered returned: the sandbox row's
-    // provider is rewritten when the owner's machine is made again, so
-    // only the run can say later which provider it ran on.
+    // Link the run to its sandbox so rollback can find it. The provider goes
+    // on the run too, because the sandbox row is rewritten when the machine
+    // is made again.
     await ctx.db
       .update(agentRuns)
       .set({
@@ -624,12 +497,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       .where(eq(agentRuns.id, runId));
   } catch (err) {
     /*
-     * The swarm's branch is gone with tasks landed on it, and nothing
-     * was provisioned: a machine made now would hold a branch without
-     * them. Its own sentence, in the transcript and on the record,
-     * which the coordinator's restart rules read, and its own source
-     * in error tracking, because it is landed work lost, not a
-     * provider having a bad minute.
+     * The swarm's branch is gone with tasks landed on it. Its own message,
+     * which the coordinator's restart rules read, and its own source in error
+     * tracking.
      */
     if (err instanceof SwarmBranchLost) {
       console.error(`run ${runId} refused: ${err.message}`);
@@ -646,14 +516,10 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       return;
     }
     /**
-     * The log and error tracking get every attempt with its provider,
-     * phase and blame. The run record gets what the person can act
-     * on: the project's own failure in the driver's words, or, when
-     * the providers failed, one generic sentence that names none of
-     * them. The "sandbox provisioning failed:" prefix stays on both,
-     * because the coordinator's restart rules read it. Whether the run
-     * is billed comes from the error itself (provisionFault), not from
-     * these words.
+     * The log and error tracking get every attempt. The run record gets what
+     * the person can act on, behind the "sandbox provisioning failed:" prefix
+     * the coordinator's restart rules read. Billing comes from the error
+     * (provisionFault), not these words.
      */
     const reported = provisionFailureCause(err);
     const attempts = err instanceof SandboxProvisionError ? err.describeFailures() : [];
@@ -680,18 +546,10 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   /**
-   * The provider keys this tool can send through the model proxy are
-   * swapped for the run's grant token here (multi mode, and local mode
-   * on Docker unless it is turned off), once the driver that made the
-   * machine is known (it decides the address the sandbox reaches the
-   * proxy on) and the machine itself is there for a local run to ask
-   * whether it can reach the proxy at all. The grant is minted now, ahead of
-   * MCP, which then joins it rather than minting a token that would
-   * replace the one this environment holds.
-   *
-   * A grant that cannot be minted is a database this server could not
-   * write, so the run ends as Bento's failure rather than starting
-   * with keys it was meant not to have.
+   * Proxied provider keys are swapped for the run's grant token once the
+   * driver is known (it decides the proxy's address). Minted before MCP,
+   * which joins this grant. A grant that cannot be minted ends the run as
+   * Bento's failure.
    */
   let runEnv: Record<string, string>;
   let grantToken: string | null;
@@ -729,9 +587,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
 
-  // MCP servers are attached before the command is built, so the
-  // gateway flags can join the argv. Never fails the run: an
-  // unattachable server is left out with a transcript note.
+  // MCP servers are attached before the command is built, so the gateway
+  // flags join the argv. Never fails the run.
   const { extraArgs: mcpArgs, cardTools, env: mcpEnv } = await prepareRunMcp(ctx, {
     runId,
     organizationId: subject.organizationId,
@@ -741,15 +598,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     handle,
     restrictNetwork,
     mountedConfigPaths: authMounts.map((m) => m.containerPath),
-    // Bento's own tools: how a swarm agent acts on the plan, and how a
-    // card's agent splits work too large for one branch and says what
-    // its pull request should read. Both boards travel the same list,
-    // so one rule decides what happens when a team server claims one
-    // of these names.
-    //
-    // A card's run gets them whatever the beta flag says. Main took
-    // that gate off when the pull request tools joined the set, and
-    // neither of those needs a person to opt in.
+    // Bento's own tools, the same list for both boards so one rule handles a
+    // name clash with a team server.
     ownServers: [
       ...subject.ownMcpServers,
       ...(subject.kind === "pipeline" ? [{ id: BENTO_SERVER_ID, slug: BENTO_SERVER_ID }] : []),
@@ -759,21 +609,11 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     say: saySystem,
   });
 
-  // Commits land as the user rather than a placeholder. The adapter's
-  // own variables go first, so anything the organization saved under
-  // the same name wins: pool's base URL defaults to Poolside Platform
-  // here and to an enterprise endpoint when one is stored.
-  // A shared login is a credential, whether it arrives as a mount or an
-  // env var. Only when none of the three exists does the run stop here.
+  // Adapter variables go first, so anything the organization saved under the
+  // same name wins. A shared login counts as a credential.
   if (!customProvider && !personalAccount && missing.length > 0 && authMounts.length === 0 && Object.keys(authEnv).length === 0) {
-    // The pointer has to name a door that exists where the reader is.
-    // Multi mode stores keys under Agents, Model provider keys. Local
-    // mode stores them through bento setup, or shares this machine's
-    // agent logins. And when sharing is already on but this machine has
-    // no login for the tool, saying "turn on sharing" would point at a
-    // switch already flipped.
-    // An Ollama run shares no login, so the fixes worth naming are
-    // Ollama's own: the key, or a server of the organization's own.
+    // The message has to name a fix that exists in this mode and for this
+    // tool.
     const canShareLogin = !onOllama && Boolean(adapter.configPaths?.length);
     const sharing = canShareLogin && ctx.env.BENTO_MODE !== "multi" && (await shouldShareAgentAuth(ctx));
     const toolName = modelGuidanceFor(profile.cli)?.label ?? profile.cli;
@@ -799,14 +639,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
 
-  // On the local process driver the agent's CLI is the person's own and
-  // nothing installs it, so one that is not on this computer's PATH ends
-  // the run here, in a sentence that says how to install it, rather than
-  // at a spawn that fails with "not found" after "Starting agent.". A
-  // card moving into a stage reaches this with nobody at a composer to
-  // refuse, so the session route's check does not cover it. After the
-  // credentials check, which has always been the first thing a run with
-  // nothing set up says.
+  // On the local process driver nothing installs the CLI, so a missing one
+  // ends the run here with how to install it.
   const absentTool = await missingAgentTool(ctx, driver, profile.cli);
   if (absentTool) {
     await finishRun(ctx, runId, { ok: false, error: missingToolMessage(driver.provider, absentTool, profile.cli) }, null);
@@ -814,18 +648,15 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     await subject.settle(ctx);
     return;
   }
-  // Snapshot before the agent touches anything, so this run can be
-  // undone wholesale. Drivers without snapshots (Docker) rely on git.
+  // Snapshot before the agent touches anything, so the run can be undone.
+  // Drivers without snapshots rely on git.
   if (driver.snapshot) {
     const snapshotStarted = performance.now();
     try {
       const checkpointId = await driver.snapshot(handle, subject.snapshotLabel);
       await ctx.db.update(agentRuns).set({ checkpointId }).where(eq(agentRuns.id, runId));
     } catch (err) {
-      // A missing snapshot costs rollback, not the run. Said here,
-      // because a checkpoint call that hits its bound used to sit
-      // silent until the stall reaper, with nothing in the transcript
-      // to say the snapshot was the call that stopped answering.
+      // A missing snapshot costs rollback, not the run.
       console.error(`could not snapshot before run ${runId}:`, err);
       ctx.analytics?.captureException(err, run.startedBy, subject.organizationId, {
         run_id: runId,
@@ -838,26 +669,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     readyPhases.snapshotMs = performance.now() - snapshotStarted;
   }
 
-  /**
-   * The repositories' own setup commands, before the agent starts.
-   *
-   * A sandbox carries git and the agent CLIs and no language runtime,
-   * so this is where a project's toolchain arrives. It runs once per
-   * sandbox: the machine outlives the run that made it, so a card pays
-   * the install on its first stage and starts warm on the rest.
-   */
-  /*
-   * Except for a swarm whose deliverable is a document, where the
-   * setup command is skipped outright.
-   *
-   * A repository's setup command installs the toolchain its code is
-   * built with, and a leaf that writes prose builds nothing: the
-   * install is minutes per worker spent on a toolchain no agent in
-   * this swarm will invoke, and on a hosted deployment it is minutes
-   * per machine, once per section. Skipped rather than run and
-   * ignored, which is the only version of "skipped" that is worth
-   * anything.
-   */
+  /** The repositories' setup commands, once per sandbox. */
+  /* Skipped for a swarm whose deliverable is a document: nothing is built. */
   const skipSetup = subject.kind === "swarm" && isDocumentSwarm(subject.swarm);
   const setupStarted = performance.now();
   const setupFailure = skipSetup
@@ -897,11 +710,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ...mcpEnv,
   };
 
-  // Files the tool reads settings from, written before every run because
-  // the sandbox outlives it. A failed write is said in the transcript,
-  // ahead of whatever the tool then reports without it.
+  // Tool settings files, written before every run because the sandbox
+  // outlives it.
   for (const file of files) {
-    // No sandbox: the agent's home is the operator's own.
     if (driver.provider === "local-process" && isSandboxHomePath(file.path)) {
       await saySystem(
         `Not writing ${file.path} on this machine, because it would replace your own file, so ${profile.cli} starts without it.`,
@@ -921,12 +732,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   /**
-   * A resumed conversation may have a hole: the previous run's agent
-   * kept working after a restart detached it, and what it said reached
-   * nobody. The CLI's session record in this sandbox still holds those
-   * messages, so they are read back and appended here, before the
-   * resumed process starts, where the user is about to look. Never on
-   * a fresh session, which has nothing to have missed.
+   * Messages the agent wrote while no server was attached are read back from
+   * the CLI's session record before the resumed process starts.
    */
   if (run.cliSessionId && subject.kind === "pipeline") {
     await recoverMissedMessages(ctx, {
@@ -941,11 +748,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   /**
-   * A planner run resumes the planner's session (plannerSessionToCarry),
-   * and the session is a file in the swarm's machine. A machine made
-   * again since does not have it, so the file is looked for first, and
-   * a run that would have failed at the resume goes in fresh instead,
-   * with the opening prompt every planner run used to get.
+   * A planner run resumes a session file in the swarm's machine. A machine
+   * made again does not have it, so check first and go in fresh.
    */
   if (run.cliSessionId && subject.kind === "swarm" && run.role === "planner") {
     const there = await plannerSessionStillThere({ driver, handle, adapter, sessionId: run.cliSessionId, cwd: workdir });
@@ -955,12 +759,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     }
   }
 
-  /**
-   * One task, one agent, in the machine as well as in the rows. A
-   * restart that could not reattach closed its run and left the agent
-   * running, and a second one started here would commit to the same
-   * branch beside it. A machine made for this run cannot hold one.
-   */
+  /** One task, one agent: stop an agent a restart left running in a reused machine. */
   if (subject.kind === "swarm" && subject.task && sandboxOrigin !== "new" && driver.attach) {
     const leftover = await stopLeftoverAgent(driver, handle, await leftoverAgentCommands(ctx, subject.task.id, argv));
     if (leftover === "stopped") {
@@ -992,13 +791,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
 
   let liveSession: LiveConversationHandle | null = null;
   /**
-   * Every run on a live adapter gets a conversation, because the
-   * conversation is what ends the process: stdin stays open until this
-   * side closes it. A card's parks messages on the card and asks the
-   * stage's gate whether to stay open; a swarm planner's or worker's is
-   * decided in swarm/live.ts; every other role is headless and closes
-   * after its first turn. Only a run somebody can talk to is registered
-   * for delivery.
+   * Every run on a live adapter gets a conversation, because closing stdin is
+   * what ends the process.
    */
   if (live && liveChannel && wire) {
     const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver), {
@@ -1016,62 +810,42 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       sayAsked: (questionId, asked) => sayAsked(ctx, runId, questionId, asked),
       onTurnState: (state) => ctx.bus.emitRunTurn(runId, state),
     });
-    // The message route (a card's, or a swarm's for a node) and the
-    // swarm coordinator deliver through this handle; seq stays a
-    // single-writer counter because the insert happens here.
+    // The message routes and the swarm coordinator deliver through this
+    // handle.
     if (conversation) {
       ctx.liveInputs.set(runId, {
         delivery: live.delivery,
         deliver: liveHold.deliver,
-        // A card's stage run only, as the interrupt route allows: its
-        // conversation is the one that waits after an interrupt. A
-        // swarm's interrupted turn would end as a failure handed to the
-        // planner, and a judge or rebase should end, not pause.
+        // Only a card's stage run can be interrupted.
         ...(interruptible(subject) ? { interrupt: interruptOrStop(ctx, runId, liveHold) } : {}),
         waiting: liveHold.waiting,
         close: liveHold.dispose,
-        // How a nudge from another server's message route reaches
-        // this session: the row is committed there, claimed here. It
-        // carries a person's answers to the agent's questions too.
+        // How another server's message route reaches this session: the row is
+        // committed there and claimed here.
         pump: liveHold.pump,
       });
     }
     liveSession = liveHold;
   }
-  // Should another server adopt this run (this process suspended past
-  // its lease), the hold timer must not close stdin under the new
-  // owner. The stream itself is left to run; see disownRun.
+  // If another server adopts this run, the hold timer must not close stdin
+  // under it (see disownRun).
   ownershipOf(ctx).onDisown.set(runId, () => liveSession?.detach());
 
   /**
-   * A live conversation can settle rather than exit: after each
-   * finished turn, messages that parked meanwhile are fed in, oldest
-   * first. On a manual stage or in a session, with nothing waiting,
-   * the process stays open for the idle window (liveIdleSeconds) so
-   * the user can keep talking without a second run, and a swarm planner stays open while its workers are
-   * going. Automatic stages, failed turns, judge runs, and swarm
-   * workers still close stdin immediately, because their gate, or the
-   * planner, has to run.
+   * After each turn, parked messages are fed in, oldest first. A manual
+   * stage, a session, or a planner with workers going may hold the process
+   * open; everything else closes stdin.
    */
   const onTurnFinished = async (ok: boolean, interrupted = false) => {
     if (!liveSession) return;
     await liveSession.onTurnFinished(ok, interrupted);
   };
-  // Two lines bracket a streamed agent's launch. The first says the CLI
-  // is being spawned; the second, on its first event, that it came up
-  // and is working. Between "running" and the agent's first message can
-  // be a long model turn, and these are what separate that wait from a
-  // CLI that never started. Text-mode adapters emit their only event at
-  // exit, so they skip the second line.
+  // "Starting agent." at spawn and "Agent started." on the first event
+  // separate a long model turn from a CLI that never came up.
   await saySystem("Starting agent.", { step: true });
   /**
-   * The end of the wait the sandbox metric measures: an agent working
-   * in a machine. For a streamed CLI that is its first event, so a
-   * CLI that never comes up reports nothing. A text-mode CLI says
-   * nothing until it exits, so its spawn is the nearest moment there
-   * is. Reported from the spawn and not from the driver's answer,
-   * because a machine with no agent in it yet is not what the person
-   * was waiting for.
+   * The end of the wait the sandbox metric measures: the first event of a
+   * streamed CLI, the spawn of a text-mode one.
    */
   const reportAgentUp = () =>
     reportSandboxReady(ctx.analytics, {
@@ -1092,30 +866,16 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   if (!announcesLaunchOnFirstEvent(adapter)) reportAgentUp();
   let agentReported = false;
   let sessionRecorded = false;
-  // Whether the last turn was one a person interrupted: a run that then
-  // ends with nobody writing is stopped, not failed (see settleAgentResult).
+  // See settleAgentResult.
   let lastTurnInterrupted = false;
   /**
-   * Running means the agent process is about to be in the sandbox.
-   *
-   * Not the claim, and not the end of provisioning. Both of those
-   * leave the row at starting: a deploy in that window has no agent
-   * session to reattach to, and the swarm board must not say the
-   * task is working while setup is still installing. This is the
-   * last write before the exec, so a restart after it can attach
-   * to the process this call starts. agentStartedAt is the long-run
-   * clock. startedAt stays the claim, which is what billing measures.
-   *
-   * Compare and set, like the claim. A handler that hung in its sandbox
-   * can come back after reapStalledRuns closed its run, possibly from
-   * another machine where no abort could reach it, and an unconditional
-   * write would turn that failed run back into a running one, and start
-   * an agent, while the swarm or card has already moved on without it.
+   * "running" is the last write before the exec, so a restart after it can
+   * reattach. Compare and set: a handler that hung can return after
+   * reapStalledRuns closed its run.
    */
   const [stillOurs] = await ctx.db
     .update(agentRuns)
-    // Whether it goes live is recorded with the start, for a reattach
-    // to speak to the process the same way (see liveSessionFor).
+    // live_session is recorded for a reattach (see liveSessionFor).
     .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null })
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "starting")))
     .returning({ id: agentRuns.id });
@@ -1142,13 +902,11 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
           signal: controller.signal,
           ...(liveChannel ? { stdin: liveChannel } : {}),
         })),
-      // Straight to the bus, no row: the transcript gets the finished
-      // message; open streams get the typing.
+      // Deltas go to the bus only; the transcript gets the finished message.
       onDelta: (delta) => ctx.bus.emitRunDelta(runId, delta),
       ...(wire && liveChannel ? { readLine: (line: string) => readLiveLine(ctx, runId, wire, liveChannel, line, () => liveSession) } : {}),
       onEvent: recordingRun(async (event, cursor) => {
-        // A draining process only consumes: its successor has the run.
-        // So does one whose run another server adopted.
+        // A draining or disowned process only consumes.
         if (yielded(ctx, runId)) return;
         if (!agentReported) {
           agentReported = true;
@@ -1158,12 +916,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
           }
         }
         /**
-         * The session id is known the moment the CLI announces itself,
-         * but it used to reach the run row only at the very end, from
-         * the result event. A run that died without one (crash, kill,
-         * restart) left the column null, and the conversation it
-         * carried became unreachable even though the id sat in the
-         * transcript the whole time. Written once, as soon as heard.
+         * Record the session id as soon as the CLI announces it, so a run
+         * that dies early can still be resumed.
          */
         if (!sessionRecorded && event.type === "init" && event.sessionId) {
           sessionRecorded = true;
@@ -1172,15 +926,12 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
         await appendRunEvent(ctx, runId, withDockerCursor(withTrustedCost(profile.cli, profile.model, event), cursor));
         if (event.type === "result") {
           lastTurnInterrupted = event.interrupted === true;
-          // A completed turn confirms every message this run was
-          // carrying; only then are new arrivals fed in.
+          // A completed turn confirms every message this run was carrying.
           await confirmDelivered(ctx.db, runId);
           if (subject.kind === "swarm") await confirmSwarmMessagesDelivered(ctx.db, runId);
           await onTurnFinished(event.ok, event.interrupted === true);
         }
-        // The board shows what the agent last said, so a wall of
-        // running cards reads as work rather than as spinners. Only
-        // spoken lines: tool starts and stops are ticker noise.
+        // The board shows the agent's last spoken line.
         const spoken = runOutputPreview(event);
         if (spoken) subject.emitOutput(spoken);
       }),
@@ -1191,12 +942,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     liveSession?.dispose();
     endStdinUnlessDisowned(ctx, runId, liveChannel);
     await closeQuestions(ctx, runId, liveSession);
-    // A draining process does not end runs: the agent is still working
-    // in the sandbox and the next boot reattaches to it. Whatever threw
-    // here is this process's shutdown seen from inside the loop. A run
-    // another server adopted is that server's to end.
+    // A draining or disowned process does not end runs.
     if (yielded(ctx, runId)) return;
-    // A cancelled run is not a failure: the user asked for it to stop.
+    // A cancelled run is not a failure.
     if (controller.signal.aborted) {
       await markCancelled(ctx, runId);
       emitBoard("cancelled");
@@ -1237,11 +985,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   });
 }
 
-/** The rows a run settlement needs, shared by first runs and resumes. */
 interface RunSettlement {
   driver: SandboxDriver;
   runId: string;
-  /** Which board this run belongs to, and everything that follows. */
   subject: RunSubject;
   repoRows: (typeof repositories.$inferSelect)[];
   prepared: PreparedRepository[];
@@ -1249,34 +995,16 @@ interface RunSettlement {
   branch: string;
   publisher: Awaited<ReturnType<typeof githubConnectionFor>>;
   argv: string[];
-  /** What runAgent returned: the events the agent produced, and whether the sandbox never started it. */
   result: { outcome: RunOutcome; exitCode: number; events: readonly unknown[]; neverStarted?: "refused" | "gone" | undefined };
   emitBoard: (status: string) => void;
-  /** The last turn was one a person interrupted, and nothing came after it. */
   endedInterrupted: boolean;
 }
 
 /**
- * The two pool failures whose fix its own words cannot name.
- *
- * pool prints one JSON line for a fatal error, relaying the endpoint's
- * status and message and nothing else. Captured from pool 1.0.16: a
- * refused Poolside Platform key reads "403 Forbidden: please check the
- * api-key you provided", the same thing from an OpenAI compatible
- * endpoint reads "401 Unauthorized: Incorrect API key provided", and a
- * model the endpoint does not serve reads "404 Not Found: The model
- * `laguna-xl-9` does not exist". Each is accurate and none of them says
- * which screen in Bento holds the thing that is wrong.
- *
- * Two answers rather than one, deliberately: "no key is configured" and
- * "the key you configured is refused" have different fixes, and a
- * single auth sentence hides the case where everything looks set up.
+ * pool relays the endpoint's status and message, which never say where in
+ * Bento the fix is.
  */
-/**
- * Points at the screen that actually holds the missing key. Team used
- * to, then keys moved under Agents, and the old sentence sent people
- * to a page that only links onward.
- */
+/** Points at the screen that holds the missing key. */
 export function missingRequiredEnvMessage(opts: {
   missing: string[];
   toolName: string;
@@ -1313,9 +1041,6 @@ export function poolFailureAdvice(error: string): string | null {
   return null;
 }
 
-/**
- * Turns Muse Code's auth and model failures into the next action in Bento.
- */
 export function museFailureAdvice(error: string): string | null {
   if (/invalid api key|incorrect api key|unauthorized|authentication|no api key|META_API_KEY/i.test(error)) {
     return "Meta rejected the saved key. Replace META_API_KEY under Model provider keys, then run again. Keys revoked in the Meta AI console fail this way.";
@@ -1329,21 +1054,14 @@ export function museFailureAdvice(error: string): string | null {
   return null;
 }
 
-/**
- * Text-mode adapters emit their only event when the process exits, so a
- * "Agent started." line on that event reads as a stall that
- * resolved instantly. Streamed CLIs still get the line on first output.
- */
+/** Text-mode adapters emit their only event at exit, so they skip "Agent started.". */
 export function announcesLaunchOnFirstEvent(adapter: { stdoutMode?: string }): boolean {
   return adapter.stdoutMode !== "text";
 }
 
 /**
- * Turns dsh's preview-grade failures into the next action in Bento.
- *
- * Auth and model matches require the `dsh:` prefix headless Harness
- * prints (`dsh: ${code}: ${message}` or `dsh: ${error.message}`). A
- * tool's own output mentioning 401 must not be blamed on the saved key.
+ * Auth and model matches require dsh's own `dsh:` prefix, so a tool's output
+ * mentioning 401 is not blamed on the saved key.
  */
 export function dshFailureAdvice(error: string): string | null {
   if (/dsh:.*(?:401|unauthorized|invalid api key|authentication failed|rejected the api key)/i.test(error)) {
@@ -1368,9 +1086,8 @@ export function dshFailureAdvice(error: string): string | null {
 }
 
 /**
- * Per-tool next steps for a failure the CLI already named. A new
- * harness that needs its own sentence is one entry here, used by both
- * the hosted settle path and runner-reported errors.
+ * Per-tool next steps for a failure the CLI already named, used by the hosted
+ * settle path and runner-reported errors.
  */
 const TOOL_FAILURE_ADVICE: Record<string, (error: string) => string | null> = {
   pool: poolFailureAdvice,
@@ -1384,9 +1101,8 @@ function toolFailureAdvice(cli: string | undefined, error: string): string | nul
 }
 
 /**
- * Runner-executed failures skip settleAgentResult, so they never pick
- * up tool-specific advice on their own. Same sentences, same place the
- * hosted board reads the error from, for every runner client.
+ * Runner-executed failures skip settleAgentResult, so tool-specific advice is
+ * added here.
  */
 export function runnerReportedError(
   cli: string | undefined,
@@ -1409,21 +1125,16 @@ export function mergeAgentExecEnv(
   return { ...toolEnv, ...agentEnv, ...authEnv, ...identityEnv };
 }
 
-/** What the transcript says when an interrupted run closes with nobody having written. */
 export const STOPPED_AFTER_INTERRUPT_MESSAGE = "Session paused. Your next message will resume it.";
 
-/** Whether Stop may interrupt this run's turn: a card's stage run. */
 function interruptible(subject: RunSubject): boolean {
   return subject.kind === "pipeline" && subject.run.role === "stage";
 }
 
 /**
- * What Stop does on a live run: interrupt the turn, never end the run.
- * The one exception is a turn the protocol cannot name (a Codex or pi
- * turn that started before this process attached to the run): the
- * work would carry on with no way to stop it, so the run is stopped
- * instead, keeping its session for the next message. An agent already
- * waiting has nothing to stop.
+ * Stop on a live run interrupts the turn. A turn the protocol cannot name (it
+ * started before this process attached) stops the run instead, keeping its
+ * session.
  */
 function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversationHandle): () => InterruptOutcome {
   return () => {
@@ -1446,16 +1157,14 @@ function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversati
 }
 
 /**
- * Everything that happens after the agent process ends: naming the
- * failure, publishing branches, and writing the terminal state. Shared
- * by executeRun and by resumeInterruptedRun, so a run that finished
- * under a different server process than it started under still ends
- * exactly the way a normal run does.
+ * Everything after the agent process ends: naming the failure, publishing
+ * branches, writing the terminal state. Shared by executeRun and
+ * resumeInterruptedRun.
  */
 async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Promise<void> {
   const { driver, runId, subject, repoRows, prepared, handle, branch, publisher, argv, result, emitBoard } = settlement;
-  // A push a finished turn started holds the branch's lease; the run's
-  // own publish below takes it after, never beside it.
+  // A finished turn's push holds the branch's lease; the publish below takes
+  // it after.
   await settleTurnPushes(runId);
   const { profile } = subject;
   const runRole = subject.run.role;
@@ -1463,38 +1172,24 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     appendRunEvent(ctx, runId, { type: "message", role: "system", text });
   const { exitCode } = result;
   /**
-   * A card's run whose last turn a person interrupted, and which then
-   * ended cleanly because nobody wrote within the idle window: stopped,
-   * not failed. Everything a finished run does still happens (its cost
-   * and tokens are recorded, its artifacts captured, its branch
-   * published), because the turns before the interrupt did real work.
-   * Only the ending differs: the person stopped the work on purpose, so
-   * the card neither fails nor advances. The session id was recorded as
-   * the CLI announced it, so the next message continues the same
-   * session, and the sandbox is kept for it as after any run.
+   * An interrupted run that ended cleanly with nobody writing is stopped, not
+   * failed. Cost, artifacts and branch are still settled; the card neither
+   * fails nor advances.
    */
   const stopped = settlement.endedInterrupted && exitCode === 0 && subject.kind === "pipeline";
-  // Claude Code prices an Ollama model as a Claude one, so that figure is
-  // not recorded. See trustedCostUsd.
+  // Claude Code prices an Ollama model as a Claude one. See trustedCostUsd.
   const { costUsd: reportedCost, ...reportedOutcome } = result.outcome;
   const cost = trustedCostUsd(profile.cli, profile.model, reportedCost);
   const outcome: RunOutcome = cost === undefined ? reportedOutcome : { ...reportedOutcome, costUsd: cost };
   if (!outcome.ok && !stopped) {
     /**
-     * A resume against a conversation the sandbox no longer holds
-     * (recreated machine, cleared CLI state) fails instantly, and the
-     * failing result echoes the dead session id back. Left alone, that
-     * id gets re-persisted, the next run resumes it again, and the card
-     * fails forever: three identical runs on one card is how this was
-     * found. The dead id is wiped and a fresh run with the same prompt
-     * starts in its place. Bounded by construction: the retry carries
-     * no session id, so it cannot fail this way again.
+     * A resume against a session the sandbox no longer holds fails instantly
+     * and echoes the dead id back. Wipe it and start a fresh run with the
+     * same prompt; the retry carries no session id, so it cannot loop.
      */
     const [reread] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId));
-    // The same run this call is finishing, read back for its session.
-    // The automatic retry below is the card's: a swarm's failed run is
-    // the coordinator's to decide about, and starting a replacement
-    // from here would be a second opinion about the plan.
+    // The automatic retry is the card's; a swarm's failed run is the
+    // coordinator's to decide about.
     const runRow = reread && subject.kind === "pipeline" ? asPipelineRun(reread) : undefined;
     const deadSession =
       Boolean(runRow?.cliSessionId) && /No conversation found with session ID/i.test(outcome.error ?? "");
@@ -1516,9 +1211,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       );
       if (runRow && subject.kind === "pipeline") {
         const feature = subject.feature;
-        // Through the one door every run start uses. Busy means the
-        // queued-message delivery in finishRun already started the
-        // continuation, which is the same fresh session this would be.
+        // Busy means finishRun's queued-message delivery already started the
+        // continuation.
         const next = await startRunIfIdle(ctx.db, {
           type: "pipeline" as const,
           featureId: feature.id,
@@ -1546,17 +1240,9 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       return;
     }
     /**
-     * A sandbox that never ran the agent is the sandbox's failure, not
-     * the agent's, and it reaches here looking like the agent's: the
-     * driver reports a refused exec connection in the stream's tail and
-     * ends with exit code -1, so the outcome is "no terminal event" plus
-     * that tail. Before this was told apart, a swarm planner whose exec
-     * upgrade Fly refused failed twice as a billed agent failure with
-     * nothing in error tracking, because only provisioning failures
-     * were captured. The driver says so on the exit itself
-     * (neverStarted), so nothing the agent printed can claim it. The
-     * driver's words go to the log and to error tracking; the run record
-     * gets one sentence the person can act on, which the coordinator's
+     * A sandbox that never ran the agent is the sandbox's failure. The driver
+     * says so on the exit itself (neverStarted), so nothing the agent printed
+     * can claim it. The run record gets one sentence the coordinator's
      * restart rules read.
      */
     const neverStarted = result.neverStarted;
@@ -1569,8 +1255,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         provider: handle.provider,
         sandbox: neverStarted,
       });
-      // The advice is the difference: a machine that refused the start
-      // is still there for the next try, a machine that is gone is not.
+      // A machine that refused the start is still there for the next try; one
+      // that is gone is not.
       await finishRun(
         ctx,
         runId,
@@ -1588,9 +1274,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       await subject.settle(ctx);
       return;
     }
-    // The error's tail is the agent's own output, so the words alone
-    // could be printed to get a run for free: the provider must also
-    // say the machine is down. A lookup that fails confirms nothing.
+    // The error's tail is the agent's own output, so the provider must also
+    // say the machine is down. A failed lookup confirms nothing.
     if ((outcome.error ?? "").includes(SANDBOX_STOPPED_MESSAGE) && (await sandboxConfirmedDown(driver, handle))) {
       console.error(`the sandbox of run ${runId} stopped under its agent:`, outcome.error);
       await finishRun(ctx, runId, { ...outcome, error: SANDBOX_STOPPED_RUN_ERROR, fault: "sandbox" }, exitCode);
@@ -1599,32 +1284,17 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       return;
     }
     /**
-     * The run limit stops the CLI mid-turn, so it never reports a
-     * result, and the error is "stopped before reporting a result" plus
-     * whatever the stream said last. The drivers name the stop in that
-     * tail (execTimeoutMessage); a thrown timeout already gets this
-     * sentence from execFailureReason.
+     * The run limit stops the CLI mid-turn; the drivers name the stop in the
+     * error's tail (execTimeoutMessage).
      */
     const timedOut = isExecTimeout(outcome.error ?? "");
-    // A revoked login has exactly one fix, so the failure names it.
-    // Keychain-copied tokens die whenever Claude Code rotates its
-    // session, which makes this the most common auth failure.
+    // A revoked login has one fix, so the failure names it.
     const authDead = /401|revoked|authentication_error|OAuth token/i.test(outcome.error ?? "");
     /**
-     * A sandbox that could not install this CLI fails at spawn, and the
-     * sandbox runtime says so in its own words ("executable file
-     * `opencode` not found in $PATH"), which reads as a broken command
-     * rather than a missing install. Named here, with what happens
-     * next: provisioning retries the install on every run, so running
-     * again is usually the whole fix.
-     *
-     * Only for a process that never produced a single event, because an
-     * agent that worked and then exited 127 (its last shell command was
-     * missing) did run. Matched on the runtimes' own phrasing and on 127,
-     * the exit status a shell reserves for it, rather than on "not
-     * found" anywhere in the error: an agent that cannot resume a
-     * session says that too. Waived only on the exit status: the phrase
-     * is text, and text is not what decides a bill.
+     * A CLI missing from the sandbox fails at spawn; provisioning retries the
+     * install on the next run. Only for a process that produced no event, and
+     * waived only on exit 127: the phrase is text, and text does not decide a
+     * bill.
      */
     const agentSilent = result.events.length === 0;
     const toolMissing =
@@ -1644,8 +1314,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           ? {
               ...outcome,
               error: missingToolMessage(driver.provider, argv[0] ?? profile.cli, profile.cli),
-              // Provisioning installs the CLI, so a sandbox without it
-              // is the sandbox's failure, not the agent's.
+              // Provisioning installs the CLI, so a sandbox without it is the
+              // sandbox's failure.
               ...(exitCode === 127 ? { fault: "sandbox" as const } : {}),
             }
           : providerAdvice !== (outcome.error ?? "")
@@ -1657,22 +1327,17 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     return;
   }
 
-  // What the agent produced for people (the stage write-up, mockups,
-  // screenshots) comes out of the sandbox now, while the sandbox is
-  // certainly still there. Before the gate evaluates, so an approver
-  // reading the card sees the artifacts the decision is about.
+  // Artifacts are captured while the sandbox is still there, and before the
+  // gate evaluates.
   await captureRunArtifacts(ctx, {
     driver: settlement.driver,
     runId,
     organizationId: subject.organizationId,
-    // Where the files are filed. A card's artifacts hang off the card
-    // and record the stage that made them; a swarm's hang off the swarm
-    // and record the node, in the same columns. See run_artifacts.
     ...(subject.kind === "pipeline"
       ? {
           owner: { featureId: subject.feature.id },
-          // A session's runs name the first stage only because every
-          // card run must name one; its files are the session's.
+          // A session's files belong to the session, not the stage its runs
+          // name.
           ...(isSessionCard(subject.feature)
             ? { stageSlug: "session", stageName: "Session" }
             : { stageSlug: subject.stage.slug, stageName: subject.stage.name }),
@@ -1690,33 +1355,12 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     say: saySystem,
   });
 
-  /**
-   * Publishing is the card's, and only the card's.
-   *
-   * A swarm does not push a leaf's branch anywhere: its work goes onto
-   * the swarm's own branch through the merge queue, one branch at a
-   * time, and that queue is the only thing allowed to write there. A
-   * worker that pushed on its own would be racing every other worker
-   * for the same ref, which is the whole condition the queue exists to
-   * remove.
-   */
+  /** Only a card publishes. A swarm's work reaches its branch through the merge queue. */
   if (subject.kind === "pipeline") {
     const { feature, stage } = subject;
-    // The agent commits; the server pushes, but only when this stage
-    // asked for it: Create a pull request is a per stage choice, so an
-    // investigation stage that commits nothing stays off GitHub while the
-    // implementation stage publishes. Publishing before the gate is
-    // evaluated means a checks_pass or pr_comments_resolved criterion has
-    // pull requests to read on the very first evaluation rather than
-    // failing once and passing on a later sweep.
-    // A rebase run publishes whatever the stage says: the whole point of
-    // resolving conflicts is putting the rebased branch back on the pull
-    // request, and the resolve route already confirmed one exists. The
-    // wording is picked once here so the two notes below cannot drift
-    // apart and describe two different runs.
-    // A session in the backlog publishes only when its person asks
-    // (the card's Pull requests panel): the stage its runs name is
-    // bookkeeping, and its Create a pull request setting is not theirs.
+    // The server pushes only when the stage asks for a pull request, and
+    // before the gate so checks_pass has one to read. A rebase run always
+    // publishes. A backlog session publishes only when its person asks.
     const mustPublish = runRole === "rebase" || (stage.createPr && !isSessionCard(feature));
     const wording =
       runRole === "rebase"
@@ -1766,9 +1410,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         },
         runRow?.startedBy ?? "system",
       );
-      // What the agent asked the pull request to say, now that there is
-      // one to say it on. After the push and the open, so a description
-      // set during the run lands on the pull request this run created.
+      // After the push, so a description set during the run lands on the pull
+      // request it created.
       const allPublished = [...published, ...recovery.draftPublished];
       if (allPublished.length > 0) {
         await applyPendingPullRequestUpdates(ctx.db, publisher, {
@@ -1803,9 +1446,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         );
       }
     }
-    // A card that already has a pull request gets its new commits on it,
-    // whatever opened it (Create PR on a session, or an earlier stage):
-    // the person chose to publish this branch when it opened.
+    // A card that already has a pull request gets its new commits on it.
     if (!mustPublish && runRole === "stage") {
       await pushToOpenPullRequests(ctx, {
         feature,
@@ -1821,27 +1462,23 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "run_push" });
       });
     }
-    // Written into the transcript so the outcome is visible where the
-    // run is read, rather than only in the server's own log.
     for (const note of publishNotes) await saySystem(note);
   }
 
-  // Publication notes are part of the run transcript. Persist and emit
-  // all of them before announcing the terminal state, otherwise an SSE
-  // client closes on run_done and misses the final notes.
+  // Persist publication notes before announcing the terminal state, or an SSE
+  // client closes on run_done and misses them.
   if (stopped) {
     await saySystem(STOPPED_AFTER_INTERRUPT_MESSAGE);
     await finishRun(ctx, runId, outcome, exitCode, { stopped: true });
     emitBoard("cancelled");
-    // Not settled: the gate would read a finished run as the stage's
-    // work being done, and the person stopped it before that.
+    // Not settled: the gate would read a finished run as the stage's work
+    // being done.
     return;
   }
   await finishRun(ctx, runId, outcome, exitCode);
   emitBoard("succeeded");
 
-  // A finished run is the main trigger for re-reading the board it
-  // belongs to: the card's gate, or the swarm's reconciler.
+  // A finished run triggers the card's gate or the swarm's reconciler.
   await subject.settle(ctx);
 }
 
@@ -1849,21 +1486,10 @@ function runLimitReason(ctx: AppContext): string {
   return `The agent hit the ${ctx.env.BENTO_RUN_TIMEOUT_MIN} minute run limit and was stopped. Send it a message to continue where it left off.`;
 }
 
+/** Anything but the two common exec failures keeps the raw error. */
 /**
- * The two common exec failures get sentences; anything else keeps the
- * raw error, which is at least honest about being unexpected.
- */
-/**
- * A failure thrown by the sandbox driver's own stream, as opposed to
- * one thrown by what consumes it.
- *
- * runAgent awaits the transcript writes between chunks, so a database
- * failure twenty minutes into a run rejects through the same catch as
- * a driver that could not reach Docker. The two are different
- * incidents with different owners, and labelling both as the exec
- * failing would send whoever reads error tracking after the sandbox
- * during a database outage. The driver's rejections are tagged here,
- * on the way in, so the catch can tell them apart.
+ * A failure thrown by the sandbox driver's stream, tagged so the catch can
+ * tell it from a failure in recording an event.
  */
 class SandboxExecError extends Error {
   constructor(cause: unknown) {
@@ -1873,10 +1499,8 @@ class SandboxExecError extends Error {
 }
 
 /**
- * What this server's own handling of an agent event threw: the
- * transcript write, the session id, the delivery confirmations. Tagged
- * where runAgent calls back in, like SandboxExecError on the driver's
- * side, so the catch can name it Bento's without guessing.
+ * A failure in this server's handling of an agent event, so the catch can
+ * name it Bento's.
  */
 class RunRecordingError extends Error {
   constructor(cause: unknown) {
@@ -1904,12 +1528,8 @@ async function* taggedSandboxExec(chunks: AsyncIterable<ExecChunk>): AsyncIterab
 }
 
 /**
- * A rejection out of runAgent goes to error tracking before the run is
- * closed, labelled by what threw: the driver (the agent never ran, or
- * its stream broke) or the consumer (the agent ran, and recording it
- * failed). Until this was here neither reached error tracking, because
- * the run was closed as failed and nothing else looked. A run limit is
- * the one exception: that stop was ours.
+ * Reports a rejection out of runAgent to error tracking, labelled by what
+ * threw. A run limit is not reported: that stop was ours.
  */
 function reportExecFailure(ctx: AppContext, runId: string, subject: RunSubject, err: unknown): void {
   if (isExecTimeout(String(err))) return;
@@ -1925,11 +1545,8 @@ function reportExecFailure(ctx: AppContext, runId: string, subject: RunSubject, 
 }
 
 /**
- * Whose fault a rejection out of runAgent is, read from what threw. The
- * driver's stream breaking (SandboxExecError) is the sandbox's, and this
- * server failing to record an event (RunRecordingError) is Bento's.
- * Anything else, the run limit included, is billed like any failure
- * nobody classified.
+ * SandboxExecError is the sandbox's fault and RunRecordingError is Bento's.
+ * Anything else is billed.
  */
 function execFailureFault(err: unknown): RunFault | undefined {
   if (isExecTimeout(String(err))) return undefined;
@@ -1951,30 +1568,17 @@ function execFailureReason(ctx: AppContext, err: unknown): string {
 }
 
 /**
- * Builds the agent's command line and, for live adapters, the stdin
- * channel that carries the conversation. Shared by first runs and
- * resumes so a resume reconstructs exactly the argv the session was
- * started with; the opening prompt is only written into the channel on
- * a first run, because a resumed process consumed it in its first life
- * and re-sending it would replay the whole task as a new user turn.
+ * Builds the agent's command line and, for live adapters, the stdin channel.
+ * The opening prompt is written only on a first run: a resumed process
+ * already consumed it.
  */
-/**
- * How far short of the run limit a live hold may reach. A hold that
- * would still be waiting when the limit kills the process ends the run
- * as timed out and, for a planner, requeues everything it was told; a
- * minute leaves the CLI room to answer end of input and exit.
- */
+/** A live hold ends a minute short of the run limit, leaving the CLI room to exit. */
 const HOLD_MARGIN_MS = 60_000;
 
-/**
- * Who a run on a live adapter is talking to, or null for a run nobody
- * can message. A card's agent talks through its feature; a swarm's
- * planner and workers through the swarm's thread (swarm/live.ts).
- */
+/** Who a run on a live adapter is talking to, or null for a run nobody can message. */
 async function liveConversationFor(
   ctx: AppContext,
   subject: RunSubject,
-  /** The driver the agent runs in, which decides how long a hold may last. */
   driver: Pick<SandboxDriver, "provider">,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
@@ -1991,11 +1595,8 @@ async function liveConversationFor(
 }
 
 /**
- * A card stage run's conversation, with its commits pushed to the
- * card's open pull requests each time a turn ends (see
- * pull-request-follow-up.ts). Swarm runs, judges and rebases are left
- * as they are: a swarm publishes through its merge queue, and the
- * other two publish, or do not, as their run ends.
+ * A card stage run's conversation, with commits pushed to the card's open
+ * pull requests after each turn (see pull-request-follow-up.ts).
  */
 function withTurnPush(
   ctx: AppContext,
@@ -2018,37 +1619,26 @@ async function buildRunCommand(
     handle: SandboxHandle;
     sendInitialPrompt: boolean;
     setupWarning?: string | null;
-    /** Gateway flags for the org's MCP servers, after the profile args. */
     mcpArgs?: string[];
-    /**
-     * The run's resolved credentials, for adapters that pass a stored
-     * value on under another name. Absent on reattach, where the live
-     * process already carries its environment and only argv[0] is read.
-     */
+    /** Absent on reattach, where the live process already carries its environment. */
     credentials?: Record<string, string>;
     customProvider?: CustomProviderSelection;
-    /**
-     * Whether Bento's own tools reached the sandbox. The prompt only
-     * mentions splitting a card when the tool that does it is there.
-     */
+    /** The prompt mentions splitting a card only when the tool for it is there. */
     cardTools?: boolean;
   },
 ): Promise<{
   argv: string[];
   live: LiveSession | null;
   liveChannel: LineChannel | null;
-  /** The live process's side of its protocol; null for a one-shot command. */
   wire: LiveWire | null;
   workdir: string;
-  /** Environment this tool takes instead of flags, per run. */
   toolEnv: Record<string, string>;
-  /** Files the tool reads settings from, written before it starts. */
   files: McpFile[];
 }> {
   const { driver, subject, adapter, prepared, handle } = input;
   const { run, profile, repoRows } = subject;
-  // Paths inside the sandbox depend on the driver: a container mounts
-  // the workspace at /workspace, the local driver uses the host path.
+  // A container mounts the workspace at /workspace; the local driver uses the
+  // host path.
   const mounted = prepared.map((repo) => {
     const row = repoRows.find((r) => r.name === repo.name);
     return {
@@ -2057,34 +1647,20 @@ async function buildRunCommand(
       testCommand: resolveRepositoryCommands(row ?? {}).testCommand,
     };
   });
-  // With one repository the agent starts inside it, which is what a
-  // single repo project expects. With several, it starts at the
-  // workspace root so every checkout is visible; the prompt lists them.
+  // With several repositories the agent starts at the workspace root.
   const workdir = mounted.length === 1 ? mounted[0]!.mountPath : handle.workdir;
 
-  /**
-   * The role's own prompt. A card's agent is told its stage and what
-   * the stages before it wrote; a swarm's planner is told the goal and
-   * that the plan is made through tools. Both are built here, from the
-   * subject, so the argv below is assembled once.
-   */
+  /** The role's prompt, built from the subject. */
   /*
-   * A swarm's plan sources, copied into this run's workspace before
-   * its prompt is built, so the prompt can say where each one is. A
-   * PDF's layout and an image reach an agent no other way; the text
-   * ones are there too for an agent that would rather grep them.
-   * Every role whose prompt reads the plan: a worker's leaf may point
-   * at a mockup, and the judge may want the plan it is checking
-   * against. Not the resolver, whose job is one merge conflict and
-   * whose prompt never mentions the plan.
+   * A swarm's plan sources are copied into the workspace before the prompt is
+   * built, so it can name their paths. Not for the resolver, whose prompt
+   * never mentions the plan.
    */
   const planSources =
     subject.kind === "swarm" && subject.run.role !== "resolver" ? await planSourcesInWorkspace(ctx, driver, handle, subject.swarm.id) : [];
   const rolePrompt = await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources);
   const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
-  // Only ordinary work compacts: judge and rebase prompts are complete
-  // instructions on their own, and agentRunPrompt ignores a compacted
-  // history for both, so computing one would be work thrown away.
+  // Judge and rebase prompts ignore a compacted history.
   const compacted =
     subject.kind === "pipeline" && run.prompt && run.role === "stage" && !resume
       ? await compactedConversation(ctx.db, subject.feature.id, run.id)
@@ -2096,17 +1672,15 @@ async function buildRunCommand(
     resume,
     compacted,
     role: run.role,
-    // A session carried in from another stage has the conversation and
-    // not this stage's instructions, so a follow-up brings them along.
+    // A session carried from another stage lacks this stage's instructions.
     carried:
       resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
         ? await sessionCameFromAnotherStage(ctx.db, subject.run)
         : false,
   });
 
-  // A resumed card session keeps the prompt it started with, publishing
-  // rule included; a carried one was just handed the stage prompt, which
-  // states the rule already.
+  // A carried session was just handed the stage prompt, which states the
+  // publishing rule.
   const publishingReminder =
     resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
       ? PUBLISHING_REMINDER
@@ -2114,8 +1688,7 @@ async function buildRunCommand(
   const prompt = [basePrompt, resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
-  // The org's MCP gateway flags follow the profile's own extra args, so
-  // a profile cannot shadow them and they read as one list to the CLI.
+  // Gateway flags follow the profile's args so a profile cannot shadow them.
   const combinedArgs = [...profile.extraArgs, ...(input.mcpArgs ?? [])];
   const commandInput: BuildCommandInput = {
     prompt,
@@ -2128,20 +1701,14 @@ async function buildRunCommand(
   };
   const live = liveSessionFor({ adapter, driver, subject, commandInput, attach: !input.sendInitialPrompt });
   /**
-   * The agent may ask a person a question only where one can answer: a
-   * card's own stage work, live. Everywhere else (judges, rebases,
-   * swarms) the tool stays disabled, as it always was. Decided on a
-   * fresh start only; a reattach never re-executes argv.
+   * The agent may ask a question only on a card's own live stage run, decided
+   * on a fresh start.
    */
   if (live && input.sendInitialPrompt && subject.kind === "pipeline" && run.role === "stage") {
     commandInput.askUser = true;
   }
   const liveChannel = live ? new LineChannel() : null;
-  /**
-   * The process's side of the conversation. A reattach opens it without
-   * the handshake, which the process already had in its first life, and
-   * without the prompt, which it already consumed.
-   */
+  /** A reattach opens the wire without the handshake or the prompt. */
   const wire = live ? openLiveWire(live, commandInput, { attach: !input.sendInitialPrompt }) : null;
   if (wire && liveChannel) {
     for (const line of wire.open(input.sendInitialPrompt ? prompt : null)) liveChannel.write(line);
@@ -2159,10 +1726,8 @@ async function buildRunCommand(
 }
 
 /**
- * Whether the session this run resumes was last used on another stage
- * of the card (see sessionToCarry): the newest conversation run queued
- * before this one names a different stage. A session card's runs all
- * name one stage, so it never reads as carried.
+ * Whether the session this run resumes was last used on another stage (see
+ * sessionToCarry).
  */
 async function sessionCameFromAnotherStage(db: AppContext["db"], run: PipelineRun): Promise<boolean> {
   const [previous] = await db
@@ -2183,17 +1748,9 @@ async function sessionCameFromAnotherStage(db: AppContext["db"], run: PipelineRu
 }
 
 /**
- * Whether this run's agent holds a live session over stdin, so a
- * message sent while it works reaches the process instead of waiting
- * for the run to end. Needs both halves: an adapter that speaks it and
- * a driver that can attach stdin.
- *
- * A reattach does not decide again. It speaks to the process its first
- * life started, which the run row recorded as the agent was exec'd: a
- * deploy in between must not have a one-shot process fed JSON, or a
- * live one left waiting on a stdin nobody will ever close. A row from
- * before that record went live only on a tool whose live mode is older
- * than it (not `liveSinceRecord`).
+ * Whether this run's agent holds a live session over stdin: needs an adapter
+ * that speaks it and a driver that can attach stdin. A reattach reads what
+ * the run row recorded instead of deciding again.
  */
 export function liveSessionFor(input: {
   adapter: AgentAdapter;
@@ -2212,11 +1769,8 @@ export function liveSessionFor(input: {
 }
 
 /**
- * One stdout line of a live process, shown to its protocol before it is
- * parsed. What the protocol answers goes straight back on stdin, unless
- * this process no longer speaks for the run (draining, or another
- * server adopted it): the owner's own connection answers then, and a
- * second answer to one request would be a reply to nothing.
+ * Shows a stdout line to the live protocol before it is parsed. Replies are
+ * written only while this process still speaks for the run.
  */
 function readLiveLine(
   ctx: AppContext,
@@ -2229,12 +1783,7 @@ function readLiveLine(
   const { write, events, asks, withdrawn } = wire.read(line);
   if (yielded(ctx, runId)) return events;
   for (const reply of write) channel.write(reply);
-  /**
-   * A question or a withdrawal goes to the conversation, which stores it
-   * for a person or declines it when nobody can answer. Not awaited: the
-   * stream keeps flowing while the row is written, and the agent is
-   * blocked on the question anyway.
-   */
+  /** Not awaited: the agent is blocked on the question anyway. */
   const conversation = session();
   if (asks?.length) {
     if (conversation) {
@@ -2249,13 +1798,7 @@ function readLiveLine(
   return events;
 }
 
-/**
- * The agent's stream ended, so nothing is waiting on its questions any
- * more: their cards go away. After any question still being stored, or
- * a question asked just before the end would be inserted after this
- * and wait on nobody. A process that no longer speaks for the run
- * leaves them to the one that does.
- */
+/** The stream ended, so withdraw its questions, after any still being stored. */
 async function closeQuestions(ctx: AppContext, runId: string, session: LiveConversationHandle | null): Promise<void> {
   await session?.recorded();
   if (yielded(ctx, runId)) return;
@@ -2267,11 +1810,7 @@ function reportLiveQuestionError(ctx: AppContext, runId: string, err: unknown): 
   ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "live_question" });
 }
 
-/**
- * The transcript line saying the agent asked something. Its raw payload
- * names the question, which is what tells a watching console to show
- * the question with its choices.
- */
+/** The raw payload names the question, which tells a console to show it. */
 async function sayAsked(ctx: AppContext, runId: string, questionId: string, asked: LiveAsk): Promise<void> {
   const text = asked.questions.length === 1
     ? `The agent is asking: ${asked.questions[0]!.question}`
@@ -2279,15 +1818,12 @@ async function sayAsked(ctx: AppContext, runId: string, questionId: string, aske
   await appendRunEvent(ctx, runId, { type: "message", role: "system", text, raw: { bento: "question", questionId } });
 }
 
-/** What this run's role is told to do, before any follow-up message. */
 async function buildSubjectPrompt(
   ctx: AppContext,
   subject: RunSubject,
   mounted: { name: string; mountPath: string; testCommand?: string | null }[],
   handle: SandboxHandle,
-  /** Whether the card tools reached the sandbox; only a stage prompt mentions them. */
   cardTools: boolean,
-  /** The swarm's plan sources, each with its path in this workspace once written. */
   planSources: PlanSource[] = [],
 ): Promise<string> {
   if (subject.kind === "pipeline" && isSessionCard(subject.feature)) {
@@ -2316,13 +1852,8 @@ async function buildSubjectPrompt(
   }
   const agent = { name: subject.profile.name, skill: subject.profile.skill };
   /**
-   * Which prompt a swarm run gets is its role's, not its board's.
-   *
-   * Every swarm role used to build the planner's prompt, which handed
-   * a worker the goal, the plan-making instructions, and the sentence
-   * about tools it does not have. An agent told to decompose a goal
-   * decomposes it: the leaf it was actually given was never worked,
-   * and the planner heard nothing back.
+   * Each swarm role gets its own prompt. A worker given the planner's
+   * decomposes the goal instead of working its leaf.
    */
   if (subject.run.role === "resolver" && subject.task) {
     const [landing] = await ctx.db
@@ -2349,12 +1880,7 @@ async function buildSubjectPrompt(
       quote: quoteUntrusted,
     });
   }
-  /*
-   * A planner given one part of the plan gets its own prompt, for the
-   * reason a worker does: handed the opening one, it would read
-   * "split the goal into leaves" and start rewriting a tree somebody
-   * else is halfway through.
-   */
+  /* A sub planner given the opening prompt would rewrite the whole tree. */
   if (subject.run.role === "subplanner" && subject.task) {
     return buildSubPlannerPrompt({
       swarm: subject.swarm,
@@ -2371,21 +1897,12 @@ async function buildSubjectPrompt(
       planSourceDir: planSourceDirOf(handle, planSources),
     });
   }
-  /*
-   * The final check gets the judge's prompt, which is not the worker's
-   * with a paragraph added: a worker is told to make a change and
-   * commit it, and an agent told that will make one. The single most
-   * useful property of a check is that it changes nothing.
-   */
+  /* The final check gets the judge's prompt: a check must change nothing. */
   if (subject.run.role === "judge" && subject.task) {
     /*
-     * The swarm is read fresh every run, so a person who cleared its
-     * judge and its completion command between the tick that put
-     * the check on the tree and this run has left nothing to describe.
-     * The check still exists and still gates the root, so it is given
-     * an empty check rather than falling through: what it must not
-     * get is the planner's prompt, which would tell an agent whose
-     * tools are my_task, report and flag to build a plan.
+     * The judge and completion command may have been cleared since the check
+     * was planned. It still gets an empty check rather than the planner's
+     * prompt.
      */
     return buildFinalCheckPrompt({
       swarm: subject.swarm,
@@ -2424,41 +1941,19 @@ async function buildSubjectPrompt(
     swarmInstructions: subject.swarm.plannerInstructions,
     deliverable: subject.swarm.deliverable,
     sectionDir: SECTION_DIR,
-    /*
-     * The plan the person handed over, on every planner turn rather
-     * than the first only: a fresh session on a later turn has to be
-     * told what the tree was built from, and the sources never change.
-     */
+    /* Sent on every planner turn, for a fresh session. */
     planMode: subject.swarm.planMode,
     planSources,
     planSourceDir: planSourceDirOf(handle, planSources),
-    /*
-     * And, on a swarm that started from an existing branch, what is on
-     * that branch and what is still being asked about it.
-     *
-     * Only on the planner's first turn. A later turn is woken by the
-     * wake message, which carries what has changed; repeating the
-     * review on every wake would spend tokens restating what the
-     * planner already turned into tasks, and would make a comment
-     * somebody resolved go on being planned about.
-     */
+    /* Only on the planner's first turn; a wake carries what changed. */
     startBranch: await startBranchState(ctx, subject),
   });
 }
 
 /**
- * What the swarm's starting branch holds, for the planner's first
- * prompt, or null.
- *
- * Both halves read by the server rather than by the agent. The commits
- * come out of the checkout the planner is about to work in, and the
- * pull requests come through the organization's own GitHub connection,
- * which is a credential that never enters a sandbox.
- *
- * Nothing here fails a run. A swarm that could not be told what is on
- * its branch still has the branch, and a planner working from the code
- * in front of it is the ordinary case for every swarm that started
- * from the default branch.
+ * What the swarm's starting branch holds, for the planner's first prompt, or
+ * null. Read by the server: the GitHub credential never enters a sandbox.
+ * Never fails a run.
  */
 async function startBranchState(
   ctx: AppContext,
@@ -2466,9 +1961,7 @@ async function startBranchState(
 ): Promise<StartBranchState | null> {
   const branch = subject.swarm.startBranch;
   if (!branch || subject.task) return null;
-  // Only the first planner turn. A later one is woken with what has
-  // changed, and a review restated every time is a review the planner
-  // plans about twice.
+  // Only the first planner turn.
   const [earlier] = await ctx.db
     .select({ id: agentRuns.id })
     .from(agentRuns)
@@ -2491,24 +1984,21 @@ async function startBranchState(
   const commits = await branchCommits(repoRows[0]?.localPath ?? null, branch);
   const pullRequests = await reviewForBranch(ctx, subject.organizationId, branch, repoRows).catch(() => []);
   if (commits.length === 0 && pullRequests.length === 0) {
-    // Nothing to say beyond the branch's name, which is still worth
-    // saying: the planner has to know its tasks are not starting from
-    // the default branch.
+    // The planner still has to know its tasks do not start from the default
+    // branch.
     return { branch, commits: [], pullRequests: [] };
   }
   return { branch, commits, pullRequests };
 }
 
-/** How much of a branch's history the planner is shown. */
 /**
- * git, promisified. Only for reads: anything that commits goes
- * through the landing helpers, which set an identity first.
+ * Reads only: anything that commits goes through the landing helpers, which
+ * set an identity.
  */
 const runGit = promisify(execFileCb);
 
 const START_BRANCH_COMMITS = 20;
 
-/** The newest commits on a branch, read out of the checkout on this host. */
 async function branchCommits(
   localPath: string | null,
   branch: string,
@@ -2530,25 +2020,14 @@ async function branchCommits(
       })
       .filter((row): row is { sha: string; subject: string } => row !== null);
   } catch {
-    // A branch this host has never fetched, or a driver whose
-    // repository lives inside the machine. The pull request half still
-    // answers, and it is the half that matters.
+    // A branch this host never fetched, or a clone driver.
     return [];
   }
 }
 
 /**
- * The swarm's branch, read out of the machine that holds it.
- *
- * Only reached on a driver whose sandboxes keep their own clones, and
- * only for a worker: the planner and the resolver work the swarm's own
- * machine, where the branch is already checked out.
- *
- * A swarm with no machine recorded has no branch anywhere either, so
- * there is nothing to carry and the worker's seed from the remote is
- * the right starting point. Everything else is an error rather than a
- * fallback, because the fallback is the repository's default branch
- * and nothing downstream could tell that apart from the swarm's head.
+ * The swarm's branch, read out of the machine that holds it, for a worker on
+ * a clone driver. Errors rather than falling back to the default branch.
  */
 async function swarmBranchBundles(
   ctx: AppContext,
@@ -2567,33 +2046,26 @@ async function swarmBranchBundles(
         swarm.branchName ?? swarmBranchName(swarm.slug),
       );
     } catch (err) {
-      // The row said live and the machine was not there. The wake has
-      // marked it destroyed, and the branch comes from GitHub below.
+      // The wake marked the row destroyed; the branch comes from GitHub
+      // below.
       if (!(err instanceof SandboxGone)) throw err;
     }
   }
-  // The swarm's machine is gone: its branch is read back from GitHub,
-  // where every landing pushed it, rather than the worker quietly
-  // starting from the base branch.
+  // The swarm's machine is gone, so read its branch back from GitHub.
   const bundles = await remoteBranchBundles(ctx, {
     organizationId: swarm.organizationId,
     branch: swarm.branchName ?? swarmBranchName(swarm.slug),
     pushedHeads: swarm.pushedHeads,
     repoRows,
   });
-  // Nothing on GitHub either. With nothing landed yet the swarm's
-  // branch is still its base and the seed is right; with tasks landed
-  // it is a branch that no longer exists anywhere, and a worker cut
-  // from the base would write against code the swarm had moved past.
+  // Nothing on GitHub: fine when nothing has landed, lost when something has.
   if (bundles.size === 0 && (await swarmHasLandedWork(ctx, swarm.id))) throw new SwarmBranchLost(swarm.id);
   return bundles;
 }
 
 /**
- * The swarm's branch was lost with its machine, tasks had landed on
- * it, and GitHub holds no copy. A run that meets this is refused
- * before a machine is made, with SWARM_BRANCH_LOST_MESSAGE, rather
- * than started on a fresh clone that silently lacks the landed work.
+ * The swarm's branch was lost with its machine after tasks landed, and GitHub
+ * holds no copy. The run is refused before a machine is made.
  */
 export class SwarmBranchLost extends Error {
   readonly swarmId: string;
@@ -2605,7 +2077,6 @@ export class SwarmBranchLost extends Error {
   }
 }
 
-/** Whether any task has landed on the swarm's branch. */
 async function swarmHasLandedWork(ctx: AppContext, swarmId: string): Promise<boolean> {
   const [landed] = await ctx.db
     .select({ id: swarmLandings.id })
@@ -2616,10 +2087,8 @@ async function swarmHasLandedWork(ctx: AppContext, swarmId: string): Promise<boo
 }
 
 /**
- * The commands an agent left in a task's machine could be running
- * under: this run's own, and the binary of every agent an earlier run
- * of the task used, since a reassigned leaf leaves the old agent's
- * process under its own name.
+ * Includes the binary of every agent an earlier run of the task used: a
+ * reassigned leaf leaves the old agent's process running.
  */
 async function leftoverAgentCommands(ctx: AppContext, taskId: string, argv: string[]): Promise<string[][]> {
   const earlier = await ctx.db
@@ -2639,16 +2108,9 @@ async function leftoverAgentCommands(ctx: AppContext, taskId: string, argv: stri
 }
 
 /**
- * The swarm's branch from GitHub, for remaking the swarm's own machine
- * after the one that held it was destroyed. Nothing when the machine
- * is still there (a hibernated one is restored from its snapshot) or
- * the swarm has nothing landed to restore.
- *
- * Throws SwarmBranchLost when the machine is gone, tasks have landed
- * on its branch, and GitHub gives nothing back. Production made a
- * fresh clone there: the sprite that held two landed tasks was reaped,
- * the fallback provider cloned the base branch, and the swarm went on
- * landing onto a branch without them, with nothing to say so.
+ * The swarm's branch from GitHub, for remaking the swarm's machine after it
+ * was destroyed. Throws SwarmBranchLost rather than letting a fresh clone
+ * lose landed work.
  */
 async function swarmRestoreBundles(
   ctx: AppContext,
@@ -2660,13 +2122,8 @@ async function swarmRestoreBundles(
     : [];
   if (row && row.status !== "destroyed") {
     /*
-     * A row that says the machine is there is asked, once the swarm has
-     * landed work to lose: a sprite deleted outside Bento, or a Modal box
-     * past its 24 hour cap with no snapshot, would otherwise be made
-     * again by name as a fresh clone, and the planner would go on from
-     * a branch without the landed tasks. The wake marks such a row
-     * destroyed, and the restore below then reads GitHub or says the
-     * branch is lost.
+     * Once work has landed, ask the provider whether the machine the row
+     * names is really there.
      */
     if (!(await swarmHasLandedWork(ctx, swarm.id))) return {};
     try {
@@ -2674,8 +2131,7 @@ async function swarmRestoreBundles(
       return {};
     } catch (err) {
       if (!(err instanceof SandboxGone)) {
-        // A provider that could not answer: provisioning asks it again
-        // and fails the run its own way if it is still down.
+        // A provider that could not answer is asked again by provisioning.
         console.warn(`could not confirm swarm ${swarm.id}'s machine before its run:`, err);
         return {};
       }
@@ -2693,16 +2149,9 @@ async function swarmRestoreBundles(
 }
 
 /**
- * The card's branch read back from GitHub, for a card with no machine
- * that Bento pushed the branch of: the idle reaper pushes it before it
- * releases the machine (idle-card-sandbox.ts), and a publish pushes it
- * too. A card that still has a machine has its branch there, and a card
- * that never pushed this branch has nothing to restore.
- *
- * A branch already in the base branch (merged without the rotation in
- * branch-rotation.ts seeing it, or pushed before anything was committed)
- * is not restored: the machine cuts it from the base as it is now,
- * which holds all of it, rather than from a point the base has moved past.
+ * The card's branch read back from GitHub, for a card with no machine whose
+ * branch Bento pushed. A branch already contained in the base is not
+ * restored.
  */
 async function cardRestoreBundles(
   ctx: AppContext,
@@ -2735,16 +2184,10 @@ async function cardRestoreBundles(
   return { startFromBundles: bundles };
 }
 
-/** Whether the planner has written the design note a worker is told to read. */
 /**
- * The swarm's plan sources, with a copy of each written into this
- * run's workspace and its path recorded on it.
- *
- * A failure to write is a failure of the run: a planner told its plan
- * is a PDF it cannot open would plan from nothing, and the person
- * would be billed for a plan written blind. A driver that cannot take
- * stdin is not a failure; the sources then have no path, and the
- * prompt says they are only in the text.
+ * Writes a copy of each plan source into the workspace and records its path.
+ * A failed write fails the run; a driver without stdin leaves the sources
+ * with no path.
  */
 async function planSourcesInWorkspace(
   ctx: AppContext,
@@ -2758,7 +2201,6 @@ async function planSourcesInWorkspace(
   return sources.map((source) => ({ ...source, path: paths?.get(source.id) ?? null }));
 }
 
-/** Where the sources are in this workspace, when any were written there. */
 function planSourceDirOf(handle: SandboxHandle, sources: PlanSource[]): string | null {
   return sources.some((source) => source.path) ? `${handle.workdir}/${PLAN_SOURCE_DIR}` : null;
 }
@@ -2773,9 +2215,8 @@ async function swarmHasDesign(ctx: AppContext, swarmId: string): Promise<boolean
 }
 
 /**
- * A swarm remembers the branch and the machine its first run got, so
- * stopping it, landing onto it, or reaping it later does not have to
- * rebuild either name from a slug the team may since have renamed.
+ * A swarm remembers the branch and machine its first run got, so later steps
+ * need not rebuild names from a slug that may have been renamed.
  */
 async function recordSwarmWorkspace(
   ctx: AppContext,
@@ -2783,7 +2224,6 @@ async function recordSwarmWorkspace(
   sandboxId: string,
   branch: string,
 ): Promise<void> {
-  // A worker's machine and branch are the leaf's, not the swarm's.
   if (subject.task) {
     if (subject.task.branchName === branch) return;
     await ctx.db
@@ -2799,7 +2239,7 @@ async function recordSwarmWorkspace(
     .where(eq(swarms.id, subject.swarm.id));
 }
 
-/** Whether the model proxy failed a request of this run's; a lookup that errors reads as no. */
+/** A lookup that errors reads as no. */
 async function proxyFailedUnder(ctx: AppContext, runId: string): Promise<boolean> {
   try {
     return await runHadModelProxyFailure(ctx, runId);
@@ -2820,64 +2260,49 @@ async function finishRun(
     outputTokens?: number;
     numTurns?: number;
     error?: string;
-    /** Set only by a path that knows Bento or the sandbox failed the run, which is then not billed. */
+    /**
+     * Set only by a path that knows Bento or the sandbox failed the run,
+     * which is then not billed.
+     */
     fault?: RunFault | undefined;
   },
   exitCode: number | null,
   /**
-   * A run a person interrupted and then left: closed as cancelled, with
-   * no error, but billed and recorded like any run that finished,
-   * because the agent did the work it reported before the interrupt.
+   * A run a person interrupted and then left: cancelled with no error, but
+   * billed and recorded like a finished run.
    */
   { stopped = false }: { stopped?: boolean } = {},
 ): Promise<void> {
-  // Ending runs belongs to the successor once shutdown starts, and to
-  // the adopter once a run was adopted; see the yield checks in the
-  // executor loops.
+  // Ending runs belongs to the successor once shutdown starts, and to the
+  // adopter once a run was adopted.
   if (yielded(ctx, runId)) return;
   const status = stopped ? "cancelled" : outcome.ok ? "succeeded" : "failed";
   /**
-   * A run the model proxy failed under is Bento's failure, whatever the
-   * agent made of the error it was handed: the proxy stamps its grant
-   * when it could not do its part (a lookup, a decryption, its own
-   * code), clears the stamp when the provider answers a later request,
-   * and the stamp is read here rather than any sentence the run left.
-   * A provider it could not reach is the provider's failure and never
-   * stamped. A fault the caller already knew stands.
+   * A run the model proxy failed under is Bento's failure, read from the
+   * grant's stamp and never from the run's words. A fault the caller already
+   * knew stands.
    */
   if (!outcome.ok && !stopped && outcome.fault === undefined && (await proxyFailedUnder(ctx, runId))) {
     outcome = { ...outcome, fault: "bento" };
   }
-  // A stop the person asked for is billed for the work before it.
+  // A stop is billed for the work before it.
   const billable = stopped || isBillable(outcome);
   /**
-   * What this run cost, and how well that is known, worked out before
-   * the run is closed and written in the same statement that closes it.
-   *
-   * Before, so the tier and the figure land together: a run whose cost
-   * was written by a second update would be readable for an instant as
-   * a finished run that cost nothing, and the budget is read on exactly
-   * that path. The rollup onto the swarm happens after the compare and
-   * set below, so it happens once however many loops are driving this
-   * run.
+   * The cost is worked out first and written in the statement that closes the
+   * run, so no reader sees a finished run that cost nothing.
    */
   const charge = billable
     ? await chargeForRun(ctx.db, runId, outcome).catch((err: unknown) => {
-        // A ledger that cannot be worked out must not turn a finished run
-        // into a failed one. The run still ends; its cost reads as not
-        // recorded, which is what null in that column means.
+        // A ledger failure must not fail a finished run; its cost reads as
+        // not recorded.
         console.warn(`could not work out what run ${runId} cost:`, err);
         ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "ledger" });
         return null;
       })
     : null;
   /**
-   * Compare-and-set: only a run still active can be finished, and only
-   * whoever moved it gets to write the rest (the transcript line, the
-   * done signal, the message delivery). During a restart two loops can
-   * briefly drive one run, and without this the loser overwrote the
-   * winner's terminal status and stamped a spurious failure line onto a
-   * run that had succeeded.
+   * Compare-and-set: only whoever closes the run writes the rest. During a
+   * restart two loops can briefly drive one run.
    */
   const [closed] = await ctx.db
     .update(agentRuns)
@@ -2887,17 +2312,11 @@ async function finishRun(
       billable,
       exitCode,
       /**
-       * Only when the agent actually said. Overwriting with null on a
-       * run that died without a result erased a still valid session id
-       * and then the failure text advised "send a message to continue",
-       * which silently started a cold conversation. Cancel always kept
-       * the column; failure now does too.
+       * Only when the agent reported one: a null here would erase a still
+       * valid session id.
        */
       ...(outcome.sessionId !== undefined ? { cliSessionId: outcome.sessionId } : {}),
-      /**
-       * A reported price or an estimate priced from reported tokens.
-       * If the agent reported neither, null means unknown cost.
-       */
+      /** A reported price or an estimate from reported tokens; null means unknown. */
       costUsd: !billable
         ? null
         : charge
@@ -2921,10 +2340,8 @@ async function finishRun(
     .returning({ id: agentRuns.id, swarmId: agentRuns.swarmId, swarmTaskId: agentRuns.swarmTaskId });
   if (!closed) return;
   /*
-   * The swarm's own totals, behind the compare and set so a run is
-   * charged once. Its failure is never the run's: a swarm whose spend
-   * is a few cents behind is a reporting problem, and a run that
-   * refused to finish because of one is a branch nobody chose.
+   * Behind the compare and set, so a run is charged once. A rollup failure
+   * never fails the run.
    */
   if (charge) {
     await applyRunCharge(ctx.db, closed, charge).catch((err: unknown) => {
@@ -2932,25 +2349,14 @@ async function finishRun(
       ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "ledger" });
     });
   }
-  // The run is over, so its gateway token is too. Behind the CAS, so it
-  // fires exactly once; a failure here never fails the close.
+  // Behind the compare and set, so it fires once. A failure here never fails
+  // the close.
   await revokeRunGrant(ctx, runId);
   await announceRunFinished(ctx, runId, status, billable);
 
   /**
-   * The reason goes into the transcript, because the transcript is the
-   * only thing every client shows. A run that dies before its agent
-   * starts (no credentials, no sandbox) used to fail with an empty
-   * transcript: the reason sat in a column nothing rendered, and the
-   * card just read "failed" with nothing to act on.
-   *
-   * Only when the transcript does not already end in the agent's own
-   * result: an agent that reported its failure said so on its final
-   * event, and saying it twice reads like two failures. A result event
-   * that carried no error text explained nothing, so the reason still
-   * goes in; without this, claude-code's bare error_during_execution
-   * results left the card reading "no reason reported" while the
-   * enriched reason sat in a column nothing rendered.
+   * The reason goes into the transcript, the one thing every client shows,
+   * unless the agent's own final result already carried error text.
    */
   if (!outcome.ok && !stopped && outcome.error) {
     const [reported] = await ctx.db
@@ -2965,7 +2371,6 @@ async function finishRun(
     if (!resultExplained) {
       const event = { type: "message" as const, role: "system" as const, text: outcome.error };
       await appendRunEvent(ctx, runId, event);
-      // The board card should say why it went red, not just that it did.
       const [owner] = await ctx.db
         .select({ featureId: features.id, projectId: features.projectId })
         .from(agentRuns)
@@ -2984,33 +2389,27 @@ async function finishRun(
     }
   }
 
-  // Wakes every open stream for this run so none of them has to poll.
+  // Wakes every open stream for this run.
   ctx.bus.emitRunDone(runId, status);
 
-  // Messages the run took but never confirmed go back first, so the
-  // delivery below hands them to the next run instead of losing them.
+  // Unconfirmed messages go back first, so the delivery below hands them to
+  // the next run.
   await requeueUndelivered(ctx.db, runId);
-  // A swarm run's node messages; a card's run has none to put back.
   if (closed.swarmId) await requeueUndeliveredNodeMessages(ctx.db, runId);
   await deliverQueuedMessage(ctx, runId);
 
-  // A stop is the person's own doing, and a cancel posts nothing either.
+  // A stop posts nothing, like a cancel.
   if (!stopped) await queueRunFinishedSlack(ctx, runId);
 }
 
 /**
- * Delivers messages that arrived while the run was still going. A
- * headless CLI cannot hear mid-flight, so they waited as rows on the
- * card; now that the run is over they become one follow-up run, oldest
- * first. Resumable tools continue the same session; pool receives the
- * stage context again. Cancel counts as an ending too: someone
- * who stops the agent and types a redirect means the redirect. Claims
- * lock rows, so two terminal paths racing deliver each message once.
+ * Delivers messages that arrived during the run as one follow-up run, oldest
+ * first. A cancel counts as an ending. Claims lock rows, so racing terminal
+ * paths deliver each message once.
  */
 export async function deliverQueuedMessage(ctx: AppContext, runId: string): Promise<void> {
   const [run] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId));
-  // Messages are parked on a card, so a run that is not a card's has
-  // none waiting. Every terminal path calls this, including a swarm's.
+  // Only a card has parked messages.
   if (!run || !isPipelineRun(run)) return;
   const claimed = await claimQueuedMessages(ctx.db, run.featureId);
   if (claimed.length === 0) return;
@@ -3022,47 +2421,30 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
   }
 
   /**
-   * A send-back moved the card onto a different stage while this run
-   * was ending. Parked messages wait for the person to start the
-   * destination conversation, rather than auto-starting the new stage's
-   * agent with no explanation of the redo. The composer claims them
-   * when that message is sent.
-   *
-   * Backlog is not a stage change in this sense: currentStageId is
-   * null, runs still carry the stage they ran on, and a follow-up
-   * keeps that conversation (see followUpSource). Treating null as a
-   * mismatch swallowed parked messages on every card that had never
-   * left the backlog.
+   * A send-back moved the card to another stage: parked messages wait for the
+   * person to start that conversation. Backlog (currentStageId null) is not a
+   * stage change.
    */
   if (feature.currentStageId && run.stageId !== feature.currentStageId) {
     await requeueMessages(ctx.db, ids);
     return;
   }
-  // A follow-up would start another run. With no checkout that run
-  // is cancelled at once, so the messages wait until a repository exists.
+  // With no checkout a follow-up run would be cancelled at once, so the
+  // messages wait.
   if (!(await projectHasRepositories(ctx.db, feature.projectId))) {
     await requeueMessages(ctx.db, ids);
     return;
   }
 
   /**
-   * A judge's end can be what frees the card, but the judge is not the
-   * conversation: inheriting its profile and session had the reviewer
-   * answering the user's follow-up inside the judging session. The
-   * newest run that is not a judge run is whose agent and session the
-   * message continues, unless the card has moved stages: then the
-   * pipeline agent for the stage the card is in takes over.
+   * A judge is not the conversation: the follow-up continues the newest
+   * non-judge run's agent and session, unless the card has moved stages.
    */
   const conversation = run.role === "judge" ? await latestConversationRun(ctx.db, run.featureId) : run;
   const source = await resolveFollowUpRun(ctx.db, feature, conversation ?? run);
 
-  // The continuation acts as whoever wrote these messages, not whoever
-  // started the run they follow: a per-user MCP server must serve
-  // member B's own connection when B sends the follow-up on A's card.
-  // The messages are one delivery, so the newest author wins; falling
-  // back to the prior conversation run's starter when the column is
-  // null. Read off the run row, not the follow-up source, which is a
-  // projection of which agent and session answer, not of who acts.
+  // The continuation acts as the newest message's author, so a per-user MCP
+  // server serves the sender's own connection.
   const author = claimed.map((m) => m.userId).filter((id): id is string => id !== null).at(-1);
   const priorStarter = (conversation ?? run).startedBy;
 
@@ -3077,23 +2459,17 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
     startedBy: author ?? priorStarter,
   }, ctx.entitlements, ctx.analytics, undefined, ctx.env.BENTO_MODE);
   if (next === "busy") {
-    // Another run started in the gap; the messages wait for its end.
     await requeueMessages(ctx.db, ids);
     return;
   }
-  // The card was deleted between the read and the insert, so there is
-  // nothing to deliver the message to and nowhere to park it.
+  // The card was deleted meanwhile.
   if (next === "gone") return;
   if ("outOfCompute" in next) {
-    // Out of compute: back to queued rather than lost to a limit the
-    // sender may not even have hit yet. The stranded sweep retries once
-    // the allowance returns.
+    // Out of compute: back to queued. The stranded sweep retries.
     await requeueMessages(ctx.db, ids);
     return;
   }
-  // Delivered, not merely sent: they are this run's prompt now, carried
-  // durably by the run row, so its failure is something to read and
-  // resume rather than a message to hand out again.
+  // Delivered: the messages are now this run's prompt.
   await markMessagesDelivered(ctx.db, ids, next.id);
   ctx.bus.emitBoardEvent({
     type: "run_updated",
@@ -3106,14 +2482,9 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
 }
 
 /**
- * Boot sweep for messages with no owner. Two ways a message strands: a
- * claim whose process died between claiming and assigning a run, and
- * sent rows whose run reached a terminal state on a path that could not
- * put them back (a crash, an interrupted close from an older version).
- * Both go back to queued; then any card holding queued messages with
- * nothing running gets a delivery kicked off from its newest run. This
- * is what guarantees a parked message always has a next chance, instead
- * of waiting on a terminal-path delivery that already happened.
+ * Boot sweep for messages with no owner: a claim whose process died, or sent
+ * rows whose run ended without putting them back. Both go back to queued,
+ * then idle cards holding queued messages get a delivery.
  */
 async function sweepStrandedMessages(ctx: AppContext): Promise<void> {
   await requeueDanglingClaims(ctx.db);
@@ -3134,18 +2505,16 @@ async function sweepStrandedMessages(ctx: AppContext): Promise<void> {
       .where(eq(agentRuns.featureId, row.featureId))
       .orderBy(desc(agentRuns.queuedAt))
       .limit(1);
-    // No run yet: the messages wait for the card's first start.
     if (!lastRun) continue;
-    // An active run's own end delivers; resumed runs count as active.
+    // An active run's own end delivers.
     if ((ACTIVE_RUN_STATUSES as readonly string[]).includes(lastRun.status)) continue;
     await deliverQueuedMessage(ctx, lastRun.id);
   }
 }
 
 /**
- * One line of what the agent said, sized for a card face. Assistant
- * and system messages only: tool events carry no sentence, and result
- * payloads repeat what the last message already said.
+ * One line of what the agent said, for a card face. Assistant and system
+ * messages only.
  */
 export function runOutputPreview(event: { type: string; role?: string; text?: string }): string | null {
   if (event.type !== "message") return null;
@@ -3155,14 +2524,10 @@ export function runOutputPreview(event: { type: string; role?: string; text?: st
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
-/** Failure text can be agent stderr, which is unbounded and untrusted. */
+/** Failure text can be agent stderr: unbounded and untrusted. */
 const ERROR_PROPERTY_CAP = 500;
 
-/**
- * Wall-clock seconds from the agent starting to the run ending, or
- * null when the run never started (a cancel from the queue) so a
- * dashboard's average is not dragged down by zeros.
- */
+/** Null when the run never started, so averages are not dragged down by zeros. */
 export function runDurationSeconds(startedAt: Date | null, endedAt: Date | null): number | null {
   if (!startedAt || !endedAt) return null;
   const seconds = (endedAt.getTime() - startedAt.getTime()) / 1000;
@@ -3170,12 +2535,9 @@ export function runDurationSeconds(startedAt: Date | null, endedAt: Date | null)
 }
 
 /**
- * The one builder of the "agent run finished" event, shared with the
- * runner report route so the two executors cannot drift apart on the
- * event's shape. Reads the persisted row, so it reports what actually
- * ended, not what a request body claimed. Awaited by its callers: a
- * detached capture raced the shutdown flush, and lost exactly the runs
- * that finish in the last second before every deploy.
+ * The one builder of the "agent run finished" event, shared with the runner
+ * report route. Reads the persisted row. Awaited, because a detached capture
+ * raced the shutdown flush.
  */
 export async function captureRunFinished(
   ctx: AppContext,
@@ -3185,14 +2547,7 @@ export async function captureRunFinished(
   const analytics = ctx.analytics;
   if (!analytics) return;
   try {
-    /**
-     * Both boards, so both are joined and neither is required.
-     *
-     * A swarm's run has no feature, and an inner join on it dropped
-     * every one of them: no swarm run reported that it had finished,
-     * and its cost, turns and exit code were lost. The project and the
-     * organization come from whichever parent this run actually has.
-     */
+    /** Left joins: a swarm's run has no feature. */
     const [row] = await ctx.db
       .select({
         startedBy: agentRuns.startedBy,
@@ -3240,10 +2595,8 @@ export async function captureRunFinished(
         project_id: row.featureProjectId ?? row.swarmProjectId,
         role: row.role,
         executor: row.executor,
-        // Which agent CLI ran the card and which model it was pointed
-        // at, read from the profile the run was created with. The
-        // profile is editable, so a run reports the profile as it is
-        // when the run ends; the runs table does not snapshot either.
+        // The profile is editable and not snapshotted, so this is the profile
+        // as the run ends.
         agent_profile_id: row.agentProfileId,
         harness: row.harness,
         model: row.model,
@@ -3251,8 +2604,8 @@ export async function captureRunFinished(
         cost_usd: row.costUsd === null ? null : Number(row.costUsd),
         num_turns: row.numTurns,
         exit_code: row.exitCode,
-        // Capped: the column holds whatever the agent's failure said,
-        // and a third party analytics store is no place for its tail.
+        // Capped: agent output does not belong in a third party analytics
+        // store.
         error: row.error === null ? null : row.error.slice(0, ERROR_PROPERTY_CAP),
       },
     });
@@ -3262,18 +2615,9 @@ export async function captureRunFinished(
 }
 
 /**
- * Tells the deployment a run is over, so it can record what it cost,
- * and tells analytics how it ended.
- *
- * The billing announcement stays fire and forget: a billing module
- * that cannot be reached must not fail a run that already finished.
- * The analytics capture is awaited so it is enqueued before the caller
- * moves on, which keeps "finished" ahead of the follow-up run's
- * "started" and inside the shutdown flush. Every server-executed
- * terminal path comes through here behind its caller's
- * compare-and-set; the runner report route calls captureRunFinished
- * directly, because its runs bill the runner's own machine and have no
- * onRunFinished to announce.
+ * Announces a finished run to billing (fire and forget, so an unreachable
+ * billing module cannot fail a finished run) and to analytics (awaited, to
+ * stay ahead of the follow-up run's "started" and inside the shutdown flush).
  */
 async function announceRunFinished(
   ctx: AppContext,
@@ -3297,19 +2641,10 @@ async function announceRunFinished(
   }
 }
 
-/** A run the user stopped. Terminal, but not a failure. */
 export async function markCancelled(ctx: AppContext, runId: string): Promise<void> {
   /**
-   * What it spent before it was stopped, worked out and written the
-   * same way a run that ended by itself has it written: before the
-   * compare and set, so the tier and the figure land with the status.
-   *
-   * A stopped run with no usable cost data stays unreported. We do not
-   * invent a dollar charge for the time it ran.
-   *
-   * A card's run is unaffected: chargeForRun tiers one only when it
-   * actually reported, so the Spend page's totals keep meaning what
-   * they have always meant.
+   * Charged the way finishRun does, before the compare and set. A stopped run
+   * with no cost data stays unreported.
    */
   const charge = await chargeForRun(ctx.db, runId, {}).catch((err: unknown) => {
     console.warn(`could not work out what cancelled run ${runId} cost:`, err);
@@ -3318,8 +2653,7 @@ export async function markCancelled(ctx: AppContext, runId: string): Promise<voi
   });
   const [closed] = await ctx.db
     .update(agentRuns)
-    // No error: a cancellation is a choice, and clients render run.error
-    // as a failure reason.
+    // No error: clients render run.error as a failure reason.
     .set({
       status: "cancelled",
       endedAt: new Date(),
@@ -3334,13 +2668,11 @@ export async function markCancelled(ctx: AppContext, runId: string): Promise<voi
           }
         : {}),
     })
-    // Same compare-and-set as finishRun: a run another path already
-    // ended is not cancelled twice, and the loser changes nothing.
+    // Same compare-and-set as finishRun.
     .where(and(eq(agentRuns.id, runId), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
     .returning({ id: agentRuns.id, swarmId: agentRuns.swarmId, swarmTaskId: agentRuns.swarmTaskId });
   if (!closed) return;
-  // Behind the compare and set, so a run is charged once however many
-  // paths tried to stop it. Its failure is never the cancel's.
+  // Behind the compare and set, so a run is charged once.
   if (charge) {
     await applyRunCharge(ctx.db, closed, charge).catch((err: unknown) => {
       console.warn(`could not add cancelled run ${runId} to its swarm's ledger:`, err);
@@ -3351,16 +2683,11 @@ export async function markCancelled(ctx: AppContext, runId: string): Promise<voi
   await announceRunFinished(ctx, runId, "cancelled");
   ctx.bus.emitRunDone(runId, "cancelled");
   await requeueUndelivered(ctx.db, runId);
-  // A swarm run's node messages; a card's run has none to put back.
   if (closed.swarmId) await requeueUndeliveredNodeMessages(ctx.db, runId);
   await deliverQueuedMessage(ctx, runId);
   /*
-   * A swarm hears about it through a tick, as from every other way a
-   * run ends. Not every caller settles after this (the executor's own
-   * abort path does not), and a swarm whose planner was stopped and
-   * whose tick never came sat with that planner's news and messages
-   * until something else happened to tick it. The tick is keyed by the
-   * swarm, so a caller that also settles costs nothing extra.
+   * Not every caller settles after this, so tick the swarm here. The tick is
+   * keyed by the swarm, so a duplicate costs nothing.
    */
   if (closed.swarmId) {
     await enqueueSwarmTick(ctx, closed.swarmId).catch((err: unknown) => {
@@ -3371,32 +2698,11 @@ export async function markCancelled(ctx: AppContext, runId: string): Promise<voi
 }
 
 /**
- * Puts the runs the previous process left behind back on the rails.
- *
- * A server-executed run's moving parts live in this process's memory:
- * the exec stream to the sandbox, the abort handle, the stdin channel.
- * A deploy kills all of them while the row stays "starting" or
- * "running", and nothing else would ever touch it again: the worker
- * drops jobs for runs already picked up, the reaper only looks at
- * runner-executed claims, and startRunIfIdle refuses the card as busy.
- * The card used to sit "running" forever, its gate unevaluated, its
- * transcript cut off mid-sentence, its sandbox possibly still billing.
- *
- * The sandbox outlives this process, and on drivers that can attach,
- * so does the agent: the sprite keeps a disconnected command running
- * through its grace period (see EXEC_DISCONNECT_GRACE), and boot
- * reattaches to it and lets the run finish as if nothing happened. A
- * deploy longer than the grace finds no session, and the run is closed
- * as interrupted, which stays the honest ending for that case, for
- * runs still in "starting" (their agent may never have spawned), and
- * for drivers with no attach. Runner-executed runs are not here on
- * purpose: the machine running them outlives this process and reports
- * when it is done.
- *
- * This assumes the single-process deployment the event bus already
- * assumes; with two servers sharing a database, both boots would try
- * to attach to the same session, and one's close would race the
- * other's run.
+ * Recovers the runs the previous process left behind. A run's exec stream,
+ * abort handle and stdin live in process memory, so a deploy strands its row.
+ * Where the driver can attach and the agent is still running, boot
+ * reattaches; otherwise the run is closed as interrupted. Runner-executed
+ * runs report for themselves.
  */
 export async function recoverInterruptedRuns(ctx: AppContext): Promise<void> {
   await adoptOrphanedRuns(ctx);
@@ -3404,45 +2710,22 @@ export async function recoverInterruptedRuns(ctx: AppContext): Promise<void> {
   await sweepStrandedMessages(ctx);
 
   /**
-   * Runs that never started go back on the queue. Their run.execute
-   * job died with the old process when pg-boss had already handed it
-   * out (the claim expires without a retry), so without this the row
-   * would wait on a job that never comes. When the original job is
-   * still sitting in the queue this sends a duplicate, which
-   * executeRun's atomic claim turns into a no-op.
+   * Runs that never started go back on the queue; executeRun's atomic claim
+   * makes a duplicate job a no-op.
    */
   await requeueWaitingRuns(ctx);
 }
 
 /**
- * Takes over every server run nobody is driving, and follows each into
- * its sandbox or closes it. On boot, on the reap schedule, and when a
- * shutting down server announces a release.
- *
- * Only orphans. A run with a live lease (run-ownership.ts) is another
- * server's, still being driven, and is left alone: before the lease, a
- * machine booting beside a live one took over every run the live one
- * held, which put two loops on one agent. Each adoption is a compare
- * and set on the stale lease, so two servers sweeping at once split the
- * orphans between them rather than both taking all.
- *
- * Both boards. A swarm's runs are a process's in exactly the way a
- * card's are (the exec stream, the abort handle, the stdin channel all
- * live in its memory), so losing their process strands them the same
- * way and leaving them out would mean a swarm run marked running
- * forever, with its swarm waiting on a settlement that can never
- * arrive.
+ * Takes over every server run whose lease lapsed (run-ownership.ts) and
+ * follows it into its sandbox or closes it. Each adoption is a compare and
+ * set on the stale lease. Both boards.
  */
 export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: number; closed: number }> {
   if (ctx.draining) return { resumed: 0, closed: 0 };
   const orphans = await orphanedRuns(ctx);
-  // The web half of a split deployment drives no runs, orphans
-  // included: Fly may suspend it, and a run it held would be stranded.
-  // But the reap schedule is one pg-boss job shared by every process,
-  // and the web app wins it as often as a worker does; a pass that
-  // found orphans and kept quiet would leave them waiting for a pass a
-  // worker wins. So it announces each one the way a shutting down
-  // server does, and the workers adopt on hearing it.
+  // A web process drives no runs but can win the shared reap job, so it
+  // announces each orphan as released and a worker adopts.
   if (!drivesRuns(ctx.env)) {
     for (const orphan of orphans) ctx.bus.emitRunControl({ runId: orphan.id, action: "released" });
     if (orphans.length > 0) console.warn(`announced ${orphans.length} orphaned run(s) for a worker to adopt`);
@@ -3461,9 +2744,8 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
     let sandbox: typeof sandboxes.$inferSelect | undefined;
     let resumeDriver: SandboxDriver | undefined;
     try {
-      // The sandbox is found through the run's own link, never by
-      // external id: sandboxes has no unique index on external_id, so a
-      // name lookup could hand back another row for the same sprite.
+      // Found through the run's own link: sandboxes has no unique index on
+      // external_id.
       sandbox =
         orphan.status === "running" && orphan.sandboxId
           ? (await ctx.db.select().from(sandboxes).where(eq(sandboxes.id, orphan.sandboxId)).limit(1))[0]
@@ -3482,9 +2764,8 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
         run_id: orphan.id,
         source: "resume_interrupted_lookup",
       });
-      // Let go rather than close: the lookup failing usually means the
-      // database is unwell, and the close would fail the same way. The
-      // lease lapses and the next sweep, here or elsewhere, tries again.
+      // Released, not closed: a failed lookup usually means the database is
+      // unwell. The next sweep tries again.
       releaseRun(ctx, orphan.id);
       continue;
     }
@@ -3499,10 +2780,8 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
     }
     resuming += 1;
     /**
-     * Fire and forget: a resume lasts as long as the agent does, and
-     * boot must not wait behind it. Every failure inside falls back to
-     * the interrupted close, whose compare-and-set means a resume that
-     * already finished cannot be clobbered.
+     * Fire and forget: a resume lasts as long as the agent does. Every
+     * failure inside falls back to the interrupted close.
      */
     void resumeInterruptedRun(ctx, orphan, sandbox, resumeDriver)
       .catch(async (err) => {
@@ -3533,17 +2812,12 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
 }
 
 /**
- * Closes one orphaned run as interrupted: transcript line, terminal
- * status, stream close, parked message delivery, gate re-check.
- * Compare-and-set on the status, because the paths that reach here can
- * race a run that finished or was cancelled while recovery deliberated,
- * and the loser must change nothing.
+ * Closes one orphaned run as interrupted. Compare-and-set on the status,
+ * since the run may have finished meanwhile.
  */
 /**
- * Whether a run's agent never started: it was never exec'd, and nothing
- * but the executor's own lines (system lines, the prompt it writes as a
- * user line) is in its transcript. Both, the way reapStalledRuns reads a
- * stall, so a run from before the stamp existed is not mistaken for one.
+ * Whether a run's agent never started: never exec'd, and only the executor's
+ * own lines in its transcript.
  */
 async function agentNeverStarted(ctx: AppContext, run: typeof agentRuns.$inferSelect): Promise<boolean> {
   if (run.agentStartedAt) return false;
@@ -3565,9 +2839,8 @@ async function failRunAsInterrupted(
   run: typeof agentRuns.$inferSelect,
   given?: { error: string; transcript: string; fault: RunFault },
 ): Promise<void> {
-  // A restart is Bento's either way, so neither is billed. Only the one
-  // before the agent started is handed back as a sandbox blip, because
-  // nothing ran; one that ended a working agent is the planner's to judge.
+  // A restart is Bento's, so neither case is billed. Only a run whose agent
+  // never started is handed back as a sandbox failure to restart.
   const how = given ?? ((await agentNeverStarted(ctx, run))
     ? {
         error: `${RESTART_BEFORE_AGENT_PREFIX}, so no agent ran.`,
@@ -3586,22 +2859,17 @@ async function failRunAsInterrupted(
       status: "failed",
       endedAt: new Date(),
       error: how.error,
-      // The column the team's hours and a swarm's spend read. Left at its
-      // default, a run the reaper closed before any agent ran was counted.
+      // The column the team's hours and a swarm's spend read.
       billable,
     })
     .where(and(eq(agentRuns.id, run.id), inArray(agentRuns.status, ["starting", "running"])))
     .returning({ id: agentRuns.id });
   if (!closed) return;
-  // The third terminal path: an orphan the restart could not resume.
-  // Without this its grant would outlive it until the TTL.
+  // Otherwise the grant would outlive the run until its TTL.
   await revokeRunGrant(ctx, run.id);
 
-  // Behind the compare-and-set on purpose: only the path that actually
-  // closed the run announces it. A resumed run is still working, and
-  // its own finish announces later; announcing here for every orphan
-  // would have billed runs that never ended. Every way here is Bento's
-  // or the sandbox's failure, so none of them is announced for billing.
+  // Behind the compare-and-set: only the path that closed the run announces
+  // it.
   await announceRunFinished(ctx, run.id, "failed", billable);
 
   await appendRunEvent(ctx, run.id, {
@@ -3609,30 +2877,19 @@ async function failRunAsInterrupted(
     role: "system",
     text: how.transcript,
   });
-  // Any stream that reconnected before recovery ran is waiting live;
-  // this lets it close the way a normal finish would.
+  // Lets a stream that reconnected before recovery close.
   ctx.bus.emitRunDone(run.id, "failed");
 
   /**
-   * The rest is the board's, and the two differ. A card announces the
-   * run on its own card, hands the messages that were waiting to the
-   * next run, tells Slack, and re-evaluates its gate. A swarm has one
-   * answer for all of it: enqueue a tick, and let the reconciler decide
-   * what an interrupted run means for the plan.
-   *
-   * The subject is read rather than reconstructed here, and a run whose
-   * references have gone (a deleted card, a deleted swarm) still ends:
-   * the status above is already written, and there is nothing left to
-   * tell.
+   * A card announces, delivers parked messages, tells Slack and re-evaluates
+   * its gate; a swarm enqueues a tick. A run whose card or swarm is gone
+   * still ends.
    */
   const subject = await describeRunSubject(ctx, run).catch(() => null);
   if (!subject) {
     /*
-     * Its swarm is still there to tell when only something the subject
-     * reads went (its profile, its project's checkout rows): a tick
-     * reads the swarm's rows, not the run's, and without it the run's
-     * end went unheard and the swarm waited on a run that was over. A
-     * swarm that is gone too makes this a tick that finds nothing.
+     * The swarm may still be there when only something the subject reads is
+     * gone, so tick it.
      */
     if (run.swarmId) await enqueueSwarmTick(ctx, run.swarmId);
     return;
@@ -3649,25 +2906,12 @@ async function failRunAsInterrupted(
 }
 
 /**
- * Minutes a run may go without a single transcript line before its
- * agent has spoken, after which it is closed as stalled.
- *
- * Longer than anything the executor legitimately does in silence before
- * an agent starts: a repository's setup command is the longest such step
- * and is capped at twenty minutes (SETUP_TIMEOUT_MS in repo-setup.ts),
- * and it says it is starting before it goes quiet.
+ * Minutes a run may go without a transcript line before its agent has spoken.
+ * Longer than the longest silent step, a setup command (twenty minutes).
  */
 export const STALLED_RUN_MIN = 30;
 
-/**
- * The stall sentence, plus where the run had got to.
- *
- * The prefix is what the infra rules match, so it stays the opening.
- * The rest is the stage: whether the agent had been exec'd, and the
- * last line the executor managed to write. A checkpoint listing or a
- * session listing that never answers leaves no exception of its own,
- * and without this the reaper's record says only that the run was quiet.
- */
+/** The prefix is what the infra rules match. The rest says how far the run got. */
 function stalledRunError(lastLine: string | null, agentStarted: boolean): string {
   const where = agentStarted
     ? "The agent had been started and had not reported anything."
@@ -3686,7 +2930,6 @@ function lastUpdate(lastLine: string | null): string {
   return ` The last update was: ${text.slice(0, 240)}`;
 }
 
-/** Whether this CLI says nothing until it exits (dsh), by its adapter. */
 function isTextModeCli(cli: string): boolean {
   try {
     return !announcesLaunchOnFirstEvent(getAdapter(cli as Parameters<typeof getAdapter>[0]));
@@ -3696,36 +2939,11 @@ function isTextModeCli(cli: string): boolean {
 }
 
 /**
- * Closes server runs that stalled before their agent ever said anything.
- *
- * A run's handler can hang inside a sandbox call that never answers (a
- * Modal exec or filesystem call after a provider fallback was the case
- * that found this), and nothing else would ever end it. pg-boss expires
- * the run.execute job after fifteen minutes but cannot stop the promise,
- * and the retry correctly does nothing, because the same early return is
- * what keeps a fifty minute agent from being started twice. Boot recovery
- * only runs on boot. So the row sat "running" for the full run timeout,
- * and a swarm planner stranded this way held the swarm's one planner
- * slot the whole time, so nothing the swarm did could be decided.
- *
- * Only a run whose agent has not produced a single event: every line in
- * its transcript is one the executor wrote itself, a system line or the
- * person's prompt it opens with (`sayAsUser`; no agent writes a user
- * line). An agent that has started and then gone quiet is a different
- * case, and usually a long command: the watchdog's thresholds and the
- * run timeout are its clocks.
- *
- * A text-mode agent (dsh) says nothing until it exits, so for one of
- * those `agentStartedAt` (stamped as the agent is exec'd) is the agent
- * working, not a stall, and the run is left to the run timeout.
- *
- * The stall is measured from the run's last line, or from its start when
- * it has none, in the database's own clock.
- *
- * Closed as the sandbox's failure, so it is not billed, and with
- * SANDBOX_STALLED_AGENT_PREFIX, which is on the infra failure list, so
- * the coordinator also restarts a stalled leaf or planner the way it
- * restarts any run whose sandbox failed before the agent started.
+ * Closes server runs that stalled before their agent said anything: a handler
+ * hung in a sandbox call that never answers, which nothing else ends. Only
+ * runs whose transcript holds the executor's own lines alone, and never a
+ * text-mode agent once exec'd. Closed as the sandbox's failure with
+ * SANDBOX_STALLED_AGENT_PREFIX, so it is unbilled and a swarm restarts it.
  */
 export async function reapStalledRuns(ctx: AppContext, stallMin: number = STALLED_RUN_MIN): Promise<string[]> {
   const candidates = await ctx.db
@@ -3763,11 +2981,8 @@ export async function reapStalledRuns(ctx: AppContext, stallMin: number = STALLE
   for (const { run, cli, lastLine } of candidates) {
     // A text-mode agent that was exec'd is working, however quiet.
     if (run.agentStartedAt && cli && isTextModeCli(cli)) continue;
-    // A handler that is still waiting on the sandbox, here or on another
-    // machine, finds the run closed at its next compare and set (the
-    // move to running, and the read just before the agent is spawned)
-    // and stops there. One that already spawned in this process is
-    // aborted; its own close then loses the compare and set below.
+    // A handler still waiting on the sandbox stops at its next compare and
+    // set. One that already spawned here is aborted.
     const agentStarted = run.agentStartedAt !== null;
     requestRunAbort(ctx, run.id);
     await failRunAsInterrupted(ctx, run, {
@@ -3806,7 +3021,7 @@ async function sandboxConfirmedDown(driver: SandboxDriver, handle: SandboxHandle
   }
 }
 
-/** Minutes a running agent may go without a transcript line before its machine is asked whether it is still up. */
+/** Minutes a running agent may be quiet before its machine is asked whether it is up. */
 export const QUIET_RUN_CHECK_MIN = 10;
 
 export const SANDBOX_STOPPED_RUN_ERROR = `${SANDBOX_STOPPED_AGENT_PREFIX}, so the run ended. Run again to continue.`;
@@ -3814,18 +3029,8 @@ const SANDBOX_STOPPED_RUN_TRANSCRIPT =
   "The sandbox stopped while this run was working, so the run ended here. Send a message to pick up where it left off.";
 
 /**
- * Closes running server runs whose machine is no longer up.
- *
- * The run's own loop ends when its sandbox does, unless the provider
- * stops answering without closing the connection: a Docker VM that
- * froze and restarted left a swarm planner "running" for fifteen hours,
- * holding the swarm's planner slot while three finished reports waited.
- * Only quiet runs are asked about, and only a provider that answered
- * "stopped" or "gone" closes one; a lookup that fails is no answer.
- *
- * Closed the way a restart closes a run whose agent had started, so a
- * swarm's coordinator wakes a fresh planner, or tells the planner about
- * a worker, as it does after a reboot.
+ * Closes running server runs whose machine is down. Only a provider answer of
+ * "stopped" or "gone" closes one; a failed lookup is no answer.
  */
 export async function reapRunsWithStoppedSandbox(
   ctx: AppContext,
@@ -3864,8 +3069,8 @@ export async function reapRunsWithStoppedSandbox(
       continue;
     }
     if (up) continue;
-    // Closed first, so the holder's loop, once the abort ends it, loses
-    // the compare and set rather than recording a cancel.
+    // Closed first, so the aborted loop loses the compare and set instead of
+    // recording a cancel.
     await failRunAsInterrupted(ctx, run, { error: SANDBOX_STOPPED_RUN_ERROR, transcript: SANDBOX_STOPPED_RUN_TRANSCRIPT, fault: "sandbox" });
     requestRunAbort(ctx, run.id);
     closed.push(run.id);
@@ -3881,30 +3086,15 @@ export async function reapRunsWithStoppedSandbox(
 }
 
 /**
- * Minutes a server run may sit queued before its run.execute job is
- * presumed lost and sent again.
- *
- * Longer than any wait for a free run worker a deployment ordinarily
- * has, so the common case sends nothing, and short against a swarm
- * that would otherwise wait for a reboot.
+ * Minutes a server run may sit queued before its run.execute job is presumed
+ * lost and sent again.
  */
 export const QUEUED_RUN_REQUEUE_MIN = 10;
 
 /**
- * Sends run.execute again for server runs that have sat queued too long.
- *
- * A queued row is only a run once a job carries it, and a job can be
- * lost: a send that failed after its transaction committed, a job that
- * pg-boss expired or archived while every worker was busy. Boot used to
- * be the only place that asked again (requeueWaitingRuns), so such a
- * run waited for the next deploy, and a swarm whose planner or worker
- * it was waited with it: an active run holds the planner's slot and the
- * swarm's ceiling alike.
- *
- * Safe to send twice. executeRun claims the run with a compare and set
- * from queued to starting, so of every job carrying one run exactly one
- * runs the agent, and the rest read a run that is no longer queued and
- * stop. Measured on the database's clock, against its own queued_at.
+ * Sends run.execute again for server runs queued too long: the job can be
+ * lost after the row commits. Safe to send twice, because executeRun claims
+ * with a compare and set.
  */
 export async function requeueStrandedRuns(
   ctx: AppContext,
@@ -3926,17 +3116,10 @@ export async function requeueStrandedRuns(
 }
 
 /**
- * Follows a run into its sandbox after a restart: the agent process
- * kept working while this server was away, so the run's stream, abort
- * handle, and live stdin are rebuilt around the surviving session and
- * the run finishes the way it would have.
- *
- * Everything provisioning-shaped is skipped on purpose. The process
- * already carries its environment and working directory, so resolving
- * credentials here would add nothing except a fresh way to fail: a
- * secret rotated during the deploy must not kill a run that never
- * needed to read it again. No snapshot either; the pre-run checkpoint
- * was taken in the run's first life.
+ * Follows a run into its sandbox after a restart: the stream, abort handle
+ * and live stdin are rebuilt around the surviving agent session. Nothing is
+ * provisioned or resolved again, so a secret rotated during the deploy cannot
+ * fail the run.
  */
 async function resumeInterruptedRun(
   ctx: AppContext,
@@ -3961,23 +3144,17 @@ async function resumeInterruptedRun(
     provider: driver.provider,
     workdir: sandbox.workdir,
   };
-  // Resume only exists for drivers with attach, whose publish path
-  // exports bundles through the handle, so worktreePath is never read.
+  // Resume needs attach, and attach drivers publish through the handle, so
+  // worktreePath is never read.
   const prepared: PreparedRepository[] = repoRows.map((r) => ({
     name: r.name,
     localPath: r.localPath,
     worktreePath: "",
   }));
 
-  // The sandbox still holds the config files and their gateway token
-  // from the run's first life, and a proxied run's environment holds
-  // the same token in place of its keys; nothing is re-provisioned. So
-  // the flags are reproduced from whether a grant exists (never
-  // re-minted, or the token in the sandbox would stop matching), and
-  // the grant is extended to cover the rest of the budget, for its
-  // servers and its model calls alike. A grant revoked or expired
-  // during the outage stays dead, and the run's tools and model calls
-  // answer 404, which is honest.
+  // The sandbox still holds the gateway token from the run's first life. The
+  // flags are reproduced from the existing grant, never re-minted, and the
+  // grant is extended to cover the remaining budget.
   const grantUses = await runGrantUses(ctx, run.id);
   const grantServers = adapter.mcp ? grantUses?.serverIds ?? [] : [];
   const mcpArgs = grantServers.length > 0 ? adapter.mcp?.extraArgs?.() ?? [] : [];
@@ -3988,21 +3165,18 @@ async function resumeInterruptedRun(
     adapter,
     prepared,
     handle,
-    // The process consumed its prompt in its first life; re-sending it
-    // would replay the whole task as a new user turn.
+    // The process consumed its prompt in its first life.
     sendInitialPrompt: false,
     mcpArgs,
-    // Reproduced from the grant, never re-decided: a resumed run has to
-    // be told exactly what its first life was told, or the two halves
-    // of one session disagree about what tools exist.
+    // Reproduced from the grant, so both halves of the session agree on the
+    // tools.
     cardTools: grantServers.includes(BENTO_SERVER_ID),
     ...(run.personalAccountId && profile.cli === "pi" && grantUses?.modelCredentials.includes("BENTO_PERSONAL_CODEX")
       ? { credentials: { BENTO_PERSONAL_PROVIDER: "openai-codex" } } : {}),
   });
 
-  // What is left of the run's budget, not a fresh one: the agent has
-  // been running since startedAt, deploy or no deploy. The floor gives
-  // a run near its limit a minute to reach a result event.
+  // What is left of the run's budget, with a floor of a minute to reach a
+  // result.
   const timeoutMs = Math.max(
     60_000,
     ctx.env.BENTO_RUN_TIMEOUT_MIN * 60_000 - (run.startedAt ? Date.now() - run.startedAt.getTime() : 0),
@@ -4011,15 +3185,11 @@ async function resumeInterruptedRun(
     await extendRunGrant(ctx, run.id, timeoutMs + 60 * 60_000);
   }
 
-  // Attach before touching shared state or the transcript, so a failed
-  // attach leaves no misleading "reattached" line and no stale abort
-  // handle behind.
+  // Attach before touching shared state or the transcript.
   const controller = new AbortController();
-  // Docker's detached exec records every output line under a stable run
-  // key. Start after the last event this server committed, so a deploy
-  // neither loses lines nor duplicates Poolside output (which has no
-  // native event ids). The prior events still inform the outcome when
-  // the CLI's result was committed just before the restart.
+  // Docker's detached exec records output under a stable run key, so replay
+  // starts after the last committed event. Earlier events still inform the
+  // outcome.
   const durableEvents = driver.provider === "docker"
     ? (await ctx.db.select({ payload: runEvents.payload }).from(runEvents)
         .where(eq(runEvents.runId, run.id)).orderBy(asc(runEvents.seq)))
@@ -4027,15 +3197,7 @@ async function resumeInterruptedRun(
         .filter((event) => typeof event.sandboxCursor === "number")
     : [];
   const afterCursor = Math.max(0, ...durableEvents.map((event) => event.sandboxCursor ?? 0));
-  /**
-   * Retried, because a rejection is "could not ask", not "no session":
-   * boot often races the same network or platform hiccup that caused
-   * the restart, and giving up on the first failed API call closed runs
-   * whose agents were alive and still working. Those agents' messages
-   * were produced into a transcript nobody was writing, which the user
-   * met as an agent gone dark until they pinged it. Null stays
-   * conclusive and is never retried.
-   */
+  /** Retried: a rejection means "could not ask", not "no session". Null is conclusive. */
   const attach = async () => {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -4062,10 +3224,8 @@ async function resumeInterruptedRun(
     return;
   }
 
-  // The cancel route may have fired between boot and here, aborting a
-  // controller that was not registered yet and marking the row. The
-  // abort tells the driver to stop the process it just reconnected;
-  // draining the stream lets that kill conclude.
+  // The cancel route may have fired before the controller was registered.
+  // Abort and drain so the kill concludes.
   const [current] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, run.id));
   if (!current || current.status !== "running") {
     controller.abort();
@@ -4079,11 +3239,8 @@ async function resumeInterruptedRun(
   ctx.running.set(run.id, controller);
 
   /**
-   * Nothing is provisioned here, so the provider the run recorded when
-   * it provisioned stands. A run that provisioned before the column
-   * existed has none, and the machine just reattached to is the one
-   * its agent is in, so its driver is the answer. Best effort: a run
-   * that cannot record it still has its agent.
+   * A run from before the sandbox_provider column records the driver it
+   * reattached to. Best effort.
    */
   if (!run.sandboxProvider) {
     await ctx.db
@@ -4100,8 +3257,6 @@ async function resumeInterruptedRun(
 
   let liveSession: LiveConversationHandle | null = null;
   let lastTurnInterrupted = false;
-  // The same conversation the first life had, for the reason the first
-  // run attaches one: it is what ends the process.
   if (live && liveChannel && wire) {
     const conversation = withTurnPush(ctx, run.id, subject, await liveConversationFor(ctx, subject, driver), {
       publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
@@ -4133,15 +3288,12 @@ async function resumeInterruptedRun(
     if (!liveSession) return;
     await liveSession.onTurnFinished(ok, interrupted);
   };
-  // As in executeRun: an adoption elsewhere clears the hold timer here
-  // so this side never closes stdin under the new owner.
+  // As in executeRun: an adoption elsewhere clears the hold timer here.
   ownershipOf(ctx).onDisown.set(run.id, () => liveSession?.detach());
 
-  // A durable Docker replay starts after the last committed event. If
-  // that event completed a live turn just before the deploy, rebuild
-  // the conversation's idle/delivery state from it as well as the
-  // transcript. confirmDelivered is safe when the old process already
-  // performed it.
+  // If the last committed event completed a live turn just before the deploy,
+  // rebuild the conversation's idle state from it. confirmDelivered is safe
+  // to repeat.
   const lastCommittedResult = durableEvents.findLast((event) => event.type === "result");
   if (lastCommittedResult?.type === "result" && liveSession) {
     await confirmDelivered(ctx.db, run.id);
@@ -4149,30 +3301,14 @@ async function resumeInterruptedRun(
   }
 
   /**
-   * The agent did not pause for the deploy. Whatever it said between
-   * the old process going quiet and this attach reached no transcript:
-   * the dying process dropped its events once it was draining, and the
-   * sprite's SDK discards the session's history while the attach
-   * handshake completes. The CLI's own session record in the sandbox
-   * still has those messages, so they are read back and appended now,
-   * before a line of the live stream is consumed, where they belong in
-   * the order of the conversation.
-   *
-   * The same ids then guard the live stream. Should the sandbox replay
-   * output the transcript already holds (the first life's, or the gap
-   * just recovered), the replayed lines are recognized by native id and
-   * dropped, so a reattach can only add to the transcript and never
-   * repeats it. Snapshot semantics on purpose; see loadPersistedIds.
-   * Adapters without recovery get the plain stream, as before.
+   * What the agent said during the deploy reached no transcript, so it is
+   * read back from the CLI's session record before the live stream is
+   * consumed. The same ids then drop replayed lines (a snapshot; see
+   * loadPersistedIds).
    */
   const recovery = adapter.sessionRecovery ?? null;
-  // Best effort, like the recovery itself: the stream is already
-  // attached, and a read that fails here must cost the filter, not the
-  // run. Without the set the stream is delivered as it always was, and
-  // recovery loads a set of its own, so a failure here costs it
-  // nothing but a second attempt at the same query.
-  // Docker replays from its durable cursor. Sprite replays its live
-  // session and uses the CLI's native ids to close transcript gaps.
+  // Best effort: a failed read costs the filter, not the run. Docker replays
+  // from its durable cursor instead.
   const persisted = recovery && driver.provider !== "docker"
     ? await loadPersistedIds(
         ctx, recovery,
@@ -4209,11 +3345,9 @@ async function resumeInterruptedRun(
       onDelta: (delta) => ctx.bus.emitRunDelta(run.id, delta),
       ...(wire && liveChannel ? { readLine: (line: string) => readLiveLine(ctx, run.id, wire, liveChannel, line, () => liveSession) } : {}),
       onEvent: recordingRun(async (event, cursor) => {
-        // A draining process only consumes: its successor has the run.
-        // So does one whose run another server adopted.
+        // A draining or disowned process only consumes.
         if (yielded(ctx, run.id)) return;
-        // The session started in the run's first life, and that life
-        // wrote the marker. An init here is the sandbox replaying it.
+        // An init here is the sandbox replaying the first life's.
         if (event.type === "init") return;
         if (recovery && persisted && isPersisted(recovery, persisted, event)) return;
         await appendRunEvent(ctx, run.id, withDockerCursor(withTrustedCost(profile.cli, profile.model, event), cursor));
@@ -4233,8 +3367,7 @@ async function resumeInterruptedRun(
     liveSession?.dispose();
     endStdinUnlessDisowned(ctx, run.id, liveChannel);
     await closeQuestions(ctx, run.id, liveSession);
-    // The next boot reattaches; this process just leaves quietly. A run
-    // another server adopted is that server's to end.
+    // A draining or disowned process leaves the run to its owner.
     if (yielded(ctx, run.id)) return;
     if (controller.signal.aborted) {
       await markCancelled(ctx, run.id);
@@ -4276,10 +3409,6 @@ async function resumeInterruptedRun(
   });
 }
 
-/**
- * Runs that never started go back on the queue; see the caller's
- * comment for why their jobs are gone.
- */
 async function requeueWaitingRuns(ctx: AppContext): Promise<void> {
   const parked = await ctx.db
     .select({ id: agentRuns.id })
@@ -4292,22 +3421,18 @@ async function requeueWaitingRuns(ctx: AppContext): Promise<void> {
 
 export async function registerJobs(ctx: AppContext): Promise<void> {
   /**
-   * Requests addressed to whichever process drives a run (a cancel, a
-   * nudge that messages are parked, a release by a shutting down
-   * server) arrive here from the bus, this process's own routes
-   * included. See run-ownership.ts.
+   * Requests to whichever process drives a run arrive here from the bus. See
+   * run-ownership.ts.
    */
-  // One sweep at a time, however many releases arrive together.
+  // One sweep at a time.
   const adopt = coalesced(async () => {
     await adoptOrphanedRuns(ctx);
   });
   ctx.bus.onRunControl((control) =>
     handleRunControl(ctx, control, {
       adopt,
-      // The tick runs here, in the process that holds the planner's
-      // session, so deliverPlannerWake finds it waiting and writes the
-      // wake in. The swarm row lock inside the tick serializes it with
-      // any tick the queue is running elsewhere.
+      // The tick runs in the process that holds the planner's session, so
+      // deliverPlannerWake finds it waiting.
       tickHeldPlanner: async (runId) => {
         const [run] = await ctx.db.select({ swarmId: agentRuns.swarmId }).from(agentRuns).where(eq(agentRuns.id, runId)).limit(1);
         if (run?.swarmId) await tickSwarm(ctx, run.swarmId);
@@ -4321,24 +3446,13 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   await registerSandboxOperationReconciliation(ctx);
   await ctx.boss.createQueue(REAP_SANDBOX_QUEUE);
   /**
-   * The swarm reconciler's queue, keyed by swarm.
-   *
-   * "short" plus a singleton key of the swarm id is what makes a burst
-   * of events one tick: while a tick for a swarm is waiting to be
-   * picked up, another send for the same swarm creates no second job.
-   * A tick that is already running does not swallow the next one, so an
-   * event that arrives mid tick still gets read.
+   * "short" with the swarm id as singleton key makes a burst of events one
+   * tick. A running tick does not swallow the next.
    */
   await ctx.boss.createQueue(SWARM_TICK_QUEUE, { name: SWARM_TICK_QUEUE, policy: "short" });
-  /**
-   * The merge queue's own queue. "short" with the landing's id as the
-   * key, so a landing that is already waiting is not queued twice; one
-   * at a time within a swarm is the partial unique index's job and not
-   * this one's.
-   */
+  /** "short" keyed by landing id, so a waiting landing is not queued twice. */
   await ctx.boss.createQueue(SWARM_LAND_QUEUE, { name: SWARM_LAND_QUEUE, policy: "short" });
-  // Pushes of a swarm's branches to GitHub. "short" keyed by what is
-  // pushed, so a push already waiting is not queued twice.
+  // "short" keyed by what is pushed.
   await ctx.boss.createQueue(SWARM_PUSH_QUEUE, { name: SWARM_PUSH_QUEUE, policy: "short" });
   await ctx.boss.createQueue(SWARM_START_OVER_QUEUE, { name: SWARM_START_OVER_QUEUE, policy: "short" });
   await ctx.boss.createQueue(HIBERNATE_SANDBOX_QUEUE);
@@ -4346,45 +3460,28 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
 
   await recoverInterruptedRuns(ctx);
   /**
-   * Landings the previous process was holding.
-   *
-   * A row that says "landing" with nothing behind it is the one state
-   * the merge queue cannot leave on its own: the index refuses a second
-   * row in flight for that swarm, so nothing else in it can land until
-   * this one is finished. Re-running a landing is safe by construction,
-   * because the branch is moved before the row is written and a branch
-   * that already has the work reads as landed with no commits.
-   *
-   * Before the ticks, so a swarm's first tick after a restart reads a
-   * queue that is being drained rather than one stuck at its front.
+   * Landings the previous process was holding: nothing else in that swarm can
+   * land until they finish. Re-running a landing is safe. Before the ticks,
+   * so the first tick reads a draining queue.
    */
   const claimed = await resumeClaimedLandings(ctx);
   if (claimed > 0) console.log(`resumed ${claimed} landing(s) a restart left claimed`);
   /**
-   * Pushes a restart left waiting. The worker starts on first use, so
-   * without this a branch queued for GitHub before a deploy would wait
-   * for the next push anyone happened to ask for.
+   * The push worker starts on first use, so start it for pushes a restart
+   * left waiting.
    */
   if ((await ctx.boss.getQueueSize(SWARM_PUSH_QUEUE, { before: "active" })) > 0) await ensureSwarmPushWorker(ctx);
   /**
-   * Every swarm that is still working gets one tick, after recovery
-   * rather than before it: the tick reads the runs, and it should read
-   * them once the previous process's have been closed or reattached
-   * rather than while they still say they are running.
-   *
-   * This is also what starts the tick worker, through the same door
-   * every other tick uses. A deployment with no swarm in flight
-   * enqueues nothing and so registers nothing.
+   * Every live swarm gets one tick after recovery, once the previous
+   * process's runs are closed or reattached. This also starts the tick
+   * worker.
    */
   const ticked = await tickAllLiveSwarms(ctx);
   if (ticked > 0) console.log(`queued a tick for ${ticked} live swarm(s)`);
 
   /**
-   * A second look once every lease that was live at boot has had time
-   * to lapse. Boot recovery adopts only runs nobody is driving, and a
-   * process that was killed outright (no release) still holds a fresh
-   * lease for up to RUN_LEASE_MS after it died; without this its runs
-   * would wait for the reap schedule's next pass.
+   * A second pass once every lease live at boot could have lapsed: a process
+   * killed outright holds a fresh lease for up to RUN_LEASE_MS.
    */
   setTimeout(() => {
     adoptOrphanedRuns(ctx).catch((err: unknown) => {
@@ -4394,16 +3491,12 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   }, RUN_LEASE_MS + RUN_HEARTBEAT_MS).unref();
 
   /**
-   * A finished card's sandbox goes away, because it costs money for as
-   * long as it exists and not for as long as it is used.
-   *
-   * Sequentially rather than in parallel: this is housekeeping, and it
-   * should never compete with an agent for the provider's rate limit.
+   * Sequential: housekeeping should not compete with agents for the
+   * provider's rate limit.
    */
   await ctx.boss.work<{ featureId?: string; swarmId?: string; swarmTaskId?: string }>(REAP_SANDBOX_QUEUE, { batchSize: 1 }, captureJobErrors(ctx.analytics, REAP_SANDBOX_QUEUE, async (jobs) => {
-    // One queue, three kinds of machine. Which id the job carries is
-    // what says whose it is: a card's, a swarm's own, or the one a
-    // leaf's worker was given.
+    // The id the job carries says whose machine it is: a card's, a swarm's,
+    // or a leaf worker's.
     for (const job of jobs) await runSandboxReapJob(ctx, job.data);
   }));
   await ctx.boss.work<{ sandboxId: string; generation?: number }>(
@@ -4419,11 +3512,8 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     { pollingIntervalSeconds: QUEUE_POLL_SECONDS },
     captureJobErrors(ctx.analytics, MODAL_SWEEP_QUEUE, async () => {
       /*
-       * Nightly too, not only at boot: a failed swarm's machine is
-       * reaped once its grace has run out, and that has to happen on
-       * a server nobody redeploys. First, and each step on its own: the
-       * orphan sweep once threw on a swarm machine's tag, and the
-       * swarm reap after it never ran on any night.
+       * Nightly as well as at boot. Each step runs on its own, so one failing
+       * does not skip the rest.
        */
       const steps: [string, () => Promise<void>][] = [
         ["swarm_reap", () => reapFinishedSwarmSandboxes(ctx)],
@@ -4440,18 +3530,12 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
       }
     }),
   );
-  /**
-   * The sweep catches the cards that finished before any of this
-   * existed, and anything the queue gave up on. Deliberately not
-   * awaited: reclaiming machines is not worth delaying the server's
-   * boot, and it retries on the next start either way.
-   */
+  /** Not awaited: reclaiming machines must not delay boot. */
   void reapFinishedSandboxes(ctx)
     .catch((err: unknown) => {
       console.warn("the sandbox sweep did not finish:", err);
       ctx.analytics?.captureException(err, null, null, { queue: "sandbox.sweep" });
     })
-    // And cards nobody has touched in days, after the finished ones.
     .then(() => reapIdleCardSandboxes(ctx))
     .catch((err: unknown) => {
       console.warn("the idle card sandbox sweep did not finish:", err);
@@ -4459,43 +3543,27 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     });
 
   /**
-   * One worker per concurrent slot, each taking a single job.
-   *
-   * A batched worker would fetch N jobs and wait for all of them before
-   * fetching more, so one thirty minute agent run would hold the other
-   * slots idle. Independent single-job workers free each slot the moment
-   * its run finishes. The count is this process's capacity, not a plan
-   * limit: hosted Fly raises it, a laptop stays at the default of 4.
-   *
-   * The workers poll slowly and are woken by enqueueRun instead, so
-   * their ids are kept on the context for it. A run queued through a
-   * bare boss.send still runs, on the next poll.
+   * One single-job worker per slot, so a long run never holds other slots
+   * idle. The workers poll slowly and enqueueRun wakes them by id.
    */
   ctx.runWorkers = [];
   for (let slot = 0; slot < runSlots(ctx.env); slot++) {
     const workerId = await ctx.boss.work<{ runId: string }>("run.execute", { batchSize: 1, pollingIntervalSeconds: RUN_WORKER_POLL_SECONDS }, async (jobs) => {
       for (const job of jobs) {
-        // A job for a run this process already drives (pg-boss expired
-        // the first job and retried it while the agent was still
-        // working) returns from executeRun at once, and must not let
-        // go of the run on its way out: that would stop the heartbeat,
-        // let the lease lapse under a live agent, and have a sweep
-        // start a second loop on it. Only the invocation that took the
-        // run releases it.
+        // A retried job for a run this process already drives returns at once
+        // and must not release the run: that would stop the heartbeat under a
+        // live agent.
         const heldBefore = ownershipOf(ctx).owned.has(job.data.runId);
         try {
           await executeRun(ctx, job.data.runId);
         } catch (err) {
-          // The in-flight draft dies with the run, or it leaks for the
-          // life of the process: this catch is the path finishRun never
-          // reaches, so nothing downstream clears it.
+          // finishRun never reaches this path, so drop the draft here.
           ctx.bus.dropRunDraft(job.data.runId);
           console.error(`run.execute ${job.data.runId} failed:`, err);
           ctx.analytics?.captureException(err, null, null, { queue: "run.execute", run_id: job.data.runId });
           throw err;
         } finally {
-          // However the run ended, this process no longer holds it, so
-          // the heartbeat stops renewing its lease.
+          // Only the invocation that took the run releases it.
           if (!heldBefore) releaseRun(ctx, job.data.runId);
         }
       }
@@ -4503,11 +3571,7 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     ctx.runWorkers.push(workerId);
   }
 
-  /**
-   * Requeues runs a runner claimed but never reported on, which happens
-   * when the machine goes away mid-run. Without this the run sits in
-   * "starting" forever and the card's pipeline is stuck.
-   */
+  /** Requeues runs a runner claimed but never reported on. */
   await ctx.boss.schedule("runner.reap", "*/5 * * * *");
   await ctx.boss.work("runner.reap", captureJobErrors(ctx.analytics, "runner.reap", async () => {
     await pruneSandboxUsage(ctx);
@@ -4524,11 +3588,9 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
         ),
       )
       .returning()
-      // The update already filtered to the pipeline; this is where that
-      // becomes a type, so the loop below reads the card straight off.
+      // The update filtered to pipeline runs; this narrows the type.
       .then((rows) => rows.map(asPipelineRun));
-    // Told where the user is looking: a card snapping from "starting"
-    // back to "queued" with no explanation reads as a glitch.
+    // Explains why the card went from "starting" back to "queued".
     for (const run of stale) {
       await appendRunEvent(ctx, run.id, {
         type: "message",
@@ -4550,36 +3612,21 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
       console.warn(`requeued ${stale.length} run(s) whose runner went away`);
     }
 
-    // The same question for this server's own runs: one whose handler
-    // hung in its sandbox before the agent started. On this schedule
-    // rather than a new one, because every scheduled job is a query a
-    // poll on a database that should be allowed to sleep.
+    // On this schedule rather than a new one: every scheduled job is a poll.
     await reapStalledRuns(ctx);
-    // And runs whose agent started in a machine that has since stopped.
     await reapRunsWithStoppedSandbox(ctx);
-    // And runs that never got that far: queued, with their job lost.
     await requeueStrandedRuns(ctx);
-    // And runs whose server went away without saying so (a machine Fly
-    // suspended or destroyed): their lease has run out, and this
-    // process reattaches to their agents.
+    // Runs whose owner's lease ran out are reattached here.
     await adoptOrphanedRuns(ctx);
   }));
 
   /**
-   * The swarm reconciler's worker is not registered here.
-   *
-   * It polls at the interactive pace, and most deployments have never
-   * started a swarm: a worker every two seconds for a board nobody has
-   * opened is the cost this file spent a release removing. It is
-   * started by the first tick instead (ensureSwarmTickWorker, which
-   * every door goes through) and stopped again when the last swarm
-   * settles. The boot path below starts it when there is already
-   * something to reconcile.
+   * The swarm tick worker is not registered here: it polls every two seconds
+   * and most deployments have no swarm. The first tick starts it
+   * (ensureSwarmTickWorker).
    */
 
-  // Polled at the interactive pace rather than the slow default: this
-  // is what moves a card once its run ends, and one worker every two
-  // seconds is cheap where a worker per slot was not.
+  // Interactive pace: this is what moves a card once its run ends.
   await ctx.boss.work<{ featureId: string }>("gate.evaluate", { batchSize: 5, pollingIntervalSeconds: INTERACTIVE_POLL_SECONDS }, async (jobs) => {
     await Promise.all(
       jobs.map(async (job) => {
@@ -4594,21 +3641,13 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     );
   });
 
-  // Safety net for gates whose inputs change without a webhook (a long
-  // running check, a self-hosted instance with no public URL).
+  // Safety net for gates whose inputs change without a webhook.
   await ctx.boss.createQueue("gate.sweep");
   await ctx.boss.schedule("gate.sweep", "*/5 * * * *");
   await ctx.boss.work("gate.sweep", captureJobErrors(ctx.analytics, "gate.sweep", async () => {
     /**
-     * Only cards whose gate can change with no event to say so: a
-     * command to re-run, GitHub checks or review threads to re-read, a
-     * judge to ask. A card gated on a person (manual) or on its own
-     * run (run_succeeded, or no criteria at all) moves only when
-     * something on this server moves it, and that path queues its own
-     * evaluation; sweeping it was an evaluation per parked card every
-     * five minutes, with GitHub calls behind the ones that had a pull
-     * request, for nothing. The stage is read through the card's
-     * current stage; a card with none is not gated on anything.
+     * Only cards whose gate can change with no event: a command, GitHub
+     * checks or review threads, a judge.
      */
     const gated = await ctx.db
       .select({ id: features.id })
@@ -4627,38 +3666,26 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
       await ctx.boss.send("gate.evaluate", { featureId: row.id });
     }
     /**
-     * Also here, not only at boot. A message parked because the team
-     * was out of compute has no active run whose finish would deliver
-     * it, and the allowance coming back is not an event anything
-     * fires on. Five minutes of lag against a period boundary is
-     * noise; a message that waits for the next deploy is a bug report.
+     * Also here: a message parked for lack of compute has no run whose finish
+     * would deliver it.
      */
     await sweepStrandedMessages(ctx).catch((err: unknown) => {
       console.warn("the stranded message sweep did not finish:", err);
       ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
     });
-    // Expired MCP grants are audit noise after a week. Revocation on the
-    // run's terminal paths already ended them; this only reclaims rows.
+    // Reclaims rows only; the terminal paths already revoked them.
     await sweepExpiredGrants(ctx).catch((err: unknown) => {
       console.warn("the expired MCP grant sweep did not finish:", err);
       ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
     });
-    // Codes and authorization requests nobody finished, and client
-    // registrations that never became a connection. /register takes no
-    // session, so this is the only thing bounding that table.
+    // /register takes no session, so this sweep is what bounds that table.
     await sweepExpiredOAuth(ctx).catch((err: unknown) => {
       console.warn("the expired MCP OAuth sweep did not finish:", err);
       ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
     });
   }));
 
-  /**
-   * A PostHog gauge of runs waiting for a `run.execute` worker, every
-   * five minutes. Skipped when analytics is off: the only consumer is
-   * the dashboard that decides whether to add workers, and a queue
-   * that backs up does so over hours, so minute resolution bought
-   * nothing but a job, an archive row, and a query per minute.
-   */
+  /** A gauge of runs waiting for a worker, skipped when analytics is off. */
   if (ctx.analytics) {
     await ctx.boss.createQueue("run.queue-snapshot");
     await ctx.boss.schedule("run.queue-snapshot", "*/5 * * * *");
@@ -4676,21 +3703,12 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
 }
 
 /**
- * A sandbox command that fails carries its output on the error rather
- * than in its message, so `String(err)` reduces a page of installer
- * stderr to "ExecError: Command failed with exit code 1". The run
- * record is the only place a provisioning failure is reported to the
- * person who triggered it, so it gets the output too.
- *
- * Duck typed rather than an instanceof: the shape belongs to whichever
- * driver raised it, and the server does not import their SDKs.
+ * A failed sandbox command carries its output on the error, not in its
+ * message. Duck typed: the server does not import the drivers' SDKs.
  */
 function describeSandboxError(err: unknown): string {
-  // A plain Error carrying a written sentence is that sentence. The
-  // "Error:" String() puts in front of it says nothing a reader wants,
-  // while a driver's own subclass names who failed and is kept.
-  // A missing driver is a plain sentence too. Its name says which
-  // check failed; the run record should still show the sentence.
+  // A plain Error is shown as its sentence; a driver's own subclass keeps its
+  // name.
   const base =
     err instanceof SandboxDriverUnavailable || (err instanceof Error && err.name === "Error")
       ? err.message
@@ -4699,10 +3717,8 @@ function describeSandboxError(err: unknown): string {
   const { stderr, stdout } = err as { stderr?: unknown; stdout?: unknown };
   const output = [stderr, stdout].find((value) => typeof value === "string" && value.trim() !== "");
   if (typeof output !== "string") return base;
-  // The tail, because an installer's useful line is its last one and a
-  // run record is not the place for a megabyte of progress bars.
-  // Without its last line when the message already quotes it, which
-  // is how a script failure names that line without printing it twice.
+  // The last lines only, minus the final one when the message already quotes
+  // it.
   const lines = output.trim().split("\n").slice(-20);
   const last = lines.at(-1)?.trim();
   if (last && base.endsWith(last)) lines.pop();
