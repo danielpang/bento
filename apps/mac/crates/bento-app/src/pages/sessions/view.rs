@@ -103,13 +103,28 @@ fn dot(c: rune::color::Color) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(c)
 }
 
-fn avatar(name: &str, t: &Tokens) -> El {
-    col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center().child(label(initials(name), 11.0, 600.0, t.dim))
+/// The coding agent's tile: its maker's mark, or two letters for a harness without one.
+fn avatar(cli: Option<&str>, name: &str, t: &Tokens) -> El {
+    let tile = col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center();
+    match cli {
+        Some(cli) => match crate::agent_marks::mark(cli) {
+            Some(m) => tile.child(rune::icon(m, 17.0).color(t.dim)),
+            None => tile.child(label(crate::agent_marks::letters(cli), 11.5, 650.0, t.dim)),
+        },
+        None => tile.child(label(initials(name), 11.0, 600.0, t.dim)),
+    }
+}
+
+/// The name a person knows the harness by.
+pub fn harness_name(cli: &str) -> &str {
+    HARNESSES.iter().find(|h| h.0 == cli).map_or(cli, |h| h.1)
 }
 
 fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El {
     let run = &r.latest_run;
     let agent = run.agent_name.clone().unwrap_or_else(|| "agent".into());
+    let cli = run.agent_cli.as_deref();
+    let who = cli.map_or(agent.clone(), |c| harness_name(c).to_owned());
     let selected = open == Some(r.feature_id.as_str());
     let id = r.feature_id.clone();
     let mut tail = if r.run_count == 1 { "1 run".to_owned() } else { format!("{} runs", r.run_count) };
@@ -128,7 +143,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .gap(6.0)
         .center_y()
         .child(dot(dot_color(run.status, t)))
-        .child(label(format!("{agent} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
+        .child(label(format!("{who} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
         .child(spacer())
         .child(label(tail, 11.5, 400.0, t.faint).help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
     let mut item = row()
@@ -143,7 +158,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .label(r.title.clone())
         .focusable(true)
         .on_press(move |s: &mut State| super::open_session(s, &id))
-        .child(avatar(&agent, t))
+        .child(avatar(cli, &agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
     // The open conversation gets a fill as plain as the sidebar's current page, so it reads
     // as selected even when the chrome of a working agent rings every row near it.
@@ -189,6 +204,24 @@ fn chip(o: &Open, t: &Tokens) -> El {
         .child(label(feature_word(d.feature.status), 11.0, 450.0, t.dim))
 }
 
+/// Which coding agent this conversation runs. The model is the inspector's to say.
+fn agent_chip(cli: &str, t: &Tokens) -> El {
+    let mark = match crate::agent_marks::mark(cli) {
+        Some(m) => rune::icon(m, 13.0).color(t.dim),
+        None => label(crate::agent_marks::letters(cli), 10.0, 650.0, t.dim),
+    };
+    row()
+        .key("session-agent")
+        .h(20.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(5.0)
+        .center_y()
+        .border(1.0, t.line)
+        .child(mark)
+        .child(label(harness_name(cli), 11.0, 450.0, t.dim))
+}
+
 fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let title = o.detail.as_ref().map_or("Conversation".to_owned(), |d| d.feature.title.clone());
     let (material, flow) = metal_for(o);
@@ -204,6 +237,9 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         head = head.child(orb(material, flow, 16.0));
     }
     head = head.child(label(title, 14.0, 600.0, t.text).truncate().grow(1.0).shrink().min_w(60.0));
+    if let Some(a) = o.latest_agent() {
+        head = head.child(agent_chip(&a.cli, t));
+    }
     if o.has_diff() {
         let picked = if o.pane == Pane::Changes { 1 } else { 0 };
         // Icons only; each segment's help is its name, for the tooltip and VoiceOver.

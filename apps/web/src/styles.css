@@ -5696,6 +5696,17 @@ a.pr-row:hover .pr-external {
   font-weight: 650;
   font-size: 11px;
 }
+/* The coding agent's mark fills the tile the way its initials did. */
+.session-avatar .agent-mark {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.agent-mark-letters {
+  font-family: var(--sans);
+  font-weight: 650;
+  color: var(--text-dim);
+}
 .session-card-main {
   flex: 1;
   min-width: 0;
@@ -6144,7 +6155,27 @@ a.pr-row:hover .pr-external {
   min-width: 0;
 }
 
-.artifact-page .session-head h1 {
+.artifact-page /* Which coding agent, beside the status: mark, then name and model. */
+.session-head .agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-head .agent-chip .agent-mark {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  flex: none;
+}
+.session-head .agent-chip .agent-mark-letters {
+  font-size: 9px;
+}
+.session-head h1 {
   flex: none;
 }
 

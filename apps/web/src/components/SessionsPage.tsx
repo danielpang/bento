@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { AgentProfile, BentoClient, ProjectSession } from "@bento/api-client";
+import { AgentMark, harnessName } from "./AgentMark.js";
 import { runDot, runTime, runWords } from "./AgentSession.js";
 import { useToast } from "./Toasts.js";
 import { SessionPageSkeleton, SessionsListSkeleton } from "./Skeleton.js";
@@ -291,7 +292,11 @@ export function SessionsPage({
           <div className="sessions-list">
             {sessions.map((session) => {
               const run = session.latestRun;
-              const agent = run.agentName ?? profiles.find((p) => p.id === run.agentProfileId)?.name ?? "agent";
+              const profile = profiles.find((p) => p.id === run.agentProfileId);
+              const agent = run.agentName ?? profile?.name ?? "agent";
+              // The coding agent, not the profile's name: what a person picks
+              // a session by is the tool doing the work.
+              const cli = run.agentCli ?? profile?.cli ?? null;
               return (
                 <a
                   key={session.featureId}
@@ -311,7 +316,7 @@ export function SessionsPage({
                   }}
                 >
                   <span className="session-avatar" aria-hidden="true">
-                    {initialsOf(agent)}
+                    {cli ? <AgentMark cli={cli} decorative /> : initialsOf(agent)}
                   </span>
                   <span className="session-card-main">
                     <span className="session-card-top">
@@ -321,7 +326,7 @@ export function SessionsPage({
                     <span className="session-card-sub">
                       <span className="dot" data-state={runDot(run.status)} />
                       <span className="session-card-status">
-                        {agent} {runWords(run.status)}
+                        {cli ? harnessName(cli) : agent} {runWords(run.status)}
                       </span>
                       <span
                         className="session-card-tail"
