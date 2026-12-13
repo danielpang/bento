@@ -764,19 +764,6 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   // here and to an enterprise endpoint when one is stored.
   // A shared login is a credential, whether it arrives as a mount or an
   // env var. Only when none of the three exists does the run stop here.
-  // On the local process driver the agent's CLI is the person's own and
-  // nothing installs it, so one that is not on this computer's PATH ends
-  // the run here, in a sentence that says how to install it, rather than
-  // at a spawn that fails with "not found" after "Starting agent.". A
-  // card moving into a stage reaches this with nobody at a composer to
-  // refuse, so the session route's check does not cover it.
-  const absentTool = await missingAgentTool(ctx, driver, profile.cli);
-  if (absentTool) {
-    await finishRun(ctx, runId, { ok: false, error: missingToolMessage(driver.provider, absentTool, profile.cli) }, null);
-    emitBoard("failed");
-    await subject.settle(ctx);
-    return;
-  }
   if (!customProvider && !personalAccount && missing.length > 0 && authMounts.length === 0 && Object.keys(authEnv).length === 0) {
     // The pointer has to name a door that exists where the reader is.
     // Multi mode stores keys under Agents, Model provider keys. Local
@@ -811,6 +798,21 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
 
+  // On the local process driver the agent's CLI is the person's own and
+  // nothing installs it, so one that is not on this computer's PATH ends
+  // the run here, in a sentence that says how to install it, rather than
+  // at a spawn that fails with "not found" after "Starting agent.". A
+  // card moving into a stage reaches this with nobody at a composer to
+  // refuse, so the session route's check does not cover it. After the
+  // credentials check, which has always been the first thing a run with
+  // nothing set up says.
+  const absentTool = await missingAgentTool(ctx, driver, profile.cli);
+  if (absentTool) {
+    await finishRun(ctx, runId, { ok: false, error: missingToolMessage(driver.provider, absentTool, profile.cli) }, null);
+    emitBoard("failed");
+    await subject.settle(ctx);
+    return;
+  }
   // Snapshot before the agent touches anything, so this run can be
   // undone wholesale. Drivers without snapshots (Docker) rely on git.
   if (driver.snapshot) {
