@@ -1359,6 +1359,25 @@ const TOOL_FAILURE_ADVICE: Record<string, (error: string) => string | null> = {
   muse: museFailureAdvice,
 };
 
+/**
+ * What to say when the agent's CLI was not there to start. A sandbox
+ * installs its agents on the way in, so a missing one is an install that
+ * did not finish and the next run tries again. The local process driver
+ * (local Bento's default, and the Mac app's) runs the CLI straight from
+ * this computer's PATH and installs nothing, so the same words sent people
+ * waiting on a retry that could never help: there the fix is to install
+ * it, and the message says how.
+ */
+export function missingToolMessage(provider: string | undefined, binary: string, cli: string): string {
+  if (provider === "local-process") {
+    const guide = modelGuidanceFor(cli);
+    const name = guide?.label ?? binary;
+    const how = guide?.installCommand && guide.installCommand !== "true" ? ` Install it with \`${guide.installCommand}\`, then run again.` : " Install it, then run again.";
+    return `${name} is not installed on this computer, so the agent never started: Bento runs agents from your PATH and could not find \`${binary}\` on it.${how}`;
+  }
+  return `${binary} is not installed in this sandbox, so the agent never started. Its install did not finish, and the next run installs it again. If it keeps failing, the sandbox cannot reach that CLI's installer.`;
+}
+
 function toolFailureAdvice(cli: string | undefined, error: string): string | null {
   if (!cli) return null;
   return TOOL_FAILURE_ADVICE[cli]?.(error) ?? null;
@@ -1621,7 +1640,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         : toolMissing
           ? {
               ...outcome,
-              error: `${argv[0] ?? profile.cli} is not installed in this sandbox, so the agent never started. Its install did not finish, and the next run installs it again. If it keeps failing, the sandbox cannot reach that CLI's installer.`,
+              error: missingToolMessage(driver.provider, argv[0] ?? profile.cli, profile.cli),
               // Provisioning installs the CLI, so a sandbox without it
               // is the sandbox's failure, not the agent's.
               ...(exitCode === 127 ? { fault: "sandbox" as const } : {}),

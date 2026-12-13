@@ -7,6 +7,7 @@ import {
   dshFailureAdvice,
   mergeAgentExecEnv,
   missingRequiredEnvMessage,
+  missingToolMessage,
   museFailureAdvice,
   poolFailureAdvice,
   runDurationSeconds,
@@ -354,4 +355,15 @@ test("a run that never started has no duration, and no analytics means no query"
   );
   await captureRunFinished({ analytics: null, db } as unknown as AppContext, "run-1", "failed");
   assert.equal(queried, false);
+});
+
+test("a CLI missing from this computer says to install it, not to wait for a reinstall", () => {
+  const local = missingToolMessage("local-process", "pi", "pi");
+  assert.match(local, /^pi is not installed on this computer/);
+  assert.match(local, /npm install -g @earendil-works\/pi-coding-agent/);
+  assert.doesNotMatch(local, /sandbox|installs it again/);
+
+  const hosted = missingToolMessage("sprite", "pi", "pi");
+  assert.match(hosted, /^pi is not installed in this sandbox/);
+  assert.match(hosted, /the next run installs it again/);
 });
