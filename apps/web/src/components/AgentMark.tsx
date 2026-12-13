@@ -19,7 +19,8 @@ const OWN_MARKS: Readonly<Record<string, string>> = {
 const MAKERS: Readonly<Record<string, string>> = {
   "claude-code": "anthropic",
   codex: "openai",
-  cursor: "cursor",
+  // Cursor wears xAI's mark.
+  cursor: "xai",
   dsh: "deepseek",
   antigravity: "google",
   pool: "poolside",
