@@ -120,12 +120,12 @@ pub fn live_label(words: impl Into<String>, size: f32, weight: f32, t: &Tokens) 
 }
 
 /// A run of tool calls where it cannot be opened: the drawer's closed row, without its arrow.
-pub fn tool_summary(count: usize, line: String, t: &Tokens) -> El {
+pub fn tool_summary(count: usize, line: String, t: &Tokens, k: &rune_kit::Kit) -> El {
     rune::col()
         .w_full()
         .gap(2.0)
         .child(row().gap(6.0).center_y().child(label("Tool calls", 11.5, 500.0, t.dim)).child(label(count.to_string(), 11.5, 400.0, t.faint)))
-        .child(crate::theme::mono(line, 11.0, t.faint).wrap())
+        .child(crate::theme::mono(line, 11.0, t.faint).wrap().selectable(true).selection_color(k.selection()))
 }
 
 /// Said beside a session's card, whose agent works while the card sits in the

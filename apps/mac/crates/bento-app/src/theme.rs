@@ -2,7 +2,15 @@
 
 use rune::color::Color;
 use rune::{El, TextStyle, text};
-use rune_kit::{Kit, PaletteSeed};
+use rune_kit::{Kit, Markdown, PaletteSeed};
+
+/// `base` with `f` of `over` mixed in, as CSS `color-mix(in srgb, over f, base)`.
+pub fn mix(base: Color, over: Color, f: f32) -> Color {
+    let enc = |v: f32| rune::color::srgb_encode(v);
+    let dec = |v: f32| rune::color::srgb_decode(v);
+    let m = |a: f32, b: f32| dec(enc(a) + (enc(b) - enc(a)) * f);
+    Color { r: m(base.r, over.r), g: m(base.g, over.g), b: m(base.b, over.b), a: 1.0 }
+}
 
 pub fn c(hex: u32) -> Color {
     let ch = |shift: u32| rune::color::srgb_decode(((hex >> shift) & 0xff) as f32 / 255.0);
@@ -115,4 +123,12 @@ pub mod dialog {
     pub const FORM: f32 = 520.0;
     /// A step with choices side by side.
     pub const WIDE: f32 = 760.0;
+}
+
+/// What a person or an agent wrote in a transcript, selectable with the mouse. It leaves its
+/// own selection group off, so the transcript around it (`selection_group(true)`) is one
+/// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
+/// copies the whole conversation.
+pub fn prose(s: impl Into<String>, k: &Kit) -> El {
+    Markdown::new(s.into()).selectable(true).build(k).selection_group(false)
 }

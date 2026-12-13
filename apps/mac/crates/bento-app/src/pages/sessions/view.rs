@@ -311,7 +311,7 @@ pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
 
 fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let tr = &o.transcript;
-    let mut c = col().key("session-transcript").w_full().max_w(READING_W).gap(18.0).px(24.0).py(20.0);
+    let mut c = col().key("session-transcript").w_full().max_w(READING_W).gap(18.0).px(24.0).py(20.0).selection_group(true);
     for (i, b) in tr.blocks.iter().enumerate() {
         c = c.child(block(b, i, &o.feature, s, t, k));
     }
