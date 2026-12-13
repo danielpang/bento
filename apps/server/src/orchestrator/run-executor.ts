@@ -64,6 +64,7 @@ import {
 } from "@bento/sandbox";
 import { captureJobErrors } from "../analytics.js";
 import type { AppContext, InterruptOutcome } from "../context.js";
+import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import {
   SANDBOX_GONE_AGENT_PREFIX,
   SANDBOX_STOPPED_AGENT_PREFIX,
@@ -763,6 +764,19 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   // here and to an enterprise endpoint when one is stored.
   // A shared login is a credential, whether it arrives as a mount or an
   // env var. Only when none of the three exists does the run stop here.
+  // On the local process driver the agent's CLI is the person's own and
+  // nothing installs it, so one that is not on this computer's PATH ends
+  // the run here, in a sentence that says how to install it, rather than
+  // at a spawn that fails with "not found" after "Starting agent.". A
+  // card moving into a stage reaches this with nobody at a composer to
+  // refuse, so the session route's check does not cover it.
+  const absentTool = await missingAgentTool(ctx, driver, profile.cli);
+  if (absentTool) {
+    await finishRun(ctx, runId, { ok: false, error: missingToolMessage(driver.provider, absentTool, profile.cli) }, null);
+    emitBoard("failed");
+    await subject.settle(ctx);
+    return;
+  }
   if (!customProvider && !personalAccount && missing.length > 0 && authMounts.length === 0 && Object.keys(authEnv).length === 0) {
     // The pointer has to name a door that exists where the reader is.
     // Multi mode stores keys under Agents, Model provider keys. Local
@@ -1358,25 +1372,6 @@ const TOOL_FAILURE_ADVICE: Record<string, (error: string) => string | null> = {
   dsh: dshFailureAdvice,
   muse: museFailureAdvice,
 };
-
-/**
- * What to say when the agent's CLI was not there to start. A sandbox
- * installs its agents on the way in, so a missing one is an install that
- * did not finish and the next run tries again. The local process driver
- * (local Bento's default, and the Mac app's) runs the CLI straight from
- * this computer's PATH and installs nothing, so the same words sent people
- * waiting on a retry that could never help: there the fix is to install
- * it, and the message says how.
- */
-export function missingToolMessage(provider: string | undefined, binary: string, cli: string): string {
-  if (provider === "local-process") {
-    const guide = modelGuidanceFor(cli);
-    const name = guide?.label ?? binary;
-    const how = guide?.installCommand && guide.installCommand !== "true" ? ` Install it with \`${guide.installCommand}\`, then run again.` : " Install it, then run again.";
-    return `${name} is not installed on this computer, so the agent never started: Bento runs agents from your PATH and could not find \`${binary}\` on it.${how}`;
-  }
-  return `${binary} is not installed in this sandbox, so the agent never started. Its install did not finish, and the next run installs it again. If it keeps failing, the sandbox cannot reach that CLI's installer.`;
-}
 
 function toolFailureAdvice(cli: string | undefined, error: string): string | null {
   if (!cli) return null;

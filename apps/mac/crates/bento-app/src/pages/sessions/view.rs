@@ -359,6 +359,12 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     col().key("session-composer-box").w_full().items_center().border_sides([0.0, 0.0, 0.0, 0.0], t.line).child(c)
 }
 
+/// A harness the machine that runs agents does not have, said before anything is sent rather
+/// than by a run that boots and then cannot start it. The new card chat says the same.
+pub fn not_installed(tool: &str) -> String {
+    format!("{tool} is not installed where Bento runs agents, so it cannot start. Install it, or pick another harness:")
+}
+
 fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let start = |s: &mut State, _: &mut Tx| super::start(s);
     let prompt = TextArea::new(&c.prompt)
@@ -412,8 +418,12 @@ fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mu
             icons::button(&icons::CLOSE, "Cancel").disabled(c.busy).on_press(|s: &mut State| s.sessions.compose = None).build(k).key("compose-cancel"),
         );
     }
-    tools = tools.child(icons::send("Start session", t, c.ready().then_some(start)).key("compose-start"));
+    let missing = crate::pages::settings::agent_form::missing_tool_note(s, c.cli, "compose", not_installed, t, k);
+    tools = tools.child(icons::send("Start session", t, (c.ready() && missing.is_none()).then_some(start)).key("compose-start"));
     let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
+    if let Some(note) = missing {
+        card = card.child(note);
+    }
     if let Some(e) = &c.error {
         card = card.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("compose-error"));
     }

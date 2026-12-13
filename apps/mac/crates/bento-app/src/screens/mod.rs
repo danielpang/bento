@@ -20,7 +20,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Toast};
 use crate::icons;
 use crate::metal;
 use crate::pages;
-use crate::state::{NewCard, Phase, Screen, State};
+use crate::state::{Phase, Screen, State};
 use crate::theme::{self, Tokens};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -111,7 +111,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(new_card::close).build(k).key("new-card-close"),
         );
     } else if s.project.is_some() && s.screen == Screen::Board {
-        let open: fn(&mut State, &mut Tx) = |s, _| s.new_card = Some(NewCard::new());
+        let open: fn(&mut State, &mut Tx) = |s, _| new_card::open(s);
         toolbar = toolbar.trailing(icons::key(&icons::PLUS, "New card", metal::KEY, t, Some(open)).key("new-card"));
     }
     if let Some(trailing) = pages::toolbar(s, cx, t, k) {

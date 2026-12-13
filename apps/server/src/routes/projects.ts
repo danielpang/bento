@@ -32,6 +32,7 @@ import {
   visibleProjectFilter,
 } from "../access.js";
 import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driver.js";
+import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
@@ -742,6 +743,12 @@ export function projectRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       const [pipeline] = await tx.select().from(pipelines).where(eq(pipelines.projectId, projectId)).limit(1);
       if (!project || !pipeline) return c.json({ error: "project has no pipeline" }, 400);
+      // A CLI this computer does not have is said now, before a card
+      // exists, rather than by a run that boots and then cannot start it.
+      if ((project.executor ?? "server") === "server") {
+        const missing = await missingAgentTool(ctx, await driverForProject(ctx, project, actor(c)), body.cli);
+        if (missing) return c.json({ error: missingToolMessage("local-process", missing, body.cli), code: "TOOL_NOT_INSTALLED" }, 409);
+      }
       const [firstStage] = await tx
         .select({ id: stages.id })
         .from(stages)

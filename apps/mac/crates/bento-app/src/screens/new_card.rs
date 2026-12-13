@@ -10,6 +10,7 @@ use crate::data::{self, err};
 use crate::icons;
 use crate::metal;
 use crate::pages::sessions::{HARNESSES, starting_model};
+use crate::pages::settings::agent_form;
 use crate::screens::card::{Msg, StartNow};
 use crate::screens::model_picker;
 use crate::state::State;
@@ -26,7 +27,14 @@ fn message_mut(s: &mut State) -> &mut TextEdit {
 fn ready(s: &State) -> bool {
     let Some(form) = &s.new_card else { return false };
     let now = &s.card.start_now;
-    !form.busy && !form.parts().0.is_empty() && (!now.on || !now.model.text.trim().is_empty())
+    !form.busy && !form.parts().0.is_empty() && (!now.on || (!now.model.text.trim().is_empty() && !agent_form::tool_missing(s, now.cli)))
+}
+
+/// Opens the new card chat, and asks which agent CLIs are installed so a missing one is said
+/// before anything is sent.
+pub fn open(s: &mut State) {
+    s.new_card = Some(crate::state::NewCard::new());
+    crate::pages::settings::agents::load_tools(s);
 }
 
 pub fn close(s: &mut State) {
@@ -81,6 +89,7 @@ fn pick_harness(s: &mut State, name: &str) {
     if let Some(h) = HARNESSES.iter().find(|h| h.1 == name) {
         now.cli = h.0;
         now.model = TextEdit::new(starting_model(h.0, None));
+        crate::pages::settings::agents::load_tools(s);
     }
 }
 
@@ -163,9 +172,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         );
         controls = controls.child(harness).child(model);
     }
+    let missing = if now.on { agent_form::missing_tool_note(s, now.cli, "new-card", crate::pages::sessions::not_installed, t, k) } else { None };
     let send = if now.on { "Start agent" } else { "Add card" };
     controls = controls.child(spacer()).child(icons::send(send, t, ready(s).then_some(go)).key("new-card-add"));
-    let composer = composer("new-card-composer", t).child(message).child(controls);
+    let mut composer = composer("new-card-composer", t).child(message);
+    if let Some(note) = missing {
+        composer = composer.child(note);
+    }
+    let composer = composer.child(controls);
     let mut column = col().w_full().max_w(680.0).gap(18.0).child(question("What should this card do?", "new-card-question", t)).child(composer);
     if let Some(e) = &form.error {
         column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-card-error"));

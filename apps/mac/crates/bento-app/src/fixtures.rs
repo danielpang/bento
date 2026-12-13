@@ -194,6 +194,21 @@ pub fn gated(s: &mut State) {
     s.toast("feature is not in a stage");
 }
 
+/// The new card chat starting pi on a computer that does not have it: said before sending.
+pub fn new_card_missing_tool(s: &mut State) {
+    new_card(s);
+    s.card.start_now.on = true;
+    s.card.start_now.cli = "pi";
+    s.card.start_now.model = rune::TextEdit::new("anthropic/claude-sonnet-5");
+    s.settings.agents.tools = crate::pages::settings::Load::Ready(
+        serde_json::from_value(serde_json::json!([
+            {"cli": "claude-code", "label": "Claude Code", "installed": true},
+            {"cli": "pi", "label": "pi", "installed": false, "installUrl": "https://pi.dev", "installCommand": "npm install -g @earendil-works/pi-coding-agent"},
+        ]))
+        .expect("tools"),
+    );
+}
+
 /// The board with a notice too long for one line, which the toast shows whole.
 pub fn toast_long(s: &mut State) {
     board(s);

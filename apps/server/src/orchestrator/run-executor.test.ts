@@ -7,13 +7,13 @@ import {
   dshFailureAdvice,
   mergeAgentExecEnv,
   missingRequiredEnvMessage,
-  missingToolMessage,
   museFailureAdvice,
   poolFailureAdvice,
   runDurationSeconds,
   runnerReportedError,
 } from "./run-executor.js";
 import type { Analytics } from "../analytics.js";
+import { missingToolMessage } from "../tool-availability.js";
 import type { AppContext } from "../context.js";
 
 test("a hosted run without a key points at Agents, Model provider keys", () => {

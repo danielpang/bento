@@ -484,14 +484,17 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
 
 /// Said while the tool is chosen, and only when the server knows: an unanswered probe stays quiet.
 fn missing_tool(s: &State, cli: &str, t: &Tokens, k: &Kit) -> Option<El> {
+    missing_tool_note(s, cli, "agent", |tool| format!("{tool} is not installed in this server's agent sandbox. Install it, then this agent can start:"), t, k)
+}
+
+/// A CLI the machine that runs agents does not have, with its install command and guide, keyed
+/// under `key`. `says` words the sentence for the place it stands. None while the server has
+/// not answered, or could not tell.
+pub(crate) fn missing_tool_note(s: &State, cli: &str, key: &str, says: impl Fn(&str) -> String, t: &Tokens, k: &Kit) -> Option<El> {
     let Load::Ready(tools) = &s.settings.agents.tools else { return None };
     let tool = tools.iter().find(|x| x.cli == cli && x.installed == Some(false))?;
-    let mut c = col()
-        .key("agent-missing")
-        .w_full()
-        .gap(6.0)
-        .child(label(format!("{} is not installed in this server's agent sandbox. Install it, then this agent can start:", tool.label), 12.0, 450.0, t.gated).wrap());
-    if let Some(cmd) = &tool.install_command {
+    let mut c = col().key(format!("{key}-missing")).w_full().gap(6.0).child(label(says(&tool.label), 12.0, 450.0, t.gated).wrap());
+    if let Some(cmd) = tool.install_command.as_ref().filter(|c| c.as_str() != "true") {
         c = c.child(mono(cmd.clone(), 11.5, t.dim).wrap().selectable(true));
     }
     if let Some(url) = tool.install_url.clone() {
@@ -504,10 +507,15 @@ fn missing_tool(s: &State, cli: &str, t: &Tokens, k: &Kit) -> Option<El> {
                     }
                 })
                 .build(k)
-                .key("agent-install-guide"),
+                .key(format!("{key}-install-guide")),
         ));
     }
     Some(c)
+}
+
+/// Whether the server said this CLI is not installed where agents run.
+pub(crate) fn tool_missing(s: &State, cli: &str) -> bool {
+    matches!(&s.settings.agents.tools, Load::Ready(tools) if tools.iter().any(|x| x.cli == cli && x.installed == Some(false)))
 }
 
 #[cfg(test)]

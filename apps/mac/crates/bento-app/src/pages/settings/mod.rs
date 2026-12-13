@@ -2,7 +2,7 @@
 //! the chosen section at reading width on the right.
 
 pub(crate) mod agent_form;
-mod agents;
+pub(crate) mod agents;
 mod config;
 mod connections;
 mod fixtures;

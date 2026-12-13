@@ -101,8 +101,14 @@ pub fn enter(s: &mut State) {
     load_secrets(s);
     s.conn.spawn(|c| Msg::Profiles(c.profiles().map_err(data::err)));
     s.conn.spawn(|c| Msg::Catalog(c.model_catalog().map_err(data::err)));
-    s.conn.spawn(|c| Msg::Tools(c.agent_tools().map_err(data::err)));
+    load_tools(s);
     connections::enter(s);
+}
+
+/// Asks which agent CLIs the machine that runs agents has. The composers ask as they open and
+/// as their harness changes, so a tool installed a moment ago reads as there.
+pub fn load_tools(s: &mut State) {
+    s.conn.spawn(|c| Msg::Tools(c.agent_tools().map_err(data::err)));
 }
 
 pub fn load_secrets(s: &mut State) {

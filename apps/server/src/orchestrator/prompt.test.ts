@@ -131,7 +131,9 @@ test("the merge prohibition still comes last, after the split paragraph", () => 
 test("stage prompts describe server-owned publication and the actual automatic PR setting", () => {
   for (const createPr of [true, false]) {
     const prompt = buildStagePrompt(feature, { ...stage, createPr }, [stage]);
-    assert.match(prompt, /do not run git push or gh pr create/);
+    assert.match(prompt, /If the person asks you to push, push this branch/);
+    assert.doesNotMatch(prompt, /do not run git push/, "a person who asks for a push gets one");
+    assert.match(prompt, /Do not run gh pr create/);
     assert.match(prompt, /do not ask the user for GitHub tokens/);
     assert.match(prompt, createPr ? /Automatic PR creation is enabled/ : /Automatic PR creation is off/);
   }

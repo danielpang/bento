@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
+import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { LocalProcessDriver } from "./local-process.js";
 import { collectExec, isExecTimeout } from "./driver.js";
 
@@ -43,4 +45,24 @@ test("local driver names a timeout in the stream it kills", async () => {
   const result = await collectExec(driver.exec(handle, ["sleep", "5"], { timeoutMs: 100 }));
   assert.ok(isExecTimeout(result.stderr), result.stderr);
   assert.notEqual(result.exitCode, 0);
+});
+
+test("local driver finds a tool on the PATH it spawns with, and only there", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bento-tools-"));
+  await writeFile(join(dir, "fake-agent-cli"), "#!/bin/sh\nexit 0\n");
+  await chmod(join(dir, "fake-agent-cli"), 0o755);
+  await writeFile(join(dir, "not-executable-cli"), "plain text");
+  const before = process.env.PATH;
+  process.env.PATH = `${dir}:${before ?? ""}`;
+  try {
+    const found = await new LocalProcessDriver().checkTools(["fake-agent-cli", "not-executable-cli", "definitely-not-a-real-binary-xyz", "sh"]);
+    assert.deepEqual(found, {
+      "fake-agent-cli": true,
+      "not-executable-cli": false,
+      "definitely-not-a-real-binary-xyz": false,
+      sh: true,
+    });
+  } finally {
+    process.env.PATH = before;
+  }
 });
