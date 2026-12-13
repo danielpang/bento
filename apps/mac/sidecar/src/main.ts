@@ -1,9 +1,10 @@
 import { mkdir } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EmbeddedPostgres, RunningServer } from "@bento/server";
 import { readConfig, type SidecarConfig } from "./config.js";
+import { reservePort } from "./reserve.js";
 import { claimStdout } from "./protocol.js";
 import { ensureStateKey } from "./state-key.js";
 
@@ -36,7 +37,7 @@ async function start(config: SidecarConfig): Promise<void> {
   }
 
   emit({ event: "progress", message: "Setting up the database and starting Bento." });
-  listener = await reserve(config.port);
+  listener = await reservePort(config.port);
   const address = listener.address();
   if (!address || typeof address === "string") throw new Error("Could not open the local server port.");
   const env: Record<string, string> = {
@@ -101,26 +102,6 @@ async function prepareDocker(config: SidecarConfig): Promise<void> {
   } finally {
     clearInterval(ticker);
   }
-}
-
-/** Binds the requested loopback port, or any free one when it is 0 or taken. */
-async function reserve(port: number): Promise<Server> {
-  const http = createServer();
-  const bind = (p: number) =>
-    new Promise<void>((resolve, reject) => {
-      http.once("error", reject);
-      http.listen(p, "127.0.0.1", () => {
-        http.off("error", reject);
-        resolve();
-      });
-    });
-  try {
-    await bind(port);
-  } catch (error) {
-    if (port === 0 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    await bind(0);
-  }
-  return http;
 }
 
 async function shutdown(reason: string, code: number): Promise<void> {
