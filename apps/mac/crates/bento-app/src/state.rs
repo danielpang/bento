@@ -141,6 +141,8 @@ pub struct State {
     pub busy: bool,
     pub toasts: Vec<Toast>,
     next_toast: u64,
+    /// Which example an empty composer shows (`suggestions.rs`).
+    pub suggestion: usize,
     pub conn: Conn,
     pub sessions: sessions::PageState,
     pub artifacts: artifacts::PageState,
@@ -211,6 +213,7 @@ impl State {
             busy: false,
             toasts: Vec::new(),
             next_toast: 0,
+            suggestion: 0,
             conn: Conn::default(),
             sessions: Default::default(),
             artifacts: Default::default(),

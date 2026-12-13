@@ -14,6 +14,7 @@ mod shortcuts;
 mod sidecar;
 mod sparkle;
 mod state;
+mod suggestions;
 mod theme;
 mod updates;
 
@@ -23,7 +24,7 @@ use std::time::Duration;
 use rune::{AppHandle, AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx, Waker};
 use rune_kit::shell;
 
-use state::{NewCard, Phase, Screen, State};
+use state::{Phase, Screen, State};
 
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
@@ -72,7 +73,8 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let carded = screens::card::poll(s, t, tx);
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
-    changed || aged || paged || carded || updated || onboarded
+    let suggested = suggestions::poll(s, t, tx);
+    changed || aged || paged || carded || updated || onboarded || suggested
 }
 
 thread_local! {
@@ -140,11 +142,13 @@ const SCENES: &[pages::Scene] = &[
     ("sidebar-hidden", fixtures::sidebar_hidden),
     ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
+    ("toast-long", fixtures::toast_long),
     ("boot", fixtures::boot),
     ("boot-failed", fixtures::boot_failed),
     ("empty", fixtures::empty),
     ("new-card", fixtures::new_card),
     ("new-card-typed", fixtures::new_card_typed),
+    ("new-card-missing-tool", fixtures::new_card_missing_tool),
     ("boot-cancelled", boot_cancelled),
     ("update-ready", fixtures::update_ready),
     ("update-available", fixtures::update_available),
@@ -171,7 +175,7 @@ fn new_card(s: &mut State, _: &mut Tx) {
     if s.phase == Phase::Ready && s.project.is_some() {
         pages::show(s, Screen::Board);
         if s.new_card.is_none() {
-            s.new_card = Some(NewCard::new());
+            screens::new_card::open(s);
         }
     }
 }

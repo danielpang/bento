@@ -86,19 +86,12 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         Status::Gated => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
         _ => {}
     }
+    // The title and a status in words. The agent's latest line used to sit under the title,
+    // which was noise on a board read at a glance: the drawer is where to read what it said.
     card = card.child(label(c.title.clone(), 13.0, 500.0, t.text).wrap());
-    // A failed card says so with its pill and nothing more: the error is often long, and the
-    // card is no place to read it. The drawer's details show the run's error in full.
-    if !c.note.is_empty() && c.status != Status::Failed {
-        let note = if c.status == Status::Running { mono(c.note.clone(), 11.5, t.dim) } else { label(c.note.clone(), 11.5, 400.0, t.faint) };
-        card = card.child(note.wrap().max_h(48.0));
-    }
     let mut foot = row().w_full().gap(8.0).center_y();
-    let word = pill_word(c.status, c.run_status.is_some());
-    let empty = word.is_none() && !c.stageless && (c.agent.is_empty() || c.agent == l.agent) && c.pr.is_none() && !(c.status == Status::Gated || asks);
-    if let Some(word) = word {
-        foot = foot.child(pill(word, c.status, t));
-    }
+    let pill_status = if asks { Status::Gated } else { c.status };
+    foot = foot.child(pill(pill_word(c.status, c.run_status.is_some(), asks), pill_status, t));
     // A session's agent works with its card in the backlog; the chip says that is on purpose.
     if c.stageless {
         foot = foot.child(no_stage_chip(t));
@@ -119,17 +112,20 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         }
         foot = foot.child(review.key("review"));
     }
-    if empty { card } else { card.child(foot) }
+    card.child(foot)
 }
 
-/// The pill a card carries: idle and failed say so in words. Running and gated cards carry
-/// metal and a Review key, and a finished one sits in Completed, so a pill would repeat them.
-pub fn pill_word(st: Status, has_run: bool) -> Option<&'static str> {
+/// The status a card says in words: whether its agent is running, waiting on a person (an
+/// answer, or a review before the card moves on), failed or done, or has not started.
+pub fn pill_word(st: Status, has_run: bool, asks: bool) -> &'static str {
     match st {
-        Status::Idle if has_run => Some("Idle"),
-        Status::Idle => Some("Not started"),
-        Status::Failed => Some("Failed"),
-        Status::Running | Status::Gated | Status::Succeeded => None,
+        _ if asks => "Waiting for input",
+        Status::Idle if has_run => "Idle",
+        Status::Idle => "Not started",
+        Status::Running => "Running",
+        Status::Gated => "Waiting for input",
+        Status::Failed => "Failed",
+        Status::Succeeded => "Done",
     }
 }
 
@@ -179,12 +175,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn idle_and_failed_cards_say_so_in_words() {
-        assert_eq!(pill_word(Status::Idle, false), Some("Not started"));
-        assert_eq!(pill_word(Status::Idle, true), Some("Idle"));
-        assert_eq!(pill_word(Status::Failed, true), Some("Failed"));
-        for st in [Status::Running, Status::Gated, Status::Succeeded] {
-            assert_eq!(pill_word(st, true), None);
-        }
+    fn every_card_says_its_status_in_words() {
+        assert_eq!(pill_word(Status::Idle, false, false), "Not started");
+        assert_eq!(pill_word(Status::Idle, true, false), "Idle");
+        assert_eq!(pill_word(Status::Running, true, false), "Running");
+        assert_eq!(pill_word(Status::Running, true, true), "Waiting for input");
+        assert_eq!(pill_word(Status::Gated, true, false), "Waiting for input");
+        assert_eq!(pill_word(Status::Failed, true, false), "Failed");
+        assert_eq!(pill_word(Status::Succeeded, true, false), "Done");
     }
 }

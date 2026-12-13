@@ -64,6 +64,7 @@ import {
 } from "@bento/sandbox";
 import { captureJobErrors } from "../analytics.js";
 import type { AppContext, InterruptOutcome } from "../context.js";
+import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import {
   SANDBOX_GONE_AGENT_PREFIX,
   SANDBOX_STOPPED_AGENT_PREFIX,
@@ -797,6 +798,21 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
 
+  // On the local process driver the agent's CLI is the person's own and
+  // nothing installs it, so one that is not on this computer's PATH ends
+  // the run here, in a sentence that says how to install it, rather than
+  // at a spawn that fails with "not found" after "Starting agent.". A
+  // card moving into a stage reaches this with nobody at a composer to
+  // refuse, so the session route's check does not cover it. After the
+  // credentials check, which has always been the first thing a run with
+  // nothing set up says.
+  const absentTool = await missingAgentTool(ctx, driver, profile.cli);
+  if (absentTool) {
+    await finishRun(ctx, runId, { ok: false, error: missingToolMessage(driver.provider, absentTool, profile.cli) }, null);
+    emitBoard("failed");
+    await subject.settle(ctx);
+    return;
+  }
   // Snapshot before the agent touches anything, so this run can be
   // undone wholesale. Drivers without snapshots (Docker) rely on git.
   if (driver.snapshot) {
@@ -1621,7 +1637,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         : toolMissing
           ? {
               ...outcome,
-              error: `${argv[0] ?? profile.cli} is not installed in this sandbox, so the agent never started. Its install did not finish, and the next run installs it again. If it keeps failing, the sandbox cannot reach that CLI's installer.`,
+              error: missingToolMessage(driver.provider, argv[0] ?? profile.cli, profile.cli),
               // Provisioning installs the CLI, so a sandbox without it
               // is the sandbox's failure, not the agent's.
               ...(exitCode === 127 ? { fault: "sandbox" as const } : {}),

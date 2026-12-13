@@ -292,7 +292,7 @@ export function attachLiveConversation(input: {
 
   /** Keeps the process open for `idleSec` for a message, then closes stdin. */
   const hold = async (idleSec: number, notice: string | null): Promise<void> => {
-    if (notice !== null) await input.saySystem(notice);
+    if (notice) await input.saySystem(notice);
     clearIdle();
     idleTimer = setTimeout(() => {
       idleTimer = null;
@@ -429,17 +429,6 @@ export function attachLiveConversation(input: {
 }
 
 /**
- * A wait as a person would say it: whole minutes once it is one, since
- * a local hold is half an hour and "1800 seconds" reads as a mistake.
- */
-export function silenceFor(seconds: number): string {
-  if (seconds === 1) return "1 second";
-  if (seconds < 60 || seconds % 60 !== 0) return `${seconds} seconds`;
-  const minutes = seconds / 60;
-  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
-}
-
-/**
  * A card's conversation: messages park on the feature, the stage's
  * gate decides whether the process waits, and the feature message
  * route delivers through the executor's handle.
@@ -470,12 +459,13 @@ export function cardConversation(
       })
         ? input.idleSec
         : 0,
-    waitingNotice: (seconds) =>
-      `The agent is waiting. Send a message to keep talking in this session. The run ends after ${silenceFor(seconds)} of silence.`,
+    // Nothing is said when the agent waits, or after a stopped turn: to the
+    // person a card is one conversation, and when a run ends under it is
+    // bookkeeping (the next message resumes the same session either way).
+    // The composer and Stop already show that the agent is waiting.
+    waitingNotice: () => "",
     // Every stage, manual or not: the person stopped the turn to redirect it.
     holdAfterInterrupt: () => input.idleSec,
-    interruptedNotice: (seconds) =>
-      `If no follow up message is sent after ${silenceFor(seconds)} the agent run will end. Sending a follow up message will restart the stage.`,
     questions: {
       record: (ask) => recordQuestion(ctx.db, input.runId, ask),
       claimAnswers: () => claimAnswers(ctx.db, input.runId),

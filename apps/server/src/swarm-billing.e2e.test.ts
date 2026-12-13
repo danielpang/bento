@@ -543,7 +543,7 @@ test("an agent that prints the sandbox's words is still billed", async () => {
 
 test("a CLI the sandbox does not have is not billed, and an agent that worked and exited 127 is", async () => {
   const missing = await runPlannerOn([{ kind: "exit", exitCode: 127 }]);
-  assert.match(missing.error ?? "", /is not installed in this sandbox/);
+  assert.match(missing.error ?? "", /is not installed/);
   assert.equal(missing.billable, false);
 
   const worked = await runPlannerOn([
@@ -551,7 +551,7 @@ test("a CLI the sandbox does not have is not billed, and an agent that worked an
     { kind: "stderr", data: "sh: 1: some-tool: not found" },
     { kind: "exit", exitCode: 127 },
   ]);
-  assert.doesNotMatch(worked.error ?? "", /is not installed in this sandbox/);
+  assert.doesNotMatch(worked.error ?? "", /is not installed/);
   assert.equal(worked.billable, true, "the agent ran, so its exit status is the work's");
 });
 

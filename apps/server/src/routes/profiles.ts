@@ -11,15 +11,8 @@ import { parseAgentFile, writeAgentFile } from "../agent-file.js";
 import type { AppContext } from "../context.js";
 import { actor, activeOrg } from "../middleware/actor.js";
 import { tenantDb as db } from "../middleware/tenant.js";
+import { toolAvailability } from "../tool-availability.js";
 import { upsertAgentsFromFile } from "../upsert-agents.js";
-
-/**
- * The probe is a container start, so its answer is held briefly rather
- * than repeated per keystroke. Short enough that installing a tool and
- * reopening the form tells the truth.
- */
-const TOOL_CACHE_MS = 60_000;
-const toolCache = new Map<string, { at: number; value: Record<string, boolean> | null }>();
 
 /** projects.id is a uuid. Anything else must not be sent to Postgres. */
 const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,22 +35,6 @@ async function toolsDriver(ctx: AppContext, c: Context): Promise<SandboxDriver> 
     .limit(1);
   if (!project) return ctx.drivers.default;
   return driverForProject(ctx, project, actor(c));
-}
-
-async function toolAvailability(
-  ctx: AppContext,
-  driver: SandboxDriver,
-  binaries: string[],
-): Promise<Record<string, boolean> | null> {
-  const cached = toolCache.get(driver.provider);
-  if (cached && Date.now() - cached.at < TOOL_CACHE_MS) return cached.value;
-  // A driver with no opinion (a runner's machine is not this one) leaves
-  // the question open rather than guessing.
-  const value = driver.checkTools
-    ? await driver.checkTools(binaries, ctx.env.BENTO_SANDBOX_IMAGE).catch(() => null)
-    : null;
-  toolCache.set(driver.provider, { at: Date.now(), value });
-  return value;
 }
 
 const createProfile = z.object({

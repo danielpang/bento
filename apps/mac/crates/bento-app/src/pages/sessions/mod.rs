@@ -21,7 +21,7 @@ use crate::screens::drawer;
 use crate::state::{Block, Screen, State, Transcript};
 
 pub use scenes::SCENES;
-pub use view::{inspector, toolbar, view};
+pub use view::{inspector, not_installed, toolbar, view};
 
 /// The coding agents a person can pick, as the console lists them (the fake agent left out).
 pub const HARNESSES: &[(&str, &str, &str)] = &[
@@ -353,6 +353,7 @@ pub fn compose(s: &mut State) {
     s.conn.release(Screen::Sessions, Some("run"));
     s.sessions.open = None;
     s.sessions.compose = Some(Compose::new(recent.as_ref().map(|(c, m)| (c.as_str(), m.as_str()))));
+    crate::pages::settings::agents::load_tools(s);
 }
 
 pub fn pick_harness(s: &mut State, label: &str) {
@@ -366,13 +367,15 @@ pub fn pick_harness(s: &mut State, label: &str) {
         if let Some(c) = s.sessions.compose.as_mut() {
             c.model = TextEdit::new(model);
         }
+        crate::pages::settings::agents::load_tools(s);
     }
 }
 
 pub fn start(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
+    let missing = s.sessions.compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
     let Some(c) = s.sessions.compose.as_mut() else { return };
-    if !c.ready() {
+    if !c.ready() || missing {
         return;
     }
     let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None };

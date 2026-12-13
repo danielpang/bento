@@ -41,7 +41,8 @@ glyph!(SESSIONS, "bento-sessions", r#"<path d="M2 3H14V11H7L4 14V11H2Z" stroke="
 glyph!(ARTIFACTS, "bento-artifacts", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 2H9L12 5V14H4Z"/><path d="M9 2V5H12"/></g>"#);
 glyph!(SWARMS, "bento-swarms", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="8" cy="3.5" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/><path d="M8 5V8M8 8L4 10.6M8 8L12 10.6"/></g>"#);
 glyph!(ANALYTICS, "bento-analytics", r#"<path d="M2 14H14M4 11V7M8 11V3M12 11V8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
-glyph!(SETTINGS, "bento-settings", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4"/></g>"#);
+// A gear, eight teeth round a hub: spokes round a dot read as the sun.
+glyph!(SETTINGS, "bento-settings", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M6.52 3.22L6.69 1.53L9.31 1.53L9.48 3.22L10.33 3.58L11.65 2.50L13.50 4.35L12.42 5.67L12.78 6.52L14.47 6.69L14.47 9.31L12.78 9.48L12.42 10.33L13.50 11.65L11.65 13.50L10.33 12.42L9.48 12.78L9.31 14.47L6.69 14.47L6.52 12.78L5.67 12.42L4.35 13.50L2.50 11.65L3.58 10.33L3.22 9.48L1.53 9.31L1.53 6.69L3.22 6.52L3.58 5.67L2.50 4.35L4.35 2.50L5.67 3.58Z"/><circle cx="8" cy="8" r="2.1"/></g>"#);
 
 /// A view's one primary action as an icon: the metal key's shape and height, holding `glyph`.
 /// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.

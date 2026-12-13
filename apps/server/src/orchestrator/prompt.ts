@@ -102,7 +102,7 @@ export function buildStagePrompt(
     );
   }
   lines.push(
-    "Bento's server owns GitHub publication. Commit locally; do not run git push or gh pr create, and do not ask the user for GitHub tokens inside the sandbox.",
+    PUBLISHING,
     stage.createPr
       ? "Automatic PR creation is enabled for this stage. After a successful run, Bento pushes the committed changes and opens or updates the pull requests using its GitHub connection."
       : "Automatic PR creation is off for this stage. To publish, the user can press Create PR on the card or enable automatic PR creation in stage settings.",
@@ -182,6 +182,19 @@ export function buildStagePrompt(
 }
 
 /**
+ * Who pushes. Bento publishes the branch and opens the pull request
+ * itself, so committing is enough; but a person who asks the agent to
+ * push should get a push, not a refusal the agent read into its prompt.
+ * An earlier wording forbade git push outright, and agents answered "I
+ * can't push from here" to the person who had just asked. Only what
+ * actually stops it (no credential in a hosted sandbox, the harness's
+ * own permissions) should. Bento's publish takes a tip the agent pushed
+ * when its own commit already contains it.
+ */
+const PUBLISHING =
+  "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+
+/**
  * The prompt for a session started from the Sessions tab: a person
  * talking to an agent about the project, with no stage behind it.
  *
@@ -220,7 +233,7 @@ export function buildSessionPrompt(
   }
   lines.push(...repositoryInstructions(repositories));
   lines.push(
-    "Bento's server owns GitHub publication. Commit locally; do not run git push or gh pr create, and do not ask the user for GitHub tokens inside the sandbox.",
+    PUBLISHING,
     "Nothing is published automatically from this conversation. When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +
       "; the person opens the pull request with Create PR, on the card or on the Sessions page.",

@@ -99,14 +99,12 @@ export async function prepareRunMcp(
     }
     return none;
   }
-  if (input.driver.provider === "local-process") {
-    if (await hasServers()) {
-      await input.say(
-        "MCP servers are not attached when agents run as a local process, because their config would overwrite your own. Use the Docker driver to attach them.",
-      );
-    }
-    return none;
-  }
+  // A local process agent is the person's own CLI with their own MCP
+  // config, which an attached config would overwrite, so nothing is
+  // attached. Nothing is said either: Bento's own card tools count as
+  // servers, so the note opened every local run's transcript and told
+  // nobody anything they could act on.
+  if (input.driver.provider === "local-process") return none;
   // A locked Modal sandbox has the gateway on its allowlist, so its
   // servers attach as usual. Any other locked network (Docker's, named
   // by the operator) is not known to reach the gateway.

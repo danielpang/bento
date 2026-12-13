@@ -996,9 +996,12 @@ async function commitIsAncestor(
 /**
  * What to do with the tip the remote lists.
  *
- * The first attempt is the lease as it has always been: a recorded
- * tip that disagrees is refused, and a branch Bento has never recorded
- * is updated. A later attempt is the push that just lost the race.
+ * The first attempt is the lease: a branch Bento has never recorded is
+ * updated, and a recorded tip that disagrees is refused unless the
+ * commit being saved already contains it and it descends from the
+ * recorded one. That is the agent pushing its own branch from the
+ * sandbox, which it may do when the person asks; somebody else's
+ * commit is never inside the commit being saved. A later attempt is the push that just lost the race.
  * The new tip is taken only when it is already inside the commit being
  * saved, so the update adds that commit and deletes nothing. With a
  * recorded lease, the new tip also has to descend from it. A reset
@@ -1015,8 +1018,12 @@ async function leaseDecision(input: {
   const { actual, head, recorded, attempt, contains } = input;
   if (actual && actual === head) return "saved";
   if (attempt === 0) {
-    if (recorded && actual && actual !== recorded) return "moved";
-    return "push";
+    if (!recorded || !actual || actual === recorded) return "push";
+    // The agent pushed its own branch (a person asked it to): the tip is
+    // a commit this push already carries, on top of what Bento recorded,
+    // so updating it loses nothing.
+    if ((await contains(actual, head)) && (await contains(recorded, actual))) return "push";
+    return "moved";
   }
   if (!actual) return "push";
   if (recorded && actual === recorded) return "push";

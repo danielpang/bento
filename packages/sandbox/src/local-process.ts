@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { access, constants } from "node:fs/promises";
+import { delimiter, isAbsolute, join } from "node:path";
 import { execTimeoutMessage, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
 
 /**
@@ -29,24 +31,18 @@ export class LocalProcessDriver implements SandboxDriver {
   }
 
   /**
-   * There is no sandbox here, so the question is simply what is on this
-   * machine's PATH. A login shell, because that is where the agent
-   * installers put themselves.
+   * There is no sandbox here, so the question is simply whether the
+   * agent's executable is on the PATH `exec` will spawn it with: this
+   * server's own. It used to ask a login shell, which could disagree
+   * with the process in either direction, and a "yes" from it was
+   * followed by a spawn that could not find the CLI. Local Bento's
+   * launchers (the Mac app's sidecar, the desktop app) already start the
+   * server with the login shell's PATH, so this is the same answer a
+   * terminal gives, read without starting a shell per tool.
    */
-  async checkTools(binaries: readonly string[]): Promise<Record<string, boolean> | null> {
-    const entries = await Promise.all(
-      binaries.map(
-        (binary) =>
-          new Promise<[string, boolean]>((resolve) => {
-            // The name is an argument, never part of the script: a
-            // shell needs to run at all only because command -v is a
-            // builtin.
-            const probe = spawn("sh", ["-lc", 'command -v "$1"', "sh", binary], { stdio: "ignore" });
-            probe.on("error", () => resolve([binary, false]));
-            probe.on("close", (code) => resolve([binary, code === 0]));
-          }),
-      ),
-    );
+  async checkTools(binaries: readonly string[]): Promise<Record<string, boolean>> {
+    const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+    const entries = await Promise.all(binaries.map(async (binary) => [binary, await onPath(binary, dirs)] as const));
     return Object.fromEntries(entries);
   }
 
@@ -134,4 +130,18 @@ export class LocalProcessDriver implements SandboxDriver {
   async destroy(): Promise<void> {
     // Nothing persistent to clean up.
   }
+}
+
+/** Whether `binary` names an executable file in one of `dirs` (or is a path to one). */
+async function onPath(binary: string, dirs: readonly string[]): Promise<boolean> {
+  const executable = (path: string) =>
+    access(path, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+  if (binary.includes("/")) return isAbsolute(binary) ? executable(binary) : false;
+  for (const dir of dirs) {
+    if (await executable(join(dir, binary))) return true;
+  }
+  return false;
 }

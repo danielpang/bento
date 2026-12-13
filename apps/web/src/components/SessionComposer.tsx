@@ -1,8 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { BentoClient } from "@bento/api-client";
+import type { AgentTool, BentoClient } from "@bento/api-client";
 import { MODEL_GUIDANCE, checkAgentPairing, modelStringFor, providersForCli, sessionTitle, type AgentCli, type CatalogProvider } from "@bento/core";
 import { growComposer, SendMark } from "./ChatComposer.js";
+import { CARD_SUGGESTIONS, SESSION_SUGGESTIONS, useRotatingSuggestion } from "./composer-suggestions.js";
 import { CheckMark } from "./SwarmMarks.js";
 import { DropdownMark } from "./DropdownMark.js";
 import { PREVIEW_TOOLS } from "./ui.js";
@@ -105,6 +106,8 @@ export function SessionComposer({
     growComposer(input.current);
   }, [prompt]);
 
+  const suggestion = useRotatingSuggestion(card ? CARD_SUGGESTIONS : SESSION_SUGGESTIONS, prompt === "" && !busy);
+
   const [listed, setListed] = useState<{ cli: AgentCli; providers: CatalogProvider[] } | null>(null);
   useEffect(() => {
     let current = true;
@@ -120,8 +123,26 @@ export function SessionComposer({
     () => modelOptionsFor(cli, listed?.cli === cli ? listed.providers : undefined),
     [cli, listed],
   );
+  /*
+   * Whether the machine that runs agents has each CLI, asked again when
+   * the harness changes so a tool installed a moment ago reads as there.
+   * A harness it does not have is said here, before anything is sent,
+   * instead of by a run that boots and then cannot start the agent.
+   */
+  const [tools, setTools] = useState<AgentTool[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    client
+      .listAgentTools()
+      .then((answer) => current && setTools(answer))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [client, cli]);
+  const missingTool = startNow ? (tools?.find((tool) => tool.cli === cli && tool.installed === false) ?? null) : null;
   const harness = HARNESSES.find((h) => h.value === cli);
-  const ready = !busy && prompt.trim() !== "" && (!startNow || model.trim() !== "");
+  const ready = !busy && !missingTool && prompt.trim() !== "" && (!startNow || model.trim() !== "");
   const modifier = sendModifierName(isApplePlatform());
 
   const pickCli = (next: AgentCli) => {
@@ -224,11 +245,7 @@ export function SessionComposer({
             value={prompt}
             autoFocus
             disabled={busy}
-            placeholder={
-              card
-                ? "Add a rate limit to the public API. Which endpoints, the limits, and what to leave alone."
-                : "Where does the login flow live, and why does it redirect twice?"
-            }
+            placeholder={suggestion}
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={onKey}
           />
@@ -236,6 +253,23 @@ export function SessionComposer({
           {error && (
             <div className="swarm-composer-notes">
               <span className="error" role="alert">{error}</span>
+            </div>
+          )}
+
+          {missingTool && (
+            <div className="swarm-composer-notes session-composer-missing" role="status">
+              <span>
+                {missingTool.label} is not installed where Bento runs agents, so it cannot start.{" "}
+                {missingTool.installCommand && missingTool.installCommand !== "true" ? (
+                  <>
+                    Install it with <code>{missingTool.installCommand}</code>, or pick another harness.
+                  </>
+                ) : (
+                  <>
+                    <a href={missingTool.installUrl} target="_blank" rel="noreferrer">Install it</a>, or pick another harness.
+                  </>
+                )}
+              </span>
             </div>
           )}
 

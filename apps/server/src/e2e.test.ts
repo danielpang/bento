@@ -1260,7 +1260,7 @@ test("a live session stays open after a turn so a later message needs no second 
     assert.match(transcript, /you> keep going/);
     const turns = transcript.match(/\[done/g)?.length ?? 0;
     assert.equal(turns >= 2, true, "the later message produced a second turn");
-    assert.match(transcript, /The agent is waiting/);
+    assert.doesNotMatch(transcript, /The agent is waiting|run ends after/, "a card is one conversation: the hold is not narrated");
   } finally {
     ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
   }
@@ -1316,7 +1316,7 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
 
     // Waiting for the person now: a second Stop has nothing to stop, and says so.
     const waitUntil = Date.now() + 30_000;
-    while (!/If no follow up message is sent/.test(await (await app.request(`/api/runs/${first.id}/transcript`)).text())) {
+    while (!turns.includes("waiting")) {
       assert.ok(Date.now() < waitUntil, "the interrupted turn ended");
       await new Promise((r) => setTimeout(r, 100));
     }
@@ -1332,7 +1332,7 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
     assert.equal(run.cliSessionId, "fake-live-1", "the session the next message continues");
     const transcript = await (await app.request(`/api/runs/${first.id}/transcript`)).text();
     assert.match(transcript, /\[turn stopped\]/);
-    assert.match(transcript, /If no follow up message is sent after 3 seconds the agent run will end\. Sending a follow up message will restart the stage\./);
+    assert.doesNotMatch(transcript, /agent run will end/, "a stopped turn does not narrate the run's end");
     assert.match(transcript, /Session paused\. Your next message will resume it\./);
     assert.doesNotMatch(transcript, /\[failed/);
     const after = await json<{ currentStageId: string | null }>(await app.request(`/api/features/${feature.id}`));
@@ -6550,6 +6550,51 @@ test("a card's first push is its lease even when GitHub refused the pull request
   const retry = await publishFeatureBranches(ctx.db, refusing, plan, { remoteUrl: () => bare });
   assert.match(retry.failures[0]?.reason ?? "", /moved on GitHub since Bento last pushed it/);
   assert.equal((await run("git", ["-C", bare, "rev-parse", branch])).stdout.trim(), theirHead, "their commit is kept");
+});
+
+test("a branch the agent pushed itself is published over, because Bento's commit already holds it", { timeout: 90_000 }, async () => {
+  const bare = await mkdtemp(path.join(tmpdir(), "bento-remote-agent-push-"));
+  await run("git", ["-C", bare, "init", "--bare", "-b", "main"]);
+  const work = await fixtureRepo("publishing-agent-push");
+  await run("git", ["-C", work, "push", bare, "main"]);
+  const branch = "feature/agent-push";
+  const commit = async (file: string) => {
+    await writeFile(path.join(work, file), `${file}\n`);
+    await run("git", ["-C", work, "add", "-A"]);
+    await run("git", ["-C", work, "-c", "user.email=test@bento.dev", "-c", "user.name=test", "commit", "-qm", file]);
+  };
+  await run("git", ["-C", work, "checkout", "-q", "-b", branch]);
+  await commit("first.md");
+
+  const { project } = await setupProject("Agent push");
+  const feature = await createFeature(project.id, "Agent push");
+  const plan = {
+    featureId: feature.id,
+    featureTitle: "Agent push",
+    branch,
+    repositories: [{ id: null, name: "app", repoUrl: "https://github.com/acme/app", defaultBranch: "main", worktreePath: work }],
+  };
+  const github = {
+    async pushToken() {
+      return "not used by a path remote";
+    },
+    async ensurePullRequest() {
+      return { prNumber: 15, url: "https://github.com/acme/app/pull/15" };
+    },
+  };
+  const first = await publishFeatureBranches(ctx.db, github, plan, { remoteUrl: () => bare });
+  assert.deepEqual(first.failures, []);
+
+  // The person asks the agent to push: it pushes its branch from the
+  // sandbox, then keeps working.
+  await commit("second.md");
+  await run("git", ["-C", work, "push", "-q", bare, branch]);
+  await commit("third.md");
+  const head = (await run("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
+
+  const second = await publishFeatureBranches(ctx.db, github, plan, { remoteUrl: () => bare });
+  assert.deepEqual(second.failures, [], "the agent's own push is not somebody else's commit");
+  assert.equal((await run("git", ["-C", bare, "rev-parse", branch])).stdout.trim(), head);
 });
 
 test("publish succeeds when the feature branch forked before main moved forward", { timeout: 90_000 }, async () => {

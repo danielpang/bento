@@ -11787,6 +11787,17 @@ a.hours-person-name:hover {
   line-height: 1.45;
 }
 
+/* A harness the agent machine does not have, said before anything is sent. */
+.session-composer-missing {
+  color: var(--gated, var(--text-dim));
+}
+
+.session-composer-missing code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* The goal's length note is always in the document, for the field's
    description; the block takes no room while it has nothing to say. */
 .swarm-composer-notes[data-empty] {
