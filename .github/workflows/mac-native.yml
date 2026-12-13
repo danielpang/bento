@@ -185,7 +185,8 @@ jobs:
           # The server stops when its stdin closes.
           sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
           for _ in $(seq 1 120); do
-            if curl -fsS "http://127.0.0.1:$BENTO_SIDECAR_PORT/api/health" > /dev/null 2>&1; then
+            # A bounded request, so one that is never answered cannot outlast the step.
+            if curl -fsS --max-time 5 "http://127.0.0.1:$BENTO_SIDECAR_PORT/api/health" > /dev/null 2>&1; then
               echo 'The signed local server started.'
               pkill -f "sleep 280" || true
               wait || true
