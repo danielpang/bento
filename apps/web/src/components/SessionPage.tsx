@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@bento/api-client";
 import type { AgentProfile, AgentRun, BentoClient, Feature, FeatureChanges, FeatureEvent, Stage } from "@bento/api-client";
+import { AgentMark, harnessName } from "./AgentMark.js";
 import { AgentSession } from "./AgentSession.js";
 import { ChatSkeleton } from "./Skeleton.js";
 import { DiffReview, type LineQuote } from "./DiffReview.js";
@@ -198,10 +199,20 @@ export function SessionPage({
     runs: feature.runs,
   });
 
+  // Newest first, as AgentSession reads them.
+  const latestRun = feature.runs[0];
+  const latestProfile = latestRun ? profiles.find((p) => p.id === latestRun.agentProfileId) : undefined;
+
   return (
     <div className={hasDiff ? "session-page session-page-review" : "session-page"}>
       <header className="session-head">
         <h1 title={feature.title}>{feature.title}</h1>
+        {latestProfile && (
+          <span className="chip agent-chip" title={`${harnessName(latestProfile.cli)} on ${latestProfile.model}`}>
+            <AgentMark cli={latestProfile.cli} decorative />
+            {harnessName(latestProfile.cli)} · {latestProfile.model}
+          </span>
+        )}
         <span className="chip" data-status={feature.status}>
           {feature.status === "done" ? "completed" : feature.status === "gated" ? "pending approval" : feature.status}
         </span>

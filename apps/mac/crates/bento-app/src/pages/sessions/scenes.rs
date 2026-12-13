@@ -48,9 +48,10 @@ fn iso(ago: i64) -> String {
 }
 
 fn session(id: &str, title: &str, status: &str, agent: &str, ago: i64, runs: u64, cost: Option<f64>) -> ProjectSession {
+    let cli = match id { "contributing" => "codex", "events" => "opencode", "copy" => "pi", "launcher" => "cursor", _ => "claude-code" };
     serde_json::from_value(json!({
         "featureId": id, "title": title, "runCount": runs, "totalCostUsd": cost,
-        "latestRun": {"id": format!("run-{id}"), "status": status, "agentProfileId": "engineer", "queuedAt": iso(ago), "agentName": agent, "agentCli": "claude-code", "agentModel": "claude-sonnet-5"}
+        "latestRun": {"id": format!("run-{id}"), "status": status, "agentProfileId": "engineer", "queuedAt": iso(ago), "agentName": agent, "agentCli": cli, "agentModel": "claude-sonnet-5"}
     }))
     .unwrap()
 }
