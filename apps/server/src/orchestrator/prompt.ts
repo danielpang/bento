@@ -192,7 +192,19 @@ export function buildStagePrompt(
  * when its own commit already contains it.
  */
 const PUBLISHING =
-  "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+  "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. Once the card has a pull request, Bento pushes your new commits to it each time you finish a turn. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+
+/**
+ * Said again on every resumed turn of a card's session. A resumed
+ * session keeps the prompt it was started with, so a session begun
+ * under an older publishing rule keeps obeying it: after the rule
+ * stopped forbidding git push, an agent resumed from before the change
+ * still answered a person's "push it" with "this sandbox forbids git
+ * push, the server will update the pull request", quoting its first
+ * prompt. One sentence per run is the price of the rule being the
+ * current one.
+ */
+export const PUBLISHING_REMINDER = `How publishing works now, in place of anything said about it earlier in this conversation: ${PUBLISHING}`;
 
 /**
  * The prompt for a session started from the Sessions tab: a person
@@ -234,9 +246,9 @@ export function buildSessionPrompt(
   lines.push(...repositoryInstructions(repositories));
   lines.push(
     PUBLISHING,
-    "Nothing is published automatically from this conversation. When you change code, commit it with a descriptive message" +
+    "Nothing from this conversation is published until the person opens a pull request with Create PR, on the card or on the Sessions page. When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +
-      "; the person opens the pull request with Create PR, on the card or on the Sessions page.",
+      ".",
   );
   if (cardTools) {
     lines.push(

@@ -12,6 +12,8 @@ The base branch is set when a repository is added, in the console (or the Mac ap
 
 The **Create PR** button in the card drawer publishes current commits without waiting for the stage to complete.
 
+Once a card has a pull request, however it was opened (a stage, or **Create PR** on a card or a session), every later commit goes to it: Bento pushes the branch each time the agent finishes a turn, and again when the run ends. It updates only the pull requests the card already has, and opens none in a repository that has none. Before that, a session's commits stay in its sandbox until you press **Create PR**.
+
 The card lists open pull requests by repository. Multi-repo cards require a PR in each repo for completion gates (`checks_pass`, `pr_comments_resolved`). Untouched repositories are skipped. Turn the flag off on a stage (an investigation stage, say) to keep its work in the worktree only.
 
 ## Idle cards

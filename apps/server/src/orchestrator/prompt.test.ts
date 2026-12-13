@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { features, stages } from "@bento/db";
-import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt } from "./prompt.js";
+import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER } from "./prompt.js";
 import { SESSION_TITLE_MAX, isSessionCard, sessionTitle } from "./session-card.js";
 
 type Feature = typeof features.$inferSelect;
@@ -139,6 +139,13 @@ test("stage prompts describe server-owned publication and the actual automatic P
   }
 });
 
+test("a resumed session is told the current publishing rule, in place of the one it started with", () => {
+  assert.match(PUBLISHING_REMINDER, /in place of anything said about it earlier/);
+  assert.match(PUBLISHING_REMINDER, /If the person asks you to push, push this branch/);
+  assert.match(PUBLISHING_REMINDER, /Bento pushes your new commits to it each time you finish a turn/);
+  assert.doesNotMatch(PUBLISHING_REMINDER, /do not run git push/);
+});
+
 /**
  * A session from the Sessions tab has no stage, so its agent must not be
  * told about one: no stage goal, no write-up file, and no promise of an
@@ -152,7 +159,7 @@ test("a session's prompt names no stage and promises no automatic pull request",
   );
   assert.doesNotMatch(prompt, /stage/i);
   assert.doesNotMatch(prompt, /docs\/bento/);
-  assert.match(prompt, /Nothing is published automatically/);
+  assert.match(prompt, /Nothing from this conversation is published until the person opens a pull request/);
   assert.match(prompt, /The repository is checked out at \/workspace\/api/);
   assert.match(prompt, /Check your work by running: pnpm test/);
   assert.match(prompt, /Never merge into main or master/);

@@ -42,6 +42,7 @@ import pg from "pg";
 import { createApp } from "./app.js";
 import { DiskArtifactStore } from "./artifact-store.js";
 import { publishFeatureBranches, resolvePublishBaseSha } from "./orchestrator/publish.js";
+import { pushToOpenPullRequests } from "./orchestrator/pull-request-follow-up.js";
 import { linkGitHubRemotes } from "./orchestrator/repo-remote.js";
 import { SecretBox } from "./secrets.js";
 import { ensureLocalUser, type AppContext } from "./context.js";
@@ -6595,6 +6596,74 @@ test("a branch the agent pushed itself is published over, because Bento's commit
   const second = await publishFeatureBranches(ctx.db, github, plan, { remoteUrl: () => bare });
   assert.deepEqual(second.failures, [], "the agent's own push is not somebody else's commit");
   assert.equal((await run("git", ["-C", bare, "rev-parse", branch])).stdout.trim(), head);
+});
+
+test("a card that already has a pull request gets each follow-up commit pushed to it, and a card without one gets nothing", { timeout: 90_000 }, async () => {
+  const bare = await mkdtemp(path.join(tmpdir(), "bento-remote-follow-up-"));
+  await run("git", ["-C", bare, "init", "--bare", "-b", "main"]);
+  const work = await fixtureRepo("publishing-follow-up");
+  await run("git", ["-C", work, "push", bare, "main"]);
+  const branch = "feature/follow-up";
+  const commit = async (file: string) => {
+    await writeFile(path.join(work, file), `${file}\n`);
+    await run("git", ["-C", work, "add", "-A"]);
+    await run("git", ["-C", work, "-c", "user.email=test@bento.dev", "-c", "user.name=test", "commit", "-qm", file]);
+  };
+  await run("git", ["-C", work, "checkout", "-q", "-b", branch]);
+  await commit("first.md");
+
+  const { project } = await setupProject("Follow-up push");
+  const feature = await createFeature(project.id, "Follow-up push");
+  const github = {
+    async pushToken() {
+      return "not used by a path remote";
+    },
+    async ensurePullRequest() {
+      return { prNumber: 15, url: "https://github.com/acme/app/pull/15" };
+    },
+  };
+  const said: string[] = [];
+  const target = {
+    feature: { id: feature.id, title: "Follow-up push", organizationId: null },
+    publisher: github as never,
+    branch,
+    repoRows: [
+      { id: null, name: "app", repoUrl: "https://github.com/acme/app", githubRepoId: null, defaultBranch: "main" },
+    ] as never,
+    prepared: [{ name: "app", localPath: work, worktreePath: work }],
+    handle: { externalId: "host", provider: "local-process", workdir: work },
+    driver: {},
+    say: async (text: string) => {
+      said.push(text);
+    },
+  };
+  const remoteHead = async () => (await run("git", ["-C", bare, "rev-parse", "--verify", "-q", branch]).catch(() => ({ stdout: "" }))).stdout.trim();
+
+  // No pull request yet (a session nobody pressed Create PR on): the
+  // commit stays where it is.
+  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
+  assert.equal(await remoteHead(), "", "nothing is opened for a card without a pull request");
+  assert.deepEqual(said, []);
+
+  // The person presses Create PR.
+  const opened = await publishFeatureBranches(ctx.db, github, {
+    featureId: feature.id,
+    featureTitle: "Follow-up push",
+    branch,
+    repositories: [{ id: null, name: "app", repoUrl: "https://github.com/acme/app", defaultBranch: "main", worktreePath: work }],
+  }, { remoteUrl: () => bare });
+  assert.deepEqual(opened.failures, []);
+
+  // The agent commits a follow-up, and its turn ends.
+  await commit("second.md");
+  const head = (await run("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
+  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
+  assert.equal(await remoteHead(), head, "the follow-up commit is on the pull request's branch");
+  assert.deepEqual(said, ["Pushed the new commits to pull request #15: https://github.com/acme/app/pull/15"]);
+
+  // A turn that committed nothing says nothing.
+  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
+  assert.equal(said.length, 1, "nothing new, nothing said");
 });
 
 test("publish succeeds when the feature branch forked before main moved forward", { timeout: 90_000 }, async () => {

@@ -79,6 +79,7 @@ import { isBillable, provisionFault, type RunFault } from "./run-fault.js";
 import { githubConnectionFor, reviewForBranch } from "../github.js";
 import { createRepositorySeed, publishFeatureBranches } from "./publish.js";
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
+import { publishableRepositories, pushAfterEachTurn, pushToOpenPullRequests, settleTurnPushes, type CardPublishTarget } from "./pull-request-follow-up.js";
 import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
 import { recoverAncestryPublishFailures } from "./rebase-run.js";
@@ -94,7 +95,7 @@ import { reportSandboxReady, runOwnerProperties, type SandboxOrigin, type Sandbo
 export { sandboxProvisionConflict } from "./sandbox-provision.js";
 import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailable, type ProvisionDrivers } from "./sandbox-driver.js";
 import { evaluateFeatureGate } from "./gate-evaluator.js";
-import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, repositoryInstructions } from "./prompt.js";
+import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
 import {
   buildPlannerPrompt,
@@ -1000,7 +1001,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    * for delivery.
    */
   if (live && liveChannel && wire) {
-    const conversation = await liveConversationFor(ctx, subject, driver);
+    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver), {
+      publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
+    });
     const liveHold = attachLiveConversation({
       runId,
       wire,
@@ -1451,6 +1454,9 @@ function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversati
  */
 async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Promise<void> {
   const { driver, runId, subject, repoRows, prepared, handle, branch, publisher, argv, result, emitBoard } = settlement;
+  // A push a finished turn started holds the branch's lease; the run's
+  // own publish below takes it after, never beside it.
+  await settleTurnPushes(runId);
   const { profile } = subject;
   const runRole = subject.run.role;
   const saySystem = (text: string) =>
@@ -1731,24 +1737,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     }
     if (mustPublish && publisher) {
       const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
-      const publishables = repoRows.map((row) => {
-        const preparedRepo = prepared.find((p) => p.name === row.name);
-        const githubRepoId = row.githubRepoId ? Number(row.githubRepoId) : undefined;
-        return {
-          id: row.id,
-          name: row.name,
-          repoUrl: row.repoUrl,
-          githubRepoId: Number.isSafeInteger(githubRepoId) ? githubRepoId! : null,
-          defaultBranch: row.defaultBranch,
-          ...(preparedRepo ? { worktreePath: preparedRepo.worktreePath } : {}),
-          ...(settlement.driver.exportRepository
-            ? {
-                exportBundle: () =>
-                  settlement.driver.exportRepository!(handle, row.name, row.defaultBranch),
-              }
-            : {}),
-        };
-      });
+      const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
         featureId: feature.id,
         featureTitle: feature.title,
@@ -1813,6 +1802,24 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
             : wording.noCommits,
         );
       }
+    }
+    // A card that already has a pull request gets its new commits on it,
+    // whatever opened it (Create PR on a session, or an earlier stage):
+    // the person chose to publish this branch when it opened.
+    if (!mustPublish && runRole === "stage") {
+      await pushToOpenPullRequests(ctx, {
+        feature,
+        publisher,
+        branch,
+        repoRows,
+        prepared,
+        handle,
+        driver: settlement.driver,
+        say: saySystem,
+      }).catch((err: unknown) => {
+        console.warn(`could not push run ${runId}'s commits to its pull request:`, err);
+        ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "run_push" });
+      });
     }
     // Written into the transcript so the outcome is visible where the
     // run is read, rather than only in the server's own log.
@@ -1983,6 +1990,24 @@ async function liveConversationFor(
   return swarmLiveConversation(ctx, subject, driver.provider);
 }
 
+/**
+ * A card stage run's conversation, with its commits pushed to the
+ * card's open pull requests each time a turn ends (see
+ * pull-request-follow-up.ts). Swarm runs, judges and rebases are left
+ * as they are: a swarm publishes through its merge queue, and the
+ * other two publish, or do not, as their run ends.
+ */
+function withTurnPush(
+  ctx: AppContext,
+  runId: string,
+  subject: RunSubject,
+  conversation: LiveConversation | null,
+  target: Omit<CardPublishTarget, "feature">,
+): LiveConversation | null {
+  if (!conversation || subject.kind !== "pipeline" || subject.run.role !== "stage") return conversation;
+  return pushAfterEachTurn(ctx, runId, conversation, { ...target, feature: subject.feature });
+}
+
 async function buildRunCommand(
   ctx: AppContext,
   input: {
@@ -2079,7 +2104,14 @@ async function buildRunCommand(
         : false,
   });
 
-  const prompt = [basePrompt, resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", input.setupWarning ?
+  // A resumed card session keeps the prompt it started with, publishing
+  // rule included; a carried one was just handed the stage prompt, which
+  // states the rule already.
+  const publishingReminder =
+    resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
+      ? PUBLISHING_REMINDER
+      : "";
+  const prompt = [basePrompt, resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // The org's MCP gateway flags follow the profile's own extra args, so
@@ -4071,7 +4103,9 @@ async function resumeInterruptedRun(
   // The same conversation the first life had, for the reason the first
   // run attaches one: it is what ends the process.
   if (live && liveChannel && wire) {
-    const conversation = await liveConversationFor(ctx, subject, driver);
+    const conversation = withTurnPush(ctx, run.id, subject, await liveConversationFor(ctx, subject, driver), {
+      publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
+    });
     liveSession = attachLiveConversation({
       runId: run.id,
       wire,
