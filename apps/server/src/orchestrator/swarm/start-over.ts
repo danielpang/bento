@@ -8,22 +8,13 @@ import { enqueueSwarmTick } from "./coordinator.js";
 import { reactivateSwarmForRetry } from "./task-actions.js";
 
 /**
- * Starting a task over, after the request that asked for it.
- *
- * A person's Retry task, or Bento's own once a task's sandbox has
- * failed past its restarts, marks the task `startingOver` and queues
- * this. The job takes the old machine down (and the branch from a host
- * checkout), and only then clears the mark, which is what lets the
- * coordinator put a new agent on the task, in a new machine cut from
- * the swarm's branch. Done inline in the request, a slow provider
- * timed the request out after the agent had already been stopped.
- *
- * The branch is not lost by this: every worker run pushed it to
- * GitHub when it ended.
+ * Starting a task over, as a job: the task is marked `startingOver`, the job
+ * takes its old machine down (and the branch from a host checkout), then
+ * clears the mark so the coordinator can put a new agent on it. Inline, a
+ * slow provider timed the request out.
  */
 export const SWARM_START_OVER_QUEUE = "swarm.task-start-over";
 
-/** How many times a machine that will not go is tried before the task is failed instead. */
 export const MAX_START_OVER_ATTEMPTS = 5;
 
 const startOverWorkers = new WeakSet<object>();
@@ -55,10 +46,8 @@ export async function enqueueTaskStartOver(ctx: AppContext, taskId: string): Pro
 }
 
 /**
- * Every task of a swarm still marked as starting over gets its job.
- * Asked after each tick, so a job a restart lost is asked for again
- * rather than leaving the task waiting forever; the singleton key keeps
- * a job already waiting from being queued twice.
+ * Asked after each tick, so a job a restart lost is queued again; the
+ * singleton key prevents duplicates.
  */
 export async function resumeStartOvers(ctx: AppContext, swarmId: string): Promise<void> {
   const waiting = await ctx.db
@@ -76,15 +65,15 @@ export async function performTaskStartOver(ctx: AppContext, taskId: string): Pro
   try {
     await discardSwarmTaskWork(ctx, { swarmTaskId: task.id, branch: task.branchName });
   } catch (err) {
-    // An agent still in the machine: ask again later, the reap's own way.
+    // An agent is still in the machine: ask again later.
     if (err instanceof SandboxReapDeferred) throw err;
     const attempts = ((task.flags as StartOverFlags).startOverAttempts ?? 0) + 1;
     if (attempts < MAX_START_OVER_ATTEMPTS) {
       await setFlags(ctx, task.id, { startOverAttempts: attempts });
       throw err;
     }
-    // The machine will not go. The task fails with a sentence a person
-    // can act on, rather than saying "restarting" forever.
+    // The machine will not go, so the task fails with a sentence a person can
+    // act on.
     await ctx.db
       .update(swarmTasks)
       .set({
@@ -111,16 +100,8 @@ export async function performTaskStartOver(ctx: AppContext, taskId: string): Pro
 }
 
 /**
- * A swarm that failed while this task was starting over is running
- * again now that the task can start.
- *
- * A failed swarm spawns nothing, and a tick that read the task as
- * waiting beside a failed sibling (before the rollup counted a task
- * starting over as in flight, or in a tick that raced the restart) had
- * written the swarm failed: the task this job just cleared would then
- * sit assigned with nothing that would ever start it. Only a failed
- * swarm. reactivateSwarmForRetry also resumes a person's pause, and a
- * restart Bento started by itself is not a person resuming anything.
+ * A swarm that was written failed while this task was starting over runs
+ * again now. Only a failed swarm: this must not resume a person's pause.
  */
 async function reactivateFailedSwarm(ctx: AppContext, swarmId: string): Promise<void> {
   const [swarm] = await ctx.db

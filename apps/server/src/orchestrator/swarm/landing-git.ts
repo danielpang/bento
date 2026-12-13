@@ -9,83 +9,44 @@ import type { RepositoryBundle } from "@bento/sandbox";
 const exec = promisify(execFile);
 
 /**
- * Putting one worker's branch onto the swarm's branch.
- *
- * This is the whole of the dangerous part of a swarm, so it is its own
- * module with no database in it: everything here takes paths and branch
- * names and returns what happened, which is what lets it be driven
- * against real repositories in a test rather than against a stub that
- * always merges cleanly. A stub is never in conflict, and conflict is
- * the case that matters.
- *
- * Three rules shape it.
- *
- * The work happens in a checkout the server made and nothing else has
- * touched. Rebasing inside the worker's own sandbox would mean
- * resolving a conflict with the agent's hands on the tree, and
- * rebasing inside the swarm's would mean a failed landing leaving the
- * planner's checkout mid rebase. The temporary checkout is thrown away
- * either way, so a failure leaves nothing to clean up.
- *
- * The swarm's branch only ever moves forward, and only by fast
- * forward. The new head is built in the temporary checkout on top of
- * the swarm's current head, and then the swarm's own checkout is asked
- * to fast forward onto it. If the swarm's branch moved in between, the
- * fast forward fails and the landing is retried against the new head
- * rather than overwriting whatever moved it. That is the compare and
- * swap; there is no force push anywhere in this file.
- *
- * Nothing here runs the repository's own commands. The code being
- * landed was written by an agent, and running its test command on the
- * host would execute agent-authored code as the server. Tests run in
- * the swarm's sandbox, after the fast forward and before the landing
- * is called good; see landing.ts.
+ * Putting one worker's branch onto the swarm's branch. No database here, so
+ * it is tested against real repositories, where conflicts happen. The work is
+ * done in a temporary checkout. The swarm's branch only moves by fast forward
+ * from the head the landing was built on (the compare and swap); nothing is
+ * force pushed. The repository's own commands never run here: that would
+ * execute agent-written code as the server.
  */
 
 export interface LandRequest {
   /**
-   * The repository whose object store holds both branches.
-   *
-   * One store, because a worker's checkout is a worktree of the same
-   * repository the swarm's is: that is what makes the worker's commits
-   * reachable here without a bundle or a remote.
+   * One object store holds both branches: a worker's checkout is a worktree
+   * of the same repository.
    */
   repoPath: string;
-  /** The swarm's own checkout, which is where the fast forward happens. */
   swarmWorktree: string;
   swarmBranch: string;
   workerBranch: string;
   policy: LandingPolicy;
-  /** The message a merge landing's own commit gets. */
   mergeMessage: string;
-  /** Names this landing's temporary ref, so two cannot collide. */
+  /** Names this landing's temporary ref. */
   landingId: string;
 }
 
 export type LandOutcome =
-  /** The swarm's branch now contains the worker's work. */
   | { ok: true; base: string; head: string; commits: number }
-  /** The worker committed nothing. There is nothing to land and nothing wrong. */
+  /** The worker committed nothing. */
   | { ok: false; reason: "empty" }
   /** Git could not reconcile the two. A resolver or a person decides. */
   | { ok: false; reason: "conflict"; detail: string }
-  /**
-   * Something that will not be true next time refused the fast
-   * forward: the swarm's branch moved while this was being built, or
-   * its checkout was locked by the agent working in it. Try again.
-   */
+  /** The swarm's branch moved, or its checkout was locked. Try again. */
   | { ok: false; reason: "moved"; detail: string }
-  /**
-   * Anything else, which is anything a retry cannot get past: a missing
-   * branch, a swarm checkout that is dirty or detached, a full disk.
-   */
+  /** Anything a retry cannot get past. */
   | { ok: false; reason: "error"; detail: string };
 
 export type BundleLandOutcome =
   | { ok: true; base: string; head: string; commits: number; bundle: RepositoryBundle | null }
   | Exclude<LandOutcome, { ok: true }>;
 
-/** Where a landing parks the commit it built, until the fast forward takes it. */
 function landingRef(landingId: string): string {
   return `refs/bento/landing/${landingId}`;
 }
@@ -95,17 +56,13 @@ async function git(cwd: string, args: string[]): Promise<string> {
     maxBuffer: 32 * 1024 * 1024,
     env: {
       ...process.env,
-      // A landing makes commits (a merge, or a rebase that has to
-      // rewrite one), and git refuses to make any without an identity.
-      // The server's, not the worker's: the authorship of the worker's
-      // own commits is preserved by the rebase, and this only names
-      // whoever performed the landing.
+      // A landing makes commits, and git needs an identity. The worker's
+      // authorship is preserved by the rebase.
       GIT_AUTHOR_NAME: "Bento",
       GIT_AUTHOR_EMAIL: "bento@localhost",
       GIT_COMMITTER_NAME: "Bento",
       GIT_COMMITTER_EMAIL: "bento@localhost",
-      // Nothing here should ever wait for a person: no editor, no
-      // credential prompt, no pager.
+      // Never wait for a person: no editor, credential prompt, or pager.
       GIT_TERMINAL_PROMPT: "0",
       GIT_EDITOR: "true",
       GIT_PAGER: "cat",
@@ -120,36 +77,17 @@ function detailOf(err: unknown): string {
 }
 
 /**
- * Whether a failed rebase or merge failed because of a conflict, as
- * opposed to because something is broken.
- *
- * The distinction decides what happens next: a conflict starts a
- * resolver run, and an error fails the landing outright. Matched on
- * git's own words rather than on the exit code, because every one of
- * these exits non-zero.
+ * A conflict starts a resolver; any other failure fails the landing. Matched
+ * on git's words, because all of these exit non-zero.
  */
 function isConflict(detail: string): boolean {
   return /conflict|could not apply|patch failed|fix conflicts|automatic merge failed/i.test(detail);
 }
 
 /**
- * Whether a refused fast forward is worth trying again.
- *
- * Only two things make it worth it, and both are about something else
- * holding the checkout for a moment: the swarm's branch having moved on
- * (the compare and swap doing its job, and the next attempt is built on
- * the head it has now), and a git process in the swarm's own sandbox
- * holding the index lock (the planner runs in that checkout, and the
- * landing's tests run its test command there).
- *
- * Everything else is permanent, and the difference matters more than it
- * looks: "try again" with nothing counting the tries is a tick and a
- * land job and a handful of git subprocesses per pass, for ever, and
- * this catch used to answer it for every failure without reading one
- * word of what git said. The case it was reached with in practice is a
- * swarm checkout with uncommitted changes to a file the landing touches
- * ("error: Your local changes to the following files would be
- * overwritten by merge"), which no number of retries gets past.
+ * Only a moved branch or a held index lock makes a refused fast forward worth
+ * retrying. Anything else (such as uncommitted changes in the swarm checkout)
+ * is permanent.
  */
 export function isRetryableFastForward(detail: string): boolean {
   return /not possible to fast[- ]forward|diverging branches|non-fast[- ]forward|index\.lock|unable to create|another git process/i.test(
@@ -168,39 +106,22 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
     return { ok: false, reason: "error", detail: detailOf(err) };
   }
 
-  /**
-   * Already there, which is the ordinary answer to running a landing
-   * twice. A worker that committed nothing reads the same way, and both
-   * are "nothing to do" rather than a failure: the job that crashed
-   * after fast forwarding and before writing its row comes back through
-   * here and is told the work is in.
-   */
+  /** Already an ancestor: a landing run twice, or a worker that committed nothing. */
   if (workHead === base) return { ok: false, reason: "empty" };
   try {
     await git(repoPath, ["merge-base", "--is-ancestor", workHead, base]);
     return { ok: true, base, head: base, commits: 0 };
   } catch {
-    // Not an ancestor, which is the normal case: there is work to land.
   }
 
   /**
-   * The swarm's checkout has to be on the swarm's branch, and this is
-   * checked rather than assumed.
-   *
-   * `git merge --ff-only` in a checkout with a detached head succeeds:
-   * it moves HEAD and leaves the branch exactly where it was. So a
-   * landing into a detached swarm checkout reported success, wrote
-   * "landed" on the row, and left the work nowhere, with the next
-   * landing built on a branch that had never moved. The fast forward
-   * is only a compare and swap on the branch while the checkout is
-   * what holds the branch.
+   * The swarm's checkout must be on the swarm's branch: `merge --ff-only` on
+   * a detached head succeeds and moves nothing.
    */
   let checkedOut = await git(request.swarmWorktree, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
   if (!checkedOut) {
-    // A detached checkout can be reattached without changing any work
-    // only when it is clean and points at the branch we are about to
-    // move. A detached commit or local changes need a person to decide
-    // what to keep; checking out the branch there would conceal work.
+    // A detached checkout is reattached only when it is clean and at the
+    // branch's commit. Anything else needs a person.
     try {
       const [head, dirty] = await Promise.all([
         git(request.swarmWorktree, ["rev-parse", "HEAD"]),
@@ -211,16 +132,10 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
         checkedOut = await git(request.swarmWorktree, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
       }
     } catch {
-      // The error below still names the state that prevented landing.
     }
   }
   if (checkedOut !== swarmBranch) {
-    /**
-     * An error rather than something to retry. Nothing in a swarm ever
-     * moves that checkout back onto its branch, so a landing told to
-     * try again here is told to try again for ever; a person has to
-     * look at the checkout.
-     */
+    /** An error, not a retry: nothing moves that checkout back onto its branch. */
     return {
       ok: false,
       reason: "error",
@@ -232,12 +147,7 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
   const work = path.join(root, "checkout");
   try {
     await exec("git", ["init", "--quiet", work]);
-    /**
-     * Both branches fetched into this checkout under names of our own,
-     * so nothing here depends on what the source repository calls its
-     * HEAD or which of its branches happen to be checked out in a
-     * worktree somewhere.
-     */
+    /** Both branches are fetched under names of our own. */
     await git(work, [
       "fetch",
       "--no-tags",
@@ -252,12 +162,8 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
       await git(work, ["merge", "--no-ff", "-m", request.mergeMessage, "work"]);
     } else {
       /**
-       * Rebase, so the swarm's branch stays linear and each of the
-       * worker's commits arrives with its own message and its own
-       * Bento-Task trailer. --keep-empty is deliberately absent: a
-       * commit whose change is already on the swarm's branch is
-       * dropped, which is what should happen to two leaves that made
-       * the same small fix.
+       * Rebase keeps the branch linear and each commit's trailer. Without
+       * --keep-empty, a change already on the swarm's branch is dropped.
        */
       await git(work, ["checkout", "--quiet", "work"]);
       await git(work, ["rebase", "base"]);
@@ -270,24 +176,16 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
     const commits = Number(countOut) || 0;
 
     /**
-     * The built commit is handed to the source repository under a ref
-     * of this landing's own, rather than pushed at the swarm's branch.
-     * Pushing at the branch would be refused anyway (it is checked out
-     * in the swarm's worktree), and this way the objects are in place
-     * before anything moves, so the fast forward below is a ref update
-     * and not a transfer that could half succeed.
+     * The built commit goes to the source repository under this landing's own
+     * ref, so the fast forward below is only a ref update.
      */
     await git(work, ["push", "--quiet", repoPath, `HEAD:${landingRef(request.landingId)}`]);
 
     try {
       /**
-       * The compare and swap. --ff-only is the whole of it: it succeeds
-       * only if the swarm's branch is still the commit this landing was
-       * built on, and fails if anything moved it, which is exactly the
-       * race a second lander or a restarted job would be in. Done in
-       * the swarm's own checkout so its working tree and its branch
-       * move together; a bare update-ref would leave the planner's
-       * checkout showing files that are no longer what the branch says.
+       * The compare and swap: --ff-only succeeds only if the swarm's branch
+       * is still the commit this was built on. Done in the swarm's checkout
+       * so its working tree moves with the branch.
        */
       await git(request.swarmWorktree, ["merge", "--ff-only", landed]);
     } catch (err) {
@@ -304,22 +202,15 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
     const detail = detailOf(err);
     return isConflict(detail) ? { ok: false, reason: "conflict", detail } : { ok: false, reason: "error", detail };
   } finally {
-    // A git directory can still be receiving files when this removes it,
-    // and a single pass then fails with ENOTEMPTY. Retrying is what
-    // Node does for that error once maxRetries is set.
+    // ENOTEMPTY while git is still writing: retry.
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
 /**
- * Reconciles two self-contained snapshots when both repositories live
- * in remote sandboxes rather than in worktrees on this server.
- *
- * This function deliberately stops before moving the swarm branch. It
- * returns an incremental bundle whose base is the exact swarm head it
- * read. The driver imports that bundle with the same head as a
- * compare-and-swap precondition, which gives this path the same crash
- * and race guarantees as landWorkerBranch.
+ * Reconciles two bundles when both repositories live in sandboxes. Stops
+ * before moving the swarm branch: it returns an incremental bundle the driver
+ * imports with the read head as the compare-and-swap precondition.
  */
 export async function landWorkerBundles(request: {
   swarm: RepositoryBundle;
@@ -348,7 +239,6 @@ export async function landWorkerBundles(request: {
       await git(work, ["merge-base", "--is-ancestor", workHead, base]);
       return { ok: true, base, head: base, commits: 0, bundle: null };
     } catch {
-      // The worker has work not yet on the swarm branch.
     }
 
     await git(work, ["checkout", "--quiet", "base"]);
@@ -377,38 +267,25 @@ export async function landWorkerBundles(request: {
     const detail = detailOf(err);
     return isConflict(detail) ? { ok: false, reason: "conflict", detail } : { ok: false, reason: "error", detail };
   } finally {
-    // A git directory can still be receiving files when this removes it,
-    // and a single pass then fails with ENOTEMPTY. Retrying is what
-    // Node does for that error once maxRetries is set.
+    // ENOTEMPTY while git is still writing: retry.
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
-/**
- * The commits one task contributed, read back off a branch by trailer.
- *
- * By trailer rather than by a list of shas kept in a column, because a
- * rebase gives every commit a new sha and a stored list would be wrong
- * the moment the branch it describes was landed. The trailer travels
- * with the commit through both landing policies, which is the only
- * reason it exists.
- */
+/** The commits one task contributed, found by trailer: a rebase changes every sha. */
 export async function commitsForTask(
   repoPath: string,
   branch: string,
   taskId: string,
   limit = 100,
 ): Promise<{ sha: string; subject: string; at: string }[]> {
-  // A task id is a uuid, and a grep pattern built out of anything else
-  // is a pattern somebody else wrote. Refused rather than escaped.
+  // Only a uuid goes into the grep pattern.
   if (!/^[0-9a-f-]{36}$/i.test(taskId)) return [];
   try {
     const out = await git(repoPath, [
       "log",
       `--max-count=${limit}`,
-      // A record per commit, fields separated by a byte a commit
-      // message cannot contain, so a subject with a newline or a pipe
-      // in it cannot be read as two commits.
+      // Fields are separated by bytes a commit message cannot contain.
       "--format=%H%x1f%s%x1f%aI%x1e",
       "--fixed-strings",
       `--grep=${taskTrailer(taskId)}`,

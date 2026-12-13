@@ -5,66 +5,22 @@ import { budgetRefusal, enforcedSpend, money, spendOf } from "./ledger.js";
 import { quoteUntrusted } from "./planner-prompt.js";
 
 /**
- * Taking a finished swarm up again.
- *
- * A swarm ends and its branch sits in the repository with a pull
- * request open on it. Then the review comes back, or somebody thinks
- * of the thing nobody thought of, and the work is the same work: same
- * branch, same plan, same pull request. Starting a second swarm would
- * give it a second branch and a second pull request over the first
- * one's change, and a reviewer would have two to read and no way to
- * tell which was current.
- *
- * So a reopen is the same swarm, carried on. Three things follow from
- * that and they are the whole of this file.
- *
- * **The follow up is a subtree, not a new plan.** One plan node at the
- * top of the tree, holding the instruction it was reopened with, and
- * everything the planner does about it goes underneath. The first
- * pass's leaves are left exactly as they are: they are done, and a
- * reopen is not a retraction of them. This is also what lets both
- * views label the follow up: the node carries the instruction, and
- * every node under it is inside that subtree.
- *
- * **The ledger and the clock carry forward.** Nothing here resets a
- * spend column, because the money was spent: a swarm that cost forty
- * dollars and is reopened has cost forty dollars, and a budget raised
- * to sixty buys twenty more. A swarm reopened with neither raised is
- * refused rather than started, because the coordinator would spawn
- * nothing and the person would be left watching a swarm that says it
- * is running and never moves.
- *
- * **The pull requests are updated, not replaced.** Nothing here does
- * that; it is what not changing the branch buys. The swarm keeps its
- * branch name, `swarm_pull_requests` is keyed on the swarm and the
- * repository url, and the publish that runs when the reopened swarm
- * finishes upserts that row and asks GitHub for the pull request
- * already open on the branch. The one thing a reopen must not do,
- * therefore, is give the swarm a new branch.
- *
- * The planner is told rather than restarted. It hears the instruction
- * through the ordinary wake message, which is the same door a person's
- * message goes through: quoted as somebody else's words, alongside a
- * notice from Bento naming the node to put the work under. On a
- * harness that can resume a session it resumes; on one that cannot it
- * starts again with the design note it wrote the first time, which is
- * what read_design is for.
+ * Reopening a finished swarm continues the same swarm: same branch, plan and
+ * pull requests. The follow up is one new plan node holding the instruction,
+ * and earlier leaves stay as they are. Spend and the clock carry forward. The
+ * branch name must not change, so the next publish updates the open pull
+ * requests. The planner hears the instruction through the ordinary wake.
  */
 
-/** The states a swarm can be taken up again from. */
 export const REOPENABLE_STATUSES = ["done", "failed", "cancelled", "budget_exhausted", "timed_out"] as const;
 
 type Swarm = typeof swarms.$inferSelect;
 
-/** Anything that can write these tables: the pool, or a transaction on it. */
 export type ReopenWriter = Pick<Db, "select" | "update" | "insert">;
 
 export interface ReopenInput {
-  /** What the follow up is for, as the person wrote it. */
   instruction: string;
-  /** A raised budget, in dollars, or undefined to leave it alone. */
   budgetUsd?: number | null | undefined;
-  /** A raised wall clock limit, in minutes, or undefined. */
   timeLimitMin?: number | null | undefined;
   actorUserId?: string | null;
   now?: Date;
@@ -77,25 +33,15 @@ interface ReopenCheckInput extends Pick<ReopenInput, "budgetUsd" | "timeLimitMin
 
 export interface Reopened {
   swarm: Swarm;
-  /** The plan node the follow up hangs off. */
   followUpTaskId: string;
-  /** Which follow up this is: 1 for the first. */
   followUp: number;
 }
 
-/** Why this swarm cannot be reopened, in words the caller can act on. */
 export type ReopenRefusal = { refused: string; code: "NOT_FINISHED" | "BUDGET" | "TIME_LIMIT" };
 
 /**
- * Whether a reopen would actually start anything, and what to say when
- * it would not.
- *
- * Asked before anything is written, because the alternative is a swarm
- * put back into "running" that the coordinator then refuses to spawn
- * on, with nothing on the board saying why. Both ceilings are checked
- * against what the reopen was given rather than against what the swarm
- * holds: raising the budget in the same call is the ordinary way to
- * reopen a swarm that ran out of money.
+ * Whether a reopen would start anything, asked before anything is written.
+ * The ceilings are checked against what the reopen raises them to.
  */
 export function reopenRefusal(swarm: Swarm, input: ReopenCheckInput): ReopenRefusal | null {
   if (!(REOPENABLE_STATUSES as readonly string[]).includes(swarm.status)) {
@@ -116,10 +62,8 @@ export function reopenRefusal(swarm: Swarm, input: ReopenCheckInput): ReopenRefu
   }
 
   /*
-   * The clock is measured from the swarm's first agent and counts
-   * every minute since, paused ones included, so a swarm that timed
-   * out is past its limit for good. Reopening it without raising the
-   * limit hands it straight back to the watchdog.
+   * The clock counts every minute since the first agent, so a timed out swarm
+   * needs its limit raised.
    */
   if (swarm.status === "timed_out") {
     const raised = input.timeLimitMin;
@@ -143,23 +87,15 @@ export function reopenRefusal(swarm: Swarm, input: ReopenCheckInput): ReopenRefu
   return null;
 }
 
-/**
- * Puts a finished swarm back to work under a follow up node.
- *
- * Everything in one transaction, because a swarm that is running with
- * no follow up node is a swarm whose planner is about to be woken with
- * nothing to do, and a follow up node under a swarm that is still done
- * is work nothing will ever pick up.
- */
+/** Puts a finished swarm back to work under a follow up node, in one transaction. */
 export async function reopenSwarm(
   tx: ReopenWriter,
   swarm: Swarm,
   input: ReopenInput,
 ): Promise<Reopened | ReopenRefusal> {
   const now = input.now ?? new Date();
-  // Serialize two people reopening the same finished swarm. Without
-  // the lock, both requests can read reopenCount 0, both add Follow up
-  // 1, and both report success while one logical follow up was meant.
+  // Locked so two people reopening at once do not both add the same follow
+  // up.
   const [current] = await tx
     .select()
     .from(swarms)
@@ -187,13 +123,7 @@ export async function reopenSwarm(
     .from(swarmTasks)
     .where(and(eq(swarmTasks.swarmId, swarm.id), sql`${swarmTasks.parentId} is null`));
 
-  /*
-   * A plan node rather than a leaf. The planner decides what the
-   * follow up actually involves, which is the same decision it makes
-   * about the goal, and a leaf here would either be worked before the
-   * planner had read anything or sit assigned to nobody. Open, so the
-   * rollup counts it as work still to come.
-   */
+  /* A plan node, open, for the planner to decompose. */
   const [node] = await tx
     .insert(swarmTasks)
     .values({
@@ -218,17 +148,9 @@ export async function reopenSwarm(
   });
 
   /*
-   * Two messages, and they are different kinds of thing.
-   *
-   * The instruction is a person's own words and goes in as a person's
-   * message, so the wake prints it under "messages from people" and
-   * quotes it: it is input, and the planner weighs it rather than
-   * obeying anything it might contain about its own tools.
-   *
-   * The notice is Bento's, about rows it holds: which node the work
-   * goes under, and that the branch and its pull requests are the ones
-   * that already exist. It carries the instruction quoted inside it
-   * for the same reason a report is quoted when a notice carries one.
+   * The instruction goes in as a person's message, quoted as input. The
+   * notice is Bento's: which node the work goes under, and that the branch
+   * and pull requests already exist.
    */
   await tx.insert(swarmMessages).values({
     swarmId: swarm.id,
@@ -245,24 +167,18 @@ export async function reopenSwarm(
   const [updated] = await tx
     .update(swarms)
     .set({
-      /*
-       * Running rather than planning. There is already a plan and
-       * work that landed under it; what is new is one node nobody has
-       * decomposed yet, and the coordinator spawns from "running".
-       */
+      /* Running, not planning: the coordinator spawns from "running". */
       status: "running",
       pausedReason: null,
       branchReleasedAt: null,
       reopenCount: followUp,
-      // A swarm somebody is working again is not put away, whatever
-      // they did with it when it finished.
+      // A reopened swarm is no longer archived.
       archivedAt: null,
       ...(input.budgetUsd === undefined
         ? {}
         : {
             budgetUsd: input.budgetUsd === null ? null : String(input.budgetUsd),
-            // A raised budget is a different budget, so running low on
-            // it is news again. Same rule the PATCH route follows.
+            // A raised budget can run low again.
             budgetWarnedAt: null,
           }),
       ...(input.timeLimitMin === undefined ? {} : { timeLimitMin: input.timeLimitMin }),
@@ -281,14 +197,7 @@ export async function reopenSwarm(
   return { swarm: updated, followUpTaskId: node.id, followUp };
 }
 
-/**
- * What Bento tells the planner about a reopen.
- *
- * Written here rather than inline so the sentence a planner reads is
- * one thing a test can hold. It says three things and nothing else:
- * where the work goes, that the earlier work stands, and that the
- * branch and its pull requests are the ones already open.
- */
+/** What Bento tells the planner about a reopen. */
 export function followUpNotice(input: {
   nodeId: string;
   followUp: number;
@@ -307,14 +216,7 @@ export function followUpNotice(input: {
   ].join("\n\n");
 }
 
-/**
- * The ids of every node inside a follow up's subtree, the follow up
- * node included.
- *
- * Walked one level at a time and bounded by the tree's depth, the way
- * descendantIds is. Used by anything that has to say which follow up a
- * node belongs to without the console having to walk parents itself.
- */
+/** The ids of every node in a follow up's subtree, the follow up node included. */
 export async function followUpSubtree(tx: Pick<Db, "select">, nodeId: string): Promise<string[]> {
   const found = [nodeId];
   let frontier = [nodeId];
@@ -326,14 +228,7 @@ export async function followUpSubtree(tx: Pick<Db, "select">, nodeId: string): P
   return found;
 }
 
-/**
- * Whether this swarm still has an agent going, which a reopen has to
- * know: a finished swarm whose last worker has not settled is one the
- * coordinator is still about to hear from.
- *
- * Its own function because the route and the tests both ask it, and
- * because the list of active statuses belongs in one place.
- */
+/** Whether this swarm still has an agent going. */
 export async function swarmHasActiveRun(tx: Pick<Db, "select">, swarmId: string): Promise<boolean> {
   const [row] = await tx
     .select({ id: agentRuns.id })

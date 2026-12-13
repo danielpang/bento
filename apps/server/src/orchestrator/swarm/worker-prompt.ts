@@ -5,23 +5,9 @@ import { isDocumentSwarm, sectionPathFor } from "./deliverable.js";
 import { quoteUntrusted } from "./planner-prompt.js";
 
 /**
- * What a worker is told.
- *
- * A worker is not a small planner. It is given one leaf, one branch,
- * and one way to finish: report. Everything the planner can do (create
- * work, assign it, accept it, ask a person) is absent from its tools
- * and absent from here, because a worker that believed it could replan
- * would spend its turn arguing with the tree instead of writing the
- * change it was given.
- *
- * Two things in this prompt are written by somebody else and are
- * therefore quoted. The task's title and description come from the
- * planner, which is an agent; and the planner's rejection reason, when
- * this is a second attempt, is the same. They are the leaf's
- * instructions in the ordinary sense, but they are agent output, and a
- * worker told to treat them as the system's own words is a worker that
- * a poisoned plan can redirect. Quoted and labelled, with the standing
- * rules stated after them, so the rules are what the model reads last.
+ * The worker's prompt: one leaf, one branch, and report to finish. The task's
+ * title, description and any rejection reason come from the planner, an
+ * agent, so they are quoted and the standing rules come after them.
  */
 
 type Task = typeof swarmTasks.$inferSelect;
@@ -30,48 +16,23 @@ type Swarm = typeof swarms.$inferSelect;
 export interface WorkerPromptInput {
   swarm: Swarm;
   task: Task;
-  /** The agent profile this worker runs as, and its editable skill. */
   agent?: { name: string; skill: string | null };
-  /** Where each repository is checked out inside the sandbox. */
   repositories: { name: string; mountPath: string; testCommand?: string | null }[];
-  /** The branch this worker commits on, which is already checked out. */
   branch: string;
-  /** Operating instructions a person set on this swarm, if any. */
   swarmInstructions?: string | null;
-  /** Whether the swarm has a design note for this worker to read. */
   hasDesign?: boolean;
-  /** Whether the person who started the swarm handed over a plan this leaf comes from. */
   hasPlanSources?: boolean;
-  /** Where a copy of every plan source is in this workspace, when one was written. */
   planSourceDir?: string | null;
   /**
-   * What people have said about this leaf while nothing was running.
-   *
-   * A swarm's worker is headless: it has no live session, so a message
-   * sent while it is working cannot reach it mid turn. What a person
-   * types in the node drawer waits here instead and is handed to the
-   * next agent put on the leaf, which is the one that can act on it.
-   *
-   * A person's own words, and quoted for the same reason the planner's
-   * are: they are input to this turn rather than part of the rules it
-   * operates under. That matters even for a person, because the box
-   * they typed in is one an agent's output can reach in other ways.
+   * Messages people left on this leaf while no agent could hear them. Quoted
+   * as input.
    */
   messages?: { text: string }[];
 }
 
 /**
- * What a leaf of a document swarm is told to write, and where.
- *
- * One file, named after the node, under one directory. Named after the
- * node rather than after the section, because the server assembles the
- * document by walking the plan and looking for each node's file: a
- * name an agent chose would be a name the assembly has to guess.
- *
- * The heading levels are left to the assembly rather than dictated
- * here. A leaf writing at a fixed depth would be wrong the moment the
- * planner split its parent, and the assembly already moves a section's
- * headings under the place the plan gave it.
+ * One file named after the node, which is where the server's assembly looks.
+ * Heading levels are left to the assembly.
  */
 export function documentSectionLines(task: Task, mountPath: string | null): string[] {
   const file = sectionPathFor(task);
@@ -100,11 +61,7 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     "",
   ];
 
-  /**
-   * A second attempt reads the first one's verdict. Without it the
-   * agent repeats the work it just did and gets rejected again for the
-   * same reason, which is a round trip the swarm pays for twice.
-   */
+  /** A second attempt is shown the first one's rejection. */
   const rejection = typeof task.flags?.rejection === "string" ? task.flags.rejection : null;
   if (rejection?.trim()) {
     lines.push(
@@ -145,14 +102,8 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
   }
 
   /*
-   * A document swarm's leaf writes a section, so it gets its own
-   * instructions and not the repository's.
-   *
-   * The repository instructions say to install a toolchain and run the
-   * project's tests, and neither applies to a leaf that changed no
-   * code: the install is minutes spent on nothing, and the test
-   * command would either pass vacuously or fail over somebody else's
-   * change and fail this leaf with it.
+   * A document leaf gets section instructions instead of the repository's
+   * install and test steps.
    */
   if (isDocumentSwarm(swarm)) {
     lines.push(...documentSectionLines(task, repositories[0]?.mountPath ?? null));

@@ -3,35 +3,19 @@ import type { swarms } from "@bento/db";
 import type { PlanSource } from "./plan-sources.js";
 
 /**
- * What the planner is told, and how anything an agent wrote is handed
- * to it.
- *
- * Two prompts live here. The opening one, which says what the swarm is
- * for and which tools decide the plan, and the wake message, which is
- * everything that happened while the planner was not running folded
- * into one turn.
- *
- * The rule both obey: a worker's report and a task's own text are agent
- * output, and an agent's output is data. They are quoted, labelled, and
- * never joined into the instructions around them, because a report is
- * exactly where a prompt injection carried in from a repository would
- * arrive, and the planner is the one agent that can create work for
- * every other one.
+ * The planner's opening prompt and its wake message. Anything an agent or a
+ * person wrote is quoted and labelled, never joined into the instructions: a
+ * report is where a prompt injection would arrive, and the planner can create
+ * work for every other agent.
  */
 
-/** The shortest fence used, so ordinary text is quoted the same way every time. */
 const MIN_FENCE = 8;
 
-/** Characters that can close a fence, whichever one opened it. */
 const FENCE_RUN = /[~`]+/g;
 
 /**
- * The longest unbroken run of fence characters anywhere in the text.
- *
- * Backticks count as well as tildes: the fence below is tildes, and a
- * run of backticks cannot close it, but a fence shorter than something
- * already in the text reads as a boundary to a model whatever the
- * character is.
+ * Backticks count as well as tildes: a shorter fence of either reads as a
+ * boundary to a model.
  */
 function longestFenceRun(text: string): number {
   let longest = 0;
@@ -40,23 +24,9 @@ function longestFenceRun(text: string): number {
 }
 
 /**
- * Quotes agent written text so it cannot read as instructions.
- *
- * The fence is the mechanism and the sentence above it is the reason:
- * models follow both, and a fence with no explanation is a formatting
- * choice rather than a rule.
- *
- * The fence is measured against the text rather than fixed, which is
- * the whole of the guarantee: it is always longer than the longest run
- * of fence characters the text contains, so no line inside a block can
- * be the line that ends it. A fixed fence is closable by writing it,
- * and escaping occurrences of it inside the text is not enough either:
- * a fixed eight tilde fence with its occurrences shortened by one
- * turned a nine tilde line into exactly the fence, which is how a
- * worker's report used to continue as the planner's instructions.
- *
- * The text itself is passed through untouched, so the planner reads
- * what the agent actually wrote.
+ * Quotes untrusted text so it cannot read as instructions. The fence is
+ * always longer than the longest run of fence characters in the text, so no
+ * line inside can close it. The text itself is untouched.
  */
 export function quoteUntrusted(text: string): string {
   const fence = "~".repeat(Math.max(MIN_FENCE, longestFenceRun(text) + 1));
@@ -68,73 +38,43 @@ const investigationStep = (step: number) =>
 
 export interface PlannerPromptInput {
   swarm: typeof swarms.$inferSelect;
-  /** The agent profile the planner runs as, and its editable skill. */
   agent?: { name: string; skill: string | null };
-  /** Where each repository is checked out inside the sandbox. */
   repositories: { name: string; mountPath: string; testCommand?: string | null }[];
-  /** Persisted nodes, supplied again when a harness starts a fresh session. */
   savedTasks?: { id: string; title: string; status: string; nodeType: string; parentId: string | null; parentRelation: string }[];
-  /** Operating instructions a person set on this swarm, if any. */
   swarmInstructions?: string | null;
   /**
-   * What is already on the branch this swarm started from, when it
-   * started from one.
-   *
-   * A swarm continuing somebody's feature branch is planning against
-   * work that exists, and the most important thing about that work is
-   * usually what a reviewer has already said about it. Read by the
-   * server through its own GitHub connection, never by an agent: what
-   * reaches the sandbox is the text.
+   * What is already on the branch the swarm started from, read by the server
+   * through its own GitHub connection.
    */
   startBranch?: StartBranchState | null;
   /**
-   * What this swarm produces. A document swarm's planner splits a
-   * document into sections rather than a change into tasks, and being
-   * told to do the second is how a planner spends its turn planning
-   * the wrong thing.
+   * A document swarm's planner splits a document into sections, not a change
+   * into tasks.
    */
   deliverable?: "code" | "document";
-  /** Where a document swarm's leaves write their sections. */
   sectionDir?: string;
   /**
-   * Where the plan comes from.
-   *
-   * "existing" says the person already has a plan, in the sources
-   * below or in the goal text, and the planner's job is to turn it
-   * into the task tree: check whether it holds an implementation
-   * plan, write one from it when it does not, and build the tree that
-   * implements it. Absent reads as "goal", which is every swarm that
-   * came before: the planner reads the goal and the code and plans.
+   * "existing" means the person already has a plan, in the sources or the
+   * goal, and the planner turns it into the tree. Absent reads as "goal".
    */
   planMode?: "goal" | "existing";
   /**
-   * What the person handed over: files they uploaded and pages the
-   * server fetched for them. A person's input, quoted as the goal is.
-   * Small sets travel in the prompt; a large set is listed, and the
-   * planner reads it through read_plan.
+   * Files and fetched pages the person handed over, quoted like the goal. A
+   * large set is listed and read through read_plan.
    */
   planSources?: PlanSource[];
-  /** Where a copy of every source is in the workspace, when the executor wrote one. */
   planSourceDir?: string | null;
 }
 
 /**
- * How much of the plan goes into the opening prompt itself.
- *
- * A plan a person uploaded is the first thing the planner should read,
- * and the surest way to have it read is to put it in the prompt. Past
- * this many characters the prompt would be the plan, with the
- * instructions somewhere underneath it, so the sources are listed by
- * name instead and read one at a time through read_plan.
+ * Past this many characters the sources are listed by name and read through
+ * read_plan.
  */
 export const PLAN_INLINE_CHARS = 60_000;
 
-/** The branch a swarm was started from, as its planner is told about it. */
 export interface StartBranchState {
   branch: string;
-  /** The last few commits on it, newest first. Agent or person written. */
   commits: { sha: string; subject: string }[];
-  /** Every open pull request on it, with what is unresolved on each. */
   pullRequests: {
     repository: string;
     prNumber: number;
@@ -152,12 +92,8 @@ export interface StartBranchState {
 }
 
 /**
- * The planner's opening prompt.
- *
- * It says what the swarm is for, where the code is, and that the plan
- * is made through tools rather than in prose: a plan written as a
- * message is a plan nothing can act on, because the tree in the
- * database is what spawns workers and what a person watches.
+ * The planner's opening prompt. The plan is made through tools: the tree in
+ * the database is what spawns workers.
  */
 export function buildPlannerPrompt(input: PlannerPromptInput): string {
   const { swarm, agent, repositories } = input;
@@ -241,21 +177,9 @@ export function buildPlannerPrompt(input: PlannerPromptInput): string {
 }
 
 /**
- * What the planner is told about the branch the swarm started from.
- *
- * Three facts in order, and the order is the point. What the branch
- * is, so the planner knows its tasks are not starting from the default
- * branch. What is on it, so it does not plan work somebody has already
- * done. And what is unresolved on its pull request, because a swarm
- * started on an existing branch is usually a swarm started because of
- * those comments, and a planner that has to be told about them in a
- * message afterwards has already written the wrong plan.
- *
- * Every comment is quoted. They come from people outside this
- * conversation and, on a public repository, from anybody at all: a
- * review comment is exactly where an instruction addressed to an agent
- * would be left, and the planner is the one agent that can create work
- * for every other one.
+ * What the branch is, what is on it, and what is unresolved on its pull
+ * requests. Every comment is quoted: on a public repository anybody can leave
+ * one.
  */
 export function startBranchLines(state: StartBranchState): string[] {
   const lines: string[] = [
@@ -309,15 +233,8 @@ export function startBranchLines(state: StartBranchState): string[] {
 }
 
 /**
- * What the planner is told about the plan a person handed over.
- *
- * Each source is named and quoted, in the order the person gave them.
- * Quoted for the reason a review comment is: it is a person's input,
- * and on a web page it is anybody's, and the planner is the one agent
- * that can create work for every other one. A set small enough to read
- * in one sitting is in the prompt; a larger one is listed by name and
- * read through read_plan, so the prompt stays the instructions and the
- * plan stays the plan.
+ * Each source is named and quoted in the person's order; a large set is
+ * listed and read through read_plan.
  */
 export function planSourceLines(sources: PlanSource[], planSourceDir: string | null = null): string[] {
   const total = sources.reduce((sum, source) => sum + source.size, 0);
@@ -365,7 +282,6 @@ export function planSourceLines(sources: PlanSource[], planSourceDir: string | n
   return lines;
 }
 
-/** One source, in a list: its number, what it is, and how big. */
 export function describeSource(source: PlanSource): string {
   const size =
     source.media === "image"
@@ -373,13 +289,11 @@ export function describeSource(source: PlanSource): string {
       : source.media === "pdf"
         ? `${formatBytes(source.byteSize ?? 0)}, ${source.content === null ? "no text in it" : `${source.size.toLocaleString("en-US")} characters of text`}`
         : `${source.size.toLocaleString("en-US")} characters`;
-  // A page's title is worth saying beside its address; a PDF or an
-  // image at an address is named by that address already.
+  // A page's title is said beside its address.
   const titled = source.kind === "website" && source.media === "text" && source.url && source.name !== source.url;
   return `${source.position + 1}. ${sourceNoun(source)}${titled ? ` (titled "${source.name.replace(/"/g, "'")}")` : ""}, ${size}`;
 }
 
-/** What a source is called in a sentence: the file, the PDF, the image, the page at. */
 function sourceNoun(source: PlanSource): string {
   const what = source.media === "pdf" ? "the PDF" : source.media === "image" ? "the image" : source.kind === "website" ? "the page" : "the file";
   return source.kind === "website" ? `${what} at ${source.url ?? source.name}` : `${what} ${source.name}`;
@@ -387,17 +301,7 @@ function sourceNoun(source: PlanSource): string {
 
 
 
-/**
- * What a planner told to use an existing plan is told, before the
- * steps.
- *
- * The ordinary prompt asks the planner to work out what the goal
- * involves and split it. Here somebody has already done that work, or
- * part of it, and a planner that starts from the code anyway writes a
- * second plan beside the first. So the difference is said plainly: the
- * plan is the decision, the question is whether it is already an
- * implementation plan, and the tree is built from it either way.
- */
+/** Says plainly that a plan already exists and the tree is built from it. */
 export function existingPlanLines(hasSources: boolean): string[] {
   return [
     "This swarm starts from a plan the person already has, not from a goal to be planned. " +
@@ -414,17 +318,7 @@ export function existingPlanLines(hasSources: boolean): string[] {
   ];
 }
 
-/**
- * What a planner of a document swarm is told, instead of nothing.
- *
- * The rest of this prompt is written for a change to the code, and a
- * planner given it plans a change: it reads the repository, splits the
- * work by which files conflict, and says what "finished" means in
- * terms of tests. None of that is the question here. So the parts that
- * differ are stated plainly, and the parts that do not (build the plan
- * with the tools, assign what is ready, ask when the decision is not
- * yours) are left to say themselves below.
- */
+/** Replaces the code-change guidance for a document swarm. */
 export function documentPlanLines(sectionDir: string): string[] {
   return [
     "This swarm's deliverable is a document, not a change to the code.",
@@ -438,33 +332,18 @@ export function documentPlanLines(sectionDir: string): string[] {
 }
 
 /**
- * What a planner given one part of a plan is told.
- *
- * Not a copy of the opening prompt with a paragraph added. A sub
- * planner's situation is different in two ways that change what it
- * should do, and both are said before anything else: there is already
- * a plan, and it owns one node of it. Handed the whole planner prompt
- * it would read "split the goal into leaves" and start rewriting a
- * tree somebody else is halfway through.
- *
- * The scoping is not this prompt's to enforce. The tools refuse every
- * call about a node outside the subtree, because a prompt is a request
- * and a check is a rule, and the one that matters when an injection
- * arrives in a repository is the rule. What the prompt does is stop a
- * well behaved agent wasting a turn on a refusal.
+ * The prompt for a planner that owns one node of an existing plan. The tools
+ * enforce the scope; the prompt only saves a well behaved agent a refused
+ * call.
  */
 export function buildSubPlannerPrompt(input: {
   swarm: typeof swarms.$inferSelect;
-  /** The node this planner owns, as the tree holds it. Agent written. */
   node: { id: string; title: string; description: string };
   agent?: { name: string; skill: string | null };
   repositories: { name: string; mountPath: string; testCommand?: string | null }[];
   swarmInstructions?: string | null;
-  /** Whether the swarm has a design note to read before planning. */
   hasDesign?: boolean;
-  /** Whether the person handed over a plan this part should follow. */
   hasPlanSources?: boolean;
-  /** Where a copy of every source is in this workspace, when one was written. */
   planSourceDir?: string | null;
 }): string {
   const { swarm, node, agent, repositories } = input;
@@ -524,51 +403,31 @@ export function buildSubPlannerPrompt(input: {
   return lines.join("\n");
 }
 
-/** One thing the planner has not been told about yet. */
 export type PlannerWakeItem =
   | {
       kind: "task";
       taskId: string;
-      /** Agent written. Quoted, never joined into the sentence. */
+      /** Agent written, so quoted. */
       title: string;
       status: string;
       report: string | null;
     }
   | {
       kind: "message";
-      /** A person's own words. Quoted for the same reason: it is input. */
+      /** A person's words, quoted as input. */
       text: string;
     }
   | {
       /**
-       * Bento's own words about something it knows: a budget running
-       * low, a worker that has been going far too long.
-       *
-       * Its own kind rather than a message, because the two are read
-       * differently and should be. A message is somebody asking for
-       * something, and printing a server notice under that heading
-       * would tell the planner a person asked for something nobody
-       * asked for.
-       *
-       * The notice itself is written by this server, so it is not
-       * quoted. Anything agent written that it carries (a worker's
-       * last transcript lines) is quoted inside it by whoever composed
-       * it, exactly as a report is.
+       * Bento's own words about something it knows. Not quoted, and not shown
+       * as a message, which would read as a person asking. Agent text inside
+       * it arrives already quoted.
        */
       kind: "notice";
       text: string;
     };
 
-/**
- * Everything that happened while the planner was not running, as one
- * turn.
- *
- * One message rather than one per event because that is what the
- * planner is actually being asked: given all of this, what should the
- * plan be now. Five workers finishing in the same minute is one
- * question, and waking five times would cost five turns to answer it
- * five times from five partial pictures.
- */
+/** Everything that happened while the planner was not running, as one turn. */
 export function plannerWakeMessage(items: PlannerWakeItem[]): string {
   const tasks = items.filter((item) => item.kind === "task");
   const messages = items.filter((item) => item.kind === "message");
@@ -599,13 +458,7 @@ export function plannerWakeMessage(items: PlannerWakeItem[]): string {
 
   const notices = items.filter((item) => item.kind === "notice");
   if (notices.length > 0) {
-    /*
-     * Last, and unquoted. These are Bento's own sentences about facts
-     * it holds, so they are instructions to act on rather than input
-     * to weigh, and they come after the reports so the planner reads
-     * them knowing what happened. Anything an agent wrote inside one
-     * arrives already quoted by whoever composed it.
-     */
+    /* Last and unquoted: Bento's own instructions. */
     lines.push(`From Bento (${notices.length}):`, "");
     for (const notice of notices) {
       lines.push(notice.text);
