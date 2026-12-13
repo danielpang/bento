@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { MODEL_CATALOG, agentCli } from "@bento/core";
-import { AgentModelLists } from "../agent-models.js";
+import { AgentModelLists, hostProbe } from "../agent-models.js";
 
 /**
  * The provider and model choices, served rather than bundled.
@@ -19,8 +19,8 @@ import { AgentModelLists } from "../agent-models.js";
  * as every provider quotes them. They are public for the same reason
  * the names are: a published price is not anybody's secret.
  */
-export function catalogRoutes(options: { askClis: boolean }) {
-  const lists = new AgentModelLists(options.askClis);
+export function catalogRoutes(options: { askClis: boolean; isolated?: boolean }) {
+  const lists = new AgentModelLists(options.askClis, hostProbe({ isolated: options.isolated === true }));
   return new Hono()
     .get("/models", (c) => c.json(MODEL_CATALOG))
     /**

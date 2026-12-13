@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AgentModelLists,
   FAILED_LIST_TTL_MS,
   hostProbe,
+  modelListerToolchainScript,
   MODEL_LIST_TTL_MS,
   mergeListed,
   parseClaudeCodeModels,
@@ -80,7 +82,7 @@ test("Codex's model/list leaves hidden models out", () => {
 });
 
 test("a CLI that is not there fails the probe without taking the process down", async () => {
-  await assert.rejects(hostProbe("bento-no-such-cli", ["x"], ["one", "two", "three"], () => false));
+  await assert.rejects(hostProbe()("bento-no-such-cli", ["x"], ["one", "two", "three"], () => false));
 });
 
 test("opencode and pi print provider and model", () => {
@@ -157,4 +159,23 @@ test("the list is asked for once a day, a failure is retried sooner, and a tool 
   assert.equal((await never.get("pi")).source, "catalog");
   assert.equal((await new AgentModelLists(false, probe).get("codex")).source, "catalog");
   assert.equal(calls, 4);
+});
+
+test("a hosted server asks a CLI with a PATH and an empty home, never its own environment", async () => {
+  process.env.BENTO_PROBE_TEST_SECRET = "do-not-pass";
+  try {
+    const shared = await hostProbe()("env", [], [], () => false);
+    assert.ok(shared.includes("BENTO_PROBE_TEST_SECRET=do-not-pass"));
+    const isolated = await hostProbe({ isolated: true })("env", [], [], () => false);
+    assert.ok(!isolated.some((line) => line.startsWith("BENTO_PROBE_TEST_SECRET=")));
+    const home = isolated.find((line) => line.startsWith("HOME="))?.slice("HOME=".length);
+    assert.ok(home && home.includes("bento-models-"));
+    assert.ok(!existsSync(home), "the home is removed after the ask");
+  } finally {
+    delete process.env.BENTO_PROBE_TEST_SECRET;
+  }
+});
+
+test("the server image installs exactly the CLIs that can be listed", () => {
+  assert.match(modelListerToolchainScript(), /^ALL='claude codex opencode pi'$/m);
 });

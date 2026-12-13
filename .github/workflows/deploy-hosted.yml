@@ -112,6 +112,7 @@ jobs:
           --secret id=posthog_api_key,env=POSTHOG_CLI_API_KEY
           --build-arg POSTHOG_PROJECT_ID=${{ vars.POSTHOG_PROJECT_ID }}
           --build-arg SOURCE_COMMIT=${{ github.sha }}
+          --build-arg MODEL_LISTER_CLIS=1
           -t bento-server:ci .
 
       # Context is the bento-cloud checkout: the overlay sees only the
