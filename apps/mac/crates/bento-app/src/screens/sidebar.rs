@@ -13,7 +13,9 @@ use crate::screens::parts::section;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, Touch};
 
-pub const NAV: [(Screen, &str, &Icon); 5] = [
+/// Project is listed only with beta features on (`shown`).
+pub const NAV: [(Screen, &str, &Icon); 6] = [
+    (Screen::Project, "Project", &icons::PROJECT),
     (Screen::Board, "Board", &icons::BOARD),
     (Screen::Sessions, "Sessions", &icons::SESSIONS),
     (Screen::Artifacts, "Artifacts", &icons::ARTIFACTS),
@@ -23,6 +25,10 @@ pub const NAV: [(Screen, &str, &Icon); 5] = [
 
 /// The hidden sidebar's width: the pages as icons alone, wide enough to clear the traffic lights.
 pub const RAIL: f32 = 76.0;
+
+fn shown(s: &State, screen: Screen) -> bool {
+    screen != Screen::Project || s.settings.beta
+}
 
 pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Bento").inset(0.0).row_gap(2.0);
@@ -60,7 +66,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                 .key("project-new"),
         );
     }
-    for (screen, name, glyph) in NAV {
+    for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
         sb = sb.header(
             SidebarRow::new(name)
                 .icon(glyph)
@@ -123,7 +129,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
             .key("rail-show")
             .mb(10.0),
     );
-    for (screen, name, glyph) in NAV {
+    for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
         r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| pages::show(s, screen)).key(format!("rail-{name}")));
     }
     let (running, waiting) = if s.settings.rail_live { live_cards(s) } else { (Vec::new(), Vec::new()) };

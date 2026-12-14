@@ -1,0 +1,321 @@
+//! The Project page: the project's chat with its coordinator, and the
+//! threads the coordinator runs. The chat itself is the Sessions page's
+//! conversation, held here in a state of its own.
+
+mod scenes;
+mod view;
+
+use bento_client::{AgentChoice, ChatSettings, ProjectChat};
+use rune::{Key, KeyEvent, TextEdit, Tx};
+
+use crate::data::err;
+use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
+use crate::state::{Screen, State};
+
+pub use scenes::SCENES;
+pub use view::{toolbar, view};
+
+/// The most threads the settings offer at once; the server allows more.
+pub const THREADS_AT_ONCE: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+pub const SAME_AGENT: &str = "Same as the coordinator";
+
+/// One agent choice in the settings: a harness and a model.
+pub struct Pick {
+    pub cli: &'static str,
+    pub model: TextEdit,
+    pub open: bool,
+    pub models: rune_kit::ComboboxState,
+}
+
+impl Pick {
+    fn new(cli: Option<&str>, model: Option<&str>) -> Pick {
+        let h = cli.and_then(|c| HARNESSES.iter().find(|h| h.0 == c)).unwrap_or(&HARNESSES[0]);
+        Pick { cli: h.0, model: TextEdit::new(model.filter(|_| cli == Some(h.0)).unwrap_or(h.2)), open: false, models: Default::default() }
+    }
+
+    pub fn label(&self) -> &'static str {
+        HARNESSES.iter().find(|h| h.0 == self.cli).map_or(self.cli, |h| h.1)
+    }
+
+    fn pick(&mut self, label: &str) {
+        self.open = false;
+        if let Some(h) = HARNESSES.iter().find(|h| h.1 == label).filter(|h| h.0 != self.cli) {
+            self.cli = h.0;
+            self.model = TextEdit::new(starting_model(h.0, None));
+        }
+    }
+
+    fn choice(&self) -> AgentChoice {
+        AgentChoice { cli: self.cli.to_owned(), model: self.model.text.trim().to_owned() }
+    }
+}
+
+pub struct Form {
+    pub coordinator: Pick,
+    /// None: threads run on the coordinator's agent.
+    pub thread: Option<Pick>,
+    pub thread_open: bool,
+    pub max_threads: u32,
+    pub max_open: bool,
+    pub instructions: TextEdit,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl Form {
+    pub(crate) fn new(chat: &ProjectChat) -> Form {
+        let agent = |a: &Option<bento_client::ChatAgent>| a.as_ref().map(|a| Pick::new(Some(&a.cli), Some(&a.model)));
+        Form {
+            coordinator: agent(&chat.coordinator_agent).unwrap_or_else(|| Pick::new(None, None)),
+            thread: agent(&chat.thread_agent),
+            thread_open: false,
+            max_threads: chat.max_threads,
+            max_open: false,
+            instructions: TextEdit::new(chat.instructions.as_deref().unwrap_or("")),
+            busy: false,
+            error: None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        let named = |p: &Pick| !p.model.text.trim().is_empty();
+        !self.busy && named(&self.coordinator) && self.thread.as_ref().is_none_or(named)
+    }
+}
+
+#[derive(Default)]
+pub struct PageState {
+    pub project: Option<String>,
+    /// The chat's conversation, and the composer for its first message.
+    pub page: sessions::PageState,
+    pub chat: Option<ProjectChat>,
+    pub error: Option<String>,
+    /// The server has no chat routes for this person: beta features are off.
+    pub hidden: bool,
+    loading: bool,
+    dirty: bool,
+    pub form: Option<Form>,
+    board_seen: u64,
+}
+
+pub enum Msg {
+    Loaded { project: String, result: Result<ProjectChat, bento_client::Error> },
+    Saved { project: String, result: Result<ProjectChat, String> },
+}
+
+pub fn enter(s: &mut State) {
+    if s.chat.project != s.project {
+        s.chat = PageState { project: s.project.clone(), ..PageState::default() };
+        s.chat.page.project = s.project.clone();
+    }
+    s.chat.board_seen = s.board_tick;
+    refresh(s);
+    crate::pages::settings::agents::load_tools(s);
+    if let Some(o) = s.chat.page.open.as_mut() {
+        o.streaming = None;
+        let feature = o.feature.clone();
+        sessions::load_detail(s, &feature);
+    }
+}
+
+pub fn leave(s: &mut State) {
+    if let Some(o) = s.chat.page.open.as_mut() {
+        o.streaming = None;
+    }
+}
+
+/// Coalesces: a refresh asked for while one is in flight runs once, after it.
+pub fn refresh(s: &mut State) {
+    let Some(project) = s.project.clone() else { return };
+    if s.chat.loading {
+        s.chat.dirty = true;
+        return;
+    }
+    s.chat.loading = true;
+    s.chat.dirty = false;
+    if !s.conn.spawn(move |c| Msg::Loaded { result: c.project_chat(&project), project }) {
+        s.chat.loading = false;
+    }
+}
+
+/// The first message made the chat's conversation.
+pub fn started(s: &mut State, feature: &str) {
+    if let Some(chat) = s.chat.chat.as_mut() {
+        chat.feature_id = Some(feature.to_owned());
+    }
+    refresh(s);
+}
+
+pub fn open_thread(s: &mut State, id: &str) {
+    crate::pages::show(s, Screen::Sessions);
+    sessions::open_session(s, id);
+}
+
+pub fn toggle_form(s: &mut State) {
+    s.chat.form = match (&s.chat.form, &s.chat.chat) {
+        (None, Some(chat)) => Some(Form::new(chat)),
+        _ => None,
+    };
+}
+
+pub fn form_mut(s: &mut State) -> &mut Form {
+    s.chat.form.as_mut().expect("the chat's settings are open")
+}
+
+pub fn pick_coordinator(s: &mut State, label: &str) {
+    form_mut(s).coordinator.pick(label);
+}
+
+pub fn pick_thread(s: &mut State, label: &str) {
+    let f = form_mut(s);
+    f.thread_open = false;
+    if label == SAME_AGENT {
+        f.thread = None;
+        return;
+    }
+    let pick = f.thread.get_or_insert_with(|| Pick::new(None, None));
+    pick.pick(label);
+}
+
+pub fn save(s: &mut State) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
+    let instructions = f.instructions.text.trim();
+    let settings = ChatSettings {
+        coordinator: f.coordinator.choice(),
+        thread: f.thread.as_ref().map(Pick::choice),
+        instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
+        max_threads: f.max_threads,
+    };
+    f.busy = true;
+    f.error = None;
+    if !s.conn.spawn(move |c| Msg::Saved { result: c.save_project_chat(&project, &settings).map_err(err), project })
+        && let Some(f) = s.chat.form.as_mut()
+    {
+        f.busy = false;
+    }
+}
+
+/// The composer for the chat's first message, on the agent the settings name.
+fn first_message(chat: &ProjectChat) -> Compose {
+    Compose::new(chat.coordinator_agent.as_ref().map(|a| (a.cli.as_str(), a.model.as_str())))
+}
+
+pub fn apply(s: &mut State, m: Msg) {
+    match m {
+        Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
+        Msg::Loaded { result, .. } => {
+            s.chat.loading = false;
+            match result {
+                Ok(chat) => {
+                    s.chat.error = None;
+                    s.chat.hidden = false;
+                    loaded(s, chat);
+                }
+                Err(e) if e.is_not_found() => s.chat.hidden = true,
+                // A stale chat beats an empty one; only a first load becomes an error.
+                Err(e) if s.chat.chat.is_some() => s.toast(err(e)),
+                Err(e) => s.chat.error = Some(err(e)),
+            }
+            if s.chat.dirty {
+                refresh(s);
+            }
+        }
+        Msg::Saved { result, .. } => match result {
+            Ok(chat) => {
+                s.chat.form = None;
+                // A composer not yet typed in follows the agent just saved.
+                if chat.feature_id.is_none() && s.chat.page.compose.as_ref().is_some_and(|c| c.prompt.text.is_empty() && !c.busy) {
+                    s.chat.page.compose = Some(first_message(&chat));
+                }
+                s.chat.chat = Some(chat);
+                s.toast("Saved the chat's settings.");
+            }
+            Err(e) => {
+                if let Some(f) = s.chat.form.as_mut() {
+                    f.busy = false;
+                    f.error = Some(e);
+                }
+            }
+        },
+    }
+}
+
+fn loaded(s: &mut State, chat: ProjectChat) {
+    let (feature, run) = (chat.feature_id.clone(), chat.run.clone());
+    let fresh = s.chat.chat.is_none();
+    s.chat.chat = Some(chat);
+    // The conversation is this page's only while it shows; entering loads it again.
+    if s.screen != Screen::Project {
+        return;
+    }
+    let Some(feature) = feature else {
+        if s.chat.page.compose.is_none() || fresh {
+            let compose = s.chat.chat.as_ref().map(first_message);
+            s.chat.page.compose = compose;
+        }
+        return;
+    };
+    let Some(o) = s.chat.page.open.as_ref().filter(|o| o.feature == feature) else {
+        return sessions::open_session(s, &feature);
+    };
+    // The coordinator is woken by its threads, so a run can start with nobody here asking.
+    let Some(run) = run else { return };
+    let following = o.streaming.as_deref() == Some(run.id.as_str());
+    let known = o.latest_run().is_some_and(|r| r.id == run.id && r.status == run.status);
+    if !following && !known {
+        sessions::load_detail(s, &feature);
+    }
+}
+
+pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
+    if s.screen != Screen::Project || s.chat.board_seen == s.board_tick {
+        return false;
+    }
+    s.chat.board_seen = s.board_tick;
+    refresh(s);
+    true
+}
+
+pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    if ev.key == Key::Escape && s.chat.form.as_ref().is_some_and(|f| !f.busy) {
+        s.chat.form = None;
+        return true;
+    }
+    false
+}
+
+pub fn inspector(_s: &State, _cx: &mut rune::Cx<State>, _t: &crate::theme::Tokens, _k: &rune_kit::Kit, _layer: &mut Vec<rune::El>) -> Option<rune::El> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn chat(v: serde_json::Value) -> ProjectChat {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn the_settings_open_on_what_is_saved() {
+        let f = Form::new(&chat(json!({"maxThreads": 5, "instructions": "Small threads.",
+            "coordinatorAgent": {"name": "n", "cli": "codex", "model": "gpt-6"}})));
+        assert_eq!((f.coordinator.cli, f.coordinator.model.text.as_str()), ("codex", "gpt-6"));
+        assert!(f.thread.is_none() && f.ready());
+        assert_eq!((f.max_threads, f.instructions.text.as_str()), (5, "Small threads."));
+        // An agent this app does not offer falls back to the first harness and its model.
+        let f = Form::new(&chat(json!({"maxThreads": 3, "coordinatorAgent": {"name": "n", "cli": "fake", "model": "fake-1"}})));
+        assert_eq!((f.coordinator.cli, f.coordinator.model.text.as_str()), (HARNESSES[0].0, HARNESSES[0].2));
+    }
+
+    #[test]
+    fn picking_another_harness_takes_its_model() {
+        let mut p = Pick::new(Some("claude-code"), Some("claude-fable-5-2"));
+        p.pick("Claude Code");
+        assert_eq!(p.model.text, "claude-fable-5-2");
+        p.pick("Codex CLI");
+        assert_eq!((p.cli, p.model.text.as_str()), ("codex", "gpt-5-codex"));
+    }
+}

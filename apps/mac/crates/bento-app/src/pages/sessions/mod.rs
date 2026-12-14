@@ -1,8 +1,17 @@
 //! The Sessions page: every agent conversation in the open project, and a
 //! composer that starts an agent with no stage.
 
+/// The conversation state of the page showing. The Project page keeps one of
+/// its own in this page's shape, so every action here serves both.
+macro_rules! page {
+    ($s:expr) => {
+        *(if $s.screen == crate::state::Screen::Project { &mut $s.chat.page } else { &mut $s.sessions })
+    };
+}
+pub(crate) use page;
+
 mod scenes;
-mod view;
+pub(crate) mod view;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -77,7 +86,7 @@ pub struct Open {
 }
 
 impl Open {
-    fn new(feature: &str) -> Open {
+    pub(crate) fn new(feature: &str) -> Open {
         Open {
             feature: feature.to_owned(),
             detail: None,
@@ -184,7 +193,7 @@ pub struct Compose {
 
 impl Compose {
     /// Starts on the harness and model the newest session ran on, as the console does.
-    fn new(recent: Option<(&str, &str)>) -> Compose {
+    pub(crate) fn new(recent: Option<(&str, &str)>) -> Compose {
         let cli = recent.and_then(|(cli, _)| HARNESSES.iter().find(|h| h.0 == cli)).map_or(HARNESSES[0].0, |h| h.0);
         let mut prompt = TextEdit::new("");
         prompt.focused = true;
@@ -260,15 +269,24 @@ pub enum Msg {
     Published { feature: String, result: Result<Published, String> },
 }
 
+/// The page whose conversation is showing.
+pub fn showing(s: &State) -> &PageState {
+    if s.screen == Screen::Project { &s.chat.page } else { &s.sessions }
+}
+
+fn home(s: &State) -> Screen {
+    if s.screen == Screen::Project { Screen::Project } else { Screen::Sessions }
+}
+
 pub fn enter(s: &mut State) {
-    let p = &mut s.sessions;
+    let p = &mut page!(s);
     if p.project != s.project {
         *p = PageState { project: s.project.clone(), ..PageState::default() };
     }
-    s.sessions.board_seen = board_signature(s);
+    page!(s).board_seen = board_signature(s);
     refresh_list(s);
-    if let Some(feature) = s.sessions.open.as_ref().map(|o| o.feature.clone()) {
-        if let Some(o) = s.sessions.open.as_mut() {
+    if let Some(feature) = page!(s).open.as_ref().map(|o| o.feature.clone()) {
+        if let Some(o) = page!(s).open.as_mut() {
             o.streaming = None;
         }
         load_detail(s, &feature);
@@ -276,15 +294,18 @@ pub fn enter(s: &mut State) {
 }
 
 pub fn leave(s: &mut State) {
-    if let Some(o) = s.sessions.open.as_mut() {
+    if let Some(o) = page!(s).open.as_mut() {
         o.streaming = None;
     }
 }
 
 /// Coalesces: a refresh asked for while one is in flight runs once, after it.
 fn refresh_list(s: &mut State) {
+    if s.screen == Screen::Project {
+        return crate::pages::project::refresh(s);
+    }
     let Some(project) = s.project.clone() else { return };
-    let p = &mut s.sessions;
+    let p = &mut page!(s);
     if p.list_loading {
         p.list_dirty = true;
         return;
@@ -293,11 +314,11 @@ fn refresh_list(s: &mut State) {
     p.list_dirty = false;
     let spawned = s.conn.spawn(move |c| Msg::Listed { result: c.list_sessions(&project).map_err(err), project });
     if !spawned {
-        s.sessions.list_loading = false;
+        page!(s).list_loading = false;
     }
 }
 
-fn load_detail(s: &mut State, feature: &str) {
+pub(crate) fn load_detail(s: &mut State, feature: &str) {
     let feature = feature.to_owned();
     s.conn.spawn(move |c| {
         let result = c.get_feature(&feature).and_then(|d| Ok((d, c.conversation(&feature)?, c.profiles()?)));
@@ -311,20 +332,20 @@ fn load_changes(s: &mut State, feature: &str) {
 }
 
 pub fn open_session(s: &mut State, feature: &str) {
-    s.sessions.compose = None;
-    if s.sessions.open.as_ref().is_some_and(|o| o.feature == feature) {
+    page!(s).compose = None;
+    if page!(s).open.as_ref().is_some_and(|o| o.feature == feature) {
         return;
     }
-    s.conn.release(Screen::Sessions, Some("run"));
-    s.sessions.open = Some(Open::new(feature));
-    s.sessions.diff = drawer::changes::wrapped(DiffState::default());
+    s.conn.release(home(s), Some("run"));
+    page!(s).open = Some(Open::new(feature));
+    page!(s).diff = drawer::changes::wrapped(DiffState::default());
     load_detail(s, feature);
     load_changes(s, feature);
     s.conn.spawn(|c| Msg::CanPublish(c.github_status().ok().map(|g| g.can_publish)));
 }
 
 pub fn publish(s: &mut State) {
-    let Some(o) = s.sessions.open.as_mut() else { return };
+    let Some(o) = page!(s).open.as_mut() else { return };
     if o.publishing || o.publish_refusal().is_some() {
         return;
     }
@@ -333,34 +354,34 @@ pub fn publish(s: &mut State) {
     let feature = o.feature.clone();
     if s.conn.spawn(move |c| Msg::Published { result: c.publish_feature(&feature).map_err(err), feature }) {
         s.toast("Creating the pull request. It will show up here shortly.");
-    } else if let Some(o) = s.sessions.open.as_mut() {
+    } else if let Some(o) = page!(s).open.as_mut() {
         o.publishing = false;
     }
 }
 
 pub fn close(s: &mut State) {
-    s.conn.release(Screen::Sessions, Some("run"));
-    s.sessions.open = None;
-    s.sessions.compose = None;
+    s.conn.release(home(s), Some("run"));
+    page!(s).open = None;
+    page!(s).compose = None;
 }
 
 pub fn compose(s: &mut State) {
-    let recent = s.sessions.sessions().first().and_then(|x| Some((x.latest_run.agent_cli.clone()?, x.latest_run.agent_model.clone()?)));
-    s.conn.release(Screen::Sessions, Some("run"));
-    s.sessions.open = None;
-    s.sessions.compose = Some(Compose::new(recent.as_ref().map(|(c, m)| (c.as_str(), m.as_str()))));
+    let recent = page!(s).sessions().first().and_then(|x| Some((x.latest_run.agent_cli.clone()?, x.latest_run.agent_model.clone()?)));
+    s.conn.release(home(s), Some("run"));
+    page!(s).open = None;
+    page!(s).compose = Some(Compose::new(recent.as_ref().map(|(c, m)| (c.as_str(), m.as_str()))));
     crate::pages::settings::agents::load_tools(s);
 }
 
 pub fn pick_harness(s: &mut State, label: &str) {
-    let Some(c) = s.sessions.compose.as_mut() else { return };
+    let Some(c) = page!(s).compose.as_mut() else { return };
     c.harness_open = false;
     if let Some(h) = HARNESSES.iter().find(|h| h.1 == label) {
         c.cli = h.0;
-        let recent = s.sessions.sessions().first().map(|x| (x.latest_run.agent_cli.clone(), x.latest_run.agent_model.clone()));
+        let recent = page!(s).sessions().first().map(|x| (x.latest_run.agent_cli.clone(), x.latest_run.agent_model.clone()));
         let recent = recent.as_ref().and_then(|(c, m)| Some((c.as_deref()?, m.as_deref()?)));
         let model = starting_model(h.0, recent);
-        if let Some(c) = s.sessions.compose.as_mut() {
+        if let Some(c) = page!(s).compose.as_mut() {
             c.model = TextEdit::new(model);
         }
         crate::pages::settings::agents::load_tools(s);
@@ -369,23 +390,32 @@ pub fn pick_harness(s: &mut State, label: &str) {
 
 pub fn start(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
-    let missing = s.sessions.compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
-    let Some(c) = s.sessions.compose.as_mut() else { return };
+    let missing = showing(s).compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
+    let Some(c) = page!(s).compose.as_mut() else { return };
     if !c.ready() || missing {
         return;
     }
     let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None };
     c.busy = true;
     c.error = None;
-    if !s.conn.spawn(move |client| Msg::Started(client.start_session(&project, &input).map_err(err)))
-        && let Some(c) = s.sessions.compose.as_mut()
+    let chat = s.screen == Screen::Project;
+    let started = s.conn.spawn(move |client| {
+        let result = if chat {
+            client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model })
+        } else {
+            client.start_session(&project, &input)
+        };
+        Msg::Started(result.map_err(err))
+    });
+    if !started
+        && let Some(c) = page!(s).compose.as_mut()
     {
         c.busy = false;
     }
 }
 
 pub fn send(s: &mut State) {
-    let Some(o) = s.sessions.open.as_mut() else { return };
+    let Some(o) = page!(s).open.as_mut() else { return };
     let text = o.composer.text.trim().to_owned();
     if text.is_empty() || o.busy {
         return;
@@ -394,14 +424,14 @@ pub fn send(s: &mut State) {
     o.problem = None;
     let feature = o.feature.clone();
     if !s.conn.spawn(move |c| Msg::Sent { result: c.message_feature(&feature, &text).map_err(err), feature, text })
-        && let Some(o) = s.sessions.open.as_mut()
+        && let Some(o) = page!(s).open.as_mut()
     {
         o.busy = false;
     }
 }
 
 pub fn stop(s: &mut State, now: f64) {
-    let Some(o) = s.sessions.open.as_mut() else { return };
+    let Some(o) = page!(s).open.as_mut() else { return };
     let Some(run) = o.latest_run().filter(|r| r.status.is_active()).map(|r| r.id.clone()) else { return };
     let does = o.stop_does();
     if does == StopDoes::None || o.busy {
@@ -423,8 +453,9 @@ pub fn stop(s: &mut State, now: f64) {
 }
 
 fn follow(s: &mut State, run: &str, agent: String, continues: bool) {
-    let Some(o) = s.sessions.open.as_mut() else { return };
-    if o.streaming.as_deref() == Some(run) && s.conn.holds(Screen::Sessions, "run") {
+    let home = home(s);
+    let Some(o) = page!(s).open.as_mut() else { return };
+    if o.streaming.as_deref() == Some(run) && s.conn.holds(home, "run") {
         return;
     }
     let Some(client) = s.conn.client.clone() else { return };
@@ -435,9 +466,9 @@ fn follow(s: &mut State, run: &str, agent: String, continues: bool) {
     o.streaming = Some(run.to_owned());
     let (bus, id) = (s.conn.bus.clone(), run.to_owned());
     match client.stream_run(run, 0, move |update| bus.send(Msg::Run { run: id.clone(), update })) {
-        Ok(h) => s.conn.hold(Screen::Sessions, "run", h),
+        Ok(h) => s.conn.hold(home, "run", h),
         Err(e) => {
-            if let Some(o) = s.sessions.open.as_mut() {
+            if let Some(o) = page!(s).open.as_mut() {
                 o.streaming = None;
             }
             s.toast(err(e));
@@ -454,9 +485,9 @@ fn tokens_of(e: &AgentEvent) -> u64 {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Listed { project, .. } if s.project.as_deref() != Some(&project) => s.sessions.list_loading = false,
+        Msg::Listed { project, .. } if s.project.as_deref() != Some(&project) => page!(s).list_loading = false,
         Msg::Listed { result, .. } => {
-            let p = &mut s.sessions;
+            let p = &mut page!(s);
             p.list_loading = false;
             match result {
                 Ok(rows) => {
@@ -471,13 +502,13 @@ pub fn apply(s: &mut State, m: Msg) {
                     _ => p.list = List::Failed(e),
                 },
             }
-            if s.sessions.list_dirty {
+            if page!(s).list_dirty {
                 refresh_list(s);
             }
         }
-        Msg::Detail { feature, .. } if s.sessions.open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Detail { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Detail { result: Err(e), .. } => {
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             o.transcript.loading = false;
             if e.is_not_found() {
                 o.deleted = true;
@@ -488,7 +519,7 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Detail { result: Ok((detail, conversation, profiles)), .. } => {
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             o.error = None;
             let t = &mut o.transcript;
             t.loading = false;
@@ -505,7 +536,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.detail = Some(detail);
             let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, ..)| run.clone()));
             crate::screens::card::follow_session(s, &feature, asking.as_deref());
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             match newest {
                 Some((run, profile, continues)) => {
                     let agent = o.agent(&profile).map(|a| a.name.clone()).unwrap_or_default();
@@ -515,13 +546,13 @@ pub fn apply(s: &mut State, m: Msg) {
                     o.transcript.live = None;
                     o.streaming = None;
                     o.turn.interrupt_sent = None;
-                    s.conn.release(Screen::Sessions, Some("run"));
+                    s.conn.release(home(s), Some("run"));
                 }
             }
         }
-        Msg::Changes { feature, .. } if s.sessions.open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Changes { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Changes { result, .. } => {
-            let p = &mut s.sessions;
+            let p = &mut page!(s);
             let Some(o) = p.open.as_mut() else { return };
             match result {
                 Ok(changes) => {
@@ -535,9 +566,9 @@ pub fn apply(s: &mut State, m: Msg) {
                 Err(_) => o.changes = None,
             }
         }
-        Msg::Run { run, .. } if s.sessions.open.as_ref().is_none_or(|o| o.streaming.as_deref() != Some(&run)) => {}
+        Msg::Run { run, .. } if page!(s).open.as_ref().is_none_or(|o| o.streaming.as_deref() != Some(&run)) => {}
         Msg::Run { update, .. } => {
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             match update {
                 RunUpdate::Event { event, .. } => {
                     if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
@@ -562,7 +593,7 @@ pub fn apply(s: &mut State, m: Msg) {
                 RunUpdate::Done { .. } => {
                     o.streaming = None;
                     let feature = o.feature.clone();
-                    s.conn.release(Screen::Sessions, Some("run"));
+                    s.conn.release(home(s), Some("run"));
                     load_detail(s, &feature);
                     load_changes(s, &feature);
                     refresh_list(s);
@@ -574,9 +605,9 @@ pub fn apply(s: &mut State, m: Msg) {
                 _ => {}
             }
         }
-        Msg::Sent { feature, .. } if s.sessions.open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Sent { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Sent { feature, text, result } => {
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             o.busy = false;
             match result {
                 Ok(sent) => {
@@ -594,12 +625,12 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::CanPublish(can) => {
-            if let Some(o) = s.sessions.open.as_mut() {
+            if let Some(o) = page!(s).open.as_mut() {
                 o.can_publish = can;
             }
         }
         Msg::Published { feature, result } => {
-            let open = s.sessions.open.as_mut().filter(|o| o.feature == feature);
+            let open = page!(s).open.as_mut().filter(|o| o.feature == feature);
             let p = match result {
                 Ok(p) => p,
                 Err(e) => {
@@ -613,7 +644,7 @@ pub fn apply(s: &mut State, m: Msg) {
             if let Some(note) = crate::screens::card::pulls::publish_toast(&p) {
                 s.toast(note);
             }
-            if let Some(o) = s.sessions.open.as_mut().filter(|o| o.feature == feature) {
+            if let Some(o) = page!(s).open.as_mut().filter(|o| o.feature == feature) {
                 o.publishing = false;
                 o.notes = crate::screens::card::pulls::publish_notes(&p);
                 // Merge rather than replace: a repository with no new commits is not in this answer.
@@ -627,9 +658,9 @@ pub fn apply(s: &mut State, m: Msg) {
             }
             data::refetch_board(s);
         }
-        Msg::Stopped { feature, .. } if s.sessions.open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Stopped { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Stopped { feature, result } => {
-            let Some(o) = s.sessions.open.as_mut() else { return };
+            let Some(o) = page!(s).open.as_mut() else { return };
             o.busy = false;
             match result {
                 Ok(Some(r)) if !r.interrupted => o.turn.interrupt_sent = None,
@@ -645,12 +676,15 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Started(result) => {
-            let Some(c) = s.sessions.compose.as_mut() else { return };
+            let Some(c) = page!(s).compose.as_mut() else { return };
             match result {
                 Ok(started) => {
-                    s.sessions.compose = None;
+                    page!(s).compose = None;
                     refresh_list(s);
                     open_session(s, &started.feature_id);
+                    if s.screen == Screen::Project {
+                        crate::pages::project::started(s, &started.feature_id);
+                    }
                 }
                 Err(e) => {
                     c.busy = false;
@@ -672,11 +706,11 @@ fn board_signature(s: &State) -> u64 {
 }
 
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
-    if s.screen != Screen::Sessions {
+    if !matches!(s.screen, Screen::Sessions | Screen::Project) {
         return false;
     }
     let mut changed = false;
-    if let Some(o) = s.sessions.open.as_mut() {
+    if let Some(o) = page!(s).open.as_mut() {
         let (settled, next) = o.turn.settle(t);
         changed |= settled;
         if let Some(next) = next {
@@ -684,11 +718,11 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         }
     }
     let seen = board_signature(s);
-    if seen != s.sessions.board_seen {
-        s.sessions.board_seen = seen;
+    if seen != page!(s).board_seen {
+        page!(s).board_seen = seen;
         refresh_list(s);
         // The open card's run moved on the board: a new run, or one this page is not following.
-        if let Some(o) = s.sessions.open.as_ref()
+        if let Some(o) = showing(s).open.as_ref()
             && let Some(card) = s.card(&o.feature)
         {
             let following = o.streaming.is_some() && card.run_id == o.streaming;
@@ -706,21 +740,21 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Escape {
-        if let Some(c) = &s.sessions.compose {
-            if c.harness_open || c.busy || !c.prompt.text.trim().is_empty() || s.sessions.alone() {
+        if let Some(c) = &showing(s).compose {
+            if c.harness_open || c.busy || !c.prompt.text.trim().is_empty() || showing(s).alone() {
                 return false;
             }
-            s.sessions.compose = None;
+            page!(s).compose = None;
             return true;
         }
-        if s.sessions.open.is_some() {
+        if showing(s).open.is_some() {
             close(s);
             return true;
         }
         return false;
     }
-    if s.sessions.open.as_ref().is_some_and(|o| o.pane == Pane::Changes) {
-        return s.sessions.diff.key(ev, tx);
+    if showing(s).open.as_ref().is_some_and(|o| o.pane == Pane::Changes) {
+        return page!(s).diff.key(ev, tx);
     }
     false
 }

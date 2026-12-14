@@ -128,7 +128,7 @@ pub struct Questions {
 pub fn questions_mut(s: &mut State, place: Place) -> Option<&mut Questions> {
     match place {
         Place::Drawer => Some(&mut s.card.questions),
-        Place::Sessions => s.sessions.open.as_mut().map(|o| &mut o.questions),
+        Place::Sessions => crate::pages::sessions::page!(s).open.as_mut().map(|o| &mut o.questions),
     }
 }
 

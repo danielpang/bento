@@ -144,7 +144,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         split = split.hide_sidebar_toggle();
     }
     if let Some(side) = side {
-        let mut pane = if s.screen == Screen::Sessions { s.session_inspector } else { s.inspector };
+        let mut pane = if matches!(s.screen, Screen::Sessions | Screen::Project) { s.session_inspector } else { s.inspector };
         // A narrow window shows the pane at its narrowest. Dragging still
         // sets the width kept for a wider window.
         if s.narrow() {
