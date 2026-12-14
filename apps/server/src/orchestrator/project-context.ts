@@ -26,16 +26,17 @@ export interface ProjectContext {
   goal: string | null;
   links: ProjectLink[];
   files: FileRow[];
+  memory: string | null;
 }
 
 export async function projectContext(db: Db, projectId: string): Promise<ProjectContext> {
   const [row] = await db
-    .select({ goal: projectCoordinators.goal, links: projectCoordinators.links })
+    .select({ goal: projectCoordinators.goal, links: projectCoordinators.links, memory: projectCoordinators.memory })
     .from(projectCoordinators)
     .where(eq(projectCoordinators.projectId, projectId))
     .limit(1);
   const files = await db.select().from(projectFiles).where(eq(projectFiles.projectId, projectId)).orderBy(asc(projectFiles.createdAt));
-  return { goal: row?.goal?.trim() || null, links: row?.links ?? [], files };
+  return { goal: row?.goal?.trim() || null, links: row?.links ?? [], files, memory: row?.memory?.trim() || null };
 }
 
 export function projectFileName(name: string): string {
@@ -50,8 +51,11 @@ function size(bytes: number): string {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-/** The block of a prompt that states the project's context. Empty when there is none. */
-export function projectContextPrompt(context: ProjectContext, filesDir: string | null): string {
+/**
+ * The block of a prompt that states the project's context. Empty when there
+ * is none. `memory` is for a thread: the coordinator has it in its own prompt.
+ */
+export function projectContextPrompt(context: ProjectContext, filesDir: string | null, memory = false): string {
   const lines: string[] = [];
   if (context.goal) lines.push("The project's goal, written by the person:", context.goal);
   if (context.links.length > 0) {
@@ -68,6 +72,7 @@ export function projectContextPrompt(context: ProjectContext, filesDir: string |
       ...context.files.map((file) => `- ${file.name} (${file.mime}, ${size(file.sizeBytes)})`),
     );
   }
+  if (memory && context.memory) lines.push("", "Notes the project's coordinator and the person keep about this project:", context.memory);
   if (lines.length === 0) return "";
   return ["Project context from Bento:", ...lines].join("\n").replace(/\n\n\n+/g, "\n\n");
 }

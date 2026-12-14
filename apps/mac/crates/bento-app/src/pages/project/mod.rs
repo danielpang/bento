@@ -2,10 +2,11 @@
 //! threads the coordinator runs. The chat itself is the Sessions page's
 //! conversation, held here in a state of its own.
 
+pub mod news;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSettings, PROJECT_FILE_MAX_BYTES, ProjectChat};
+use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, PullRequestState};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -18,6 +19,8 @@ pub use view::{thread_questions, toolbar, view};
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
 pub const SAME_AGENT: &str = "Same as the coordinator";
+/// The server's limit on agents a coordinator may pick besides the default.
+pub const OTHER_AGENTS_MAX: usize = 6;
 
 /// One agent choice in the settings: a harness and a model.
 pub struct Pick {
@@ -51,16 +54,23 @@ impl Pick {
 }
 
 pub struct Form {
+    /// Only what a new project is asked for: its goal, links and files.
+    pub brief: bool,
     pub goal: TextEdit,
     pub links: Vec<ChatLink>,
     /// The link being typed.
     pub link: TextEdit,
-    /// Files are saved as they are added or removed, apart from the rest.
-    pub files_busy: bool,
     pub coordinator: Pick,
     /// None: threads run on the coordinator's agent.
     pub thread: Option<Pick>,
     pub thread_open: bool,
+    /// Agents the coordinator may pick for a thread besides the default.
+    pub others: Vec<AgentChoice>,
+    /// The one being added.
+    pub other: Option<Pick>,
+    pub memory: TextEdit,
+    /// The memory as the form opened on it, so a save over the coordinator's newer copy is refused.
+    pub memory_base: String,
     pub max_threads: u32,
     pub max_open: bool,
     pub instructions: TextEdit,
@@ -72,13 +82,17 @@ impl Form {
     pub(crate) fn new(chat: &ProjectChat) -> Form {
         let agent = |a: &Option<bento_client::ChatAgent>| a.as_ref().map(|a| Pick::new(Some(&a.cli), Some(&a.model)));
         Form {
+            brief: false,
             goal: TextEdit::new(chat.goal.as_deref().unwrap_or("")),
             links: chat.links.clone(),
             link: TextEdit::new(""),
-            files_busy: false,
             coordinator: agent(&chat.coordinator_agent).unwrap_or_else(|| Pick::new(None, None)),
             thread: agent(&chat.thread_agent),
             thread_open: false,
+            others: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
+            other: None,
+            memory: TextEdit::new(chat.memory.as_deref().unwrap_or("")),
+            memory_base: chat.memory.as_deref().unwrap_or("").trim().to_owned(),
             max_threads: chat.max_threads,
             max_open: false,
             instructions: TextEdit::new(chat.instructions.as_deref().unwrap_or("")),
@@ -93,12 +107,44 @@ impl Form {
     }
 }
 
+/// What a thread changed and where its pull requests stand, read when its row opens.
+#[derive(Default)]
+pub struct Work {
+    pub files: usize,
+    pub additions: u64,
+    pub deletions: u64,
+    /// How each pull request ended, its checks, and whether it merges.
+    pub ended: Vec<PullRequestState>,
+    pub checks: Vec<PullRequestState>,
+    pub merge: Vec<PullRequestState>,
+}
+
+impl Work {
+    fn of<'a>(list: &'a [PullRequestState], number: u64) -> Option<&'a str> {
+        list.iter().find(|p| p.number == number).map(|p| p.state.as_str()).filter(|s| *s != "unknown")
+    }
+
+    /// The open pull requests, each with its checks and merge state.
+    pub fn open(&self) -> impl Iterator<Item = (&PullRequestState, Option<&str>, Option<&str>)> {
+        self.ended.iter().filter(|p| p.state == "open").map(|p| (p, Work::of(&self.checks, p.number), Work::of(&self.merge, p.number)))
+    }
+
+    pub fn can_merge(&self) -> bool {
+        self.open().next().is_some() && self.open().all(|(_, _, merge)| merge != Some("conflicted"))
+    }
+}
+
 /// The thread whose row is open, and the message being written to it.
 pub struct Peek {
     pub thread: String,
     pub reply: TextEdit,
     pub busy: bool,
     pub error: Option<String>,
+    /// None until read.
+    pub work: Option<Work>,
+    /// Merge was pressed once, and asks to be pressed again.
+    pub confirm_merge: bool,
+    pub merging: bool,
 }
 
 #[derive(Default)]
@@ -113,12 +159,19 @@ pub struct PageState {
     loading: bool,
     dirty: bool,
     pub form: Option<Form>,
+    /// Files are saved as they are added or removed, apart from the settings.
+    pub files_busy: bool,
+    /// Files are being dragged over the page.
+    pub drop_over: bool,
+    pub link_busy: bool,
     pub peek: Option<Peek>,
     /// Closed threads are listed, not only counted.
     pub closed_open: bool,
     /// The question of the first thread that is asking.
     pub asked: crate::screens::card::Questions,
     board_seen: u64,
+    /// The brief was offered once for this project.
+    briefed: bool,
 }
 
 pub enum Msg {
@@ -127,13 +180,21 @@ pub enum Msg {
     Files { project: String, result: Result<ProjectChat, String> },
     Told { thread: String, result: Result<(), String> },
     Stopped { thread: String, result: Result<(), String> },
+    Work { thread: String, work: Work },
+    Merged { thread: String, result: Result<Merged, String> },
+    Linked { project: String, result: Result<ProjectChat, String> },
 }
 
-pub fn enter(s: &mut State) {
+/// The page's state is one project's: another project starts it over.
+fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
         s.chat = PageState { project: s.project.clone(), ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
+}
+
+pub fn enter(s: &mut State) {
+    follow_project(s);
     s.chat.board_seen = s.board_tick;
     refresh(s);
     crate::pages::settings::agents::load_tools(s);
@@ -180,8 +241,49 @@ pub fn open_thread(s: &mut State, id: &str) {
 pub fn peek(s: &mut State, id: &str) {
     s.chat.peek = match &s.chat.peek {
         Some(p) if p.thread == id => None,
-        _ => Some(Peek { thread: id.to_owned(), reply: TextEdit::new(""), busy: false, error: None }),
+        _ => Some(Peek { thread: id.to_owned(), reply: TextEdit::new(""), busy: false, error: None, work: None, confirm_merge: false, merging: false }),
     };
+    if s.chat.peek.is_some() {
+        load_work(s, id);
+    }
+}
+
+/// Reads what the thread changed, and its pull requests when it has one.
+fn load_work(s: &mut State, id: &str) {
+    let has_pr = s.chat.chat.as_ref().is_some_and(|c| c.threads.iter().any(|x| x.id == id && x.pr_number.is_some()));
+    let thread = id.to_owned();
+    s.conn.spawn(move |c| {
+        let mut work = Work::default();
+        if let Ok(changes) = c.feature_changes(&thread) {
+            let files = || changes.repositories.iter().flat_map(|r| r.files.iter());
+            work.files = files().count();
+            work.additions = files().map(|f| f.additions).sum();
+            work.deletions = files().map(|f| f.deletions).sum();
+        }
+        if has_pr {
+            work.ended = c.pull_request_status(&thread).unwrap_or_default();
+            work.checks = c.check_status(&thread).unwrap_or_default();
+            work.merge = c.merge_status(&thread).unwrap_or_default();
+        }
+        Msg::Work { thread, work }
+    });
+}
+
+/// The first press asks, the second merges.
+pub fn merge(s: &mut State) {
+    let Some(p) = s.chat.peek.as_mut().filter(|p| !p.merging) else { return };
+    if !p.confirm_merge {
+        p.confirm_merge = true;
+        return;
+    }
+    p.merging = true;
+    p.error = None;
+    let thread = p.thread.clone();
+    if !s.conn.spawn(move |c| Msg::Merged { result: c.merge_feature(&thread).map_err(err), thread })
+        && let Some(p) = s.chat.peek.as_mut()
+    {
+        p.merging = false;
+    }
 }
 
 pub fn peek_mut(s: &mut State) -> &mut Peek {
@@ -218,6 +320,60 @@ pub fn stop_thread(s: &mut State, id: &str) {
     }) && let Some(p) = s.chat.peek.as_mut()
     {
         p.busy = false;
+    }
+}
+
+/// Opens the settings as the brief of a project nobody has described yet.
+fn offer_brief(s: &mut State) {
+    let Some(chat) = s.chat.chat.as_ref() else { return };
+    let described = chat.feature_id.is_some() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
+    if s.chat.briefed || described || s.chat.form.is_some() {
+        return;
+    }
+    s.chat.briefed = true;
+    s.chat.form = Some(Form { brief: true, ..Form::new(chat) });
+}
+
+pub fn add_other(s: &mut State) {
+    let f = form_mut(s);
+    match f.other.take() {
+        None => f.other = Some(Pick::new(None, None)),
+        Some(pick) => {
+            let choice = pick.choice();
+            if choice.model.is_empty() {
+                f.other = Some(pick);
+            } else if !f.others.contains(&choice) && f.others.len() < OTHER_AGENTS_MAX {
+                f.others.push(choice);
+            }
+        }
+    }
+}
+
+pub fn remove_other(s: &mut State, cli: &str, model: &str) {
+    form_mut(s).others.retain(|a| a.cli != cli || a.model != model);
+}
+
+/// A message that is nothing but a link: the address, when the project does not have it yet.
+pub fn offered_link(s: &State) -> Option<ChatLink> {
+    let p = &s.chat;
+    let text = p.page.open.as_ref().map(|o| o.composer.text.as_str()).or(p.page.compose.as_ref().map(|c| c.prompt.text.as_str()))?.trim();
+    if !(text.starts_with("https://") || text.starts_with("http://")) {
+        return None;
+    }
+    let link = link_from(text)?;
+    (!p.chat.as_ref()?.links.iter().any(|l| l.url == link.url)).then_some(link)
+}
+
+pub fn keep_link(s: &mut State) {
+    let (Some(project), Some(link)) = (s.project.clone(), offered_link(s)) else { return };
+    if s.chat.link_busy {
+        return;
+    }
+    let mut links = s.chat.chat.as_ref().map(|c| c.links.clone()).unwrap_or_default();
+    links.push(link);
+    s.chat.link_busy = true;
+    if !s.conn.spawn(move |c| Msg::Linked { result: c.save_project_links(&project, &links).map_err(err), project }) {
+        s.chat.link_busy = false;
     }
 }
 
@@ -294,7 +450,7 @@ fn mime_of(path: &std::path::Path) -> &'static str {
 }
 
 pub fn choose_files(s: &mut State, tx: &mut Tx) {
-    if s.chat.form.as_ref().is_none_or(|f| f.files_busy) {
+    if s.chat.files_busy {
         return;
     }
     let options = FileDialogOptions { title: "Add files to this project".into(), ..Default::default() };
@@ -308,9 +464,13 @@ pub fn choose_files(s: &mut State, tx: &mut Tx) {
 /// Uploads one after another, and stops at the first that fails.
 pub fn upload(s: &mut State, paths: Vec<std::path::PathBuf>) {
     let Some(project) = s.project.clone() else { return };
-    let Some(f) = s.chat.form.as_mut().filter(|f| !f.files_busy) else { return };
-    f.files_busy = true;
-    f.error = None;
+    if s.chat.files_busy || s.chat.chat.is_none() || paths.is_empty() {
+        return;
+    }
+    s.chat.files_busy = true;
+    if let Some(f) = s.chat.form.as_mut() {
+        f.error = None;
+    }
     if !s.conn.spawn(move |c| {
         let mut last = Err("No file was chosen.".to_owned());
         for path in paths {
@@ -324,22 +484,23 @@ pub fn upload(s: &mut State, paths: Vec<std::path::PathBuf>) {
             }
         }
         Msg::Files { result: last, project }
-    }) && let Some(f) = s.chat.form.as_mut()
-    {
-        f.files_busy = false;
+    }) {
+        s.chat.files_busy = false;
     }
 }
 
 pub fn remove_file(s: &mut State, id: &str) {
     let Some(project) = s.project.clone() else { return };
-    let Some(f) = s.chat.form.as_mut().filter(|f| !f.files_busy) else { return };
-    f.files_busy = true;
-    f.error = None;
+    if s.chat.files_busy {
+        return;
+    }
+    s.chat.files_busy = true;
+    if let Some(f) = s.chat.form.as_mut() {
+        f.error = None;
+    }
     let id = id.to_owned();
-    if !s.conn.spawn(move |c| Msg::Files { result: c.delete_project_file(&project, &id).map_err(err), project })
-        && let Some(f) = s.chat.form.as_mut()
-    {
-        f.files_busy = false;
+    if !s.conn.spawn(move |c| Msg::Files { result: c.delete_project_file(&project, &id).map_err(err), project }) {
+        s.chat.files_busy = false;
     }
 }
 
@@ -353,6 +514,8 @@ pub fn save(s: &mut State) {
     }
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
+    let memory = f.memory.text.trim();
+    let memory_edited = memory != f.memory_base;
     let settings = ChatSettings {
         coordinator: f.coordinator.choice(),
         thread: f.thread.as_ref().map(Pick::choice),
@@ -360,6 +523,9 @@ pub fn save(s: &mut State) {
         max_threads: f.max_threads,
         goal: Some(f.goal.text.trim().to_owned()).filter(|g| !g.is_empty()),
         links: f.links.clone(),
+        thread_agents: f.others.clone(),
+        memory: memory_edited.then(|| (!memory.is_empty()).then(|| memory.to_owned())),
+        memory_base: memory_edited.then(|| (!f.memory_base.is_empty()).then(|| f.memory_base.clone())),
     };
     f.busy = true;
     f.error = None;
@@ -379,10 +545,49 @@ pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
-        Msg::Files { result, .. } => {
-            if let Some(f) = s.chat.form.as_mut() {
-                f.files_busy = false;
+        Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Linked { result, .. } => {
+            s.chat.link_busy = false;
+            match (result, s.chat.chat.as_mut()) {
+                (Ok(fresh), Some(chat)) => {
+                    if let Some(f) = s.chat.form.as_mut() {
+                        f.links.extend(fresh.links.iter().filter(|l| !chat.links.contains(l)).cloned());
+                    }
+                    chat.links = fresh.links;
+                    s.toast("Added the link to the project. Agents can open it from now on.");
+                }
+                (Err(e), _) => s.toast(e),
+                _ => {}
             }
+        }
+        Msg::Work { thread, work } => {
+            if let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == thread) {
+                p.work = Some(work);
+            }
+        }
+        Msg::Merged { thread, result } => {
+            let open = s.chat.peek.as_mut().filter(|p| p.thread == thread);
+            let failed = match &result {
+                Ok(m) => m.results.iter().find(|r| !r.merged).map(|r| format!("Pull request #{} was not merged. {}", r.number, r.reason.as_deref().unwrap_or("GitHub refused it."))),
+                Err(e) => Some(e.clone()),
+            };
+            if let Some(p) = open {
+                p.merging = false;
+                p.confirm_merge = false;
+                p.error = failed.clone();
+            }
+            match failed {
+                None => s.toast("Merged."),
+                Some(e) if s.chat.peek.as_ref().is_none_or(|p| p.thread != thread) => s.toast(e),
+                Some(_) => {}
+            }
+            if s.chat.peek.as_ref().is_some_and(|p| p.thread == thread) {
+                load_work(s, &thread);
+            }
+            refresh(s);
+        }
+        Msg::Files { result, .. } => {
+            s.chat.files_busy = false;
             match (result, s.chat.chat.as_mut()) {
                 (Ok(fresh), Some(chat)) => chat.files = fresh.files,
                 (Err(e), _) => match s.chat.form.as_mut() {
@@ -443,6 +648,10 @@ pub fn apply(s: &mut State, m: Msg) {
 fn loaded(s: &mut State, chat: ProjectChat) {
     let (feature, run) = (chat.feature_id.clone(), chat.run.clone());
     let fresh = s.chat.chat.is_none();
+    if let Some(before) = s.chat.chat.as_ref() {
+        let quiet = s.screen == Screen::Project && news::app_focused();
+        news::tell(s.project.as_deref().unwrap_or_default(), &news::between(&before.threads, &chat.threads), quiet);
+    }
     if s.chat.peek.as_ref().is_some_and(|p| !chat.threads.iter().any(|x| x.id == p.thread)) {
         s.chat.peek = None;
     }
@@ -458,6 +667,7 @@ fn loaded(s: &mut State, chat: ProjectChat) {
             let compose = s.chat.chat.as_ref().map(first_message);
             s.chat.page.compose = compose;
         }
+        offer_brief(s);
         return;
     };
     let Some(o) = s.chat.page.open.as_ref().filter(|o| o.feature == feature) else {
@@ -472,13 +682,24 @@ fn loaded(s: &mut State, chat: ProjectChat) {
     }
 }
 
+/// The threads are followed from every screen, so one that needs the person can say so.
 pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
-    if s.screen != Screen::Project || s.chat.board_seen == s.board_tick {
+    let watching = s.screen == Screen::Project || (s.settings.beta && !s.chat.hidden);
+    if !watching || s.project.is_none() || s.chat.board_seen == s.board_tick {
         return false;
+    }
+    if s.screen != Screen::Project {
+        follow_project(s);
     }
     s.chat.board_seen = s.board_tick;
     refresh(s);
     true
+}
+
+/// Threads of the open project that wait on the person, for the Dock.
+pub fn waiting_on_person(s: &State) -> u32 {
+    let threads = s.chat.chat.as_ref().filter(|_| s.chat.project == s.project).map(|c| c.threads.as_slice()).unwrap_or_default();
+    threads.iter().filter(|x| x.state == bento_client::ThreadState::NeedsYou).count() as u32
 }
 
 pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
@@ -523,6 +744,33 @@ mod tests {
         assert_eq!(link_from(" example.com/spec ").unwrap().url, "https://example.com/spec");
         assert_eq!(link_from("http://localhost:3000/docs").unwrap().url, "http://localhost:3000/docs");
         assert!(link_from("the spec").is_none() && link_from("spec").is_none() && link_from("").is_none());
+    }
+
+    #[test]
+    fn spend_reads_as_a_floor_when_an_agent_reports_no_cost() {
+        let usage = |v| serde_json::from_value::<bento_client::ChatUsage>(v).unwrap();
+        assert_eq!(view::usage_line(&usage(json!({}))), None);
+        assert_eq!(view::usage_line(&usage(json!({"agentSeconds": 45}))).unwrap(), "45s of agent time");
+        assert_eq!(view::usage_line(&usage(json!({"costUsd": 6.184, "agentSeconds": 11_520}))).unwrap(), "$6.18 · 3h 12m of agent time");
+        assert_eq!(view::usage_line(&usage(json!({"costUsd": 0.5, "agentSeconds": 600, "runsWithoutCost": 2}))).unwrap(), "$0.50 or more · 10m of agent time");
+    }
+
+    #[test]
+    fn a_thread_merges_only_with_an_open_pull_request_that_has_no_conflict() {
+        let pr = |state: &str| serde_json::from_value::<Vec<PullRequestState>>(json!([{"url": "u", "number": 4, "state": state}])).unwrap();
+        assert!(!Work::default().can_merge());
+        assert!(Work { ended: pr("open"), ..Work::default() }.can_merge(), "an unread merge state does not block");
+        assert!(Work { ended: pr("open"), merge: pr("clean"), checks: pr("failed"), ..Work::default() }.can_merge());
+        assert!(!Work { ended: pr("open"), merge: pr("conflicted"), ..Work::default() }.can_merge());
+        assert!(!Work { ended: pr("merged"), ..Work::default() }.can_merge());
+    }
+
+    #[test]
+    fn the_settings_open_on_the_saved_memory_and_agents() {
+        let saved = chat(json!({"maxThreads": 3, "memory": "- A note.", "threadAgents": [{"name": "n", "cli": "codex", "model": "gpt-6"}]}));
+        let f = Form::new(&saved);
+        assert_eq!(f.memory.text, "- A note.");
+        assert_eq!(f.others, [AgentChoice { cli: "codex".into(), model: "gpt-6".into() }]);
     }
 
     #[test]

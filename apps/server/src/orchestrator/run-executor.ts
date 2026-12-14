@@ -97,7 +97,7 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFull, coordinatorSessionStarted, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, defaultThreadProfileId, threadAgentKey, threadAgents, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
@@ -832,7 +832,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    * what ends the process.
    */
   if (live && liveChannel && wire) {
-    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver), {
+    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0), {
       publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
     });
     const liveHold = attachLiveConversation({
@@ -1617,6 +1617,8 @@ async function liveConversationFor(
   ctx: AppContext,
   subject: RunSubject,
   driver: Pick<SandboxDriver, "provider">,
+  /** Whether this run can call the project tools, so a summary can be asked for. */
+  projectTools = true,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
     const conversation = cardConversation(ctx, {
@@ -1654,11 +1656,17 @@ async function liveConversationFor(
       const projectId = subject.feature.projectId;
       return {
         ...conversation,
-        // A full session is let go, so the next message starts a fresh one.
-        holdFor: async (ok) =>
-          (await coordinatorSessionFull(ctx.db, featureId, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS).catch(() => false))
-            ? 0
-            : conversation.holdFor(ok),
+        // Only a new run can ask for the summary or open the fresh session, so a
+        // session is let go once it owes a summary it can be asked for, or is full.
+        holdFor: async (ok) => {
+          const fill = await coordinatorSessionFill(ctx.db, featureId, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS).catch(() => 0);
+          if (fill >= 1) return 0;
+          if (fill >= COORDINATOR_SUMMARY_AT && projectTools) {
+            const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
+            if (coordinator && summaryOwed(coordinator)) return 0;
+          }
+          return conversation.holdFor(ok);
+        },
         onWaiting: async () => {
           const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
           if (coordinator) await tellCoordinator(ctx, coordinator.id).catch(() => {});
@@ -1740,7 +1748,7 @@ async function buildRunCommand(
   // A reattach has no say here: its process already holds the commands.
   const projectTools = input.projectTools ?? resolveGatewayBase(ctx, driver) !== null;
   const rolePrompt = coordinator
-    ? await coordinatorPrompt(ctx, subject, mounted, projectTools)
+    ? await coordinatorPrompt(ctx, subject, mounted, projectTools, Boolean(run.prompt) && !run.cliSessionId)
     : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources);
   const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
   // Judge and rebase prompts ignore a compacted history.
@@ -1777,13 +1785,13 @@ async function buildRunCommand(
   // A fresh session with a history is told the threads too; its first prompt has the rules.
   const standing =
     coordinator && run.prompt && subject.kind === "pipeline" && (resume || compacted)
-      ? await coordinatorStanding(ctx, subject.feature.projectId, projectTools, resume)
+      ? await coordinatorStanding(ctx, subject.feature, run, projectTools, resume)
       : "";
   // The coordinator hears the project's context on every message, a thread when its session starts.
   const inProject = subject.kind === "pipeline" && run.role === "stage" && (coordinator || Boolean(subject.feature.coordinatorId));
   const context =
     inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
-      ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id)
+      ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id, !coordinator)
       : "";
   const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
@@ -1923,38 +1931,66 @@ async function coordinatorPrompt(
   subject: PipelineSubject,
   mounted: { name: string; mountPath: string }[],
   toolsReachable: boolean,
+  /** A session that follows another one in this chat. */
+  replaces: boolean,
 ): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, subject.project.id);
-  const threadProfileId = coordinator?.threadProfileId ?? coordinator?.coordinatorProfileId ?? null;
-  const [threadAgent] = threadProfileId
-    ? await ctx.db.select({ name: agentProfiles.name }).from(agentProfiles).where(eq(agentProfiles.id, threadProfileId)).limit(1)
-    : [];
+  const agents = coordinator ? await threadAgents(ctx.db, coordinator) : [];
+  const threadAgent = coordinator ? agents.find((agent) => agent.id === defaultThreadProfileId(coordinator)) : undefined;
+  const others = agents.filter((agent) => agent !== threadAgent);
   return buildCoordinatorPrompt({
     projectName: subject.project.name,
     repositories: mounted,
     instructions: coordinator?.instructions ?? null,
     threadAgent: threadAgent?.name ?? null,
+    otherAgents: others.map(threadAgentKey),
+    memory: coordinator?.memory ?? null,
+    // Read before this session's start is stamped: a summary older than the session it replaces is stale.
+    summary: replaces && coordinator && !summaryOwed(coordinator) ? coordinator.summary : null,
     maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
     toolsReachable,
   });
 }
 
-async function projectContextFor(ctx: AppContext, driver: SandboxDriver, handle: SandboxHandle, projectId: string, runId: string): Promise<string> {
+async function projectContextFor(ctx: AppContext, driver: SandboxDriver, handle: SandboxHandle, projectId: string, runId: string, thread: boolean): Promise<string> {
   const context = await projectContext(ctx.db, projectId);
   const filesDir = await placeProjectFiles(ctx, driver, handle, context.files).catch(async (err) => {
     console.warn(`could not copy project ${projectId}'s files into run ${runId}'s workspace:`, err);
     await appendRunEvent(ctx, runId, { type: "message", role: "system", text: PROJECT_FILES_NOT_COPIED });
     return null;
   });
-  return projectContextPrompt(context, filesDir);
+  return projectContextPrompt(context, filesDir, thread);
 }
 
-async function coordinatorStanding(ctx: AppContext, projectId: string, toolsReachable: boolean, resume: boolean): Promise<string> {
-  const coordinator = await coordinatorOf(ctx.db, projectId);
+async function coordinatorStanding(
+  ctx: AppContext,
+  feature: { id: string; projectId: string },
+  run: { id: string; queuedAt: Date },
+  toolsReachable: boolean,
+  resume: boolean,
+): Promise<string> {
+  const coordinator = await coordinatorOf(ctx.db, feature.projectId);
+  // A person's edit reaches a running session once: with the first run after it.
+  const [previous] =
+    resume && coordinator?.memoryEditedAt
+      ? await ctx.db
+          .select({ queuedAt: agentRuns.queuedAt })
+          .from(agentRuns)
+          .where(and(eq(agentRuns.featureId, feature.id), ne(agentRuns.id, run.id), lte(agentRuns.queuedAt, run.queuedAt)))
+          .orderBy(desc(agentRuns.queuedAt))
+          .limit(1)
+      : [];
+  const memoryEdited = Boolean(coordinator?.memoryEditedAt && previous && coordinator.memoryEditedAt > previous.queuedAt);
+  const nearlyFull =
+    resume && coordinator && summaryOwed(coordinator)
+      ? (await coordinatorSessionFill(ctx.db, feature.id, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS)) >= COORDINATOR_SUMMARY_AT
+      : false;
   return coordinatorResumePreamble({
     instructions: resume ? coordinator?.instructions ?? null : null,
-    threads: await listThreads(ctx.db, projectId),
+    memory: memoryEdited ? coordinator?.memory?.trim() || "(The person cleared it.)" : null,
+    threads: await listThreads(ctx.db, feature.projectId),
     toolsReachable: resume && toolsReachable,
+    askSummary: nearlyFull,
   });
 }
 

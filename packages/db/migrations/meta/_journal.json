@@ -582,6 +582,20 @@
       "when": 1793900000000,
       "tag": "0082_more_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1794000000000,
+      "tag": "0083_project_memory",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1794100000000,
+      "tag": "0084_project_memory_edited",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,7 @@ import type {
   MergeStateSummary,
   OpenPullRequest,
   OpenPullRequestOnBranch,
+  MergeOutcome,
   PullRequestDetails,
   PullRequestInput,
   PullRequestRef,
@@ -19,6 +20,7 @@ import {
   createPullRequestCommentVia,
   getPullRequestVia,
   markPullRequestReadyVia,
+  mergePullRequestVia,
   pullRequestHasCommentVia,
   updatePullRequestVia,
   fitPullRequestBody,
@@ -336,6 +338,10 @@ export class GitHubAppClient implements GitHubClient, GitHubPublisher {
 
   markPullRequestReady(ref: PullRequestRef): Promise<void> {
     return markPullRequestReadyVia(this.octokit, ref);
+  }
+
+  mergePullRequest(ref: PullRequestRef): Promise<MergeOutcome> {
+    return mergePullRequestVia(this.octokit, ref);
   }
 
   pullRequestHasComment(ref: PullRequestRef, marker: string): Promise<boolean> {

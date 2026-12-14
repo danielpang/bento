@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { modelGuidanceFor } from "@bento/core";
 import {
   agentProfiles,
@@ -40,6 +41,9 @@ export const DEFAULT_MAX_THREADS = 10;
 const REPORT_MAX_CHARS = 2000;
 export const THREAD_TITLE_MAX = 120;
 export const THREAD_BRIEF_MAX = 20000;
+export const PROJECT_MEMORY_MAX = 12000;
+export const PROJECT_SUMMARY_MAX = 8000;
+export const THREAD_AGENTS_MAX = 6;
 
 export function isCoordinatorCard(feature: Pick<Feature, "kind">): boolean {
   return feature.kind === "coordinator";
@@ -116,6 +120,10 @@ export interface ThreadSummary {
   agent: { name: string; cli: string; model: string } | null;
   runId: string | null;
   runCount: number;
+  /** Null when no run of it reported a cost. */
+  costUsd: number | null;
+  /** Seconds its runs have been going, a running one up to now. */
+  agentSeconds: number;
   lastActivityAt: string;
 }
 
@@ -146,6 +154,9 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
            coalesce(r.ended_at, r.started_at, r.queued_at) as run_at,
            p.name as agent_name, p.cli as agent_cli, p.model as agent_model,
            (select count(*)::int from agent_runs c where c.feature_id = f.id and c.role <> 'judge') as run_count,
+           (select sum(c.cost_usd) from agent_runs c where c.feature_id = f.id) as cost_usd,
+           (select coalesce(sum(extract(epoch from (coalesce(c.ended_at, now()) - c.started_at))), 0)::float8
+              from agent_runs c where c.feature_id = f.id and c.started_at is not null) as agent_seconds,
            (select e.type from run_events e where e.run_id = r.id
               and (e.type <> 'message' or e.payload->>'role' <> 'system')
               order by e.id desc limit 1) as last_event,
@@ -185,9 +196,72 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
         : null,
       runId: (row.run_id as string | null) ?? null,
       runCount: Number(row.run_count ?? 0),
+      costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+      agentSeconds: Math.round(Number(row.agent_seconds ?? 0)),
       lastActivityAt: new Date((row.run_at ?? row.updated_at) as string | Date).toISOString(),
     };
   });
+}
+
+export interface ProjectUsage {
+  /** Null when no run reported a cost. */
+  costUsd: number | null;
+  agentSeconds: number;
+  inputTokens: number;
+  outputTokens: number;
+  runs: number;
+  /** Runs whose tool printed no cost, so the total is a floor. */
+  runsWithoutCost: number;
+}
+
+/** What the project's chat and threads have spent. Judges count: they are the project's work too. */
+export async function projectUsage(db: Db, projectId: string): Promise<ProjectUsage> {
+  const result = await db.execute(sql`
+    select sum(r.cost_usd) as cost_usd,
+           coalesce(sum(extract(epoch from (coalesce(r.ended_at, now()) - r.started_at))) filter (where r.started_at is not null), 0)::float8 as agent_seconds,
+           coalesce(sum(r.input_tokens), 0)::bigint as input_tokens,
+           coalesce(sum(r.output_tokens), 0)::bigint as output_tokens,
+           count(*)::int as runs,
+           (count(*) filter (where r.cost_usd is null and r.ended_at is not null))::int as runs_without_cost
+      from agent_runs r join features f on f.id = r.feature_id
+     where f.project_id = ${projectId} and (f.kind = 'coordinator' or (f.standalone and f.current_stage_id is null))
+  `);
+  const row = ((result as unknown as { rows: Record<string, unknown>[] }).rows ?? [])[0] ?? {};
+  return {
+    costUsd: row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+    agentSeconds: Math.round(Number(row.agent_seconds ?? 0)),
+    inputTokens: Number(row.input_tokens ?? 0),
+    outputTokens: Number(row.output_tokens ?? 0),
+    runs: Number(row.runs ?? 0),
+    runsWithoutCost: Number(row.runs_without_cost ?? 0),
+  };
+}
+
+export interface ThreadAgent {
+  id: string;
+  name: string;
+  cli: string;
+  model: string;
+}
+
+/** How the coordinator names an agent in `start_thread`. */
+export const threadAgentKey = (agent: Pick<ThreadAgent, "cli" | "model">) => `${agent.cli}/${agent.model}`;
+
+/** The profile a thread runs on when the coordinator names none. */
+export function defaultThreadProfileId(coordinator: Coordinator, fallbackProfileId?: string): string | null {
+  return coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? fallbackProfileId ?? null;
+}
+
+/** The agents a thread may run on: the default first when it still exists, then the ones the person allowed. */
+export async function threadAgents(db: Db, coordinator: Coordinator, fallbackProfileId?: string): Promise<ThreadAgent[]> {
+  const first = defaultThreadProfileId(coordinator, fallbackProfileId);
+  const ids = [...new Set([first, ...(coordinator.threadProfileIds ?? [])].filter((id): id is string => !!id))];
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: agentProfiles.id, name: agentProfiles.name, cli: agentProfiles.cli, model: agentProfiles.model })
+    .from(agentProfiles)
+    .where(inArray(agentProfiles.id, ids));
+  return ids.flatMap((id) => rows.filter((row) => row.id === id));
 }
 
 function firstLine(text: string): string {
@@ -205,7 +279,7 @@ export type StartThreadResult =
  */
 export async function startThread(
   ctx: AppContext,
-  input: { coordinator: Coordinator; callerRun: Run; title: string; brief: string },
+  input: { coordinator: Coordinator; callerRun: Run; title: string; brief: string; agent?: string | undefined },
 ): Promise<StartThreadResult> {
   const { coordinator, callerRun } = input;
   const db = ctx.db;
@@ -227,8 +301,16 @@ export async function startThread(
     };
   }
 
-  const profileId = coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? callerRun.agentProfileId;
-  const [profile] = await db.select().from(agentProfiles).where(eq(agentProfiles.id, profileId)).limit(1);
+  const allowed = await threadAgents(db, coordinator, callerRun.agentProfileId);
+  const wanted = input.agent?.trim().toLowerCase();
+  const defaultId = defaultThreadProfileId(coordinator, callerRun.agentProfileId);
+  const picked = wanted
+    ? allowed.find((agent) => threadAgentKey(agent).toLowerCase() === wanted)
+    : allowed.find((agent) => agent.id === defaultId);
+  if (wanted && !picked) {
+    return { ok: false, reason: `"${input.agent}" is not an agent this project allows. Leave agent out, or use one of: ${allowed.map(threadAgentKey).join(", ")}.` };
+  }
+  const [profile] = picked ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, picked.id)).limit(1) : [];
   if (!profile || profile.organizationId !== project.organizationId) {
     return { ok: false, reason: "the project's thread agent no longer exists; a person has to pick one in the project's settings" };
   }
@@ -572,16 +654,46 @@ export async function coordinatorSessionTokens(db: Db, featureId: string, since:
   return Math.ceil(Number(rows[0]?.chars ?? 0) / 4);
 }
 
-export async function coordinatorSessionFull(db: Db, featureId: string, limit: number | undefined): Promise<boolean> {
+/** The share of the ceiling past which the coordinator is asked for a summary and no longer held. */
+export const COORDINATOR_SUMMARY_AT = 0.8;
+
+/** How full the coordinator's session is, as a share of its ceiling. 0 when rollover is off. */
+export async function coordinatorSessionFill(db: Db, featureId: string, limit: number | undefined): Promise<number> {
   const ceiling = limit ?? COORDINATOR_ROLLOVER_TOKENS;
-  if (ceiling === 0) return false;
+  if (ceiling === 0) return 0;
   const [row] = await db
     .select({ since: projectCoordinators.sessionSince })
     .from(projectCoordinators)
     .where(eq(projectCoordinators.featureId, featureId))
     .limit(1);
-  if (!row) return false;
-  return (await coordinatorSessionTokens(db, featureId, row.since)) >= ceiling;
+  if (!row) return 0;
+  return (await coordinatorSessionTokens(db, featureId, row.since)) / ceiling;
+}
+
+export async function coordinatorSessionFull(db: Db, featureId: string, limit: number | undefined): Promise<boolean> {
+  return (await coordinatorSessionFill(db, featureId, limit)) >= 1;
+}
+
+/** Whether this session has yet to write the summary its replacement starts from. */
+export function summaryOwed(coordinator: Pick<Coordinator, "summaryAt" | "sessionSince">): boolean {
+  if (!coordinator.summaryAt) return true;
+  return coordinator.sessionSince !== null && coordinator.summaryAt < coordinator.sessionSince;
+}
+
+/** Names one text of the memory, so a rewrite can be refused when it was read from another. */
+export function memoryVersion(memory: string): string {
+  return createHash("sha256").update(memory).digest("hex").slice(0, 8);
+}
+
+/** Adds a note to the project's memory. Answers words for the coordinator when it does not fit. */
+export async function rememberNote(db: Db, coordinatorId: string, note: string): Promise<string | null> {
+  const line = `- ${note.replace(/\s*\n\s*/g, " ").trim()}`;
+  const saved = await db
+    .update(projectCoordinators)
+    .set({ memory: sql`case when coalesce(${projectCoordinators.memory}, '') = '' then ${line} else ${projectCoordinators.memory} || chr(10) || ${line} end`, updatedAt: new Date() })
+    .where(and(eq(projectCoordinators.id, coordinatorId), sql`length(coalesce(${projectCoordinators.memory}, '')) + ${line.length + 1} <= ${PROJECT_MEMORY_MAX}`))
+    .returning({ id: projectCoordinators.id });
+  return saved.length > 0 ? null : `the project's memory is full (${PROJECT_MEMORY_MAX} characters). Rewrite it shorter with write_memory, then add this.`;
 }
 
 /** The run that opens a coordinator session marks where its size is counted from. */

@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToCoordinator, tellCoordinator } from "../orchestrator/project-chat.js";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { messageAttachments, writeMessageAttachments } from "../message-attachments.js";
 import { z } from "zod";
@@ -17,7 +18,9 @@ import {
   runEvents,
   features,
   gateChecks,
+  member,
   pipelines,
+  projects,
   repositories,
   sandboxes,
   user,
@@ -53,6 +56,7 @@ import {
 } from "../orchestrator/messages.js";
 import { latestConversationRun, resolveFollowUpRun } from "../orchestrator/stage-agent.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
 import { publishFeatureBranches, type PublishableRepository } from "../orchestrator/publish.js";
@@ -1052,6 +1056,47 @@ export function featureRoutes(ctx: AppContext) {
       const states = await readCheckStates(connection, rows);
       return c.json(states);
     })
+    /**
+     * Merges the card's open pull requests. A session whose pull requests all
+     * merged, with no agent working, is finished: its work has landed.
+     */
+    .post("/:id/merge", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      if (!(await mayMerge(ctx, c, feature))) {
+        return c.json({ error: "Only the project's owner or a team owner or admin can merge from Bento." }, 403);
+      }
+      const rows = await featurePullRequestTargets(db(c, ctx), feature);
+      if (rows.length === 0) return c.json({ error: "This card has no open pull request." }, 409);
+      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const merge = connection?.mergePullRequest?.bind(connection);
+      if (!merge) return c.json({ error: "Connect GitHub to merge from Bento." }, 409);
+      const by = actor(c);
+      // GitHub is asked once the request's transaction has let its connection go.
+      respondAfterCommit(c, async () => {
+        const results = await Promise.all(
+          rows.map(async (row) => {
+            const parsed = parseRepoUrl(row.repoUrl);
+            const base = { number: row.number, url: row.url };
+            if (!parsed) return { ...base, merged: false, reason: "The repository's address is not a GitHub one." };
+            try {
+              return { ...base, ...(await merge({ owner: parsed.owner, repo: parsed.repo, prNumber: row.number })) };
+            } catch (err) {
+              return { ...base, merged: false, reason: err instanceof Error ? err.message : "GitHub could not be reached." };
+            }
+          }),
+        );
+        // A pull request closed without merging is not waited for: another repository's may carry the work.
+        const live = results.filter((r) => !("closed" in r && r.closed));
+        let finished = false;
+        if (live.length > 0 && live.every((r) => r.merged) && feature.status !== "cancelled" && isSessionCard(feature) && !isCoordinatorCard(feature)) {
+          const agent = await releaseHeldRuns(ctx, feature.id);
+          finished = agent === "idle" && (await finishFeature(ctx, feature.id, by)) !== null;
+        }
+        return Response.json({ results, finished });
+      });
+      return c.json({ results: [], finished: false });
+    })
     /** Checks are re-read here, so a stale drawer cannot start a run nothing needs. */
     .post("/:id/fix-ci-tests", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -1188,4 +1233,19 @@ export function featureRoutes(ctx: AppContext) {
         .orderBy(asc(featureEvents.at));
       return c.json(rows);
     });
+}
+
+/** Merging writes to a default branch, which GitHub's own rights do not check when Bento's credential does it. */
+async function mayMerge(ctx: AppContext, c: Context, feature: { projectId: string; organizationId: string | null }): Promise<boolean> {
+  if (ctx.env.BENTO_MODE !== "multi") return true;
+  const tx = db(c, ctx);
+  const [project] = await tx.select({ ownerId: projects.ownerId }).from(projects).where(eq(projects.id, feature.projectId)).limit(1);
+  if (project?.ownerId === actor(c)) return true;
+  if (!feature.organizationId) return false;
+  const [membership] = await tx
+    .select({ role: member.role })
+    .from(member)
+    .where(and(eq(member.userId, actor(c)), eq(member.organizationId, feature.organizationId)))
+    .limit(1);
+  return membership?.role === "owner" || membership?.role === "admin";
 }

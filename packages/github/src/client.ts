@@ -83,6 +83,9 @@ export interface PullRequestDetails {
   merged: boolean;
 }
 
+/** `reason` is GitHub's own sentence, for the person. `closed` marks one closed without merging. */
+export type MergeOutcome = { merged: true } | { merged: false; reason: string; closed?: true };
+
 export interface PullRequestUpdateInput extends PullRequestRef {
   title?: string;
   body?: string;
@@ -109,6 +112,8 @@ export interface GitHubPublisher {
   updatePullRequest(input: PullRequestUpdateInput): Promise<void>;
   /** Takes a draft out of draft; nothing when it is not one. */
   markPullRequestReady?(ref: PullRequestRef): Promise<void>;
+  /** Merges an open pull request, a draft included. Optional for stubs. */
+  mergePullRequest?(ref: PullRequestRef): Promise<MergeOutcome>;
   /** True when a comment containing the marker is already on the pull request. */
   pullRequestHasComment(ref: PullRequestRef, marker: string): Promise<boolean>;
   createPullRequestComment(ref: PullRequestRef, body: string): Promise<void>;

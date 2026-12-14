@@ -511,6 +511,10 @@ fn apply(s: &mut State, m: Msg) {
                 Ok(p) => {
                     s.projects.push(ProjectRow { id: p.id.clone(), name: p.name.clone() });
                     select_project(s, &p.id);
+                    // A new project starts at its brief.
+                    if s.settings.beta {
+                        crate::pages::show(s, Screen::Project);
+                    }
                 }
                 Err(e) => s.toast(e),
             }

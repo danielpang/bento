@@ -3,7 +3,7 @@
 use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
 use serde_json::json;
 
-use super::Form;
+use super::{Form, Work};
 use crate::data;
 use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
@@ -29,6 +29,7 @@ fn chat(started: bool) -> ProjectChat {
     let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
             "asking": state == "needs_you", "runId": format!("run-{id}"),
+            "agentSeconds": ago / 4 + 95, "costUsd": if cli == "codex" { json!(null) } else { json!(0.42) },
             "agent": agent(cli, "m"), "lastActivityAt": at(ago)})
     };
     let threads = if started {
@@ -46,6 +47,9 @@ fn chat(started: bool) -> ProjectChat {
     };
     serde_json::from_value(json!({
         "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
+        "usage": if started { json!({"costUsd": 6.18, "agentSeconds": 11_520, "inputTokens": 2_400_000, "outputTokens": 310_000, "runsWithoutCost": 0}) } else { json!({}) },
+        "threadAgents": if started { json!([agent("claude-code", "claude-haiku-5-5")]) } else { json!([]) },
+        "memory": started.then_some("- Rate limits are per team, decided 12 December.\n- Every pull request needs the e2e suite green before review.\n- The webhooks table is owned by the billing team: ask before changing its schema."),
         "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
         "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
             {"title": "https://stripe.com/docs/webhooks", "url": "https://stripe.com/docs/webhooks"}]) } else { json!([]) },
@@ -124,6 +128,26 @@ pub const SCENES: &[Scene] = &[
         base(s, true);
         super::peek(s, "t2");
         super::peek_mut(s).reply = rune::TextEdit::new("Use exponential backoff, capped at an hour.");
+    }),
+    ("project/pull", |s| {
+        base(s, true);
+        super::peek(s, "t4");
+        let pr = |state: &str| serde_json::from_value(json!([{"url": "https://github.com/acme/api/pull/418", "number": 418, "state": state}])).unwrap();
+        super::peek_mut(s).work = Some(Work { files: 7, additions: 164, deletions: 38, ended: pr("open"), checks: pr("passed"), merge: pr("clean") });
+    }),
+    ("project/brief", |s| {
+        base(s, false);
+        s.chat.form = s.chat.chat.as_ref().map(|c| Form { brief: true, ..Form::new(c) });
+    }),
+    ("project/link", |s| {
+        base(s, true);
+        if let Some(o) = s.chat.page.open.as_mut() {
+            o.composer = rune::TextEdit::new("https://github.com/acme/api/issues/212");
+        }
+    }),
+    ("project/drop", |s| {
+        base(s, true);
+        s.chat.drop_over = true;
     }),
     ("project/question", |s| {
         base(s, true);
