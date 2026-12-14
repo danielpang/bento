@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MODEL_PROVIDERS, modelEndpointAllowed, modelProviderForSegment, type ModelProxyRoute } from "./model-providers.js";
+import { MODEL_PROVIDERS, modelEndpointAllowed, modelProviderForSegment, upstreamModelPath, type ModelProxyRoute } from "./model-providers.js";
 
 function route(segment: string): ModelProxyRoute {
   const provider = modelProviderForSegment(segment);
@@ -38,6 +38,13 @@ test("every endpoint a CLI was seen to call is allowed", () => {
     ["vercel", "GET", "/v3/ai/config"],
     ["vercel", "POST", "/v1/messages"],
     ["poolside", "POST", "/chat/completions"],
+    // opencode 2.5.1 on OpenCode Go, base URL <proxy>/v1, by key and by login.
+    ...(["opencode-go", "subscription-opencode"] as const).flatMap((segment): [string, string, string][] => [
+      [segment, "POST", "/v1/chat/completions"],
+      [segment, "POST", "/v1/responses"],
+      [segment, "POST", "/v1/messages"],
+      [segment, "POST", "/v1/interactions"],
+    ]),
   ];
   for (const [segment, method, path] of seen) {
     assert.ok(modelEndpointAllowed(route(segment), method, path), `${segment} ${method} ${path}`);
@@ -86,4 +93,21 @@ test("every proxied provider lists its endpoints, and only proxied providers hav
   }
   assert.equal(modelProviderForSegment("meta"), undefined, "nothing sends Meta's key through the proxy");
   assert.ok(MODEL_PROVIDERS.some((provider) => provider.key === "META_API_KEY"), "its host stays on the Modal allowlist");
+});
+
+test("OpenCode Go's one base URL reaches each API under its own prefix", () => {
+  for (const segment of ["opencode-go", "subscription-opencode"]) {
+    const go = route(segment);
+    assert.equal(upstreamModelPath(go, "/v1/chat/completions"), "/openai/v1/chat/completions");
+    assert.equal(upstreamModelPath(go, "/v1/responses"), "/openai/v1/responses");
+    assert.equal(upstreamModelPath(go, "/v1/messages"), "/anthropic/v1/messages");
+    assert.equal(upstreamModelPath(go, "/v1/messages/count_tokens"), "/anthropic/v1/messages/count_tokens");
+    assert.equal(upstreamModelPath(go, "/v1/interactions"), "/google/v1beta/interactions");
+    assert.equal(upstreamModelPath(go, "/v1/models/gemini-4-argon:generateContent"), "/google/v1beta/models/gemini-4-argon:generateContent");
+    assert.equal(upstreamModelPath(go, "/v1/models"), "/v1/models");
+    assert.equal(upstreamModelPath(go, "/v1/usage"), "/v1/usage");
+    assert.equal(modelEndpointAllowed(go, "POST", "/v1/images/generations"), false);
+    assert.equal(modelEndpointAllowed(go, "POST", "/openai/v1/chat/completions"), false);
+  }
+  assert.equal(upstreamModelPath(route("openai"), "/responses"), "/responses");
 });

@@ -16,7 +16,7 @@ use crate::state::State;
 use crate::theme::{Tokens, label, mono, Touch};
 
 /// One tab per provider, as the console's `PROVIDER_TABS`: the first key lights the tab.
-pub const PROVIDERS: [(&str, &[&str]); 10] = [
+pub const PROVIDERS: [(&str, &[&str]); 11] = [
     ("Anthropic", &["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]),
     ("OpenAI", &["OPENAI_API_KEY", "OPENAI_BASE_URL"]),
     ("OpenRouter", &["OPENROUTER_API_KEY"]),
@@ -25,6 +25,7 @@ pub const PROVIDERS: [(&str, &[&str]); 10] = [
     ("Poolside", &["POOLSIDE_API_KEY"]),
     ("DeepSeek", &["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"]),
     ("Meta", &["META_API_KEY"]),
+    ("OpenCode Go", &["OPENCODE_API_KEY"]),
     ("Ollama", &["OLLAMA_API_KEY", "OLLAMA_BASE_URL"]),
     ("Vercel AI Gateway", &["AI_GATEWAY_API_KEY"]),
 ];
@@ -48,6 +49,9 @@ fn help(name: &str) -> &'static str {
         }
         "DEEPSEEK_API_KEY" => {
             "Used by DeepSeek Harness, opencode, and pi when running DeepSeek models against DeepSeek's own API. Create one in the DeepSeek platform console."
+        }
+        "OPENCODE_API_KEY" => {
+            "Used by opencode when a model starts with opencode-go/, so runs spend your OpenCode Go plan. Create a personal API key in the OpenCode Console, in the workspace that has Go. Go covers only the person who subscribes, so keep it personal rather than sharing it with your team. You can also connect your OpenCode account under Personal subscriptions instead of saving a key."
         }
         "META_API_KEY" => {
             "Used by Muse Code, whichever Muse Spark model it runs. Create one in the Meta AI developer console. Muse Code signs in with a browser everywhere else and can only run headlessly against this key."

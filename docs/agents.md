@@ -7,7 +7,7 @@ Each stage runs one agent: harness, model, and skill. Tools differ in how you ca
 | Claude Code | `claude-sonnet-5` | Claude | Queued: runs as one more turn after the current one | Yes | Yes: one or several choices, or your own words | Yes |
 | pi | `anthropic/claude-sonnet-5` | Claude or ChatGPT | Yes, after the current tool call | Yes | Yes: one or several choices, or your own words | Yes |
 | Codex CLI | `gpt-5-codex`, `openai/gpt-5-mini`, or `vercel/moonshotai/kimi-k3` | ChatGPT | Yes, at the next model call | Yes | Yes: one choice, or your own words | Tokens only |
-| opencode | `anthropic/claude-sonnet-5` | No | Yes, at the next model call | Yes | No | Tokens only |
+| opencode | `anthropic/claude-sonnet-5`, `opencode-go/kimi-k3` | OpenCode Go | Yes, at the next model call | Yes | No | Tokens only |
 | Cursor CLI | `claude-sonnet-5`, `composer-2.5`, `grok-4.6` | No | No: next run (session resume) | No | No | No |
 | Antigravity CLI | `gemini-3.1-pro-high` | No | No: next run (conversation resume) | No | No | No |
 | Muse Code | `muse-spark-1.3` | No | No: next run (session resume) | No | No | No |
@@ -43,7 +43,7 @@ For supported providers, hosted (multi mode) servers and local Docker sandboxes 
 | --- | --- |
 | Claude Code | `ANTHROPIC_API_KEY` |
 | Codex CLI | `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` |
-| pi, opencode | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` |
+| pi, opencode | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY`, `GEMINI_API_KEY`, `DEEPSEEK_API_KEY` (opencode also takes `OPENCODE_API_KEY` for `opencode-go/` models) |
 | Antigravity CLI | `GEMINI_API_KEY` |
 | Poolside (pool) | `POOLSIDE_API_KEY` |
 | DeepSeek Harness | `DEEPSEEK_API_KEY` |
@@ -218,12 +218,13 @@ MCP servers attach through `~/.fx/mcp.json`, which Bento rewrites before every r
 
 ## Personal account connections
 
-Connect your own Claude or ChatGPT subscription under **Agents → Your personal subscriptions**. Setup is the same in local and hosted Bento. On hosted Bento, sign in with your own Bento user account before connecting. Each person connects separately; companies and teams must not share subscription logins.
+Connect your own Claude, ChatGPT, or OpenCode Go subscription under **Agents → Your personal subscriptions**. Setup is the same in local and hosted Bento. On hosted Bento, sign in with your own Bento user account before connecting. Each person connects separately; companies and teams must not share subscription logins.
 
 | Connection | Coding agents | Matching models |
 | --- | --- | --- |
 | Claude | Claude Code, pi | Bare Claude model IDs in Claude Code; `anthropic/` models in pi |
 | ChatGPT | Codex, pi | Bare OpenAI model IDs in Codex; `openai/` or `openai-codex/` models in pi that are available through Codex |
+| OpenCode Go | opencode | `opencode-go/` models, such as `opencode-go/kimi-k3` |
 
 ### Connect Claude
 
@@ -243,6 +244,15 @@ This one connection supports both Claude Code and pi with Anthropic models.
 4. Keep Bento open while it checks for approval. When complete, ChatGPT shows **Connected to your account**; there is no authorization code to paste back into Bento.
 
 This one connection supports both Codex and pi with models available through Codex.
+
+### Connect OpenCode Go
+
+1. Subscribe to Go, Go Plus, or Go Teams in the OpenCode Console.
+2. Open **Agents → Your personal subscriptions** and click **Connect OpenCode Go**.
+3. Open the **OpenCode sign in** link, sign in, approve the code shown in Bento, and pick the workspace that has Go.
+4. Keep Bento open while it checks for approval. OpenCode Go then shows **Connected to your account**.
+
+Runs on opencode with an `opencode-go/` model then spend your Go plan's limits. Instead of connecting, you can save a personal OpenCode Console API key as `OPENCODE_API_KEY` under the OpenCode Go provider. Go and Go Plus cover only the person who subscribes, so keep either one personal; Go Teams covers each member. Some Go models (DeepSeek, LongCat) need **Global** regions in the Console's privacy settings.
 
 ### Start a run
 

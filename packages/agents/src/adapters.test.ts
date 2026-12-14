@@ -1350,16 +1350,9 @@ test("the adapters that can send their keys through the model proxy say which", 
   assert.deepEqual(dshAdapter.modelProxy?.keys, ["DEEPSEEK_API_KEY"]);
   assert.deepEqual(antigravityAdapter.modelProxy?.keys, ["GEMINI_API_KEY"]);
   assert.deepEqual(poolAdapter.modelProxy?.keys, ["POOLSIDE_API_KEY"]);
-  for (const adapter of [piAdapter, opencodeAdapter]) {
-    assert.deepEqual([...(adapter.modelProxy?.keys ?? [])].sort(), [
-      "AI_GATEWAY_API_KEY",
-      "ANTHROPIC_API_KEY",
-      "DEEPSEEK_API_KEY",
-      "GEMINI_API_KEY",
-      "OPENAI_API_KEY",
-      "OPENROUTER_API_KEY",
-    ]);
-  }
+  const shared = ["AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
+  assert.deepEqual([...(piAdapter.modelProxy?.keys ?? [])].sort(), shared);
+  assert.deepEqual([...(opencodeAdapter.modelProxy?.keys ?? [])].sort(), [...shared, "OPENCODE_API_KEY"].sort());
   assert.equal(piAdapter.modelProxy?.homeFile, true, "pi's addresses travel in a file in its home");
   for (const adapter of [cursorAdapter, fxAdapter, museAdapter, fakeAdapter]) assert.equal(adapter.modelProxy, undefined, adapter.cli);
   for (const adapter of [claudeCodeAdapter, codexAdapter, dshAdapter, antigravityAdapter, poolAdapter, piAdapter, opencodeAdapter]) {
@@ -1461,4 +1454,18 @@ test("pool takes its base URL from the run when it has one", () => {
     poolAdapter.env!({ prompt: "p", model: "poolside/laguna", cwd: "/w" }).POOLSIDE_STANDALONE_BASE_URL,
     "https://inference.poolside.ai/v1",
   );
+});
+
+test("opencode on an opencode-go/ model needs an OpenCode key and points Go at the proxy", () => {
+  assert.deepEqual(opencodeAdapter.requiredEnvFor?.("opencode-go/kimi-k3"), ["OPENCODE_API_KEY"]);
+  assert.deepEqual(opencodeAdapter.requiredEnvFor?.("opencode/kimi-k3"), []);
+  assert.ok(opencodeAdapter.modelProxy?.keys.includes("OPENCODE_API_KEY"));
+  const proxied = "https://bento.test/api/model-proxy/subscription-opencode";
+  const env = opencodeAdapter.env!({
+    prompt: "p", model: "opencode-go/kimi-k3", cwd: "/w",
+    credentials: { OPENCODE_API_KEY: "bmg_token", OPENCODE_GO_BASE_URL: proxied },
+  });
+  const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!) as { provider: Record<string, { options: Record<string, string> }> };
+  assert.deepEqual(config.provider["opencode-go"], { options: { baseURL: `${proxied}/v1` } });
+  assert.ok(!env.OPENCODE_CONFIG_CONTENT!.includes("bmg_token"), "the key stays in the environment");
 });

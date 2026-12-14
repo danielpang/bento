@@ -153,6 +153,13 @@ pub fn chatgpt_login(s: &mut State) {
     c.login = Some(Login::new("openai-codex", from!(json!({"id": "l2", "url": "https://auth.openai.com/codex/device", "userCode": "ABCD-1234", "interval": 5}))));
 }
 
+pub fn opencode_login(s: &mut State) {
+    agents(s);
+    let c = &mut s.settings.agents.connections;
+    c.accounts = Load::Ready(from!(json!([{"id": "a1", "provider": "anthropic", "reconnectRequired": false}])));
+    c.login = Some(Login::new("opencode", from!(json!({"id": "l3", "url": "https://opencode.ai/console/device?user_code=WXYZ-9876", "userCode": "WXYZ-9876", "interval": 5}))));
+}
+
 pub fn projects(s: &mut State) {
     base(s, Section::Projects);
 }

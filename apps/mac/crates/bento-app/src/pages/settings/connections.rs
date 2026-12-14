@@ -1,5 +1,5 @@
-//! Ways to give agents credentials other than an API key: a personal Claude
-//! or ChatGPT subscription, a Claude subscription token, and this machine's
+//! Ways to give agents credentials other than an API key: a personal Claude,
+//! ChatGPT, or OpenCode subscription, a Claude subscription token, and this machine's
 //! Claude login. Tokens stay on the server and are never shown back.
 
 use std::sync::Arc;
@@ -23,7 +23,11 @@ pub const TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 const LOGIN_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// (provider, name, tools), as the console lists them.
-const ACCOUNTS: [(&str, &str, &str); 2] = [("anthropic", "Claude", "Claude Code and Pi"), ("openai-codex", "ChatGPT", "Codex and Pi")];
+const ACCOUNTS: [(&str, &str, &str); 3] = [
+    ("anthropic", "Claude", "Claude Code and Pi"),
+    ("openai-codex", "ChatGPT", "Codex and Pi"),
+    ("opencode", "OpenCode Go", "opencode with opencode-go/ models"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
@@ -60,7 +64,7 @@ pub struct Login {
     pub provider: &'static str,
     pub id: String,
     pub url: String,
-    /// ChatGPT's device code; Claude has none and asks for a pasted code instead.
+    /// The device code ChatGPT and OpenCode show; Claude has none and asks for a pasted code instead.
     pub user_code: Option<String>,
     pub code: TextEdit,
     pub revealed: bool,
@@ -329,7 +333,11 @@ fn account_row(c: &Connections, provider: &'static str, name: &str, detail: &str
 }
 
 fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
-    let name = if l.provider == "anthropic" { "Claude" } else { "ChatGPT" };
+    let name = match l.provider {
+        "anthropic" => "Claude",
+        "opencode" => "OpenCode",
+        _ => "ChatGPT",
+    };
     let url = l.url.clone();
     let mut b = col()
         .key("subscription-login")

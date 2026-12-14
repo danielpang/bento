@@ -8,10 +8,11 @@ import {
   modelProviderForSegment,
   type ModelProxyAuth,
   type ProxiedModelProvider,
+  upstreamModelPath,
 } from "@bento/core";
 import { agentAccounts, agentRuns } from "@bento/db";
 import { AccountLoginError } from "../agent-accounts/oauth.js";
-import { personalCredentials } from "../agent-accounts/store.js";
+import { accountProviderForKey, personalCredentials } from "../agent-accounts/store.js";
 import type { AppContext } from "../context.js";
 import {
   clearModelProxyFailure,
@@ -231,7 +232,7 @@ async function forward(
   let account: Awaited<ReturnType<typeof personalCredentials>> = null;
   if (personal) {
     try {
-      account = await personalCredentials(ctx, grant, provider.key === "BENTO_PERSONAL_ANTHROPIC" ? "anthropic" : "openai-codex");
+      account = await personalCredentials(ctx, grant, accountProviderForKey(provider.key)!);
     } catch (error) {
       if (!(error instanceof AccountLoginError)) throw error;
       c.header("x-should-retry", "true");
@@ -260,6 +261,7 @@ async function forward(
 
   const upstreamRequest = new URL(url);
   if (provider.key === "BENTO_PERSONAL_CODEX") upstreamRequest.pathname = upstreamRequest.pathname.replace(/\/codex\/responses$/, "/responses");
+  if (provider.proxy.rewrites) upstreamRequest.pathname = `${MODEL_PROXY_PATH}/${segment}${upstreamModelPath(provider.proxy, path)}`;
   const target = upstreamUrl(credentials.savedBase ?? provider.proxy.upstream, upstreamRequest, segment);
   if (!target) return c.json(NOT_FOUND, 404);
   const headers = upstreamHeaders(c.req.raw.headers, provider.proxy.auth, credentials.key);

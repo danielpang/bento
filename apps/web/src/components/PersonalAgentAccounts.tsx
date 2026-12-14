@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import type { BentoClient } from "@bento/api-client";
 
-type Provider = "anthropic" | "openai-codex";
+type Provider = "anthropic" | "openai-codex" | "opencode";
 type Account = Awaited<ReturnType<BentoClient["listAgentAccounts"]>>["accounts"][number];
 type Login = Awaited<ReturnType<BentoClient["connectAgentAccount"]>> & { provider: Provider };
+
+const ACCOUNT_NAMES: Record<Provider, string> = { anthropic: "Claude", "openai-codex": "ChatGPT", opencode: "OpenCode" };
 
 export function PersonalAgentAccounts({ client }: { client: BentoClient }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
@@ -40,12 +42,13 @@ export function PersonalAgentAccounts({ client }: { client: BentoClient }) {
   }
   return <section className="section settings-card">
     <h3 className="settings-title">Personal subscriptions</h3>
-    <p className="muted">Connect your own Claude or ChatGPT account for Claude Code, Codex, and Pi. Only runs you start use these connections. Your team cannot use your login. Background stages, swarms, and remote runners keep using their existing credentials.</p>
+    <p className="muted">Connect your own Claude, ChatGPT, or OpenCode account for Claude Code, Codex, Pi, and opencode. Only runs you start use these connections. Your team cannot use your login. Background stages, swarms, and remote runners keep using their existing credentials.</p>
     <p className="muted">Connected subscriptions take priority for matching models. Custom provider URLs keep using their API keys. Disconnect to return to API keys. Usage remains subject to your subscription limits.</p>
     {error && <p className="error" role="alert">{error}</p>}
     {accounts === null ? <p className="muted">{error ? "Account connection status is unavailable." : "Loading personal connections…"}{error && <button className="btn" type="button" disabled={busy} onClick={() => void act(refresh)}>Retry</button>}</p> : ([
       { provider: "anthropic" as const, name: "Claude", tools: "Claude Code and Pi with Anthropic models" },
       { provider: "openai-codex" as const, name: "ChatGPT", tools: "Codex and Pi with OpenAI models" },
+      { provider: "opencode" as const, name: "OpenCode Go", tools: "opencode with opencode-go/ models, on your Go plan" },
     ]).map(({ provider, name, tools }) => {
       const account = accounts.find((a) => a.provider === provider);
       return <div className="personal-account" key={provider}>
@@ -55,7 +58,7 @@ export function PersonalAgentAccounts({ client }: { client: BentoClient }) {
       </div>;
     })}
     {login && <div className="section">
-      <p><a href={login.url} target="_blank" rel="noopener noreferrer">Open {login.provider === "anthropic" ? "Claude" : "ChatGPT"} sign in</a></p>
+      <p><a href={login.url} target="_blank" rel="noopener noreferrer">Open {ACCOUNT_NAMES[login.provider]} sign in</a></p>
       {login.userCode ? <><p>Enter this code: <strong>{login.userCode}</strong></p><p className="muted">Waiting for you to approve this connection. The code expires after 15 minutes.</p></> :
         <form onSubmit={(e) => { e.preventDefault(); void act(async () => { const result = await client.completeAgentAccount(login.provider, login.id, code.trim()); if (result.status === "connected") { setCode(""); setLogin(null); await refresh(); } }); }}>
           <label>Paste the complete authorization code<input className="input" aria-label="Authorization code" type="password" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} placeholder="code#state" /></label>{" "}

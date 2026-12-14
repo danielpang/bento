@@ -35,6 +35,12 @@ export interface ModelProxyRoute {
    * key on the whole API.
    */
   endpoints: readonly ModelEndpoint[];
+  /**
+   * Leading path replacements applied before the upstream is called, first
+   * match wins. For a gateway that serves each API under its own prefix
+   * while the CLI takes one base URL for every model.
+   */
+  rewrites?: readonly (readonly [from: string, to: string])[];
 }
 
 export interface ModelProvider {
@@ -56,6 +62,38 @@ const anthropicMessages = (prefix: string): ModelEndpoint[] => [
   post(`${prefix}/v1/messages`),
   post(`${prefix}/v1/messages/count_tokens`),
 ];
+
+/**
+ * OpenCode Go, at the base URL opencode is given (`<proxy>/v1`): opencode
+ * 2.5 appends each model's own API path to it (`/chat/completions`,
+ * `/responses`, `/messages`, `/interactions`), while Go serves those under
+ * `/openai`, `/anthropic` and `/google`. Every request carries Bearer auth.
+ */
+const OPENCODE_GO_UPSTREAM = "https://opencode.ai/inference/go";
+const opencodeGoRoute = (segment: string): ModelProxyRoute => ({
+  segment,
+  baseUrlEnv: "OPENCODE_GO_BASE_URL",
+  upstream: OPENCODE_GO_UPSTREAM,
+  auth: "bearer",
+  endpoints: [
+    { method: "POST", path: "/v1/chat/completions" },
+    { method: "POST", path: "/v1/responses" },
+    { method: "POST", path: "/v1/messages" },
+    { method: "POST", path: "/v1/messages/count_tokens" },
+    { method: "POST", path: "/v1/interactions" },
+    { method: "POST", path: "/v1/models/{id}:generateContent" },
+    { method: "POST", path: "/v1/models/{id}:streamGenerateContent" },
+    { method: "GET", path: "/v1/models" },
+    { method: "GET", path: "/v1/usage" },
+  ],
+  rewrites: [
+    ["/v1/chat/completions", "/openai/v1/chat/completions"],
+    ["/v1/responses", "/openai/v1/responses"],
+    ["/v1/messages", "/anthropic/v1/messages"],
+    ["/v1/interactions", "/google/v1beta/interactions"],
+    ["/v1/models/", "/google/v1beta/models/"],
+  ],
+});
 
 /** Gemini's model methods, under one API version. */
 const geminiModels = (version: string): ModelEndpoint[] => [
@@ -79,6 +117,8 @@ export const MODEL_PROVIDERS: readonly ModelProvider[] = [
       upstream: "https://chatgpt.com/backend-api/codex", auth: "bearer",
       endpoints: [post("/responses"), post("/responses/compact"), websocket("/responses"), post("/codex/responses"), websocket("/codex/responses")] },
   },
+  // An OpenCode Console device login, spent on OpenCode Go.
+  { key: "BENTO_PERSONAL_OPENCODE", hosts: ["https://opencode.ai"], proxy: opencodeGoRoute("subscription-opencode") },
   {
     key: "ANTHROPIC_API_KEY",
     baseUrlKey: "ANTHROPIC_BASE_URL",
@@ -195,6 +235,8 @@ export const MODEL_PROVIDERS: readonly ModelProvider[] = [
       ],
     },
   },
+  // An OpenCode Console API key, proxied only to OpenCode Go.
+  { key: "OPENCODE_API_KEY", hosts: ["https://opencode.ai"], proxy: opencodeGoRoute("opencode-go") },
   { key: "OLLAMA_API_KEY", baseUrlKey: "OLLAMA_BASE_URL", hosts: ["https://ollama.com"] },
   {
     key: "CURSOR_API_KEY",
@@ -246,4 +288,10 @@ function endpointPattern(endpoint: ModelEndpoint): RegExp {
 export function modelEndpointAllowed(route: ModelProxyRoute, method: string, path: string): boolean {
   const asked = method.toUpperCase();
   return route.endpoints.some((endpoint) => endpoint.method === asked && endpointPattern(endpoint).test(path));
+}
+
+/** The path sent upstream for `path` (what follows the segment), after the route's rewrites. */
+export function upstreamModelPath(route: ModelProxyRoute, path: string): string {
+  const rewrite = route.rewrites?.find(([from]) => path.startsWith(from));
+  return rewrite ? `${rewrite[1]}${path.slice(rewrite[0].length)}` : path;
 }

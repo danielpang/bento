@@ -60,3 +60,41 @@ test("native OAuth token shapes unwrap to the same opaque Bento grant", () => {
   assert.equal(personalProvider("pi", "openrouter/anthropic/claude-sonnet-5"), null);
   assert.equal(personalProvider("pi", "openai/gpt-5-codex"), "openai-codex");
 });
+
+test("OpenCode device login polls the Console as the opencode CLI and keeps its link on the Console", async () => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  let polls = 0;
+  const fetcher: OAuthFetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    if (String(url).endsWith("/auth/device/code")) {
+      return Response.json({ device_code: "dev", user_code: "ABCD-EFGH", verification_uri: "https://opencode.ai/console/device",
+        verification_uri_complete: "https://opencode.ai/console/device?user_code=ABCD-EFGH", expires_in: 900, interval: 5 });
+    }
+    polls += 1;
+    if (polls === 1) return Response.json({ error: "authorization_pending" }, { status: 400 });
+    if (polls === 2) return Response.json({ error: "slow_down" }, { status: 400 });
+    return Response.json({ access_token: "access", refresh_token: "refresh", expires_in: 3600, org_id: "org_1" });
+  };
+  const login = await beginLogin("opencode", fetcher);
+  assert.equal(login.userCode, "ABCD-EFGH");
+  assert.equal(login.url, "https://opencode.ai/console/device?user_code=ABCD-EFGH");
+  assert.deepEqual(calls[0]!.body, { client_id: "opencode-cli", supports_org_scope: true });
+  assert.equal(await completeLogin("opencode", login.state, undefined, fetcher), null);
+  assert.equal(await completeLogin("opencode", login.state, undefined, fetcher), null);
+  assert.equal(login.state.interval, 10);
+  const credential = await completeLogin("opencode", login.state, undefined, fetcher);
+  assert.equal(credential?.access, "access");
+  assert.deepEqual(calls[1]!.body, { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: "dev", client_id: "opencode-cli" });
+
+  await assert.rejects(completeLogin("opencode", login.state, undefined, async () => Response.json({ error: "access_denied" }, { status: 400 })), /denied/);
+  await assert.rejects(beginLogin("opencode", async () => Response.json({ device_code: "d", user_code: "U", verification_uri_complete: "https://evil.test/device", interval: 5 })));
+  await assert.rejects(refreshLogin("opencode", "secret", async () => Response.json({ error: "invalid_grant" }, { status: 400 })), (e: Error & { permanent?: boolean }) => e.permanent === true);
+});
+
+test("OpenCode Go runs on opencode spend the OpenCode login, and nothing else does", () => {
+  assert.equal(personalProvider("opencode", "opencode-go/kimi-k3"), "opencode");
+  assert.equal(personalProvider("opencode", "opencode/kimi-k3"), null, "Zen pay as you go is not the Go plan");
+  assert.equal(personalProvider("opencode", "anthropic/claude-sonnet-5"), null);
+  assert.equal(personalProvider("pi", "opencode-go/kimi-k3"), null);
+  assert.equal(subscriptionRunToken("bmg_opaque", "opencode"), "bmg_opaque");
+});

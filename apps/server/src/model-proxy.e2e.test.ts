@@ -15,7 +15,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import pg from "pg";
 import PgBoss from "pg-boss";
 import { claudeCodeAdapter, piAdapter } from "@bento/agents";
-import { MODEL_PROVIDERS, type ModelProxyRoute } from "@bento/core";
+import { MODEL_PROVIDERS, upstreamModelPath, type ModelProxyRoute } from "@bento/core";
 import {
   agentAccounts,
   member,
@@ -1211,7 +1211,7 @@ test("the proxy calls only the inference endpoints its providers list", async ()
         seen.length = 0;
         const res = await proxied(where, { method: endpoint.method, headers, ...(endpoint.method === "POST" ? { body: "{}" } : {}) });
         assert.equal(res.status, 201, `${endpoint.method} ${where}`);
-        assert.equal(seen[0]?.url, `/vendor/${provider.proxy.segment}${asked}`);
+        assert.equal(seen[0]?.url, `/vendor/${provider.proxy.segment}${upstreamModelPath(provider.proxy, asked)}`);
       }
     }
 
@@ -1379,5 +1379,41 @@ test("personal API keys use the existing proxy without leaking to shared endpoin
     await ctx.db.insert(userSecrets).values({ userId, name: "ANTHROPIC_API_KEY", ciphertext: ctx.secretBox.encrypt("replacement-key") });
     assert.notEqual((await request()).status, 201, "recreating a personal key cannot revive a previous run");
     await ctx.db.delete(userSecrets).where(eq(userSecrets.userId, userId));
+  });
+});
+
+test("an OpenCode login spends Go through the proxy, each API under its own prefix", async () => {
+  await withVendorUpstreams(async () => {
+    const [account] = await ctx.db.insert(agentAccounts).values({ userId, provider: "opencode",
+      ciphertext: ctx.secretBox.encrypt(JSON.stringify({ access: "console-access", refresh: "console-refresh", expires: Date.now() + 3600_000 })),
+      expiresAt: new Date(Date.now() + 3600_000) }).returning();
+    try {
+      const runId = await newRun("org-a");
+      await ctx.db.update(agentRuns).set({ startedBy: userId, personalAccountId: account!.id }).where(eq(agentRuns.id, runId));
+      const token = await mintRunGrant(ctx, { runId, organizationId: "org-a", actingUserId: userId, serverIds: [],
+        modelCredentials: [personalKey("opencode"), personalMarker(account!.id)], ttlMs: 60_000 });
+      // As opencode 2.5.1 sends them, base URL <proxy>/v1, each SDK with its own auth header.
+      const sent: [string, Record<string, string>, string][] = [
+        ["/v1/chat/completions", { authorization: `Bearer ${subscriptionRunToken(token, "opencode")}` }, "/openai/v1/chat/completions"],
+        ["/v1/responses", { authorization: `Bearer ${token}` }, "/openai/v1/responses"],
+        ["/v1/messages", { "x-api-key": token }, "/anthropic/v1/messages"],
+        ["/v1/interactions", { "x-goog-api-key": token }, "/google/v1beta/interactions"],
+      ];
+      for (const [path, auth, upstream] of sent) {
+        const res = await fetch(`${bentoUrl}/api/model-proxy/subscription-opencode${path}`, { method: "POST",
+          headers: { ...auth, "content-type": "application/json", "x-opencode-session": "ses_1" }, body: "{}" });
+        assert.equal(res.status, 201, path);
+        assert.equal(seen.at(-1)?.url, `/vendor/subscription-opencode${upstream}`);
+        assert.equal(seen.at(-1)?.headers.authorization, "Bearer console-access");
+        assert.equal(seen.at(-1)?.headers["x-api-key"], undefined);
+        assert.equal(seen.at(-1)?.headers["x-goog-api-key"], undefined);
+        assert.equal(seen.at(-1)?.headers["x-opencode-session"], "ses_1", "Go routes and caches by session");
+      }
+      const zen = await fetch(`${bentoUrl}/api/model-proxy/subscription-opencode/zen/v1/chat/completions`, { method: "POST",
+        headers: { authorization: `Bearer ${token}` }, body: "{}" });
+      assert.equal(zen.status, 404, "only Go's inference endpoints");
+    } finally {
+      await ctx.db.delete(agentAccounts).where(eq(agentAccounts.id, account!.id));
+    }
   });
 });
