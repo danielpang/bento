@@ -91,9 +91,32 @@ pub fn rolling(key: impl Into<String>, value: String, font: rune::TextStyle, col
         .build(&crate::theme::kit(t))
 }
 
-/// A breathing label beside a working agent. Reduce Motion holds it still.
+/// A working agent's label: a band of light crosses it, then rests out of sight. Reduce
+/// Motion leaves the plain label, since a held sweep would park the light mid word.
 pub fn live_label(words: impl Into<String>, size: f32, weight: f32, t: &Tokens) -> El {
-    label(words, size, weight, t.dim).looping(rune::LoopSpec::opacity(1.8, 0.0, 0.5, 1.0))
+    const SPEED: f32 = 70.0;
+    const PAUSE: f64 = 0.7;
+    let words = words.into();
+    let font = rune::TextStyle::new(size, weight);
+    let base = rune::text(words.clone()).font(font).color(t.dim);
+    if t.still {
+        return base;
+    }
+    let w = rune::text::measure(&words, &[], font, None).0;
+    let band = (w * 0.4).max(28.0);
+    let pass = f64::from((w + band) / SPEED);
+    let period = pass + PAUSE;
+    let (x0, x1) = (-band, -band + (w + band) * (period / pass) as f32);
+    let slide = |from: f32, to: f32| rune::LoopSpec::slide(period, [from, 0.0], [to, 0.0]).easing(rune::Easing::LINEAR);
+    // The window slides one way and the bright copy inside it slides back, so the copy stays on the label.
+    let lit = el()
+        .absolute(0.0, 0.0)
+        .w(band)
+        .h_full()
+        .looping(slide(-x0 / band, -x1 / band))
+        .child(rune::text(words).font(font).color(t.text).absolute(0.0, 0.0));
+    let window = el().absolute(0.0, 0.0).w(band).h_full().clip_fade(band / 2.0, 0.0, band / 2.0, 0.0).looping(slide(x0 / band, x1 / band)).a11y_hidden().child(lit);
+    row().child(base).child(window)
 }
 
 /// A run of tool calls where it cannot be opened: the drawer's closed row, without its arrow.

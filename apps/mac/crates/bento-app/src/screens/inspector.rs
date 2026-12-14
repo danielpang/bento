@@ -99,10 +99,16 @@ pub(crate) fn headed(c: El, b: &Block, t: &Tokens) -> El {
     if b.continues { c } else { c.child(block_head(b, t)) }
 }
 
-pub(crate) fn block(b: &Block, i: usize, t: &Tokens, k: &Kit) -> El {
+/// A run's lines, its tool calls opening to their input and output. `scope` keeps one
+/// conversation's open rows apart from another's.
+pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+    let running = matches!(b.status, RunStatus::Queued | RunStatus::Starting | RunStatus::Running);
     let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     for (n, e) in b.entries.iter().enumerate() {
-        c = c.child(entry(e, &n.to_string(), t, k));
+        c = c.child(match e {
+            Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t),
+            other => entry(other, &n.to_string(), t, k),
+        });
     }
     c
 }

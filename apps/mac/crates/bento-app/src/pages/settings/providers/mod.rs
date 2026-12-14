@@ -285,7 +285,7 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit) -> El {
         panel = panel.child(note("No custom providers yet.", t).key("providers-empty"));
     }
     for provider in list {
-        let mut r = row().key(format!("custom-provider-{}", provider.id)).w_full().py(4.0).gap(10.0).center_y().child(
+        let mut r = row().key(format!("custom-provider-{}", provider.id)).w_full().py(4.0).hover_group().gap(10.0).center_y().child(
             col()
                 .grow(1.0)
                 .shrink()
@@ -309,14 +309,16 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit) -> El {
                         .disabled(busy)
                         .on_press(move |s: &mut State| edit(s, &edited))
                         .build(k)
-                        .key(format!("custom-provider-edit-{}", provider.id)),
+                        .key(format!("custom-provider-edit-{}", provider.id))
+                        .group_opacity(0.45, 1.0),
                 )
                 .child(
                     icons::button(&icons::REMOVE, "Remove")
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Provider { id: id.clone(), name: name.clone() }))
                         .build(k)
-                        .key(format!("custom-provider-remove-{}", provider.id)),
+                        .key(format!("custom-provider-remove-{}", provider.id))
+                        .group_opacity(0.45, 1.0),
                 );
         }
         panel = panel.child(r);
@@ -421,7 +423,7 @@ fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(base_url)
         .child(col().w_full().gap(6.0).child(models).child(note("Use the API model ID, optionally followed by | and a display name.", t)));
     Dialog::new("provider-editor", if editing { "Edit provider" } else { "Add provider" })
-        .width(480.0)
+        .width(crate::theme::dialog::FORM)
         .fit()
         .open(true)
         .close_disabled(busy)
@@ -449,6 +451,7 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
         f.child(
             row()
                 .key(format!("custom-provider-saved-{id}"))
+                .hover_group()
                 .w_full()
                 .px(10.0)
                 .py(4.0)
@@ -463,7 +466,8 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
                         .disabled(busy)
                         .on_press(move |s: &mut State| page(s).removing = Some(Removing::Key { id: rid.clone(), name: name.clone() }))
                         .build(k)
-                        .key(format!("custom-provider-key-remove-{id}")),
+                        .key(format!("custom-provider-key-remove-{id}"))
+                        .group_opacity(0.45, 1.0),
                 ),
         )
     } else {
@@ -535,7 +539,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .justify_end()
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("provider-confirm-cancel"))
         .child(Button::new("Remove").variant(ButtonVariant::Danger).disabled(busy).on_press(remove).build(k).key("provider-confirm-ok"));
-    Dialog::new("provider-confirm", title).description(description).width(440.0).fit().open(true).close_disabled(busy).on_close(close).child(buttons).build(k, layer);
+    Dialog::new("provider-confirm", title).description(description).width(crate::theme::dialog::CONFIRM).fit().open(true).close_disabled(busy).on_close(close).child(buttons).build(k, layer);
 }
 
 pub const SCENES: &[Scene] = &[

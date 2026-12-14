@@ -533,11 +533,16 @@ fn planner_card(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
         );
     if let Some(r) = run.filter(|r| r.status.is_active()) {
         let since = if r.status == RunStatus::Queued { None } else { r.started_at.as_deref().or(r.queued_at.as_deref()) };
-        let text = match since.and_then(words::epoch_ms) {
-            Some(at) => words::format_elapsed((words::now_ms() - at) as f64),
-            None => "Waiting for a run slot".into(),
-        };
-        card = card.child(mono(text, 11.5, t.faint));
+        card = card.child(match since.and_then(words::epoch_ms) {
+            Some(at) => crate::screens::parts::rolling(
+                format!("agent-timer-{}", r.id),
+                words::format_elapsed((words::now_ms() - at) as f64),
+                rune::TextStyle::new(11.5, 450.0).mono(),
+                t.faint,
+                t,
+            ),
+            None => mono("Waiting for a run slot", 11.5, t.faint),
+        });
     }
     card.child(status)
 }
@@ -606,7 +611,17 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
     } else if active {
         let agent = agent_name(s, task.agent_profile_id.as_deref().or(d.swarm.worker_profile_id.as_deref()), "Swarm Worker");
         let elapsed = words::agent_started_at(d, &task.id).and_then(words::epoch_ms).map(|at| words::format_elapsed((words::now_ms() - at) as f64));
-        Some(mono(elapsed.map_or(agent.clone(), |e| format!("{agent} · {e}")), 11.5, t.dim))
+        let mut line = row().gap(5.0).center_y().child(mono(agent, 11.5, t.dim));
+        if let Some(e) = elapsed {
+            line = line.child(mono("·", 11.5, t.dim)).child(crate::screens::parts::rolling(
+                format!("task-timer-{}", task.id),
+                e,
+                rune::TextStyle::new(11.5, 450.0).mono(),
+                t.dim,
+                t,
+            ));
+        }
+        Some(line)
     } else {
         None
     };

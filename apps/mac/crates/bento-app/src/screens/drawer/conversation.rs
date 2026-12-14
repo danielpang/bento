@@ -80,7 +80,7 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
 
 /// A run of consecutive tool calls: a line that opens to the calls, each
 /// opening to its input and output.
-fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) -> El {
+pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) -> El {
     let open = s.review.open.contains(key);
     let active = running && calls.iter().any(|c| !c.done);
     let failed = calls.iter().filter(|c| c.failed).count();

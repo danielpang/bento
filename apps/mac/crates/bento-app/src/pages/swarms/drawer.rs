@@ -33,7 +33,17 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
         },
     };
     let body = col().key("drawer").w_full().padding(16.0).gap(18.0).child(queue(d, t)).child(selection);
-    Some(col().key("drawer-scroll").w_full().h_full().scroll(ScrollSpec::default()).child(body))
+    let scroll = col().key("drawer-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(body);
+    // The message bar stays at the pane's foot, outside what scrolls.
+    let bar = match &s.swarms.selected {
+        Some(Selection::Task(id)) => d.tasks.iter().find(|x| &x.id == id).and_then(|task| compose(s, task, t, k)),
+        _ => None,
+    };
+    let mut pane = col().key("drawer-pane").w_full().h_full().child(scroll);
+    if let Some(bar) = bar {
+        pane = pane.child(bar.px(16.0).pt(8.0).pb(16.0));
+    }
+    Some(pane)
 }
 
 fn heading(name: &str, t: &Tokens) -> El {
@@ -98,13 +108,16 @@ fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
     }
 }
 
-fn output(out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> El {
+fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> El {
     let Some(out) = out else {
         return label(empty.to_owned(), 12.0, 400.0, t.faint).wrap().key("output-empty");
     };
     let mut c = col().w_full().gap(12.0).pr(4.0);
     for (n, e) in out.entries.iter().enumerate() {
-        c = c.child(entry(e, n, t, k));
+        c = c.child(match e {
+            Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t),
+            other => entry(other, n, t, k),
+        });
     }
     if !out.draft.is_empty() {
         c = c.child(Markdown::new(out.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
@@ -160,7 +173,7 @@ fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
         bar = bar.child(icon_button(&icons::STOP, "Stop planner", k, s.swarms.busy, act(Act::StopPlanner, None)).key("stop-planner"));
     }
     c = c.child(bar).child(heading("Planner output", t));
-    c.child(output(s.swarms.output.as_ref(), "The planner's output appears here once it starts.", t, k))
+    c.child(output(s, s.swarms.output.as_ref(), "The planner's output appears here once it starts.", t, k))
 }
 
 /// The console's drawer rules for one node: which controls, which is primary,
@@ -406,9 +419,8 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
             );
         }
         if s.swarms.output.is_some() {
-            c = c.child(output(s.swarms.output.as_ref(), "", t, k));
+            c = c.child(output(s, s.swarms.output.as_ref(), "", t, k));
         }
-        c = c.child(compose(s, task, t, k));
     }
     match commits(s, task, t) {
         Some(commits) => c.child(commits),
@@ -439,9 +451,9 @@ fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> Option<El> {
     Some(c)
 }
 
-fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
-    if matches!(task.status.as_str(), "done" | "cancelled") {
-        return col();
+fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
+    if !task.is_leaf() || matches!(task.status.as_str(), "done" | "cancelled") {
+        return None;
     }
     let send = |s: &mut State, _: &mut Tx| super::send_task(s);
     let empty = s.swarms.task_text.text.trim().is_empty();
@@ -459,7 +471,7 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> El {
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));
     }
-    c
+    Some(c)
 }
 
 fn confirm_dialog(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
@@ -496,7 +508,7 @@ fn confirm_dialog(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit, layer: &mut V
         .child(key(label_text, t, Some(go)).key("confirm-go"));
     Dialog::new("swarm-confirm", title)
         .description(name)
-        .width(460.0)
+        .width(crate::theme::dialog::CONFIRM)
         .fit()
         .open(true)
         .on_close(|s: &mut State| s.swarms.confirm = None)

@@ -24,7 +24,7 @@ use crate::state::{Phase, Screen, State};
 use crate::theme::{self, Tokens};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = theme::tokens(pages::settings::dark(s, cx.system_dark()));
+    let t = Tokens { still: cx.is_reduced_motion(), ..theme::tokens(pages::settings::dark(s, cx.system_dark())) };
     let k = theme::kit(&t);
     cx.focus_ring(2.0, 2.0, t.focus);
     let mut layer = Vec::new();

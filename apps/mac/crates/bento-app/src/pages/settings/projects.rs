@@ -362,12 +362,13 @@ fn stage_row(s: &State, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit
     row()
         .key(format!("stage-{}", stage.id))
         .w_full()
+        .hover_group()
         .py(8.0)
         .gap(10.0)
         .center_y()
         .child(col().grow(1.0).shrink().gap(3.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(label(meta, 12.0, 400.0, t.faint).wrap()))
-        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)))
-        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)))
+        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)).group_opacity(0.45, 1.0))
+        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)).group_opacity(0.45, 1.0))
 }
 
 fn buttons(cancel: El, primary: El) -> El {
@@ -394,7 +395,7 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         let ready = !busy && !r.edit.text.trim().is_empty();
         Dialog::new("rename-project", format!("Rename {}", r.name))
             .description("Only the name changes. Repositories, cards, and the pipeline stay exactly as they are.")
-            .width(440.0)
+            .width(crate::theme::dialog::CONFIRM)
             .fit()
             .open(true)
             .close_disabled(busy)
@@ -425,7 +426,7 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         let ready = !busy && r.typed.text.trim() == r.name;
         Dialog::new("remove-project", format!("Remove {}?", r.name))
             .description(what_goes_with_it(r.cards))
-            .width(460.0)
+            .width(crate::theme::dialog::CONFIRM)
             .fit()
             .open(true)
             .close_disabled(busy)
@@ -528,7 +529,7 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
         } else {
             "The stage joins the end of the pipeline, waiting for your approval until you say otherwise."
         })
-        .width(520.0)
+        .width(crate::theme::dialog::FORM)
         .fit()
         .open(true)
         .close_disabled(busy)

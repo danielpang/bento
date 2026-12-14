@@ -25,6 +25,8 @@ pub struct Tokens {
     pub idle: Color,
     pub on_brand: Color,
     pub focus: Color,
+    /// Reduce Motion is on: decorative loops stand still.
+    pub still: bool,
 }
 
 pub fn tokens(dark: bool) -> Tokens {
@@ -45,6 +47,7 @@ pub fn tokens(dark: bool) -> Tokens {
             idle: c(0x6d675c),
             on_brand: c(0x1c0e04),
             focus: c(0x4da3ff),
+            still: false,
         }
     } else {
         Tokens {
@@ -63,6 +66,7 @@ pub fn tokens(dark: bool) -> Tokens {
             idle: c(0x746d5f),
             on_brand: c(0x1c0e04),
             focus: c(0x0f62d6),
+            still: false,
         }
     }
 }
@@ -101,4 +105,14 @@ impl Touch for El {
     fn pressable(self, t: &Tokens) -> Self {
         self.press(t.text.alpha(0.13))
     }
+}
+
+/// The widths a dialog comes in, so two of a kind are never a few points apart.
+pub mod dialog {
+    /// A question with its buttons.
+    pub const CONFIRM: f32 = 440.0;
+    /// A form.
+    pub const FORM: f32 = 520.0;
+    /// A step with choices side by side.
+    pub const WIDE: f32 = 760.0;
 }

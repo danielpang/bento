@@ -317,6 +317,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
             f.child(
                 row()
                     .key(format!("saved-{name}"))
+                    .hover_group()
                     .w_full()
                     .px(10.0)
                     .py(4.0)
@@ -326,7 +327,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
                     .fill(t.raised)
                     .child(mono(format!("Saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}"))),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}")).group_opacity(0.45, 1.0)),
             )
         }
         None => f.child(note(if base { "Not set: requests go to the provider directly." } else { "Not set." }, t)),

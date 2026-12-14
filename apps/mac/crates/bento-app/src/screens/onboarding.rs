@@ -531,7 +531,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(body);
     Dialog::new("onboarding-walkthrough", "Welcome to Bento")
         .description("Five steps take a card from an idea to a pull request. Do them now, or skip and come back later.")
-        .width(760.0)
+        .width(crate::theme::dialog::WIDE)
         .fit()
         .open(true)
         .close_disabled(busy)
@@ -581,7 +581,7 @@ pub fn warning(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("onboarding-warning", "Bento won't work yet")
         .description(description)
-        .width(460.0)
+        .width(crate::theme::dialog::CONFIRM)
         .fit()
         .open(true)
         .close_disabled(busy)

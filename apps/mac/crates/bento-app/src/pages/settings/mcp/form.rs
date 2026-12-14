@@ -313,7 +313,7 @@ pub fn edit_dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(crate::screens::parts::primary("Save changes", t, !(!edit_ready(s, f)), crate::screens::parts::tx(submit_edit)).key("mcp-edit-save"));
     Dialog::new("mcp-editor", f.title.clone())
         .description("A new address drops the stored credentials, so you connect again.")
-        .width(520.0)
+        .width(crate::theme::dialog::FORM)
         .fit()
         .open(true)
         .close_disabled(busy)

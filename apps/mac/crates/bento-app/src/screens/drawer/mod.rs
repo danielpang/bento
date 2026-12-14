@@ -4,7 +4,7 @@
 
 mod artifacts;
 pub(crate) mod changes;
-mod conversation;
+pub(crate) mod conversation;
 mod details;
 mod scenes;
 pub mod tools;

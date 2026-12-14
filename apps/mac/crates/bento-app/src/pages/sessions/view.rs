@@ -123,9 +123,16 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
     let who = cli.map_or(agent.clone(), |c| harness_name(c).to_owned());
     let selected = open == Some(r.feature_id.as_str());
     let id = r.feature_id.clone();
-    let mut tail = if r.run_count == 1 { "1 run".to_owned() } else { format!("{} runs", r.run_count) };
+    let runs = if r.run_count == 1 { "1 run".to_owned() } else { format!("{} runs", r.run_count) };
+    let mut tail = row().gap(4.0).center_y().child(label(runs, 11.5, 400.0, t.faint));
     if let Some(cost) = r.total_cost_usd {
-        tail.push_str(&format!(" · ${cost:.2}"));
+        tail = tail.child(label("·", 11.5, 400.0, t.faint)).child(crate::screens::parts::rolling(
+            format!("session-cost-{}", r.feature_id),
+            format!("${cost:.2}"),
+            rune::TextStyle::new(11.5, 400.0),
+            t.faint,
+            t,
+        ));
     }
     let time = run.queued_at.as_deref().map(|q| ago(q, now)).unwrap_or_default();
     let top = row()
@@ -141,7 +148,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .child(if run.status.is_active() { orb(metal::CHROME, 1.0, 9.0) } else { dot(dot_color(run.status, t)) })
         .child(label(format!("{who} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
         .child(spacer())
-        .child(label(tail, 11.5, 400.0, t.faint).help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
+        .child(tail.help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
     let mut item = row()
         .key(format!("session-{}", r.feature_id))
         .w_full()
@@ -279,7 +286,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
             .shrink()
             .min_h(0.0)
     } else {
-        transcript(o, t, k)
+        transcript(s, o, t, k)
     };
     let mut pane = col().key("session").w_full().h_full().child(head).child(body);
     if o.detail.is_some() && !o.deleted && o.pane == Pane::Conversation {
@@ -292,14 +299,14 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     pane
 }
 
-fn transcript(o: &Open, t: &Tokens, k: &Kit) -> El {
+fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let tr = &o.transcript;
     let mut c = col().key("session-transcript").w_full().max_w(READING_W).gap(18.0).px(24.0).py(20.0);
     for (i, b) in tr.blocks.iter().enumerate() {
-        c = c.child(block(b, i, t, k));
+        c = c.child(block(b, i, &o.feature, s, t, k));
     }
     if let Some(live) = &tr.live {
-        let mut b = block(live, tr.blocks.len(), t, k).key("block-live");
+        let mut b = block(live, tr.blocks.len(), &o.feature, s, t, k).key("block-live");
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         }

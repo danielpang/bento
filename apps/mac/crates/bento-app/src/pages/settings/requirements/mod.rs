@@ -94,6 +94,7 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
         list = list.child(
             row()
                 .key(format!("requirement-{i}"))
+                .hover_group()
                 .w_full()
                 .py(2.0)
                 .pl(10.0)
@@ -102,7 +103,7 @@ pub fn view(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>)
                 .border(1.0, t.line)
                 .center_y()
                 .child(label(describe(c, profiles), 12.0, 450.0, t.dim).wrap().grow(1.0).shrink().selectable(true))
-                .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}"))),
+                .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press(remove).build(k).key(format!("requirement-remove-{i}")).group_opacity(0.45, 1.0)),
         );
     }
 

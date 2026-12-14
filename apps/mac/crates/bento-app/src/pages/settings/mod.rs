@@ -542,7 +542,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         );
     Dialog::new("settings-confirm", c.title.clone())
         .description(c.description.clone())
-        .width(440.0)
+        .width(crate::theme::dialog::CONFIRM)
         .fit()
         .open(true)
         .close_disabled(busy)
