@@ -13,7 +13,7 @@ use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
 use crate::state::{Screen, State};
 
 pub use scenes::SCENES;
-pub use view::{toolbar, view};
+pub use view::{thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
@@ -83,6 +83,14 @@ impl Form {
     }
 }
 
+/// The thread whose row is open, and the message being written to it.
+pub struct Peek {
+    pub thread: String,
+    pub reply: TextEdit,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Default)]
 pub struct PageState {
     pub project: Option<String>,
@@ -95,12 +103,17 @@ pub struct PageState {
     loading: bool,
     dirty: bool,
     pub form: Option<Form>,
+    pub peek: Option<Peek>,
+    /// The question of the first thread that is asking.
+    pub asked: crate::screens::card::Questions,
     board_seen: u64,
 }
 
 pub enum Msg {
     Loaded { project: String, result: Result<ProjectChat, bento_client::Error> },
     Saved { project: String, result: Result<ProjectChat, String> },
+    Told { thread: String, result: Result<(), String> },
+    Stopped { thread: String, result: Result<(), String> },
 }
 
 pub fn enter(s: &mut State) {
@@ -149,6 +162,50 @@ pub fn started(s: &mut State, feature: &str) {
 pub fn open_thread(s: &mut State, id: &str) {
     crate::pages::show(s, Screen::Sessions);
     sessions::open_session(s, id);
+}
+
+pub fn peek(s: &mut State, id: &str) {
+    s.chat.peek = match &s.chat.peek {
+        Some(p) if p.thread == id => None,
+        _ => Some(Peek { thread: id.to_owned(), reply: TextEdit::new(""), busy: false, error: None }),
+    };
+}
+
+pub fn peek_mut(s: &mut State) -> &mut Peek {
+    s.chat.peek.as_mut().expect("a thread's row is open")
+}
+
+/// Sends the open row's message to its thread.
+pub fn tell(s: &mut State) {
+    let Some(p) = s.chat.peek.as_mut() else { return };
+    let text = p.reply.text.trim().to_owned();
+    if text.is_empty() || p.busy {
+        return;
+    }
+    p.busy = true;
+    p.error = None;
+    let thread = p.thread.clone();
+    if !s.conn.spawn(move |c| Msg::Told { result: c.message_feature(&thread, &text).map(|_| ()).map_err(err), thread })
+        && let Some(p) = s.chat.peek.as_mut()
+    {
+        p.busy = false;
+    }
+}
+
+/// Stops a working thread's turn, or its run where the agent cannot be interrupted.
+pub fn stop_thread(s: &mut State, id: &str) {
+    let Some(run) = s.chat.chat.as_ref().and_then(|c| c.threads.iter().find(|x| x.id == id)).and_then(|x| x.run_id.clone()) else { return };
+    let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == id && !p.busy) else { return };
+    p.busy = true;
+    p.error = None;
+    let thread = id.to_owned();
+    if !s.conn.spawn(move |c| {
+        let result = c.interrupt_run(&run).map(|_| ()).or_else(|_| c.cancel_run(&run).map(|_| ()));
+        Msg::Stopped { result: result.map_err(err), thread }
+    }) && let Some(p) = s.chat.peek.as_mut()
+    {
+        p.busy = false;
+    }
 }
 
 pub fn toggle_form(s: &mut State) {
@@ -204,6 +261,16 @@ fn first_message(chat: &ProjectChat) -> Compose {
 pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
+        Msg::Told { thread, result } | Msg::Stopped { thread, result } => {
+            if let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == thread) {
+                p.busy = false;
+                match result {
+                    Ok(()) => p.reply = TextEdit::new(""),
+                    Err(e) => p.error = Some(e),
+                }
+            }
+            refresh(s);
+        }
         Msg::Loaded { result, .. } => {
             s.chat.loading = false;
             match result {
@@ -244,7 +311,12 @@ pub fn apply(s: &mut State, m: Msg) {
 fn loaded(s: &mut State, chat: ProjectChat) {
     let (feature, run) = (chat.feature_id.clone(), chat.run.clone());
     let fresh = s.chat.chat.is_none();
+    if s.chat.peek.as_ref().is_some_and(|p| !chat.threads.iter().any(|x| x.id == p.thread)) {
+        s.chat.peek = None;
+    }
+    let asking = chat.threads.iter().find(|x| x.asking).and_then(|x| Some((x.id.clone(), x.run_id.clone()?)));
     s.chat.chat = Some(chat);
+    crate::screens::card::follow_thread(s, asking.as_ref().map(|(f, r)| (f.as_str(), r.as_str())));
     // The conversation is this page's only while it shows; entering loads it again.
     if s.screen != Screen::Project {
         return;
@@ -280,6 +352,10 @@ pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
 pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if ev.key == Key::Escape && s.chat.form.as_ref().is_some_and(|f| !f.busy) {
         s.chat.form = None;
+        return true;
+    }
+    if ev.key == Key::Escape && s.chat.form.is_none() && s.chat.peek.as_ref().is_some_and(|p| !p.busy) {
+        s.chat.peek = None;
         return true;
     }
     false

@@ -2,7 +2,7 @@ use bento_client::{ChatThread, ProjectChat, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Kit, Select, TextArea};
 
-use super::{Form, Pick, SAME_AGENT, THREADS_AT_ONCE, form_mut};
+use super::{Form, Peek, Pick, SAME_AGENT, THREADS_AT_ONCE, form_mut};
 use crate::icons;
 use crate::metal::{self, orb};
 use crate::pages::sessions::view::{composer, harness_name, session};
@@ -58,7 +58,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     let side = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
-        None => threads(chat, t),
+        None => threads(chat, p.peek.as_ref(), t, k),
     };
     row()
         .key("project")
@@ -78,7 +78,7 @@ const GROUPS: [(ThreadState, &str); 6] = [
     (ThreadState::Done, "Done"),
 ];
 
-fn threads(chat: &ProjectChat, t: &Tokens) -> El {
+fn threads(chat: &ProjectChat, peek: Option<&Peek>, t: &Tokens, k: &Kit) -> El {
     let now = now_unix();
     let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0);
     list = list.child(
@@ -116,7 +116,7 @@ fn threads(chat: &ProjectChat, t: &Tokens) -> El {
             el().key(format!("project-group-{name}")).pt(14.0).pb(4.0).px(10.0).child(label(format!("{name} · {}", rows.len()), 11.0, 500.0, t.faint)),
         );
         for thread in rows {
-            list = list.child(thread_row(thread, now, t));
+            list = list.child(thread_row(thread, peek.filter(|p| p.thread == thread.id), now, t, k));
         }
     }
     col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(list)
@@ -133,7 +133,7 @@ fn mark(state: ThreadState, t: &Tokens) -> El {
     }
 }
 
-fn thread_row(x: &ChatThread, now: i64, t: &Tokens) -> El {
+fn thread_row(x: &ChatThread, peek: Option<&Peek>, now: i64, t: &Tokens, k: &Kit) -> El {
     let id = x.id.clone();
     let time = x.last_activity_at.as_deref().map(|at| ago(at, now)).unwrap_or_default();
     let top = row()
@@ -151,26 +151,78 @@ fn thread_row(x: &ChatThread, now: i64, t: &Tokens) -> El {
     if !x.started_by_coordinator {
         facts.push("started by you".to_owned());
     }
-    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top);
+    let mut head = col().w_full().gap(4.0).child(top);
     // What it needs: the question it asked, or how it failed.
     if let Some(detail) = x.detail.as_ref().filter(|_| x.state == ThreadState::NeedsYou) {
-        body = body.child(label(detail.clone(), 12.0, 400.0, t.text).wrap().max_lines(3).pl(20.0));
+        let line = label(detail.clone(), 12.0, 400.0, t.text).wrap().pl(20.0);
+        head = head.child(if peek.is_some() { line.selectable(true) } else { line.max_lines(3) });
     }
-    body = body.child(label(facts.join(" · "), 11.5, 400.0, t.dim).truncate().pl(20.0));
-    row()
-        .key(format!("project-thread-{}", x.id))
-        .w_full()
-        .px(10.0)
-        .py(9.0)
-        .radius(8.0)
+    head = head.child(label(facts.join(" · "), 11.5, 400.0, t.dim).truncate().pl(20.0));
+    let head = head
+        .key(format!("project-thread-head-{}", x.id))
         .role("button")
         .label(x.title.clone())
-        .help("Open this thread's conversation")
+        .help(if peek.is_some() { "Close this thread's actions" } else { "Message, stop or open this thread" })
         .focusable(true)
         .pressable(t)
-        .hover_fill(t.text.alpha(0.04))
-        .on_press(move |s: &mut State| super::open_thread(s, &id))
-        .child(body)
+        .on_press(move |s: &mut State| super::peek(s, &id));
+    let mut body = col().key(format!("project-thread-{}", x.id)).w_full().px(10.0).py(9.0).radius(8.0).gap(8.0).child(head);
+    match peek {
+        Some(p) => body = body.fill(t.text.alpha(0.05)).child(actions(x, p, t, k)),
+        None => body = body.hover_fill(t.text.alpha(0.04)),
+    }
+    body
+}
+
+/// The open row: a message to the thread, and what else can be done with it.
+fn actions(x: &ChatThread, p: &Peek, t: &Tokens, k: &Kit) -> El {
+    let send = |s: &mut State, _: &mut Tx| super::tell(s);
+    let ready = !p.busy && !p.reply.text.trim().is_empty();
+    let done = x.state == ThreadState::Done;
+    let reply = TextArea::new(&p.reply)
+        .label(format!("Message the thread {}", x.title))
+        .placeholder(if x.state == ThreadState::Working { "Message this thread while it works…" } else { "Message this thread…" })
+        .width(None)
+        .auto_grow(1, 5)
+        .disabled(p.busy)
+        .on_edit(|s: &mut State| &mut super::peek_mut(s).reply)
+        .on_submit(send)
+        .trailing(icons::send("Send to this thread", t, ready.then_some(send)).key("thread-send"))
+        .build(k)
+        .key("thread-reply");
+    let (open_id, stop_id) = (x.id.clone(), x.id.clone());
+    let open = Button::new("Open conversation").variant(ButtonVariant::Ghost).on_press(move |s: &mut State| super::open_thread(s, &open_id));
+    let mut buttons = row().w_full().gap(8.0).center_y().child(open.build(k).key("thread-open")).child(spacer());
+    if x.state == ThreadState::Working && x.run_id.is_some() {
+        let stop = Button::new(if p.busy { "Stopping…" } else { "Stop" })
+            .variant(ButtonVariant::Neutral)
+            .disabled(p.busy)
+            .on_press(move |s: &mut State| super::stop_thread(s, &stop_id));
+        buttons = buttons.child(stop.build(k).key("thread-stop"));
+    }
+    let mut c = col().key("thread-actions").w_full().gap(8.0);
+    if !done {
+        c = c.child(reply);
+    }
+    if let Some(e) = &p.error {
+        c = c.child(label(e.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("thread-error"));
+    }
+    c.child(buttons)
+}
+
+/// The question of a thread that waits on the person, answered without leaving the chat.
+pub fn thread_questions(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+    let q = &s.chat.asked;
+    let thread = s.chat.chat.as_ref()?.threads.iter().find(|x| x.id == q.feature)?;
+    let agent = thread.agent.as_ref().map_or("The thread", |a| harness_name(&a.cli));
+    let panel = crate::screens::card::thread_questions(q, agent, t, k)?;
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(label(format!("The thread \"{}\" asks", thread.title), 12.0, 550.0, t.dim).truncate())
+            .child(panel),
+    )
 }
 
 fn field(name: &str, help: &str, control: El, t: &Tokens) -> El {

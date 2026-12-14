@@ -97,7 +97,7 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { coordinatorFollowUp, coordinatorOf, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, coordinatorSessionFull, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
@@ -1643,6 +1643,11 @@ async function liveConversationFor(
       const projectId = subject.feature.projectId;
       return {
         ...conversation,
+        // A full session is let go, so the next message starts a fresh one.
+        holdFor: async (ok) =>
+          (await coordinatorSessionFull(ctx.db, featureId, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS).catch(() => false))
+            ? 0
+            : conversation.holdFor(ok),
         onWaiting: async () => {
           const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
           if (coordinator) await tellCoordinator(ctx, coordinator.id).catch(() => {});
@@ -1730,8 +1735,11 @@ async function buildRunCommand(
   // Judge and rebase prompts ignore a compacted history.
   const compacted =
     subject.kind === "pipeline" && run.prompt && run.role === "stage" && !resume
-      ? await compactedConversation(ctx.db, subject.feature.id, run.id)
+      ? await compactedConversation(ctx.db, subject.feature.id, run.id, coordinator ? COORDINATOR_CARRY_CHARS : undefined)
       : "";
+  if (coordinator && compacted && input.sendInitialPrompt) {
+    await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: COORDINATOR_FRESH_SESSION_NOTE });
+  }
   const basePrompt = agentRunPrompt({
     cli: profile.cli,
     followUp: run.prompt,
@@ -1752,9 +1760,10 @@ async function buildRunCommand(
     !coordinator && resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
       ? PUBLISHING_REMINDER
       : "";
+  // A fresh session with a history is told the threads too; its first prompt has the rules.
   const standing =
-    coordinator && resume && run.prompt && subject.kind === "pipeline"
-      ? await coordinatorStanding(ctx, subject.feature.projectId, projectTools)
+    coordinator && run.prompt && subject.kind === "pipeline" && (resume || compacted)
+      ? await coordinatorStanding(ctx, subject.feature.projectId, projectTools, resume)
       : "";
   const prompt = [standing, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
@@ -1910,12 +1919,12 @@ async function coordinatorPrompt(
   });
 }
 
-async function coordinatorStanding(ctx: AppContext, projectId: string, toolsReachable: boolean): Promise<string> {
+async function coordinatorStanding(ctx: AppContext, projectId: string, toolsReachable: boolean, resume: boolean): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, projectId);
   return coordinatorResumePreamble({
-    instructions: coordinator?.instructions ?? null,
+    instructions: resume ? coordinator?.instructions ?? null : null,
     threads: await listThreads(ctx.db, projectId),
-    toolsReachable,
+    toolsReachable: resume && toolsReachable,
   });
 }
 
@@ -2543,7 +2552,7 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
    * non-judge run's agent and session, unless the card has moved stages.
    */
   const conversation = run.role === "judge" ? await latestConversationRun(ctx.db, run.featureId) : run;
-  const source = await coordinatorFollowUp(ctx.db, feature, await resolveFollowUpRun(ctx.db, feature, conversation ?? run));
+  const source = await coordinatorFollowUp(ctx.db, feature, await resolveFollowUpRun(ctx.db, feature, conversation ?? run), ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
 
   // The continuation acts as the newest message's author, so a per-user MCP
   // server serves the sender's own connection.

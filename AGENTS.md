@@ -895,6 +895,26 @@ cannot spend a night answering each other. A report is data: the
 prompt says so, and `read_thread` labels a thread's output the same
 way.
 
+The chat outlives its agent session. No harness reports its context
+size the same way, and several report none, so Bento estimates the
+session from its own transcript (`coordinatorSessionTokens`: the
+session's `run_events` at four characters a token, since
+`project_coordinators.session_since`). Past
+`COORDINATOR_ROLLOVER_TOKENS` (`BENTO_COORDINATOR_ROLLOVER_TOKENS`
+overrides, 0 turns it off) `coordinatorFollowUp` hands the next run no
+session, and the executor gives the fresh one what a cold follow-up
+gets: the coordinator's prompt, the last `COORDINATOR_CARRY_CHARS` of
+the chat, and the open threads. A held coordinator is let go at the
+end of the turn that filled it (`holdFor`), because a message into a
+held session starts no run and so would never roll over. The
+transcript says so in one line (`COORDINATOR_FRESH_SESSION_NOTE`).
+What is carried is the tail of the chat, not a summary the agent
+wrote.
+
+The consoles act on a thread with the card's own routes (message,
+interrupt, cancel, answer a question), since a thread is a card. The
+chat route only says which thread is `asking` and on which run.
+
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
 A run on a live adapter (Claude Code, pi) reads its prompt from stdin

@@ -34,6 +34,11 @@ pub struct ChatThread {
     pub state: ThreadState,
     #[serde(default)]
     pub detail: Option<String>,
+    /// Its run has a question open.
+    #[serde(default)]
+    pub asking: bool,
+    #[serde(default)]
+    pub run_id: Option<String>,
     #[serde(default)]
     pub started_by_coordinator: bool,
     #[serde(default)]

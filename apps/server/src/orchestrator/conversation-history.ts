@@ -38,6 +38,7 @@ export async function compactedConversation(
   db: Db,
   featureId: string,
   excludeRunId?: string,
+  budget?: number,
 ): Promise<string> {
-  return compactTranscript(await loadConversationTurns(db, featureId, excludeRunId));
+  return compactTranscript(await loadConversationTurns(db, featureId, excludeRunId), budget);
 }

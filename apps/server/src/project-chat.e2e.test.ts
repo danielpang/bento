@@ -16,6 +16,7 @@ import { DiskArtifactStore } from "./artifact-store.js";
 import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
+import { COORDINATOR_FRESH_SESSION_NOTE } from "./orchestrator/project-chat.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
@@ -207,6 +208,43 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   assert.ok(!board.some((f) => f.id === first.featureId));
   const sessions = (await (await app.request(`/api/projects/${projectId}/sessions`)).json()) as { sessions: { featureId: string }[] };
   assert.deepEqual(sessions.sessions.map((s) => s.featureId), [thread.id]);
+});
+
+test("a coordinator past its session ceiling starts a fresh session with the chat carried over", { timeout: 120_000 }, async () => {
+  const projectId = await project("Rollover");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" }, maxThreads: 2 }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "What is in this repository?" });
+  assert.equal(started.status, 201, await started.clone().text());
+  const { featureId, run } = (await started.json()) as { featureId: string; run: { id: string } };
+  const feature = { id: featureId };
+  await runEnded(run.id);
+
+  const say = async (text: string) => {
+    const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
+    const res = await post(`/api/features/${feature.id}/message`, { text });
+    assert.equal(res.status, 201, await res.clone().text());
+    const next = await until("the follow-up run", async () => {
+      const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
+      return rows.find((r) => !before.some((b) => b.id === r.id));
+    });
+    await runEnded(next.id);
+    const events = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, next.id));
+    return events.some((e) => (e.payload as { text?: string }).text === COORDINATOR_FRESH_SESSION_NOTE);
+  };
+
+  assert.equal(await say("And the tests?"), false, "a small session is resumed");
+  const [resumed] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  assert.equal(resumed?.sessionSince, null);
+
+  ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = 1;
+  try {
+    assert.equal(await say("One more thing."), true, "a full session starts fresh and says so");
+  } finally {
+    delete ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS;
+  }
+  const [rolled] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  assert.ok(rolled?.sessionSince, "the new session's start is recorded");
+  assert.equal(await say("Thanks."), false, "the fresh session is resumed until it fills");
 });
 
 test("the thread commands serve only a coordinator's run", { timeout: 120_000 }, async () => {

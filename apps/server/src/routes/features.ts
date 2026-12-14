@@ -640,7 +640,7 @@ export function featureRoutes(ctx: AppContext) {
        * card has moved stage, whose pipeline agent then takes over.
        */
       const conversation = await latestConversationRun(db(c, ctx), feature.id);
-      const resumeFrom = await coordinatorFollowUp(db(c, ctx), feature, await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest));
+      const resumeFrom = await coordinatorFollowUp(db(c, ctx), feature, await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest), ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
       // Only this person's messages may spend this person's connection.
       // Legacy local messages have no author, but local mode has one user.
       const claimed = await claimQueuedMessages(db(c, ctx), feature.id, {

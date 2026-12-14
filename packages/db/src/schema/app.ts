@@ -245,6 +245,8 @@ export const projectCoordinators = pgTable(
     maxThreads: integer("max_threads").notNull().default(3),
     /** Coordinator turns since a person last wrote. Past the ceiling, reports wait for the person. */
     unattendedTurns: integer("unattended_turns").notNull().default(0),
+    /** When the coordinator's current agent session began. Null: with its first run. */
+    sessionSince: timestamp("session_since", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],

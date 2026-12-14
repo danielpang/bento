@@ -18,6 +18,8 @@ use crate::theme::{Tokens, label};
 pub enum Place {
     Drawer,
     Sessions,
+    /// A thread's question, answered from the project's chat.
+    Threads,
 }
 
 pub struct Asked {
@@ -129,6 +131,7 @@ pub fn questions_mut(s: &mut State, place: Place) -> Option<&mut Questions> {
     match place {
         Place::Drawer => Some(&mut s.card.questions),
         Place::Sessions => crate::pages::sessions::page!(s).open.as_mut().map(|o| &mut o.questions),
+        Place::Threads => Some(&mut s.chat.asked),
     }
 }
 
@@ -229,6 +232,9 @@ pub fn answered(s: &mut State, place: Place, id: &str, result: Result<(), String
         }
     }
     note_asking(s, place);
+    if place == Place::Threads {
+        crate::pages::project::refresh(s);
+    }
 }
 
 /// The text field for one question's own answer. A stand in when the card has

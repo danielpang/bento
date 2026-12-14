@@ -298,6 +298,9 @@ pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let mut pane = col().key("session").w_full().h_full().child(head).child(body);
     if o.detail.is_some() && !o.deleted && o.pane == Pane::Conversation {
         let agent = o.latest_agent().map_or("The agent".to_owned(), |a| a.name.clone());
+        if let Some(q) = crate::pages::project::thread_questions(s, t, k).filter(|_| chat) {
+            pane = pane.child(col().key("thread-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
+        }
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }

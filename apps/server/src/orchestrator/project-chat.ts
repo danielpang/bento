@@ -107,6 +107,8 @@ export interface ThreadSummary {
   state: ThreadState;
   /** Why it needs the person: a question, or the failure's first line. */
   detail: string | null;
+  /** Its run has a question open, which a person answers on that run. */
+  asking: boolean;
   startedByCoordinator: boolean;
   branch: string | null;
   prNumber: number | null;
@@ -173,6 +175,7 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
       title: String(row.title),
       state,
       detail: state === "needs_you" ? question ?? failure : null,
+      asking: state === "needs_you" && question !== null,
       startedByCoordinator: row.coordinator_id !== null,
       branch: (row.branch_name as string | null) ?? null,
       prNumber: (row.pr_number as number | null) ?? null,
@@ -518,22 +521,63 @@ export async function personWroteToCoordinator(ctx: AppContext, db: Db, featureI
   return row?.id ?? null;
 }
 
+/** Characters of the chat a fresh coordinator session is handed. */
+export const COORDINATOR_CARRY_CHARS = 40_000;
+export const COORDINATOR_FRESH_SESSION_NOTE =
+  "The coordinator started a fresh session. It was given the recent conversation and the open threads.";
+
+/** Estimated tokens of a coordinator session past which its next run starts a fresh one. */
+export const COORDINATOR_ROLLOVER_TOKENS = 150_000;
+
+/**
+ * Tokens the coordinator's current session has taken in and put out, estimated
+ * from the transcript at four characters each. No harness reports its context
+ * size the same way, and several report none.
+ */
+export async function coordinatorSessionTokens(db: Db, featureId: string, since: Date | null): Promise<number> {
+  const result = await db.execute(sql`
+    select coalesce(sum(length(e.payload::text)), 0)::bigint as chars
+      from run_events e join agent_runs r on r.id = e.run_id
+     where r.feature_id = ${featureId} and r.role <> 'judge'
+       and (${since ? sql`r.queued_at >= ${since.toISOString()}::timestamptz` : sql`true`})
+  `);
+  const rows = (result as unknown as { rows: { chars: string | number }[] }).rows ?? [];
+  return Math.ceil(Number(rows[0]?.chars ?? 0) / 4);
+}
+
+export async function coordinatorSessionFull(db: Db, featureId: string, limit: number | undefined): Promise<boolean> {
+  const ceiling = limit ?? COORDINATOR_ROLLOVER_TOKENS;
+  if (ceiling === 0) return false;
+  const [row] = await db
+    .select({ since: projectCoordinators.sessionSince })
+    .from(projectCoordinators)
+    .where(eq(projectCoordinators.featureId, featureId))
+    .limit(1);
+  if (!row) return false;
+  return (await coordinatorSessionTokens(db, featureId, row.since)) >= ceiling;
+}
+
 /**
  * The agent and session a coordinator's next run uses. A changed coordinator
- * agent starts a fresh session; the executor then compacts the conversation
- * into its prompt.
+ * agent, or a session past the rollover ceiling, starts a fresh session; the
+ * executor then compacts the conversation into its prompt.
  */
 export async function coordinatorFollowUp<T extends { agentProfileId: string; cliSessionId: string | null }>(
   db: Db,
   feature: Pick<Feature, "id" | "kind">,
   source: T,
+  rolloverTokens?: number,
 ): Promise<T> {
   if (!isCoordinatorCard(feature)) return source;
   const [row] = await db
-    .select({ profileId: projectCoordinators.coordinatorProfileId })
+    .select({ id: projectCoordinators.id, profileId: projectCoordinators.coordinatorProfileId })
     .from(projectCoordinators)
     .where(eq(projectCoordinators.featureId, feature.id))
     .limit(1);
-  if (!row?.profileId || row.profileId === source.agentProfileId) return source;
-  return { ...source, agentProfileId: row.profileId, cliSessionId: null };
+  if (!row) return source;
+  const changed = row.profileId !== null && row.profileId !== source.agentProfileId;
+  const full = !changed && source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
+  if (!changed && !full) return source;
+  await db.update(projectCoordinators).set({ sessionSince: new Date() }).where(eq(projectCoordinators.id, row.id));
+  return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: null };
 }

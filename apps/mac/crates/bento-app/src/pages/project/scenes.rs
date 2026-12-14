@@ -28,6 +28,7 @@ fn chat(started: bool) -> ProjectChat {
     let agent = |cli: &str, model: &str| json!({"name": cli, "cli": cli, "model": model});
     let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
+            "asking": state == "needs_you", "runId": format!("run-{id}"),
             "agent": agent(cli, "m"), "lastActivityAt": at(ago)})
     };
     let threads = if started {
@@ -109,6 +110,22 @@ pub const SCENES: &[Scene] = &[
         if let Some(c) = s.chat.chat.as_mut() {
             c.waiting_for_person = true;
         }
+    }),
+    ("project/thread", |s| {
+        base(s, true);
+        super::peek(s, "t2");
+        super::peek_mut(s).reply = rune::TextEdit::new("Use exponential backoff, capped at an hour.");
+    }),
+    ("project/question", |s| {
+        base(s, true);
+        let q = serde_json::from_value(json!({"id": "q1", "runId": "run-t1", "questions": [{
+            "question": "Should the limit apply per key or per team?", "header": "Rate limit",
+            "options": [{"label": "Per key", "description": "Each API key gets its own budget."},
+                        {"label": "Per team", "description": "Every key of a team shares one budget."}]}]}))
+        .unwrap();
+        s.chat.asked.feature = "t1".into();
+        s.chat.asked.run = Some("run-t1".into());
+        s.chat.asked.list = vec![crate::screens::card::questions::Asked::new(q)];
     }),
     ("project/beta-off", |s| {
         base(s, false);
