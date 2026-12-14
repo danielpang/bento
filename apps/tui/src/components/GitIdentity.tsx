@@ -6,7 +6,7 @@ import { terminalText } from "../terminal.js";
 import { MouseButton } from "./MouseControls.js";
 import { Form } from "./Form.js";
 
-/** Both fields belong to one draft and are written together only on Save. */
+/** Both fields are one draft, written together on Save. */
 export function GitIdentity({ client, onClose }: { client: BentoClient; onClose: () => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

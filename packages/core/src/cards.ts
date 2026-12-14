@@ -1,12 +1,5 @@
-/**
- * Wording about a card that spawned other cards.
- *
- * Shared so the console's disabled Delete button and the server's
- * refusal say the same thing. A button whose tooltip and the toast
- * behind it disagree reads as two different rules.
- */
+/** Wording shared by the console's disabled Delete button and the server's refusal. */
 
-/** Why a card that spawned parts cannot be deleted, naming the count. */
 export function parentDeleteRefusal(children: number): string {
   return children === 1
     ? "This card was split into 1 other card. Delete or finish that card first."
@@ -14,13 +7,8 @@ export function parentDeleteRefusal(children: number): string {
 }
 
 /**
- * The badge a parent card wears on the board, and what it means.
- *
- * One chip, in the meta row beside the pull request chip. Its tone is
- * the group's worst news first: a failed part is the thing to look at,
- * then one still moving, then all of them finished. A card that spawned
- * nothing wears no chip at all, which is what keeps the board unchanged
- * for teams that never split anything.
+ * The parent card's badge. Tone is worst news first: a failed part, then a
+ * moving one, then all done.
  */
 export type ChildTone = "failed" | "running" | "done" | "idle";
 
@@ -38,7 +26,6 @@ export function childTone(stats: ChildStats): ChildTone {
   return "idle";
 }
 
-/** The chip's own words: how many parts, and what they are doing. */
 export function childBadgeLabel(stats: ChildStats): string {
   const parts = stats.total === 1 ? "1 part" : `${stats.total} parts`;
   if (stats.failed > 0) return `${parts}, ${stats.failed} failed`;
@@ -48,12 +35,8 @@ export function childBadgeLabel(stats: ChildStats): string {
 }
 
 /**
- * Which card a one-level related view is rooted on.
- *
- * A card that spawned parts is a parent, even when it is also a part
- * of something larger: the badge, the delete refusal and the arrows
- * are about *its* children. A card that only belongs to a group walks
- * up, so a part and its parent still draw the same picture.
+ * A card with parts is the root even when it is itself a part. A card with
+ * none walks up.
  */
 export function relatedRootId(
   card: { id: string; parentId?: string | null },
@@ -63,15 +46,7 @@ export function relatedRootId(
   return card.parentId ?? card.id;
 }
 
-/**
- * The counts behind the badge, from cards the caller already holds.
- *
- * Derived rather than fetched: every child of a card is a card in the
- * same project, so a console showing the board already has all of them
- * and their run statuses. That also makes the badge live, because it
- * repaints from the same board stream everything else does, with no
- * request of its own.
- */
+/** Derived from the board's own cards, so the badge needs no request of its own. */
 export function childStatsFrom(
   parentId: string,
   cards: { id: string; parentId?: string | null; status: string }[],
@@ -81,9 +56,7 @@ export function childStatsFrom(
   const stats: ChildStats = { total: children.length, running: 0, failed: 0, done: 0 };
   for (const child of children) {
     const run = runStatusById[child.id];
-    // A card's own status outranks its last run, the same rule the
-    // board card itself uses: work that is over is over, whatever the
-    // run that ended it said.
+    // A card's own status outranks its last run.
     if (child.status === "done" || child.status === "cancelled") {
       stats.done += 1;
       continue;
@@ -94,14 +67,9 @@ export function childStatsFrom(
   return stats;
 }
 
-/** How long a session's title may be before it is cut, in characters. */
 export const SESSION_TITLE_MAX = 80;
 
-/**
- * A session's or card's title, from the first thing the person said: its first
- * non-empty line, cut at a word where it can be. The whole message is
- * kept as the card's description, so nothing is lost by cutting.
- */
+/** The first non-empty line of what the person said, cut at a word. */
 export function sessionTitle(prompt: string, fallback = "New session"): string {
   const line = prompt.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   const flat = line.replace(/\s+/g, " ");

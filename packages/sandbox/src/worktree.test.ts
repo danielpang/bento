@@ -10,11 +10,9 @@ import { WorktreeManager } from "./worktree.js";
 const run = promisify(execFile);
 
 /**
- * A temporary directory git and node agree on the spelling of.
- * /var/folders and /var/tmp are symlinks on macOS, and git stores the
- * path it resolved: a fixture that skipped this would compare
- * /var/... against /private/var/... and take the "different path"
- * branch of every check under test.
+ * A temporary directory git and node spell the same way. /var/folders and
+ * /var/tmp are symlinks on macOS and git stores the resolved path, so an
+ * unresolved fixture would compare /var against /private/var.
  */
 async function scratchDir(prefix: string): Promise<string> {
   return realpath(await mkdtemp(path.join(tmpdir(), prefix)));
@@ -30,10 +28,9 @@ async function fixtureRepo(): Promise<string> {
 }
 
 /**
- * Moving between `bento` and the container stack changes the data
- * directory, and the old one keeps the branch checked out. Git allows a
- * branch in one worktree only, so provisioning has to reclaim the
- * leftover rather than die on it.
+ * A change of data directory (between `bento` and the container stack) leaves
+ * the branch checked out in the old one, and git allows a branch in one
+ * worktree only.
  */
 test("a clean worktree from an old data directory is reclaimed", async () => {
   const repo = await fixtureRepo();
@@ -71,9 +68,8 @@ test("a dirty leftover worktree is refused by name, not deleted", async () => {
 });
 
 /**
- * BENTO_DATA_DIR defaults under /var/tmp, which macOS sweeps. The
- * directory goes; git's record of it does not, and every later prompt
- * on that card died on "is a missing but already registered worktree".
+ * BENTO_DATA_DIR defaults under /var/tmp, which macOS sweeps. The directory
+ * goes and git's record of it stays.
  */
 test("a worktree whose directory was swept away is recreated", async () => {
   const repo = await fixtureRepo();
@@ -107,9 +103,8 @@ test("a worktree whose Git registration vanished is rebuilt without deleting its
 });
 
 /**
- * A merged pull request takes the branch with it, and someone tidying
- * up locally takes the local one. The card is still on the board, so
- * the next prompt starts a fresh branch rather than failing.
+ * A merged pull request, or a local tidy up, can delete the branch of a card
+ * still on the board.
  */
 test("a card whose branch is gone starts a new one", async () => {
   const repo = await fixtureRepo();
@@ -129,10 +124,9 @@ test("a card whose branch is gone starts a new one", async () => {
 });
 
 /**
- * A card whose pull request merged gets a new branch, and its
- * workspace already exists from the run that opened that pull request.
- * The new branch has to start where the merge landed, and the checkout
- * has to actually move to it.
+ * The workspace already exists from the run that opened the merged pull
+ * request. The new branch must start where the merge landed, and the checkout
+ * must move to it.
  */
 test("a card's new branch starts from the base branch and the worktree follows", async () => {
   const repo = await fixtureRepo();
@@ -158,7 +152,6 @@ test("a card's new branch starts from the base branch and the worktree follows",
     "card work",
   ]);
 
-  // The pull request merges, and main moves on without this checkout.
   const clone = await scratchDir("bento-merger-");
   await run("git", ["-C", clone, "clone", "-q", origin, "."]);
   await writeFile(path.join(clone, "merged.md"), "landed\n");
@@ -208,10 +201,8 @@ test("a new card starts from main and does not inherit the host feature branch",
 });
 
 /**
- * A repository the card never landed anything in still holds commits,
- * and its new branch has to carry them: it starts where its old branch
- * stood, not at a base branch that has never seen them. This is the
- * other repository of a card whose publish only succeeded in one.
+ * A repository the card never landed anything in still holds commits, so its
+ * new branch starts where the old one stood, not at the base branch.
  */
 test("a repository with nothing merged carries its commits onto the new branch", async () => {
   const repo = await fixtureRepo();
@@ -232,8 +223,7 @@ test("a repository with nothing merged carries its commits onto the new branch",
   ]);
   const { stdout: before } = await run("git", ["-C", worked!.worktreePath, "rev-parse", "HEAD"]);
 
-  // The card rotates because the other repository's pull request
-  // merged. This one is told to move, but not where to start.
+  // Told to move, but not where to start.
   const [next] = await manager.ensureAll(
     [{ name: "app", localPath: repo }],
     "feat-7",
@@ -248,10 +238,8 @@ test("a repository with nothing merged carries its commits onto the new branch",
 });
 
 /**
- * Agents check out branches of their own. A run that found a worktree
- * somewhere unexpected left it there before rotation existed, and has
- * to keep doing so: moving it would fail the run over an uncommitted
- * file, or walk away from a commit nobody has published.
+ * Agents check out branches of their own. Moving such a worktree would fail
+ * the run over an uncommitted file or abandon an unpublished commit.
  */
 test("an ordinary run leaves a worktree on whatever branch it found", async () => {
   const repo = await fixtureRepo();
@@ -343,10 +331,8 @@ test("a missing local base fails instead of silently inheriting HEAD", async () 
 });
 
 /**
- * Marking a card done has to give the disk back: the worktrees
- * deregistered so a later add is not blocked by a stale record, and
- * the workspace directory gone so leftover node_modules do not sit
- * around forever. The branch itself stays in the origin repository.
+ * The worktrees are deregistered so a later add is not blocked, and the
+ * workspace directory is removed. The branch stays in the origin repository.
  */
 test("removeWorkspace deregisters the worktrees and deletes the workspace", async () => {
   const repo = await fixtureRepo();
@@ -405,16 +391,10 @@ test("a worktree reaped and then ensured again comes back with its commits", asy
 
 test("a branch that lives only here is not asked of the remote", async () => {
   /**
-   * The swarm's branch is the case this closes. The merge queue owns
-   * it, it exists only in this repository, and nothing pushes it until
-   * the swarm finishes, so asking origin for it fails with "couldn't
-   * find remote ref". That was turned into a sentence about remote
-   * access, and it killed every worker of every swarm on a project
-   * whose checkout has an origin, before its agent had started.
-   *
-   * The refresh below it is still worth having: a base branch the
-   * remote owns should be fetched, so a new branch starts from what
-   * main is now. Only a branch already here skips it.
+   * A swarm's branch exists only in this repository until the swarm finishes,
+   * so fetching it from origin fails with "couldn't find remote ref". Only a
+   * branch already here skips the refresh: a base branch the remote owns is
+   * still fetched.
    */
   const repo = await fixtureRepo();
   const remote = await scratchDir("bento-worktree-remote-");
@@ -425,7 +405,6 @@ test("a branch that lives only here is not asked of the remote", async () => {
   const data = await scratchDir("bento-worktree-data-");
   const manager = new WorktreeManager(data);
 
-  // A branch the remote has never heard of, made here.
   await manager.ensureAll([{ name: "app", localPath: repo, defaultBranch: "main" }], "swarm-1", "swarm/demo");
   await writeFile(path.join(manager.worktreePath("swarm-1", "app"), "landed.txt"), "landed\n");
   await run("git", ["-C", manager.worktreePath("swarm-1", "app"), "add", "-A"]);
@@ -434,7 +413,6 @@ test("a branch that lives only here is not asked of the remote", async () => {
     ["-C", manager.worktreePath("swarm-1", "app"), "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "landed"],
   );
 
-  // And a second workspace branched off it, which is a swarm's worker.
   const [prepared] = await manager.ensureAll(
     [{ name: "app", localPath: repo, defaultBranch: "main", startFromBranch: "swarm/demo" }],
     "swarm-1-aaaaaaaa",

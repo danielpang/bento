@@ -1,26 +1,13 @@
 /**
- * Browser error tracking and identity, using the same PostHog project
- * as the server and the marketing site.
- *
- * The server already sends product events through posthog-node. This
- * module captures exceptions (uncaught via the SDK, handled via
- * `captureException`) and aliases the marketing-site anonymous
- * distinct_id onto the signed-in user. Product autocapture stays off,
- * so a console click does not mint a second stream of events.
- *
- * The project token comes from `/api/health`, which only includes it
- * in multi mode when POSTHOG_API_KEY is set. That key is a public
- * phc_ token; it is not a secret. posthog-js is loaded only when a
- * token is present and the server is not in local mode, so a laptop
- * pays nothing and a node test that imports this file never
- * constructs a browser client.
+ * Browser error tracking and identity, in the server's PostHog project.
+ * Captures exceptions and aliases the marketing site's anonymous id onto the
+ * signed-in user; autocapture stays off. Loaded only with a token from
+ * `/api/health` and never in local mode.
  */
 
 /**
- * Persistence both hosts must share so a visit on usebento.ai and a
- * signup on app.usebento.ai stay one person. The cookie is set on
- * `.usebento.ai`; when localStorage already has a stale app id, the
- * shared cookie wins.
+ * Shared by usebento.ai and app.usebento.ai so a visit and a signup stay one
+ * person. The `.usebento.ai` cookie wins over a stale localStorage id.
  */
 export const BROWSER_PERSISTENCE = {
   persistence: "localStorage+cookie",
@@ -50,11 +37,8 @@ let client: PostHogClient | null = null;
 let pending: IdentityRequest | null = null;
 
 /**
- * What to do when the session hook settles.
- *
- * An anonymous hop from the marketing site must not reset(): that
- * would mint a new distinct_id and overwrite the shared cookie.
- * Reset only after a signed-in user leaves.
+ * Reset only after a signed-in user leaves: resetting an anonymous hop from
+ * the marketing site would mint a new distinct_id over the shared cookie.
  */
 export function sessionIdentityChange(
   previousUserId: string | null,
@@ -65,13 +49,7 @@ export function sessionIdentityChange(
   return { type: "none" };
 }
 
-/**
- * Whether the console should load posthog-js from a /api/health body.
- *
- * Local mode is a hard no, even if a leftover key leaked onto the
- * payload: people running Bento on a laptop must not send exceptions
- * into the hosted project. Multi mode without a token is also a no.
- */
+/** Whether to load posthog-js: never in local mode, never without a token. */
 export function shouldStartErrorTracking(health: {
   mode?: string;
   posthog?: { apiKey?: string | null };
@@ -141,11 +119,7 @@ function attachClient(next: PostHogClient): void {
   pending = null;
 }
 
-/**
- * Loads the public token from the server and turns on exception
- * autocapture. Safe to call more than once; a second call is a no-op.
- * A down server or a deployment with no key leaves capturing off.
- */
+/** Turns on exception autocapture; idempotent, and off without a server or key. */
 export async function startErrorTracking(): Promise<void> {
   if (client || typeof window === "undefined") return;
   try {

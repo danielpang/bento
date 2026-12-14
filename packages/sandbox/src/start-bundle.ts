@@ -1,19 +1,10 @@
 import { shellQuote, shellQuotePart } from "./shell.js";
 
 /**
- * Fetch the swarm's branch out of the bundle a worker was handed.
- *
- * `exportRepository` builds that bundle with `git bundle create HEAD
- * ^base`. The only ref in it is HEAD. A bundle built from a named
- * range (`base..branch`) instead carries `refs/heads/<branch>` and
- * has no HEAD. Asking the HEAD bundle for the branch ref is what git
- * answers with exit 128: "fatal: couldn't find remote ref
- * refs/heads/<branch>". The clone of the seed has already succeeded
- * by then, so a retry finds the checkout and fails the same fetch.
- *
- * The named ref wins when the bundle has it. Otherwise HEAD, which is
- * what the export records. The update is forced so a second provision
- * of the same machine replaces the head the swarm has moved past.
+ * Fetches the swarm's branch from a worker's start bundle. `exportRepository`
+ * builds it with `git bundle create HEAD ^base`, whose only ref is HEAD. A
+ * range bundle carries `refs/heads/<branch>` and no HEAD. The named ref wins,
+ * else HEAD. Forced, so a second provision replaces a stale head.
  */
 export function fetchStartBundleCommand(dir: string, bundlePath: string, branch: string): string {
   const quotedDir = shellQuote(dir);
@@ -21,11 +12,9 @@ export function fetchStartBundleCommand(dir: string, bundlePath: string, branch:
   const ref = shellQuotePart(branch);
   const wanted = `refs/heads/${ref}`;
   /**
-   * One command per line, for a script that runs under `set -e`. As
-   * an `&&`/`||` chain this read left to right, so a `list-heads` that
-   * failed (a truncated bundle) fell into the `||` branches and the
-   * script ended with "has no ref", the line a run record and error
-   * tracking quote, in place of git's own error.
+   * One command per line, for a script under `set -e`. As an `&&`/`||` chain,
+   * a failed `list-heads` (a truncated bundle) ended as "has no ref" in place
+   * of git's own error.
    */
   return [
     `cd ${quotedDir}`,

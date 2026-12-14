@@ -2,13 +2,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 /**
  * Binds the requested loopback port, or any free one when it is 0 or taken.
- *
- * The port is held from before migrations run until `startServer` adds the
- * app's own request listener. A connection in that window used to be
- * accepted and never answered (a server with no request listener leaves
- * the socket open), so a health check that arrived a second early waited
- * forever: the release workflow's curl did, until the step timed out. Until
- * the app takes over, every request is told the server is still starting.
+ * The port is held from before migrations until `startServer` adds the app's
+ * listener. Until then every request is told the server is starting, because
+ * a server with no request listener accepts and never answers.
  */
 export async function reservePort(port: number): Promise<Server> {
   const http = createServer();

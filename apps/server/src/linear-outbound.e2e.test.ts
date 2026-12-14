@@ -27,19 +27,7 @@ import { EventBus } from "./events.js";
 import { loadEnv } from "./env.js";
 import { registerLinearJobs } from "./orchestrator/linear-sync.js";
 
-/**
- * The Bento to Linear direction, end to end against a real database and
- * the real queue: a card created through the route reaches the worker,
- * the worker files an issue, and the link it writes is what every later
- * transition rides on.
- *
- * Linear itself is the one stub, because there is no workspace to file
- * into. Everything on this side is the shipping code, which is the part
- * that has been wrong before: a green unit test for the resolver would
- * say nothing about whether the route enqueues, whether the worker is
- * registered, or whether the insert trigger tolerates a link row that
- * names no organization.
- */
+/** Bento to Linear, end to end on a real database and queue. Only Linear is a stub. */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "linear_outbound_test";
@@ -51,10 +39,8 @@ let projectId: string;
 let mappedProjectId: string;
 const originalFetch = globalThis.fetch;
 
-/** Every issueCreate input the server sent, in order. */
 const filed: { id?: string; teamId: string; title: string; description?: string; projectId?: string }[] =
   [];
-/** The issues the stub believes exist, by id. */
 const issuesById = new Map<string, { id: string; identifier: string; url: string }>();
 /** Every issueUpdate the server sent, so a push can be shown not to happen. */
 const stateUpdates: string[] = [];
@@ -134,8 +120,8 @@ before(async () => {
     encryptedApiKey: ctx.secretBox.encrypt("lin_api_test"),
   });
 
-  // Where cards go is the project's own setting: the unmapped project
-  // names a team directly, the mapped one relies on its mapping.
+  // The unmapped project names a team directly, the mapped one relies on its
+  // mapping.
   await db
     .update(projects)
     .set({
@@ -154,12 +140,7 @@ after(async () => {
   await ctx.pool.end();
 });
 
-/**
- * Linear, reduced to the calls this path makes, and refusing a repeated
- * issue id the way Linear does. That refusal is the whole reason the
- * filing is safe to retry, so a stub that quietly accepted it would
- * agree with a broken implementation.
- */
+/** A Linear stub that refuses a repeated issue id, which makes filing retry-safe. */
 function stubLinear(): typeof fetch {
   let issueNumber = 0;
   return (async (_url: string | URL | Request, init?: RequestInit) => {
@@ -239,9 +220,8 @@ async function waitForLink(featureId: string, timeoutMs = 30_000) {
       .from(linearIssueLinks)
       .where(eq(linearIssueLinks.featureId, featureId))
       .limit(1);
-    // A pending row is the reservation the worker writes before it calls
-    // Linear, not a filed issue: returning it read the identifier as
-    // empty whenever the machine was busy enough to be looked at first.
+    // A pending row is the worker's reservation before it calls Linear, not a
+    // filed issue.
     if (link && !link.pending) return link;
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -256,8 +236,8 @@ test("a card created in Bento files a Linear issue and links it", async () => {
   assert.equal(link.linearIssueUrl, "https://linear.app/bento/issue/DEF-1");
   assert.equal(link.linearTeamId, "team-default");
   assert.equal(link.pending, false, "a confirmed link must not stay pending");
-  // Bento chooses the id, which is what lets it claim the issue before
-  // asking for it and recognize its own issue when Linear announces it.
+  // Bento chooses the id, so it can claim the issue before asking and
+  // recognize it when Linear announces it.
   assert.equal(link.linearIssueId, featureId);
   // Linear chose the state, so there is nothing for the echo check yet.
   assert.equal(link.lastOutboundStateType, null);
@@ -284,9 +264,8 @@ test("turning issue creation off for the project leaves the card Bento only", as
   await ctx.db.update(projects).set({ linearCreateIssues: false }).where(eq(projects.id, projectId));
   const quiet = await createCard(projectId, "No issue please");
 
-  // A card made after it is switched back on is the barrier: once its
-  // issue exists, the queue has been past the point where the first
-  // card's would have been filed.
+  // A card made after it is switched back on is the barrier: once its issue
+  // exists, the queue is past where the first card's would have been filed.
   await ctx.db.update(projects).set({ linearCreateIssues: true }).where(eq(projects.id, projectId));
   const loud = await createCard(projectId, "Issue please");
   await waitForLink(loud);
@@ -304,7 +283,6 @@ test("turning issue creation off for the project leaves the card Bento only", as
 });
 
 test("an imported card is never filed a second time", async () => {
-  // Stand in for an import: a feature that already has its link.
   const [feature] = await ctx.db
     .insert(features)
     .values({
@@ -349,7 +327,7 @@ test("a retry after a lost confirmation adopts the issue instead of filing anoth
   const before = filed.length;
 
   // The state a crash between the Linear call and the confirming write
-  // leaves behind: the issue exists, the link still says pending.
+  // leaves: the issue exists, the link still says pending.
   await ctx.db
     .update(linearIssueLinks)
     .set({ pending: true, linearIssueIdentifier: "", linearIssueUrl: "" })
@@ -391,8 +369,8 @@ test("an issue Bento is still filing is not imported back as a second card", asy
   });
 
   const countBefore = (await ctx.db.select().from(features)).length;
-  // Linear announcing the issue Bento just asked it for, in a mapped
-  // team, which is the shape that imports a new card.
+  // Linear announcing the issue Bento just asked for, in a mapped team: the
+  // shape that imports a new card.
   await handleLinearInbound(ctx, {
     organizationId: null,
     action: "create",
@@ -428,8 +406,8 @@ test("a pending link takes no state pushes", async () => {
 });
 
 test("the oldest mapping decides the team", async () => {
-  // Two teams mapping to one project is reachable: the picker filters
-  // teams, not projects. The target must not depend on row order.
+  // Two teams can map to one project (the picker filters teams, not
+  // projects). The target must not depend on row order.
   await ctx.db.insert(linearTeamMappings).values({
     linearTeamId: "team-second",
     linearTeamKey: "SEC",
@@ -446,7 +424,6 @@ test("the oldest mapping decides the team", async () => {
 });
 
 test("the project settings route stores a team and Linear project", async () => {
-  // The picker route and the write it feeds, over the wire.
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as { query: string };
     if (body.query.includes("TeamProjects")) {
@@ -488,8 +465,8 @@ test("the project settings route stores a team and Linear project", async () => 
       linearImportProjectName: null,
     });
 
-    // A team Linear does not know must not be storable, and a project
-    // from the old team must not survive the switch.
+    // A team Linear does not know must not be storable, and a project from
+    // the old team must not survive the switch.
     const unknown = await app.request(`/api/linear/projects/${projectId}/settings`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -512,7 +489,6 @@ test("the project settings route stores a team and Linear project", async () => 
     assert.equal(row!.linearProjectId, null, "a Linear project cannot outlive its team");
     assert.equal(row!.linearProjectName, null);
 
-    // Where cards come from is stored on its own columns by the same rules.
     const source = await app.request(`/api/linear/projects/${projectId}/settings`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },

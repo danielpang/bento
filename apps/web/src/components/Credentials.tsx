@@ -12,19 +12,9 @@ import { PROVIDER_TABS } from "../provider-tabs.js";
 export { PROVIDER_TABS };
 
 /**
- * The credential cards, shared by every panel that offers them.
- *
- * They used to exist twice, in two shapes: a tabbed card under Agents
- * and a flat dropdown under Team, so which one you got depended on
- * which mode you ran and neither knew what the other had saved. One
- * component now, and one home per credential: model provider keys sit
- * with the agents that spend them, and the GitHub token sits in
- * settings, because connecting a code host is not something you do
- * while picking a model.
- *
- * Each card owns its own fetch and its own errors. That costs an extra
- * request and buys drop-in reuse, which is what keeps the two copies
- * from drifting apart again.
+ * The credential cards, shared by every panel that offers them. Model
+ * provider keys sit with the agents, the GitHub token in settings. Each card
+ * owns its own fetch and errors.
  */
 
 interface Secret {
@@ -34,11 +24,7 @@ interface Secret {
   scope?: "user" | "org";
 }
 
-/**
- * Saved credentials, with load failure kept distinct from emptiness.
- * A failed fetch rendered as "nothing saved" invited pasting a key
- * that was already there, and no route returns one to check against.
- */
+/** A load failure is kept distinct from "nothing saved". */
 function useSecrets(client: BentoClient) {
   const [secrets, setSecrets] = useState<Secret[] | null>(null);
   const [canManage, setCanManage] = useState(false);
@@ -69,7 +55,6 @@ export function ProviderKeysCard({
   onSecrets,
 }: {
   client: BentoClient;
-  /** Told what is saved after every read, so a host can say whether a key is set. */
   onSecrets?: (names: string[]) => void;
 }) {
   const toast = useToast();
@@ -78,7 +63,6 @@ export function ProviderKeysCard({
     if (secrets) onSecrets?.(secrets.map((secret) => secret.name));
   }, [secrets, onSecrets]);
   const [tab, setTab] = useState<(typeof PROVIDER_TABS)[number]["id"]>("anthropic");
-  /** Draft values per credential name, so switching tabs loses nothing. */
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<{ name: string; id: string } | null>(null);
@@ -127,11 +111,9 @@ export function ProviderKeysCard({
           reachable.
         </p>
       )}
-      {/* Same tablist, same reason: the role promised arrow keys that
-          nothing implemented. Only the live panel is rendered, so one
-          Content carrying the active provider is the whole set. */}
-      {/* Radix hands back a plain string; the values are this list's
-          own ids, so the narrowing is safe here and nowhere else. */}
+      {/* Only the live panel is rendered, so one Content carries the active provider. */}
+      {/* Radix hands back a plain string; the values are this list's own ids,
+          so the narrowing is safe. */}
       <Tabs.Root
         value={active.id}
         onValueChange={(next) => setTab(next as (typeof PROVIDER_TABS)[number]["id"])}
@@ -168,9 +150,8 @@ export function ProviderKeysCard({
         const value = inputs[keyName] ?? "";
         return (
           <div key={keyName} className="field">
-            {/* A heading, not a label: it names the group below it (what
-                is saved, the field to replace it, and the note on where the
-                key is used) rather than one control. */}
+            {/* A heading, not a label: it names the group below it rather than
+                one control. */}
             <h4 className="field-heading">{isBaseUrl ? "Base URL (optional)" : scope === "user" ? "Personal API key" : "Shared organization key"}</h4>
             {saved ? (
               <div className="criterion">
@@ -329,13 +310,9 @@ export function GitHubTokenCard({ client }: { client: BentoClient }) {
 }
 
 /**
- * Whether Bento's stage write-ups ride along into pull requests.
- *
- * Off by default, and here rather than with the pipeline, because it is
- * a fact about what reaches GitHub. The write-ups stay on the branch
- * either way: that is how each stage reads the last one's output, and
- * how the card's Changes view finds them later. This decides only
- * whether a reviewer has to scroll past them.
+ * Whether Bento's stage write-ups ride along into pull requests. Off by
+ * default. The write-ups stay on the branch either way, because each stage
+ * reads the last one's output there.
  */
 function StageNotesSetting({ client }: { client: BentoClient }) {
   const toast = useToast();
@@ -351,8 +328,7 @@ function StageNotesSetting({ client }: { client: BentoClient }) {
         setInclude(settings.includeStageNotesInPr);
         setCanManage(settings.canManage);
       })
-      // An older server has no such route. Saying nothing beats showing
-      // a switch that cannot be read or written.
+      // An older server has no such route, so no switch is shown.
       .catch(() => setInclude(null))
       .finally(() => setReady(true));
   }, [client]);
@@ -400,22 +376,9 @@ function StageNotesSetting({ client }: { client: BentoClient }) {
   );
 }
 
-/** What the server reports about the machine it runs on. */
 type MachineSettings = Awaited<ReturnType<BentoClient["getMachineSettings"]>>;
 
-/**
- * Who agent commits are attributed to.
- *
- * Beside the GitHub token because that is what it is about: the name on
- * the commits that end up in a pull request. The server reads this
- * machine's global git config, which a container does not have, so
- * every commit from the compose stack arrived as "Bento Agent" and the
- * only way to change it was an environment variable set before boot.
- *
- * Local mode only, so it fetches its own settings and renders nothing
- * on a shared server: there the operator's identity is not a tenant's,
- * and the resolver returns nothing at all.
- */
+/** Commit attribution. Local mode only; renders nothing on a shared server. */
 export function GitIdentityCard({ client }: { client: BentoClient }) {
   const toast = useToast();
   const [machine, setMachine] = useState<MachineSettings | null>(null);
@@ -435,8 +398,7 @@ export function GitIdentityCard({ client }: { client: BentoClient }) {
       setName(settings.gitAuthorName ?? "");
       setEmail(settings.gitAuthorEmail ?? "");
     } catch {
-      // An older server has no such route; say nothing rather than
-      // showing a field that cannot be read or written.
+      // An older server has no such route, so no field is shown.
       setMachine(null);
     } finally {
       setReady(true);
@@ -469,10 +431,8 @@ export function GitIdentityCard({ client }: { client: BentoClient }) {
     <section className="section settings-card">
       <h3 className="settings-title">Commit identity</h3>
       <p className="muted">The name and email on commits your agents make.</p>
-      {/* What a commit would actually say, which is not always what is
-          stored here: this machine's own git config stands in when the
-          fields are blank, and the sandbox image's placeholder stands in
-          when nothing resolves at all. */}
+      {/* What a commit would actually say: this machine's git config stands in
+          when the fields are blank, then the sandbox image's placeholder. */}
       <p className="muted">
         {machine.gitIdentity
           ? `Commits are currently attributed to ${machine.gitIdentity.name} <${machine.gitIdentity.email}>.`

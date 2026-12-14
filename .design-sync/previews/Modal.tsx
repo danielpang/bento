@@ -1,6 +1,5 @@
 import { Modal } from "@bento/web";
 
-/** The shape every dialog in the console is built from. */
 export function WithForm() {
   return (
     <Modal

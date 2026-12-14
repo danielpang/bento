@@ -1,15 +1,10 @@
 import type { Analytics } from "./analytics.js";
 
 /**
- * Sign in and sign up outcomes, reported to PostHog from better-auth's
- * after hook. The hook sees the session an endpoint minted and what it
- * answered or threw, which is what decides an outcome: the OAuth
- * callback also serves the account-link flow (no session, not a sign
- * in), and a hosted duplicate sign up is answered like a real one, so
- * sign ups are counted from the user row in auth.ts instead.
- *
- * Successes are attributed to the user. Failures carry no user and no
- * request text beyond a checked error code.
+ * Sign in and sign up outcomes, reported to PostHog from better-auth's after
+ * hook. The OAuth callback also serves the account-link flow (no session, not
+ * a sign in). Sign up successes are counted from the user row in auth.ts.
+ * Failures carry no user and only a checked error code.
  */
 
 export type AuthFlow = "sign in" | "sign up";
@@ -31,12 +26,10 @@ export interface AuthEvent {
   };
 }
 
-/** The PostHog event name, such as "sign in failed". */
 export function authEventName(event: AuthEvent): string {
   return `${event.flow} ${event.outcome}`;
 }
 
-/** The slice of better-auth's endpoint context this reads. */
 export interface AuthHookContext {
   path?: string | undefined;
   params?: Record<string, unknown> | undefined;
@@ -51,10 +44,10 @@ export interface AuthHookContext {
 }
 
 /**
- * Routes where a minted session is a sign in. Session refreshes,
- * set-active organization, and update-user mint sessions too and are
- * not. Device token is the CLI sign in; verify-email is the first sign
- * in when confirmation is required.
+ * Routes where a minted session is a sign in. Session refreshes, set-active
+ * organization and update-user mint sessions too and are not. Device token is
+ * the CLI sign in, verify-email the first sign in when confirmation is
+ * required.
  */
 const SIGN_IN_ROUTES = new Set(["/callback/:id", "/verify-email", "/device/token"]);
 
@@ -82,7 +75,6 @@ const EXPECTED_REFUSALS = new Set([
   "access_denied",
 ]);
 
-/** What the endpoint that just ran means for sign in or sign up, or null. */
 export function describeAuthEvent(ctx: AuthHookContext): AuthEvent | null {
   const route = ctx.path ?? "";
   const flow: AuthFlow | null = route.startsWith("/sign-up/") ? "sign up" : isSignInRoute(route) ? "sign in" : null;
@@ -126,9 +118,9 @@ function knownProvider(ctx: AuthHookContext | null | undefined, id: unknown): st
 }
 
 /**
- * The refusal an endpoint threw. JSON routes throw an APIError with a
- * code; browser routes redirect with `error` in the query, and the last
- * one is the one better-auth appended.
+ * The refusal an endpoint threw. JSON routes throw an APIError with a code.
+ * Browser routes redirect with `error` in the query, and the last one is
+ * better-auth's.
  */
 function refusalFrom(returned: unknown): { status: number; code: string } | null {
   if (!isApiError(returned)) return null;

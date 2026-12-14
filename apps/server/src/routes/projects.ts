@@ -42,10 +42,7 @@ import { sessionTitle } from "../orchestrator/session-card.js";
 import { duplicateRepositoryLocation, sameRepositoryLocation } from "../repository-identity.js";
 import { projectAnalytics, resolveAnalyticsWindow } from "../project-analytics.js";
 
-/**
- * A session started from the Sessions tab: which coding agent, which
- * model, and the person's first message.
- */
+/** A session started from the Sessions tab. */
 const startSession = z.object({
   cli: agentCli,
   model: z.string().trim().min(1).max(200),
@@ -53,27 +50,17 @@ const startSession = z.object({
   title: z.string().trim().max(200).optional(),
 });
 
-/**
- * The two shells a repository can carry. Shared by the add and edit
- * routes so a command cannot be accepted in one shape and refused in
- * the other. Blank arrives as null, which is how "there is no setup
- * step" is stored, rather than as an empty command nothing can run.
- */
+/** Shared by the add and edit routes. Blank arrives as null: no such step. */
 const repositoryCommands = {
   setupCommand: z.string().max(4000).nullish().transform((v) => v?.trim() || null),
   testCommand: z.string().max(4000).nullish().transform((v) => v?.trim() || null),
 };
 
 /**
- * The branch a repository's cards start from and open pull requests
- * against. Blank means "ask the checkout", which is what most people
- * want and why the field is optional everywhere.
- *
- * Git's own rules for a branch name (`git check-ref-format --branch`),
- * not a narrower set: a GitHub default such as `release+2` is a real
- * branch, and refusing it refused a repository nobody had typed
- * anything about. Those rules already keep the name out of a refspec's
- * syntax (no colon, no leading dash), which is where it is spliced.
+ * A repository's base branch. Blank means "ask the checkout". Validated by
+ * git's own rules (`git check-ref-format --branch`): `release+2` is a real
+ * branch, and those rules keep the name out of refspec syntax, where it is
+ * spliced.
  */
 const branchName = z
   .string()
@@ -99,18 +86,17 @@ const branchName = z
 
 const repositoryInput = z.object({
   /** Directory name inside the workspace. Defaults to the folder name. */
-  // Names become directory names inside the feature workspace, so a
-  // dots-only name like ".." would place the worktree outside it.
+  // Names become directory names inside the feature workspace, so a dots-only
+  // name like ".." would escape it.
   name: z
     .string()
     .min(1)
     .max(64)
     .regex(/^[a-zA-Z0-9._-]+$/, "use letters, numbers, dots, dashes, or underscores")
     .refine((v) => !/^\.+$/.test(v), "name cannot be only dots")
-    // The workspace has one non-checkout directory of its own, where
-    // agents put mockups and previews. A checkout with that name would
-    // be swept up by artifact capture (its files uploaded and then
-    // deleted) and could never be reaped when removed.
+    // Reserved for the workspace's own artifacts directory: a checkout with
+    // that name would be swept up by artifact capture and could never be
+    // reaped.
     .refine((v) => v !== WORKSPACE_ARTIFACT_DIR, `${WORKSPACE_ARTIFACT_DIR} is reserved for agent output`)
     .optional(),
   localPath: z.string().min(1).optional(),
@@ -125,11 +111,6 @@ const repositoryInput = z.object({
 /** Shared by creation and rename, so one door cannot refuse what the other accepts. */
 const projectName = z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/, "name must be one line");
 
-/**
- * The windows the completions chart offers, each paired with the bucket
- * that keeps its bar count readable: hours inside a day, days up to a
- * month, weeks up to six months, months across a year.
- */
 const COMPLETION_RANGES = ["1d", "1w", "1m", "3m", "6m", "1y"] as const;
 const completionWindows: Record<
   (typeof COMPLETION_RANGES)[number],
@@ -144,39 +125,20 @@ const completionWindows: Record<
 };
 
 /**
- * Repositories are optional at creation. On a hosted install the person
- * naming a project is often not the person who can connect the GitHub
- * App, and requiring a repository here chained the two: an owner whose
- * organization had no installation yet was refused a project outright.
- * A project with no checkout cannot run anything, which the board says
- * in its own time; repositories arrive later through the panel.
+ * Repositories are optional at creation: the person naming a project is often
+ * not the one who can connect the GitHub App.
  */
 const createProject = z.object({
   name: projectName,
-  /** Single repository shorthand. */
   localPath: z.string().min(1).optional(),
   defaultBranch: branchName.optional(),
-  /** Several repositories, for features that span more than one. */
   repositories: z.array(repositoryInput).max(20).optional(),
 });
 
 /**
- * Resolves a checkout path a person typed, or says why it cannot be used.
- *
- * Only a shell expands tildes, so `~/projects/app` stored as typed made
- * every sandbox provision fail on a directory literally named `~`. But
- * expanding it is only correct when the server shares a home with the
- * person typing. In a container `~` is /root, and silently resolving to
- * /root/projects/app trades one wrong path for a more confusing one,
- * because it names a directory nobody typed.
- *
- * So expand, then require the result to exist. What resolves to a real
- * directory is stored; anything else is refused here, while a person is
- * still looking at the field, rather than at the first run half an hour
- * later.
- *
- * Local mode only. A path in any other mode names a directory on the
- * runner, which this process cannot see and must not judge.
+ * Resolves a typed checkout path, or says why not. A tilde is expanded and
+ * the result must exist: the server's home may not be the typist's. Local
+ * mode only, since elsewhere the path is on the runner.
  */
 async function resolveLocalCheckout(input: string): Promise<{ path: string } | { error: string }> {
   const trimmed = input.trim();
@@ -191,8 +153,8 @@ async function resolveLocalCheckout(input: string): Promise<{ path: string } | {
     return { error: `Use the full path to the checkout, starting at the root, rather than ${trimmed}.` };
   }
   if (!(await isDirectory(expanded))) {
-    // The tilde case names both halves. The server's home is the
-    // surprise, and it is not the home the person typing has in mind.
+    // The tilde case names both the typed path and the server's home, which
+    // is the surprise.
     return {
       error: trimmed.startsWith("~")
         ? `The server's home is ${os.homedir()}, so ${trimmed} means ${expanded}, and nothing is there. Type the full path to the checkout instead.`
@@ -210,7 +172,6 @@ async function isDirectory(target: string): Promise<boolean> {
   }
 }
 
-/** Derives a workspace directory name from a repository path. */
 function repoNameFromPath(localPath: string): string {
   const base = localPath.replace(/\/+$/, "").split("/").pop() ?? "repo";
   const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, "-");
@@ -219,13 +180,9 @@ function repoNameFromPath(localPath: string): string {
 }
 
 /**
- * Points the project's own repository columns at its first repository.
- *
- * `localPath`, `repoUrl` and `defaultBranch` exist for the single
- * repository case and for GitHub gate criteria, which act on one pull
- * request. They mirror the first entry, so they have to follow it when
- * that entry changes: left alone they name a repository the project no
- * longer spans, and a gate then reports on the wrong one.
+ * Points the project's `localPath`, `repoUrl` and `defaultBranch` at its
+ * first repository, which the single repository case and the GitHub gate
+ * criteria read.
  */
 async function mirrorFirstRepository(
   database: ReturnType<typeof db>,
@@ -244,11 +201,8 @@ async function mirrorFirstRepository(
 }
 
 /**
- * Makes each repository name unique within the project. The schema
- * refuses the reserved artifacts name only when it was typed; a name
- * derived from a GitHub repository or a local path arrives here
- * unchecked, so the reserved name starts out taken and such a
- * repository checks out under a suffixed directory instead.
+ * Makes repository names unique. The reserved artifacts name starts out
+ * taken, because a name derived from GitHub or a path arrives unchecked.
  */
 function uniqueNames(names: string[]): string[] {
   const seen = new Map<string, number>([[WORKSPACE_ARTIFACT_DIR, 1]]);
@@ -268,11 +222,6 @@ type ResolvedRepository = Omit<RepositoryInput, "localPath" | "githubRepoId" | "
   repoUrl: string | null;
 };
 
-/**
- * A resolution carries its own refusal, because the two ways this can
- * fail want different words. "Not available to this organization" tells
- * someone nothing about a path that is merely misspelled.
- */
 type RepositoryResolution = { ok: true; repo: ResolvedRepository } | { ok: false; error: string };
 
 const UNAVAILABLE = "repository is not available to this organization";
@@ -285,9 +234,8 @@ async function resolveRepositoryInput(
   driver: { workspace: "host" | "clone" },
 ): Promise<RepositoryResolution> {
   if (!input.githubRepoId) {
-    // A clone driver has no host filesystem to mount a path onto.
-    // The caller passes the project's driver when the project names
-    // one, and the deployment default otherwise.
+    // A clone driver has no host filesystem to mount a path onto. The caller
+    // passes the project's driver, or the deployment default.
     if (driver.workspace === "clone") return { ok: false, error: UNAVAILABLE };
     // A hosted installation token must never be selected from a URL the
     // caller supplied. Runner/local paths carry no server credential.
@@ -301,11 +249,8 @@ async function resolveRepositoryInput(
       localPath = resolved.path;
     }
 
-    // The checkout usually knows its GitHub remote already, and a person
-    // who picked a directory should not have to type a URL git recorded
-    // when they cloned. Local mode only, for the same reason as above: a
-    // hosted installation token must not be pointed at a repository
-    // chosen through a caller supplied path.
+    // The checkout usually knows its GitHub remote. Local mode only: a hosted
+    // installation token must not follow a caller supplied path.
     const repoUrl =
       input.repoUrl ??
       (ctx.env.BENTO_MODE === "multi" ? null : await githubRemoteOf(localPath));
@@ -327,21 +272,17 @@ async function resolveRepositoryInput(
       localPath: selected.fullName,
       repoUrl: selected.url,
       githubRepoId: String(selected.id),
-      // GitHub knows the repository's default, but a team whose work
-      // lands on a release or develop branch says so here.
+      // A team whose work lands on a release or develop branch overrides
+      // GitHub's default here.
       defaultBranch: input.defaultBranch ?? selected.defaultBranch,
     },
   };
 }
 
 /**
- * The base branch for a checkout by path: the one named, checked
- * against the checkout, or the checkout's own default when none was.
- *
- * Only in local mode, for the same reason paths are only resolved
- * there: in any other mode the path names a directory on the runner,
- * which this process cannot read. There the name is taken as given
- * and a blank one falls back to `main`, as it always has.
+ * The base branch for a checkout by path: the one named, checked against the
+ * checkout, or its default. Outside local mode the checkout is on the runner,
+ * so the name is taken as given and blank means `main`.
  */
 async function resolveBaseBranch(
   ctx: AppContext,
@@ -357,13 +298,9 @@ async function resolveBaseBranch(
 }
 
 /**
- * The base branch an edit leaves a stored repository on.
- *
- * Blank asks whoever knows the default: GitHub for a repository added
- * from it, the checkout in local mode. Outside local mode nobody here
- * can read a checkout by path, and the `main` fallback that serves an
- * add would overwrite a correct `master` with the very name that
- * failed, so blank keeps what is stored.
+ * The base branch after an edit. Blank asks GitHub or, in local mode, the
+ * checkout. Elsewhere blank keeps what is stored, since `main` could be
+ * wrong.
  */
 async function editedBaseBranch(
   ctx: AppContext,
@@ -383,11 +320,7 @@ async function editedBaseBranch(
   return resolveBaseBranch(ctx, existing.localPath, requested);
 }
 
-/**
- * Unordered, an update rewrites the row at the end of the table, so
- * renaming a project moved it to the bottom of every list. Case-folded,
- * and the id breaks ties.
- */
+/** Case-folded, id as tie break. Unordered, an update moves the row last. */
 const byName = [sql`lower(${projects.name})`, asc(projects.id)];
 
 export function projectRoutes(ctx: AppContext) {
@@ -419,11 +352,9 @@ export function projectRoutes(ctx: AppContext) {
                 },
               ]
             : [];
-      // Checked against the driver this project's first run would use.
-      // A new row starts on "auto" (the column's default), and on a
-      // hosted deployment that is a clone driver, which cannot mount a
-      // path on this server; the add-repository route refuses the
-      // same input for the same reason, so create and add agree.
+      // Checked against the driver the project's first run would use: "auto"
+      // on a hosted deployment is a clone driver, which cannot mount a path.
+      // The add-repository route refuses the same input.
       const newProjectDriver = candidateDrivers(ctx.drivers, "auto").driver;
       const repoInputs = [];
       for (const requested of requestedInputs) {
@@ -451,8 +382,8 @@ export function projectRoutes(ctx: AppContext) {
           ownerId: actor(c),
           organizationId: membership?.organizationId ?? null,
           name: body.name,
-          // Mirror the first repository so single repo callers and the
-          // GitHub gate criteria keep working unchanged.
+          // Mirrors the first repository for single repo callers and the
+          // GitHub gate criteria.
           localPath: first?.localPath ?? null,
           repoUrl: first?.repoUrl ?? null,
           githubRepoId: first?.githubRepoId ?? null,
@@ -477,16 +408,13 @@ export function projectRoutes(ctx: AppContext) {
         );
       }
 
-      // With the owner, so the pipeline arrives with an agent on every
-      // stage: a board that cannot run anything until its agents are
-      // invented is not a starting point.
+      // With the owner, so the pipeline arrives with an agent on every stage.
       await seedDefaultPipeline(db(c, ctx), project.id, {
         ownerId: actor(c),
         organizationId: membership?.organizationId ?? null,
       });
       return c.json(project, 201);
     })
-    /** Repositories a project spans, in workspace order. */
     .get("/:id/repositories", async (c) => {
       if (!(await canAccessProject(ctx, c, c.req.param("id")))) return c.json({ error: "not found" }, 404);
       const rows = await db(c, ctx)
@@ -494,10 +422,8 @@ export function projectRoutes(ctx: AppContext) {
         .from(repositories)
         .where(eq(repositories.projectId, c.req.param("id")))
         .orderBy(asc(repositories.position));
-      // Publishing reads a missing remote from the checkout, but Create PR
-      // stays disabled until the stored row has one. Linking here is what
-      // lets a local project, including one whose origin was added later,
-      // reach that button.
+      // Create PR stays disabled until the stored row has a remote, so a
+      // local project's is linked here, including an origin added later.
       if (ctx.env.BENTO_MODE === "multi") return c.json(rows);
       return c.json(await linkGitHubRemotes(db(c, ctx), rows));
     })
@@ -528,9 +454,8 @@ export function projectRoutes(ctx: AppContext) {
       const body = resolved.repo;
 
       const result = await db(c, ctx).transaction(async (tx) => {
-        // Serialize adds to this project across TUI sessions and server
-        // processes. Without the lock, two requests can both pass the
-        // duplicate check before either has inserted its row.
+        // Serializes adds to this project across sessions and processes, so
+        // two requests cannot both pass the duplicate check.
         const [lockedProject] = await tx
           .select({ id: projects.id })
           .from(projects)
@@ -559,8 +484,8 @@ export function projectRoutes(ctx: AppContext) {
             defaultBranch: body.defaultBranch,
             setupCommand: body.setupCommand ?? null,
             testCommand: body.testCommand ?? null,
-            // One past the highest, not the row count: a count repeats a
-            // position whenever the rows below it are not contiguous.
+            // One past the highest, not the row count, which repeats a
+            // position when the rows are not contiguous.
             position: existing.reduce((highest, r) => Math.max(highest, r.position + 1), 0),
           })
           .returning();
@@ -573,12 +498,7 @@ export function projectRoutes(ctx: AppContext) {
       const row = result.row;
       return c.json(row, 201);
     })
-    /**
-     * The setup and test commands, after the fact. They are the two
-     * things about a repository people get wrong on the first try, and
-     * re-adding a checkout to change one would throw away its position
-     * and its pull requests.
-     */
+    /** Edits commands in place: re-adding would lose position and pull requests. */
     .patch(
       "/:id/repositories/:repoId",
       zValidator("json", z.object({ ...repositoryCommands, defaultBranch: branchName }).partial()),
@@ -588,9 +508,7 @@ export function projectRoutes(ctx: AppContext) {
         const body = c.req.valid("json");
         const where = and(eq(repositories.id, c.req.param("repoId")), eq(repositories.projectId, projectId));
 
-        // A blank branch means "the repository's default again", the
-        // same as at add, so a repository recorded against the wrong
-        // trunk can be put right without anyone knowing the right one.
+        // A blank branch means "the repository's default again", as at add.
         let defaultBranch: string | undefined;
         if ("defaultBranch" in body) {
           const [existing] = await db(c, ctx).select().from(repositories).where(where);
@@ -626,17 +544,14 @@ export function projectRoutes(ctx: AppContext) {
       if (rows.length <= 1) {
         return c.json({ error: "a project needs at least one repository" }, 409);
       }
-      // 404 rather than a silent success, so removing the same row twice
-      // does not read as though there were two of it.
+      // 404 rather than a silent success for a row already removed.
       if (!rows.some((r) => r.id === c.req.param("repoId"))) return c.json({ error: "not found" }, 404);
 
       await db(c, ctx)
         .delete(repositories)
         .where(and(eq(repositories.id, c.req.param("repoId")), eq(repositories.projectId, projectId)));
 
-      // Positions are closed up rather than left with a hole. The next
-      // add takes one past the highest, so a hole is harmless, but an
-      // ordering with gaps is only ever confusing to read back.
+      // Positions are closed up rather than left with a hole.
       const remaining = rows.filter((r) => r.id !== c.req.param("repoId"));
       for (const [position, repo] of remaining.entries()) {
         if (repo.position === position) continue;
@@ -651,15 +566,9 @@ export function projectRoutes(ctx: AppContext) {
       return c.json(project);
     })
     /**
-     * Every conversation in the project, one entry per card that has
-     * runs. Judge runs are left out: they are the gate evaluator
-     * talking to itself, not a conversation anyone can join.
-     *
-     * Two queries, both sized by card count rather than run history:
-     * the rollup groups in the database, and the newest run per card
-     * comes from DISTINCT ON over the (feature, queued_at) index. The
-     * old shape fetched every run row the project ever made and folded
-     * them here, which grew a request by the week.
+     * One entry per card that has runs, judge runs left out. Two queries
+     * sized by card count: a grouped rollup, and the newest run per card by
+     * DISTINCT ON over the (feature, queued_at) index.
      */
     .get("/:id/sessions", async (c) => {
       const projectId = c.req.param("id");
@@ -672,8 +581,8 @@ export function projectRoutes(ctx: AppContext) {
             featureId: agentRuns.featureId,
             title: features.title,
             runCount: count(agentRuns.id),
-            // sum() skips nulls, so this is null only when no run on
-            // the card reported a figure, which is not the same as $0.
+            // sum() skips nulls, so null means no run on the card reported a
+            // figure, which is not $0.
             totalCostUsd: sum(agentRuns.costUsd),
           })
           .from(agentRuns)
@@ -690,8 +599,8 @@ export function projectRoutes(ctx: AppContext) {
             startedAt: agentRuns.startedAt,
             endedAt: agentRuns.endedAt,
             costUsd: agentRuns.costUsd,
-            // Named here rather than looked up by the console, whose
-            // agent list predates an agent a new session just made.
+            // Named here, because the console's agent list predates an agent
+            // a new session just made.
             agentName: agentProfiles.name,
             agentCli: agentProfiles.cli,
             agentModel: agentProfiles.model,
@@ -717,19 +626,10 @@ export function projectRoutes(ctx: AppContext) {
       return c.json({ sessions });
     })
     /**
-     * Starts a conversation with an agent without a stage.
-     *
-     * The person picks a coding agent and a model, and says what they
-     * want. That becomes a card in the backlog marked standalone, so
-     * the board's machinery (its sandbox, branch, transcript, follow
-     * ups, Stop) carries the conversation unchanged, while the agent
-     * hears the message rather than a stage's goal and nothing
-     * publishes or gates on its own (`isSessionCard`). The run names
-     * the pipeline's first stage only because every card run names one.
-     *
-     * The agent is an existing one with exactly that tool and model and
-     * nothing of its own (no instructions, arguments or keys), or a new
-     * one of that shape, so choosing the same pair twice reuses it.
+     * Starts a conversation without a stage: a standalone backlog card, so
+     * nothing publishes or gates (`isSessionCard`). The run names the first
+     * stage only because every card run names one. The agent is a bare one
+     * with that tool and model, reused or created.
      */
     .post("/:id/sessions", zValidator("json", startSession), async (c) => {
       const projectId = c.req.param("id");
@@ -743,8 +643,8 @@ export function projectRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       const [pipeline] = await tx.select().from(pipelines).where(eq(pipelines.projectId, projectId)).limit(1);
       if (!project || !pipeline) return c.json({ error: "project has no pipeline" }, 400);
-      // A CLI this computer does not have is said now, before a card
-      // exists, rather than by a run that boots and then cannot start it.
+      // A CLI this computer does not have is refused now, before a card
+      // exists.
       if ((project.executor ?? "server") === "server") {
         const missing = await missingAgentTool(ctx, await driverForProject(ctx, project, actor(c)), body.cli);
         if (missing) return c.json({ error: missingToolMessage("local-process", missing, body.cli), code: "TOOL_NOT_INSTALLED" }, 409);
@@ -820,8 +720,7 @@ export function projectRoutes(ctx: AppContext) {
         startedBy: actor(c),
       }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
       if (run === "busy" || run === "gone" || "outOfCompute" in run) {
-        // A card nobody can talk to is not a session; take it back
-        // rather than leave an empty one in the backlog.
+        // A card nobody can talk to is not a session, so it is deleted.
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the session; try again" }, 500);
@@ -839,10 +738,8 @@ export function projectRoutes(ctx: AppContext) {
       return c.json({ featureId: feature.id, run }, 201);
     })
     /**
-     * One row per card that has pipeline artifacts, newest activity
-     * first. Metadata only: previews may carry a capped markdown excerpt,
-     * and `paths` (newest first) lets the console search file names;
-     * bytes and storage keys never leave the artifact routes.
+     * One row per card with artifacts, newest first. Metadata only: bytes and
+     * storage keys never leave the artifact routes.
      */
     .get("/:id/artifacts", async (c) => {
       const projectId = c.req.param("id");
@@ -931,14 +828,6 @@ export function projectRoutes(ctx: AppContext) {
       });
       return c.json(cards);
     })
-    /**
-     * The name, and whether an arriving Linear issue starts the
-     * pipeline. Checkouts, branches and the pipeline itself are each
-     * pointed at by something and change where they are configured.
-     *
-     * Every field is optional and only what was sent is written, so one
-     * toggle can be flipped without restating the name.
-     */
     .patch(
       "/:id",
       zValidator(
@@ -968,17 +857,10 @@ export function projectRoutes(ctx: AppContext) {
       },
     )
     /**
-     * The project and everything hanging off it: repositories, the
-     * pipeline, every card, and every run and transcript on those cards.
-     *
-     * Refused while an agent is working, because a sandbox outlives the
-     * row it was started from: the run would go on working in a checkout
-     * with nothing left to report to.
-     *
-     * The sandbox rows go; the containers behind them do not, because
-     * nothing in the server tears one down today. A sweep belongs in a
-     * job, not in a request that would hold a pooled connection for one
-     * Docker call per card.
+     * Deletes the project and everything under it. Refused while an agent is
+     * working, since its sandbox would outlive the row. Sandbox rows go,
+     * containers do not: that sweep belongs in a job, not a request holding a
+     * connection.
      */
     .delete("/:id", async (c) => {
       const projectId = c.req.param("id");
@@ -997,8 +879,7 @@ export function projectRoutes(ctx: AppContext) {
         );
       }
 
-      // Counted first: the cards go with the project, so this is the
-      // last moment the number exists.
+      // Counted first: the cards go with the project.
       const [held] = await db(c, ctx)
         .select({ cards: count(features.id) })
         .from(features)
@@ -1008,20 +889,16 @@ export function projectRoutes(ctx: AppContext) {
         .delete(projects)
         .where(eq(projects.id, projectId))
         .returning({ id: projects.id });
-      // Success on a row nothing touched says the same thing to
-      // "deleted it" and to "that is not yours".
+      // 404 for a row nothing touched: success would say the same to "deleted
+      // it" and "that is not yours".
       if (deleted.length === 0) return c.json({ error: "not found" }, 404);
       return c.json({ ok: true, deletedCards: Number(held?.cards ?? 0) });
     })
     /**
-     * Line-based board snapshot. The console reads each card's run
-     * status and output from it (getBoardSnapshot). Format, one record
-     * per line:
-     *   stage|<id>|<position>|<name>
-     *   feature|<id>|<stageId or ->|<status>|<lastRunStatus or ->|<lastRunId or ->|<costUsd or ->|<output or ->|<title>
-     * Title is always the final field so it may contain pipes. The cost
-     * is a dash when no run on the card reported one, which is not the
-     * same as zero: three of the five tools print no cost at all.
+     * Line-based board snapshot (getBoardSnapshot), one record per line:
+     * stage|<id>|<position>|<name> and feature|<id>|<stageId or
+     * ->|<status>|<lastRunStatus or ->|<lastRunId or ->|<costUsd or
+     * ->|<output or ->|<title>. Title is last so it may contain pipes.
      */
     .get("/:id/board/plain", async (c) => {
       if (!(await canAccessProject(ctx, c, c.req.param("id")))) return c.text("error|not found", 404);
@@ -1046,10 +923,8 @@ export function projectRoutes(ctx: AppContext) {
         .orderBy(desc(agentRuns.queuedAt));
 
       /**
-       * The agent's latest spoken line for cards being worked or just
-       * failed, so the board reads as work rather than as spinners.
-       * One indexed lookup per such card, bounded by how many agents
-       * run at once, not by board size.
+       * The agent's latest line for cards being worked or just failed: one
+       * indexed lookup per such card, bounded by concurrent agents.
        */
       const outputByFeature = new Map<string, string>();
       for (const f of featureRows) {
@@ -1064,8 +939,8 @@ export function projectRoutes(ctx: AppContext) {
           .limit(1);
         const text = (spoken?.payload as { text?: string } | undefined)?.text;
         if (typeof text === "string" && text.trim()) {
-          // Pipes and newlines belong to the protocol; the title is the
-          // only field allowed to carry them, because it comes last.
+          // Pipes and newlines belong to the protocol. Only the title, which
+          // comes last, may carry them.
           outputByFeature.set(f.id, text.replaceAll(/[\r\n|]+/g, " ").trim().slice(0, 160));
         }
       }
@@ -1084,16 +959,7 @@ export function projectRoutes(ctx: AppContext) {
       }
       return c.text(lines.join("\n"));
     })
-    /**
-     * Agent spend for this project, by card, by stage, and by agent.
-     * Cost is already captured per run; this is the rollup a spend
-     * page, a bill, or a budget alert would be built from.
-     *
-     * Same membership as isSpendRun(): finished work, never a judge.
-     * A silent judge used to mark a fully measured Claude card as
-     * "$4.20+", and a still-running agent used to grow the chip's plus
-     * before it had printed anything.
-     */
+    /** Spend by card, stage and agent. As isSpendRun(): finished work, never a judge. */
     .get("/:id/usage", async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
@@ -1110,9 +976,8 @@ export function projectRoutes(ctx: AppContext) {
         .where(and(eq(features.projectId, projectId), spendRun))
         .groupBy(agentRuns.stageId, agentRuns.agentProfileId);
 
-      // Runs that reported nothing are counted separately: a total is
-      // only as complete as the tools that produced it, and three of
-      // the five print no cost at all.
+      // Runs that reported nothing are counted separately: three of the five
+      // tools print no cost.
       const [silent] = await db(c, ctx)
         .select({ runs: count(agentRuns.id) })
         .from(agentRuns)
@@ -1120,13 +985,9 @@ export function projectRoutes(ctx: AppContext) {
         .where(and(eq(features.projectId, projectId), spendRun, isNull(agentRuns.costUsd)));
 
       /**
-       * Every card, not only the ones that have run. A spend page that
-       * omitted idle cards would look like a filtered conversation
-       * list rather than a complete bill, and sorting by spend is
-       * how those idle rows sink without being dropped.
-       *
-       * count(id) FILTER (WHERE cost_usd IS NULL) is zero on a left
-       * join miss: the joined id is null, and count skips nulls.
+       * Every card, so the page is a complete bill. count(id) FILTER (WHERE
+       * cost_usd IS NULL) is zero on a left join miss: count skips the null
+       * id.
        */
       const cards = await db(c, ctx)
         .select({
@@ -1142,18 +1003,9 @@ export function projectRoutes(ctx: AppContext) {
         .groupBy(features.id, features.title);
 
       /**
-       * The swarms, as swarms rather than as forty unrelated runs.
-       *
-       * A swarm's runs have no feature, so they are absent from the
-       * card rollup above and would be absent from this page
-       * altogether: the first thing a person would notice is that a
-       * swarm which cost forty dollars is nowhere on the spend page.
-       *
-       * Grouped by swarm and split by tier, because that is the only
-       * shape in which the figure means anything: a swarm's total is a
-       * measurement, an estimate, a stand in and a list price added
-       * together unless something keeps them apart, and this is the
-       * page where somebody is deciding whether the number is real.
+       * Swarm runs have no feature, so they are missing from the card rollup.
+       * Grouped by swarm and split by tier, so the tiers are not added
+       * together.
        */
       const swarmRows = await db(c, ctx)
         .select({
@@ -1191,8 +1043,8 @@ export function projectRoutes(ctx: AppContext) {
           featureId: row.featureId,
           title: row.title,
           runs: Number(row.runs),
-          // sum() skips nulls, so this is null only when nothing on
-          // the card reported a figure, which is not the same as $0.
+          // sum() skips nulls, so null means nothing on the card reported a
+          // figure, which is not $0.
           costUsd: row.costUsd === null ? null : Number(row.costUsd),
           runsWithoutCost: Number(row.runsWithoutCost),
         })),
@@ -1210,14 +1062,8 @@ export function projectRoutes(ctx: AppContext) {
       });
     })
     /**
-     * Cards completed over time, bucketed to fit the asked-for window.
-     * A card counts once, at its latest completion, and only while it
-     * is still done: reopening a card takes it off this chart the same
-     * way it takes it off the Done lane.
-     *
-     * Buckets are generated in SQL so an empty hour is a zero rather
-     * than a hole, and so week and month boundaries are Postgres's
-     * rather than a re-implementation that drifts from them.
+     * Cards completed over time, each counted at its latest completion while
+     * still done. Buckets are generated in SQL, so an empty one is a zero.
      */
     .get(
       "/:id/completions",
@@ -1227,8 +1073,8 @@ export function projectRoutes(ctx: AppContext) {
         if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
         const { range } = c.req.valid("query");
         const { unit, buckets } = completionWindows[range];
-        // Unit and count come from the table above, never the request,
-        // so they are safe to splice into interval literals.
+        // Unit and count come from the table above, never the request, so
+        // they are safe to splice into interval literals.
         const step = sql.raw(`interval '1 ${unit}'`);
         const truncUnit = sql.raw(`'${unit}'`);
         const back = sql.raw(String(buckets - 1));
@@ -1265,11 +1111,8 @@ export function projectRoutes(ctx: AppContext) {
       },
     )
     /**
-     * The Analytics page: how the board moved over a window, every
-     * figure on the same window. `range` names a preset (the last
-     * month when nothing is asked for); `from` and `to` are UTC dates
-     * naming a custom window, the last day included. The queries live
-     * in project-analytics.ts; this route only checks access and the window.
+     * The Analytics page. `range` names a preset; `from` and `to` are UTC
+     * dates, the last included. The queries live in project-analytics.ts.
      */
     .get(
       "/:id/analytics",
@@ -1299,13 +1142,6 @@ export function projectRoutes(ctx: AppContext) {
         .orderBy(stages.position);
       return c.json({ ...pipeline, stages: stageRows });
     })
-    /**
-     * The whole pipeline as a file: stages, their requirements, the
-     * agents that run them, and each repository's commands.
-     *
-     * A pipeline is the part people tune for weeks. Without this it
-     * lives in one database and is rebuilt by hand everywhere else.
-     */
     .get("/:id/pipeline/export", async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
@@ -1349,8 +1185,8 @@ export function projectRoutes(ctx: AppContext) {
       };
       const parsed = pipelineFile.safeParse(file);
       if (!parsed.success) {
-        // Stored rows that this format cannot express, which means the
-        // format is behind the schema rather than the data being wrong.
+        // Stored rows this format cannot express: the format is behind the
+        // schema.
         return c.json({ error: "this pipeline cannot be exported yet; please report it" }, 500);
       }
       return c.text(writePipelineFile(parsed.data), 200, {
@@ -1359,13 +1195,9 @@ export function projectRoutes(ctx: AppContext) {
       });
     })
     /**
-     * Applies a pipeline file to this project.
-     *
-     * Stages are matched by slug and updated in place, so importing
-     * over a live board keeps the cards where they are. A stage the
-     * file leaves out is removed only when nothing is sitting in it;
-     * otherwise the import refuses and names it, because silently
-     * moving somebody's cards is not an import.
+     * Applies a pipeline file. Stages are matched by slug and updated in
+     * place. A stage left out is removed only when empty; otherwise the
+     * import refuses.
      */
     .post("/:id/pipeline/import", async (c) => {
       const projectId = c.req.param("id");
@@ -1382,9 +1214,8 @@ export function projectRoutes(ctx: AppContext) {
       const [pipeline] = await db(c, ctx).select().from(pipelines).where(eq(pipelines.projectId, projectId));
       if (!pipeline) return c.json({ error: "not found" }, 404);
 
-      // Agents first: a stage cannot point at one that does not exist
-      // yet. Matched by name, so importing twice edits rather than
-      // duplicates.
+      // Agents first, because a stage cannot point at one that does not
+      // exist. Matched by name, so a second import edits.
       const applied = await upsertAgentsFromFile(db(c, ctx), file.agents, {
         ownerId: actor(c),
         organizationId: membership?.organizationId ?? null,
@@ -1400,8 +1231,7 @@ export function projectRoutes(ctx: AppContext) {
       const bySlug = new Map(existingStages.map((stage) => [stage.slug, stage]));
       const wanted = new Set(file.pipeline.stages.map((stage) => stage.slug));
 
-      // Refused before anything is written, so a rejected import
-      // changes nothing at all.
+      // Refused before anything is written.
       const doomed = existingStages.filter((stage) => !wanted.has(stage.slug));
       for (const stage of doomed) {
         const [{ held } = { held: 0 }] = await db(c, ctx)
@@ -1465,14 +1295,13 @@ export function projectRoutes(ctx: AppContext) {
         stages: file.pipeline.stages.length,
         agents: file.agents.length,
         removedStages: doomed.map((stage) => stage.name),
-        // Named rather than swallowed: a file written for another
-        // project can carry commands for checkouts this one lacks.
+        // Named rather than swallowed: the file can carry commands for
+        // checkouts this project lacks.
         skippedRepositories,
       });
     });
 }
 
-/** A filename people can find again, from a pipeline's name. */
 function slugForFile(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "bento";
 }

@@ -15,20 +15,14 @@ import {
   savedListWidth,
 } from "../sessions-split.js";
 
-// The same lazy chunk the /session route loads, so the split's right
-// pane and the standalone tab stay one piece of code arriving once.
+// The same lazy chunk the /session route loads.
 const SessionPage = lazy(() => import("./SessionPage.js").then((m) => ({ default: m.SessionPage })));
 
 /**
- * The sessions tab: every conversation in the active project, one row
- * per card, newest activity first, shaped like a messaging app's
- * conversation list. Lives inside the board's chrome.
- *
- * On screens with room for two panes (a desktop window, an iPad) a row
- * opens the conversation beside the list, so switching sessions is one
- * click rather than a round trip through the back button. On a phone a
- * row navigates to the session's own page, which is also what the
- * drawer's expand button opens, so the chat itself stays one component.
+ * The sessions tab: every conversation in the active project, one row per
+ * card, newest activity first. With room for two panes a row opens the
+ * conversation beside the list; on a phone it navigates to the session's own
+ * page.
  */
 export function SessionsPage({
   client,
@@ -42,43 +36,23 @@ export function SessionsPage({
   const toast = useToast();
   const [sessions, setSessions] = useState<ProjectSession[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
-  /**
-   * The conversation open beside the list, on screens wide enough for
-   * two panes. Deliberately not in the address: a reload or a shared
-   * link lands on the list alone, the first-load state, and the
-   * full-page /session route stays what deep links open.
-   */
+  /** Not in the address on purpose: /session is what deep links open. */
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  /**
-   * Bumped whenever the board stream below says something moved, and
-   * handed to the open conversation so it can refetch off this one
-   * subscription instead of opening a second one on the same project.
-   */
+  /** Bumped by the board stream so the open pane refetches off this subscription. */
   const [boardTick, setBoardTick] = useState(0);
-  /**
-   * The composer for a new session, open in the pane where a
-   * conversation would be. Exclusive with `selectedId`: the pane shows
-   * one or the other.
-   */
+  /** The composer for a new session, in the pane. Exclusive with `selectedId`. */
   const [composing, setComposing] = useState(false);
-  /** The list's width beside an open pane, which the person drags. */
   const [listWidth, setListWidth] = useState(savedListWidth);
   const screenRef = useRef<HTMLDivElement>(null);
-  // Through a ref, because useToast without a ToastHost above it hands
-  // back a fresh object per render, and that identity in refresh's
-  // dependencies would turn the load effect into a fetch loop.
+  // Through a ref: useToast without a ToastHost returns a fresh object per
+  // render, which in refresh's dependencies would loop the load effect.
   const toastRef = useRef(toast);
   toastRef.current = toast;
-  /**
-   * The newest request wins. A slow response for the previously picked
-   * project must not land on top of the current one's rows, so every
-   * refresh takes a number and only the latest is allowed to write.
-   */
+  /** The newest request wins over a slow response for a previous project. */
   const requestSeq = useRef(0);
 
   const refresh = useCallback(async () => {
-    // No project yet means still resolving, not "no sessions": leave
-    // the list in its loading state rather than announcing an empty one.
+    // No project yet means still resolving, not "no sessions".
     if (!projectId) return;
     const seq = ++requestSeq.current;
     try {
@@ -93,9 +67,7 @@ export function SessionsPage({
     }
   }, [client, projectId]);
 
-  // A project switch starts the list over; stale rows from the old
-  // project must not sit under the new project's name while it loads,
-  // and neither may the old project's open conversation.
+  // A project switch clears the old project's rows and open conversation.
   useEffect(() => {
     setSessions(null);
     setLoadFailed(false);
@@ -103,10 +75,9 @@ export function SessionsPage({
     void refresh();
   }, [refresh]);
 
-  // Run state changes arrive on the project's board stream. run_output
-  // is the agent's per-line chatter and moves nothing this list shows,
-  // so it must not refetch; the board's own handler skips it for the
-  // same reason. A reconnect means missed events are gone, so resync.
+  // Run state changes arrive on the project's board stream. run_output moves
+  // nothing this list shows, so it does not refetch. Events during a
+  // reconnect are lost, so resync.
   useEffect(() => {
     if (!projectId) return;
     let timer: number | null = null;
@@ -114,10 +85,8 @@ export function SessionsPage({
       timer ??= window.setTimeout(() => {
         timer = null;
         void refresh();
-        // The open conversation rides this too, so one stream serves
-        // both panes. run_output is already filtered out below, which
-        // means the pane also stops refetching on the agent's
-        // per-line chatter the way it did on a stream of its own.
+        // The open conversation rides this too, so one stream serves both
+        // panes.
         setBoardTick((n) => n + 1);
       }, 250);
     };
@@ -135,16 +104,7 @@ export function SessionsPage({
     };
   }, [client, projectId, refresh]);
 
-  /**
-   * Back closes the pane instead of leaving the tab.
-   *
-   * The address deliberately does not carry the selection, so without
-   * an entry of its own Back went wherever the person was before
-   * /sessions, losing the list and its scroll. Opening pushes one
-   * entry; switching between conversations pushes none, because Back
-   * should return to the list rather than walk everything visited on
-   * the way there.
-   */
+  /** Back closes the pane: opening pushes one history entry, switching none. */
   useEffect(() => {
     const onPop = () => {
       setSelectedId(null);
@@ -162,7 +122,6 @@ export function SessionsPage({
     setSelectedId(featureId);
   };
 
-  /** The composer takes the pane, on a phone as on a desktop: it is a page of its own there. */
   const openComposer = () => {
     if (!paneOpen) window.history.pushState({ bentoSessionSplit: true }, "");
     setSelectedId(null);
@@ -170,8 +129,8 @@ export function SessionsPage({
   };
 
   const closePane = () => {
-    // Through history when history is what opened it, so the entry
-    // leaves with the pane instead of outliving it.
+    // Through history when history opened it, so the entry leaves with the
+    // pane.
     if ((window.history.state as { bentoSessionSplit?: boolean } | null)?.bentoSessionSplit) {
       window.history.back();
       return;
@@ -181,15 +140,9 @@ export function SessionsPage({
   };
 
   /**
-   * Whether there is room for two panes, asked of CSS rather than
-   * answered again here.
-   *
-   * styles.css sets --split on .sessions-screen and clears it in the
-   * same media query that hides the list, so the breakpoint has one
-   * home. A matchMedia copy of the number was the hand written
-   * complement of the CSS one: retuning the layout in CSS alone left a
-   * band of widths where a click opened a pane whose list CSS had
-   * already hidden, and nothing in either file pointed at the other.
+   * Whether there is room for two panes, asked of CSS: styles.css sets
+   * --split on .sessions-screen and clears it in the media query that hides
+   * the list, so the breakpoint has one home.
    */
   const splitFits = (): boolean => {
     const el = screenRef.current;
@@ -198,10 +151,9 @@ export function SessionsPage({
   };
 
   /**
-   * A session the composer just started: shown at once, in the pane the
-   * composer held where there is room, and on its own page where there
-   * is not, the same choice a click on its row makes. Replacing rather
-   * than adding the page, so Back from it skips the spent composer.
+   * A session the composer just started: shown in the pane where there is
+   * room, on its own page otherwise. The page replaces the history entry, so
+   * Back skips the spent composer.
    */
   const sessionStarted = (featureId: string) => {
     void refresh();
@@ -217,16 +169,14 @@ export function SessionsPage({
     }
   };
 
-  /** The agent behind the newest session, which the composer starts on. */
   const newest = sessions?.[0]?.latestRun;
   const recentProfile =
     newest?.agentCli && newest.agentModel
       ? { cli: newest.agentCli, model: newest.agentModel }
       : profiles.find((p) => p.id === newest?.agentProfileId);
 
-  // Only a first load with nothing to show becomes an error screen; a
-  // failed background resync keeps the rows already on screen, because
-  // a stale list beats an empty one with advice on it.
+  // Only a first load with nothing to show becomes an error screen; a failed
+  // resync keeps the rows on screen.
   if (loadFailed && sessions === null) {
     return (
       <div className="sessions-screen">
@@ -239,11 +189,7 @@ export function SessionsPage({
     );
   }
 
-  /*
-   * No conversations yet: the composer is the screen, the way the
-   * Swarms tab opens on its own, so the first thing a person sees is
-   * the thing they came to do.
-   */
+  /* No conversations yet: the composer is the screen. */
   if (sessions?.length === 0 && projectId && selectedId === null) {
     return (
       <div className="sessions-screen sessions-screen-compose" ref={screenRef}>
@@ -294,8 +240,7 @@ export function SessionsPage({
               const run = session.latestRun;
               const profile = profiles.find((p) => p.id === run.agentProfileId);
               const agent = run.agentName ?? profile?.name ?? "agent";
-              // The coding agent, not the profile's name: what a person picks
-              // a session by is the tool doing the work.
+              // The coding agent, not the profile's name.
               const cli = run.agentCli ?? profile?.cli ?? null;
               return (
                 <a
@@ -305,11 +250,9 @@ export function SessionsPage({
                   aria-current={selectedId === session.featureId ? "true" : undefined}
                   data-selected={selectedId === session.featureId ? "" : undefined}
                   onClick={(e) => {
-                    // Modified clicks keep their browser meaning (new
-                    // tab, new window); only a plain click is ours.
+                    // Modified clicks keep their browser meaning.
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                    // The split needs the width for two panes. A phone
-                    // keeps the navigation the href already describes.
+                    // Without room for two panes, the href navigates.
                     if (!splitFits()) return;
                     e.preventDefault();
                     openSession(session.featureId);
@@ -330,10 +273,9 @@ export function SessionsPage({
                       </span>
                       <span
                         className="session-card-tail"
-                        // The topbar's spend chip counts every run including
-                        // the gate evaluator's judges, and several tools
-                        // report no cost at all, so this figure is neither
-                        // that one nor exact. Say so where it is shown.
+                        // Unlike the topbar's spend chip, this leaves out
+                        // judge runs, and several tools report no cost, so
+                        // the title says so.
                         title="This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."
                       >
                         {session.runCount === 1 ? "1 run" : `${session.runCount} runs`}
@@ -356,9 +298,7 @@ export function SessionsPage({
         />
       )}
       {selectedId !== null && (
-        // Keyed so switching conversations starts the pane fresh
-        // instead of showing the previous card's messages while the
-        // next one loads.
+        // Keyed so switching conversations starts the pane fresh.
         <div className="sessions-detail" key={selectedId}>
           <Suspense fallback={<SessionPageSkeleton />}>
             <SessionPage
@@ -385,12 +325,7 @@ export function SessionsPage({
   );
 }
 
-/**
- * The line between the list and the open pane, dragged to resize the
- * list. Also a keyboard control (arrows, Home, End), and a double
- * click puts the list back to its default width. The width is saved
- * when a drag or a key press ends, not on every move.
- */
+/** Drag, arrows, Home and End resize; double click resets. Saved on release. */
 function ListResizeHandle({
   width,
   screen,
@@ -403,7 +338,6 @@ function ListResizeHandle({
   onDone: (width: number) => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  /** Where the list starts, measured when a drag begins. */
   const origin = useRef(0);
   const latest = useRef(width);
   latest.current = width;
@@ -470,7 +404,6 @@ function ListResizeHandle({
   );
 }
 
-/** "Code Reviewer" wears CR, the way a chat list draws its contacts. */
 function initialsOf(name: string): string {
   return (
     name

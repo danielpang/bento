@@ -10,46 +10,16 @@ import { applyPendingPullRequestUpdates } from "../orchestrator/pull-request-upd
 import type { ResolvedGrant } from "./grants.js";
 
 /**
- * Bento's own MCP server, which is not a server.
- *
- * Agents already reach the outside world through the gateway with a
- * run-scoped token, so this is the cheapest honest way to give a run a
- * door back into the board: a virtual server id the gateway answers
- * itself instead of proxying. No upstream, no credential, no new token
- * format, and it dies with the run like every other grant.
- *
- * What it exposes is deliberately small. The run's own feature is the
- * only card it can touch: it can add children to it, and it can say
- * what the card's pull requests should read. Everything about who and
- * where comes from the grant, never from the agent:
- *
- * - The agent cannot name a parent, a project, another card, or a
- *   pull request. There is nothing to pass, so there is nothing to
- *   forge; a repository name is checked against the project's own.
- * - There is no update and no delete of cards. A tool that could
- *   rewrite a card would make every repository an agent reads a way
- *   to rewrite the board.
- * - Children are filed, never started. They land in the backlog and go
- *   through the ordinary activation path, entitlement checks and all.
- * - Pull request text is recorded, and the server writes it to GitHub
- *   with its own connection. No credential reaches the sandbox, and
- *   the only pull requests it can reach are the card's own.
- *
- * The judgement about *whether* to split cannot live here. Code cannot
- * tell a large task from a small one, so that gate is written into the
- * tool description and into the stage prompt; the child cap and the
- * no-auto-run rule are what is left when an agent ignores it.
+ * Bento's own MCP server: a virtual server id the gateway answers itself. The
+ * run's own feature is the only card it can touch, and who and where come
+ * from the grant, never the agent. Cards cannot be updated or deleted, and
+ * children are filed but never started.
  */
 
 /** The gateway path segment, and the tool name prefix a harness renders. */
 export const BENTO_SERVER_ID = "bento";
 
-/**
- * Protocol versions this speaks. A client asking for one of them is
- * answered in its own version; anything else (a client from the
- * future, or a typo) is answered in the newest we know, which is what
- * the spec asks for.
- */
+/** Supported protocol versions. An unknown one is answered in the newest. */
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const MAX_TITLE = 200;
@@ -78,13 +48,7 @@ const ADD_PULL_REQUEST_COMMENT_DESCRIPTION = [
   "Applied at once if the card already has a pull request, otherwise kept and posted when the branch is next published. Each call is one comment; do not repeat yourself.",
 ].join("\n");
 
-/**
- * The efficiency gate, in the agent's own tool list.
- *
- * Stated as a refusal condition rather than an invitation, because the
- * failure this feature can most easily cause is an agent that splits
- * everything it is given into five cards nobody asked for.
- */
+/** The efficiency gate, as a refusal condition, so agents do not split everything. */
 const CREATE_CARD_DESCRIPTION = [
   "Split the card you are working into a separate part, filed as its own card in this project.",
   "",
@@ -149,7 +113,6 @@ const TOOLS = [
   },
 ];
 
-/** A JSON-RPC answer, plus the HTTP status the gateway sends it with. */
 export interface RpcAnswer {
   status: number;
   body: unknown;
@@ -159,12 +122,9 @@ export interface RpcAnswer {
 const ACCEPTED: RpcAnswer = { status: 202, body: null };
 
 /**
- * Handles one JSON-RPC message from a sandbox.
- *
- * Errors are returned as JSON-RPC errors with HTTP 200, which is what
- * the transport asks for: an HTTP status describes the transport, and
- * a client that reads a 400 as "the gateway is broken" retries instead
- * of reading the refusal.
+ * Handles one JSON-RPC message from a sandbox. Errors are JSON-RPC errors
+ * with HTTP 200: a client that sees a 400 retries instead of reading the
+ * refusal.
  */
 export async function handleBentoRpc(ctx: AppContext, grant: ResolvedGrant, raw: string): Promise<RpcAnswer> {
   let message: unknown;
@@ -173,8 +133,7 @@ export async function handleBentoRpc(ctx: AppContext, grant: ResolvedGrant, raw:
   } catch {
     return { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } } };
   }
-  // Batches were removed in 2025-06-18 and no harness sends one to a
-  // two-tool server; saying so beats half-supporting it.
+  // Batches were removed in 2025-06-18 and are refused, not half supported.
   if (Array.isArray(message)) {
     return { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32600, message: "batches are not supported" } } };
   }
@@ -182,7 +141,6 @@ export async function handleBentoRpc(ctx: AppContext, grant: ResolvedGrant, raw:
     return { status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } } };
   }
   const { id, method, params } = message as { id?: unknown; method?: unknown; params?: unknown };
-  // A response or a notification: nothing to answer.
   if (typeof method !== "string") return ACCEPTED;
   const isNotification = id === undefined || id === null;
 
@@ -218,21 +176,17 @@ export async function handleBentoRpc(ctx: AppContext, grant: ResolvedGrant, raw:
       return fail(-32602, `unknown tool: ${String(call.name)}`);
     }
     default:
-      // notifications/initialized and friends land here and are simply
-      // accepted; anything else is an honest "method not found".
+      // notifications/initialized and the like are accepted; anything else is
+      // "method not found".
       return isNotification ? ACCEPTED : fail(-32601, `unknown method: ${method}`);
   }
 }
 
-/** A tool result the agent reads as prose, refusals included. */
 function say(text: string, failed = false): { content: { type: "text"; text: string }[]; isError?: true } {
   return failed ? { content: [{ type: "text", text }], isError: true } : { content: [{ type: "text", text }] };
 }
 
-/**
- * The card the grant's run is working. Everything the tools do is
- * derived from this row, which is why neither tool takes a card id.
- */
+/** The card the grant's run is working. No tool takes a card id. */
 async function runFeature(ctx: AppContext, grant: ResolvedGrant) {
   const [row] = await ctx.db
     .select({ feature: features })
@@ -253,8 +207,7 @@ async function createCard(ctx: AppContext, grant: ResolvedGrant, args: Record<st
   }
 
   const parent = await runFeature(ctx, grant);
-  // The card went away mid-run (deleted in another tab). Nothing to
-  // parent to, and the run is about to end anyway.
+  // The card was deleted mid-run, so there is nothing to parent to.
   if (!parent) return say("The card this run belongs to no longer exists, so nothing was created.", true);
 
   const refusal = await parentRefusal(ctx.db, { parentId: parent.id, projectId: parent.projectId });
@@ -273,17 +226,9 @@ async function createCard(ctx: AppContext, grant: ResolvedGrant, args: Record<st
   if (!child) return say("The card could not be saved. Try once more.", true);
 
   /**
-   * The same three things POST /api/features does, because a card is a
-   * card however it was filed: it is counted, it is mirrored into
-   * Linear if the workspace wants that, and every open board hears
-   * about it while the run is still going. Not deferred: the gateway
-   * runs outside the tenant transaction, so the insert above has
-   * already committed.
-   *
-   * Notably absent: starting it. Children go through the ordinary
-   * activation path, so the plan's allowance and the project's
-   * auto-start setting decide when an agent picks one up, exactly as
-   * they do for a card a person filed.
+   * As POST /api/features: count, mirror to Linear, notify boards. The insert
+   * has committed (the gateway runs outside the tenant transaction). The
+   * child is never started here.
    */
   ctx.analytics?.capture({
     event: "feature card created",
@@ -324,14 +269,7 @@ async function listChildCards(ctx: AppContext, grant: ResolvedGrant) {
   );
 }
 
-/**
- * The repositories a call is for, by name: the one named, checked
- * against the project, or every repository the project has. A name
- * that is not there is refused with the names that are, so the agent
- * can fix its call rather than have a row wait forever for a
- * repository that will never publish. A project with no repositories
- * has nothing to open a pull request in, and says so.
- */
+/** The repositories a call is for: the named one, checked against the project, or all. */
 async function resolveRepositories(
   ctx: AppContext,
   projectId: string,
@@ -351,12 +289,8 @@ async function resolveRepositories(
 }
 
 /**
- * Writes the rows just recorded to the card's pull requests right now,
- * when it has any and the organization has a GitHub connection, and
- * says what happened to each: applied to which pull request, kept
- * for a repository with no pull request yet, or refused by GitHub.
- * The answer is what the agent reads, so it names only the pull
- * requests these rows actually reached.
+ * Applies the rows just recorded to the card's pull requests now, when GitHub
+ * is connected. The answer names only the pull requests the rows reached.
  */
 async function applyNow(
   ctx: AppContext,
@@ -415,10 +349,8 @@ async function setPullRequest(ctx: AppContext, grant: ResolvedGrant, args: Recor
   if (!repos.ok) return say(`Nothing was set: ${repos.reason}.`, true);
   const branch = cardBranch(feature);
 
-  // A second call before the first is applied amends it: the parts
-  // given again replace, the parts left out stay. So a title-only
-  // follow-up keeps the description from the first call, the same as
-  // it would on a pull request that already exists.
+  // A second call before the first is applied amends it: parts given again
+  // replace, parts left out stay.
   const rowIds: string[] = [];
   for (const repository of repos.repositories) {
     const [pending] = await ctx.db

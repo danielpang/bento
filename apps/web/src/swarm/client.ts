@@ -20,28 +20,10 @@ import type {
 } from "./types.js";
 
 /**
- * The one place the console talks to the swarm endpoints.
- *
- * These are the routes the server actually serves, and this file is
- * held to them:
- *
- *   GET    /api/swarms?projectId=
- *   POST   /api/swarms
- *   GET    /api/swarms/:id
- *   PATCH  /api/swarms/:id
- *   POST   /api/swarms/:id/start | /pause | /cancel
- *   POST   /api/swarms/:id/planner/stop
- *   POST   /api/swarms/:id/messages
- *
- * Anything the console could once do that has no route behind it is
- * not in this interface. A method that quietly resolved would be a
- * button that looks like it worked, which is worse than a control that
- * says it is not available yet.
- *
- * The server answers with its rows, and the console's vocabulary is
- * close to but not the same as the table's, so the mapping happens
- * here rather than in the components: one translation, in the file
- * that owns the boundary.
+ * The one place the console talks to the swarm endpoints. Only routes the
+ * server serves are in this interface: a method that quietly resolved would
+ * be a button that only looks like it worked. Server rows are mapped to the
+ * console's vocabulary here.
  */
 export interface LandingPage {
   landings: SwarmLanding[];
@@ -60,19 +42,9 @@ export interface SwarmPublishOutcome {
 export interface SwarmApi {
   listSwarms(projectId: string): Promise<SwarmSummary[]>;
   getSwarm(swarmId: string): Promise<SwarmDetail>;
-  /**
-   * A page of the merge queue's finished rows, newest first, optionally
-   * narrowed to a task title or branch name. The detail carries only the
-   * first few; the panel asks for the rest when a person wants them.
-   */
+  /** A page of finished merge queue rows, newest first, optionally searched. */
   listLandings(swarmId: string, input: { query?: string; offset: number }): Promise<LandingPage>;
-  /**
-   * The agents a leaf can be handed to.
-   *
-   * The same list the card board's agent picker draws, read here
-   * because reassigning a node is choosing from it. Names only: what
-   * the drawer needs is something to put in a menu.
-   */
+  /** The agents a leaf can be handed to, names only. */
   listAgents(): Promise<SwarmAgent[]>;
   createSwarm(input: NewSwarmInput): Promise<SwarmDetail>;
   deleteSwarm(swarmId: string): Promise<void>;
@@ -85,16 +57,7 @@ export interface SwarmApi {
   stopTaskWorker(swarmId: string, taskId: string): Promise<void>;
   stopSwarm(swarmId: string): Promise<void>;
   releaseSwarmBranch(swarmId: string): Promise<void>;
-  /**
-   * Takes a finished swarm up again with a follow up.
-   *
-   * Not a resume. Resuming is a swarm that was paused; this is one
-   * that finished and published, being asked for more on the same
-   * branch, so the pull requests it already opened are updated rather
-   * than joined by a second set. The raised ceilings travel with the
-   * instruction because a swarm that stopped on one would otherwise be
-   * reopened into stopping on it again.
-   */
+  /** Reopens a finished swarm on the same branch; raised ceilings travel with it. */
   reopenSwarm(
     swarmId: string,
     input: { instruction: string; budgetUsd?: number | null; timeLimitMin?: number | null },
@@ -102,60 +65,32 @@ export interface SwarmApi {
   archiveSwarm(swarmId: string): Promise<void>;
   restoreSwarm(swarmId: string): Promise<void>;
   setWorkers(swarmId: string, workers: number): Promise<void>;
-  /**
-   * Changes how the swarm is run: its agents, its final check, how deep
-   * a plan may go, its instructions, and its ceilings. Only the fields
-   * given are sent; null clears one.
-   */
+  /** Changes how the swarm is run. Only given fields are sent; null clears one. */
   updateSettings(swarmId: string, change: SwarmSettingsChange): Promise<void>;
   /** An answer to the planner is a message to the planner. */
   answerQuestion(swarmId: string, questionId: string, text: string): Promise<void>;
   /** The planner thread persists independently of any one agent run. */
   listPlannerMessages(swarmId: string): Promise<SwarmPlannerMessage[]>;
   messagePlanner(swarmId: string, text: string): Promise<SwarmPlannerMessage>;
-  /**
-   * Finishes a leaf because a person says it is finished.
-   *
-   * The tree is an agent's to fill in and a person's to correct, so
-   * this is not a fixture convenience: a leaf nobody is going to work,
-   * or one somebody already did by hand, is done, and the rollup above
-   * it should say so.
-   */
+  /** Finishes a leaf because a person says it is finished. */
   markTaskDone(swarmId: string, taskId: string): Promise<void>;
   /**
-   * The node controls a person steers a swarm with.
-   *
-   * Retry puts a leaf back in the queue with the attempt that failed
-   * cleared off it; the reconciler decides when there is room for it,
-   * which is why nothing here starts an agent directly. Cancel takes
-   * the subtree and stops whatever is on it. Split turns a leaf into
-   * the tasks it should have been. Reassign writes a different agent
-   * on this leaf alone, and null puts it back on the swarm's own.
-   * Edit is what makes a retry worth doing, since a task that failed
-   * for saying the wrong thing fails again against the same words.
+   * Retry requeues a leaf with the failed attempt cleared (the reconciler
+   * starts it). Cancel takes the subtree. Split replaces a leaf with tasks.
+   * Reassign sets this leaf's agent; null restores the swarm's own.
    */
   retryTask(swarmId: string, taskId: string, reason?: string): Promise<void>;
-  /**
-   * Starts a leaf over: its sandbox and branch are discarded, and a new
-   * agent in a new sandbox does the work again from the swarm's branch.
-   * The answer to any failure, a merge queue failure included.
-   */
+  /** Starts a leaf over: new sandbox and branch, cut from the swarm's branch. */
   startTaskOver(swarmId: string, taskId: string): Promise<void>;
   /**
-   * Opens the pull requests of a finished swarm. "combined" is one pull
-   * request of the swarm's branch, every task merged in order; "stacked"
-   * is one per landed task, each against the task before it.
+   * "combined": one pull request of the swarm's branch. "stacked": one per
+   * landed task.
    */
   publishSwarm(swarmId: string, mode: "combined" | "stacked"): Promise<SwarmPublishOutcome>;
   retryLanding(swarmId: string, taskId: string): Promise<void>;
   cancelTask(swarmId: string, taskId: string): Promise<void>;
   splitTask(swarmId: string, taskId: string, children: { title: string; description?: string }[]): Promise<void>;
-  /**
-   * Adds a task to the plan under one of its plan nodes.
-   *
-   * The other half of a tree a person and an agent share. It goes in
-   * ready to be worked, and the planner is told and may object.
-   */
+  /** Adds a ready task under a plan node. The planner is told and may object. */
   addTask(swarmId: string, parentId: string, task: { title: string; description?: string }): Promise<void>;
   reassignTask(swarmId: string, taskId: string, agentProfileId: string | null): Promise<void>;
   editTask(
@@ -163,46 +98,15 @@ export interface SwarmApi {
     taskId: string,
     edit: { title?: string; description?: string; weight?: number },
   ): Promise<void>;
-  /**
-   * One node's commits and its history, asked for when it is opened.
-   *
-   * Not part of the plan the page already holds, because reading the
-   * commits means grepping a branch per repository for the node's
-   * trailer: a plan of two hundred nodes would pay for that on every
-   * refetch, for a list nobody looks at until a drawer is open.
-   */
+  /** One node's commits and history, fetched on open: reading commits is costly. */
   getNode(swarmId: string, taskId: string): Promise<SwarmNodeDetail>;
-  /**
-   * What the swarm produced for people to read.
-   *
-   * Its own request rather than part of the detail, for the reason the
-   * node's commits are: it is a panel a person opens once a swarm has
-   * finished, and the plan is refetched on every board event.
-   */
+  /** The swarm's artifacts. Its own request: the plan refetches on every event. */
   listArtifacts(swarmId: string): Promise<SwarmArtifact[]>;
-  /**
-   * Sends a message to the agent working one node.
-   *
-   * The same door the planner's messages go through, with the node
-   * named. `live` says a running worker heard it now, queued behind
-   * its current turn; otherwise the next agent on the leaf is handed
-   * it in its prompt, and the composer says which.
-   */
+  /** Messages a node's agent. `live`: heard now; otherwise the next agent gets it. */
   messageTask(swarmId: string, taskId: string, text: string): Promise<{ live: boolean }>;
   /**
-   * The swarm's own event stream, for as long as one is open.
-   *
-   * A swarm is watched rather than read: the planner writes the tree
-   * over minutes and the reconciler rolls finishes up afterwards, so a
-   * page that only fetched on click shows a board that was true when
-   * you clicked. Scoped to one swarm server side, so a busy card board
-   * on the same project does not wake this page.
-   *
-   * onReconnect fires when the stream comes back after a drop. Board
-   * events are not persisted, so whatever fired meanwhile is gone and
-   * the caller's answer is to refetch rather than to wait.
-   *
-   * Returns the unsubscribe.
+   * The swarm's event stream. onReconnect fires after a drop: events are not
+   * persisted, so the caller refetches. Returns the unsubscribe.
    */
   streamSwarm(swarmId: string, onEvent: () => void, onReconnect?: () => void): () => void;
 }
@@ -217,26 +121,12 @@ export interface SwarmPlannerMessage {
   createdAt: string;
 }
 
-/**
- * The fixtures answer more than the routes do, and only the tests use
- * the extra: opening a pull request is the merge queue's, and until
- * the merge queue exists a fixture is the only thing that can put a
- * row on the header.
- */
+/** The fixtures answer more than the routes do; only tests use the extra. */
 export interface FixtureSwarmApi extends SwarmApi {
   createPullRequest(swarmId: string): Promise<SwarmPullRequest>;
 }
 
-/**
- * The fixtures, behind the same interface.
- *
- * Mutations are kept in memory so the console behaves like a console:
- * pausing a swarm pauses it, creating one puts it at the end of the
- * strip, and marking a leaf done moves every ring above it. Nothing
- * here survives a reload, which is the honest amount of persistence
- * for a fixture. It answers the tests; the console is wired to the
- * server at the bottom of this file.
- */
+/** The in-memory fixtures behind the same interface, for tests. */
 export function fixtureSwarmApi(clock: () => number = () => Date.now()): FixtureSwarmApi {
   const byProject = new Map<string, SwarmDetail[]>();
   const plannerMessages = new Map<string, SwarmPlannerMessage[]>();
@@ -368,9 +258,7 @@ export function fixtureSwarmApi(clock: () => number = () => Date.now()): Fixture
         if (input.timeLimitMin !== undefined) detail.swarm.timeLimitMin = input.timeLimitMin;
         const first = detail.tasks[0];
         if (!first) return;
-        // A plan node at the top of the tree, the way the server makes
-        // one: the fixtures are how the console is driven in tests, so
-        // what they model has to be the shape the routes produce.
+        // A plan node at the top, the shape the server's routes produce.
         detail.tasks = [
           ...detail.tasks,
           {
@@ -419,8 +307,7 @@ export function fixtureSwarmApi(clock: () => number = () => Date.now()): Fixture
         if (detail.swarm.question?.id !== questionId) return;
         detail.swarm.question = null;
         detail.swarm.status = "running";
-        // The answer goes to the planner. Nothing renders it back,
-        // because the transcript is where an answer belongs.
+        // The answer goes to the planner; the transcript is where it shows.
         void text;
       });
     },
@@ -442,18 +329,14 @@ export function fixtureSwarmApi(clock: () => number = () => Date.now()): Fixture
       return Promise.resolve(message);
     },
     listArtifacts(swarmId) {
-      // The fixtures capture nothing, so there is nothing to list.
-      // Empty rather than invented: the panel draws only when a swarm
-      // actually produced something.
+      // The fixtures capture nothing, so the list is empty, not invented.
       void swarmId;
       return Promise.resolve([]);
     },
     getNode(swarmId, taskId) {
       const detail = find(swarmId);
       const task = detail?.tasks.find((row) => row.id === taskId);
-      // The fixtures carry commits on the task itself, which is where
-      // they lived before the node route existed. No events: nothing
-      // in the fixtures writes one.
+      // The fixtures carry commits on the task itself, and write no events.
       return Promise.resolve({ taskId, commits: task?.commits ?? [], events: [], runs: [] });
     },
     messageTask(swarmId, taskId, text) {
@@ -483,14 +366,7 @@ export function fixtureSwarmApi(clock: () => number = () => Date.now()): Fixture
         );
       });
     },
-    /*
-     * The node controls, kept in memory so the console behaves like a
-     * console: retrying a failed leaf really does put it back in the
-     * queue, and cancelling one really does grey it out. What the
-     * server does with the subtree and the agents is the server's; a
-     * fixture that tried to reproduce it would be a second set of
-     * rules to keep in step.
-     */
+    /* The node controls, in memory; the server's subtree rules are not reproduced. */
     retryTask(swarmId, taskId, reason) {
       return mutate(swarmId, (detail) => {
         detail.tasks = detail.tasks.map((task) =>
@@ -614,25 +490,16 @@ export function fixtureSwarmApi(clock: () => number = () => Date.now()): Fixture
         detail.tasks = detail.tasks.map((task) => (task.id === taskId ? { ...task, ...edit } : task));
       });
     },
-    // Fixtures change only when something here changes them, so there
-    // is nothing to hear: the subscription is real and the stream is
-    // empty, which is what a fixture should be.
+    // Fixtures change only from here, so the stream is real but empty.
     streamSwarm() {
       return () => {};
     },
   };
 }
 
-/* ------------------------------------------------------------------ *
- * The rows the server sends, and what the console calls them.
- * ------------------------------------------------------------------ */
+/* The rows the server sends, and what the console calls them. */
 
-/** The most workers the create and update routes accept. */
-/**
- * The console's name for the one ceiling, re-exported rather than
- * restated. A second literal here is how the stepper came to offer a
- * number the route would refuse.
- */
+/** The worker ceiling, re-exported so the stepper never exceeds the route's. */
 export const WORKER_CEILING = MAX_SWARM_WORKERS;
 
 /** A swarm row, as JSON. Numerics arrive as strings; timestamps as ISO. */
@@ -646,11 +513,7 @@ export interface WireSwarm {
   pausedReason: Swarm["pausedReason"];
   pausedUntil?: string | null;
   branchName: string | null;
-  /*
-   * How it is run. Optional for the reason the notional tier is: a
-   * server older than these columns does not send them, and absent
-   * reads as the defaults, which is what that server was doing.
-   */
+  /* How it is run. Optional: an older server sends none, which reads as defaults. */
   plannerProfileId?: string | null;
   workerProfileId?: string | null;
   judgeProfileId?: string | null;
@@ -664,18 +527,9 @@ export interface WireSwarm {
   spentMeasuredUsd: string;
   spentEstimatedUsd: string;
   spentAssumedUsd: string;
-  /**
-   * Optional, because a server older than the tier does not send it.
-   * Absent reads as zero, which is true there: nothing on that
-   * deployment ever borrowed a login.
-   */
+  /** Optional: a server older than the tier sends nothing, which reads as zero. */
   spentNotionalUsd?: string;
-  /**
-   * Optional for the reason the notional tier is: a server that
-   * predates the column sends nothing, and nothing reads as the first
-   * pass of a code swarm started from no branch, which is what every
-   * swarm on such a server is.
-   */
+  /** Optional: absent (an older server) reads as a first-pass code swarm. */
   deliverable?: "code" | "document";
   startBranch?: string | null;
   reopenCount?: number;
@@ -721,7 +575,6 @@ export interface WireTask {
   review?: SwarmTask["review"];
 }
 
-/** One row of the merge queue, as the detail sends it. */
 export interface WireLanding {
   id: string;
   taskId: string;
@@ -746,22 +599,14 @@ export interface WireDetail {
     role: string | null;
     status: string;
     swarmTaskId: string | null;
-    /**
-     * When a worker claimed the run. The long-run clock uses this
-     * only when `agentStartedAt` is missing, which is a run that was
-     * already in flight when that stamp was added.
-     */
+    /** When a worker claimed the run; the clock's fallback without `agentStartedAt`. */
     startedAt?: string | null;
     /** When the agent process started. Absent on a server from before that stamp. */
     agentStartedAt?: string | null;
   }[];
   plannerRun?: SwarmPlannerRun | null;
   plannerRuns?: SwarmDetail["plannerRuns"];
-  /**
-   * Optional, because a detail from a server that predates the merge
-   * queue has none and a panel that read undefined.length would take
-   * the whole page down over a field that is only ever informational.
-   */
+  /** Optional: a detail from a server that predates the merge queue has none. */
   landings?: WireLanding[];
   landingSummary?: { total: number; committed: number };
   branchCheckout?: { mode: "worktree" | "remote"; released: boolean };
@@ -771,7 +616,6 @@ export interface WireDetail {
   planSources?: WirePlanSource[];
 }
 
-/** One plan source, as the detail route lists it. */
 export interface WirePlanSource {
   id: string;
   position: number;
@@ -786,7 +630,6 @@ export interface WirePlanSource {
   byteSize?: number | null;
 }
 
-/** One node, as its own route sends it. */
 export interface WireNode {
   commits?: { repository?: string; sha: string; subject: string; at: string }[];
   events?: {
@@ -810,7 +653,6 @@ export interface WireNode {
   }[];
 }
 
-/** One pull request a finished swarm opened, as the detail sends it. */
 export interface WirePullRequest {
   id: string;
   repoUrl: string;
@@ -827,31 +669,15 @@ export interface SwarmAgent {
   model: string;
 }
 
-/**
- * A numeric column, as JSON sends it. Absent and null both read as
- * zero: a server that predates a tier is not a server whose swarms
- * spent an unknown amount in it.
- */
+/** A numeric column, as JSON sends it. Absent and null both read as zero. */
 const number = (value: string | null | undefined): number =>
   value === null || value === undefined ? 0 : Number(value);
 
 /**
- * A swarm's status, in the words the console draws.
- *
- * Two rows differ. A swarm the server calls blocked is one waiting for
- * a person, which is what "waiting" means here; a cancelled one is
- * stopped.
- *
- * The two ceilings are their own words. They used to fall through to
- * "planning", so a swarm out of money offered "Approve plan", whose
- * start put it back to running until the next tick ended it again.
- * Raising the ceiling is what moves one, and the header says so.
- *
- * A row paused for its budget is an older server's way of saying the
- * same thing, and nothing writes it now. It stays "paused", because
- * resuming is what moves that row: the start route takes a paused
- * swarm, and the next tick ends it properly if the budget still stands.
- * The header's sentence still names the budget.
+ * A swarm's status in the console's words. The server's blocked is "waiting";
+ * cancelled is stopped. The two ceilings have their own words, moved by
+ * raising the ceiling. A budget pause from an older server stays "paused",
+ * since resuming moves that row.
  */
 export function swarmStatusOf(row: { status: string; pausedReason: Swarm["pausedReason"] }): SwarmStatus {
   if (row.status === "paused") return "paused";
@@ -861,22 +687,14 @@ export function swarmStatusOf(row: { status: string; pausedReason: Swarm["paused
   if (row.status === "done") return "done";
   if (row.status === "failed") return "failed";
   /*
-   * A question the swarm itself asked, which is a swarm waiting for a
-   * person whatever its tree is doing.
-   *
-   * An agent that asks about the goal rather than about one leaf has
-   * no node to hang the attention off, so it records the reason on the
-   * swarm and leaves the status alone: the status is the tree's, and
-   * the next tick would recompute it anyway. The reason is therefore
-   * what the board has to read, and answering is what ends the wait
-   * (the messages route clears it on the way in).
+   * A question the swarm itself asked has no node, so the reason is on the
+   * swarm and the status is left alone. The messages route clears it.
    */
   if (row.pausedReason === "attention") return "waiting";
   switch (row.status) {
     case "blocked":
       return "waiting";
-    // A swarm is created planning, so draft is a row nothing writes
-    // today. It reads as planning rather than as a sixth word.
+    // Nothing writes draft today; it reads as planning.
     case "draft":
       return "planning";
     case "running":
@@ -888,19 +706,7 @@ export function swarmStatusOf(row: { status: string; pausedReason: Swarm["paused
   }
 }
 
-/**
- * A leaf's attention, in the server's own words.
- *
- * Carried through rather than flattened. It was flattened once, to
- * "escalated", and the board then said the same two words about a
- * planner's question, a merge conflict, a failed worker and a swarm
- * out of money: all four true, none of them useful, and no two of them
- * answered the same way. One colour, one sentence each.
- *
- * A word this console does not know reads as escalated, which is the
- * honest fallback: something wants a person, and this build cannot say
- * what.
- */
+/** A leaf's attention, in the server's words. An unknown word reads as escalated. */
 const ATTENTION_WORDS: TaskAttention[] = [
   "long_running",
   "escalated",
@@ -917,7 +723,6 @@ export function attentionOf(attention: string | null): TaskAttention {
   return known ?? "escalated";
 }
 
-/** One row of the plan, as the tree and the outline read it. */
 export function toTask(row: WireTask): SwarmTask {
   return {
     id: row.id,
@@ -937,15 +742,12 @@ export function toTask(row: WireTask): SwarmTask {
       measuredUsd: number(row.costMeasuredUsd),
       estimatedUsd: number(row.costEstimatedUsd),
       assumedUsd: number(row.costAssumedUsd),
-      // A server that predates the tier sends nothing, which reads as
-      // zero: no run there ever borrowed a login.
+      // Absent on a server that predates the tier, which reads as zero.
       notionalUsd: number(row.costNotionalUsd),
     },
     flags: row.flags,
     report: row.report,
-    // The plan carries no acceptance criteria and no per leaf commit
-    // list yet. Empty rather than invented: the drawer already says so
-    // in words when there is nothing to show.
+    // The plan carries no acceptance criteria or per leaf commits yet.
     acceptanceCriteria: [],
     followUpInstruction: row.followUpInstruction ?? null,
     startedAt: row.startedAt,
@@ -957,12 +759,9 @@ export function toTask(row: WireTask): SwarmTask {
 }
 
 /**
- * The swarm itself.
- *
- * `workers` is this swarm's own ceiling, which is the number the
- * stepper changes; `maxWorkers` is as high as the route will let it
- * go. `workersActive` is counted from the runs the detail route sends,
- * so a summary row (which carries none) reads as none working.
+ * `workers` is this swarm's ceiling (the stepper's); `maxWorkers` is the
+ * route's. `workersActive` counts the detail's runs, so a summary row reads
+ * as none.
  */
 export function toSwarm(row: WireSwarm, workersActive = 0): Swarm {
   return {
@@ -996,9 +795,8 @@ export function toSwarm(row: WireSwarm, workersActive = 0): Swarm {
       assumedUsd: number(row.spentAssumedUsd),
       notionalUsd: number(row.spentNotionalUsd),
     },
-    // The rows carry when a swarm was made and when it was put away,
-    // not when its first agent started or its last one stopped. The
-    // header falls back to the creation time for the elapsed clock.
+    // The rows carry creation and archive times only; the header's clock
+    // falls back to creation.
     startedAt: null,
     endedAt: null,
     createdAt: row.createdAt,
@@ -1028,15 +826,7 @@ export function toSummary(row: WireSwarmRow): SwarmSummary {
   };
 }
 
-/**
- * The console against the real routes. Same credentials and the same
- * failure shape as every other call the console makes.
- *
- * `fetch` is taken as an argument because a stored `window.fetch`
- * throws when it is called unbound, and because a test that has to
- * stand up a server to check which path a button hits is a test
- * nobody writes.
- */
+/** `fetch` is an argument: a stored `window.fetch` throws when called unbound. */
 export interface EventSourceLike {
   addEventListener(type: string, listener: () => void): void;
   close(): void;
@@ -1045,9 +835,7 @@ export interface EventSourceLike {
 export function httpSwarmApi(
   baseUrl = "",
   doFetch: typeof fetch = (input, init) => fetch(input, init),
-  // Taken as an argument for the reason fetch is, and because Node has
-  // no EventSource at all: a test that wants to know what this page
-  // subscribes to should not have to stand up a server to find out.
+  // An argument like fetch, and because Node has no EventSource.
   openStream: ((url: string) => EventSourceLike) | null =
     typeof EventSource === "undefined" ? null : (url) => new EventSource(url, { withCredentials: true }),
 ): SwarmApi {
@@ -1086,19 +874,9 @@ export function httpSwarmApi(
     },
     async createSwarm(input) {
       /*
-       * What the route takes, and nothing else. The dialog still
-       * collects one thing the server has no home for (plan only,
-       * which is how every swarm begins anyway); it is not sent,
-       * because a field the server drops is a promise the console did
-       * not keep.
-       *
-       * The starting branch is sent now that there is a column for
-       * it. Only when it is an existing one: a new branch is named by
-       * the server after the swarm, and sending the console's preview
-       * of that name would let the two disagree. The plan travels the
-       * same way: the mode only when it is not the default, and the
-       * sources only when there are any, so a swarm started from a
-       * goal sends the body it always sent.
+       * Only what the route takes. The starting branch is sent only when it
+       * exists already (the server names a new one); the plan mode only when
+       * not the default; sources only when present.
        */
       const created = await post<WireSwarm>("/api/swarms", {
         projectId: input.projectId,
@@ -1142,9 +920,8 @@ export function httpSwarmApi(
       await call<void>(`/api/swarms/${swarmId}`, { method: "DELETE" });
     },
     async reopenSwarm(swarmId, input) {
-      // The ceilings travel only when the dialog collected them. An
-      // absent field leaves the swarm's own, which is what "reopen
-      // without raising anything" has to mean on the server too.
+      // Ceilings travel only when the dialog collected them; absent leaves
+      // the swarm's own.
       await post(`/api/swarms/${swarmId}/reopen`, {
         instruction: input.instruction,
         ...(input.budgetUsd === undefined ? {} : { budgetUsd: input.budgetUsd }),
@@ -1224,9 +1001,7 @@ export function httpSwarmApi(
       return post<SwarmPlannerMessage>(`/api/swarms/${swarmId}/messages`, { text });
     },
     streamSwarm(swarmId, onEvent, onReconnect) {
-      // No EventSource is not an error: the console still works, it
-      // just reads the board when it is asked to rather than as it
-      // changes. Server rendering and the tests take this path.
+      // No EventSource (server rendering, tests) is not an error.
       if (!openStream) return () => {};
       const source = openStream(`${baseUrl}/api/swarms/${swarmId}/events`);
       let opened = false;
@@ -1240,16 +1015,14 @@ export function httpSwarmApi(
       return () => source.close();
     },
     async answerQuestion(swarmId, questionId, text) {
-      // The planner hears everything as a message, and the coordinator
-      // folds what is waiting into its next turn. Which question is
-      // being answered is not a thing the server tracks.
+      // The server does not track which question is answered: the planner
+      // hears a message.
       void questionId;
       await post(`/api/swarms/${swarmId}/messages`, { text });
     },
   };
 }
 
-/** One swarm and its plan, as the page reads it. */
 export function toDetail(detail: WireDetail): SwarmDetail {
   const working = detail.activeRuns.filter((run) => run.role === "worker").length;
   return {
@@ -1261,9 +1034,7 @@ export function toDetail(detail: WireDetail): SwarmDetail {
     landings: (detail.landings ?? []).map(toLanding),
     landingSummary: detail.landingSummary,
     branchCheckout: detail.branchCheckout,
-    // The ledger is not served yet. Empty, so nothing is drawn rather
-    // than drawn wrong; the panel that reads it renders only when it
-    // holds something.
+    // The ledger is not served yet, so nothing is drawn.
     ledger: [],
     pullRequests: (detail.pullRequests ?? []).map(toPullRequest),
     planSources: (detail.planSources ?? []).map((row) => toPlanSource(row, detail.swarm.id)),
@@ -1273,19 +1044,9 @@ export function toDetail(detail: WireDetail): SwarmDetail {
 }
 
 /**
- * Tasks whose agent process is in a sandbox, and when it started.
- *
- * Status `running` is that moment: the executor sets it as it execs
- * the agent, after provisioning and setup. A queued or starting run
- * is not in the list. A planner has no task of its own, so its run is
- * on no node: it used to be painted on the first top level task, and
- * a flat plan's first leaf then read "working" while only the planner
- * ran. The planner's own row above the plan says it is at work.
- *
- * The clock is the agent start, and the claim time only when that
- * stamp was never written. Two agents on one node keep the earlier
- * of the two: the route lists newest-queued first, and the run that
- * has been in the sandbox longer is the one the watchdog warns on.
+ * Tasks whose agent is in a sandbox (status `running`, set as the executor
+ * execs it), and since when: the agent start, else the claim. A planner's run
+ * is on no node. Two agents on a node keep the earlier.
  */
 export function agentsInSandbox(detail: Pick<WireDetail, "tasks" | "activeRuns">): {
   runningTaskIds: string[];
@@ -1308,10 +1069,7 @@ export function agentsInSandbox(detail: Pick<WireDetail, "tasks" | "activeRuns">
   return { runningTaskIds, agentStartedAt };
 }
 
-/**
- * One plan source. The url is checked the way a pull request's is: it
- * becomes an `href` on the page, and a person typed it.
- */
+/** One plan source. Its url becomes an `href`, so it is checked. */
 export function toPlanSource(row: WirePlanSource, swarmId: string): SwarmPlanSource {
   return {
     id: row.id,
@@ -1329,14 +1087,9 @@ export function toPlanSource(row: WirePlanSource, swarmId: string): SwarmPlanSou
 }
 
 /**
- * One pull request the swarm opened.
- *
- * The url is checked rather than copied. Everything else on this row
- * is drawn as text, and text is safe whatever wrote it; a url becomes
- * an `href`, and an `href` with a `javascript:` scheme runs on the
- * console's origin with the session that is open. `externalHttpUrl`
- * answers with an address or with null, and the header draws a chip
- * without a link for null.
+ * One pull request the swarm opened. The url goes through `externalHttpUrl`:
+ * a `javascript:` href would run on the console's origin. Null draws a chip
+ * with no link.
  */
 export function toPullRequest(row: WirePullRequest): SwarmPullRequest {
   return {
@@ -1348,13 +1101,7 @@ export function toPullRequest(row: WirePullRequest): SwarmPullRequest {
   };
 }
 
-/**
- * One node's commits and history, as the drawer reads them.
- *
- * The server calls a commit's first line its subject, which is git's
- * word for it; the console has called it the message since the card
- * board, so the translation happens here rather than in the drawer.
- */
+/** A node's commits and history. The server's commit `subject` is the message here. */
 export function toNode(taskId: string, node: WireNode): SwarmNodeDetail {
   return {
     taskId,
@@ -1377,13 +1124,7 @@ export function toNode(taskId: string, node: WireNode): SwarmNodeDetail {
   };
 }
 
-/**
- * One merge queue row.
- *
- * Copied field for field rather than spread, so a column added to the
- * server's response reaches the page only once somebody has decided
- * what it means here.
- */
+/** One merge queue row, copied field by field so new columns are opted in. */
 function toLanding(landing: WireLanding): SwarmLanding {
   return {
     id: landing.id,
@@ -1401,25 +1142,12 @@ function toLanding(landing: WireLanding): SwarmLanding {
   };
 }
 
-/**
- * What went wrong, in the server's own words when it sent any.
- *
- * The routes answer errors as JSON, so a raw body would put braces and
- * quotes in front of a person.
- */
+/** The error in the server's own words, not the raw JSON body. */
 function errorText(body: string): string {
   try {
     const parsed = JSON.parse(body) as { error?: unknown };
     if (typeof parsed.error === "string" && parsed.error.trim() !== "") return parsed.error;
-    /*
-     * A body the route's validator refused, rather than one it wrote.
-     *
-     * zValidator answers with the whole ZodError, and `error` is then
-     * an object, so the line above falls through and the console used
-     * to print `{"success":false,"error":{"name":"ZodError","issues"...`
-     * at a person. The first issue is the one worth saying, named by
-     * the field it is about.
-     */
+    /* zValidator answers with a whole ZodError; say its first issue, by field. */
     const issues = (parsed.error as { issues?: { path?: unknown[]; message?: string }[] } | undefined)?.issues;
     const first = Array.isArray(issues) ? issues[0] : undefined;
     if (first?.message) {
@@ -1432,7 +1160,5 @@ function errorText(body: string): string {
   return body || "The request failed.";
 }
 
-/**
- * What the console uses: the server, through the routes above.
- */
+/** What the console uses: the server. */
 export const swarmApi: SwarmApi = httpSwarmApi();

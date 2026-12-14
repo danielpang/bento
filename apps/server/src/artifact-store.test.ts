@@ -29,11 +29,9 @@ test("keys that could leave the store's directory are refused", async () => {
 test("boot picks the store the environment describes", () => {
   const base = { DATABASE_URL: "postgres://x/y", BENTO_DATA_DIR: "/tmp/bento-store-test" };
 
-  // Local mode with no bucket: the data directory.
   const local = createArtifactStore(loadEnv({ ...base, BENTO_MODE: "local" } as NodeJS.ProcessEnv));
   assert.ok(local instanceof DiskArtifactStore);
 
-  // Multi mode with no bucket: no store, said out loud at boot.
   const bare = createArtifactStore(loadEnv({ ...base, BENTO_MODE: "multi" } as NodeJS.ProcessEnv));
   assert.equal(bare, null);
 

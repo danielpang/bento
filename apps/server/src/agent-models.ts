@@ -2,29 +2,10 @@ import { spawn } from "node:child_process";
 import { MODEL_GUIDANCE, providersForCli, type CatalogModel, type CatalogProvider } from "@bento/core";
 
 /**
- * Which models a coding agent can run, asked of the agent's own CLI.
- *
- * The catalog is a snapshot of models.dev and trails releases by days or
- * weeks, so a model a CLI already serves (GPT-6.3 Astra in Codex the day
- * it shipped) could not be picked. T3 Code and Paseo ask the CLI, and so
- * does this: Claude Code's control protocol answers `initialize` with the
- * models it offers, Codex's app server answers `model/list`, and opencode
- * and pi print theirs. Each answer replaces the catalog's list for the
- * provider the CLI itself serves; the providers Bento routes a tool to
- * (OpenRouter, Ollama, Vercel AI Gateway) keep the catalog's list, since
- * the CLI knows nothing of them. A tool with no way to list its models
- * (Cursor, pool, dsh, Antigravity, Muse, fx) is the catalog alone.
- *
- * Only on a local server whose agents run as processes on this machine
- * (the local process driver), because only there is the CLI asked the
- * one a run gets. Docker runs whichever version the toolchain installed
- * in the image, and a hosted server's agents live in sandboxes it cannot
- * ask without starting one, so both serve the catalog.
- *
- * Asked at most once a day per tool (`MODEL_LIST_TTL_MS`), because each
- * answer costs a process start; a failed answer is retried after
- * `FAILED_LIST_TTL_MS`, so a CLI installed a minute ago is not hidden for
- * a day.
+ * Which models a coding agent can run, asked of its own CLI. An answer
+ * replaces the catalog's list only for providers the CLI serves itself. Only
+ * on a local server on the local process driver, where the CLI asked is the
+ * one a run gets. Asked once a day per tool, sooner after a failure.
  */
 
 export const MODEL_LIST_TTL_MS = 24 * 60 * 60 * 1000;
@@ -39,7 +20,6 @@ export interface AgentModels {
   source: "cli" | "catalog";
   /** When the CLI was asked, as an ISO time; absent for the catalog. */
   refreshedAt?: string;
-  /** The providers this tool reaches, with the models each offers. */
   providers: CatalogProvider[];
 }
 
@@ -75,10 +55,10 @@ const isJson = (line: string): Record<string, unknown> | undefined => {
 };
 
 /**
- * Claude Code: the control protocol's `initialize` reply lists the models
- * the CLI offers (`/model`), each an alias with the id it resolves to.
- * Verified on Claude Code 3.x: no sign in is needed to answer it. No
- * settings or MCP servers are loaded, so the probe starts nothing.
+ * Claude Code: the control protocol's `initialize` reply lists the models the
+ * CLI offers, each an alias with the id it resolves to. Verified on Claude
+ * Code 3.x: no sign in needed, and the probe loads no settings or MCP
+ * servers.
  */
 export function parseClaudeCodeModels(lines: readonly string[]): ListedModel[] {
   for (const line of lines) {
@@ -96,8 +76,8 @@ export function parseClaudeCodeModels(lines: readonly string[]): ListedModel[] {
       if (!id || id === "default" || listed.some((m) => m.id === id)) return;
       listed.push({ provider: "anthropic", id, ...(name ? { name: claudeName(name) } : {}) });
     };
-    // The "default" alias is named "Default (recommended)", which says
-    // nothing about the model, so every named entry goes first.
+    // The "default" alias is named "Default (recommended)", so every named
+    // entry goes first.
     for (const entry of models) {
       if (entry.value !== "default") add(entry.resolvedModel ?? entry.value, entry.displayName);
     }
@@ -117,9 +97,8 @@ function claudeName(name: string): string {
 
 /**
  * Codex: the app server's `model/list`, after its `initialize` handshake.
- * Verified on codex 0.177: it answers without a sign in, listing the
- * models the installed version serves, newest first. Hidden ones are left
- * out, as Codex's own picker does.
+ * Verified on codex 0.177: answers without a sign in, newest first. Hidden
+ * models are left out, as in Codex's own picker.
  */
 export function parseCodexModels(lines: readonly string[]): ListedModel[] {
   for (const line of lines) {
@@ -188,12 +167,12 @@ export function canListModels(cli: string): boolean {
 /**
  * The catalog's providers for a tool, with each provider the CLI listed
  * models for replaced by that list. A provider the CLI listed nothing for
- * keeps the catalog's models: Claude Code says nothing of OpenRouter.
+ * keeps the catalog's models.
  */
 export function mergeListed(cli: string, listed: readonly ListedModel[]): CatalogProvider[] {
   return providersForCli(cli).map((provider) => {
-    // Bento's routes keep Bento's list: what opencode or pi print for
-    // them comes from this machine's own config, not from what a run gets.
+    // Bento's routes keep Bento's list: what opencode or pi print for them
+    // comes from this machine's config, not from what a run gets.
     if (ROUTED_PROVIDERS.has(provider.id)) return provider;
     const own = listed.filter((m) => m.provider === provider.id);
     if (own.length === 0) return provider;
@@ -208,10 +187,9 @@ export function mergeListed(cli: string, listed: readonly ListedModel[]): Catalo
 }
 
 /**
- * Runs the CLI on this machine through a login shell, as the local
- * process driver does, because that is where agent installers put
- * themselves. The binary and its arguments are arguments to the shell,
- * never part of its script.
+ * Runs the CLI on this machine through a login shell, as the local process
+ * driver does. The binary and its arguments are arguments to the shell, never
+ * part of its script.
  */
 export const hostProbe: Probe = (binary, args, input, done) =>
   new Promise((resolve, reject) => {
@@ -229,8 +207,8 @@ export const hostProbe: Probe = (binary, args, input, done) =>
     };
     const timer = setTimeout(() => finish(new Error(`${binary} did not list its models in time`)), PROBE_TIMEOUT_MS);
     child.on("error", (error) => finish(error));
-    // A CLI that is missing or exits early closes its stdin under the
-    // writes below; unheard, that EPIPE would take the server down.
+    // A missing or early exiting CLI closes its stdin under the writes below.
+    // Unheard, that EPIPE would take the server down.
     child.stdin.on("error", () => finish());
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -251,7 +229,6 @@ export const hostProbe: Probe = (binary, args, input, done) =>
   });
 
 interface Entry {
-  /** When the CLI was last asked. */
   at: number;
   ok: boolean;
   /** What the CLI last listed successfully, kept through a failed ask. */
@@ -259,7 +236,6 @@ interface Entry {
   listedAt?: number;
 }
 
-/** The lists, per tool, for this process. */
 export class AgentModelLists {
   private readonly entries = new Map<string, Entry>();
   private readonly pending = new Map<string, Promise<Entry>>();
@@ -287,9 +263,8 @@ export class AgentModelLists {
   }
 
   /**
-   * The answer, merged into the catalog as it is now, so a models.dev
-   * refresh reaches the providers the CLI did not name without waiting
-   * out the CLI's day.
+   * The answer, merged into the catalog as it is now, so a models.dev refresh
+   * reaches the providers the CLI did not name.
    */
   private serve(cli: string, entry: Entry | undefined): AgentModels {
     if (!entry?.listed || entry.listedAt === undefined) return { cli, source: "catalog", providers: providersForCli(cli) };
@@ -306,10 +281,9 @@ export class AgentModelLists {
       if (listed.length === 0) throw new Error(`${binary} listed no models`);
       entry = { at, ok: true, listed, listedAt: at };
     } catch {
-      // Not installed, not answering, or an answer this version does not
-      // shape the way the parser expects. A list it gave before still
-      // stands, and the catalog stands in when there is none; either way
-      // it is asked again sooner than a day.
+      // Not installed, not answering, or an unexpected shape. A list it gave
+      // before still stands, else the catalog, and it is asked again sooner
+      // than a day.
       entry = { at, ok: false, ...(previous?.listed ? { listed: previous.listed, listedAt: previous.listedAt } : {}) };
     }
     this.entries.set(cli, entry);

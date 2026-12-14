@@ -9,13 +9,7 @@ interface PrRow {
   repoUrl: string;
 }
 
-/**
- * The calls branchForRun makes, and what it did with them. A stub
- * rather than a database, because what is under test is the decision,
- * and the decision is made before anything is written. Deletes are
- * counted because there must never be one: the card's pull requests
- * are its record of what it shipped.
- */
+/** A stub recording branchForRun's calls. There must never be a delete. */
 function fakeDb(rows: PrRow[]) {
   const wrote: Record<string, unknown>[] = [];
   let deleted = 0;
@@ -88,11 +82,7 @@ test("an open pull request keeps the card on its branch", async () => {
   assert.equal(deletedRows(), 0);
 });
 
-/**
- * A card spanning a frontend and a backend is finished when both have
- * landed. Rotating on the first would abandon the branch the second
- * pull request is still open on.
- */
+/** Rotating on the first merge would abandon the other open pull request's branch. */
 test("one merged repository of two is not enough", async () => {
   const rows: PrRow[] = [
     ...ONE_PR,
@@ -153,17 +143,12 @@ test("nextBranchName counts up, and leaves the card's name alone", () => {
   assert.equal(nextBranchName("feature/checkout-flow-a1b2c3d4"), "feature/checkout-flow-a1b2c3d4-2");
   assert.equal(nextBranchName("feature/checkout-flow-a1b2c3d4-2"), "feature/checkout-flow-a1b2c3d4-3");
   assert.equal(nextBranchName("feature/checkout-flow-a1b2c3d4-9"), "feature/checkout-flow-a1b2c3d4-10");
-  // The eight hex characters that end a Bento branch name are an id,
-  // not a count, even on the cards whose id happens to be all digits.
+  // The eight hex characters ending a Bento branch name are an id, not a
+  // count, even when all digits.
   assert.equal(nextBranchName("feature/checkout-flow-12345678"), "feature/checkout-flow-12345678-2");
 });
 
-/**
- * The repository each merged pull request was in, because only those
- * repositories start their next branch from the base branch. One whose
- * publish failed still holds unlanded commits, and re-cutting it would
- * leave them on a branch the card has walked away from.
- */
+/** Only repositories whose pull request merged restart from the base. */
 test("the replaced pull requests name their repositories", async () => {
   const rows: PrRow[] = [
     ...ONE_PR,

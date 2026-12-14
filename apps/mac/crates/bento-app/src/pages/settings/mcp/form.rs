@@ -173,13 +173,12 @@ fn add_slug(s: &mut State) -> &mut TextEdit {
     &mut f.slug
 }
 
-/// What the tool name is: filled from the name until it is typed, and always a slug the
+/// The tool name: filled from the name until typed, and always a slug the
 /// server accepts.
 fn slug_of(f: &AddForm) -> String {
     derive_slug(if f.slug_touched { &f.slug.text } else { &f.name.text })
 }
 
-/// The form inside the catalog card.
 pub fn add_form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(f) = &s.settings.mcp.custom else { return col() };
     let busy = s.settings.mcp.busy;

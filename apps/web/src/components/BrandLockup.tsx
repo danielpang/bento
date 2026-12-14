@@ -1,20 +1,9 @@
 import { useDesktopConnection } from "../desktop.js";
 
 /**
- * The wordmark: the bento glyph beside the name.
- *
- * One component rather than the same six lines of markup at every
- * entrance. They had already drifted: the topbar carried the glyph
- * while every auth screen rendered a bare "Bento." in text, so the
- * logo was missing from the first screen anyone sees and present
- * everywhere after it.
- *
- * The glyph is four compartments on a dark plate, the same geometry as
- * apps/web/public/favicon.svg. Inline rather than an <img>, so it needs
- * no request and cannot lag the rest of the chrome in. Its colours are
- * fixed rather than themed: the plate carries its own contrast, which
- * is what lets the mark be identical in the tab and in the app. It is
- * decorative here because the name is right beside it.
+ * The wordmark: the bento glyph beside the name. The glyph matches
+ * apps/web/public/favicon.svg, is inline so it needs no request, and keeps
+ * fixed colours in every theme.
  */
 export function BrandLockup({ size = "sm" }: { size?: "sm" | "lg" }) {
   const mark = (
@@ -29,9 +18,8 @@ export function BrandLockup({ size = "sm" }: { size?: "sm" | "lg" }) {
       Bento
     </span>
   );
-  // The top bar's wordmark also says where this window's Bento runs,
-  // which matters in the desktop app once local and server windows are
-  // open side by side.
+  // The top bar's wordmark also says where this window's Bento runs, for the
+  // desktop app with local and server windows side by side.
   if (size === "lg") return mark;
   return (
     <>

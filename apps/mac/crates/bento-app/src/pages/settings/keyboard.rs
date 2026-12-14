@@ -46,7 +46,6 @@ fn binding(key: &str, b: &Binding, t: &Tokens) -> El {
         .child(keys)
 }
 
-/// A chord as a run of keycaps: ⌥ ⌘ I.
 fn chord_caps(chord: &str, t: &Tokens) -> El {
     shortcuts::keycaps(chord).into_iter().fold(row().gap(3.0).center_y(), |r, cap| {
         r.child(

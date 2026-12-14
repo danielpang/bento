@@ -480,9 +480,8 @@ test("create retries AlreadyExistsError and then keeps the name", async () => {
 
 test("stdin is closed through the stream, at the offset its writes reached", async () => {
   /**
-   * modal 0.10.1's closeStdin() sends EOF at offset 0, which the server
-   * drops after any bytes were written. Every Modal run hung at its
-   * first sandbox file write because of it.
+   * modal 0.10.1's closeStdin() sends EOF at offset 0, which the server drops
+   * once bytes were written.
    */
   const calls: string[] = [];
   const proc = adaptProc(
@@ -510,11 +509,7 @@ test("stdin is closed through the stream, at the offset its writes reached", asy
 });
 
 test("a stdin feeder that never exits cannot hold the command's result", async () => {
-  /**
-   * The production hang: EOF was lost, so bento-exec stdin never exited,
-   * and exec's finally waited on it forever. Nothing ended the run, not
-   * even the command timeout.
-   */
+  /** A lost EOF must not leave exec's finally waiting on the feeder forever. */
   const env = fake({ running: true });
   const modal = driver(env.api, { stdinDrainMs: 20 });
   const box = env.box;
@@ -741,7 +736,6 @@ test("bento-exec publishes output while the command is still running", async () 
       const pid = Number((await readFile(path.join(work, "pid"), "utf8")).trim());
       if (pid > 0) process.kill(-pid, "SIGKILL");
     } catch {
-      // The command already exited.
     }
   }
 });
@@ -798,7 +792,6 @@ test("bento-exec stdin accepts a write after start has exited", async () => {
         try {
           process.kill(pid, "SIGKILL");
         } catch {
-          // The command already exited.
         }
       }
     }
@@ -829,8 +822,8 @@ test("bento-exec stdin quits when its command exits, even if its own input never
   const work = path.join(dir, "run");
   const started = await run(script, ["start", work, "--", "python3", "-c", "import sys; sys.stdin.readline()"]);
   assert.equal(started.code, 0, started.stderr);
-  // One line reaches the command and it exits; the feeder's input stays
-  // open, which is what a lost EOF looks like from inside the sandbox.
+  // The feeder's input stays open, which is what a lost EOF looks like inside
+  // the sandbox.
   const fed = await runPython([script, "stdin", work], "line\n", { keepStdinOpen: true });
   assert.equal(fed.code, 0, fed.stderr);
   await stat(path.join(work, "exit"));
@@ -991,10 +984,7 @@ test("cancelling an attached Modal execution before its first output still kills
   assert.equal(env.execs.some((argv) => argv[1] === "start"), false);
 });
 
-/**
- * A Modal fake whose machine answers the toolchain check, and which
- * records the set each image was asked for and what was installed.
- */
+/** Answers the toolchain check, and records each image's set and what was installed. */
 function toolsFake(options: { running: boolean; check: string; install?: { exitCode: number; stdout?: string; stderr?: string } }) {
   const env = fake({ running: options.running });
   const imageSets: (readonly string[])[] = [];
@@ -1020,11 +1010,6 @@ function toolsFake(options: { running: boolean; check: string; install?: { exitC
   return { env, imageSets, written, scripts };
 }
 
-/**
- * An image is built once per set and cached, so the pipeline's whole
- * set costs a new card nothing, and a locked machine cannot reach an
- * installer later. The run's own agent is what gets checked.
- */
 test("a new Modal sandbox is made from the pipeline's image and checks the run's agent", async () => {
   const { env, imageSets, scripts } = toolsFake({ running: false, check: "bento-toolchain-ready\n" });
   const phases: { phase: string; installed?: boolean }[] = [];
@@ -1042,11 +1027,6 @@ test("a new Modal sandbox is made from the pipeline's image and checks the run's
   assert.deepEqual(phases, [{ phase: "acquire" }, { phase: "install", installed: false }, { phase: "checkout" }]);
 });
 
-/**
- * The bug narrowing would have made common and that a changed pipeline
- * already caused: a machine built for one agent, asked to run another.
- * Nothing looked, and the run died at spawn with "not found".
- */
 test("a reused Modal sandbox installs an agent its image never had", async () => {
   const { env, written, scripts } = toolsFake({ running: true, check: "bento-toolchain-needed: codex\nbento-git-present\n" });
   const lines: string[] = [];
@@ -1105,12 +1085,6 @@ test("a Modal check that says nothing runs no installer", async () => {
   assert.deepEqual(written, []);
 });
 
-/**
- * The check is extra work in an exec that used to make a directory and
- * nothing else, so it must not be what fails a provision. One that
- * throws is read as a machine that said nothing, and the directory is
- * made on its own.
- */
 test("a Modal toolchain check that throws does not fail the provision", async () => {
   const { env, scripts, written } = toolsFake({ running: true, check: "" });
   const answer = env.box.exec;
@@ -1127,12 +1101,6 @@ test("a Modal toolchain check that throws does not fail the provision", async ()
   assert.deepEqual(written, [], "an installer ran on a machine nothing could read");
 });
 
-/**
- * A swarm names the whole set for its image, because its planner,
- * resolvers and workers can each run a different agent in one machine
- * and a locked one cannot install later. The image follows what the
- * caller named for it, not the one CLI this run spawns.
- */
 test("a Modal image is built from the image set, not from the run's own agent", async () => {
   const { env, imageSets } = toolsFake({ running: false, check: "bento-toolchain-ready\n" });
   await driver(env.api).provision({ ...spec, agentBinaries: ["claude"], imageAgentBinaries: AGENT_BINARIES });

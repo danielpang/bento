@@ -6,16 +6,9 @@ import { GitHubIcon, GoogleIcon } from "./ProviderIcons.js";
 import { withoutAutoProvider } from "../device-approval.js";
 
 /**
- * Which social logins to offer.
- *
- * Asked here when the caller does not already know, because this page
- * is reached from four places: the console, the settings page, the
- * invitation link, and the device approval page. Two of those rendered
- * it with no answer, and a gate that reads "unknown" as "none" left an
- * invited teammate who signed up with GitHub no way in at all.
- *
- * Undefined while the server has not answered, null once it answered
- * nothing usable, so a caller can wait for the answer before deciding.
+ * Which social logins to offer, asked here when the caller does not already
+ * know. Undefined while the server has not answered, null once it answered
+ * nothing usable.
  */
 function useSocialProviders(supplied?: { github: boolean; google: boolean }) {
   const [discovered, setDiscovered] = useState<{ github: boolean; google: boolean } | null | undefined>(undefined);
@@ -41,34 +34,19 @@ export function SignIn({
   autoProvider,
 }: {
   social?: { github: boolean; google: boolean };
-  /** Open on sign up instead: the invitation page knows the invitee has no account yet. */
   initialMode?: "in" | "up";
   initialEmail?: string;
-  /**
-   * Keep the address as given. An invitation is only acceptable by the
-   * invited address, so an edit or an autofill here could only end in
-   * a refusal after the account already exists, with the invitation
-   * never surfacing again.
-   */
+  /** Locks the address: only the invited address can accept an invitation. */
   lockEmail?: boolean;
-  /**
-   * Where to land once the account works. Sign up can detour through a
-   * verification email or an OAuth provider, and both come back to this
-   * address rather than the board: an invitee who lost their invitation
-   * on the way was asked to create a team instead of joining one.
-   */
+  /** Where to land after sign up, even via a verification mail or OAuth. */
   callbackURL?: string;
-  /** Replaces the tagline, so the invitation page can say whose team this is. */
   note?: string;
-  /**
-   * Go straight to this provider, once, when the server offers it: the
-   * desktop app's GitHub button. Otherwise the form shows as usual.
-   */
+  /** Go straight to this provider once (the desktop app's GitHub button). */
   autoProvider?: "github";
 }) {
   const social = useSocialProviders(supplied);
-  // Decided once per page, so StrictMode's second effect run and a
-  // later render never start a second OAuth redirect.
+  // Decided once per page, so StrictMode's second effect run never starts a
+  // second OAuth redirect.
   const autoStarted = useRef(false);
   const [mode, setMode] = useState<"in" | "up">(initialMode);
   const [email, setEmail] = useState(initialEmail);
@@ -76,7 +54,6 @@ export function SignIn({
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  /** Set once an address needs confirming, which is not an error to fix but a step to finish. */
   const [pendingEmail, setPendingEmail] = useState("");
   const [notice, setNotice] = useState("");
   const [forgot, setForgot] = useState(false);
@@ -84,7 +61,6 @@ export function SignIn({
   useEffect(() => {
     if (!autoProvider || autoStarted.current || social === undefined) return;
     autoStarted.current = true;
-    // Back or a reload comes back to the form, not to GitHub again.
     window.history.replaceState(window.history.state, "", withoutAutoProvider(window.location.href));
     if (!social?.[autoProvider]) return;
     void startSocial(autoProvider);
@@ -105,24 +81,19 @@ export function SignIn({
     setBusy(true);
     setError("");
     setNotice("");
-    // Both carry it. Signing in can also send a verification mail when
-    // the address was never confirmed, and better-auth defaults that
-    // link to the board: an invitee would then hold two mails pointing
-    // at different places, only one of which keeps the invitation.
+    // Both sign in and sign up carry it: signing in can also send a
+    // verification mail, and better-auth defaults that link to the board.
     const result =
       mode === "in"
         ? await signIn.email({ email, password, callbackURL })
         : await signUp.email({ email, password, name: name || email, callbackURL });
     setBusy(false);
     if (!result.error) {
-      // Signing up no longer signs you in: the address has to be
-      // confirmed first, so say so rather than leaving a form that
-      // looks like it did nothing.
+      // Signing up does not sign in: the address has to be confirmed first.
       if (mode === "up") setPendingEmail(email);
       return;
     }
-    // An unconfirmed address is the one failure with a next step
-    // attached, so it gets its own screen instead of a red line.
+    // An unconfirmed address gets its own screen instead of an error line.
     const message = result.error.message ?? "";
     if (result.error.status === 403 || /verif/i.test(message)) {
       setPendingEmail(email);
@@ -148,16 +119,14 @@ export function SignIn({
     event.preventDefault();
     setBusy(true);
     setError("");
-    // The reset flow leaves the app entirely, so the way back rides in
-    // the link: ResetPassword reads returnTo and sends the person to
-    // the invitation (or wherever they started) instead of the board.
-    // This was the one door that still dropped the invitation.
+    // The reset flow leaves the app, so the way back rides in the link:
+    // ResetPassword reads returnTo.
     const redirectTo =
       callbackURL === "/" ? "/reset-password" : `/reset-password?returnTo=${encodeURIComponent(callbackURL)}`;
     const result = await authClient.requestPasswordReset({ email, redirectTo });
     setBusy(false);
-    // The same answer either way: whether an address has an account is
-    // not something a sign-in form should disclose.
+    // The same answer either way: the form must not disclose whether an
+    // address has an account.
     setNotice(
       result.error
         ? "Could not send the email just now. Try again in a moment."
@@ -181,8 +150,8 @@ export function SignIn({
             <BrandLockup size="lg" />
             <h1>Confirm your email</h1>
           </div>
-          {/* "Where you left off", not "your board": the link follows
-              callbackURL, and for an invitee that is the invitation. */}
+          {/* "Where you left off": the link follows callbackURL, which for an
+              invitee is the invitation. */}
           <p className="muted">
             We sent a link to <strong>{pendingEmail}</strong>. Open it and you continue where you
             left off. Accounts stay locked until the address is confirmed.
@@ -251,15 +220,11 @@ export function SignIn({
         <div className="auth-head">
           <BrandLockup size="lg" />
           <h1>{mode === "in" ? "Sign in" : "Create an account"}</h1>
-          {/* The product's own rule, not a value proposition. A line
-              a maintainer would write beats a line a marketing page
-              would. */}
+          {/* The default tagline, unless the caller passes a note. */}
           <p className="muted">{note ?? "One card, one agent, one branch."}</p>
         </div>
 
-        {/* Only providers the server actually has credentials for: a
-            button whose flow can only 404 teaches distrust on the very
-            first screen. */}
+        {/* Only providers the server has credentials for. */}
         {(social?.github || social?.google) && (
           <>
             <div className="auth-social">

@@ -17,14 +17,8 @@ export function githubRoutes(ctx: AppContext) {
   const routes = new Hono();
 
   /**
-   * Whether GitHub is reachable, and how.
-   *
-   * Answered in every mode rather than 404ing without an organization:
-   * clients could not tell "no GitHub App here" from "the check itself
-   * failed", and collapsed the two into offering a local path field on
-   * a hosted install. `canPublish` is the question the pull request
-   * controls actually ask, and a saved token answers it just as well
-   * as an App installation does.
+   * Whether GitHub is reachable, answered in every mode so "no GitHub App"
+   * differs from a failed check. `canPublish` is true for a saved token too.
    */
   routes.get("/status", async (c) => {
     const membership = await currentMembership(ctx, c);
@@ -45,33 +39,25 @@ export function githubRoutes(ctx: AppContext) {
       canPublish: Boolean(await githubConnectionFor(ctx, organizationId, db(c, ctx))),
       canManage: membership ? canManage(membership.role) : false,
       installation: installation ?? null,
-      // Installing is gated on the caller's own GitHub identity, so the
-      // console has to know whether they have one before it offers the
-      // install button. Someone who signed up with an email and a
-      // password has none, and without this the first sign they got was
-      // a refusal on the way back from GitHub. Read from the database
-      // rather than by asking GitHub: this runs on every panel open.
+      // Installing needs the caller's own GitHub identity, so the console
+      // must know before offering the button. Read from the database: this
+      // runs on every open.
       identityLinked: await hasLinkedIdentity(ctx, actor(c)),
-      // Whether attaching one is even possible here. GitHub sign in is
-      // configured separately from the App, and an operator who set up
-      // one without the other leaves nobody able to install.
+      // Whether attaching one is possible here: GitHub sign in is configured
+      // separately from the App.
       canLinkIdentity: Boolean(
         ctx.env.BENTO_MODE === "multi" && ctx.env.GITHUB_CLIENT_ID && ctx.env.GITHUB_CLIENT_SECRET,
       ),
     });
   });
 
-  /**
-   * Settings about what Bento puts into a pull request, as opposed to
-   * how it authenticates. One route in both modes, because the question
-   * is the same one; where the answer is kept differs.
-   */
+  /** What Bento puts into a pull request. One route in both modes. */
   routes.get("/settings", async (c) => {
     const membership = await currentMembership(ctx, c);
     return c.json({
       includeStageNotesInPr: await shouldIncludeStageNotes(ctx, membership?.organizationId ?? null),
-      // A shared server settles this per organization, so a member who
-      // cannot manage it should see it stated rather than editable.
+      // A shared server settles this per organization, so a member who cannot
+      // manage it sees it read only.
       canManage: membership ? canManage(membership.role) : ctx.env.BENTO_MODE !== "multi",
     });
   });
@@ -120,13 +106,8 @@ export function githubRoutes(ctx: AppContext) {
   });
 
   /**
-   * Where GitHub sends the browser back after an install.
-   *
-   * Every answer here is a redirect, never JSON. A person arrives on
-   * this route by being bounced off github.com, so a refusal rendered
-   * as `{"error":...}` is a dead end page in a tab they cannot get out
-   * of. The console reads the outcome off the query string and says
-   * what to do next, which for the common refusal is one button away.
+   * Where GitHub sends the browser after an install. Always a redirect, never
+   * JSON: the console reads the outcome off the query string.
    */
   routes.get("/callback", async (c) => {
     if (!ctx.githubApp || !ctx.env.BENTO_SECRET_KEY) return outcome(c, "unconfigured");
@@ -146,14 +127,9 @@ export function githubRoutes(ctx: AppContext) {
   });
 
   /**
-   * Installations of this App the signed-in user could connect.
-   *
-   * The direct install path never needs this: its callback carries the
-   * installation id. This exists for the one GitHub creates without us:
-   * a member without GitHub admin rights clicks install, GitHub turns
-   * it into a request, and a GitHub owner approves it later on GitHub,
-   * long after the callback's signed state expired. The approved
-   * installation shows up here, and connect below adopts it.
+   * Installations of this App the user could connect. For an install GitHub
+   * turned into a request and an owner approved after the signed state
+   * expired.
    */
   routes.get("/installations", async (c) => {
     const membership = await currentMembership(ctx, c);
@@ -164,15 +140,12 @@ export function githubRoutes(ctx: AppContext) {
     }
     const appId = Number(ctx.env.GITHUB_APP_ID);
     const identity = await githubIdentity(ctx, actor(c));
-    // No GitHub identity is not an error here: it is the ordinary state
-    // of an account made with an email and a password, and the console
-    // offers to attach one. An empty list says the same thing to a
-    // client that only knows how to render installations.
+    // No GitHub identity is the ordinary state of an email and password
+    // account, not an error, so the answer is an empty list.
     if (identity.state !== "linked") return c.json([]);
     const rows = identity.installations
-      // Only this App's installations: the user's token sees every app
-      // they have anywhere, and offering a stranger's would fail at
-      // listRepositories with a confusing credential error.
+      // Only this App's installations: the user's token sees every app they
+      // have anywhere.
       .filter((row) => row.appId === appId)
       .map((row) => ({
         installationId: String(row.id),
@@ -191,10 +164,9 @@ export function githubRoutes(ctx: AppContext) {
       if (!membership) return c.json({ error: "not found" }, 404);
       if (!canManage(membership.role)) return c.json({ error: "organization admin required" }, 403);
       if (!ctx.githubApp) return c.json({ error: "GitHub App installation is not configured" }, 503);
-      // The same proof the callback demands: the user's own GitHub
-      // identity must be able to see this installation. Without it any
-      // admin could bind any organization's installation by guessing
-      // ids.
+      // The callback's proof: the user's own GitHub identity must see this
+      // installation, or an admin could bind another organization's by
+      // guessing ids.
       const refusal = await installationRefusal(ctx, actor(c), installationId);
       if (refusal) return c.json({ error: refusalMessage(refusal), code: refusalCode(refusal) }, 403);
       await bindInstallation(ctx, c, membership.organizationId, installationId);
@@ -232,11 +204,7 @@ async function currentMembership(ctx: AppContext, c: Parameters<typeof actor>[0]
   return organizationId ? membershipFor(ctx, c, organizationId) : null;
 }
 
-/**
- * Records an installation as the organization's connection. Shared by
- * the install callback and the adopt-existing path, so the two cannot
- * drift in what they store.
- */
+/** Binds an installation. Shared by the callback and the adopt-existing path. */
 async function bindInstallation(
   ctx: AppContext,
   c: Parameters<typeof actor>[0],
@@ -309,7 +277,6 @@ function verifyState(value: string | undefined, secret: string): InstallState | 
   }
 }
 
-/** One installation as GitHub reports it to the signed-in user. */
 type AccessibleInstallation = {
   id: number;
   appId: number | null;
@@ -318,21 +285,14 @@ type AccessibleInstallation = {
 };
 
 /**
- * What the caller's own GitHub identity can prove.
- *
- * The three states are three different sentences to the person. There
- * is no GitHub account attached to this Bento account, which is where
- * everyone who signed up with an email and a password starts and is
- * fixed by attaching one. There is one and GitHub no longer accepts its
- * token, which is fixed by attaching it again. Or there is one, and
- * these are the installations it sees.
+ * No GitHub account attached, a token GitHub no longer accepts, or the
+ * installations the account sees.
  */
 type GitHubIdentity =
   | { state: "linked"; installations: AccessibleInstallation[] }
   | { state: "missing" }
   | { state: "stale" };
 
-/** Why an installation may not be bound, or null when it may. */
 type Refusal = "missing" | "stale" | "unseen";
 
 /** Whether a GitHub account is attached at all, without asking GitHub. */
@@ -341,14 +301,8 @@ async function hasLinkedIdentity(ctx: AppContext, userId: string): Promise<boole
 }
 
 /**
- * The installations the user's own GitHub identity can reach.
- *
- * This is what makes connecting after the fact possible: an install
- * that GitHub turned into a request is approved by a GitHub owner
- * later, entirely on GitHub, so the signed state the callback expects
- * is long gone. The user's linked account still sees the resulting
- * installation here, and seeing it is the proof the callback's check
- * was already built on.
+ * The installations the user's GitHub identity can reach. Seeing one is the
+ * proof that allows binding it.
  */
 async function githubIdentity(ctx: AppContext, userId: string): Promise<GitHubIdentity> {
   const token = await linkedGitHubToken(ctx, userId);
@@ -359,18 +313,12 @@ async function githubIdentity(ctx: AppContext, userId: string): Promise<GitHubId
     const response = await fetch(`https://api.github.com/user/installations?per_page=100&page=${page}`, {
       headers: githubUserHeaders(token),
     });
-    // 401 is the one answer that means the stored token is no longer an
-    // identity: revoked, or expired if the App issues expiring user
-    // tokens. Said plainly, because "no installations found" sent
-    // people back to GitHub to install an App they had already
-    // installed. A 403 is not in this bucket: rate limiting arrives as
-    // one, and telling someone to reconnect over a spent quota would be
-    // a lie they cannot act on.
+    // Only 401 means the stored token is no longer an identity (revoked or
+    // expired). A 403 can be rate limiting, and must not tell someone to
+    // reconnect.
     if (response.status === 401) return { state: "stale" };
-    // Any other failure keeps whatever pages did arrive, as before: an
-    // incomplete list is still worth offering. Logged, because from the
-    // console it is indistinguishable from an account that simply has
-    // no installations, and the two want opposite fixes.
+    // Any other failure keeps the pages that did arrive. Logged, because the
+    // console cannot tell it from an account with no installations.
     if (!response.ok) {
       console.warn(`[github] /user/installations answered ${response.status} for user ${userId}`);
       break;
@@ -419,18 +367,13 @@ function refusalCode(refusal: Refusal): string {
   return "GITHUB_INSTALLATION_NOT_VISIBLE";
 }
 
-/** What the console is told, for each way the callback can end. */
 type Outcome = "connected" | "invalid" | "organization" | "denied" | "unconfigured" | "identity" | "stale" | "unseen";
 
-/**
- * How the install callback answers: a redirect to the console carrying
- * what happened, for it to explain.
- */
+/** Redirects to the console with the outcome. */
 function outcome(c: Parameters<typeof actor>[0], result: Outcome) {
   return c.redirect(`/?github=${result}`);
 }
 
-/** The same refusals, named for the person rather than for the check. */
 function refusalOutcome(refusal: Refusal): Outcome {
   return refusal === "missing" ? "identity" : refusal;
 }

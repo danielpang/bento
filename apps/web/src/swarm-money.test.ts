@@ -17,12 +17,7 @@ import {
 import { spendOverTime } from "./components/SwarmCostPanel.js";
 import type { SwarmSpend, SwarmTask } from "./swarm/types.js";
 
-/**
- * Money, kept in three pieces.
- *
- * Reported and token priced costs remain separate. Legacy synthetic
- * charges never appear as spend or count against a cap.
- */
+/** Reported and token priced costs stay separate; legacy charges never count. */
 
 const spend: SwarmSpend = { measuredUsd: 1, estimatedUsd: 2, assumedUsd: 3 , notionalUsd: 0};
 
@@ -79,10 +74,7 @@ test("a node's chip marks more tiers with a plus, never with a sum", () => {
   assert.equal(nodeSpendChip({ measuredUsd: 0, estimatedUsd: 0, assumedUsd: 0 , notionalUsd: 0}), null);
 });
 
-/**
- * A silent agent and an uncapped swarm have no figure to print.
- * A reported price, or a budget the swarm set, is enough to show one.
- */
+/** Spend shows only with a reported price or a budget. */
 test("spend is shown only when a tool reported it or the swarm set a budget", () => {
   const none = { measuredUsd: 0, estimatedUsd: 0, assumedUsd: 0, notionalUsd: 0 };
   const reported = { measuredUsd: 1.4, estimatedUsd: 0, assumedUsd: 0, notionalUsd: 0 };
@@ -111,10 +103,7 @@ test("the budget bar is one segment per tier against the cap, with no combined f
   assert.ok(!Object.values(use).includes(0.5));
 });
 
-/**
- * Reported prices and token priced estimates close a budget. A
- * synthetic legacy charge and a subscription list price do not.
- */
+/** Only reported prices and token priced estimates close a budget. */
 test("only priced spend closes a budget", () => {
   assert.equal(capUse({ measuredUsd: 20, estimatedUsd: 10, assumedUsd: 5, notionalUsd: 0 }, 40).spent, false);
   assert.equal(capUse({ measuredUsd: 20, estimatedUsd: 10, assumedUsd: 10, notionalUsd: 0 }, 40).spent, false);
@@ -153,18 +142,7 @@ test("an estimate line keeps its tiers apart and says what it counts", () => {
   assert.match(estimateLine({ measuredUsd: 0.5, estimatedUsd: 0, assumedUsd: 0, notionalUsd: 0 }, 1), /over 1 task\./);
 });
 
-/**
- * The sparkline is the one place a running figure is unavoidable, and
- * it was the one place the tiers were added together.
- *
- * A cumulative line has to accumulate something, so what it
- * accumulates has to be a figure that means something on its own. The
- * only such figure in this design is what the cap counts: the three
- * tiers somebody is actually billed for. Adding the fourth put a list
- * price a subscription had already paid for into the same running
- * total as a measurement, and then read it out to a screen reader as
- * the figure the swarm ended at.
- */
+/** The sparkline accumulates only what the cap counts, never a list price. */
 test("the shape of spend over time is the spend the budget counts, and not the fourth tier", () => {
   const leaf = (endedAt: string | null, cost: Partial<SwarmSpend>): SwarmTask =>
     ({

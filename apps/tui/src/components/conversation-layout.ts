@@ -4,7 +4,7 @@ import { terminalText } from "../terminal.js";
 import stringWidth from "string-width";
 import { toolActivity, toolDetail, type ToolActivity } from "./tool-activity.js";
 
-/** Prefer word boundaries while keeping every character and whole grapheme clusters. */
+/** Prefers word boundaries, keeping every character and whole grapheme clusters. */
 export function wrapConversationText(lines: string[], width: number): string[] {
   const limit = Math.max(4, width);
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });

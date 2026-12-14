@@ -6,11 +6,6 @@ import { useToast } from "./Toasts.js";
 import { startIntegration, useDesktopIntegrationRevision } from "../desktop.js";
 import { DesktopIntegrationNote } from "./DesktopIntegrationNote.js";
 
-/**
- * The Slack tab: install the app into a workspace, and pick the
- * project @bento uses for this person when they do not choose one
- * in Slack.
- */
 export function SlackPanel({ client }: { client: BentoClient }) {
   const revision = useDesktopIntegrationRevision();
   const toast = useToast();
@@ -32,7 +27,6 @@ export function SlackPanel({ client }: { client: BentoClient }) {
     try {
       setProjects(await client.listProjects());
     } catch {
-      // The default-project select simply stays empty.
     }
   }, [client]);
 

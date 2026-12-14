@@ -186,10 +186,9 @@ async function handleMention(
       )
       .orderBy(desc(swarmMessages.createdAt))
       .limit(1);
-    // Only the first reply after a task-scoped question belongs to
-    // that task. Later thread messages are general planner guidance;
-    // pinning all of them to the last question could feed a follow-up
-    // to a worker that finished long ago.
+    // Only the first reply after a task-scoped question belongs to that task.
+    // Later thread messages are general planner guidance, and must not reach
+    // a worker that finished long ago.
     await recordSwarmAnswer(ctx.db, {
       swarmId: linked.swarm.id,
       taskId: question?.taskId ?? null,
@@ -512,9 +511,8 @@ async function ensureProjectPipeline(ctx: AppContext, projectId: string): Promis
 }
 
 /**
- * Missing stages or agents are a setup gap, not a failed mention. The
- * card still belongs on the board; Slack tells the person what to
- * finish in Bento so the card can run.
+ * Missing stages or agents are a setup gap: the card is still created and
+ * Slack says what to finish.
  */
 async function slackSetupGap(
   ctx: AppContext,
@@ -608,12 +606,7 @@ async function claimMention(
   return { pending: updated ?? existing, isNew: false };
 }
 
-/**
- * Settings writes the default by (org, user). The first Slack lookup
- * is by Slack user id. Re-read by user id so a default saved in the
- * console is the one @bento uses, even when those rows were created
- * in a different order.
- */
+/** Re-read by user id, so a default saved in the console is the one used. */
 async function loadDefaultProject(
   ctx: AppContext,
   memberRow: ResolvedMember,
@@ -626,10 +619,7 @@ async function loadDefaultProject(
   return row?.defaultProjectId ?? memberRow.defaultProjectId;
 }
 
-/**
- * Slack user to Bento member. Prefers a stored slack user id so later
- * lookups do not depend on Slack still exposing the email.
- */
+/** Slack user to Bento member, preferring a stored slack user id over the email. */
 export async function resolveSlackMember(
   ctx: AppContext,
   organizationId: string | null,
@@ -745,12 +735,7 @@ async function loadPending(
   return byThread ?? null;
 }
 
-/**
- * Same reach as Settings' default-project dropdown: org projects this
- * member can see, plus org-less projects they still own. A default
- * saved in Settings that @bento then refused is how the picker showed
- * up after someone had already chosen.
- */
+/** Same reach as Settings' default-project dropdown. */
 async function memberCanUseProject(
   ctx: AppContext,
   projectId: string,
@@ -806,9 +791,8 @@ export async function registerSlackJobs(ctx: AppContext): Promise<void> {
   await ctx.boss.createQueue("slack.inbound");
   await ctx.boss.createQueue("slack.notify");
 
-  // A person is waiting on the mention, the project picker, Approve,
-  // or Reject. One worker at two seconds is the pace from before the
-  // idle poll change; ten seconds would be a visible pause in Slack.
+  // A person is waiting on the mention, the picker, Approve, or Reject, so
+  // this queue polls at the interactive pace.
   await ctx.boss.work<SlackInboundJob>("slack.inbound", { pollingIntervalSeconds: INTERACTIVE_POLL_SECONDS }, async (jobs) => {
     for (const job of jobs) {
       try {

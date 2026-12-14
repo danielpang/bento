@@ -42,9 +42,9 @@ export function diskSpaceStatus(reading: DiskSpaceReading, thresholdBytes: numbe
 
 export interface DiskSpaceMonitor {
   /**
-   * The latest reading, refreshed when older than the cache window.
-   * Never waits longer than `waitMs` for a refresh: a slow probe answers
-   * with the previous reading (or null) and finishes in the background.
+   * The latest reading, refreshed when older than the cache window. Waits at
+   * most `waitMs`: a slow probe answers with the previous reading (or null)
+   * and finishes in the background.
    */
   check(): Promise<DiskSpaceStatus | null>;
 }

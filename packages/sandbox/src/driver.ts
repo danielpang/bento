@@ -4,34 +4,23 @@ export interface SandboxHandle {
   /** Driver-specific identifier: container id, sprite name, or process tag. */
   externalId: string;
   provider: "docker" | "sprite" | "local-process" | "modal";
-  /** Working directory inside the sandbox where the repo is checked out. */
   workdir: string;
-  /**
-   * Hibernation snapshot image id, when the row has one. Modal destroy
-   * deletes it. Other drivers ignore it.
-   */
+  /** Hibernation image id. Only Modal's destroy deletes it. */
   imageRef?: string;
   /**
-   * Restricted network to apply if restore has to boot a machine.
-   * The same hosts provision would have used. Restricted with no
-   * usable host refuses, rather than opening the network.
+   * Network for a machine restore has to boot. Restricted with no usable host
+   * refuses rather than opening the network.
    */
   network?: "open" | "restricted";
   allowedHosts?: string[];
   /**
-   * Set by a Modal provision. Null drops a hibernation image this
-   * start did not use. A string is the image the sandbox actually
-   * restored. Absent leaves the stored id alone, except a destroyed
-   * row, which drops it.
+   * Set by a Modal provision. Null drops an unused hibernation image, a
+   * string is the image actually restored, absent leaves the stored id alone.
    */
   recordedImageRef?: string | null;
   /**
-   * Whether this provision made the machine (true) or found one
-   * already there and reopened it (false). A failure after creating
-   * one has to destroy it, or a hibernated row hides it from the
-   * sweep; and the sandbox metrics count a made machine as a cold
-   * start. Absent when the driver has no machine to speak of
-   * (local-process), and the caller falls back to the sandbox row.
+   * True when this provision made the machine, which a later failure must
+   * then destroy. Absent for local-process.
    */
   createdSandbox?: boolean;
 }
@@ -40,23 +29,14 @@ export interface SandboxHandle {
 export type ProvisionPhase = "acquire" | "install" | "checkout" | "cleanup";
 
 /**
- * Whose fault a provision failure is. "provider" is the sandbox
- * provider's: its control plane, its machine, its network. "project"
- * is the project's: a clone URL that does not resolve, a branch that
- * is not there, a credential that was refused. Only the first is a
- * reason to try another provider; the second would fail there too.
+ * Only "provider" is a reason to try another provider. A "project" failure
+ * (clone URL, branch, credential) would fail there too.
  */
 export type ProvisionBlame = "provider" | "project";
 
 /**
- * A machine that cannot be started again because nothing of its
- * workspace survives: it is not running, and neither an exit snapshot
- * nor the stored image is there to boot it from.
- *
- * Its own class because the caller does something different with it
- * than with a provider that blinked: the row that says the machine is
- * there is wrong for good, and the branches it held have to come from
- * somewhere else. A lookup that failed is never this.
+ * Not running, with no exit snapshot or stored image to boot from, so the row
+ * is wrong for good. A failed lookup is never this.
  */
 export class SandboxImageLost extends Error {
   readonly externalId: string;
@@ -69,10 +49,8 @@ export class SandboxImageLost extends Error {
 }
 
 /**
- * A provision failure that says which phase it died in and whose
- * fault it is, for the caller deciding whether another provider is
- * worth asking. The message is the cause's, and the cause's stdout
- * and stderr ride along, so a run record reads the same as before.
+ * Says which phase a provision died in and whose fault it is. Message, stdout
+ * and stderr are the cause's.
  */
 export class ProvisionFailure extends Error {
   readonly provider: SandboxHandle["provider"];
@@ -93,11 +71,7 @@ export class ProvisionFailure extends Error {
   }
 }
 
-/**
- * The ProvisionFailure behind an error, looking through the wrappers a
- * driver puts around one (a Modal machine it could not clean up wraps
- * the failure that made it give up).
- */
+/** Looks through the wrappers a driver puts around a ProvisionFailure. */
 export function findProvisionFailure(err: unknown): ProvisionFailure | null {
   for (let at: unknown = err, depth = 0; at instanceof Error && depth < 8; at = at.cause, depth += 1) {
     if (at instanceof ProvisionFailure) return at;
@@ -110,19 +84,12 @@ export function provisionBlame(err: unknown): ProvisionBlame | null {
   return findProvisionFailure(err)?.blame ?? null;
 }
 
-/**
- * git's words for a remote it could not reach at all. That is the
- * machine's network, not the repository, so it is the provider's.
- */
+/** git's words for an unreachable remote: the machine's network, so the provider's. */
 export const GIT_UNREACHABLE = /Could not resolve host|Connection timed out|Failed to connect to|Network is unreachable/i;
 
 /**
- * Whose fault a checkout script that exited is, from its exit code and
- * what git wrote. The project's only when git itself refused (a
- * repository that is not there, a credential it would not take, a
- * branch that is missing, a remote that answered with an error) and the
- * remote was reachable. A script with no exit code, or one that died
- * without git saying why, is the machine's.
+ * The project's only when git itself refused and the remote was reachable. No
+ * exit code, or a death git did not explain, is the machine's.
  */
 export function checkoutScriptBlame(exitCode: number | null | undefined, stderr: string): ProvisionBlame {
   if (exitCode === null || exitCode === undefined || exitCode < 0) return "provider";
@@ -135,21 +102,15 @@ export interface ProvisionSpec {
   onAcquired?: (handle: SandboxHandle) => Promise<void>;
   projectId: string;
   /**
-   * What this workspace is called: the stem of the container or sprite
-   * name, and the directory the worktrees live in.
-   *
-   * A card passes its feature id, which is what every machine already
-   * provisioned is named after. A swarm passes a key of its own. A
-   * driver only ever uses it as a name, so it is a key rather than an
-   * id of any one table: naming it after one board's rows would say
-   * the other board's machines belong to a card that does not exist.
+   * Stem of the container or sprite name and of the worktree directory: a
+   * card's feature id, or a swarm's own key.
    */
   workspaceKey: string;
   /** Host path of the git worktree to expose at workdir (docker/local). */
   hostWorkspacePath: string;
   /**
-   * Repositories to make available. Drivers with no host filesystem to
-   * mount (Sprites) clone these instead of using hostWorkspacePath.
+   * Drivers with no host filesystem (Sprites) clone these instead of using
+   * hostWorkspacePath.
    */
   repositories?: {
     name: string;
@@ -159,130 +120,65 @@ export interface ProvisionSpec {
     /** Trusted server-created bundle used when credentials cannot enter the sandbox. */
     seedBundle?: Buffer | undefined;
     /**
-     * A branch the remote does not have, and the commits that make it.
-     *
-     * A swarm's branch lives nowhere but the machine holding it: the
-     * merge queue lands onto it and nothing pushes until the swarm is
-     * finished. So a worker on a driver that clones from the remote
-     * cannot reach it, and a branch cut from the remote's default
-     * branch would have none of what the leaves before it landed: its
-     * agent writes against code the swarm has already moved past, and
-     * its branch conflicts with every one of them at the queue.
-     *
-     * This is that branch, exported from the machine that has it and
-     * carried in. It is an incremental bundle whose prerequisite is a
-     * commit on the base branch, so the seed above has to be fetched
-     * first, and `branch` is the name to give it here. `branch` on
-     * this repository is then cut from it rather than from the base.
+     * A swarm's unpushed branch as an incremental bundle. Its prerequisite is
+     * on the base branch, so the seed is fetched first, and `branch` is cut
+     * from it.
      */
     startBundle?: { branch: string; data: Buffer } | undefined;
   }[];
   /**
-   * Whether this sandbox may reach the network.
-   *
-   * "restricted" means the deployment's locked down network, which it
-   * must have configured; a driver that cannot honour it refuses to
-   * provision rather than quietly running with open egress. Absent
-   * means open, which is the default everywhere.
+   * A driver that cannot honour "restricted" refuses to provision rather than
+   * run with open egress. Absent means open.
    */
   network?: "open" | "restricted";
-  /**
-   * Extra paths to expose inside the sandbox. Used in local mode to
-   * share the user's own agent logins, so a subscription they already
-   * pay for works without a separate API key.
-   */
+  /** Local mode shares the user's own agent logins this way. */
   mounts?: { hostPath: string; containerPath: string; readOnly?: boolean }[];
   image?: string;
   /**
-   * The agent binaries this run must be able to spawn: the CLI of the
-   * agent about to start, and nothing else. Absent means all of them,
-   * which is what a caller that does not know asks for.
-   *
-   * A sprite is a bare machine that installs its CLIs on the way in,
-   * so every CLI named here is an installer on the critical path of
-   * the run that is waiting. The stage's own agent is one installer;
-   * the pipeline's whole set made a card's first stage wait for the
-   * agents of stages it had not reached. The Docker image ships all
-   * of them already, and the local driver runs whatever is on the
-   * developer's own PATH.
-   *
-   * Narrowing it cannot strand a run. Provisioning happens before
-   * every run, and a clone driver installs a named CLI that is absent
-   * from the PATH then: the sprite through its toolchain script, and
-   * Modal the same way inside a machine whose image did not carry it.
-   * So the next stage's agent, one swapped into a stage this morning,
-   * or one a person picks by hand arrives with the run that needs it.
+   * The CLI of the agent about to start; absent means all. Narrowing is safe
+   * because every run provisions first and a clone driver installs a named
+   * CLI that is missing.
    */
   agentBinaries?: readonly AgentBinary[];
   /**
-   * The agent binaries worth baking into a machine image: the card's
-   * whole pipeline. Absent means `agentBinaries`, then all of them.
-   *
-   * Only Modal reads it. Its CLIs come from an image built once per
-   * set and cached by name, so a wider set costs a new card nothing,
-   * and a machine whose network is locked cannot reach an installer
-   * later: what a later stage needs has to be there from the start.
+   * The pipeline's whole set, read only by Modal: its image is built once per
+   * set, and a locked machine cannot install later. Absent means
+   * `agentBinaries`.
    */
   imageAgentBinaries?: readonly AgentBinary[];
   env?: Record<string, string>;
-  /**
-   * Owning organization, stamped onto a Modal sandbox as a tag so the
-   * nightly sweep can tell one tenant's machines from another's.
-   */
+  /** Tagged onto a Modal sandbox so the nightly sweep can tell tenants apart. */
   organizationId?: string;
-  /**
-   * Hibernation image to start from. Set when the card's sandbox row
-   * is hibernated. Absent means a toolchain image, or an exit snapshot
-   * this process still holds.
-   */
+  /** Hibernation image to start from, when the sandbox row is hibernated. */
   imageRef?: string;
   /**
-   * The row was hibernated and no image id survived. The next start
-   * says it is a fresh clone when no exit snapshot can be read.
+   * The row was hibernated and no image id survived, so the next start may be
+   * a fresh clone.
    */
   missingSnapshot?: boolean;
   /**
-   * Hosts a restricted sandbox may open: the gateway, clone remotes,
-   * and model provider base URLs. The driver turns them into an
-   * allowlist. A restricted run with none, or with one that cannot be
-   * named, fails instead of opening the network.
+   * Hosts a restricted sandbox may open. A restricted run with none, or one
+   * that cannot be named, fails instead of opening the network.
    */
   allowedHosts?: string[];
   /**
-   * Called with a human readable line as provisioning advances: sandbox
-   * created, tools installed, repository cloned. Provisioning a cold
-   * sandbox takes minutes, and without these lines the run just reads
-   * "starting" with no way to tell progress from a hang. Drivers await
-   * each call so the lines land in order; a driver with nothing slow to
-   * report may ignore it.
-   *
-   * `step` marks the routine line of a step that is under way, which
-   * the next one replaces on screen. A line without it (a retry, a
-   * failure, a snapshot that was gone) is something to keep reading.
+   * Progress lines, awaited so they land in order. `step` marks a routine
+   * line the next one replaces on screen.
    */
   onProgress?: (message: string, options?: { step?: boolean }) => void | Promise<void>;
   /**
-   * Called when the toolchain script left CLIs off the PATH. The
-   * provision goes on, so this is how the failure reaches error
-   * tracking. A throw here does not fail the provision.
+   * CLIs the toolchain script left off the PATH, for error tracking. A throw
+   * here does not fail the provision.
    */
   onToolchainMissing?: (failure: ToolchainInstallFailure) => void | Promise<void>;
   /**
-   * Called as each phase of a provision finishes, with how long it
-   * took, so the wait can be broken down where it is measured. The
-   * install and the checkout can overlap on a cold machine, so the
-   * phases are not a partition of the provision. `installed` is true
-   * when the install phase ran an installer rather than finding the
-   * CLIs there. A throw here does not fail the provision.
+   * Phase timings. Install and checkout can overlap, so they do not sum to
+   * the provision. A throw here does not fail it.
    */
   onPhase?: (timing: ProvisionPhaseTiming) => void;
 }
 
-/**
- * How long a phase took, handed to the caller's metric. Shared by the
- * clone drivers so the two time and report a phase the same way. Never
- * the reason a provision fails.
- */
+/** Never the reason a provision fails. */
 export function reportProvisionPhase(
   spec: Pick<ProvisionSpec, "onPhase">,
   phase: ProvisionPhase,
@@ -297,11 +193,8 @@ export function reportProvisionPhase(
 }
 
 /**
- * Says, in the run's own transcript, which agent CLI an install left
- * off the PATH, and hands it to error tracking. One sentence and one
- * report for both clone drivers, so the next change to either is made
- * once. The provision goes on: the other agents still run, and the
- * next provision tries the install again.
+ * Names the missing CLI in the transcript and reports it. The provision goes
+ * on, and the next one retries the install.
  */
 export async function reportToolchainMissing(
   spec: Pick<ProvisionSpec, "onToolchainMissing">,
@@ -327,15 +220,10 @@ export interface ProvisionPhaseTiming {
 
 export interface ToolchainInstallFailure {
   missing: string[];
-  /** The toolchain script's stderr. */
   output: string;
 }
 
-/**
- * Why a command never started, said by the driver that knows: the
- * sandbox refused the connection that starts it (worth another try on
- * the same machine), or the machine was gone (it needs a new one).
- */
+/** "refused" is worth another try on the same machine; "gone" needs a new one. */
 export type SandboxNeverStarted = "refused" | "gone";
 
 export type ExecChunk =
@@ -346,19 +234,15 @@ export type ExecChunk =
       exitCode: number;
       cursor?: number;
       /**
-       * Set only by a driver that did not start the command at all.
-       * The caller reads this rather than the stderr before it, which
-       * carries whatever the process printed too.
+       * Set only by a driver that never started the command. Read this, not
+       * stderr, which the process can write.
        */
       neverStarted?: SandboxNeverStarted;
     };
 
 /**
- * What every driver writes to stderr when it stops an exec at
- * ExecOptions.timeoutMs. The stopped process usually dies without
- * saying why, so this line is the only record that the stop was ours,
- * and the server recognizes a run limit by it (isExecTimeout). One
- * wording, here, so a driver cannot reword it out from under that check.
+ * The server recognizes a run limit by this stderr line (isExecTimeout), so
+ * its wording lives here only.
  */
 export function execTimeoutMessage(timeoutMs: number): string {
   return `exec timeout: the command reached its ${Math.round(timeoutMs / 1000)} second limit`;
@@ -384,23 +268,16 @@ export interface ExecOptions {
   /** Aborting kills the process, which is how a run is cancelled. */
   signal?: AbortSignal;
   /**
-   * Lines to feed the process on stdin while it runs, for agents that
-   * hold a live session open. The iterable ending closes stdin, which
-   * is how such an agent is told the conversation is over. Only
-   * drivers that report supportsStdin honor this.
+   * Lines for a live session's stdin. The iterable ending closes stdin. Needs
+   * supportsStdin.
    */
   stdin?: AsyncIterable<string>;
   /** A stable run id enables Docker's durable output and reattachment. */
   sessionKey?: string;
   /**
-   * Extra command lines a sprite may list this process as.
-   *
-   * The sprite names a session by the process that is running, not by
-   * the argv that started it. A shell whose foreground command is
-   * `git bundle create /tmp/bento-export-....bundle` is listed as that
-   * git line, and a reattach that only looks for `sh` concludes the
-   * process is gone. Callers that know those lines pass them here.
-   * Other drivers ignore this.
+   * A sprite lists a session by its running process, not its argv, so a shell
+   * running `git bundle create ...` is listed as that line. Other drivers
+   * ignore this.
    */
   sessionCommands?: string[];
   /** Last output record committed to the transcript. Only used by attach. */
@@ -408,9 +285,8 @@ export interface ExecOptions {
 }
 
 /**
- * A push-driven line channel bridging "a message arrived" to a
- * process's stdin. The executor writes; the driver consumes it as the
- * ExecOptions.stdin iterable. One writer, one reader, tiny on purpose.
+ * The executor writes lines and the driver consumes them as
+ * ExecOptions.stdin. One writer, one reader.
  */
 export class LineChannel implements AsyncIterable<string> {
   private queue: string[] = [];
@@ -425,7 +301,6 @@ export class LineChannel implements AsyncIterable<string> {
     return true;
   }
 
-  /** No further lines: the process sees end-of-input. */
   end(): void {
     this.closed = true;
     this.notify?.();
@@ -456,7 +331,6 @@ export class LineChannel implements AsyncIterable<string> {
 export interface RepositoryBundle {
   /** Commit the feature branch started from inside the sandbox. */
   baseSha: string;
-  /** Commit produced by the agent. */
   headSha: string;
   /** Git bundle containing objects reachable from head but not base. */
   data: Buffer;
@@ -466,15 +340,13 @@ export interface RepositoryExportOptions {
   /** Stop issuing work when the caller loses access to the machine. */
   signal?: AbortSignal;
   /**
-   * Include every object reachable from HEAD rather than only the
-   * objects newer than baseSha. The merge queue uses this when its
-   * trusted checkout cannot read the sandbox's object store.
+   * Every object reachable from HEAD, for a merge queue checkout that cannot
+   * read the sandbox's object store.
    */
   selfContained?: boolean;
 }
 
 export interface RepositoryImportOptions {
-  /** Stop issuing work when the caller loses access to the machine. */
   signal?: AbortSignal;
   /** Branch that must be checked out and is allowed to move. */
   branch: string;
@@ -487,9 +359,9 @@ export type RepositoryImportOutcome =
   | { ok: false; reason: "moved" | "error"; detail: string };
 
 /**
- * One sandbox per feature. The sandbox is the security boundary: agents run
- * inside it with permission checks disabled, so drivers must never expose
- * the host Docker socket, host SSH keys, or host git config to the sandbox.
+ * The sandbox is the security boundary: agents run with permission checks
+ * disabled, so drivers must never expose the host Docker socket, SSH keys, or
+ * git config to it.
  */
 /** These describe recovery guarantees, not merely the presence of a method. */
 export interface SandboxPersistence {
@@ -524,46 +396,28 @@ export interface SandboxDriver {
   hibernate?(handle: SandboxHandle, options?: SandboxHibernateOptions): Promise<SandboxHibernateResult>;
   provider: SandboxHandle["provider"];
   /**
-   * Host drivers mount a worktree the server prepared. Clone drivers
-   * have no host filesystem and clone from cloneUrl or seedBundle.
+   * Host drivers mount a prepared worktree. Clone drivers clone from cloneUrl
+   * or seedBundle.
    */
   readonly workspace: "host" | "clone";
   /**
-   * What this driver's sandboxes cost, as a name rather than a number.
-   *
-   * A deployment that meters compute has to know which shape of machine
-   * an hour was spent on, and only the driver knows how it was
-   * configured. A name rather than cpus and megabytes because the
-   * meter's unit is a class of machine, not its dimensions: the price
-   * list has four sizes and the arithmetic belongs with the price list,
-   * not scattered across drivers.
-   *
-   * Absent means "unmetered", which is the honest answer for the local
-   * drivers: nobody is billed for a container on their own laptop.
+   * The machine class the compute meter prices. Absent means unmetered (local
+   * drivers).
    */
   readonly sandboxSize?: string;
   /** Whether exec honors ExecOptions.stdin. Live agent sessions need it. */
   supportsStdin?: boolean;
   provision(spec: ProvisionSpec): Promise<SandboxHandle>;
   /**
-   * Whether this driver can put a sandbox on a network with no route
-   * out. Read before provisioning, so an organization that asked for
-   * it is told plainly rather than silently given open egress.
+   * Read before provisioning, so a locked down organization is never silently
+   * given open egress.
    */
   readonly supportsRestrictedNetwork?: boolean;
   exec(handle: SandboxHandle, argv: string[], opts?: ExecOptions): AsyncIterable<ExecChunk>;
   /**
-   * Picks up a command a previous process started with exec and left
-   * running in the sandbox, so a server restart does not have to end
-   * the runs it was carrying. Sprite finds the running session by
-   * argv's first word. Docker finds its durable record by sessionKey,
-   * or without one the newest still running record of argv's first
-   * word, the way the other drivers look.
-   * cwd and env in opts are ignored because the live process already
-   * carries them. Resolves null when the sandbox answers but cannot
-   * find that session or record. A rejection means the question could
-   * not be answered and may be retried. Only drivers whose sandboxes
-   * outlive the server process implement this.
+   * Picks up a command a previous process left running: by sessionKey on
+   * Docker, else by argv's first word. Null means the sandbox answered and it
+   * is gone; a rejection means unanswered and may be retried.
    */
   attach?(
     handle: SandboxHandle,
@@ -571,65 +425,42 @@ export interface SandboxDriver {
     opts?: ExecOptions,
   ): Promise<AsyncIterable<ExecChunk> | null>;
   /**
-   * Which of these executables a sandbox here would actually have.
-   *
-   * Asked before a run rather than during one: picking a coding agent
-   * this machine cannot start is a mistake worth catching in the form,
-   * not at the end of a queued run. Null means the question could not
-   * be answered (no image built yet, daemon unreachable), which is
-   * different from "not installed" and must not be shown as it.
+   * Asked before a run. Null means unanswerable (no image, no daemon), which
+   * must not be shown as "not installed".
    */
   checkTools?(binaries: readonly string[], image?: string): Promise<Record<string, boolean> | null>;
   /**
-   * Free bytes on the disk the sandboxes write to, as seen from inside
-   * one, when the driver runs them in a local VM whose disk can fill
-   * apart from the host's. Null when no sandbox is running to ask.
+   * Free bytes on the sandboxes' disk as seen from inside one, for a local VM
+   * that can fill apart from the host. Null when none is running.
    */
   freeDiskBytes?(): Promise<number | null>;
   destroy(handle: SandboxHandle): Promise<void>;
   /**
-   * Whether the machine is still there.
-   *
-   * `destroy` is best effort on every driver, so on its own it cannot
-   * tell "gone" from "the API was unreachable for a moment". Anything
-   * that reaps sandboxes has to be able to check, because the failure
-   * it is preventing is a machine that goes on being billed with
-   * nobody looking for it. Absent on drivers where nothing accrues.
+   * `destroy` is best effort, so a reaper needs this to tell "gone" from an
+   * unreachable API.
    */
   exists?(handle: SandboxHandle): Promise<boolean>;
   /**
-   * Whether the machine is up, so an agent inside it can still be alive.
-   * False only when the provider answered that it is stopped or gone; a
-   * lookup that fails throws, because a reaper reads false as "the agent
-   * is dead" and closes its run.
+   * False only when the provider answered stopped or gone. A failed lookup
+   * throws, because a reaper reads false as a dead agent.
    */
   running?(handle: SandboxHandle): Promise<boolean>;
   /**
-   * Point-in-time snapshot of the sandbox, taken before an agent runs so
-   * its changes can be undone wholesale. Only drivers that can restore
-   * implement this; the Docker driver relies on git instead.
+   * Taken before an agent runs so its changes can be undone. Docker relies on
+   * git instead.
    */
   snapshot?(handle: SandboxHandle, label: string): Promise<string>;
   restore?(handle: SandboxHandle, snapshotId: string): Promise<void>;
   /**
-   * Boots a hibernated machine again from its hibernation image, so a
-   * caller that is not a run (the merge queue, a worker reading the
-   * swarm's branch) can exec in it. `booted` is false when one was
-   * already running. `imageRef` is the image it was booted from when
-   * that is not the one on the handle, for the row to record. Throws
-   * when no image of the workspace survives, because a fresh machine
-   * has none of the branches the caller came for. Absent on drivers
-   * whose machines wake on their own.
+   * Boots a hibernated machine so a caller that is not a run can exec in it.
+   * `imageRef` is the image booted from when not the handle's. Throws when no
+   * image of the workspace survives.
    */
   wake?(
     handle: SandboxHandle,
     options?: { organizationId?: string | null },
   ): Promise<{ booted: boolean; imageRef?: string }>;
-  /**
-   * Exports committed work without putting a remote credential inside
-   * the sandbox. Drivers whose repositories live on the host do not
-   * need this; publishing can read their worktrees directly.
-   */
+  /** Exports committed work without putting a remote credential in the sandbox. */
   exportRepository?(
     handle: SandboxHandle,
     repositoryName: string,
@@ -637,9 +468,8 @@ export interface SandboxDriver {
     options?: RepositoryExportOptions,
   ): Promise<RepositoryBundle | null>;
   /**
-   * Fast-forwards a repository inside the sandbox from a trusted
-   * server-created bundle. Implementations must compare HEAD with
-   * expectedHeadSha and must never force the branch.
+   * Fast-forwards from a trusted server-created bundle. Must compare HEAD
+   * with expectedHeadSha and never force the branch.
    */
   importRepository?(
     handle: SandboxHandle,

@@ -1,12 +1,9 @@
 import type { ExecChunk, SandboxDriver, SandboxHandle } from "@bento/sandbox";
 
 /**
- * What a task's machine held when a new run was about to start in it.
- *
- * "none": no agent of this command was still running. "stopped": one
- * was, and it is gone now. "running": one was, and it could not be
- * stopped, or the sandbox could not say, so a second agent must not
- * be started beside it.
+ * What a task's machine held before a new run: "none", "stopped" (one was
+ * running and is gone), or "running" (it could not be stopped or the sandbox
+ * could not say, so no second agent may start).
  */
 export type LeftoverAgent = "none" | "stopped" | "running" | "unanswered";
 
@@ -14,27 +11,10 @@ export type LeftoverAgent = "none" | "stopped" | "running" | "unanswered";
 export const LEFTOVER_AGENT_STOP_MS = 30_000;
 
 /**
- * Stops an agent an earlier run of the same task left running in its
- * machine, before another one is started there.
- *
- * One task, one agent, is what the database enforces, but only over
- * run rows. A restart that could not reattach closes its run as
- * interrupted and leaves the process alone, so the agent can go on
- * committing to the task's branch while the row says nothing is
- * running, and the next run would start a second agent beside it.
- * Only a task's own machine is asked, because nothing else ever runs
- * an agent there: a machine shared by several runs could hold one
- * that is legitimately still working.
- *
- * The same door a resume uses: attach finds the session by the
- * command, and aborting the attached stream kills it on every driver
- * that has attach. A second attach then confirms nothing is left.
- * Every command an earlier run of the task could have started is
- * asked about, because a leaf reassigned to another agent leaves the
- * old one's process under another name. A question the sandbox could
- * not answer, after a few tries, counts as "running": better a run
- * that waits for the coordinator to try again than two agents on one
- * branch.
+ * Stops an agent an earlier run of the task left in its machine: a restart
+ * that could not reattach closes the run row but not the process. Attach
+ * finds the session by command, abort kills it, a second attach confirms. No
+ * answer counts as "running".
  */
 export async function stopLeftoverAgent(
   driver: Pick<SandboxDriver, "attach">,
@@ -52,12 +32,7 @@ export async function stopLeftoverAgent(
   return stopped ? "stopped" : "none";
 }
 
-/**
- * How many times a question the sandbox could not answer is asked
- * again before it counts as "running". A provider blip at the start
- * of a run would otherwise fail it, and three of those in a row hand a
- * healthy task to the planner.
- */
+/** Retries before no answer counts as "running", to ride out a provider blip. */
 const ATTACH_ATTEMPTS = 3;
 
 async function stopOne(
@@ -72,9 +47,8 @@ async function stopOne(
     () => driver.attach(handle, argv, { signal: controller.signal, timeoutMs: stopMs }),
     options.attachRetryMs ?? 2_000,
   );
-  // A listing that never answers is not an agent that refused to stop.
-  // Said apart from that, so the run record names the sandbox rather
-  // than a process that was not shown to be there.
+  // A listing that never answers is reported apart from an agent that refused
+  // to stop, so the run record names the sandbox.
   if (stream === "listing-timeout") return "unanswered";
   if (stream === "unanswered") return "running";
   if (!stream) return "none";
@@ -86,7 +60,6 @@ async function stopOne(
   if (again === "listing-timeout") return "unanswered";
   if (again === "unanswered") return "running";
   if (!again) return "stopped";
-  // Still there: let go of the connection and say so.
   void Promise.resolve(again[Symbol.asyncIterator]().return?.()).catch(() => {});
   return "running";
 }
@@ -99,8 +72,8 @@ async function attachWithRetry(
     try {
       return await attach();
     } catch (err) {
-      // The session listing itself is bounded. Waiting out the same
-      // black hole three more times only holds the worker slot.
+      // The session listing is already bounded, so a timeout is not retried:
+      // that would only hold the worker slot.
       if (sessionListTimedOut(err)) return "listing-timeout";
       if (attempt >= ATTACH_ATTEMPTS) return "unanswered";
       await new Promise((resolve) => setTimeout(resolve, retryMs));
@@ -108,12 +81,11 @@ async function attachWithRetry(
   }
 }
 
-/** The sprite driver's bound on listSessions. The message is its own. */
+/** The sprite driver's bound on listSessions, matched by its message. */
 function sessionListTimedOut(err: unknown): boolean {
   return err instanceof Error && /listing sessions did not finish within/.test(err.message);
 }
 
-/** Reads a stream until its exit, for at most `ms`. True when it exited. */
 async function drainUntilExit(stream: AsyncIterable<ExecChunk>, ms: number): Promise<boolean> {
   const iterator = stream[Symbol.asyncIterator]();
   let timer: NodeJS.Timeout | undefined;
@@ -128,7 +100,6 @@ async function drainUntilExit(stream: AsyncIterable<ExecChunk>, ms: number): Pro
   })().catch(() => false);
   const exited = await Promise.race([read, timedOut]);
   clearTimeout(timer);
-  // Let go of a connection that never reached its exit.
   if (!exited) void Promise.resolve(iterator.return?.()).catch(() => {});
   return exited;
 }

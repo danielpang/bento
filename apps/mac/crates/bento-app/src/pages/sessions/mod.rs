@@ -1,5 +1,5 @@
-//! The Sessions page: every agent conversation in the open project, one opened beside the list
-//! at reading width, and a composer that starts an agent with no stage.
+//! The Sessions page: every agent conversation in the open project, and a
+//! composer that starts an agent with no stage.
 
 mod scenes;
 mod view;
@@ -52,7 +52,6 @@ pub enum Pane {
 
 pub use crate::screens::card::stop::StopDoes;
 
-/// One conversation, open beside the list.
 pub struct Open {
     pub feature: String,
     pub detail: Option<FeatureDetail>,
@@ -60,7 +59,6 @@ pub struct Open {
     pub error: Option<String>,
     pub deleted: bool,
     pub transcript: Transcript,
-    /// The run whose stream this page holds.
     pub streaming: Option<String>,
     pub turn: Turn,
     pub questions: Questions,
@@ -68,7 +66,6 @@ pub struct Open {
     pub live_tokens: u64,
     pub composer: TextEdit,
     pub busy: bool,
-    /// What the last send or stop said went wrong.
     pub problem: Option<String>,
     pub changes: Option<FeatureChanges>,
     pub pane: Pane,
@@ -326,7 +323,6 @@ pub fn open_session(s: &mut State, feature: &str) {
     s.conn.spawn(|c| Msg::CanPublish(c.github_status().ok().map(|g| g.can_publish)));
 }
 
-/// Pushes the branch and opens or updates its pull requests, as the card's Create PR does.
 pub fn publish(s: &mut State) {
     let Some(o) = s.sessions.open.as_mut() else { return };
     if o.publishing || o.publish_refusal().is_some() {
@@ -665,8 +661,8 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// Every card's newest run, as the board last fetched it. The board stream refetches on every
-/// run change, so this moving is the signal to refresh the list without a second stream.
+/// Every card's newest run, as the board last fetched it. A change here is
+/// the signal to refresh the list without a second stream.
 fn board_signature(s: &State) -> u64 {
     let mut h = DefaultHasher::new();
     for c in s.lanes.iter().flat_map(|l| &l.cards) {
@@ -735,7 +731,6 @@ pub fn initials(name: &str) -> String {
     if s.is_empty() { "A".into() } else { s }
 }
 
-/// A run's status as a phrase, as the console says it.
 pub fn run_words(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Queued => "waiting to start",

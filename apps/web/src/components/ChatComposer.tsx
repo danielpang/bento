@@ -1,18 +1,10 @@
 import { useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from "react";
 import { StopButton } from "./IconButtons.js";
 
-/**
- * How tall the composer may grow, in pixels, before it scrolls.
- * Long enough to read a wrapped paragraph, short enough that it
- * cannot eat the transcript above it.
- */
+/** How tall the composer may grow, in pixels, before it scrolls. */
 export const COMPOSER_MAX_HEIGHT = 160;
 
-/**
- * A long line used to vanish into a one-line field. Height is reset
- * before it is measured, or the box could only ever grow; past the
- * cap it scrolls rather than pushing the transcript off the screen.
- */
+/** Height is reset before measuring, or the box could only grow. */
 export function growComposer(el: HTMLTextAreaElement | null): void {
   if (!el) return;
   el.style.height = "auto";
@@ -42,12 +34,9 @@ export function SendMark() {
 }
 
 /**
- * The one-line composer the card conversation uses: the field, Stop
- * beside it while the agent works, and Send. Enter sends, Shift+Enter
- * is the newline, and the field grows with the text up to a cap.
- *
- * Shared with the swarm board so a planner's and a worker's
- * conversation read exactly like a card's.
+ * The one-line composer: the field, Stop while the agent works, and Send.
+ * Enter sends, Shift+Enter is a newline. Shared by the card conversation and
+ * the swarm board.
  */
 export function ChatComposer({
   value,
@@ -64,7 +53,6 @@ export function ChatComposer({
   value: string;
   onChange: (next: string) => void;
   onSend: () => void;
-  /** Present while an agent is working: shows Stop beside the field. */
   onStop?: (() => void) | undefined;
   placeholder: string;
   ariaLabel: string;

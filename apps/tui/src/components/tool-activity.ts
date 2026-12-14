@@ -72,7 +72,7 @@ function resultText(value: unknown): string {
   return Object.keys(out).length ? fields(out) : printable(value);
 }
 
-/** Read persisted raw envelopes too, so old transcripts gain the same useful descriptions. */
+/** Reads persisted raw envelopes too, so old transcripts get the same descriptions. */
 export function toolActivity(event: Extract<AgentEvent, { type: "tool" }>): ToolActivity {
   const raw = record(event.raw);
   const cursor = record(record(raw.tool_call)[event.name]);

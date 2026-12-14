@@ -1,21 +1,11 @@
 /**
- * The board mascots, drawn the way the explainer videos draw them.
- *
- * A port of the video kit's sketch primitives (the explainer-video
- * skill's kit.js) from canvas calls to SVG path data: outlines are point
- * lists jittered a little and stroked twice, the second pass thinner;
- * bodies are filled flat and then hatched with short diagonal strokes;
- * the ground is a scribble of short dashes. The videos re-roll the
- * jitter eight times a second so the ink "boils"; here a few frames are
- * computed once and the stylesheet steps through them.
- *
- * Pure and seeded, so the same frames come out on every render and the
- * markup is stable between server and client.
+ * The board mascots as the explainer videos draw them: the video kit's sketch
+ * primitives (kit.js) ported to SVG path data. Pure and seeded, so markup is
+ * stable between server and client.
  */
 
 type Pt = [number, number];
 
-/** An ink stroke: path data and its width. */
 export interface InkStroke { d: string; width: number }
 
 /** One boil frame of one piece: its outline strokes and its hatching. */
@@ -103,11 +93,7 @@ function hatch(pts: Pt[], density: number, len: number, r: ReturnType<typeof rng
   return out.join("");
 }
 
-/**
- * One mascot at (cx, cy) and scale s, in the video's geometry: the
- * orange square 88 by 88, the blue rectangle 124 by 64, both standing
- * with their feet 62 below the centre, two legs, two arms, dot eyes.
- */
+/** One mascot: orange 88 by 88, blue 124 by 64, feet 62 below the centre (cx, cy). */
 export function sketchMascot(kind: "orange" | "blue", cx: number, cy: number, s: number, seed: number, pose: "standing" | "sitting" = "standing"): SketchedMascot {
   const blue = kind === "blue";
   const bw = blue ? 124 : 88, bh = blue ? 64 : 88, top = 44 - bh;
@@ -135,11 +121,7 @@ export function sketchMascot(kind: "orange" | "blue", cx: number, cy: number, s:
   };
 }
 
-/**
- * A speech bubble as the video's prompt bubbles are drawn: a rounded
- * box and a tail, filled with paper and outlined in ink. The tail runs
- * from the box's bottom edge at tailX down to the point (tipX, tipY).
- */
+/** A paper and ink bubble; the tail runs from (tailX, box bottom) to (tipX, tipY). */
 export function sketchBubble(
   box: { x: number; y: number; w: number; h: number },
   tail: { x: number; tipX: number; tipY: number },

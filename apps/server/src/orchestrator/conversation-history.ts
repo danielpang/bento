@@ -2,12 +2,7 @@ import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { agentRuns, runEvents, type Db } from "@bento/db";
 import { compactTranscript, type ConversationTurn } from "@bento/core";
 
-/**
- * The spoken turns of a card's work, oldest first, excluding a run
- * that is still being assembled (its follow-up is the new prompt, not
- * history). Judge transcripts stay out: they are a verdict, not a
- * conversation the next agent should continue.
- */
+/** A card's spoken turns, oldest first. No judge transcripts or assembling run. */
 export async function loadConversationTurns(
   db: Db,
   featureId: string,
@@ -38,10 +33,7 @@ export async function loadConversationTurns(
   return turns;
 }
 
-/**
- * Compacted history for a follow-up that cannot resume a CLI session.
- * Empty when there is nothing to carry, so callers can pass it through.
- */
+/** Compacted history for a follow-up that cannot resume a CLI session, or empty. */
 export async function compactedConversation(
   db: Db,
   featureId: string,

@@ -16,10 +16,7 @@ import { driverForSandbox } from "./sandbox-driver.js";
 import { modalNetworkForProject, organizationRestrictsNetwork } from "./sandbox-network.js";
 import { ACTIVE_RUN_STATUSES } from "./start-run.js";
 
-/**
- * How long a landing in flight counts as using its machines. A real
- * landing, checks included, finishes well inside it.
- */
+/** How long a landing in flight counts as using its machines. */
 export const LANDING_ACTIVITY_MAX_MS = 30 * 60 * 1000;
 
 /** Queued when a Modal run finishes. Fires after the warm window. */
@@ -31,15 +28,12 @@ export const MODAL_SWEEP_QUEUE = "sandbox.modal-sweep";
 export { MODAL_WARM_WINDOW_MS };
 
 /**
- * A sandbox is tagged at create, and the row is inserted only after
- * every repository clone. Two clones at the per-repo budget, plus the
- * rest of setup, outlast a 15 minute grace: the sweep was destroying
- * machines that were still being provisioned. An active run is spared
- * regardless of age.
+ * The row is inserted only after every repository clone, so the grace
+ * outlasts two clones plus setup. An active run is spared at any age.
  */
 export const MODAL_SWEEP_GRACE_MS = 2 * MODAL_REPO_PREPARE_TIMEOUT_MS + 15 * 60 * 1000;
 
-/** Queue a hibernation after the warm window. A duplicate job is safe: the worker skips a row that is already hibernated. */
+/** Queues a hibernation after the warm window. A duplicate job is harmless. */
 export async function armSandboxHibernation(
   ctx: AppContext,
   sandboxId: string,
@@ -60,26 +54,15 @@ export async function armSandboxHibernation(
 }
 
 /**
- * How much of the warm window this row still has, counted from the
- * last time something used the machine. Zero once it has passed, or
- * when nothing ever stamped the row.
- *
- * Asked because a job is not armed only by the finish it belongs to.
- * A job that found a run still going arms another, five minutes from
- * whenever it happened to fire, and that one can land seconds after
- * the run ends. Production saw a swarm worker hibernated thirty five
- * seconds after it reported, while its branch was waiting to land.
+ * The warm window left since the machine's last use; zero when never stamped.
+ * A re-armed job can otherwise fire seconds after a run ends.
  */
 export function warmWindowLeftMs(lastUsedAt: Date | null, now: number = Date.now(), idleMs = MODAL_WARM_WINDOW_MS): number {
   if (!lastUsedAt) return 0;
   return Math.max(0, lastUsedAt.getTime() + idleMs - now);
 }
 
-/**
- * A skip is only safe when some later finish will arm the job.
- * A busy row, or a row with a run still going, will not, so the job
- * is armed again. Hibernated and destroyed rows have nothing to stop.
- */
+/** Re-arm on a skip that no later finish will arm: a busy row, or a run still going. */
 function shouldRearmHibernation(
   row: { provider: string; status: string },
   activeRun: boolean,
@@ -91,12 +74,9 @@ function shouldRearmHibernation(
 }
 
 /**
- * A run that is queued, starting, or running on this machine's workspace.
- *
- * A card is matched by its feature. A swarm is matched by the swarm,
- * and a worker by its task, so hibernating one leaf does not wait on
- * the planner and hibernating the planner does not wait on a leaf.
- * A swarm's machines also count a landing that is being performed.
+ * A run queued, starting, or running on this machine's workspace: by feature
+ * for a card, swarm for a swarm, task for a worker. A swarm's machines also
+ * count a landing in flight.
  */
 async function workspaceHasActiveRun(
   db: { select: AppContext["db"]["select"] },
@@ -124,11 +104,8 @@ async function workspaceHasActiveRun(
       .limit(1);
     if (rows.length > 0) return true;
     /*
-     * A landing in flight is using the machine as much as a run is:
-     * it exports from the worker's, imports into the swarm's, and runs
-     * the swarm's checks there, which can outlast the warm window. A
-     * landing that woke the machine would otherwise have it stopped
-     * under its own checks.
+     * A landing in flight uses both machines as a run does, and can outlast
+     * the warm window.
      */
     const landings = await db
       .select({ id: swarmLandings.id })
@@ -137,8 +114,8 @@ async function workspaceHasActiveRun(
         and(
           eq(swarmLandings.swarmId, row.swarmId),
           eq(swarmLandings.status, "landing"),
-          // A row whose job died says "landing" forever. Past this it
-          // is not keeping anybody's machine awake until the 24 hour cap.
+          // A row whose job died says "landing" forever, so past this age it
+          // no longer counts.
           gt(swarmLandings.startedAt, new Date(Date.now() - LANDING_ACTIVITY_MAX_MS)),
           ...(row.swarmTaskId ? [eq(swarmLandings.taskId, row.swarmTaskId)] : []),
         ),
@@ -149,13 +126,7 @@ async function workspaceHasActiveRun(
   return false;
 }
 
-/**
- * Whether the hibernation job should leave this row alone.
- *
- * A run that is queued, starting, or running still needs the machine.
- * A row that is already hibernated or destroyed has nothing to snapshot.
- * Anything that is not Modal is not this job's.
- */
+/** Whether hibernation should skip this row: still in use, already down, or not Modal. */
 export function hibernateShouldSkip(
   row: { provider: string; status: string } | null | undefined,
   activeRun: boolean,
@@ -168,9 +139,8 @@ export function hibernateShouldSkip(
 }
 
 /**
- * A Modal run that just finished stays warm for five minutes, then
- * this job snapshots it. The row moves to ready now, so the next run
- * in that window sees a live machine and sets it back to busy.
+ * A finished Modal run stays warm for five minutes, then is snapshotted. The
+ * row is ready meanwhile, so the next run sees a live machine.
  */
 export async function scheduleSandboxHibernation(ctx: AppContext, runId: string): Promise<void> {
   const [row] = await ctx.db
@@ -193,8 +163,8 @@ export async function scheduleSandboxHibernation(ctx: AppContext, runId: string)
     await armSandboxHibernation(ctx, row.sandboxId);
     return;
   }
-  // The row was already ready: this finish would otherwise arm nothing,
-  // and the machine would run until the 24 hour cap.
+  // The row was already ready: arm the job anyway, or the machine runs until
+  // the 24 hour cap.
   const [current] = await ctx.db
     .select({ status: sandboxes.status, provider: sandboxes.provider })
     .from(sandboxes)
@@ -206,11 +176,8 @@ export async function scheduleSandboxHibernation(ctx: AppContext, runId: string)
 }
 
 /**
- * Snapshot, then stop, unless a run has already taken the machine.
- *
- * The feature lock is held across the stop. A start during the snapshot
- * is left running, and a later job is armed. A missing exit snapshot
- * clears the stored image, so the next start says it is a fresh clone.
+ * Snapshot, then stop, unless a run took the machine. The lock is held across
+ * the stop. A missing exit snapshot clears the stored image.
  */
 export async function hibernateSandbox(ctx: AppContext, sandboxId: string, generation?: number): Promise<void> {
   const [row] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.id, sandboxId)).limit(1);
@@ -220,12 +187,8 @@ export async function hibernateSandbox(ctx: AppContext, sandboxId: string, gener
   const idleMs = driver.persistence?.idleMs ?? MODAL_WARM_WINDOW_MS;
   const active = await workspaceHasActiveRun(ctx.db, row);
   /*
-   * Busy with nothing running in it: the finish that would have moved
-   * the row to ready never did (a run closed by a path that skips it,
-   * a process that died between the two writes). Re-arming on "busy"
-   * alone did so every five minutes forever, and the machine ran to
-   * Modal's cap and started again. Nothing is using it, so it is
-   * ready from now and gets a whole warm window, as a finish gives.
+   * Busy with nothing running: the finish that makes the row ready never ran.
+   * It is ready from now, with a whole warm window.
    */
   if (row.status === "busy" && !active) {
     const [released] = await ctx.db
@@ -238,8 +201,7 @@ export async function hibernateSandbox(ctx: AppContext, sandboxId: string, gener
       await armSandboxHibernation(ctx, row.id);
       return;
     }
-    // Something else moved the row first. Whatever it is now, the
-    // next job decides with fresh eyes.
+    // Something else moved the row first; the next job decides.
     await armSandboxHibernation(ctx, row.id);
     return;
   }
@@ -264,11 +226,9 @@ export async function hibernateSandbox(ctx: AppContext, sandboxId: string, gener
       finish: async (apply) => {
         let wrote = false;
         await ctx.db.transaction(async (tx) => {
-          // The same lock startRunIfIdle takes, held across the stop,
-          // so a start either waits until the machine is down or is
-          // already visible here and is left running. A card locks its
-          // feature. A swarm locks the swarm row, which is the lock a
-          // swarm start takes.
+          // The lock startRunIfIdle takes, held across the stop, so a start
+          // either waits until the machine is down or is seen here and left
+          // running. A card locks its feature, a swarm its swarm row.
           if (row.featureId) {
             await tx.execute(sql`select id from features where id = ${row.featureId} for update`);
           } else if (row.swarmId) {
@@ -282,9 +242,8 @@ export async function hibernateSandbox(ctx: AppContext, sandboxId: string, gener
             .limit(1);
           const stillActive = await workspaceHasActiveRun(tx, row);
           if (!current || current.generation !== row.generation || current.status !== "ready" || stillActive) return;
-          // Something read from the machine during the snapshot (a
-          // worker start, a landing, a push stamp the row as they
-          // begin), so its warm window starts again from there.
+          // Something read from the machine during the snapshot, so its warm
+          // window restarts from there.
           if (warmWindowLeftMs(current.lastUsedAt, Date.now(), idleMs) > 0) return;
           if (await sandboxHasUsage(tx, row.id)) return;
           const imageId = await sandboxOperation(ctx, { projectId: row.projectId, workspaceKey: row.id, provider: row.provider, action: "hibernate",
@@ -320,16 +279,9 @@ export async function hibernateSandbox(ctx: AppContext, sandboxId: string, gener
 }
 
 /**
- * The machine a row names is gone for good, and the row now says so.
- *
- * Thrown by the wake paths when the provider answered that the machine
- * is not there (a sprite that no longer exists) or that nothing of it
- * can be booted again (a Modal box that stopped with no snapshot left).
- * A lookup that failed is never this: a machine marked destroyed while
- * it still exists is a branch nobody can reach and a machine nobody is
- * looking for. The caller reads its rows again and takes the path it
- * already has for a machine that is gone: a worker's pushed branch, the
- * swarm's branch from GitHub, or a refusal that says the work is lost.
+ * The machine a row names is gone for good (a sprite that no longer exists, a
+ * Modal box with no snapshot), and the row says so. Never thrown for a failed
+ * lookup. The caller takes its gone path.
  */
 export class SandboxGone extends Error {
   readonly sandboxId: string;
@@ -343,12 +295,7 @@ export class SandboxGone extends Error {
   }
 }
 
-/**
- * Marks a row destroyed because its machine is gone, only if the row
- * still names the machine that was found gone. The swarm's own row is
- * reused by an upsert when its machine is made again, so a row that
- * moved on meanwhile names a new machine and is left alone.
- */
+/** Marks a row destroyed only if it still names the machine found gone. */
 async function markSandboxGone(
   ctx: AppContext,
   row: Pick<typeof sandboxes.$inferSelect, "id" | "status" | "externalId" | "provider">,
@@ -370,24 +317,10 @@ async function markSandboxGone(
 }
 
 /**
- * Boots a hibernated machine again for something that is not a run.
- *
- * The merge queue reads a worker's branch out of the worker's machine
- * and lands it in the swarm's, and a new worker reads the swarm's
- * branch out of the swarm's machine. Either can find the machine
- * hibernated: a planner that takes longer than the warm window to
- * review a report, a landing a person retries an hour later. Reading
- * the row as "not destroyed" and exec'ing into it failed with "is not
- * running", which the landing took for a moved branch until it ran
- * out of attempts.
- *
- * The row records the image the machine was booted from, which the
- * driver may have taken over the stored one, and goes back to ready
- * through markSandboxAwake. `network` is what the machine's runs would
- * have been given, because a run in the warm window reuses it as it
- * is. A row reaped while the machine was booting has the new machine
- * destroyed again, because nothing else would ever find it. A machine
- * with no snapshot left to boot from is gone, and its row says so.
+ * Boots a hibernated machine for a reader that is not a run. Records the
+ * image booted from and returns to ready through markSandboxAwake, with the
+ * `network` its runs would get. A row reaped during the boot has the new
+ * machine destroyed. No snapshot left means gone.
  */
 export async function wakeHibernatedSandbox(
   ctx: AppContext,
@@ -414,11 +347,9 @@ export async function wakeHibernatedSandbox(
 }
 
 /**
- * Asks a driver that boots machines to make sure this one is running.
- * A machine with nothing left to boot from has its row marked
- * destroyed, and SandboxGone says so; any other failure is thrown as
- * it came, because a provider that blinked is not a machine that is
- * gone.
+ * Makes sure a bootable machine is running. With nothing to boot from, the
+ * row is marked destroyed and SandboxGone thrown; other failures are
+ * rethrown.
  */
 async function wakeOrMarkGone(
   ctx: AppContext,
@@ -444,15 +375,9 @@ async function wakeOrMarkGone(
 }
 
 /**
- * A row that says ready or busy, on a driver that boots machines,
- * whose machine may have stopped underneath it: Modal ends every
- * sandbox at its 24 hour cap, and a box can be terminated outside
- * Bento. The row would say live forever and every exec would fail.
- *
- * The driver answers cheaply when the box is running. When it had
- * stopped, it is booted from its exit snapshot or its stored image,
- * the row records the image and is ready again, and the hibernation
- * schedule is armed so the booted machine is not left to the cap.
+ * A ready or busy row whose box may have stopped (Modal's 24 hour cap, an
+ * outside termination): booted again from its snapshot or image, and
+ * hibernation is re-armed.
  */
 async function wakeStoppedSandbox(
   ctx: AppContext,
@@ -483,10 +408,8 @@ async function wakeStoppedSandbox(
 }
 
 /**
- * On a driver whose machines wake on their own (a sprite), whether the
- * machine is there at all. Only a definite "no" marks the row: a
- * lookup that failed leaves it, and the exec that follows says what
- * went wrong.
+ * Whether a self-waking machine (a sprite) exists. Only a definite "no" marks
+ * the row.
  */
 async function confirmSandboxExists(
   ctx: AppContext,
@@ -506,12 +429,7 @@ async function confirmSandboxExists(
   throw new SandboxGone(row);
 }
 
-/**
- * A row that is about to be read from, stamped as used now, so the
- * hibernation job does not stop the machine under the read: its
- * finish, under the row's lock, leaves a machine whose warm window
- * this restarted. False when the row was no longer ready.
- */
+/** Stamps a ready row as used so hibernation does not stop it. False when not ready. */
 async function touchReadySandbox(ctx: AppContext, sandboxId: string): Promise<boolean> {
   const [updated] = await ctx.db
     .update(sandboxes)
@@ -522,13 +440,9 @@ async function touchReadySandbox(ctx: AppContext, sandboxId: string): Promise<bo
 }
 
 /**
- * A hibernated row whose machine was booted again outside a run.
- *
- * Ready, stamped, and on the hibernation schedule, which is where a
- * run that just finished leaves a machine, so a booted machine is not
- * left running to the 24 hour cap. False when the row was no longer
- * hibernated, so the caller can tell a reap or a run took it first.
- * `db` is the caller's, which for a route is its tenant transaction.
+ * Marks a machine booted outside a run as ready, stamped and scheduled to
+ * hibernate. False when a reap or a run took the row first. `db` may be a
+ * tenant transaction.
  */
 export async function markSandboxAwake(
   db: Pick<AppContext["db"], "update">,
@@ -547,26 +461,10 @@ export async function markSandboxAwake(
 }
 
 /**
- * Makes sure a swarm's machine, or one of its workers', is there and
- * running before something that is not a run reads from it, with the
- * network its own runs get.
- *
- * On a driver that boots machines (Modal), a hibernated machine is
- * woken, and so is a ready or busy one whose box stopped underneath
- * its row. A ready row is stamped as used first, so the hibernation
- * job does not stop it during the read; one that was hibernated just
- * before the stamp is woken instead. On a driver whose machines wake
- * on their own (a sprite), the machine is only asked to exist.
- * Either way, a machine that is gone for good is marked destroyed and
- * SandboxGone is thrown, so the caller can take its gone path rather
- * than exec into nothing.
- *
- * `profileId` is the agent whose runs use the machine: the planner's
- * for the swarm's own, the leaf's for a worker's. An organization
- * that restricts the network has its allowlist built from that
- * agent's hosts, as provision would; with no such agent a hibernated
- * machine is not booted at all, rather than booted with the network
- * open, and a running one is used as it is.
+ * Makes sure a swarm's or worker's machine is running before a reader that is
+ * not a run uses it. Modal: woken if hibernated or stopped, and stamped as
+ * used. Sprite: only asked to exist. Gone for good: marked destroyed,
+ * SandboxGone thrown. `profileId` names the agent whose network it gets.
  */
 export async function wakeSwarmSandbox(
   ctx: AppContext,
@@ -575,7 +473,6 @@ export async function wakeSwarmSandbox(
   profileId: string | null,
 ): Promise<void> {
   if (row.status === "destroyed") throw new SandboxGone(row);
-  // A run is making this machine; there is nothing to wake yet.
   if (row.status === "provisioning") return;
   const driver = driverForSandbox(ctx.drivers, row, ctx);
   if (!driver.wake) {
@@ -606,11 +503,7 @@ export async function wakeSwarmSandbox(
   }
 }
 
-/**
- * The network a swarm machine's own runs get, or null when it cannot
- * be built: the organization restricts the network and the agent the
- * machine was made for is gone.
- */
+/** The network a swarm machine's runs get, or null when it cannot be built. */
 async function swarmSandboxNetwork(
   ctx: AppContext,
   swarm: Pick<typeof swarms.$inferSelect, "projectId" | "organizationId">,
@@ -629,22 +522,12 @@ async function swarmSandboxNetwork(
   return (await organizationRestrictsNetwork(ctx, swarm.organizationId)) ? null : {};
 }
 
-/** A tag that can be compared with a uuid column. A swarm's is its workspace key, which cannot. */
+/** A tag comparable with a uuid column. A swarm's workspace key is not. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Running Modal sandboxes with no live row.
- *
- * A destroyed row does not count as live: the name can be reused, and
- * a machine still up under it is being billed with nobody looking.
- * The row is matched by the machine's name, so a swarm sandbox is
- * kept the same way a card's is.
- *
- * Each machine is its own attempt. A swarm's tag is `swarm-<id>`, and
- * comparing that with the feature id column threw, which ended the
- * sweep at the first swarm machine and the nightly job with it, before
- * it reached the swarm reaper. One machine that cannot be judged is
- * logged and the rest still are.
+ * Destroys running Modal sandboxes with no live row, matched by name. Each
+ * machine is its own attempt, so one failure does not end the sweep.
  */
 export async function sweepOrphanModalSandboxes(ctx: AppContext): Promise<void> {
   const driver = ctx.drivers.get("modal");
@@ -672,7 +555,6 @@ export async function sweepOrphanModalSandboxes(ctx: AppContext): Promise<void> 
   }
 }
 
-/** One machine of the sweep: destroyed only when nothing live points at it. */
 async function sweepOrphanModalSandbox(
   ctx: AppContext,
   driver: ModalDriver,
@@ -687,10 +569,9 @@ async function sweepOrphanModalSandbox(
       .limit(1);
     if (activeRun) return;
   }
-  // A swarm's tag is its workspace key, not a feature id, so the
-  // check above cannot see it. A run that still points at this
-  // machine is spared the same way, including one whose row was
-  // marked destroyed while the machine was still coming up.
+  // A swarm's tag is its workspace key, which the check above cannot see. A
+  // run that still points at this machine spares it, even when its row was
+  // marked destroyed during boot.
   const [activeOnMachine] = await ctx.db
     .select({ id: agentRuns.id })
     .from(agentRuns)

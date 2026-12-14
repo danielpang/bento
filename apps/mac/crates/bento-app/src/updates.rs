@@ -1,20 +1,18 @@
-//! Automatic updates, as the Electron app has them (`apps/desktop/src/updates.ts`): a check 30
-//! seconds after launch and then every six hours, stable releases only and never a downgrade,
-//! the download in the background, and a toast that stays until the person restarts or
-//! dismisses it. Installing always waits for the person.
-//!
-//! Sparkle 2 downloads, verifies and installs (`sparkle.rs`, macOS only). Everything here is
-//! plain Rust so the rules build and are tested on every platform: Sparkle reports what it did
-//! as an [`Event`], and what the person asks for comes back as a [`Request`] for Sparkle.
+//! Automatic updates, as the Electron app has them
+//! (`apps/desktop/src/updates.ts`): a check 30 seconds after launch and then
+//! every six hours, stable releases only, never a downgrade, and a toast
+//! until the person restarts or dismisses it. Installing always waits for the
+//! person. Sparkle does the work (`sparkle.rs`); the rules here are plain
+//! Rust so they are tested on every platform.
 
 // Sparkle reads most of this; elsewhere the tests do.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-/// Seconds after launch before the first check. Sparkle's own schedule takes over after it
-/// (`SUScheduledCheckInterval` in the Info.plist `scripts/package.sh` writes).
+/// Seconds after launch before the first check. Sparkle's own schedule
+/// (`SUScheduledCheckInterval`) takes over after it.
 pub const FIRST_CHECK_AFTER: f64 = 30.0;
-/// Seconds between scheduled checks: `SUScheduledCheckInterval`, written by `package.sh` (a
-/// test holds the two together).
+/// Seconds between scheduled checks: `SUScheduledCheckInterval`, written by
+/// `package.sh`.
 #[cfg(test)]
 const CHECK_INTERVAL: u32 = 6 * 60 * 60;
 /// Where a release's files are downloaded from. An update from anywhere else is refused.
@@ -25,25 +23,23 @@ pub enum Phase {
     Idle,
     Checking,
     Downloading,
-    /// Sparkle holds an update it has not downloaded (one that needs a password to install,
-    /// or a person who turned automatic downloads off in its window). Its window installs it.
+    /// Sparkle holds an update it has not downloaded (it needs a password, or
+    /// automatic downloads are off). Its window installs it.
     Available,
     /// Downloaded and verified, waiting for the person to restart.
     Ready,
     Installing,
 }
 
-/// What Sparkle reported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// A valid update was found; with automatic downloads on, it is downloading now.
     Found(String),
-    /// The update is downloaded and staged; Sparkle installs it when Bento quits, or now on
+    /// Downloaded and staged. Sparkle installs it when Bento quits, or now on
     /// [`Request::Install`].
     Ready(String),
     /// Sparkle would show an update in its own window; the toast stands in for it.
     Available(String),
-    /// The check found nothing newer.
     UpToDate,
     /// The check or the download failed. A background failure says nothing.
     Failed,
@@ -55,7 +51,6 @@ pub enum Event {
     Attended,
 }
 
-/// What Sparkle should do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Request {
     /// The launch check: no window unless an update needs one.
@@ -165,8 +160,8 @@ impl Updates {
         }
     }
 
-    /// Arms the launch check on the first call; returns the check once it is due, and how many
-    /// seconds until it is otherwise.
+    /// Arms the launch check on the first call. Returns the check once due,
+    /// else the seconds until it is.
     pub fn tick(&mut self, now: f64) -> (Option<Request>, Option<f64>) {
         if self.disabled.is_some() || self.started && self.first_check.is_none() {
             return (None, None);
@@ -184,8 +179,8 @@ impl Updates {
         (Some(Request::CheckInBackground), None)
     }
 
-    /// "Check for Updates…": installs a staged update, otherwise checks with Sparkle's window.
-    /// An error is the sentence to show instead.
+    /// "Check for Updates": installs a staged update, otherwise checks with
+    /// Sparkle's window. An error is the sentence to show.
     pub fn check(&mut self) -> Result<Option<Request>, String> {
         if let Some(reason) = &self.disabled {
             return Err(reason.clone());
@@ -193,8 +188,8 @@ impl Updates {
         Ok(match self.phase {
             Phase::Ready => self.restart(),
             Phase::Installing => None,
-            // A check already running shows its window; Sparkle joins the two, and what it
-            // finds is the window's to show rather than a background download.
+            // A check already running shows its window, and what it finds is
+            // the window's to show.
             Phase::Checking => {
                 self.windowed = true;
                 Some(Request::CheckWithWindow)
@@ -208,7 +203,6 @@ impl Updates {
         })
     }
 
-    /// The toast's button.
     pub fn restart(&mut self) -> Option<Request> {
         match self.phase {
             Phase::Ready => {
@@ -252,8 +246,8 @@ impl Updates {
                 if matches!(self.phase, Phase::Checking | Phase::Downloading) {
                     self.phase = Phase::Idle;
                 }
-                // Sparkle could not install (the installer failed, or the quit was cancelled): the
-                // update is still staged, so Restart is offered again.
+                // Sparkle could not install, so the update is still staged
+                // and Restart is offered again.
                 if e == Event::Failed {
                     self.install_failed();
                 }
@@ -268,8 +262,9 @@ impl Updates {
     }
 }
 
-/// `major.minor.patch` with no leading zeros and nothing after: a stable release. A
-/// prerelease (`1.2.3-beta.1`) or a development build (`1.2.3-6-gdfc33df5-dirty`) is not.
+/// `major.minor.patch` with no leading zeros and nothing after. A prerelease
+/// (`1.2.3-beta.1`) or a development build (`1.2.3-6-gdfc33df5-dirty`) is not
+/// stable.
 pub fn stable(version: &str) -> Option<[u64; 3]> {
     let mut parts = [0; 3];
     let mut it = version.split('.');
@@ -283,7 +278,6 @@ pub fn stable(version: &str) -> Option<[u64; 3]> {
     it.next().is_none().then_some(parts)
 }
 
-/// Whether `candidate` is a stable release newer than `current`.
 pub fn newer(candidate: &str, current: &str) -> bool {
     match (stable(candidate), stable(current)) {
         (Some(c), Some(now)) => c > now,
@@ -291,7 +285,6 @@ pub fn newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-/// This build's architecture, as release files name it.
 pub fn arch() -> &'static str {
     if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
 }
@@ -301,14 +294,14 @@ pub fn download_url(version: &str, arch: &str) -> String {
     format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.zip")
 }
 
-/// The feed for an architecture. It lives on the fixed `native-updates` release, which the
-/// release workflow rewrites only after a native build succeeded.
+/// The feed for an architecture, on the fixed `native-updates` release, which
+/// the release workflow rewrites only after a native build succeeded.
 pub fn feed_url(arch: &str) -> String {
     format!("{RELEASES}/native-updates/appcast-{arch}.xml")
 }
 
-/// Whether Sparkle may go ahead with the update the feed offered: a stable release newer than
-/// this one, downloaded from that release's own zip. The error is for the log.
+/// Whether Sparkle may go ahead: a stable release newer than this one,
+/// downloaded from that release's own zip. The error is for the log.
 pub fn vet(version: &str, display: &str, url: &str, current: &str, arch: &str) -> Result<(), String> {
     if stable(version).is_none() || version != display {
         return Err(format!("the feed offered {version} ({display}), which is not a stable release"));

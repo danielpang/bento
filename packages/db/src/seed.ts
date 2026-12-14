@@ -3,23 +3,12 @@ import { eq } from "drizzle-orm";
 import type { Db } from "./client.js";
 import { agentProfiles, pipelines, stages } from "./schema/index.js";
 
-/** The tool a seeded agent runs, and the model it runs on. */
 const SEED_CLI = "claude-code" as const;
 const SEED_MODEL = MODEL_GUIDANCE.find((tool) => tool.cli === SEED_CLI)?.defaultModel ?? "claude-sonnet-5";
 
 /**
- * Creates the default pipeline for a project, with an agent on each
- * stage.
- *
- * The stages alone were never enough to run anything: a new board had
- * lanes and nothing assigned, so the first thing anybody did was
- * invent job titles from scratch before they could watch a card
- * move. Seeding the agents too means a fresh install can run its first
- * card immediately, and every part of it is editable afterwards.
- *
- * Agents are seeded only for an owner who has none by those names. A
- * second project reuses the ones already there rather than making a
- * second set that says the same thing.
+ * Seeds the default pipeline with an agent per stage. Agents are matched by
+ * name, so a second project reuses them.
  */
 export async function seedDefaultPipeline(
   db: Db,
@@ -51,12 +40,7 @@ export async function seedDefaultPipeline(
   return pipeline.id;
 }
 
-/**
- * The default agents, keyed by the stage slug each one runs.
- *
- * Matched on name rather than created blindly: somebody who already has
- * a "Code Reviewer" gets theirs assigned instead of a duplicate.
- */
+/** Default agents by stage slug, matched on name so none is duplicated. */
 async function ensureDefaultAgents(
   db: Db,
   owner: { ownerId: string; organizationId: string | null },
@@ -90,17 +74,7 @@ async function ensureDefaultAgents(
   return bySlug;
 }
 
-/**
- * The planner and worker agents a swarm runs as.
- *
- * Seeded rather than built in, for the same reason the stage agents
- * are: the skill is the part a team rewrites, and a role whose
- * instructions live in the server is a role nobody can change. Matched
- * on name, so somebody who already has a "Swarm Planner" keeps theirs.
- *
- * Returned by role rather than by name, because that is what a swarm
- * asks for.
- */
+/** A swarm's planner and worker agents, by role. Matched on name. */
 export async function ensureSwarmAgents(
   db: Db,
   owner: { ownerId: string; organizationId: string | null },

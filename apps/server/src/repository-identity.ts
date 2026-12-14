@@ -9,7 +9,6 @@ function normalizedPath(localPath: string): string {
   return path.posix.normalize(localPath).replace(/\/+$/, "") || "/";
 }
 
-/** Two entries for one checkout cannot both be mounted into a sandbox. */
 export function sameRepositoryLocation(a: RepositoryLocation, b: RepositoryLocation): boolean {
   return (
     (a.githubRepoId !== null && b.githubRepoId !== null && a.githubRepoId === b.githubRepoId) ||

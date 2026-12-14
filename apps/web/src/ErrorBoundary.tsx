@@ -1,11 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { captureException } from "./posthog.js";
 
-/**
- * Last stop for a render that threw. The existing panels already catch
- * their own fetch failures and toast them; this is for the ones that
- * escape, which would otherwise blank the whole console.
- */
+/** Last stop for a render that threw, so the console does not go blank. */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 

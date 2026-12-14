@@ -61,16 +61,10 @@ import { decodedByFetch, modelProxyCacheFor, resetRefusalReports, upstreamUrl } 
 import { SecretBox } from "./secrets.js";
 
 /**
- * The model proxy, against a real database, a real HTTP server for
- * Bento and a stand-in provider on loopback.
- *
- * The route is mode blind (it serves whatever a grant names), so it is
- * exercised from a local mode context, where the stand-in's plain http
- * loopback address is a base URL safeFetch allows. The substitution and
- * the run that bills by it are multi mode only, and switch the mode for
- * their own duration. The bus is replicated through Postgres as in
- * production, because that is how the database's grant announcements
- * (migration 0068) reach the proxy's cache.
+ * The model proxy against a real database, HTTP server and a loopback
+ * stand-in provider. Runs in local mode, where safeFetch allows plain http
+ * loopback. The bus is replicated through Postgres so grant announcements
+ * (migration 0068) reach the cache.
  */
 
 const exec = promisify(execFile);
@@ -86,7 +80,6 @@ let upstreamBase: string;
 let userId: string;
 let repoDir: string;
 let pgBus: PgBus;
-/** What the proxy reported to error tracking. */
 const reports: { error: unknown; properties: Record<string, unknown> | undefined }[] = [];
 
 interface Seen {
@@ -274,11 +267,7 @@ async function grant(modelCredentials: string[], org: Org = "org-a", ttlMs = 60_
   return { runId, token };
 }
 
-/**
- * Points every proxied provider's default upstream at the stand-in for
- * as long as `fn` runs, under /vendor/<segment>, so a grant with no
- * saved base URL reaches loopback rather than the vendor.
- */
+/** Points each provider's default upstream at the stand-in while `fn` runs. */
 async function withVendorUpstreams<T>(fn: () => Promise<T>): Promise<T> {
   const routes = MODEL_PROVIDERS.flatMap((provider) => (provider.proxy ? [provider.proxy as { upstream: string } & ModelProxyRoute] : []));
   const saved = routes.map((route) => route.upstream);
@@ -292,7 +281,6 @@ async function withVendorUpstreams<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Waits until the database's announcement has emptied the cache of this token. */
 async function evicted(token: string): Promise<void> {
   const cache = modelProxyCacheFor(ctx);
   const deadline = Date.now() + 10_000;
@@ -302,7 +290,6 @@ async function evicted(token: string): Promise<void> {
   }
 }
 
-/** Counts the database reads `fn` makes through ctx.db. */
 async function countReads(fn: () => Promise<void>): Promise<number> {
   const db = ctx.db as unknown as { select: (...args: unknown[]) => unknown };
   const original = db.select;
@@ -319,7 +306,7 @@ async function countReads(fn: () => Promise<void>): Promise<number> {
   return reads;
 }
 
-/** A raw request, which neither adds headers fetch insists on nor decodes the answer. */
+/** A raw request: no headers added by fetch, and the answer is not decoded. */
 function rawRequest(
   pathAndQuery: string,
   init: { method: string; headers: Record<string, string>; body?: string; waitForContinue?: boolean },
@@ -345,7 +332,7 @@ function proxied(pathAndQuery: string, init: RequestInit = {}) {
   return fetch(`${bentoUrl}/api/model-proxy/${pathAndQuery}`, init);
 }
 
-/** A WebSocket upgrade, which fetch will not send: Codex opens each turn with one. */
+/** A WebSocket upgrade, which fetch will not send. Codex opens each turn with one. */
 function upgradeRequest(pathAndQuery: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(`${bentoUrl}/api/model-proxy/${pathAndQuery}`, {
@@ -433,8 +420,8 @@ test("every refusal is the same 404, and nothing reaches the provider", async ()
   await revokeRunGrant(ctx, revoked.runId);
   const expired = await grant(ANTHROPIC, "org-a", -1_000);
   const otherProvider = await grant(["OPENAI_API_KEY"]);
-  // org-b holds no Anthropic key of its own: a grant can only spend its
-  // own organization's.
+  // org-b holds no Anthropic key: a grant can only spend its own
+  // organization's.
   const foreign = await grant(ANTHROPIC, "org-b");
   // A run closed by a bare update, never revoked: its token is dead too.
   const ended = await grant(ANTHROPIC);
@@ -473,8 +460,8 @@ test("the upstream host never comes from the request", async () => {
       headers: { "x-api-key": token, "x-forwarded-host": "evil.example", forwarded: "host=evil.example" },
       body: "{}",
     });
-    // Either it went to the stand-in under the saved base, or it was
-    // refused; it never went anywhere else.
+    // Either it reached the stand-in under the saved base or it was refused.
+    // It never went anywhere else.
     assert.ok(res.status === 201 || res.status === 404, `${where}: ${res.status}`);
   }
   for (const call of seen) {
@@ -506,8 +493,8 @@ test("a streamed answer reaches the agent chunk by chunk", async () => {
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
-  // The provider holds its second chunk until the first has arrived
-  // here, so a proxy that buffered would never finish this read.
+  // The provider holds its second chunk until the first has arrived here, so
+  // a buffering proxy would never finish this read.
   let first = "";
   while (!first.includes("first")) {
     const { value, done } = await reader.read();
@@ -556,8 +543,7 @@ test("a provider Bento cannot reach is the provider's failure: a retryable 502, 
   const answer = (await res.json()) as { error: { type: string; message: string } };
   assert.equal(answer.error.type, "api_error");
   assert.doesNotMatch(answer.error.message, /not billed/);
-  // A provider outage is the work's, like any provider failure, so a run
-  // that ends on it is billed: finishRun reads exactly this.
+  // A provider outage is billed like any provider failure, so no stamp.
   assert.equal(await runHadModelProxyFailure(ctx, failing.runId), false);
   await ctx.db.delete(secrets).where(eq(secrets.organizationId, "org-b"));
 });
@@ -579,7 +565,7 @@ test("a stamp is a fact about the run's last model calls: a re-mint drops it, an
   assert.equal(limited.status, 429);
   assert.equal(await runHadModelProxyFailure(ctx, stamped.runId), false);
 
-  // A run started again gets a new grant, and the last life's failure is not its.
+  // A restarted run gets a new grant without the last life's failure.
   const again = await grant(ANTHROPIC);
   const [againRow] = await ctx.db.select().from(mcpRunGrants).where(eq(mcpRunGrants.runId, again.runId));
   await markModelProxyFailed(ctx, againRow!.id);
@@ -596,13 +582,11 @@ test("a key that cannot be decrypted is Bento's failure too", async () => {
   const res = await proxied("openai/responses", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" });
   assert.equal(res.status, 502);
   assert.equal(await runHadModelProxyFailure(ctx, runId), true);
-  // Put org-a's key back the way it was saved, for the tests after this.
   await ctx.db.delete(secrets).where(eq(secrets.organizationId, "org-b"));
   await ctx.db.delete(secrets).where(eq(secrets.name, "OPENAI_API_KEY"));
   await saveSecret("org-a", "OPENAI_API_KEY", "sk-openai-real-a");
 });
 
-/** A context in multi mode, for as long as `fn` runs. */
 async function inMulti<T>(fn: () => Promise<T>): Promise<T> {
   const was = ctx.env.BENTO_MODE;
   ctx.env.BENTO_MODE = "multi";
@@ -650,8 +634,8 @@ test("in multi mode a run's keys become its token, and its base URLs the proxy",
   assert.deepEqual(resolvedGrant?.modelCredentials, ["ANTHROPIC_API_KEY"]);
   assert.deepEqual(resolvedGrant?.serverIds, []);
 
-  // And the token works at the address it was given, reaching the
-  // provider's own host (the stand-in, here) with the real key.
+  // The token works at the address it was given and reaches the provider with
+  // the real key.
   seen.length = 0;
   const res = await withVendorUpstreams(() =>
     fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
@@ -664,8 +648,7 @@ test("in multi mode a run's keys become its token, and its base URLs the proxy",
   assert.equal(seen[0]!.url, "/vendor/anthropic/v1/messages");
   assert.equal(seen[0]!.headers["x-api-key"], "sk-ant-real-c");
 
-  // A public https base URL the organization saved goes into the grant,
-  // for the proxy to send the key to.
+  // A public https base URL the organization saved goes into the grant.
   const withBase = await inMulti(() =>
     proxyModelCredentials(ctx, proxyInput(runId, { ANTHROPIC_API_KEY: "sk", ANTHROPIC_BASE_URL: "https://1.1.1.1/gw" }).input),
   );
@@ -673,8 +656,8 @@ test("in multi mode a run's keys become its token, and its base URLs the proxy",
 });
 
 test("a saved base URL the proxy could never fetch keeps its key in the sandbox, as before the proxy", async () => {
-  // org-a saved a plain http loopback ANTHROPIC_BASE_URL, which the
-  // proxy would refuse on every request in multi mode.
+  // org-a saved a plain http loopback ANTHROPIC_BASE_URL, which the proxy
+  // would refuse in multi mode.
   const runId = await newRun();
   const resolved = await inMulti(() => resolveAgentEnv(ctx, "org-a", claudeCodeAdapter, "claude-sonnet-5"));
   assert.equal(resolved.env.ANTHROPIC_BASE_URL, `${upstreamBase}/anthropic-root`);
@@ -686,8 +669,8 @@ test("a saved base URL the proxy could never fetch keeps its key in the sandbox,
     "ANTHROPIC_BASE_URL is not a public https address that Bento's model proxy can reach, so this run's ANTHROPIC_API_KEY is in its sandbox rather than behind the proxy.",
   ]);
 
-  // A grant that names such a base URL (one saved after the run began)
-  // is refused at the proxy in words that name the setting.
+  // A grant naming such a base URL (saved after the run began) is refused in
+  // words that name the setting.
   const late = await grant(ANTHROPIC);
   seen.length = 0;
   const res = await inMulti(() =>
@@ -737,11 +720,8 @@ test("local mode on the local process driver, a login token, and a sandbox with 
 });
 
 /**
- * A Docker driver as far as the proxy's plan can tell, whose "sandbox"
- * is this machine, reached the way Docker Desktop and OrbStack reach
- * the host: host.docker.internal is this host's loopback. Its exec runs
- * the command for real (the probe is real curl against the real route),
- * with that one name rewritten, unless `answer` stands in for it.
+ * A Docker driver whose "sandbox" is this machine: host.docker.internal is
+ * rewritten to loopback. Exec is real unless `answer` stands in.
  */
 function desktopDocker(answer?: (argv: string[]) => ExecChunk[] | Error) {
   const calls: string[][] = [];
@@ -773,7 +753,6 @@ function desktopDocker(answer?: (argv: string[]) => ExecChunk[] | Error) {
 
 const sandboxHandle: SandboxHandle = { externalId: "local-docker-test", provider: "docker", workdir: "/workspace" };
 
-/** Sets process variables for as long as `fn` runs, and puts them back. */
 async function withProcessEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
   const saved = Object.fromEntries(Object.keys(vars).map((name) => [name, process.env[name]]));
   for (const [name, value] of Object.entries(vars)) {
@@ -817,8 +796,8 @@ test("a local Docker run gets a token once its sandbox reached the proxy, and th
     assert.equal(docker.calls.length, 1, "one probe, once per run");
     assert.match(docker.calls[0]!.join(" "), /curl/);
 
-    // The model call, from a separate process (curl) with exactly the
-    // values the sandbox was given, through the same stand-in exec.
+    // The model call from a separate process (curl), with exactly the values
+    // the sandbox was given.
     seen.length = 0;
     const call = await withVendorUpstreams(() =>
       collectExec(
@@ -848,8 +827,8 @@ test("a local grant reads a key and base URL from the environment, and a stored 
         assert.equal(seen[0]!.url, "/env-root/v1/responses", "the environment's base URL, plain http loopback and all");
         assert.equal(seen[0]!.headers.authorization, "Bearer sk-openai-from-env");
 
-        // A stored secret with no organization stands over the environment,
-        // which is the order resolveAgentEnv layers them in.
+        // A stored secret with no organization wins over the environment, as
+        // in resolveAgentEnv.
         await saveSecret(null, "OPENAI_API_KEY", "sk-openai-stored-local");
         const resolved = await resolveAgentEnv(ctx, null, { requiredEnv: ["OPENAI_API_KEY"] });
         assert.equal(resolved.env.OPENAI_API_KEY, "sk-openai-stored-local");
@@ -861,8 +840,8 @@ test("a local grant reads a key and base URL from the environment, and a stored 
         assert.equal(stored.status, 201);
         assert.equal(seen[0]!.headers.authorization, "Bearer sk-openai-stored-local", "the same key the run would have had");
 
-        // A stored secret that cannot be decrypted is missing to
-        // resolveAgentEnv, so the run started on the environment's key.
+        // A stored secret that cannot be decrypted counts as missing, so the
+        // environment's key is used.
         await ctx.db.update(secrets).set({ ciphertext: "broken" }).where(and(isNull(secrets.organizationId), eq(secrets.name, "OPENAI_API_KEY")));
         const third = await localGrant(["OPENAI_API_KEY"]);
         seen.length = 0;
@@ -904,9 +883,9 @@ test("a multi mode server never reads its environment, for any grant", async () 
     assert.equal(res.status, 404, "an organization's grant reads its organization's secrets only");
     assert.equal(seen.length, 0, "no operator key reached any provider");
 
-    // The control: the same grant with no organization, on a local
-    // server, is served from that environment, so the refusals above are
-    // the mode's and the organization's, not a route that never matched.
+    // The control: the same grant with no organization, on a local server, is
+    // served from the environment, so the refusals above are the mode's and
+    // the organization's.
     const res2 = await withVendorUpstreams(() =>
       proxied("deepseek/chat/completions", { method: "POST", headers: { authorization: `Bearer ${withoutOrg.token}` }, body: "{}" }),
     );
@@ -966,8 +945,8 @@ test("BENTO_MODEL_PROXY=false keeps a local run's raw keys, and cannot turn the 
 test("a local sandbox that cannot reach the proxy keeps its raw keys, and the transcript says so", async () => {
   const keyed = { ANTHROPIC_API_KEY: "sk-ant-local" };
   const failures: [string, (argv: string[]) => ExecChunk[] | Error][] = [
-    // curl's own exit for a refused connection, which is what Docker on
-    // Linux gives a server bound to 127.0.0.1.
+    // curl's exit for a refused connection, which Docker on Linux gives a
+    // server bound to 127.0.0.1.
     ["refused", () => [{ kind: "stderr", data: "curl: (7) Failed to connect\n" }, { kind: "exit", exitCode: 7 }]],
     ["no curl or wget", () => [{ kind: "stderr", data: "neither curl nor wget is installed\n" }, { kind: "exit", exitCode: 127 }]],
     ["something else answered", () => [{ kind: "stdout", data: "<html>not Bento</html>" }, { kind: "exit", exitCode: 0 }]],
@@ -1012,8 +991,8 @@ test("a local base URL is proxied unless it names this machine", async () => {
     "ANTHROPIC_BASE_URL names this machine, which is a different address inside the sandbox than it is to Bento, so this run's ANTHROPIC_API_KEY is in its sandbox rather than behind the model proxy.",
   ]);
 
-  // A gateway on the network, plain http and private, goes through the
-  // proxy: safeFetch's refusals protect tenants, and there are none here.
+  // A plain http, private gateway goes through the proxy in local mode:
+  // safeFetch's refusals protect tenants, and there are none here.
   const lan = { ANTHROPIC_API_KEY: "sk-ant-local", ANTHROPIC_BASE_URL: "http://192.168.1.20:4000" };
   const runId = await newRun("none");
   const through = proxyInput(runId, lan, { organizationId: null, driver: docker.driver, handle: sandboxHandle });
@@ -1041,8 +1020,8 @@ test("MCP joins the proxy's grant, and a reattach extends it for either", async 
   const { env, grantToken } = await inMulti(() => proxyModelCredentials(ctx, proxyInput(runId, { ANTHROPIC_API_KEY: "sk-ant-real-a" }).input));
   assert.ok(grantToken);
 
-  // What prepareRunMcp does with a token in hand: the servers join the
-  // row, and the token the environment holds still works.
+  // What prepareRunMcp does with a token in hand: the servers join the row
+  // and the token still works.
   await setRunGrantServers(ctx, runId, ["bento"]);
   const joined = await resolveGrant(ctx, grantToken);
   assert.deepEqual(joined?.serverIds, ["bento"]);
@@ -1061,12 +1040,8 @@ test("MCP joins the proxy's grant, and a reattach extends it for either", async 
 });
 
 /**
- * The whole path, through executeRun: a multi mode run's sandbox gets
- * the token and the proxy's address, and the agent makes its model
- * calls through the proxy. The agent is a stand-in `claude` on PATH
- * that records what it was given, then makes one call per step each
- * time the test says go (so the test can break and mend the key in
- * between), and fails its run.
+ * The whole path through executeRun, with a stand-in `claude` on PATH that
+ * makes one model call per step when told, then fails its run.
  */
 let stubRepo = false;
 async function runStubAgent(steps: { before: () => Promise<void>; expect: number }[]) {
@@ -1097,7 +1072,6 @@ fs.writeFileSync(dir + "/env.json", JSON.stringify({ key: process.env.ANTHROPIC_
   const savedPath = process.env.PATH;
   process.env.PATH = `${bin}:${savedPath}`;
 
-  // The project with no organization, and the repository the local driver works in.
   if (!stubRepo) {
     stubRepo = true;
     await ctx.pool.query(`insert into repositories (project_id, name, local_path, default_branch)
@@ -1225,7 +1199,6 @@ test("the proxy calls only the inference endpoints its providers list", async ()
     const { token } = await grant(keys, "org-c");
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
-    // Every listed endpoint passes, to the provider's own path.
     for (const provider of MODEL_PROVIDERS) {
       if (!provider.proxy || provider.key.startsWith("BENTO_PERSONAL_")) continue;
       for (const endpoint of provider.proxy.endpoints) {

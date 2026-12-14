@@ -9,16 +9,12 @@ import { deviceApprovalCallbackUrl, deviceSignInAgainUrl, signedInAsOther } from
 type Phase = "entering" | "claiming" | "ready" | "done" | "denied" | "error";
 
 /**
- * Browser side of the terminal login. The user reads a code from their
- * terminal and confirms it here.
- *
- * Order matters: better-auth requires the code to be claimed by a signed
- * in session (GET /device?user_code=...) before approve or deny will be
- * accepted, so this page always verifies first.
+ * Browser side of the terminal login. better-auth requires a signed in
+ * session to claim the code (GET /device?user_code=...) before approve or
+ * deny is accepted, so this page always verifies first.
  */
 export function DeviceApproval() {
   const initial = new URLSearchParams(window.location.search).get("user_code") ?? "";
-  // The address the desktop app's sign in card was given, if any.
   const requestedEmail = new URLSearchParams(window.location.search).get("email") ?? "";
   const [code, setCode] = useState(initial);
   const [phase, setPhase] = useState<Phase>("entering");
@@ -29,9 +25,8 @@ export function DeviceApproval() {
 
   useEffect(() => {
     if (initial && session) void claim(initial);
-    // Claiming runs once for a code supplied in the URL, and only once
-    // signed in: unauthenticated claims fail and would misreport a
-    // valid code as expired.
+    // Claiming runs once, and only once signed in: an unauthenticated claim
+    // fails and would misreport a valid code as expired.
   }, [session?.session.id]);
 
   async function claim(userCode: string) {
@@ -65,7 +60,6 @@ export function DeviceApproval() {
     }
   }
 
-  /** "Not you?": sign out and come back to this code, where the sign in form shows. */
   async function signInAsSomeoneElse() {
     setSigningOut(true);
     try {
@@ -77,7 +71,6 @@ export function DeviceApproval() {
 
   if (isPending) return <CenteredPanelSkeleton />;
   if (!session) {
-    // The desktop app's sign in card passes what the person already told it.
     const params = new URLSearchParams(window.location.search);
     const provider = params.get("provider");
     return (
@@ -148,7 +141,6 @@ export function DeviceApproval() {
   );
 }
 
-/** Turns the plugin's OAuth error codes into something actionable. */
 function explain(code: string): string {
   switch (code) {
     case "expired_token":

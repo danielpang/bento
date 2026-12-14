@@ -6,11 +6,9 @@ export const MISSING_REPOSITORY = "a repository to work in";
 export const MISSING_CREDENTIALS = "a model provider key or a connected subscription to run on";
 
 /**
- * What Bento cannot run a card without and is known to be missing:
- * somewhere for agents to work, and something for them to run on (a
- * provider key or a connected subscription). Null is still being read,
- * and is never counted, so the warning never claims something is
- * missing. The Mac app has the same rule (`screens/onboarding.rs`).
+ * What a card needs and is known to be missing: a place to work and a
+ * provider key or subscription. Null (still reading) never counts. Same rule
+ * as the Mac app (`screens/onboarding.rs`).
  */
 export function onboardingMissing(facts: {
   hasProjects: boolean;

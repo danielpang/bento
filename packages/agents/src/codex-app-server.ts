@@ -3,50 +3,10 @@ import type { AskQuestion, BuildCommandInput, LiveAsk, LiveProtocol } from "./ad
 import { METHOD_NOT_FOUND, readRpcLine, RpcCalls, type RpcLine } from "./live-wire.js";
 
 /**
- * A live Codex session over `codex app-server`, its JSON-RPC server on
- * stdio (Codex's own name for the protocol its IDE extensions use).
- *
- * What a Bento run needs from it, each verified against codex-cli
- * 0.163.0 driven over stdio against a stand-in Responses API:
- *
- * - The handshake is `initialize`, the `initialized` notification, then
- *   `thread/start` (or `thread/resume` for a session a previous run
- *   left). The three can be written without waiting; the thread id
- *   comes back in the answer to the third, and every turn names it.
- * - `turn/start` on a thread with a turn running steers that turn: the
- *   model call in flight is cut short and the next one carries the new
- *   message. So a message is always `turn/start`, and nothing here has
- *   to know whether a turn is running. (`turn/steer` would need the
- *   running turn's id and fails once the turn has ended.)
- * - `turn/completed` ends a turn. Its usage arrived before it in
- *   `thread/tokenUsage/updated`, one notification per model call, whose
- *   `last` field is that call's own count; the turn's usage is their sum.
- * - The server asks questions of its own (approvals, a question for the
- *   user, an MCP elicitation) and waits for the answer, so every request
- *   gets one. Approvals cannot come at all with approvalPolicy "never",
- *   and are accepted if they do: the sandbox is the boundary, the same
- *   reason `codex exec` runs with --dangerously-bypass-approvals-and-sandbox.
- * - End of input ends the process with exit code 0, which is how Bento
- *   ends every live run.
- * - A question for the user is the `request_user_input` tool, which
- *   the model is always offered but which fails in Default mode ("is
- *   unavailable in Default mode") unless the under-development feature
- *   `default_mode_request_user_input` is enabled. With it, a call
- *   arrives as an `item/tool/requestUserInput` request: questions with
- *   an `id`, a header, two or three mutually exclusive options and
- *   `isOther` (free text). The answer maps each id to
- *   `{answers: [text]}`, and the model reads that JSON as the tool's
- *   output. An error reply reaches the model as `{"answers":{}}`, so a
- *   question nobody can answer is answered with the reason instead.
- *   `serverRequest/resolved` follows every request that stops waiting,
- *   answered or not.
- * - `turn/interrupt` names the thread and the running turn (its id
- *   arrives in `turn/started`) and ends it with `turn/completed` status
- *   "interrupted". The process stays up, and the next `turn/start`
- *   continues the thread: the model reads Codex's own `<turn_aborted>`
- *   note before the new message. An interrupt that arrives after the
- *   turn ended is refused ("no active turn to interrupt"), which ends
- *   nothing.
+ * Live Codex over `codex app-server` (JSON-RPC on stdio), verified on
+ * codex-cli 0.163.0. A message is always `turn/start`, which steers a running
+ * turn. A turn's usage is the sum of `last` over `thread/tokenUsage/updated`.
+ * Every server request must be answered.
  */
 export function codexAppServerProtocol(
   input: BuildCommandInput,
@@ -56,16 +16,15 @@ export function codexAppServerProtocol(
   const rpc = new RpcCalls<"initialize" | "thread" | "turn" | "interrupt">(false);
   const resuming = input.resumeSessionId;
   let threadId: string | undefined = how.attach ? resuming : undefined;
-  // A reattached process whose thread id was never recorded cannot be
-  // addressed: its messages go back on the card for the next run.
+  // A reattached process with no recorded thread id cannot be addressed: its
+  // messages go back for the next run.
   let failed = how.attach && !threadId;
   const held: string[] = [];
   const usage = new Map<string, { input: number; output: number }>();
-  // The running turn, which an interrupt must name, and whether one was asked for.
   let activeTurn: string | undefined;
   let interrupting = false;
-  // A turn/start sent with no turn running, whose turn/started has not arrived,
-  // and an interrupt asked for in that gap, sent when it does.
+  // A turn/start not yet confirmed by turn/started, and an interrupt asked
+  // for in that gap.
   let turnRequested = false;
   let deferredInterrupt = false;
 
@@ -119,13 +78,12 @@ export function codexAppServerProtocol(
         const tag = rpc.settle(message.id);
         if (!tag) return { write: [], events: [] };
         if (tag === "interrupt") {
-          // Refused only when the turn had already ended on its own.
           if (message.error) interrupting = false;
           return { write: [], events: [] };
         }
         if (message.error) {
-          // A turn that would not start fails that turn. A handshake that
-          // failed fails the process: nothing can be addressed without it.
+          // A failed turn/start fails that turn; a failed handshake fails the
+          // process.
           if (tag !== "turn") {
             failed = true;
             held.length = 0;
@@ -195,13 +153,11 @@ export function codexAppServerProtocol(
         interrupting = true;
         return [rpc.request("interrupt", "turn/interrupt", { threadId, turnId: activeTurn })];
       }
-      // Asked for and not started yet: sent once turn/started names it.
       if (turnRequested || held.length > 0) {
         interrupting = true;
         deferredInterrupt = true;
         return [];
       }
-      // Nothing running, or a turn that started before this process attached.
       return null;
     },
 
@@ -224,9 +180,8 @@ interface UserInputQuestion {
 }
 
 /**
- * A question for the user, or null to let `answer` reply as before. A
- * secret question (a password, a token) is never shown: the console is
- * not built to collect one, and its answer would sit in a row.
+ * Null lets `answer` reply. A secret question is never shown: its answer
+ * would sit in a row.
  */
 function readUserInputRequest(request: Extract<RpcLine, { kind: "request" }>): LiveAsk | null {
   const list = (request.params as { questions?: unknown } | undefined)?.questions;
@@ -238,7 +193,6 @@ function readUserInputRequest(request: Extract<RpcLine, { kind: "request" }>): L
       .map((o) => o as { label?: unknown; description?: unknown })
       .filter((o): o is { label: string; description?: unknown } => typeof o.label === "string" && o.label !== "")
       .map((o) => (typeof o.description === "string" && o.description ? { label: o.label, description: o.description } : { label: o.label }));
-    // Codex's options are mutually exclusive by its own schema, with free text always allowed.
     const question: AskQuestion = { question: item.question, multiSelect: false, options };
     if (typeof item.header === "string" && item.header) question.header = item.header;
     questions.push(question);
@@ -248,9 +202,8 @@ function readUserInputRequest(request: Extract<RpcLine, { kind: "request" }>): L
 }
 
 /**
- * The request id, kept with its JSON type: Codex numbers its requests,
- * and a reply must carry the id exactly as it came. Stored this way, a
- * reattached process can still be answered from the row alone.
+ * Kept with its JSON type: a reply must echo the id exactly, including from a
+ * reattached process.
  */
 function askId(id: string | number): string {
   return JSON.stringify(id);
@@ -261,12 +214,10 @@ function requestIdOf(ask: LiveAsk): string | number {
     const id = JSON.parse(ask.id) as unknown;
     if (typeof id === "string" || typeof id === "number") return id;
   } catch {
-    // Not one of ours; sent back as it is.
   }
   return ask.id;
 }
 
-/** Codex's answer shape: each question's id to the one answer given, keyed from the question text. */
 function byQuestionId(ask: LiveAsk, text: (question: string) => string): Record<string, { answers: string[] }> {
   const questions = ((ask.input as { questions?: unknown } | undefined)?.questions ?? []) as UserInputQuestion[];
   const answers: Record<string, { answers: string[] }> = {};
@@ -278,11 +229,7 @@ function byQuestionId(ask: LiveAsk, text: (question: string) => string): Record<
   return answers;
 }
 
-/**
- * What a turn's end says. Interrupted counts as a failure; the protocol
- * marks it `interrupted` when Bento asked for it, and otherwise it is
- * Codex giving up.
- */
+/** Interrupted counts as a failure, marked `interrupted` only when Bento asked. */
 function turnResult(params: unknown, threadId: string | undefined): Extract<AgentEvent, { type: "result" }> {
   const turn = (params as { turn?: { status?: unknown; error?: { message?: unknown } | null } } | undefined)?.turn;
   const ok = turn?.status === "completed";
@@ -296,10 +243,8 @@ function turnResult(params: unknown, threadId: string | undefined): Extract<Agen
 }
 
 /**
- * A handshake failure, in words the executor already acts on. A resume
- * of a thread the sandbox no longer holds reads "no rollout found for
- * thread id ..."; it is reported the way Claude Code reports a lost
- * conversation, which is what starts a fresh run in its place.
+ * A lost thread ("no rollout found for thread id ...") is worded like Claude
+ * Code's lost conversation, which starts a fresh run.
  */
 function handshakeError(tag: string, message: Extract<RpcLine, { kind: "response" }>, resuming: string | undefined): string {
   const said = message.error?.message ?? "no reason given";
@@ -311,12 +256,9 @@ function handshakeError(tag: string, message: Extract<RpcLine, { kind: "response
 }
 
 /**
- * The answer to each question the server asks. A question for the user
- * that reaches here is malformed or secret, and gets no answers; an MCP
- * elicitation is declined, the way Muse runs with
- * --user-input-auto-resolve. Bento registers no client-side tools, so a
- * call to one fails. Anything else is refused as unknown rather than
- * left unanswered, because the server would wait on it forever.
+ * Every request gets an answer, or the server waits forever: secret or
+ * malformed questions get none, elicitations are declined, unknown methods
+ * refused.
  */
 function answer(rpc: RpcCalls<string>, request: Extract<RpcLine, { kind: "request" }>): string {
   switch (request.method) {
@@ -349,9 +291,8 @@ interface AppServerItem {
 }
 
 /**
- * The stateless half: notifications that read the same whoever is
- * listening. Shared by parseEvent, so a line replayed after a reattach
- * renders the way it did the first time.
+ * Stateless notifications, shared with parseEvent so a replayed line renders
+ * the same.
  */
 export function parseAppServerEvent(method: string, params: unknown): AgentEvent | null {
   const raw = { method, params };
@@ -381,8 +322,7 @@ export function parseAppServerEvent(method: string, params: unknown): AgentEvent
       return null;
     }
     case "turn/completed": {
-      // Normally replaced by the protocol, which knows the usage. Read
-      // here too so the line means the same thing to any reader.
+      // Normally replaced by the protocol, which knows the usage.
       return turnResult(params, (params as { threadId?: string }).threadId);
     }
     default:
@@ -390,7 +330,6 @@ export function parseAppServerEvent(method: string, params: unknown): AgentEvent
   }
 }
 
-/** Token fragments, forwarded live and never stored. */
 export function parseAppServerDelta(method: string, params: unknown): Pick<AgentDelta, "channel" | "text"> | null {
   const delta = (params as { delta?: unknown } | undefined)?.delta;
   switch (method) {
@@ -400,8 +339,8 @@ export function parseAppServerDelta(method: string, params: unknown): Pick<Agent
     case "item/reasoning/summaryTextDelta":
       return { channel: "thinking", text: typeof delta === "string" ? delta : "" };
     default:
-      // Every other streaming notification is chatter: consumed, so a
-      // failing run's error tail holds the reason rather than output.
+      // Other streaming notifications are chatter: consumed, kept out of the
+      // error tail.
       return /Delta$|\/delta$|outputDelta$/.test(method) ? { channel: "text", text: "" } : null;
   }
 }

@@ -1,10 +1,4 @@
-/**
- * Who to name on a history line.
- *
- * A stored name is used when it actually identifies someone: non-empty
- * and not just their email repeated. Otherwise the email, which every
- * account has. Callers that have neither fall back to "a person".
- */
+/** The stored name unless empty or the email repeated, otherwise the email. */
 export function actorDisplayName(
   name: string | null | undefined,
   email: string | null | undefined,
@@ -16,13 +10,7 @@ export function actorDisplayName(
   return null;
 }
 
-/**
- * Who or what moved the card, in words rather than trigger tokens.
- *
- * Manual moves name the person when history carried one; the generic
- * fallback is for rows written before actors were stored, or for a
- * user row that has since gone.
- */
+/** Who or what moved the card, in words. Generic for rows with no stored actor. */
 export function historyTriggerLabel(trigger: string, actor: string | null): string {
   switch (trigger) {
     case "manual":
@@ -44,20 +32,12 @@ export function historyTriggerLabel(trigger: string, actor: string | null): stri
   }
 }
 
-/**
- * Shown in card details after a person sends a card back. The
- * destination agent does not start on its own: the next message is
- * how they say what to redo.
- */
+/** Shown after a person sends a card back: the agent there does not auto-start. */
 export const SEND_BACK_NOTICE = "Card moved back, please tell the agent what to do next";
 
 /**
- * True when the card is sitting on a stage a person just sent it back
- * to, and nobody has started the next conversation there yet.
- *
- * A gate sending a card back starts the previous agent itself, so that
- * is not this prompt. A work run on the destination after the move
- * means they have already said what to do.
+ * True when a person just sent the card back here and no work run has started
+ * since. A gate's send-back starts the agent itself.
  */
 export function needsSendBackPrompt(input: {
   status: string;
@@ -78,9 +58,8 @@ export function needsSendBackPrompt(input: {
   const movedAt = latest.at;
 
   return !input.runs.some((run) => {
-    // Only real work answers the prompt: a judge is the gate's own, and
-    // a rebase run fixed the pull request, not the reason the card came
-    // back. Older payloads omit role entirely and are work.
+    // Only real work answers the prompt, not a judge or rebase. Older
+    // payloads omit role and are work.
     if (run.role === "judge" || run.role === "rebase") return false;
     if (input.currentStageId && run.stageId !== input.currentStageId) return false;
     const queued = Date.parse(typeof run.queuedAt === "string" ? run.queuedAt : run.queuedAt.toISOString());

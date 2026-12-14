@@ -44,17 +44,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     rune_kit::root(base, layer)
 }
 
-/// Notices sit at the bottom left, above Settings, where the sidebar and the board are mostly
-/// empty: the kit's region is at the bottom right, over every message box and send button in
-/// the app, and the top right holds the drawer's actions.
+/// Notices sit at the bottom left, above Settings. The kit's bottom right
+/// region would cover message boxes and send buttons, and the top right holds
+/// the drawer's actions.
 fn toast_region(toasts: Vec<El>) -> El {
     rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(56.0)).gap(12.0).children(toasts)
 }
 
-/// A notice in its own words, all of them. The kit's toast cuts its title to one line, and a
-/// notice here is a whole sentence (often the server's, sometimes with a path in it), so the
-/// text wraps instead and the toast grows to hold it. The rest is the kit's toast: its width,
-/// padding, surface, shadow, motion, and a close button the same size in the same place.
+/// A notice is a whole sentence, so it wraps and the toast grows, where the
+/// kit's toast cuts its title to one line. The rest matches the kit's toast.
 fn message_toast(id: u64, text: &str, k: &Kit) -> El {
     let c = &k.c;
     let words = rune::text(text.to_owned())
@@ -135,8 +133,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
-    // A hidden sidebar leaves its pages as a rail of icons: the split sees an open pane the
-    // rail's width, and the toggle (in the rail, and on its shortcut) still opens the sidebar.
+    // A hidden sidebar leaves its pages as a rail of icons: the split sees an
+    // open pane the rail's width.
     let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);
     let open = s.sidebar_shown();
     let (pane, content) = if open { (&s.sidebar, sidebar::sidebar(s, t, k)) } else { (&rail, sidebar::rail(s, t, k)) };
@@ -146,8 +144,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     }
     if let Some(side) = side {
         let mut pane = if s.screen == Screen::Sessions { s.session_inspector } else { s.inspector };
-        // A narrow window shows the pane at its narrowest; dragging it still sets the width kept
-        // for a wider window.
+        // A narrow window shows the pane at its narrowest. Dragging still
+        // sets the width kept for a wider window.
         if s.narrow() {
             pane.set_width(pane.min_width());
         }

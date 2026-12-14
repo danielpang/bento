@@ -13,9 +13,9 @@ import {
   resolveTeamState,
   stateTypeForStatus,
 } from "../linear.js";
-// The gate evaluator mirrors its transitions out to Linear through this
-// module, so the two import each other. Both sides call functions at run
-// time only, which is what keeps the cycle harmless.
+// The gate evaluator imports this module and this imports it back. The cycle
+// is harmless only because both sides call each other at run time, never at
+// load.
 import { advanceFeature } from "./gate-evaluator.js";
 import { INTERACTIVE_POLL_SECONDS } from "./queue.js";
 
@@ -37,11 +37,9 @@ function mappingOrgFilter(organizationId: string | null) {
 }
 
 /**
- * Pulls the open issues of each project's chosen Linear project into
- * it. Runs from Sync now and from the cron sweep, which is what keeps
- * deployments without a reachable webhook (local mode above all) in
- * step. A team mapping imports nothing: a whole team's backlog is not
- * work anyone chose for Bento.
+ * Imports the open issues of each project's chosen Linear project. Runs from
+ * Sync now and the cron sweep, for deployments no webhook reaches. A team
+ * mapping alone imports nothing.
  */
 export async function syncLinearBacklog(ctx: AppContext, organizationId: string | null): Promise<number> {
   const connection = await linearConnectionFor(ctx, organizationId);
@@ -50,8 +48,8 @@ export async function syncLinearBacklog(ctx: AppContext, organizationId: string 
   let imported = 0;
   let failure: unknown = null;
   for (const source of await linearImportSources(ctx, organizationId)) {
-    // One source Linear refuses (a deleted project, lost access) must
-    // not keep the others from syncing.
+    // One source Linear refuses (a deleted project, lost access) must not
+    // stop the others.
     try {
       imported += await syncImportSource(ctx, connection.client, organizationId, source);
     } catch (err) {
@@ -88,7 +86,6 @@ async function syncImportSource(
   return imported;
 }
 
-/** Every tenant with a connection, for the cron sweep. */
 export async function linearConnectedOrgs(ctx: AppContext): Promise<(string | null)[]> {
   const rows = await ctx.db
     .select({ organizationId: linearConnections.organizationId })
@@ -97,11 +94,9 @@ export async function linearConnectedOrgs(ctx: AppContext): Promise<(string | nu
 }
 
 /**
- * Applies one verified webhook event. Import rules match the sweep: an
- * open issue in the Linear project a Bento project follows comes in,
- * created or updated, and the bento label pulls in anything else the
- * mapping or default project can place. Updates only touch the title, plus the echo check that keeps
- * our own state pushes from bouncing back as inbound changes.
+ * Applies one verified webhook event, by the sweep's import rules plus the
+ * bento label. Updates touch only the title, and the echo check ignores
+ * Bento's own state pushes.
  */
 export async function handleLinearInbound(
   ctx: AppContext,
@@ -140,7 +135,6 @@ export async function handleLinearInbound(
     return;
   }
 
-  // Unlinked issue: decide whether this event imports it.
   if (!issue.title || !issue.identifier || !issue.url || !issue.teamId) return;
   const [mapping] = await ctx.db
     .select()
@@ -157,13 +151,12 @@ export async function handleLinearInbound(
 
   let projectId: string | null = null;
   if (hasBentoLabel) {
-    // An issue in a followed Linear project belongs to that project
-    // whatever its labels; the mapping and default place the rest.
+    // An issue in a followed Linear project belongs to that project whatever
+    // its labels; the mapping and default place the rest.
     projectId = sourceProjectId ?? mapping?.projectId ?? (await defaultProjectFor(ctx, organizationId));
   } else if (sourceProjectId && isOpenState) {
-    // An update counts too: moving an issue into the Linear project a
-    // Bento project follows is how most issues arrive there, and the
-    // sweep would import it within minutes anyway.
+    // An update counts too: moving an issue into a followed Linear project is
+    // how most arrive.
     projectId = sourceProjectId;
   }
   if (!projectId) return;
@@ -180,28 +173,17 @@ export async function handleLinearInbound(
       teamId: issue.teamId,
     },
   });
-  // Only a genuinely new card, and only the event that says the issue
-  // was just written: a dedupe or a lost race returns no id, and an
-  // update is somebody editing a ticket that has been sitting there.
+  // Only a new card, and only on the create event: a dedupe or lost race
+  // returns no id, and an update is an edit to an old ticket.
   if (featureId && action === "create") {
     await autoStartImportedFeature(ctx, { organizationId, projectId, featureId });
   }
 }
 
 /**
- * Moves a just-imported card into the first pipeline stage when its
- * project asked for that, so agent work begins without anyone opening
- * the board. Everything after the move is the ordinary pipeline: a
- * manual first stage still waits for approval, and a stage with an agent
- * starts one.
- *
- * The project decides, not the connection: one team's intake is triaged
- * by a person and another's is meant to be picked up like a CI job, and
- * the label path can put an issue in a project the mapping never named.
- *
- * Only the webhook's create event reaches here. The sweep imports
- * whatever a backlog has been holding for months, and starting all of it
- * at once would put an agent on every old ticket nobody triaged.
+ * Advances a just-imported card into the first stage when its project asks.
+ * Only the webhook's create event reaches here: the sweep would start every
+ * old ticket at once.
  */
 async function autoStartImportedFeature(
   ctx: AppContext,
@@ -216,9 +198,8 @@ async function autoStartImportedFeature(
       .limit(1);
     if (!project?.autoStartPipeline) return;
 
-    // A card leaving the backlog is a card going live, which is what a
-    // paid plan counts. Refused, the import stays in the backlog, where
-    // advancing it by hand asks the same question and says so.
+    // A card leaving the backlog goes live, which the plan counts. Refused,
+    // the import stays in the backlog.
     if (organizationId && ctx.entitlements) {
       const refusal = await ctx.entitlements.canActivateFeature(organizationId);
       if (refusal) {
@@ -227,13 +208,11 @@ async function autoStartImportedFeature(
       }
     }
 
-    // expectedStageId null: only a card still in the backlog moves, so a
-    // person who advanced it in the meantime does not get a second move.
+    // expectedStageId null: only a card still in the backlog moves.
     await advanceFeature(ctx, featureId, "linear_auto", undefined, null);
   } catch (err) {
-    // The card is already on the board. Failing to start it must not
-    // fail the inbound job, whose retry would find the issue linked and
-    // do nothing: the card waits in the backlog for a manual advance.
+    // Failing to start the card must not fail the inbound job, whose retry
+    // would find the issue linked and do nothing.
     console.error(`linear auto-start for feature ${featureId} failed:`, err);
   }
 }
@@ -252,10 +231,9 @@ async function defaultProjectFor(ctx: AppContext, organizationId: string | null)
 }
 
 /**
- * Pushes one Bento transition out to the linked Linear issue: the
- * mapped workflow state when it changed, and a comment naming where the
- * card went. lastOutboundStateType is written first thing after the
- * state push so the webhook echo is recognized when it arrives.
+ * Pushes one transition to the linked Linear issue: the mapped state and a
+ * comment. lastOutboundStateType is written right after, so the echo is
+ * recognized.
  */
 export async function handleLinearOutbound(
   ctx: AppContext,
@@ -266,8 +244,8 @@ export async function handleLinearOutbound(
     .from(linearIssueLinks)
     .where(eq(linearIssueLinks.featureId, job.featureId))
     .limit(1);
-  // A pending link names an issue that may not exist yet. The filing
-  // job pushes the card's current state itself once it lands.
+  // A pending link names an issue that may not exist yet. The filing job
+  // pushes the card's current state once it lands.
   if (!link || link.stale || link.pending) return;
 
   const connection = await linearConnectionFor(ctx, link.organizationId);
@@ -302,8 +280,8 @@ export async function handleLinearOutbound(
   const comment = stageName
     ? `Bento moved this card to the ${stageName} stage.`
     : status === "done"
-      // Not "every stage is complete": a card can be marked done from
-      // any stage, so the sentence has to be true of that card too.
+      // Not "every stage is complete": a card can be marked done from any
+      // stage.
       ? "Bento finished this card."
       : status === "cancelled"
         ? "Bento cancelled this card."
@@ -316,34 +294,17 @@ export async function handleLinearOutbound(
 }
 
 /**
- * Files the Linear issue for a card created in Bento, and links the two
- * so every later transition follows the outbound path.
- *
- * The order is reserve, file, confirm, and it is that way because the
- * middle step is an external call that cannot be undone:
- *
- * 1. A pending link row claims the issue id this job is about to ask
- *    Linear for. Bento chooses that id rather than reading one back, so
- *    the claim can be made before Linear knows anything.
- * 2. Linear is asked to create the issue under that id. Asking twice is
- *    refused rather than granted, so a retry cannot produce a second
- *    issue, and if the first attempt did file one before dying the
- *    retry recovers it by id.
- * 3. The link is confirmed with the identifier and url Linear assigned.
- *
- * The reservation also settles the race with Linear's own webhook: the
- * create event for this issue can arrive before step 3, and inbound
- * import is keyed on the issue id, which the pending row already holds.
- * Without it, Bento imports the issue it just filed as a second card.
- *
- * A card imported from Linear already has a link and is left alone.
+ * Files the Linear issue for a card created in Bento. Reserve, file, confirm:
+ * a pending link claims an id Bento chooses, Linear creates under it (a
+ * repeat is refused, so a retry adopts the first), then the link is
+ * confirmed. The reservation also stops the webhook importing a second card.
  */
 export async function handleLinearIssueCreate(
   ctx: AppContext,
   job: { featureId: string },
 ): Promise<void> {
-  // The enqueue is deferred until the creating request commits, so a
-  // feature that is not here has been deleted since.
+  // The enqueue is deferred until the creating request commits, so a missing
+  // feature was deleted since.
   const [feature] = await ctx.db.select().from(features).where(eq(features.id, job.featureId)).limit(1);
   if (!feature) return;
 
@@ -357,7 +318,6 @@ export async function handleLinearIssueCreate(
   const connection = await linearConnectionFor(ctx, feature.organizationId);
   if (!connection) return;
 
-  // Whether this card files an issue, and where, is the project's call.
   const [project] = await ctx.db
     .select({
       linearCreateIssues: projects.linearCreateIssues,
@@ -378,28 +338,26 @@ export async function handleLinearIssueCreate(
         eq(linearTeamMappings.projectId, feature.projectId),
       ),
     )
-    // Nothing stops two Linear teams mapping to one project, and an
-    // arbitrary row would mean an arbitrary team. The first mapping made
-    // wins, every time.
+    // Two Linear teams can map to one project. The first mapping made wins,
+    // every time.
     .orderBy(asc(linearTeamMappings.createdAt), asc(linearTeamMappings.id))
     .limit(1);
 
-  // A reservation already chose a team, and the issue it stands for may
-  // already exist in it, so a retry keeps that choice even if the
-  // mappings moved underneath it.
+  // A reservation already chose a team and its issue may exist there, so a
+  // retry keeps that choice even if the mappings changed.
   const target = resolveIssueTarget(
     project,
     existing?.linearTeamId ?? mapping?.linearTeamId ?? null,
   );
   if (!target) return;
 
-  // The card's own id, so the reservation and the retry agree on it
-  // without storing anything extra. Linear ids are UUIDs, and so is this.
+  // The card's own id (a UUID, as Linear ids are), so the reservation and the
+  // retry agree without storing anything extra.
   const issueId = existing?.linearIssueId ?? feature.id;
 
   if (!existing) {
-    // lastOutboundStateType stays null: Linear chooses the state, not
-    // us, so there is nothing yet for the echo check to recognize.
+    // lastOutboundStateType stays null: Linear chooses the state, so there is
+    // no echo to recognize yet.
     const reserved = await ctx.db
       .insert(linearIssueLinks)
       .values({
@@ -433,8 +391,8 @@ export async function handleLinearIssueCreate(
     })
     .where(eq(linearIssueLinks.featureId, feature.id));
 
-  // The card may have started while this job waited its turn, and the
-  // transitions it made in the meantime found no link to push through.
+  // The card may have started while this job waited, and those transitions
+  // found no link to push through.
   const [current] = await ctx.db
     .select({ status: features.status, currentStageId: features.currentStageId })
     .from(features)
@@ -450,13 +408,8 @@ export async function handleLinearIssueCreate(
 }
 
 /**
- * Creates the issue, or adopts the one an earlier attempt already filed
- * under this id.
- *
- * Which of those two happened is not something an error message can be
- * trusted to report, so the id is asked for directly instead. Only this
- * path files an issue under a card's id, so an issue that answers to it
- * is the one this job was trying to make.
+ * Creates the issue, or adopts the one an earlier attempt filed, by asking
+ * for the id: an error message cannot be trusted to say which happened.
  */
 async function fileIssue(
   client: LinearClient,
@@ -472,11 +425,7 @@ async function fileIssue(
   }
 }
 
-/**
- * Called from the create card route. The connection check keeps the
- * queue quiet for deployments with no Linear, and the project check for
- * projects that turned issue creation off.
- */
+/** Called from the create card route. Skips when Linear or issue creation is off. */
 export async function queueLinearIssueCreate(
   ctx: AppContext,
   feature: { id: string; organizationId: string | null; projectId: string },
@@ -492,12 +441,12 @@ export async function queueLinearIssueCreate(
     if (!project?.linearCreateIssues) return;
     await ctx.boss.send("linear.create-issue", { featureId: feature.id });
   } catch (err) {
-    // Filing the issue must never cost someone the card they just made.
+    // A failed enqueue must never cost someone the card they just made.
     console.error(`linear.create-issue enqueue for ${feature.id} failed:`, err);
   }
 }
 
-/** Called from queueFeatureEventFollowUps; a quick link check keeps the queue quiet. */
+/** Called from queueFeatureEventFollowUps. Skips cards with no link. */
 export async function queueLinearOutbound(
   ctx: AppContext,
   event: { featureId: string; toStatus?: string | null | undefined; toStageId?: string | null | undefined },
@@ -548,9 +497,8 @@ export async function registerLinearJobs(ctx: AppContext): Promise<void> {
     }
   }));
 
-  // A person just changed an issue in Linear, or a card on the board.
-  // Same two second pace as gate.evaluate; the backlog sweep above can
-  // wait for the slow default.
+  // A person is waiting on these, so they use the two second pace of
+  // gate.evaluate. The backlog sweep keeps the slow default.
   await ctx.boss.work<Parameters<typeof handleLinearInbound>[1]>("linear.inbound", { pollingIntervalSeconds: INTERACTIVE_POLL_SECONDS }, async (jobs) => {
     for (const job of jobs) {
       try {

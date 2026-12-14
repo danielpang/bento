@@ -8,11 +8,7 @@ import { piAdapter } from "./pi.js";
 import { openLiveWire } from "./live-wire.js";
 import { PI_ASK_USER_ENV, PI_ASK_USER_EXTENSION, PI_ASK_USER_PATH, PI_ASK_USER_TITLE } from "./pi-live.js";
 
-/**
- * pi's live protocol. The lines the "process" sends here are the shapes
- * pi 0.70.1 and 0.73.1 printed in RPC mode with Bento's extension loaded,
- * driven against a stand-in Chat Completions API.
- */
+/** Line shapes from pi 0.70.1 and 0.73.1 in RPC mode with Bento's extension. */
 const input = { prompt: "Do the task", model: "anthropic/claude-sonnet-5", cwd: "/workspace/app" };
 const json = (line: string) => JSON.parse(line) as Record<string, unknown>;
 const wire = () => openLiveWire(piAdapter.live!, input, { attach: false });
@@ -27,8 +23,8 @@ test("pi: the first message is a prompt, and every later one a prompt that steer
   const w = wire();
   assert.deepEqual(w.open("Do the task").map(json), [{ type: "prompt", message: "Do the task" }]);
   assert.deepEqual(w.open(null), [], "a reattach writes nothing first");
-  // pi 0.70.1 and 0.73.1 steer a running turn with this, and start a turn
-  // with it when idle; a bare steer to an idle agent starts nothing.
+  // Steers a running turn and starts one when idle; a bare steer to an idle
+  // agent starts nothing.
   assert.deepEqual(w.send("this way")?.map(json), [{ type: "prompt", message: "this way", streamingBehavior: "steer" }]);
 });
 
@@ -70,7 +66,6 @@ test("pi: the extension is written, and its tool turned on, only where a person 
   assert.ok(PI_ASK_USER_PATH.startsWith("~/.pi/agent/extensions/"), "pi loads it by itself: -e does not expand ~");
 });
 
-/** Loads the extension's source the way pi would, and runs its tool against a stub ctx. */
 async function loadTool(enabled: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "bento-pi-ext-"));
   const file = join(dir, "ask-user.mjs");
@@ -125,7 +120,6 @@ test("pi: an interrupt is an abort while a turn runs, and waits for agent_start 
   w.read(JSON.stringify({ type: "agent_start" }));
   assert.deepEqual(w.interrupt!()!.map(json), [{ type: "abort" }]);
   w.read(JSON.stringify({ type: "agent_end", messages: [] }));
-  // A message that only mentions the event is not the event.
   w.read(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: '{"type":"agent_start"}' }] } }));
   assert.equal(w.interrupt!(), null);
 
@@ -135,7 +129,6 @@ test("pi: an interrupt is an abort while a turn runs, and waits for agent_start 
 });
 
 test("pi: a turn an abort stopped ends interrupted, and any other turn as before", () => {
-  // agent_end as pi 0.73.1 printed it after an abort mid model call.
   const aborted = piAdapter.parseEvent(JSON.stringify({
     type: "agent_end",
     messages: [

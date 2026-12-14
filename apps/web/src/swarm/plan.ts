@@ -4,23 +4,14 @@ import { estimateLine } from "./money.js";
 import type { SwarmSpend } from "./types.js";
 
 /**
- * Whether this install offers swarms at all, and what to say when it
- * does not.
- *
- * One decision, taken once, from the plan the billing module sends.
- * The console is the same console in both of Bento's deployment
- * modes: local mode has one user, no organization, no plan and no
- * billing, and a hosted team has all four. That is a difference in
- * what the plan says, not a difference in screens, so everything
- * below reads state rather than branching into a second console.
+ * Whether this install offers swarms. Local and hosted differ only in what
+ * the plan says, never in screens.
  */
 
 export type BentoMode = "local" | "multi";
 
 export interface SwarmAccess {
-  /** Whether this team's plan includes swarms, or the plan is still in flight. */
   plan: "loading" | "included" | "excluded";
-  /** Whether this person is the one who could change that. */
   canUpgrade: boolean;
 }
 
@@ -28,19 +19,12 @@ export interface SwarmAccess {
 export const BILLING_HREF = "/settings?tab=billing";
 
 /**
- * The plan's half of the gate.
- *
- * Local mode has one user, no organization and no plan, so nothing is
- * gated there; neither is an install with no billing module. A plan
- * from a billing module that predates swarms says nothing about them,
- * and absent is not "no": refusing on a field the module has not
- * started sending yet would turn a deploy order into a feature being
- * switched off.
+ * Local mode and installs with no billing module gate nothing. A plan that
+ * predates swarms is absent, not "no".
  */
 export function swarmAccess(input: {
   mode: BentoMode;
   plan: PlanState | null;
-  /** True on an install with no billing module at all. */
   absent: boolean;
 }): SwarmAccess {
   const open: SwarmAccess = { plan: "included", canUpgrade: false };
@@ -52,9 +36,8 @@ export function swarmAccess(input: {
 }
 
 /**
- * What the Swarms tab shows. The tab is there for everyone; this says
- * what is behind it. A subscription comes first, then the hosted
- * waitlist, and a flag that could not be read is never read as allowed.
+ * Subscription first, then the hosted waitlist. An unreadable flag is never
+ * read as allowed.
  */
 export type SwarmGate = "loading" | "open" | "subscribe" | "waitlist" | "unavailable";
 
@@ -66,13 +49,8 @@ export function swarmGate(access: SwarmAccess, flag: SwarmFlag | null): SwarmGat
 }
 
 /**
- * The three places local mode differs, named rather than scattered.
- *
- * Everything else is identical, and these are stated as absences so a
- * test can assert them one by one: the creation dialog drops the plan
- * footer and the agent hours line, and the swarm header never carries
- * the out of compute banner. The dollar estimate stays in both, and
- * is the whole cost story in local mode.
+ * Where local mode differs: no plan footer, no agent hours line, no out of
+ * compute banner.
  */
 export interface ModeSurfaces {
   planFooter: boolean;
@@ -80,10 +58,8 @@ export interface ModeSurfaces {
   outOfComputeBanner: boolean;
   dollarEstimate: boolean;
   /**
-   * Workers a new swarm starts with: two on a local install, where each
-   * one is a build on the machine somebody is typing on, and four on a
-   * hosted one, where each is its own machine. The server's default is
-   * the same pair, so a swarm created without the dialog matches.
+   * Two on a local install (each is a build on the person's machine), four
+   * hosted. Matches the server's default.
    */
   defaultSwarmWorkers: number;
 }
@@ -98,13 +74,6 @@ export function modeSurfaces(mode: BentoMode): ModeSurfaces {
   };
 }
 
-/**
- * The plan state every swarm surface reads, as one hook.
- *
- * The gate, the mode's surfaces and the plan itself come back
- * together, so no component works any of it out a second time and
- * local mode never grows a screen of its own.
- */
 export function useSwarmPlan(mode: BentoMode): {
   access: SwarmAccess;
   surfaces: ModeSurfaces;
@@ -115,19 +84,12 @@ export function useSwarmPlan(mode: BentoMode): {
 }
 
 /**
- * What the New swarm dialog says about money, in order.
- *
- * This is where local mode's two absences actually live, so they can
- * be asserted rather than reasoned about: a hosted team gets the
- * estimate, the agent hours line and the plan footer, and local mode
- * gets the estimate alone. It has no organization, no plan and no
- * agent hour pool, so both of the other lines would be describing
- * something that is not there.
+ * Hosted gets the estimate, agent hours line and plan footer. Local mode gets
+ * the estimate alone.
  */
 export interface CreationNote {
   id: "estimate" | "agent-hours" | "plan-footer";
   text: string;
-  /** The estimate is the figure; the rest are asides. */
   emphasis: boolean;
 }
 

@@ -2,21 +2,9 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { DropdownMark } from "./DropdownMark.js";
 
 /**
- * The project switcher in the topbar.
- *
- * A native select rendered the one thing a board is always about as an
- * unlabelled system control, with no room to say which project is
- * current or what else there is. This says "Project" above the name,
- * marks the active row, and keeps creating one in the same menu:
- * switching and creating are the same question, asked from the same
- * place.
- *
- * The menu behaviour is Radix's. The hand rolled version closed on
- * Escape and on a click elsewhere, but declared role="menu" and
- * role="menuitemradio" while implementing none of what those roles
- * promise: no arrow keys, no typeahead, and focus never entered the
- * menu, so a keyboard user was told they had a menu and then handed
- * nothing to drive it with.
+ * The project switcher in the topbar: labels the current project, marks the
+ * active row, and offers creating one in the same menu. The menu behaviour is
+ * Radix's.
  */
 export function ProjectPicker({
   projects,
@@ -44,9 +32,8 @@ export function ProjectPicker({
           <DropdownMark />
         </Menu.Trigger>
 
-        {/* Anchored to the trigger by Radix rather than by the parent's
-            position: relative, so the menu is positioned the same way
-            whether or not the topbar clips its overflow. */}
+        {/* Anchored to the trigger by Radix, so positioning does not depend on
+            the topbar's overflow. */}
         <Menu.Portal>
           <Menu.Content className="picker-menu" align="start" sideOffset={6} data-portal-layer="">
             <Menu.RadioGroup

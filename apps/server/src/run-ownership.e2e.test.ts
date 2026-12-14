@@ -31,14 +31,7 @@ import { attachPgBus, type PgBus } from "./pg-bus.js";
 
 const run = promisify(execFile);
 
-/**
- * Two full server stacks against one database, standing in for two Fly
- * machines. Server A works the queue, so every agent executes there;
- * server B is where the person's requests land. Before the lease and
- * the control bus, B booting beside A reattached to A's live runs, and
- * a cancel or a message that landed on B changed a row and reached no
- * agent.
- */
+/** Two server stacks on one database: A works the queue, B takes the requests. */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "run_ownership_e2e_test";
@@ -59,8 +52,7 @@ async function makeContext(): Promise<AppContext> {
     DATABASE_URL: testUrl,
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
-    // Long enough that a live run on A is still held open when the
-    // message from B arrives; short enough that the test ends.
+    // Long enough that A still holds the live run when B's message arrives.
     BENTO_LIVE_IDLE_SEC: "20",
   } as NodeJS.ProcessEnv);
   const pool = createPool(testUrl);
@@ -118,8 +110,7 @@ before(async () => {
 
   ctxA = await makeContext();
   ctxB = await makeContext();
-  // Only A works the queue, so every run executes there. B registers
-  // nothing: it is the machine a person's request happens to reach.
+  // Only A works the queue. B registers nothing.
   await registerJobs(ctxA);
   pgBusA = await replicate(ctxA);
   pgBusB = await replicate(ctxB);
@@ -151,8 +142,8 @@ async function setupCard(name: string) {
       body: JSON.stringify({ name, localPath: repoDir }),
     }),
   );
-  // Seeded agents off the stages, or advancing the card would start a
-  // real claude-code run instead of the fake.
+  // Seeded agents are taken off the stages, or advancing the card would start
+  // a real claude-code run.
   const pipeline = await json<{ stages: { id: string }[] }>(await appA.request(`/api/projects/${project.id}/pipeline`));
   for (const stage of pipeline.stages) {
     await json(
@@ -208,7 +199,6 @@ async function waitFor<T>(what: string, read: () => Promise<T | null | undefined
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** A run row as another server would leave it: driving, lease fresh or stale. */
 async function insertHeldRun(input: { featureId: string; stageId: string; profileId: string; owner: string; heartbeatAgoMs: number }) {
   const [row] = await ctxA.db
     .insert(agentRuns)
@@ -232,16 +222,14 @@ test("a server adopts only the runs whose lease has lapsed", { timeout: 60_000 }
   const { feature, profile, stageId } = await setupCard("Lease");
   const live = await insertHeldRun({ featureId: feature.id, stageId, profileId: profile.id, owner: "server-elsewhere", heartbeatAgoMs: 0 });
 
-  // A fresh lease is another server still driving: hands off.
   let adopted = await adoptOrphanedRuns(ctxB);
   assert.deepEqual(adopted, { resumed: 0, closed: 0 }, "a run with a live lease is nobody else's to touch");
   let row = await runRow(live.id);
   assert.equal(row.status, "running");
   assert.equal(row.ownerId, "server-elsewhere", "the owner is unchanged");
 
-  // The same row once its server has been silent past the lease. It has
-  // no sandbox, which is the shape of a server that died mid provision,
-  // so adoption closes it as interrupted, as a boot always has.
+  // Stale past the lease, with no sandbox (a server that died mid provision),
+  // so adoption closes it as interrupted.
   await ctxA.db
     .update(agentRuns)
     .set({ ownerHeartbeatAt: new Date(Date.now() - RUN_LEASE_MS - 5_000) })
@@ -272,23 +260,20 @@ test("a server whose run was taken stops writing for it", { timeout: 60_000 }, a
   const mine = await insertHeldRun({ featureId: feature.id, stageId, profileId: profile.id, owner: ownership.instanceId, heartbeatAgoMs: 0 });
   holdRun(ctxA, mine.id);
   try {
-    // While A owns it, a line lands and the lease renews.
     await appendRunEvent(ctxA, mine.id, { type: "message", role: "system", text: "still mine" });
     let beat = await heartbeatOwnedRuns(ctxA);
     assert.deepEqual(beat, { renewed: [mine.id], disowned: [] });
 
-    // Another server took it (A was suspended past its lease, say).
     await ctxA.db.update(agentRuns).set({ ownerId: "server-adopter" }).where(eq(agentRuns.id, mine.id));
 
-    // A write racing the heartbeat is refused by the database and
-    // disowns the run on the spot...
+    // A write racing the heartbeat is refused by the database and disowns the
+    // run.
     await appendRunEvent(ctxA, mine.id, { type: "message", role: "system", text: "one more from the old owner" });
     const lines = await ctxA.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, mine.id));
     assert.equal(lines.length, 1, "the old owner's late line did not land");
     assert.ok(ownership.disowned.has(mine.id), "and the run is disowned");
     assert.ok(!ownership.owned.has(mine.id));
 
-    // ...and so does the heartbeat, for a run it still thought it held.
     holdRun(ctxA, mine.id);
     beat = await heartbeatOwnedRuns(ctxA);
     assert.deepEqual(beat, { renewed: [], disowned: [mine.id] });
@@ -310,7 +295,6 @@ test("a cancel that lands on one server stops the agent running on the other", {
   const before = await runRow(runId);
   assert.equal(before.ownerId, ownershipOf(ctxA).instanceId, "A's claim named it as the owner");
 
-  // The person's Stop reaches B, which has nothing in memory for it.
   assert.equal(ctxB.running.has(runId), false);
   const stopped = Date.now();
   await json(await appB.request(`/api/runs/${runId}/cancel`, { method: "POST" }));
@@ -335,13 +319,11 @@ test("a message that lands on one server reaches the live session on the other",
         body: JSON.stringify({ text: "change of plan" }),
       }),
     );
-    // B cannot see A's stdin, so it watches the row for A's answer and
-    // reports what the row said once A had pumped the message in.
+    // B cannot see A's stdin, so it watches the row for A's answer.
     assert.equal(sent.queued, false, "the row read sent within the wait, so B answers live");
     assert.equal(sent.live, true);
     assert.equal(sent.delivery, "queue", "the delivery mode comes from the run's adapter, not a local handle");
 
-    // A heard the nudge, claimed the row and wrote it into the agent.
     const message = await waitFor("the message to be sent", async () => {
       const [row] = await ctxB.db.select().from(featureMessages).where(eq(featureMessages.featureId, feature.id));
       return row?.status === "sent" ? row : null;
@@ -358,8 +340,7 @@ test("a message that lands on one server reaches the live session on the other",
       return results >= 2 && said ? true : null;
     }, 60_000);
   } finally {
-    // Let the held session close so the worker slot is free for the next
-    // test, whatever the assertions above said.
+    // Close the held session so the worker slot is free for the next test.
     ctxA.liveInputs.get(runId)?.close?.();
   }
   await waitFor("the run to end", async () => {
@@ -382,8 +363,8 @@ test("a shutting down server releases its runs and the other adopts them at once
       }
     });
   });
-  // As on a real shutdown: draining first, so A's own control handler
-  // hears the release and declines to adopt what A just let go of.
+  // Draining first, as on a real shutdown, so A's own control handler does
+  // not adopt what A released.
   ctxA.draining = true;
   try {
     const released = await releaseOwnedRuns(ctxA);
@@ -393,7 +374,6 @@ test("a shutting down server releases its runs and the other adopts them at once
 
     const control = await heard;
     assert.equal(control.action, "released", "B heard the release over the bus");
-    // What B's control handler does with it: adopt without waiting out a lease.
     const adopted = await adoptOrphanedRuns(ctxB);
     assert.equal(adopted.closed, 1);
     assert.equal((await runRow(mine.id)).ownerId, ownershipOf(ctxB).instanceId);
@@ -403,8 +383,8 @@ test("a shutting down server releases its runs and the other adopts them at once
 });
 
 test("a stray sandbox row does not make a live run an orphan", { timeout: 60_000 }, async () => {
-  // Guards the shape of the orphan query: a run with a fresh lease and a
-  // sandbox is exactly what a reattach used to grab, and must not be.
+  // A run with a fresh lease and a sandbox must not be picked up by the
+  // orphan query.
   const { project, feature, profile, stageId } = await setupCard("Sandboxed");
   const [sandbox] = await ctxA.db
     .insert(sandboxes)

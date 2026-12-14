@@ -1,16 +1,7 @@
-// A node:test reporter that prints nothing and records every failing
-// test as JSON in BENTO_TEST_FAILURES_DIR, for test-failures-summary.mjs
-// to print once the whole run is over.
-//
-// It exists for CI logs read on a phone. GitHub mobile opens a failed
-// step at its last line, and the last lines of `pnpm test` are turbo's
-// "Failed: @bento/server#test", hundreds of lines below the assertion,
-// interleaved with every other package's output. The summary puts the
-// file, line, test name and error where the reader lands.
-//
-// CI adds it beside the spec reporter through NODE_OPTIONS, so a local
-// run and its output are unchanged. Without the directory it does
-// nothing at all.
+// A node:test reporter that prints nothing and records each failing test as
+// JSON in BENTO_TEST_FAILURES_DIR, for test-failures-summary.mjs to print at
+// the end of the run. CI adds it through NODE_OPTIONS. Without the directory
+// it does nothing.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,9 +18,8 @@ export default async function* failuresReporter(source) {
   // The names of the tests currently open in each file, by nesting, so a
   // failure can be named with its describe blocks.
   const open = new Map();
-  // The last lines each file printed. A file that dies at import fails
-  // as a test named after the file with the error "test failed", and the
-  // real reason is only in what it wrote to stderr.
+  // The last lines each file printed. A file that dies at import fails as
+  // "test failed", with the reason only on stderr.
   const output = new Map();
   const failures = [];
 
@@ -50,17 +40,14 @@ export default async function* failuresReporter(source) {
       output.set(file, lines.slice(-MAX_OUTPUT_LINES));
     } else if (type === "test:fail") {
       const error = data.details?.error;
-      // A parent fails because its children did, and a test cancelled
-      // because its file died is not news either: the child and the file
-      // are the failures worth naming.
+      // A parent that failed because its children did, and a test cancelled
+      // because its file died, are not reported.
       if (error?.failureType === "subtestsFailed" || error?.failureType === "cancelledByParent") continue;
       const names = (open.get(data.file) ?? []).slice(0, data.nesting);
       const fileLevel = data.nesting === 0 && data.file && data.name === path.relative(process.cwd(), data.file);
-      // The runner's own location for a test is not source mapped, so
-      // under tsx it is a column on line 1 of the transpiled file. The
-      // first frame of the stack in the test file is mapped, and it is
-      // the line that failed rather than the line the test was declared
-      // on. A timeout has no such frame, so its test is found by name.
+      // The runner's location is not source mapped under tsx. The first stack
+      // frame in the test file is, and it is the line that failed. A timeout
+      // has no such frame, so its test is found by name.
       const thrown = thrownBy(error);
       const at = data.file && !fileLevel ? (frameIn(thrown, data.file) ?? declaration(data.file, data.name)) : null;
       failures.push({
@@ -122,9 +109,8 @@ function describeError(thrown) {
   if (thrown === undefined) return "";
   let text;
   if (thrown instanceof Error && typeof thrown.stack === "string") {
-    // The stack opens with the message (an assertion's diff included).
-    // Frames from Node and from dependencies are noise on a phone, and
-    // the cause chain is where a wrapped error says what really failed.
+    // The stack opens with the message. Frames from Node and dependencies are
+    // dropped, and the cause chain kept.
     text = thrown.stack
       .split("\n")
       .filter((line) => !/^\s+at /.test(line) || !/node:|node_modules|<anonymous>\)?$/.test(line))

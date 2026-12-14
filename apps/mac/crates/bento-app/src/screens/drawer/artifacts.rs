@@ -1,5 +1,5 @@
-//! The drawer's Artifacts tab: what the card's runs produced, newest first, one read in place
-//! with the Artifacts page's reader.
+//! The drawer's Artifacts tab: what the card's runs produced, newest first,
+//! read with the Artifacts page's reader.
 
 use bento_client::RunArtifact;
 use rune::{El, ScrollSpec, col, row};

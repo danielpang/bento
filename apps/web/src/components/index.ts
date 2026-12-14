@@ -1,12 +1,6 @@
 /**
- * The console's components, in one place.
- *
- * The app imports each component from its own file, so nothing here is
- * on its critical path. This barrel exists so the set can be described
- * as a library: it is what the declaration build emits types from, and
- * what the design-system export reads to know the component surface.
- * A component missing from this list is a component nothing outside
- * this directory can see.
+ * The component barrel: the declaration build and the design-system export
+ * read it. The app imports each component from its own file.
  */
 export { AcceptInvitation } from "./AcceptInvitation.js";
 export { AccountSettings } from "./AccountSettings.js";

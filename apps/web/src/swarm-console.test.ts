@@ -40,14 +40,7 @@ import { checksFailedAfterLanding, idleWords, leafStartBlocker } from "./swarm/w
 import { taskActionRefusal } from "./swarm/status.js";
 import { readFileSync, readdirSync } from "node:fs";
 
-/**
- * What the swarm console actually puts on the screen.
- *
- * Rendered to markup rather than driven in a browser, the way the
- * rest of this suite works. These cover the parts a person can see
- * and the two rules that must hold whatever the agent wrote: text is
- * text, and no dash reaches a reader.
- */
+/** The swarm console as markup: agent text stays text, and no dash is rendered. */
 
 function tasks(): SwarmTask[] {
   const base = (
@@ -269,9 +262,7 @@ test("the tree draws a card per visible node, at the position the model gave it"
   assert.ok(!html.includes("Line item totals"));
   assert.match(html, /data-collapsed/);
   assert.match(html, /1 done/);
-  // Positions come from the layout, in pixels, inset by the stage's
-  // own padding: two leaves a pitch apart, the parent centred over
-  // them, and each row a pitch below the last.
+  // Pixel positions from the layout, inset by the stage's padding.
   assert.match(html, /left:24px;top:196px/);
   assert.match(html, /left:240px;top:196px/);
   assert.match(html, /left:132px;top:24px/);
@@ -448,13 +439,7 @@ test("a report is markdown with raw HTML off, and a title is text", () => {
       onMarkDone: () => {},
     }),
   );
-  /*
-   * Nothing an agent wrote became a tag. The characters are still
-   * there, escaped, which is the point: the payload is readable and
-   * inert. Asserting the absence of the string "onerror" would pass
-   * for the wrong reason the day somebody dropped the text instead of
-   * escaping it.
-   */
+  /* Agent text is escaped, not dropped: asserting no "onerror" could not tell. */
   assert.ok(!html.includes("<img"));
   assert.ok(!/<\/?(img|script|iframe)\b/i.test(html));
   const escaped = html.match(/&lt;img src=x onerror=alert\(1\)&gt;/g) ?? [];
@@ -602,26 +587,14 @@ test("the pages behind the Swarms tab", () => {
 
 const NOW = Date.parse("2026-09-04T12:00:00.000Z");
 
-/*
- * The hosted page renders the out of compute banner, which reads
- * sessionStorage in a state initialiser: a browser always has one and
- * node does not. Stubbed rather than worked around, so the assertion
- * below is about the page and not about the environment.
- */
+/* Node has no sessionStorage, which the banner's state initialiser reads. */
 (globalThis as unknown as { sessionStorage: unknown }).sessionStorage ??= {
   getItem: () => null,
   setItem: () => {},
 };
 
 test("a pull request the console would not link to is drawn without a link", () => {
-  /**
-   * `swarm_pull_requests.url` is written on a path agents are on, and
-   * an href is not inert: a `javascript:` address in one runs on the
-   * console's origin with the session that is open. `client.ts` nulls
-   * anything that is not http or https, and this is the other half of
-   * that: the chip has to still draw, because a pull request nobody
-   * can see is worse than one nobody can click.
-   */
+  /** A non-http url is nulled by `client.ts`; the chip must still draw, as text. */
   const detail = seedSwarms("p1", NOW).find((entry) => entry.swarm.id === "sw-api")!;
   const withRefused = {
     ...detail,
@@ -668,13 +641,7 @@ test("a pull request the console would not link to is drawn without a link", () 
 });
 
 test("a node draws the commits and the history the drawer was given, not the plan's", () => {
-  /**
-   * The commits come from git, through the node route, because landing
-   * rebases a worker's branch and every sha changes: a list carried on
-   * the plan row would name commits no branch has. The history is what
-   * makes a resolver visible at all, since a conflict puts a second
-   * agent on a leaf and nothing else on the node says so.
-   */
+  /** Commits come from git via the node route: landing rebases, so shas change. */
   const model = buildSwarmModel(tasks(), { now: NOW });
   const task = tasks().find((row) => row.id === "slow")!;
   const html = renderToStaticMarkup(
@@ -1324,16 +1291,7 @@ test("a worker with no reported cost hides the spend figure", () => {
   assert.doesNotMatch(empty, /swarm-node-cost-line/);
 });
 
-/**
- * The one action a freshly planned swarm needs.
- *
- * A swarm is created in the planning state and stays there until a
- * person says the plan is worth running. The console offered Start
- * only where it offered Resume, which planning is not, so the header
- * showed Pause and nothing else: the swarm could be paused, stopped
- * and re-planned, and never started. Pause stays beside it, because
- * pausing a planner mid plan is still a thing somebody wants.
- */
+/** A planned swarm waits for approval, so the header must offer Start (and Pause). */
 test("a finished planner exposes plan approval even when the swarm already says running", () => {
   const html = pageHtml("multi", "planning", { plannerStatus: "succeeded" });
   assert.match(html, />Approve plan<\/button>/);
@@ -1361,17 +1319,13 @@ test("a planner question is a banner with the reply in it", () => {
 });
 
 test("the same page in local mode renders no out of compute banner", () => {
-  // The banner's own copy, from OutOfCompute, in neither: in local
-  // mode because the component is not rendered at all, and in a
-  // hosted one because the plan has not answered. The structural
-  // assertion is in swarm-plan.test.ts; this is the page around it.
+  // The banner's copy is in neither. The structural assertion is in
+  // swarm-plan.test.ts.
   assert.ok(!pageHtml("local").includes("agent hours for the period"));
   assert.ok(!pageHtml("multi").includes("agent hours for the period"));
 });
 
-/* ------------------------------------------------------------------ *
- * The merge queue.
- * ------------------------------------------------------------------ */
+/* The merge queue. */
 
 function landing(overrides: Partial<SwarmLanding> = {}): SwarmLanding {
   return {
@@ -1489,12 +1443,7 @@ test("the merge queue names the destination and offers checkout after release", 
 });
 
 test("every landing status draws a tone the stylesheet actually defines", () => {
-  /**
-   * A tone name with no rule behind it draws as the default grey,
-   * silently, so a conflict and a queued row would be the same dot. The
-   * six here are the board's own, and the stylesheet is read rather
-   * than assumed.
-   */
+  /** A tone with no CSS rule draws grey silently, so the stylesheet is read. */
   const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
   const statuses: SwarmLanding["status"][] = ["queued", "landing", "landed", "conflicted", "failed", "cancelled"];
   for (const status of statuses) {
@@ -1532,14 +1481,7 @@ test("what git said about a conflict is printed as text, and only while it stand
 });
 
 test("a conflict nobody is on says the queue is still asking, not that it gave up", () => {
-  /**
-   * The words have to match what the server does. A conflict with no
-   * resolver named is not a conflict the queue has abandoned: an agent
-   * is asked for on every pass, and the ordinary reason there is none
-   * yet is a team with no agent hours left for the moment. The panel
-   * said "nothing is reconciling this branch", which read as a dead end
-   * and sent people to cancel the swarm.
-   */
+  /** A conflict with no resolver yet is waiting, not abandoned; the words say so. */
   const waiting = queueHtml([landing({ status: "conflicted", error: "CONFLICT (content) in one file" })]);
   assert.match(waiting, /No agent is on this branch yet/);
   assert.match(waiting, /asked for each time the swarm is reconciled/);
@@ -1572,9 +1514,7 @@ test("no dash reaches a reader, in any swarm source", () => {
   assert.deepEqual(offenders, []);
 });
 
-/* ---------------------------------------------------------------- *
- * Reopening a swarm: the follow up, in both views and in the dialog.
- * ---------------------------------------------------------------- */
+/* Reopening a swarm: the follow up, in both views and in the dialog. */
 
 /** A tree with a follow up subtree in it, as a reopen leaves one. */
 function reopenedTasks(): SwarmTask[] {
@@ -1614,13 +1554,7 @@ function reopenedTasks(): SwarmTask[] {
 }
 
 test("a follow up subtree is marked in the tree and in the outline, and says what it was asked for", () => {
-  /**
-   * The point of the mark is that a person opening a reopened swarm
-   * can tell the first pass from what the review asked for without
-   * reading every title. The instruction itself is printed once, on
-   * the node the reopen made: twenty copies of one sentence is not a
-   * label.
-   */
+  /** The follow up mark; the instruction is printed once, on the reopen's node. */
   const model = buildSwarmModel(reopenedTasks(), { now: NOW });
   const root = model.byId.get("t-follow")!;
   const leaf = model.byId.get("t-follow-leaf")!;
@@ -1643,13 +1577,7 @@ test("a follow up subtree is marked in the tree and in the outline, and says wha
 });
 
 test("the reopen dialog says what reopening will actually do to the pull requests", () => {
-  /**
-   * A person choosing between a reopen and a new swarm is choosing on
-   * three facts: the branch stays the same, the pull requests that are
-   * open are updated rather than joined by a second set, and what
-   * landed stays landed. The dialog itself lives behind a portal, so
-   * what is held here is the sentences it draws.
-   */
+  /** What a reopen keeps: the branch, the open pull requests, what landed. */
   const one = reopenEffectLines({ branchName: "swarm/checkout" }, [
     { id: "pr", repoUrl: "https://github.com/acme/app", number: 12, url: "https://github.com/acme/app/pull/12", headSha: "abc" },
   ], 3);
@@ -1674,13 +1602,7 @@ test("the reopen dialog says what reopening will actually do to the pull request
 });
 
 test("the reopen dialog refuses a ceiling that would start nothing, before the server has to", () => {
-  /**
-   * The server refuses this too, and has to: a swarm put back to
-   * running that the coordinator will not spawn on is a board that
-   * says it is working and never moves. The dialog asks the same two
-   * questions so a person is told while the field is still in front
-   * of them.
-   */
+  /** The dialog asks the two questions the server refuses a reopen on. */
   const done = { status: "done" as SwarmStatus, budgetUsd: 10, timeLimitMin: null };
   assert.equal(ceilingRefusal(done, 4, 10, null), null, "room under the budget is fine");
   assert.match(ceilingRefusal(done, 10, 10, null) ?? "", /Raise the budget/, "none is not");
@@ -1706,12 +1628,7 @@ test("Reopen is offered on a swarm that has ended and on nothing else", () => {
 });
 
 test("a document swarm names its deliverable and offers to open it", () => {
-  /**
-   * The assembled document is what a document swarm was for, so the
-   * page says so and puts it first. Nothing here renders it: opening
-   * one hands it to the viewer a card's artifacts open in, which is
-   * where the rule lives that keeps agent bytes off this origin.
-   */
+  /** The assembled document is named as such and listed first. */
   const artifacts = [
     {
       id: "a1",
@@ -1761,9 +1678,7 @@ test("a document swarm names its deliverable and offers to open it", () => {
   assertNoDashes(`${asDocument}${asCode}`, "the artifacts panel");
 });
 
-/* ---------------------------------------------------------------- *
- * The brief folds, so the diagram gets the screen.
- * ---------------------------------------------------------------- */
+/* The brief folds, so the diagram gets the screen. */
 
 test("the details rail opens beside the tree with the goal in full, and hiding it leaves a strip that brings it back", () => {
   const detail = seedSwarms("p1", NOW).find((entry) => entry.swarm.id === "sw-api")!;
@@ -1800,9 +1715,8 @@ test("the details rail opens beside the tree with the goal in full, and hiding i
   assert.doesNotMatch(html, /swarm-rail-strip/, "no strip while the rail is open");
   assert.match(html, /<span class="swarm-section-title">Task tree<\/span>/);
 
-  // Hidden by this browser: the strip stands in for the rail, with a
-  // button per card, and the one sentence about what the swarm waits
-  // on stays above both.
+  // Hidden by this browser: the strip stands in, and the next step sentence
+  // stays.
   const waiting = { ...detail, swarm: { ...detail.swarm, status: "planning" as const }, plannerRun: { ...detail.plannerRun!, status: "failed" as const, error: "spawn failed" } };
   const folded = renderToStaticMarkup(
     createElement(SwarmPage, {
@@ -1842,10 +1756,7 @@ test("the details rail opens beside the tree with the goal in full, and hiding i
   assert.ok(folded.includes("Review the diagram, then approve the plan to start ready workers."), "what the swarm waits on a person for is never folded away");
 });
 
-/* ---------------------------------------------------------------- *
- * The drawer, the header and the merge queue offer what the routes
- * accept, and say what each node is actually waiting on.
- * ---------------------------------------------------------------- */
+/* The drawer, the header and the merge queue offer what the routes accept. */
 
 /** A node shaped like the "slow" leaf, with whatever a test needs on it. */
 function node(id: string, extra: Partial<SwarmTask> = {}): SwarmTask {
@@ -2060,12 +1971,7 @@ test("a withdrawn row says why, and a queued row waiting out a backoff says how 
   assertNoDashes(html, "the merge queue notes");
 });
 
-/**
- * An agent in its sandbox is drawn as the orb, on the planner and on
- * every node it is working, in both views and in the node's drawer.
- * The dot stays for everything that is not an agent processing: a
- * planner waiting for a run slot, a leaf waiting on its sandbox.
- */
+/** The orb is an agent in its sandbox; the dot is every other state. */
 test("a working planner and a working leaf draw the orb; waiting ones keep the dot", () => {
   const planner = (status: SwarmPlannerRun["status"]): SwarmPlannerRun => ({
     id: "p", status, error: null, agent: { name: "Planner", cli: "claude-code", model: "opus" },
@@ -2214,11 +2120,7 @@ test("a worker capacity failure explains that the worker never started and offer
   assert.doesNotMatch(html, /Start this task over in a new sandbox/);
 });
 
-/**
- * A planner's later runs carry on its conversation, so they are drawn
- * without the boot steps. While such a run is still coming up the
- * steps stay, because nothing else says it is alive.
- */
+/** A planner's later runs drop boot steps, except while still coming up. */
 test("a planner run after the first is drawn without its boot steps", () => {
   const events = [
     { type: "message", role: "system", text: "Starting sandbox.", progress: true },

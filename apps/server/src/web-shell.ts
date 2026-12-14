@@ -23,10 +23,8 @@ export interface WebShell {
 }
 
 /**
- * The console's shell (apps/web/dist/index.html) and the build id the
- * Vite build stamped into it. Read per shell request, so a rebuild
- * under a running server takes effect; `build` follows the last read,
- * so the header can never name a shell other than the one served.
+ * The console's shell and its build id. Read per request, so `build` always
+ * names the shell last served.
  */
 export function createWebShell(webDir: string): WebShell {
   const file = path.join(webDir, "index.html");
@@ -49,10 +47,8 @@ export function createWebShell(webDir: string): WebShell {
 }
 
 /**
- * serveStatic builds its response before calling onFound, so a header
- * set there with c.header() is lost (assets and icons used to ship
- * with no cache header). Set it on the response the middleware
- * returns; a miss returns the chain's result and is left alone.
+ * serveStatic builds its response before onFound, so set the header on the
+ * returned response.
  */
 export function cachedStatic(root: string, cacheControl: string): MiddlewareHandler {
   const serve = serveStatic({ root });

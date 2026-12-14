@@ -1,5 +1,4 @@
-//! The Settings page: what a local person can set from this Mac. A section list on the left,
-//! the chosen section at reading width on the right.
+//! The Settings page: what a local person can set from this Mac.
 
 pub(crate) mod agent_form;
 pub(crate) mod agents;
@@ -116,8 +115,8 @@ pub struct PageState {
     pub confirm: Option<Confirm>,
     pub beta: bool,
     pub theme: Theme,
-    /// Whether the hidden sidebar's rail shows the live cards as orbs under the pages. Off
-    /// until the person turns it on here.
+    /// Whether the hidden sidebar's rail shows the live cards as orbs. Off by
+    /// default.
     pub rail_live: bool,
     pub agents: agents::Agents,
     pub projects: projects::Projects,
@@ -273,7 +272,7 @@ pub fn enter(s: &mut State) {
     s.conn.spawn(|c| Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
 }
 
-/// The API key each provider tab is lit by: saving any one lets an agent run, as the console's
+/// The API key each provider tab is lit by, as the console's
 /// `PROVIDER_API_KEYS`.
 pub const PROVIDER_API_KEYS: [&str; agents::PROVIDERS.len()] = {
     let mut keys = [""; agents::PROVIDERS.len()];
@@ -285,7 +284,6 @@ pub const PROVIDER_API_KEYS: [&str; agents::PROVIDERS.len()] = {
     keys
 };
 
-/// Reads the saved keys, for the walkthrough's provider step.
 pub fn load_keys(s: &mut State) {
     agents::load_secrets(s);
 }

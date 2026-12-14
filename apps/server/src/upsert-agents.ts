@@ -3,13 +3,7 @@ import { checkAgentPairing } from "@bento/core";
 import { agentProfiles, type Db } from "@bento/db";
 import type { AgentEntry } from "./agent-file.js";
 
-/**
- * Creates or updates the caller's agents from a file, matched by name.
- *
- * The same write both the agents file and the pipeline file use, so a
- * pairing the form would refuse is refused here too, and importing
- * twice edits rather than duplicating.
- */
+/** Upserts the caller's agents from a file, matched by name. */
 export async function upsertAgentsFromFile(
   database: Db,
   agents: AgentEntry[],

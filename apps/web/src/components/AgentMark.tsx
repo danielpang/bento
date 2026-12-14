@@ -1,12 +1,7 @@
 import { MODEL_GUIDANCE, providerById } from "@bento/core";
 import { providerLogoUrl } from "./ProviderMark.js";
 
-/**
- * OpenCode's square mark (opencode-logo-*-square.svg from its brand kit)
- * and pi's (the four by four pixel grid its CLI draws at startup), in one
- * ink like every catalog mark, so `--logo-filter` lightens them on the
- * dark theme the same way.
- */
+/** OpenCode's and pi's own marks, in one ink so `--logo-filter` applies. */
 const OWN_MARKS: Readonly<Record<string, string>> = {
   opencode: svg(
     "0 0 300 300",
@@ -31,12 +26,10 @@ function svg(viewBox: string, body: string): string {
   return `data:image/svg+xml,${encodeURIComponent(doc)}`;
 }
 
-/** A coding agent as people call it: "Claude Code" rather than its id. */
 export function harnessName(cli: string): string {
   return MODEL_GUIDANCE.find((tool) => tool.cli === cli)?.label ?? cli;
 }
 
-/** The mark's address for `cli`, or "" when Bento carries none. */
 export function agentMarkUrl(cli: string): string {
   const own = OWN_MARKS[cli];
   if (own) return own;
@@ -51,11 +44,7 @@ function letters(cli: string): string {
   return (name.match(/[A-Za-z0-9]/g) ?? ["A"]).slice(0, 2).join("");
 }
 
-/**
- * Which coding agent (harness) a session runs: Claude Code, Codex,
- * OpenCode, pi. Not the model's provider, which ProviderMark draws: an
- * OpenCode agent on Claude still reads as OpenCode here.
- */
+/** The coding agent (harness) a session runs, not the model's provider. */
 export function AgentMark({ cli, decorative = false }: { cli: string; decorative?: boolean }) {
   const url = agentMarkUrl(cli);
   const name = harnessName(cli);

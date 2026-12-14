@@ -8,16 +8,13 @@ import { runAgent } from "./execute.js";
 import type { ExecChunk } from "./execute.js";
 
 /**
- * The live protocols for Codex (`codex app-server`) and opencode
- * (`opencode acp`). The lines the "process" sends here are the shapes
- * codex-cli 0.163.0 and opencode 1.19.3 printed when driven over stdio
- * against stand-in model servers, trimmed to the fields Bento reads.
+ * Line shapes from codex-cli 0.163.0 and opencode 1.19.3, trimmed to the
+ * fields Bento reads.
  */
 
 const input: BuildCommandInput = { prompt: "Do the task", model: "gpt-5-codex", cwd: "/workspace/app" };
 const json = (line: string) => JSON.parse(line) as Record<string, unknown> & { id?: string; method?: string; params?: Record<string, unknown> };
 
-/** Answers the request a line made, the way the server would. */
 function answer(request: string, result: unknown, jsonrpc = false): string {
   return JSON.stringify({ ...(jsonrpc ? { jsonrpc: "2.0" } : {}), id: json(request).id, result });
 }
@@ -62,7 +59,6 @@ test("codex: a turn's usage is the sum of its calls' `last` counts, and another 
   const p = codex();
   const [, , start] = p.open("go");
   p.read(answer(start!, { thread: { id: "thr-1" } }));
-  // What a resume replays first: the previous turn's usage.
   assert.deepEqual(p.read(note("thread/tokenUsage/updated", { threadId: "thr-1", turnId: "old", tokenUsage: { total: { inputTokens: 15, outputTokens: 5 }, last: { inputTokens: 15, outputTokens: 5 } } })).events, []);
   p.read(note("thread/tokenUsage/updated", { threadId: "thr-1", turnId: "t2", tokenUsage: { total: { inputTokens: 26, outputTokens: 8 }, last: { inputTokens: 11, outputTokens: 3 } } }));
   p.read(note("thread/tokenUsage/updated", { threadId: "thr-1", turnId: "t2", tokenUsage: { total: { inputTokens: 39, outputTokens: 13 }, last: { inputTokens: 13, outputTokens: 5 } } }));
@@ -222,7 +218,6 @@ function opencode(over: Partial<BuildCommandInput> = {}, attach = false): LivePr
   return opencodeAdapter.live!.connect!({ ...input, model: "anthropic/claude-sonnet-5", ...over }, { attach });
 }
 
-/** Walks an opencode protocol through its handshake; returns what the prompts wrote. */
 function readyOpencode(p: LiveProtocol, prompt: string | null = "Do the task"): string[] {
   const [init] = p.open(prompt);
   assert.equal(json(init!).method, "initialize");
@@ -371,7 +366,6 @@ test("codex: an interrupt names the running turn, and that turn's end is marked 
   assert.deepEqual(end?.type === "result" ? [end.ok, end.interrupted, end.error, end.sessionId] : [], [false, true, "Interrupted.", "thr-1"]);
   assert.equal(p.interrupt!(), null, "the turn is over: nothing to name");
 
-  // The next turn is an ordinary one again.
   p.read(note("turn/started", { threadId: "thr-1", turn: { id: "t2", status: "inProgress" } }));
   const [next] = p.read(note("turn/completed", { threadId: "thr-1", turn: { id: "t2", status: "completed", error: null } })).events!;
   assert.deepEqual(next?.type === "result" ? [next.ok, next.interrupted] : [], [true, undefined]);

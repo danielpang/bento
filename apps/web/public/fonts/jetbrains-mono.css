@@ -1,13 +1,6 @@
 /*
- * JetBrains Mono, the first real family in the --mono stack.
- *
- * Vendored so a design built from this system renders the monospace
- * voice the console was designed in, rather than falling back to
- * whatever the viewer's machine happens to have. Latin subset, the two
- * weights the interface actually uses: 400 for labels and values, 600
- * for the few places mono carries emphasis.
- *
- * SIL Open Font License 1.1 — see JetBrainsMono-LICENSE.txt.
+ * JetBrains Mono, vendored. Latin subset, weights 400 and 600. SIL Open Font
+ * License 1.1: see JetBrainsMono-LICENSE.txt.
  */
 @font-face {
   font-family: "JetBrains Mono";

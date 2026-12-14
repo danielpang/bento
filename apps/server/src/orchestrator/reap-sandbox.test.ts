@@ -211,13 +211,7 @@ async function seedSucceededRun(featureId: string, stageId: string) {
   return row!;
 }
 
-/**
- * A swarm and the machine it works in, which is not a card's.
- *
- * `featureId` is null on it, which is the whole reason the sweep used
- * to miss every one of them, and `swarmTaskId` is null because this is
- * the swarm's own machine rather than a leaf's worker.
- */
+/** A swarm and its own machine: `featureId` and `swarmTaskId` are both null on it. */
 async function seedSwarm(opts: {
   title: string;
   status: (typeof swarms.$inferSelect)["status"];
@@ -266,12 +260,7 @@ async function seedSwarm(opts: {
   return { swarmId: swarm!.id, sandboxId: sandbox!.id, externalId };
 }
 
-/**
- * The remaining local-mode leak: the container is already reclaimed, but
- * the host workspace (worktrees plus leftover node_modules) sat around
- * after the card was marked done. Reaping has to take that too, without
- * touching the artifacts that capture already stored outside the sandbox.
- */
+/** Reaping also takes the host workspace, but not the captured artifacts. */
 test("reaping a finished card destroys its machine and workspace, and leaves artifacts", async () => {
   const { featureId, stageId } = await seedCard({ title: "Done card" });
   const worktreePath = ctx.worktrees.worktreePath(featureId, "app");
@@ -385,11 +374,6 @@ test("reaping then ensuring the worktree again keeps the committed history", asy
   assert.equal(head.trim(), sha.trim());
 });
 
-/**
- * Cards finished before workspace cleanup existed keep their directories
- * forever unless the boot sweep looks at the worktrees folder itself.
- * Active cards and names that are not feature ids stay put.
- */
 test("the boot sweep reclaims leftover workspaces of finished and deleted cards", async () => {
   const done = await seedCard({ title: "Sweep done", sandbox: false });
   const cancelled = await seedCard({ title: "Sweep cancelled", status: "cancelled", sandbox: false });
@@ -402,12 +386,8 @@ test("the boot sweep reclaims leftover workspaces of finished and deleted cards"
   await writeFile(path.join(junk, "keep.txt"), "leave me\n");
 
   /**
-   * A swarm's workspace shares this folder and is not a card.
-   *
-   * The sweep deletes a directory whose row it cannot find, and a
-   * swarm has no row in features, so a pattern that accepted
-   * `swarm-<id>` would delete the workspace of a swarm that is still
-   * working. The prefix is what keeps it out, and this is what says so.
+   * A swarm's workspace has no row in features. The `swarm-` prefix keeps it
+   * out of the sweep.
    */
   const swarmWorkspace = path.join(
     ctx.env.BENTO_DATA_DIR,
@@ -427,16 +407,7 @@ test("the boot sweep reclaims leftover workspaces of finished and deleted cards"
   await stat(path.join(swarmWorkspace, "leaf.txt"));
 });
 
-/**
- * A swarm's own machine costs money the same way a card's does.
- *
- * It is the longest lived machine in the product: provisioned before
- * the plan exists, still there when the last leaf lands. The sweep
- * reached it through a join on features, and a swarm machine has no
- * feature, so an inner join matched none of them: every swarm anybody
- * ever finished or stopped left its sprite running and billing, and
- * only deleting the swarm outright took it.
- */
+/** A swarm machine has no feature, so an inner join on features never finds it. */
 test("the boot sweep reclaims the machine of a swarm that is over, and leaves a live one", async () => {
   const stopped = await seedSwarm({ title: "Swarm stopped", status: "cancelled" });
   const finished = await seedSwarm({ title: "Swarm done", status: "done" });
@@ -454,11 +425,6 @@ test("the boot sweep reclaims the machine of a swarm that is over, and leaves a 
   assert.equal(running?.status, "ready");
 });
 
-/**
- * A failed swarm is the one a person retries, and its machine is the
- * only copy of every leaf that landed. Production lost a swarm's
- * landed work to this sweep; now it waits out a week untouched.
- */
 test("the boot sweep keeps a failed swarm's machine until it has sat untouched past its grace", async () => {
   const recent = await seedSwarm({ title: "Swarm failed today", status: "failed" });
   const abandoned = await seedSwarm({ title: "Swarm failed long ago", status: "failed" });
@@ -493,14 +459,8 @@ test("a swarm's machine is not taken out from under an agent still working in it
 });
 
 /**
- * The refusal used to fail the reap job, and every retry was an error.
- *
- * A swarm that has ended can still have an agent in its machine: a
- * stopped swarm's run is marked cancelled by a compare and set that a
- * run on another process may not have seen yet. The job has to come
- * back or the machine is leaked, and it has to come back without being
- * a failure or error tracking records the wait. (A failed swarm is no
- * longer reaped at all, so these use a cancelled one.)
+ * A swarm that has ended can still have an agent in its machine. The wait is
+ * not a failure.
  */
 test("a reap job asked while an agent is still working comes back later instead of failing", async () => {
   const swarm = await seedSwarm({ title: "Swarm job waits", status: "cancelled", run: "running" });
@@ -542,8 +502,8 @@ test("a reap job that has waited its fill fails rather than waiting forever", as
     // One wait short of the bound still waits.
     await runSandboxReapJob(ctx, { swarmId: swarm.swarmId, deferrals: MAX_SANDBOX_REAP_DEFERRALS - 1 });
     assert.equal(sent.length, 1);
-    // At the bound, a run still active is a run that is stuck, and
-    // the job fails so the wait is recorded once.
+    // At the bound, a run still active is stuck, and the job fails so the
+    // wait is recorded once.
     await assert.rejects(
       () => runSandboxReapJob(ctx, { swarmId: swarm.swarmId, deferrals: MAX_SANDBOX_REAP_DEFERRALS }),
       /still working/,
@@ -575,11 +535,7 @@ test("a reap job still fails when the machine survives being destroyed", async (
   assert.equal(row?.status, "ready", "a machine that survived is not recorded as gone");
 });
 
-/**
- * One card can hold two machines when the driver was switched or a
- * rebuild left the older container. A row this process cannot drive
- * must not abort the rest, and must not be marked destroyed.
- */
+/** A row this process cannot drive must not abort the rest or be marked destroyed. */
 test("an unconfigured sandbox row does not skip the other machine or the workspace", async () => {
   const { featureId, projectId } = await seedCard({ title: "Mixed machines", sandbox: false });
   await ctx.db.insert(sandboxes).values([
@@ -613,11 +569,8 @@ test("an unconfigured sandbox row does not skip the other machine or the workspa
   await assert.rejects(() => stat(ctx.worktrees.workspacePath(featureId)), { code: "ENOENT" });
 });
 
-/* ------------------------------------------------------------------ */
 /* A swarm's reap reads the swarm again before anything goes.          */
-/* ------------------------------------------------------------------ */
 
-/** Sends nothing anywhere, and says what it was asked to send. */
 async function withQuietBoss<T>(fn: (sent: unknown[]) => Promise<T>): Promise<T> {
   const sent: unknown[] = [];
   const previous = ctx.boss;
@@ -635,16 +588,12 @@ async function withQuietBoss<T>(fn: (sent: unknown[]) => Promise<T>): Promise<T>
 }
 
 /**
- * Production, swarm 7a33f51d: a worker's failure briefly failed the
- * swarm and queued its reap, a person retried it, and the job ran a
- * second after the planner's run ended and destroyed the running
- * swarm's sprite with the two tasks that had landed on its branch.
+ * Swarm 7a33f51d: a reap queued while briefly failed destroyed the live
+ * sprite after a retry.
  */
 test("a reap queued for a swarm that is live again keeps its machine and ends quietly", async () => {
   for (const status of ["running", "planning", "paused"] as const) {
     const swarm = await seedSwarm({ title: `Swarm ${status} again`, status: "done" });
-    // The reap was queued when the swarm ended. By the time it runs,
-    // the swarm has been picked up again.
     await ctx.db.update(swarms).set({ status }).where(eq(swarms.id, swarm.swarmId));
     await withQuietBoss(async (sent) => {
       await runSandboxReapJob(ctx, { swarmId: swarm.swarmId });
@@ -656,12 +605,6 @@ test("a reap queued for a swarm that is live again keeps its machine and ends qu
   }
 });
 
-/**
- * Every ending a person can pick up again keeps the machine, because
- * it holds the branch they would pick it up on: a failed swarm is
- * retried, and one out of budget or time resumes when the ceiling is
- * raised. Archiving it is a person saying they are done with it.
- */
 test("a swarm that failed or ran out of budget or time keeps its machine until it is archived", async () => {
   for (const status of ["failed", "budget_exhausted", "timed_out"] as const) {
     const swarm = await seedSwarm({ title: `Swarm ${status}`, status });
@@ -682,7 +625,6 @@ test("only a done or cancelled swarm releases its machine as it ends", () => {
   for (const status of ["failed", "budget_exhausted", "timed_out", "running", "planning", "paused"] as const) {
     assert.equal(swarmReleasesMachine(status), false, `${status} keeps it`);
   }
-  // A swarm that was deleted has nobody to keep a machine for.
   assert.equal(swarmMachineReleasable(undefined), true);
   // An archived swarm that is running is a person tidying their strip.
   assert.equal(
@@ -729,10 +671,8 @@ test("a reap waits for a landing in progress on the swarm's machine", async () =
 });
 
 /**
- * The reap holds the swarm's lock until its rows say destroyed, so a
- * retry that brings the swarm back either waits for the reap or is
- * seen by it. Here the retry holds the lock first: the reap waits, and
- * reads a swarm that is running.
+ * The retry holds the swarm's lock first, so the reap waits and reads a
+ * running swarm.
  */
 test("a reap that meets a retry holding the swarm waits and reads what the retry wrote", async () => {
   const swarm = await seedSwarm({ title: "Swarm retried under the reap", status: "done" });
@@ -759,11 +699,7 @@ test("a reap that meets a retry holding the swarm waits and reads what the retry
   assert.equal(destroyed.includes(swarm.externalId), false, "the running swarm keeps its machine");
 });
 
-/**
- * The branch release route holds the swarm locked in its own
- * transaction while it calls the reap. A reap that waited for that
- * lock without end would wait for itself.
- */
+/** The branch release route holds the swarm's lock while it calls the reap. */
 test("a reap called while its caller holds the swarm's lock reads the committed row", { timeout: 30_000 }, async () => {
   const swarm = await seedSwarm({ title: "Swarm branch released", status: "done" });
   await ctx.db.transaction(async (tx) => {
@@ -774,9 +710,8 @@ test("a reap called while its caller holds the swarm's lock reads the committed 
 });
 
 /**
- * A Modal machine is destroyed by name and by its hibernation image,
- * and only the handle names the image: without it the image billed
- * for up to thirty days, and exists() called a hibernated machine gone.
+ * Only the handle names a Modal machine's hibernation image, which bills if
+ * not deleted.
  */
 test("a swarm's and a leaf's reap hand the driver the machine's image", async () => {
   const swarm = await seedSwarm({ title: "Swarm with an image", status: "done" });
@@ -877,7 +812,7 @@ test("settlement reaps a machine provisioned after its card was finished", async
     await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, run.id));
     await runSandboxReapJob(ctx, jobs[1]!);
     assert.equal(destroyed.includes(machine!.externalId), false);
-    // Every card run's settle queues gate.evaluate, including an already-done card.
+    // Every card run's settle queues gate.evaluate.
     await evaluateFeatureGate(ctx, card.featureId);
     assert.deepEqual(jobs[2]!.machines, [{ id: machine!.id, generation: machine!.generation }]);
     await runSandboxReapJob(ctx, jobs[2]!);
@@ -909,15 +844,11 @@ test("completion cleanup leaves a card reopened before settlement or reap alone"
   }
 });
 
-/* ------------------------------------------------------------------ */
 /* A swarm's leaves give their machines back with the swarm's.         */
-/* ------------------------------------------------------------------ */
 
 /**
- * A leaf of the swarm with a machine of its own, and, when asked, a
- * checkout of the project's repository on this host the way a Docker
- * machine has one: "clean" holds a commit on the leaf's branch and
- * nothing else, "dirty" holds a file nobody committed.
+ * A leaf with its own machine and, when asked, a host checkout: "clean" holds
+ * one commit on the leaf's branch, "dirty" an uncommitted file.
  */
 async function seedLeaf(
   swarmId: string,
@@ -952,12 +883,6 @@ async function sandboxStatus(id: string): Promise<string | undefined> {
   return row?.status;
 }
 
-/**
- * Only a leaf that landed gave its machine back. One the planner
- * cancelled, one that failed, and the final check's judge each kept
- * theirs for as long as the swarm existed, billing after its pull
- * request was open.
- */
 test("a swarm that is over takes every leaf's machine with its own", async () => {
   const swarm = await seedSwarm({ title: "Swarm with leaves left", status: "done" });
   const cancelled = await seedLeaf(swarm.swarmId, { title: "Cancelled leaf", status: "cancelled" });
@@ -972,12 +897,7 @@ test("a swarm that is over takes every leaf's machine with its own", async () =>
   }
 });
 
-/**
- * A Docker machine's checkout is a worktree on the person's computer.
- * Its branch outlives the worktree, so a clean one goes once the
- * repository has the commit; a file nobody committed would be deleted
- * for good, so that checkout stays.
- */
+/** A clean host checkout goes once the repository has the commit. A dirty one stays. */
 test("a leaf's local checkout goes only once the repository holds everything in it", async () => {
   const swarm = await seedSwarm({ title: "Swarm with local leaves", status: "cancelled" });
   const clean = await seedLeaf(swarm.swarmId, { title: "Clean leaf", status: "cancelled", checkout: "clean" });
@@ -995,11 +915,8 @@ test("a leaf's local checkout goes only once the repository holds everything in 
 });
 
 /**
- * A failed swarm keeps its machines for the person who retries it,
- * until that person publishes it: then its branch is on GitHub with a
- * pull request over it, and a retry restores from there. A leaf that
- * failed is the one thing still kept, because a plain retry continues
- * in its machine.
+ * A published failed swarm gives its machines back, except a failed leaf's,
+ * where a plain retry continues.
  */
 test("a published swarm that failed gives back its machine and its finished leaves'", async () => {
   const swarm = await seedSwarm({ title: "Swarm failed then published", status: "failed" });
@@ -1025,10 +942,8 @@ test("a published swarm that failed gives back its machine and its finished leav
 });
 
 /**
- * A landing lands onto the swarm's own machine and cannot make it
- * again. A published swarm out of budget still lands what its workers
- * finished, and a failed one is retried at its failed landing, so the
- * machine stays until the merge queue has nothing left for it.
+ * A landing lands onto the swarm's own machine, which stays while the merge
+ * queue needs it.
  */
 test("a published swarm keeps its own machine while its merge queue still lands onto it", async () => {
   for (const [status, landingStatus] of [["budget_exhausted", "queued"], ["failed", "failed"]] as const) {

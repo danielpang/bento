@@ -41,11 +41,7 @@ test("run workers poll slower than a queue a person is waiting on", () => {
   assert.ok(QUEUE_POLL_SECONDS > INTERACTIVE_POLL_SECONDS);
 });
 
-/**
- * A bare send still works, which is exactly why nothing else would
- * catch one: the run starts on the next poll, thirty seconds later,
- * and reads as a slow server rather than a bug.
- */
+/** A bare send still works, and only shows as a run starting thirty seconds late. */
 test("run.execute jobs go through enqueueRun, not a bare send", () => {
   const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const offenders: string[] = [];

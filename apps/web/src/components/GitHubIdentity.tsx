@@ -11,20 +11,10 @@ const CONNECT_NOTE =
   + "organization's: it proves an installation is yours to connect, and nothing is pushed with it.";
 
 /**
- * Attaching a GitHub account to a Bento account that has none.
- *
- * Installing the App is only offered to someone GitHub already shows
- * the installation to, which is how Bento knows an installation is
- * theirs to bind. Signing in with GitHub answers that on its own;
- * signing up with an email and a password does not, and until this
- * existed those accounts reached the install button, followed it to
- * GitHub, and came back to a refusal with nothing on offer that would
- * fix it. This is that missing step, in front of the button rather
- * than after it.
- *
- * The addresses on the two accounts need not match: this runs inside a
- * signed-in session and finishes GitHub's own OAuth, so both identities
- * are proven here.
+ * Attaches a GitHub account to a Bento account that has none. Installing the
+ * App is offered only to someone GitHub shows the installation to, which an
+ * email sign up cannot prove. The two accounts' addresses need not match:
+ * this runs in a signed-in session and finishes GitHub's own OAuth.
  */
 export function ConnectGitHubAccount({
   status,
@@ -34,7 +24,6 @@ export function ConnectGitHubAccount({
   note = CONNECT_NOTE,
 }: {
   status: GitHubConnection;
-  /** Where GitHub sends the browser back, so people keep their place. */
   returnTo: string;
   primary?: boolean;
   label?: string;
@@ -72,8 +61,8 @@ export function ConnectGitHubAccount({
               errorCallbackURL: withOutcome(returnTo, "identity-failed"),
             })
             .then((result) => {
-              // A success navigates to GitHub and never gets here. A
-              // refusal does, and leaves the button usable.
+              // A success navigates to GitHub and never gets here. A refusal
+              // leaves the button usable.
               if (result.error) toast.fail(result.error.message ?? "Could not start the GitHub connection.");
               setBusy(false);
             })
@@ -90,27 +79,19 @@ export function ConnectGitHubAccount({
   );
 }
 
-/** A return address the outcome handler below will recognise. */
 function withOutcome(returnTo: string, result: string): string {
   return `${returnTo}${returnTo.includes("?") ? "&" : "?"}github=${result}`;
 }
 
-/** Where this card sends people back to, keeping the tab they were on. */
 const SETTINGS_RETURN = "/settings?tab=github";
 
 const RECONNECT_NOTE =
   "Use this if GitHub has stopped recognising the connection, or to hand it to a different GitHub account.";
 
 /**
- * The GitHub account behind the App installation, in settings.
- *
- * The install button lives with repositories, where a project is being
- * given something to work on. This is the other half: whose GitHub
- * account Bento checks an installation against, which is per person
- * rather than per project, and is the thing that is missing when the
- * install refuses. Someone sent here by that refusal can finish it
- * without going back to the board, so the install button is offered
- * again once the account is attached.
+ * The GitHub account Bento checks an installation against, per person rather
+ * than per project. The install button is offered again once the account is
+ * attached.
  */
 export function GitHubAccountCard({ client }: { client: BentoClient }) {
   const toast = useToast();
@@ -142,8 +123,7 @@ export function GitHubAccountCard({ client }: { client: BentoClient }) {
 
   if (!status) return <SettingsCardSkeleton rows={2} />;
 
-  // Local mode has one trusted user and no sign in, so there is no
-  // account to attach and nothing here to say.
+  // Local mode has no sign in, so there is no account to attach.
   if (!status.configured && !status.canLinkIdentity) return null;
 
   return (
@@ -212,14 +192,10 @@ const OUTCOMES: Record<string, string> = {
 };
 
 /**
- * Says how an install or a GitHub connection turned out.
- *
- * Both journeys leave the app for github.com and come back to a plain
- * address, so the outcome can only travel in the query string. It is
- * read once, said in a toast, and then taken back out of the address so
- * a reload does not repeat it. Whatever GitHub or better-auth reported
- * rides along in `error`, which is worth showing: "email doesn't match"
- * is a different afternoon from "already linked to another account".
+ * Says how an install or a GitHub connection turned out. The outcome travels
+ * in the query string, is read once, toasted, and removed from the address so
+ * a reload does not repeat it. `error` carries what GitHub or better-auth
+ * reported.
  */
 export function useGitHubOutcome(): void {
   const toast = useToast();

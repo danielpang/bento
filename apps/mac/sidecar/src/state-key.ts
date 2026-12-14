@@ -6,11 +6,9 @@ export const STATE_KEY_FILE = "state-signing-key";
 const MIN_LENGTH = 32;
 
 /**
- * The key the server signs OAuth state with (an MCP server's browser
- * sign in), passed as BETTER_AUTH_SECRET. That variable, unlike
- * BENTO_SECRET_KEY, does not change the key stored credentials are
- * encrypted with, and in local mode nothing else reads it. Made once per
- * data folder and kept there, readable only by its owner.
+ * The key the server signs OAuth state with, passed as BETTER_AUTH_SECRET,
+ * which unlike BENTO_SECRET_KEY does not change the key stored credentials
+ * are encrypted with. Made once per data folder, readable only by its owner.
  */
 export async function ensureStateKey(dataDir: string): Promise<string> {
   const file = path.join(dataDir, STATE_KEY_FILE);

@@ -13,26 +13,20 @@ interface CursorLine {
   aborted_count?: number;
   timeout_ms?: number;
   message?: { role?: string; content?: { type?: string; text?: string; name?: string }[] };
-  /** Discriminated by tool name: { readToolCall: {...} }, { shellToolCall: {...} }, ... */
   tool_call?: Record<string, unknown>;
   call_id?: string;
 }
 
 /**
- * Cursor CLI headless mode. Its stream-json output resembles Claude
- * Code's, with two differences: the session id may appear as session_id
- * or chat_id, and tool calls are a wrapper object keyed by tool name
- * rather than carrying a flat "name" field.
+ * Cursor CLI headless. Like Claude Code's stream-json, except the session id
+ * may be session_id or chat_id and tool calls are keyed by tool name.
  */
 export const cursorAdapter: AgentAdapter = {
   cli: "cursor",
   requiredEnv: ["CURSOR_API_KEY"],
   authAlternatives: ["CURSOR_AUTH_TOKEN"],
-  // No modelProxy: cursor-agent talks to Cursor's own backend, not to a
-  // model API with a base URL, so its credential still reaches the
-  // sandbox.
-  // Login discovery only. The server reads the native credential store
-  // and shares a token, so Cursor's sandbox home stays writable.
+  // No modelProxy: cursor-agent talks to Cursor's own backend, so its
+  // credential still reaches the sandbox.
   configPaths: [".cursor", ".config/cursor/auth.json"],
 
   // cursor-agent reads the global ~/.cursor/mcp.json; the sandbox's
@@ -52,9 +46,8 @@ export const cursorAdapter: AgentAdapter = {
       "-p",
       "--output-format",
       "stream-json",
-      // Headless Cursor otherwise waits forever for background dev servers,
-      // even after recording a successful final turn. This limit starts only
-      // after the turn ends; delegated agents retain their normal lifetime.
+      // Headless Cursor otherwise waits forever for background dev servers.
+      // Counts from the turn's end.
       "--background-shell-timeout",
       "30",
       // Our container is the boundary: allow everything, disable
@@ -116,8 +109,6 @@ export const cursorAdapter: AgentAdapter = {
     }
 
     if (parsed.type === "tool_call" || parsed.type === "tool_use") {
-      // The tool name is the single key of the wrapper object, e.g.
-      // { readToolCall: { args, result } } -> "readToolCall".
       const name = parsed.tool_call ? (Object.keys(parsed.tool_call)[0] ?? "tool") : "tool";
       return {
         type: "tool",

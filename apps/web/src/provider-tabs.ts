@@ -1,11 +1,4 @@
-/**
- * One tab per model provider on the Agents keys strip. The first key is
- * the one whose presence lights the tab; base URLs ride along on the
- * provider they redirect.
- *
- * Kept out of the Credentials component so a unit test can name the
- * list without loading the auth client (which reads window).
- */
+/** One tab per provider; the first key lights it. No auth client import, for tests. */
 export const PROVIDER_TABS = [
   { id: "anthropic", label: "Anthropic", keys: ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] },
   { id: "openai", label: "OpenAI", keys: ["OPENAI_API_KEY", "OPENAI_BASE_URL"] },

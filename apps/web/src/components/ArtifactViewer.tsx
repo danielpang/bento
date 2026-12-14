@@ -19,16 +19,9 @@ export function artifactBaseName(path: string): string {
 }
 
 /**
- * Opens one artifact: rendered markdown, a drawn diagram, an image, or
- * an HTML preview.
- *
- * HTML is the dangerous one. An artifact is agent output, agent output
- * can carry a prompt injection's payload, and a page rendered on the
- * console's own origin would run script with the user's session. So the
- * preview lives in a sandboxed iframe fed by srcdoc: scripts may run,
- * but in an opaque origin with no cookies, no storage, and no way to
- * reach the console around it. The server backs this up by serving
- * artifact bytes with a sandboxing CSP and, for HTML, as a download.
+ * Opens one artifact. HTML is agent output and may carry an injected payload,
+ * so it renders only in a sandboxed srcdoc iframe (opaque origin, no cookies
+ * or storage), never on the console's origin.
  */
 export function ArtifactViewer({
   client,
@@ -69,11 +62,7 @@ export function ArtifactViewer({
   );
 }
 
-/**
- * The same viewer as a tab of its own, reached from the pop-out control
- * on the modal. Opening the content URL would download HTML and show
- * mermaid as source; this page is the one that still draws them.
- */
+/** The viewer as its own tab; the content URL would download HTML. */
 export function ArtifactPage({ client, artifactId }: { client: BentoClient; artifactId: string }) {
   const [artifact, setArtifact] = useState<RunArtifact | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -146,18 +135,10 @@ export function ArtifactPage({ client, artifactId }: { client: BentoClient; arti
 }
 
 /**
- * Fetches and renders one artifact, under the rules in CLAUDE.md that
- * keep agent bytes off the console's origin: markdown through
- * react-markdown with raw HTML off, a diagram drawn from its source,
- * HTML only inside the sandboxed iframe, an image by its content URL,
- * other text as text, and everything else as a download.
- *
- * The one renderer for every artifact viewer: this modal, the tab of
- * its own, and the swarm page's drawer. A second copy would be a
- * second place for those rules to be got wrong.
- *
- * `hasSource` says there is source worth showing beside the rendering
- * (markdown, a diagram, HTML); `showSource` switches the body to it.
+ * The one renderer for every artifact viewer, under CLAUDE.md's rules:
+ * markdown with raw HTML off, HTML only in the sandboxed iframe, everything
+ * unknown as a download. `hasSource` says there is source to show;
+ * `showSource` switches the body to it.
  */
 export function useArtifactCanvas(client: BentoClient, artifact: RunArtifact | null) {
   const needsText =
@@ -167,11 +148,9 @@ export function useArtifactCanvas(client: BentoClient, artifact: RunArtifact | n
   const [showSource, setShowSource] = useState(false);
 
   /*
-   * Keyed by the artifact's id, never the row object: the swarm page
-   * refetches its artifact list on every event the stream delivers,
-   * and the row it hands the drawer is a new object each time. Keyed
-   * by the object, every event cleared the text, flipped Source back
-   * to Preview and remounted the HTML frame under the reader.
+   * Keyed by the artifact's id, never the row object: the swarm page hands a
+   * new object on every stream event, which would reset the text, the Source
+   * toggle and the HTML frame.
    */
   const artifactId = artifact?.id ?? null;
   useEffect(() => {
@@ -250,8 +229,8 @@ function HtmlPreview({ text, title }: { text: string; title: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const send = () => frame.current?.contentWindow?.postMessage({ html: text }, "*");
   useEffect(() => { if (desktop) send(); }, [text]);
-  // An unprivileged document hosts the exact same sandboxed srcdoc on desktop.
-  // This lets previews use CDN scripts without granting the console that right.
+  // On desktop an unprivileged document hosts the same sandboxed srcdoc, so
+  // previews can use CDN scripts without the console having that right.
   if (desktop) return <iframe ref={frame} className="artifact-frame" sandbox="allow-scripts" src="bento-preview://artifact/" onLoad={send} title={title} />;
   return <iframe className="artifact-frame" sandbox="allow-scripts" srcDoc={text} title={title} />;
 }
@@ -268,13 +247,7 @@ function ArtifactTextSkeleton() {
   );
 }
 
-/**
- * Expand and pop-out on the title row.
- *
- * Expand grows this dialog. The pop-out is a real tab: mermaid and
- * HTML have to keep being drawn here rather than navigated to as
- * bytes, which is why this is an app route and not the content URL.
- */
+/** The pop-out is an app route, so mermaid and HTML are still drawn. */
 export function ArtifactHeadActions({
   artifactId,
   expanded,
@@ -310,14 +283,7 @@ export function ArtifactHeadActions({
   );
 }
 
-/**
- * Zoom for pictures and drawn diagrams, which are the two kinds that
- * get small in the dialog and stay worth inspecting larger.
- *
- * Buttons are the floor. Ctrl (or Cmd) plus the wheel is the same
- * control as browser zoom, so it does not steal ordinary scrolling.
- * Drag pans once the content is larger than the pane.
- */
+/** Ctrl or Cmd plus the wheel zooms, leaving scroll alone. Drag pans. */
 export function ZoomPane({ children, label }: { children: ReactNode; label: string }) {
   const [scale, setScale] = useState(1);
   const [panning, setPanning] = useState(false);

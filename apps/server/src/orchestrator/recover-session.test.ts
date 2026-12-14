@@ -4,13 +4,7 @@ import { claudeCodeAdapter, opencodeAdapter } from "@bento/agents";
 import type { AgentEvent } from "@bento/core";
 import { isPersisted } from "./recover-session.js";
 
-/**
- * The live filter on a reattached stream decides what a deploy costs:
- * a match drops the line, a miss appends it. Every id has to match,
- * because opencode names a text part by its own id and then by its
- * message, and a message keeps gaining parts after its first was
- * persisted.
- */
+/** Every id has to match: opencode names a text part and then its message. */
 test("a later part of an opencode message the transcript already holds is not dropped", () => {
   const recovery = opencodeAdapter.sessionRecovery!;
   const part = (id: string, text: string): AgentEvent => ({

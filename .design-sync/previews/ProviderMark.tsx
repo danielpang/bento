@@ -2,10 +2,8 @@ import { ProviderMark } from "@bento/web";
 import { Surface } from "./_fixtures.js";
 
 /**
- * The mark is a bare logo, so on its own it is a 14px image with no
- * label. These cards pair each one with the model string it was
- * resolved from — which is also how it appears in the console, always
- * next to the thing it qualifies.
+ * The mark is a bare 14px logo, so each row pairs it with the model string it
+ * was resolved from.
  */
 function Row({ cli, model }: { cli: string; model: string }) {
   return (
@@ -21,7 +19,6 @@ function Row({ cli, model }: { cli: string; model: string }) {
   );
 }
 
-/** One mark per provider a Bento agent can be pointed at. */
 export function ByProvider() {
   return (
     <Surface>
@@ -37,8 +34,8 @@ export function ByProvider() {
 }
 
 /**
- * In a chip the provider is already named in the text beside it, so the
- * mark drops its alt text and carries the logo alone.
+ * In a chip the provider is named in the text beside it, so the mark drops
+ * its alt text.
  */
 export function InAChip() {
   return (
@@ -57,10 +54,7 @@ export function InAChip() {
   );
 }
 
-/**
- * The fake agent resolves to no provider and renders nothing, which is
- * the honest answer: it bills no one. The row is what that looks like.
- */
+/** The fake agent resolves to no provider and renders nothing. */
 export function NoProvider() {
   return (
     <Surface>

@@ -65,7 +65,6 @@ async function start(config: SidecarConfig): Promise<void> {
   });
 }
 
-/** Starts Docker if it is installed and not running, and builds the sandbox image when it is missing. */
 async function prepareDocker(config: SidecarConfig): Promise<void> {
   const { createDockerClient } = await import("@bento/sandbox");
   const { ensureDockerRunning, realDockerStartDeps } = await import("./docker-start.js");

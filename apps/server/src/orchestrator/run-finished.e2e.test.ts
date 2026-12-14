@@ -16,14 +16,7 @@ import type { Analytics, ServerEvent } from "../analytics.js";
 import type { AppContext } from "../context.js";
 import { captureRunFinished } from "./run-executor.js";
 
-/**
- * What a finished run reports, for both boards.
- *
- * Against a real database because the failure this pins was a join: a
- * run's parent is a card or a swarm, and reading the two through one
- * required join dropped every swarm run silently. A stubbed query
- * builder would have agreed with the broken version.
- */
+/** A real database, because the bug was an inner join that dropped every swarm run. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "run_finished_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -143,8 +136,8 @@ test("a swarm's run reports too, with the swarm and the leaf it worked", async (
 
   await captureRunFinished(ctx, run!.id, "failed");
 
-  // The whole finding: a swarm run has no feature, so an inner join on
-  // features reported nothing at all for it.
+  // A swarm run has no feature, so an inner join on features reported nothing
+  // for it.
   assert.equal(finished().length, 1, "a swarm run's finish must be reported");
   const event = finished()[0]!;
   assert.equal(event.organizationId, "org-a", "the team comes off the swarm when there is no card");
@@ -158,8 +151,7 @@ test("a swarm's run reports too, with the swarm and the leaf it worked", async (
   assert.equal(event.properties?.num_turns, 3);
   assert.equal(event.properties?.exit_code, 1);
   assert.equal(event.properties?.error, "the worker died");
-  // Which harness and model ran it is read through a join too, so a
-  // swarm run has to carry it for the same reason the rest does.
+  // The harness and model are read through a join too.
   assert.equal(event.properties?.agent_profile_id, PROFILE);
   assert.ok(event.properties?.harness, "the swarm's run says which CLI ran it");
   assert.ok(event.properties?.model, "and which model it was pointed at");

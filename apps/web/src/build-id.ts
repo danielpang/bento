@@ -1,10 +1,8 @@
 import { BUILD_ID } from "@bento/core";
 
 /**
- * The console's build id, stamped into index.html by vite.config.ts.
- * SOURCE_COMMIT when the build has one, otherwise a hash of the emitted
- * file names, which carry content hashes, so any change moves the id.
- * No node imports: the declaration build compiles all of src.
+ * The console's build id: SOURCE_COMMIT, else a hash of the emitted file
+ * names. No node imports: the declaration build compiles all of src.
  */
 export function buildIdFor(sourceCommit: string | undefined, fileNames: Iterable<string>): string | null {
   const commit = sourceCommit?.trim();

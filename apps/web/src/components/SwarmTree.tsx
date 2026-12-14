@@ -27,22 +27,8 @@ function zoomAt(view: Viewport, scale: number, x: number, y: number): Viewport {
 }
 
 /**
- * The plan, drawn.
- *
- * Top down from the planner: every open card spreads its children side
- * by side on the row below it, centred under it, joined by one bus
- * line. Every position, every edge path, and every
- * number on every card comes from `layout.ts`: this file places what
- * that module worked out and adds no arithmetic of its own, which is
- * why the Outline can render the same figures and why the maths is
- * testable without a browser.
- *
- * Three things are readable at a glance and nothing else competes
- * with them: how far along a node is (the ring), whether anybody
- * needs to look at it (yellow), and what it has cost.
- *
- * Every title here was written by a planner agent. It renders as
- * text. Nothing in this tree interprets markup.
+ * The plan, drawn. Every position, edge and number comes from `layout.ts`.
+ * Titles are agent written and render as text, never markup.
  */
 export function SwarmTree({
   model,
@@ -60,7 +46,6 @@ export function SwarmTree({
   model: SwarmModel;
   selectedId: string | null;
   onSelect: (taskId: string) => void;
-  /** Opening a folded subtree by hand, and folding it away again. */
   onToggle: (taskId: string) => void;
   search?: SwarmTreeSearch;
   plannerRun?: SwarmPlannerRun | null;
@@ -75,11 +60,7 @@ export function SwarmTree({
   const width = Math.max(model.width, 340);
   const shift = (width - model.width) / 2;
   const roots = nodes.filter((node) => node.parentId === null);
-  /*
-   * The planner sits over the middle of what it planned, not the middle
-   * of the canvas: a column of indented work is wider on its right, so
-   * the two differ, and the line down from the planner would jog.
-   */
+  /* The planner sits over the middle of its plan, not of the canvas. */
   const plannerX = roots.length > 0
     ? pad + shift + (roots[0]!.x + roots[roots.length - 1]!.x) / 2 + NODE_WIDTH / 2
     : pad + width / 2;
@@ -152,15 +133,7 @@ export function SwarmTree({
     return () => observer.disconnect();
   }, [contentWidth]);
 
-  /*
-   * The card a person opens or folds stays where it was on screen.
-   *
-   * Opening a card fans its children out on both sides of it, so the
-   * layout moves the card itself to make room, and so do the cards
-   * beside it. Without this the card jumps out from under the pointer
-   * that just pressed it. The view is panned by however far the card
-   * moved, measured on screen after the new layout has rendered.
-   */
+  /* The toggled card stays put on screen: pan by how far the layout moved it. */
   const toggleAnchor = useRef<{ id: string; left: number; top: number } | null>(null);
   const toggle = (id: string) => {
     const rect = nodeElements.current.get(id)?.getBoundingClientRect();
@@ -396,9 +369,7 @@ function TreeNode({
       data-attention={attention ? "" : undefined}
       data-collapsed={node.collapsed ? "" : undefined}
       data-selected={selected ? "" : undefined}
-      /* Everything a reopen asked for, marked as such, so the first
-         pass and the follow ups are told apart at a glance rather
-         than by reading the titles. */
+      /* Marks everything a reopen asked for. */
       data-follow-up={node.followUp ? "" : undefined}
     >
       <button
@@ -418,11 +389,7 @@ function TreeNode({
           />
           <span className="swarm-node-title">{node.title}</span>
         </span>
-        {/* The instruction, on the node the reopen made and nowhere
-            else. Repeating it on every descendant would be the same
-            sentence twenty times; the tint above is what says the rest
-            of the subtree belongs to it. A person's own words, so it
-            renders as text. */}
+        {/* Only on the node the reopen made. A person's words, rendered as text. */}
         {node.followUp?.rootId === node.id && (
           <span className="swarm-node-followup" title={node.followUp.instruction}>
             {node.followUp.instruction}
@@ -439,9 +406,7 @@ function TreeNode({
             </span>
           )}
         </span>
-        {/* The long run warning, and only then. A working leaf that is
-            inside its window says nothing, because a timer on every
-            card is a timer nobody reads. */}
+        {/* The long run warning only: a leaf inside its window says nothing. */}
         {attention && note && (
           <span className="swarm-node-flag">
             {note}
@@ -464,11 +429,7 @@ function TreeNode({
   );
 }
 
-/**
- * The fold control when the subtree is open. Drawn rather than typed:
- * the obvious glyph for "collapse" is a dash, and this console does
- * not put dashes in front of people.
- */
+/** The open subtree's fold control, drawn: the console shows no dash glyph. */
 function FoldMark() {
   return (
     <svg

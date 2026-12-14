@@ -14,16 +14,11 @@ import type { Db } from "@bento/db";
 
 const run = promisify(execFile);
 
-/** True when publish failed because the bundle base is not an ancestor of HEAD. */
 export function isAncestryPublishFailure(reason: string): boolean {
   return /merge-base.*--is-ancestor/i.test(reason);
 }
 
-/**
- * The fork point between the default branch and HEAD. Used as the
- * bundle base so a feature branched before main moved forward still
- * publishes; the default branch tip alone is not always an ancestor.
- */
+/** The fork point between the default branch and HEAD, used as the bundle base. */
 export async function resolvePublishBaseSha(repoPath: string, defaultBranch: string): Promise<string> {
   const baseRef = await resolveDefaultBranchRef(repoPath, defaultBranch);
   try {
@@ -31,7 +26,7 @@ export async function resolvePublishBaseSha(repoPath: string, defaultBranch: str
     const sha = stdout.trim();
     if (sha) return sha;
   } catch {
-    // Fall back to the branch tip when histories do not share a merge-base.
+    // Histories with no merge-base fall back to the branch tip.
   }
   const { stdout } = await run("git", ["-C", repoPath, "rev-parse", `${baseRef}^{commit}`]);
   return stdout.trim();
@@ -47,23 +42,12 @@ async function resolveDefaultBranchRef(repoPath: string, defaultBranch: string):
 }
 
 /**
- * Answers git's credential prompt from the environment.
- *
- * The token must not go on the command line: every argv on the host is
- * readable by any process via ps, and an installation token is a write
- * credential for the organization's repositories. A process environment
- * is not readable the same way, so the helper reads it from there.
+ * Answers git's credential prompt from the environment. The token must never
+ * be in argv, which any process can read.
  */
 const CREDENTIAL_HELPER = '!f() { echo username=x-access-token; echo "password=$BENTO_PUSH_TOKEN"; }; f';
 
-/**
- * Branches this will never push to, whatever it is asked.
- *
- * Work reaches these through a pull request and a person, never through
- * an agent run. A feature branch named "main" would otherwise mean a
- * stage's output was force-pushed straight onto the trunk, which is
- * exactly the merge nobody asked an agent to perform.
- */
+/** Branches this never pushes to: they are reached only through a pull request. */
 const PROTECTED_BRANCHES = new Set(["main", "master", "trunk", "develop"]);
 
 export interface PublishableRepository {
@@ -88,14 +72,9 @@ export interface PublishedPullRequest {
 }
 
 /**
- * Downloads a private repository on the trusted host and strips
- * credentials before transfer.
- *
- * Returns the branch the bundle carries alongside the bytes. It is
- * usually the branch asked for, but when the stored default branch no
- * longer exists on the remote the clone falls back to the remote's real
- * default, so the caller must record which branch it got and hand that
- * name to the sandbox.
+ * Downloads a private repository on the trusted host and strips credentials.
+ * Returns the branch actually cloned, which falls back to the remote's
+ * default when the stored one is gone.
  */
 export async function createRepositorySeed(
   publisher: GitHubPublisher,
@@ -130,11 +109,8 @@ export async function createRepositorySeed(
 }
 
 /**
- * Where a host driver's branch is read from: its worktree, or, once
- * that worktree is gone (a swarm's branch released for checkout), the
- * branch in the repository itself, which Git kept with every commit.
- * The fallback throws rather than returning nothing, because a read
- * that failed must not look like a branch with no commits.
+ * Where a host driver's branch is read from: its worktree, or the
+ * repository's branch once the worktree is gone. Throws on a failed read.
  */
 export function hostBranchSource(
   worktreePath: string,
@@ -153,8 +129,8 @@ async function bundleFromBranch(repoPath: string, branch: string, defaultBranch:
   const { stdout: baseOut } = await run("git", ["-C", repoPath, "merge-base", base, headSha]);
   const baseSha = baseOut.trim();
   if (baseSha === headSha) return null;
-  // The push fetches HEAD from the bundle, so the bundle is cut where
-  // HEAD is the branch: a detached worktree with nothing checked out.
+  // The push fetches HEAD from the bundle, so the bundle is cut from a
+  // detached worktree where HEAD is the branch.
   const dir = await mkdtemp(path.join(tmpdir(), "bento-export-"));
   const checkout = path.join(dir, "checkout");
   const file = path.join(dir, "changes.bundle");
@@ -189,28 +165,13 @@ async function bundleFromWorktree(worktreePath: string, defaultBranch: string): 
 }
 
 /**
- * Pushes the feature branch and opens a pull request in every
- * repository the agent committed in.
- *
- * A card spanning a frontend and a backend gets a pull request in each,
- * both on the same branch, and is only finished when both are. A
- * repository the agent did not touch gets nothing: an empty pull
- * request per stage per repository would bury the real ones.
- *
- * The server does this rather than the agent. An agent can read
- * anything its sandbox can, so a push credential handed to one is a
- * write credential for every repository in the organization, one prompt
- * injection away from leaving. The agent commits; this pushes.
- *
- * One repository failing does not stop the others: a pull request that
- * did open is still worth recording, and the run itself already
- * succeeded. Failures are returned rather than thrown.
+ * Pushes the feature branch and opens a pull request in every repository the
+ * agent committed in. The server pushes, never the agent: a push credential
+ * must not enter a sandbox. Failures are returned, not thrown.
  */
 /**
- * What a publish did per repository. `notesOnly` names the repositories
- * whose branch changed nothing but Bento's own stage write-ups: with
- * those kept out of the pull request there was nothing for a reviewer,
- * so nothing was pushed and no pull request was opened.
+ * `notesOnly` names repositories whose branch changed only stage write-ups,
+ * so nothing was pushed.
  */
 export interface PublishOutcome {
   published: PublishedPullRequest[];
@@ -219,9 +180,8 @@ export interface PublishOutcome {
 }
 
 /**
- * The commit Bento last pushed to a card's branch in one repository: the
- * lease every push of that branch holds. From `features.pushed_heads`,
- * or, for cards published before that column, the pull request row.
+ * The commit Bento last pushed to a card's branch, the lease every push
+ * holds. From `features.pushed_heads`, else the pull request row.
  */
 export async function featureBranchLease(db: Db, featureId: string, branch: string, repoUrl: string): Promise<string | null> {
   const [feature] = await db
@@ -238,10 +198,8 @@ export async function featureBranchLease(db: Db, featureId: string, branch: stri
       and(
         eq(featurePullRequests.featureId, featureId),
         eq(featurePullRequests.repoUrl, repoUrl),
-        // This branch's lease, not the card's. A card that merged
-        // one branch and started another has a row for each, and
-        // holding the old branch's head against a push to the new
-        // one would fail every publish after the first rotation.
+        // This branch's lease, not the card's: a card that merged one branch
+        // and started another has a row for each.
         eq(featurePullRequests.branch, branch),
       ),
     )
@@ -249,7 +207,6 @@ export async function featureBranchLease(db: Db, featureId: string, branch: stri
   return known?.headSha ?? null;
 }
 
-/** Saves what a push put on a card's branch, as the next push's lease. */
 export async function recordFeaturePush(
   db: Db,
   featureId: string,
@@ -276,19 +233,11 @@ export async function publishFeatureBranches(
   },
   options: {
     remoteUrl?: (owner: string, repo: string) => string;
-    /**
-     * Whether Bento's stage write-ups ride along. Off by default: a
-     * reviewer opened a pull request to read a change and found six
-     * generated markdown files in the diff.
-     */
+    /** Whether Bento's stage write-ups ride along. Off by default. */
     includeStageNotes?: boolean;
-    /**
-     * Push the branch and open a draft pull request even when the
-     * bundle base is not an ancestor of HEAD. Used when a rebase run
-     * could not be started and something on GitHub is still useful.
-     */
+    /** Push and open a draft even when the bundle base is not an ancestor of HEAD. */
     draft?: boolean;
-    /** When set, only these repository names are published. */
+    /** Only these repository names are published. */
     onlyRepositories?: string[];
   } = {},
 ): Promise<PublishOutcome> {
@@ -307,12 +256,8 @@ export async function publishFeatureBranches(
       `the card's branch is named ${branch}, which is a protected branch. Rename the feature branch, then run again.`,
     ...options,
     /**
-     * The lease this push holds: the commit Bento itself last pushed
-     * to the branch. A lease read from the remote at push time can
-     * only ever agree with the remote, so it protected nothing; a
-     * commit somebody pushed in between must fail the push, not be
-     * rewritten away. Null (rows from before this column, or a first
-     * push) falls back to the read-at-push behavior.
+     * The lease is the commit Bento last pushed, so anyone else's commit
+     * fails the push. Null falls back to the tip read at push time.
      */
     lease: (repo) => featureBranchLease(db, args.featureId, args.branch, repo.repoUrl),
     pushed: (repo, headSha) => recordFeaturePush(db, args.featureId, args.branch, repo.repoUrl, headSha),
@@ -335,9 +280,7 @@ export async function publishFeatureBranches(
     },
   });
 
-  // The feature's own pr_number mirrors the first repository's, the way
-  // a project mirrors its first repository. Anything with room for one
-  // pull request shows that one.
+  // The feature's own pr_number mirrors the first repository's.
   const first = result.published[0];
   if (first) {
     await db.update(features).set({ prNumber: first.prNumber }).where(eq(features.id, args.featureId));
@@ -347,21 +290,8 @@ export async function publishFeatureBranches(
 }
 
 /**
- * Pushes a swarm's branch and opens one pull request per repository it
- * touched.
- *
- * The same mechanism as a card's, deliberately: the bundle export, the
- * trusted checkout, the lease held against the commit Bento itself last
- * pushed, and the write-up stripping are all things a swarm needs
- * exactly as a card needs them, and a second copy of any of them is a
- * second place for the push credential to be got wrong. What differs is
- * only which rows record the result and what the body says.
- *
- * The row keeps the head that was pushed, which is the lease the next
- * publish of the same swarm holds. A swarm that is reopened in phase 4
- * will publish again onto the same branch, and a push that could not
- * tell its own last commit from somebody else's would force over a
- * reviewer's.
+ * Pushes a swarm's branch and opens one pull request per repository, as for a
+ * card. The row keeps the pushed head as the next lease.
  */
 export async function publishSwarmBranches(
   db: Db,
@@ -389,9 +319,8 @@ export async function publishSwarmBranches(
       `this swarm's branch is named ${branch}, which is a protected branch. Nothing was pushed.`,
     ...options,
     /*
-     * The branch is pushed after every landing now, so the commit Bento
-     * last put there is usually that push's, not the pull request's.
-     * Either is Bento's own; the newer one is the lease.
+     * The branch is also pushed after every landing, so the newer of that
+     * push and the pull request's head is the lease.
      */
     lease: async (repo) => {
       const [swarm] = await db
@@ -429,10 +358,8 @@ export async function publishSwarmBranches(
 }
 
 /**
- * Records the commit Bento just pushed to a branch, as the lease the
- * next push of it holds. Merged into the jsonb rather than written
- * over it, so two repositories recorded at once do not erase each
- * other, and a task's other flags are never read and written back.
+ * Records the pushed commit as the next lease. Merged into the jsonb, so
+ * concurrent writes do not erase each other.
  */
 export async function recordPushedHead(
   db: Pick<Db, "update">,
@@ -456,23 +383,15 @@ export async function recordPushedHead(
     .where(eq(swarms.id, owner.swarmId));
 }
 
-/** What pushing one branch to every repository it has commits in did. */
 export interface PushOutcome {
   pushed: { name: string; repoUrl: string; headSha: string }[];
   failures: { name: string; reason: string }[];
 }
 
 /**
- * One branch to GitHub, with no pull request.
- *
- * A swarm's branches leave their machines as soon as there is
- * something on them: a worker's when its run ends, the swarm's after
- * every landing. A machine that is lost after that loses nothing, and
- * the pull requests are a separate choice a person makes at the end.
- * The same push the publish path makes: the server holds the
- * credential, the bundle leaves the sandbox with no remote configured,
- * and the push holds a lease against the commit Bento last pushed, so
- * a person's commits on the branch are refused rather than overwritten.
+ * One branch to GitHub, with no pull request. The push holds a lease against
+ * the commit Bento last pushed, so a person's commits are refused, not
+ * overwritten.
  */
 export async function pushBranches(
   publisher: GitHubPublisher,
@@ -484,18 +403,9 @@ export async function pushBranches(
     /** A commit inside the bundle to push instead of its head, per repository. */
     target?: (repo: PublishableRemote) => string | undefined;
     remoteUrl?: (owner: string, repo: string) => string;
-    /**
-     * Keep Bento's stage write-ups on the pushed branch. Off for anything
-     * a reviewer reads; on for a copy Bento restores a machine from,
-     * where the next stage's agent reads them.
-     */
+    /** Keep the stage write-ups: on only for a copy a machine is restored from. */
     includeStageNotes?: boolean;
-    /**
-     * The reap's question, not a request to update the branch. When the
-     * remote tip already contains this commit, GitHub holds it and
-     * nothing is pushed. A notes commit on top of it is a different sha,
-     * and pushing another one races the push that wrote the first.
-     */
+    /** For the reap: push nothing when the remote tip already contains this commit. */
     skipIfHeadContained?: boolean;
     /** Push nothing for a repository whose branch is already in its base branch on the remote. */
     skipIfInBase?: boolean;
@@ -507,9 +417,7 @@ export async function pushBranches(
     return { pushed, failures: [{ name: "any repository", reason: `${plan.branch} is a protected branch. Nothing was pushed.` }] };
   }
   for (const repo of plan.repositories) {
-    // No remote is not a failure here: nothing asked for a pull
-    // request, and a project with no GitHub keeps its branches where
-    // they always were.
+    // No remote is not a failure here: nothing asked for a pull request.
     if (!repo.repoUrl) continue;
     const remoteRepo: PublishableRemote = { ...repo, repoUrl: repo.repoUrl };
     const parsed = parseRepoUrl(repo.repoUrl);
@@ -545,15 +453,9 @@ export async function pushBranches(
 }
 
 /**
- * A branch Bento pushed, read back from GitHub as a bundle a sandbox
- * can fetch: how a machine that was lost is rebuilt from what was
- * pushed before it went. Null when the branch is not on the remote.
- * `inBase` says everything on it is already in the base branch: it was
- * merged, or pushed before anything was committed to it.
- *
- * `selfContained` carries every object (what a landing needs); without
- * it the bundle stops at the base branch, which a sandbox seeded from
- * that base already has.
+ * Reads a pushed branch back from GitHub as a bundle, or null. `inBase`:
+ * everything on it is already in the base branch. `selfContained` carries
+ * every object, for a landing.
  */
 export async function fetchRemoteBranchBundle(
   publisher: GitHubPublisher,
@@ -580,11 +482,9 @@ export async function fetchRemoteBranchBundle(
     const headSha = headOut.trim();
     const { stdout: baseOut } = await run("git", ["-C", checkout, "merge-base", `origin/${repo.defaultBranch}`, headSha], { env });
     const baseSha = baseOut.trim();
-    // A branch with nothing past the base (pushed with no commits, or
-    // merged into it since) has its head as the merge base, and
-    // `branch ^head` is an empty bundle git refuses to write. Stopping at
-    // the head's parents instead carries the one commit, which the seed
-    // already has, so the branch is still restored at the head Bento pushed.
+    // A branch with nothing past the base would make `branch ^head`, an empty
+    // bundle git refuses to write. Stopping at the head's parents carries the
+    // one commit.
     const exclusions = options.selfContained
       ? []
       : baseSha === headSha
@@ -601,21 +501,11 @@ export async function fetchRemoteBranchBundle(
   }
 }
 
-/** A repository that got as far as having a remote to push to. */
 type PublishableRemote = PublishableRepository & { repoUrl: string };
 
 /**
- * One branch, into every repository it has commits in.
- *
- * Both boards go through here, for the reason both boards provision
- * through one function: everything below this line is about a branch
- * and a credential rather than about a card or a swarm, and a fix to
- * any of it has to reach both. What a caller brings is the lease to
- * hold, the row to write, and the words for the refusals.
- *
- * One repository failing does not stop the others: a pull request that
- * did open is still worth recording, and the run itself already
- * succeeded. Failures are returned rather than thrown.
+ * One branch, into every repository it has commits in, for cards and swarms.
+ * Failures are returned, not thrown.
  */
 async function publishBranches(
   publisher: GitHubPublisher,
@@ -624,7 +514,6 @@ async function publishBranches(
     title: string;
     body: string;
     repositories: PublishableRepository[];
-    /** What to say when the branch is one nothing may push to. */
     protectedBranchRefusal: (branch: string) => string;
     lease: (repo: PublishableRemote) => Promise<string | null>;
     /** Saves the pushed commit as the next lease before the pull request is asked for, which can fail. */
@@ -645,11 +534,10 @@ async function publishBranches(
   const failures: { name: string; reason: string }[] = [];
   const notesOnly: string[] = [];
 
-  // Refused for the whole batch rather than per repository: if the
-  // branch is the trunk, nothing about this run should reach a remote.
+  // Refused for the whole batch: if the branch is the trunk, nothing of this
+  // run reaches a remote.
   if (PROTECTED_BRANCHES.has(plan.branch.toLowerCase())) {
-    // "all repositories" rather than the branch in the repo-name slot:
-    // the transcript renders these as "Could not publish <name>: ...".
+    // The transcript renders these as "Could not publish <name>: ...".
     return {
       published,
       failures: [{ name: "any repository", reason: plan.protectedBranchRefusal(plan.branch) }],
@@ -661,10 +549,8 @@ async function publishBranches(
 
   for (const repo of plan.repositories) {
     if (only && !only.has(repo.name)) continue;
-    // Publishing only happens when something asked for it, so a
-    // repository that cannot be published is worth saying out loud
-    // rather than skipping: the person waiting for a pull request is
-    // otherwise waiting for one that will never appear.
+    // Said out loud, not skipped: someone is waiting for a pull request that
+    // would never appear.
     if (!repo.repoUrl) {
       failures.push({
         name: repo.name,
@@ -689,16 +575,14 @@ async function publishBranches(
           : repo.worktreePath
             ? await bundleFromWorktree(repo.worktreePath, repo.defaultBranch)
             : null;
-      // No commits means no pull request, silently: in a project
-      // spanning several repositories, the ones the agent left alone
-      // are normal, not failures. The caller says something when the
-      // whole batch came to nothing.
+      // No commits means no pull request, silently. The caller speaks when
+      // the whole batch came to nothing.
       if (!bundle) continue;
 
       const token = await publisher.pushToken(repo.githubRepoId ?? undefined);
-      // The persisted URL is parsed only as an owner/repository identity.
-      // A mutable worktree origin is never consulted, so an agent cannot
-      // redirect this credential to a server it controls.
+      // The persisted URL is parsed only as an owner/repository identity. The
+      // worktree's origin is never consulted, so an agent cannot redirect
+      // this credential to a server it controls.
       const remote = plan.remoteUrl?.(parsed.owner, parsed.repo)
         ?? `https://github.com/${parsed.owner}/${parsed.repo}.git`;
       const expectedRemoteHead = await plan.lease(remoteRepo);
@@ -749,29 +633,18 @@ async function pushBundle(
   token: string,
   options: {
     includeStageNotes: boolean;
-    /** owner/repository, for anything this has to say about the remote. */
     label: string;
-    /** The commit Bento last pushed, when one is recorded; the lease to hold. */
+    /** The commit Bento last pushed, the lease to hold. */
     expectedRemoteHead?: string | null;
     /** Skip the bundle-base ancestry check and push HEAD anyway. */
     skipAncestryCheck?: boolean;
-    /**
-     * A commit inside the bundle to push instead of its head: a task's
-     * branch is pushed as the swarm's head at the moment that task
-     * landed, which a later landing has since built on.
-     */
+    /** A commit inside the bundle to push instead of its head. */
     target?: string;
-    /**
-     * Return the remote tip without pushing when it already contains
-     * the commit being saved. The returned sha is that tip, so the
-     * lease records the commit the branch actually has.
-     */
+    /** Return the remote tip without pushing when it already contains the commit. */
     skipIfHeadContained?: boolean;
     /**
-     * Return null without pushing when the base branch on the remote
-     * already holds the commit. The machine judges this against its own
-     * copy of the base, which can be older than the remote's, so a branch
-     * with nothing of its own could still reach here.
+     * Return null without pushing when the remote's base branch already holds
+     * the commit.
      */
     skipIfInBase?: boolean;
   },
@@ -829,10 +702,8 @@ async function pushBundle(
     const contains = (ancestor: string, descendant: string) =>
       commitIsAncestor(checkout, ancestor, descendant, env, fetchLeaseTip);
     /**
-     * Checked before any push. The machine's commit already on the
-     * remote, including as the parent of a notes commit, means this
-     * save is done. A new notes commit would be a different sha for
-     * the same work, and the lease rejects it once the other push lands.
+     * The machine's commit already on the remote, even as the parent of a
+     * notes commit, means the save is done.
      */
     const alreadyPushed = async (actual: string): Promise<string | null> => {
       if (!options.skipIfHeadContained || !actual) return null;
@@ -847,10 +718,9 @@ async function pushBundle(
     const head = options.includeStageNotes
       ? tip
       : await withoutStageNotes(checkout, tip, path.join(root, "strip.index"), env);
-    // A stage that only wrote its notes (a plan, say) leaves a branch
-    // that, with the notes taken out, is the base again. Pushing it
-    // would open a pull request with no files changed, so it is held
-    // back until a stage commits something a reviewer can read.
+    // A stage that only wrote its notes leaves a branch that, with the notes
+    // stripped, is the base again. It is held back, since pushing would open
+    // a pull request with no files changed.
     if (head !== tip && (await sameTreeAsForkPoint(checkout, head, env))) return null;
     if (options.skipIfInBase) {
       const { stdout: baseTip } = await run("git", ["-C", checkout, "rev-parse", "HEAD^{commit}"], { env });
@@ -858,18 +728,10 @@ async function pushBundle(
     }
 
     /**
-     * The lease is the commit Bento itself last pushed. A different
-     * tip means a person or a bot pushed since, and force pushing
-     * over that, rebased history especially, would delete their
-     * commits. The list and the update are not one fact, though: the
-     * tip read here can move before git sends the update. A swarm's
-     * own push is often in flight while its machine is reaped, and
-     * git then rejects the lease with "stale info" (GitHub's word for
-     * the same race on a create is "reference already exists"). Read
-     * the tip again. The commit being saved means the branch already
-     * holds it. A tip already contained in that commit, and descended
-     * from the recorded lease when there is one, is pushed over, so
-     * the newer work still lands. Anything else is left where it is.
+     * A tip that differs from the lease means someone else pushed. The tip
+     * can also move between the list and the update ("stale info", or
+     * GitHub's "reference already exists"), so it is read again and judged by
+     * leaseDecision.
      */
     const decide = (actual: string, attempt: number) =>
       leaseDecision({ actual, head, recorded: options.expectedRemoteHead, attempt, contains });
@@ -925,21 +787,16 @@ async function pushBundle(
   }
 }
 
-/**
- * How many times a lease rejection is pushed again. The other update
- * has already landed by the time this one is refused, so the next list
- * sees it. Two more tries cover a second push still crossing this one.
- */
+/** How many times a lease rejection is pushed again. */
 const LEASE_RACE_RETRIES = 2;
 
-/** A short gap so two retries do not read the ref in the same instant. */
+/** So two retries do not read the ref in the same instant. */
 const LEASE_RACE_PAUSE_MS = 50;
 
 function branchMovedMessage(branch: string): string {
   return `the branch moved on GitHub since Bento last pushed it (someone pushed commits to ${branch}). Pull those commits into this branch, or push manually, then try again.`;
 }
 
-/** The sha `ls-remote` reported for this branch, or empty when it is absent. */
 async function listedRemoteHead(
   remote: string,
   branch: string,
@@ -956,9 +813,8 @@ async function listedRemoteHead(
 }
 
 /**
- * Whether `ancestor` is contained in `descendant`. A tip the checkout
- * has not seen yet is fetched once from the branch. Unknown is not
- * contained: a push must not assume it can delete commits it cannot read.
+ * Whether `ancestor` is in `descendant`. Unknown is not contained: a push
+ * must not delete commits it cannot read.
  */
 async function commitIsAncestor(
   checkout: string,
@@ -994,19 +850,10 @@ async function commitIsAncestor(
 }
 
 /**
- * What to do with the tip the remote lists.
- *
- * The first attempt is the lease: a branch Bento has never recorded is
- * updated, and a recorded tip that disagrees is refused unless the
- * commit being saved already contains it and it descends from the
- * recorded one. That is the agent pushing its own branch from the
- * sandbox, which it may do when the person asks; somebody else's
- * commit is never inside the commit being saved. A later attempt is the push that just lost the race.
- * The new tip is taken only when it is already inside the commit being
- * saved, so the update adds that commit and deletes nothing. With a
- * recorded lease, the new tip also has to descend from it. A reset
- * back to an older commit stays, because force pushing would undo it.
- * The commit being saved, already on the branch, is the save finished.
+ * What to do with the tip the remote lists. A tip that disagrees with the
+ * lease is taken only when the commit being saved contains it and it descends
+ * from the lease (the agent pushed its own branch), so nothing is deleted.
+ * The saved commit already on the branch means done.
  */
 async function leaseDecision(input: {
   actual: string;
@@ -1019,9 +866,8 @@ async function leaseDecision(input: {
   if (actual && actual === head) return "saved";
   if (attempt === 0) {
     if (!recorded || !actual || actual === recorded) return "push";
-    // The agent pushed its own branch (a person asked it to): the tip is
-    // a commit this push already carries, on top of what Bento recorded,
-    // so updating it loses nothing.
+    // The agent pushed its own branch: the tip is inside this push and on top
+    // of what Bento recorded, so updating loses nothing.
     if ((await contains(actual, head)) && (await contains(recorded, actual))) return "push";
     return "moved";
   }
@@ -1032,19 +878,14 @@ async function leaseDecision(input: {
 }
 
 /**
- * A create that found the ref already there.
- *
- * GitHub says "cannot lock ref: reference already exists". The local
- * compare, given an empty or outdated lease, says "stale info". A
- * branch and a folder of branches ("exists; cannot create") is a
- * different refusal, and another try reports the same line.
+ * A create that found the ref there: GitHub's "reference already exists" or
+ * git's "stale info".
  */
 function leaseRejected(text: string): boolean {
   if (/exists; cannot create/.test(text)) return false;
   return /reference already exists|\(stale info\)/i.test(text);
 }
 
-/** The rejection itself, not git's trailing "failed to push some refs". */
 function leaseRejectionDetail(text: string): string {
   const line = text
     .split("\n")
@@ -1054,9 +895,8 @@ function leaseRejectionDetail(text: string): string {
 }
 
 /**
- * A branch and a folder of branches cannot share a path. `swarm` as a
- * branch means `swarm/anything` can never be created, and the other
- * way around. Retrying the push reports the same line.
+ * A branch and a folder of branches cannot share a path. A retry reports the
+ * same line.
  */
 function refNameConflict(text: string, branch: string): string | null {
   if (!/exists; cannot create/.test(text)) return null;
@@ -1066,11 +906,8 @@ function refNameConflict(text: string, branch: string): string | null {
 }
 
 /**
- * Whether `head` changes nothing relative to where it left the base
- * branch the clone checked out. The fork point rather than the base's
- * tip, because that is what a pull request's diff is measured against.
- * Unknown (no common history) reads as "changes something", so the
- * push goes ahead as it would have before this check existed.
+ * Whether `head` changes nothing relative to its fork point from the base.
+ * Unknown reads as a change.
  */
 async function sameTreeAsForkPoint(checkout: string, head: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   try {
@@ -1084,18 +921,8 @@ async function sameTreeAsForkPoint(checkout: string, head: string, env: NodeJS.P
 }
 
 /**
- * The commit to push: the agent's work with Bento's own stage write-ups
- * taken back out.
- *
- * They are committed on the branch because that is how one stage's
- * output reaches the next, and how the card's Changes view reads them
- * later. None of that is a reason to put six generated markdown files
- * in front of a reviewer, so the pushed head carries a commit that
- * removes them: the pull request's diff is the code, and the notes are
- * still in the branch's history for anyone who goes looking.
- *
- * Returns the original commit when there is nothing to remove, which is
- * every repository the agent wrote no write-up in.
+ * The commit to push: the agent's work plus a commit removing the stage
+ * write-ups. The original commit when there are none.
  */
 async function withoutStageNotes(
   checkout: string,
@@ -1103,8 +930,8 @@ async function withoutStageNotes(
   indexFile: string,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
-  // Its own index file: the clone is --no-checkout, and this must not
-  // disturb whatever git would otherwise think is staged.
+  // Its own index file: the clone is --no-checkout, and the staged state must
+  // not be disturbed.
   const stripEnv = { ...env, GIT_INDEX_FILE: indexFile };
   const git = (...args: string[]) => run("git", ["-C", checkout, ...args], { env: stripEnv });
 
@@ -1119,8 +946,7 @@ async function withoutStageNotes(
     [
       "-C",
       checkout,
-      // The clone has no gitconfig and this runs as a service, so the
-      // identity has to be stated rather than found.
+      // The clone has no gitconfig, so the identity is stated.
       "-c",
       "user.name=Bento",
       "-c",
@@ -1138,51 +964,22 @@ async function withoutStageNotes(
 }
 
 /**
- * Clones the base branch, and returns the branch it actually took.
- *
- * git's own word for a missing branch is "fatal: Remote branch main not
- * found in upstream origin", wrapped in a command line and a temporary
- * path nobody typed, and it arrives as the whole reason a run failed or
- * a pull request never appeared. Two repositories hit it: one connected
- * before its first commit, which has no branches at all, and one whose
- * default branch was renamed after it was connected.
- *
- * A caller that only needs a starting point for the clone, and not the
- * stored name in particular, sets `fallbackToDefaultBranch`. The seed
- * for a run does: the remote still reports a real default branch through
- * its HEAD, so a first clone that fails for want of the stored branch
- * reads that default and clones it instead, and the returned name is the
- * branch that got cloned so the seed and the sandbox agree on it. The
- * repository with no commits has no default branch to find and still
- * gets the error that says what to do.
- *
- * Publishing does not set it. There the stored branch is the pull
- * request's base as well as the clone, so a rename is a mismatch a
- * person must reconcile, not one this quietly papers over.
- *
- * A repository GitHub will not show is a different failure, and it
- * must not travel as the command that hit it. execFile's message is
- * the whole argv, and that argv carries the credential helper, so the
- * run record and the exception capture were a git command line ending
- * in "repository not found". GitHub uses that same sentence when the
- * repository is private and this organization's installation cannot
- * see it, and when the repository was renamed or deleted. The person
- * gets a sentence that says so. git's own line stays on the cause,
- * without the command.
+ * Clones the base branch and returns the branch it took. Only
+ * `fallbackToDefaultBranch` lets a missing stored branch fall back to the
+ * remote's default. A refused clone gets a plain sentence, never execFile's
+ * message, whose argv carries the credential helper.
  */
-/** How long a clone GitHub refused waits before it is asked once more. */
+/** Wait before a clone GitHub refused is asked once more. */
 export const CLONE_ACCESS_RETRY_MS = 2_000;
 
 export async function cloneBaseBranch(args: {
   remote: string;
-  /** owner/repository, because the run record does not name it otherwise. */
   label: string;
   baseBranch: string;
   checkout: string;
   env: NodeJS.ProcessEnv;
-  /** Clone flags this caller wants, ahead of the branch selection. */
   flags?: string[];
-  /** Clone the remote's real default branch when the stored one is gone. */
+  /** Clone the remote's default branch when the stored one is gone. */
   fallbackToDefaultBranch?: boolean;
 }): Promise<string> {
   const cloneBranch = (branch: string) =>
@@ -1205,11 +1002,8 @@ export async function cloneBaseBranch(args: {
       await cloneBranch(args.baseBranch);
     } catch (first) {
       /*
-       * GitHub answers "not found" or a refused credential now and then
-       * for a repository it served a moment before (a swarm planner hit
-       * it right after a deploy, and the same clone worked two seconds
-       * later). Read as the project's failure, that ends and bills the
-       * run and hands it to a person, so it is asked once more first.
+       * GitHub sometimes answers "not found" for a repository it served a
+       * moment before, so the clone is asked once more.
        */
       if (!inaccessibleCloneExplanation(args.label, args.remote, first)) throw first;
       await rm(args.checkout, { recursive: true, force: true }).catch(() => {});
@@ -1228,8 +1022,8 @@ export async function cloneBaseBranch(args: {
         return fallback;
       }
     }
-    // Chained, so git's own line is still in the server log and in the
-    // exception capture. It is only kept out of what the person reads.
+    // Chained, so git's line reaches the log and exception capture but not
+    // the person.
     throw new Error(
       `${args.label} has no branch named ${args.baseBranch}. ` +
         "A repository with no commits yet has no branches at all, so push a first commit. " +
@@ -1240,12 +1034,7 @@ export async function cloneBaseBranch(args: {
   }
 }
 
-/**
- * The branch the remote's HEAD points at, its real default branch, or
- * null when the remote reports none. A repository with no commits has an
- * unborn HEAD and lists nothing here, which is how the empty case is
- * told apart from the renamed one.
- */
+/** The remote's default branch, or null (an empty repository has an unborn HEAD). */
 async function remoteDefaultBranch(remote: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   try {
     const { stdout } = await run(
@@ -1260,24 +1049,12 @@ async function remoteDefaultBranch(remote: string, env: NodeJS.ProcessEnv): Prom
   }
 }
 
-/**
- * Whether a failed clone failed for want of the branch, rather than for
- * a credential, a network, or a repository that is not there. git says
- * so on stderr, which execFile also folds into the error message, so
- * both are read: a driver that keeps only one of them still matches.
- */
+/** Whether a clone failed for want of the branch, from stderr or the message. */
 function missingBranchFailure(err: unknown): boolean {
   return /Remote branch .+ not found in upstream/i.test(gitFailureText(err));
 }
 
-/**
- * What to tell a person when the clone never reached a branch because
- * the remote hid the repository or refused the credential.
- *
- * Null for every other failure. A missing branch has its own sentence.
- * A network error is left as git wrote it: telling someone to fix the
- * repository would be the wrong advice when this host cannot reach it.
- */
+/** The sentence for a clone the remote hid or refused. Null for every other failure. */
 export function inaccessibleCloneExplanation(label: string, remote: string, err: unknown): string | null {
   const text = gitFailureText(err);
   if (/Remote branch .+ not found in upstream/i.test(text)) return null;
@@ -1331,7 +1108,6 @@ function credentialRejected(text: string): boolean {
   );
 }
 
-/** stderr plus the message, which is where execFile puts git's fatal line. */
 function gitFailureText(err: unknown): string {
   const stderr = gitStderr(err);
   return `${stderr}\n${err instanceof Error ? err.message : String(err)}`;
@@ -1343,10 +1119,8 @@ function gitStderr(err: unknown): string {
 }
 
 /**
- * git's own lines, for the log and the exception cause.
- *
- * The command is left out. It is how the helper is spelled, and it is
- * not a fact about the repository.
+ * git's own lines for the log, without the command, which spells the
+ * credential helper.
  */
 function cloneFailureCause(err: unknown): Error {
   const lines = gitStderr(err)
@@ -1373,8 +1147,8 @@ function trustedGitEnv(home: string, token: string): NodeJS.ProcessEnv {
 
 function reasonOf(err: unknown): string {
   if (err instanceof Error) {
-    // git writes the useful part to stderr; the message alone is just
-    // the exit status.
+    // git writes the useful part to stderr. The message alone is the exit
+    // status.
     const stderr = (err as { stderr?: string }).stderr;
     return (stderr?.trim() || err.message).slice(0, 500);
   }

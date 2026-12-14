@@ -5,26 +5,15 @@ import { agentRuns, featureEvents, features, pipelines, stages, swarms } from "@
 import { TERMINAL_RUN_STATUSES } from "@bento/core";
 
 /**
- * The Analytics page's window and figures.
- *
- * Every figure on the page covers one window, [from, to), and the
- * bars under the tiles are that same window cut into buckets, so the
- * sum of the bars is the tile. The page used to be the Spend page,
- * which showed every run a project ever made with a completions chart
- * on its own window underneath; the two disagreed by design, and
- * nothing on it said how the board was moving.
- *
- * A preset is a span back from now ("1m" is the last thirty days to
- * this minute), and a custom window is two UTC calendar dates, the
- * last one included. Bucket boundaries are Postgres's own (date_trunc,
- * date_bin), so the first and last bucket of a preset window are
- * partial: they count only what fell inside the window.
+ * The Analytics page's figures. All cover one window, [from, to), and the
+ * bars are that window in buckets, so they sum to the tile. A custom window
+ * is two UTC dates, the last included. Buckets are Postgres's (date_trunc,
+ * date_bin), so a preset's first and last are partial.
  */
 
 export const ANALYTICS_RANGES = ["3d", "1w", "2w", "1m"] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
 
-/** Days back from now, per preset. */
 const PRESET_DAYS: Record<AnalyticsRange, number> = { "3d": 3, "1w": 7, "2w": 14, "1m": 30 };
 
 /** A custom window may span at most this many days (about three years, 37 monthly bars). */
@@ -42,11 +31,7 @@ export interface AnalyticsWindow {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Which bucket keeps the bar count readable for a span: twelve
- * quarter days across three days, a bar per day up to two months, a
- * bar per week up to a year, months beyond.
- */
+/** Quarter days over three days, days to two months, weeks to a year, months. */
 export function bucketUnitFor(spanMs: number): BucketUnit {
   const days = spanMs / DAY_MS;
   if (days <= 3) return "6h";
@@ -66,11 +51,8 @@ function utcDate(value: string): Date | null {
 }
 
 /**
- * The window a request asked for, or the reason it cannot have it.
- *
- * `from` and `to` together name a custom window and win over `range`;
- * neither alone is a window. Nothing asked for is the last month,
- * which is what the page opens on.
+ * The window a request asked for, or why not. `from` and `to` together win
+ * over `range`; neither alone is a window. The default is the last month.
  */
 export function resolveAnalyticsWindow(
   query: { range?: string | undefined; from?: string | undefined; to?: string | undefined },
@@ -141,10 +123,7 @@ const TERMINAL = sql.join(
   sql`, `,
 );
 
-/**
- * When a run happened, for the window: when it ended, or when it was
- * queued for a terminal row that never recorded an end.
- */
+/** Its end, or its queueing when a terminal row recorded no end. */
 const runAt = sql`coalesce(${agentRuns.endedAt}, ${agentRuns.queuedAt})`;
 
 /** A run that counts: finished, and not a judge, the same rule as the usage route. */
@@ -161,11 +140,7 @@ function runsOfProject(projectId: string) {
   `;
 }
 
-/**
- * A completion is a done card's latest move to done. A card counts
- * once, and only while it is still done: reopening it takes it off the
- * page the way it takes it off the Done lane.
- */
+/** A done card's latest move to done, counted only while it is still done. */
 function completionsOfProject(projectId: string) {
   return sql`
     select max(${featureEvents.at}) as at
@@ -238,16 +213,9 @@ async function totalsFor(db: Db, projectId: string, from: Date, to: Date): Promi
 }
 
 /**
- * The bucket grid: the first bucket is the one holding `from`, the
- * last the one holding the instant before `to`, on UTC boundaries.
- *
- * The arithmetic is done in UTC timestamp space (`at time zone
- * 'UTC'` strips the zone, and puts it back on the way out) rather
- * than on timestamptz, because date_trunc and date_bin on a
- * timestamptz truncate in the session's TimeZone: a database whose
- * zone is not UTC would cut Sep 1 00:00Z into the bucket of Aug 31,
- * one bucket more than the window has days, under labels the console
- * writes in UTC. Unit and step come from the table here, never the
+ * The bucket grid, on UTC boundaries. Computed on UTC timestamps (`at time
+ * zone 'UTC'`), because date_trunc and date_bin on a timestamptz use the
+ * session's TimeZone. Unit and step come from the table here, never the
  * request, so they are safe to splice in as literals.
  */
 function bucketGrid(unit: BucketUnit, from: Date, to: Date) {
@@ -259,11 +227,9 @@ function bucketGrid(unit: BucketUnit, from: Date, to: Date) {
         : unit === "week"
           ? sql.raw("interval '1 week'")
           : sql.raw("interval '1 month'");
-  /** A timestamptz as a UTC wall clock timestamp. */
   const utc = (at: SQL | PgColumn) => sql`(${at} at time zone 'UTC')`;
   const fromUtc = utc(sql`${from}::timestamptz`);
   const toUtc = utc(sql`${to}::timestamptz`);
-  /** The start of the bucket holding a UTC wall clock timestamp. */
   const binOf = (at: SQL) =>
     unit === "6h"
       ? sql`date_bin(${step}, ${at}, date_trunc('day', ${fromUtc}))`
@@ -273,9 +239,7 @@ function bucketGrid(unit: BucketUnit, from: Date, to: Date) {
           ? sql`date_trunc('week', ${at})`
           : sql`date_trunc('month', ${at})`;
   return {
-    /** The bucket a timestamptz falls in, as a UTC wall clock timestamp. */
     bucketOf: (at: SQL | PgColumn) => binOf(utc(at)),
-    /** Every bucket of the window, oldest first, as UTC wall clock timestamps. */
     series: sql`generate_series(${binOf(fromUtc)}, ${toUtc} - interval '1 microsecond', ${step}) as g(bucket)`,
     /** A grid bucket back as a timestamptz, which node-postgres reads correctly. */
     asTimestamptz: (bucket: SQL) => sql`(${bucket} at time zone 'UTC')`,
@@ -293,11 +257,8 @@ export async function projectAnalytics(db: Db, projectId: string, window: Analyt
   ]);
 
   /**
-   * Each source is counted per bucket once, in a GROUP BY, and the
-   * counts are joined onto the grid, so an empty bucket is a zero
-   * rather than a hole. Every source is clipped to the window first:
-   * the first and last bucket of a preset window are partial, and the
-   * sum of the bars has to be the tile.
+   * Each source is clipped to the window, counted per bucket, and joined onto
+   * the grid, so an empty bucket is zero and the bars sum to the tile.
    */
   const { bucketOf, series, asTimestamptz } = bucketGrid(bucketUnit, from, to);
   const inWindow = (at: SQL | PgColumn) => sql`${at} >= ${from} and ${at} < ${to}`;
@@ -341,12 +302,7 @@ export async function projectAnalytics(db: Db, projectId: string, window: Analyt
     }),
   );
 
-  /**
-   * Every stage of the pipeline in order, with how many cards entered
-   * it in the window (from either direction) and how many sit in it
-   * now, then Done as the last row: a move into Done is a completion,
-   * counted the way the tile counts it.
-   */
+  /** Each stage with cards entered in the window and cards in it now, then Done. */
   const stageRows = await db.execute(sql`
     with moves as (${stageMovesOfProject(projectId)})
     select ${stages.id} as stage_id, ${stages.name} as name, ${stages.position} as position,
@@ -384,18 +340,9 @@ export async function projectAnalytics(db: Db, projectId: string, window: Analyt
   ];
 
   /**
-   * The cards that were worked in the window: any run that ended in
-   * it, or any stage move. An idle card is not a row here; the board
-   * lists those. Spend is the window's, so a card's figure here can
-   * be lower than the all time figure on its face.
-   *
-   * The runs and the moves are each aggregated per card once, inside
-   * the window, and then joined to the cards, so the work grows with
-   * what happened in the window rather than with the size of the
-   * board. The first version asked four correlated subqueries per
-   * card over a materialized runs CTE, cards that never ran included,
-   * which took twenty seconds on a board of three thousand cards and
-   * was refetched on every board event.
+   * Cards worked in the window (a run ended or a stage move), with the
+   * window's spend. Runs and moves are aggregated per card inside the window
+   * before the join, so the cost follows the window, not the board's size.
    */
   const cardRows = await db.execute(sql`
     with runs as (${runsOfProject(projectId)}),
@@ -437,18 +384,15 @@ export async function projectAnalytics(db: Db, projectId: string, window: Analyt
     featureId: row.feature_id,
     title: row.title,
     runs: Number(row.runs),
-    // sum() skips nulls, so this is null only when nothing on the card
-    // reported a figure in the window, which is not the same as $0.
+    // sum() skips nulls: null means no figure was reported, which is not $0.
     costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
     runsWithoutCost: Number(row.runs_without_cost),
     stageMoves: Number(row.stage_moves),
   }));
 
   /**
-   * Swarms with a run in the window, with the measured cost of those
-   * runs. A swarm's estimated and notional tiers are kept on the
-   * swarm's own page: they are totals for the swarm's whole life, and
-   * a window cannot be cut out of them.
+   * Swarms with a run in the window, at those runs' measured cost. Estimated
+   * and notional tiers are whole life totals and stay on the swarm's page.
    */
   const swarmRows = await db.execute(sql`
     with runs as (${runsOfProject(projectId)})

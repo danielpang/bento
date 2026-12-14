@@ -10,11 +10,6 @@ type Stage = typeof stages.$inferSelect;
 const feature = { title: "Add search", description: "Users cannot find anything" } as Feature;
 const stage = { name: "Build", slug: "build", description: "Write the code", position: 0 } as Stage;
 
-/**
- * A repository's test command exists so the agent can check itself
- * while it can still fix what it broke. That only works if the prompt
- * actually carries it.
- */
 test("the prompt tells the agent how to check its work", () => {
   const prompt = buildStagePrompt(feature, stage, [stage], [
     { name: "api", mountPath: "/workspace/api", testCommand: "pnpm test" },
@@ -32,11 +27,6 @@ test("each repository's own check is named with its path", () => {
   assert.match(prompt, /- in \/workspace\/web: npm test/);
 });
 
-/**
- * A repository with no test command says nothing rather than inventing
- * one: an agent told to "run the tests" in a project that has none
- * spends the stage looking for them.
- */
 test("a repository without a check adds nothing to the prompt", () => {
   const prompt = buildStagePrompt(feature, stage, [stage], [
     { name: "api", mountPath: "/workspace/api", testCommand: null },
@@ -51,11 +41,7 @@ test("a repository whose check is only whitespace is treated as having none", ()
   assert.doesNotMatch(prompt, /Check your work/);
 });
 
-/**
- * The fetch step is a literal command the agent runs. Two repositories
- * with different base branches must produce valid refspecs, not prose:
- * "git fetch origin main and develop" fails on the word "and".
- */
+/** "git fetch origin main and develop" fails on the word "and". */
 test("the conflict prompt names every base branch as a refspec", () => {
   const prompt = buildConflictResolutionPrompt("feature/x", [
     { name: "acme/web", number: 7, defaultBranch: "main" },
@@ -77,12 +63,7 @@ test("the conflict prompt forbids pushing and repeats no base branch", () => {
   assert.match(prompt, /rebase/);
 });
 
-/**
- * The efficiency gate. Code cannot judge whether a task deserves
- * splitting, so the prompt is where the judgement is asked for, and
- * the paragraph has to state both conditions rather than reading as an
- * invitation to decompose everything.
- */
+/** The paragraph must state both conditions. */
 test("an agent with the card tools is told when not to split", () => {
   const prompt = buildStagePrompt(feature, stage, [stage], [], undefined, undefined, true);
   assert.match(prompt, /create_card/);
@@ -92,8 +73,8 @@ test("an agent with the card tools is told when not to split", () => {
 });
 
 test("an agent without the tool is never told about splitting", () => {
-  // Telling an agent to create cards when it has no tool to do it with
-  // produces a run that writes the parts into prose and calls it done.
+  // An agent told to create cards with no tool writes the parts into prose
+  // and calls it done.
   const prompt = buildStagePrompt(feature, stage, [stage]);
   assert.doesNotMatch(prompt, /create_card/);
   assert.doesNotMatch(prompt, /split/i);
@@ -104,7 +85,6 @@ test("an agent with the card tools is asked to set the pull request text", () =>
   assert.match(publishing, /set_pull_request/);
   assert.match(publishing, /add_pull_request_comment/);
   assert.match(publishing, /Bento applies it when this run publishes/);
-  // The write-up is still asked for: the tools add to it, not replace it.
   assert.match(publishing, /write a concise summary of your work/);
 
   const notPublishing = buildStagePrompt(feature, { ...stage, createPr: false }, [stage], [], undefined, undefined, true);
@@ -113,9 +93,7 @@ test("an agent with the card tools is asked to set the pull request text", () =>
 });
 
 test("an agent without the tools is never asked to set the pull request text", () => {
-  // Naming a tool that is not there produces a write-up with a title
-  // nobody copies anywhere, which is the mistake the removed slug
-  // convention made in the other direction.
+  // A tool that is not there must not be named.
   const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage]);
   assert.doesNotMatch(prompt, /set_pull_request/);
   assert.doesNotMatch(prompt, /add_pull_request_comment/);
@@ -146,11 +124,6 @@ test("a resumed session is told the current publishing rule, in place of the one
   assert.doesNotMatch(PUBLISHING_REMINDER, /do not run git push/);
 });
 
-/**
- * A session from the Sessions tab has no stage, so its agent must not be
- * told about one: no stage goal, no write-up file, and no promise of an
- * automatic pull request the executor will not open.
- */
 test("a session's prompt names no stage and promises no automatic pull request", () => {
   const prompt = buildSessionPrompt(
     [{ name: "api", mountPath: "/workspace/api", testCommand: "pnpm test" }],
@@ -163,8 +136,7 @@ test("a session's prompt names no stage and promises no automatic pull request",
   assert.match(prompt, /The repository is checked out at \/workspace\/api/);
   assert.match(prompt, /Check your work by running: pnpm test/);
   assert.match(prompt, /Never merge into main or master/);
-  // The fake agent reads these words as instructions, and a session
-  // prompt carrying one would fail or stall every run.
+  // The fake agent reads these words as instructions.
   assert.doesNotMatch(prompt, /FAIL|SLOW|ARTIFACT|LIVE|VERDICT/);
 });
 

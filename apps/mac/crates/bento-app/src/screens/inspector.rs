@@ -19,8 +19,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
     let (material, flow) = metal_of(c.status);
-    // A session's card sits in the backlog while its agent works, in no stage; the chip says
-    // so, and a second line saying the same would only repeat it.
+    // A stageless session's chip already says where it is, so no lane line.
     let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
     let mut place = row().gap(8.0).center_y().child(status(c.status, t));
     if c.stageless {
@@ -86,7 +85,6 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
     col().key(key).w_full().padding(10.0).radius(8.0).fill(t.raised).child(Markdown::new(text.to_owned()).build(k).w_full())
 }
 
-/// Who ran a block and how it ended.
 pub(crate) fn block_head(b: &Block, t: &Tokens) -> El {
     let word = match b.status {
         RunStatus::Queued | RunStatus::Starting | RunStatus::Running => "running",
@@ -98,8 +96,8 @@ pub(crate) fn block_head(b: &Block, t: &Tokens) -> El {
     row().gap(8.0).child(label(b.agent.clone(), 11.5, 600.0, t.dim)).child(label(word, 11.5, 400.0, t.faint))
 }
 
-/// A block's column under its header. A run that carries on the one
-/// before it has none: it reads as the next message, not a new run.
+/// A block's column under its header. A run that carries on the one before it
+/// has no header.
 pub(crate) fn headed(c: El, b: &Block, t: &Tokens) -> El {
     if b.continues { c } else { c.child(block_head(b, t)) }
 }

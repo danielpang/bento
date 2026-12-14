@@ -14,11 +14,7 @@ const impl = {
   agentProfileId: "agent-impl",
 };
 
-/**
- * Send-back is a stage change. The last work run is still the agent
- * that just ran (QA), and inheriting its profile and session is how
- * the Implementation or Code Review agent never got the card back.
- */
+/** Send-back is a stage change: the last run's profile and session are not inherited. */
 test("a follow-up after a stage change uses the destination stage's agent", () => {
   const source = followUpSource({
     currentStageId: impl.stageId,
@@ -60,12 +56,6 @@ test("a follow-up from the backlog keeps the last work conversation", () => {
   assert.deepEqual(source, qa);
 });
 
-/**
- * A card is one conversation. When the destination stage's agent can
- * open the session the last run left (the same agent, in a machine that
- * still holds it: sessionToCarry decides), the follow-up continues it
- * under the destination's agent instead of starting cold.
- */
 test("a follow-up after a stage change continues the card's session when the stage's agent can open it", () => {
   const source = followUpSource({
     currentStageId: impl.stageId,

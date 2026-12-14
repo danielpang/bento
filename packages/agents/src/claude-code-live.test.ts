@@ -4,10 +4,8 @@ import { claudeCodeAdapter } from "./claude-code.js";
 import { openLiveWire } from "./live-wire.js";
 
 /**
- * Claude Code's live protocol. The lines the "process" sends here are
- * the shapes Claude Code 2.1.306 printed when driven over stdio against
- * a stand-in Messages API, key order included: a result line opens with
- * "duration_api_ms" and names its type near the end.
+ * Line shapes from Claude Code 2.1.306, key order included: a result line
+ * names its type near the end.
  */
 const resultLine = (fields: Record<string, unknown>) =>
   JSON.stringify({ duration_api_ms: 27, stop_reason: null, session_id: "sess-1", total_cost_usd: 0.0001, ...fields, type: "result", uuid: "u-1" });
@@ -80,11 +78,9 @@ test("claude: an interrupt is a control request, and the turn it cut short ends 
   const [request] = w.interrupt!()!;
   assert.deepEqual((json(request!) as { request: unknown }).request, { subtype: "interrupt" });
   assert.equal(json(request!).type, "control_request");
-  // The CLI's own answer to the interrupt: nothing to say.
   assert.deepEqual(w.read(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: "x", response: { still_queued: [] } } })), { write: [], events: [] });
   const ended = w.read(resultLine({ is_error: true, subtype: "error_during_execution", errors: ["[ede_diagnostic] result_type=user"] }));
   assert.deepEqual(ended.events?.map((e) => e.type === "result" && [e.ok, e.interrupted, e.sessionId, e.error]), [[false, true, "sess-1", "Interrupted."]]);
-  // The next turn's end is an ordinary one again.
   assert.deepEqual(w.read(resultLine({ is_error: false, subtype: "success" })), { write: [] });
 });
 
@@ -97,7 +93,6 @@ test("claude: a turn that finished before the interrupt reached it is read as it
 test("claude: only the interrupt's own ending is an interrupted turn", () => {
   const w = wire();
   w.interrupt!();
-  // A turn that failed for its own reason as the interrupt arrived.
   assert.deepEqual(w.read(resultLine({ is_error: true, subtype: "error_max_turns" })), { write: [] }, "left to the adapter: a real failure");
 
   // An interrupt the CLI refused cut nothing short, so the next turn's

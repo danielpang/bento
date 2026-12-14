@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-/** Move one conversation between the drawer and the center pane.
- * Keeping the portal container stable preserves the draft, transcript,
- * and stream when the viewport or board filter changes. */
+/**
+ * Moves one conversation between the drawer and the center pane. The stable
+ * portal container preserves the draft, transcript and stream.
+ */
 export function ConversationPlacement({ target, children }: { target?: HTMLElement | null; children: ReactNode }) {
   const inline = useRef<HTMLDivElement>(null);
   const [host] = useState(() => {

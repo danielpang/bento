@@ -46,15 +46,12 @@ export function getAdapter(cli: AgentCli): AgentAdapter {
   return adapter;
 }
 
-/** Default model per CLI, used when a profile does not name one. */
 export const DEFAULT_MODELS: Record<AgentCli, string> = {
   "claude-code": "claude-sonnet-5",
   codex: "gpt-5-codex",
   cursor: "claude-sonnet-5",
   opencode: "anthropic/claude-sonnet-5",
-  // Provider prefixed, which is how pi selects which provider to use.
   pi: "anthropic/claude-sonnet-5",
-  // Vendor prefixed, which is the id Poolside's own inference takes.
   pool: "poolside/laguna-s-2.1",
   dsh: "deepseek-v4-pro",
   // Antigravity's own slug for a model tier plus its reasoning effort,

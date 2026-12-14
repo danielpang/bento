@@ -118,18 +118,15 @@ test("every sandbox event names a run's board the same way", () => {
 });
 
 test("what a provision did is the driver's answer first, and the owner's own row when it gave none", () => {
-  // The driver found a running machine and reopened it, whatever the row said.
   assert.equal(sandboxOrigin({ createdSandbox: false, hadMachine: true }), "reused");
   assert.equal(sandboxOrigin({ createdSandbox: false, hadMachine: false }), "reused");
-  // The driver made one for an owner that had none: a card's first
-  // stage, a card whose machine was reaped, or a swarm worker's first
-  // task, whose provider followed the planner's row.
+  // Made for an owner that had none: a card's first stage, a reaped card, or
+  // a swarm worker's first task.
   assert.equal(sandboxOrigin({ createdSandbox: true, hadMachine: false }), "new");
   assert.equal(sandboxOrigin({ createdSandbox: true }), "new");
-  // The driver made one for an owner that had a machine: a hibernated
-  // Modal snapshot restored, or a sprite that was gone.
+  // Made for an owner that had a machine: a restored Modal snapshot, or a
+  // sprite that was gone.
   assert.equal(sandboxOrigin({ createdSandbox: true, hadMachine: true }), "restored");
-  // A driver with no machine to speak of leaves the row to answer.
   assert.equal(sandboxOrigin({ hadMachine: true }), "reused");
   assert.equal(sandboxOrigin({ hadMachine: false }), "new");
   assert.equal(sandboxOrigin({}), "new");
@@ -174,13 +171,7 @@ test("a sandbox whose agent came up reports the wait from queueing, in slices on
   });
 });
 
-/**
- * "The sandbox was slow" is four different problems, so the event says
- * which: this server before a provider was asked, the provider making
- * the machine, the agent CLI, or the repositories. Only what was
- * measured is sent, because an absent phase and a zero are different
- * answers on a chart.
- */
+/** Only what was measured is sent: absent and zero chart differently. */
 test("a sandbox's wait is broken down by phase, with only the phases that were measured", () => {
   const { analytics, events } = recordingAnalytics();
   const base = {
@@ -343,7 +334,8 @@ test("a CLI that could not be installed is one exception per CLI, carrying the i
   assert.equal(exceptions.length, 2);
   const [codex, opencode] = exceptions;
   assert.ok(codex?.error instanceof ToolchainInstallError);
-  // The message names the CLI and the provider only, so each groups as one issue.
+  // The message names only the CLI and the provider, so each groups as one
+  // issue.
   assert.equal(codex?.error.message, "Could not install codex in a sprite sandbox");
   assert.equal(opencode?.error.message, "Could not install opencode in a sprite sandbox");
   assert.equal(codex?.userId, "user-1");

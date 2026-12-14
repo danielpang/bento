@@ -21,12 +21,7 @@ test("existing live tools retain their distinct delivery promises", () => {
   assert.match(toolCapability("claude-code"), /same conversation/);
 });
 
-/**
- * The chips are what someone actually reads while picking a coding
- * agent, so the two facts have to be there and be distinguishable. A
- * tool that steers and one that queues once shared an icon, which made
- * the row decoration rather than information.
- */
+/** Steering and queueing once shared an icon. */
 test("every tool offers exactly one messaging fact and one cost fact", () => {
   for (const cli of ["pi", "claude-code", "dsh", "codex", "antigravity", "muse", "fx"]) {
     const chips = toolCapabilities(cli);
@@ -54,7 +49,6 @@ test("mid-run messaging is distinguished, not flattened to one icon", () => {
   assert.equal(toolCapabilities("fx")[1]!.icon, "no-cost");
 });
 
-/** The sentence and the chips come from one source, so they cannot drift. */
 test("the sentence form still contains what the chips say", () => {
   for (const cli of ["pi", "claude-code", "dsh"]) {
     for (const chip of toolCapabilities(cli)) {
@@ -63,10 +57,7 @@ test("the sentence form still contains what the chips say", () => {
   }
 });
 
-/**
- * Claude Code reports cost, but on an Ollama model its figure is priced
- * as a Claude model, so the chip has to stop promising one there.
- */
+/** Claude Code prices an Ollama model as a Claude model. */
 test("Claude Code on an Ollama model says its cost is not reported, and why", () => {
   const chips = toolCapabilities("claude-code", "ollama/glm-5.1");
   assert.equal(chips[1]!.icon, "no-cost");

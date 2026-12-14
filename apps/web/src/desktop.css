@@ -1,5 +1,4 @@
-/* The macOS traffic lights sit on the existing themed header. Only Electron's
-   isolated preload sets this attribute; browser layout stays the same. */
+/* macOS traffic lights on the themed header. Only Electron's preload sets this. */
 :root[data-desktop="mac"] {
   --desktop-controls-inset: 104px;
   --desktop-titlebar-height: 52px;
@@ -12,8 +11,7 @@
   user-select: none;
 }
 
-/* Where this window's Bento runs, beside the wordmark: this Mac or a
-   server. Only the desktop bridge answers, so browsers never show it. */
+/* Where this window's Bento runs. Only the desktop bridge answers. */
 .desktop-connection {
   display: inline-flex;
   align-items: center;
@@ -39,8 +37,7 @@
   stroke-linejoin: round;
 }
 
-/* Blank header space drags the window. Menus, links, and form fields keep
-   normal pointer behavior, including the project picker's whole subtree. */
+/* Blank header space drags the window; controls keep normal pointer behavior. */
 :root[data-desktop="mac"] .topbar > :not(.topbar-spacer) {
   -webkit-app-region: no-drag;
 }
@@ -59,8 +56,7 @@
   z-index: 1;
 }
 
-/* Standalone sessions, artifacts, and entrance screens have no full-width
-   header. Reserve a matching strip so native controls never cover content. */
+/* Screens with no full-width header reserve a strip for the native controls. */
 :root[data-desktop="mac"] body:not(:has(#root > .app > .topbar)) {
   padding-top: var(--desktop-titlebar-height);
 }

@@ -4,13 +4,9 @@ import { desktop } from "../desktop.js";
 import { useToast } from "./Toasts.js";
 
 /**
- * Browse for a checkout instead of typing its path.
- *
- * The Mac app opens its own native picker. A browser cannot learn a
- * folder's path at all, so in local mode, where the server runs on the
- * same machine, the server opens the OS dialog and answers with the
- * path. Anywhere neither is possible (a shared server, a server in a
- * container) the button is not shown and the field is typed as before.
+ * Browse for a checkout instead of typing its path. The Mac app opens its
+ * native picker; in local mode the server opens the OS dialog and answers
+ * with the path. On a shared or containerized server the button is not shown.
  */
 export function RepositoryBrowse({
   client,

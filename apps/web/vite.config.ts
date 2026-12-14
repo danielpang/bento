@@ -7,27 +7,9 @@ import { BUILD_META } from "@bento/core";
 import { buildIdFor } from "./src/build-id.js";
 
 /**
- * Stamps every icon URL in index.html with a hash of the file it points at.
- *
- * The icons live in `public/`, so their names carry no hash: `/favicon.svg`
- * is `/favicon.svg` forever, and the bytes behind it change silently. The
- * server already sets a short max-age on those names for exactly this
- * reason, but a short max-age is not what decides whether a favicon
- * updates. Browsers keep favicons in a store of their own, keyed by
- * origin, and consult it long past any max-age; Fly serves these with no
- * ETag and no Last-Modified, so there is not even a cheap revalidation to
- * fall back on. The result is a tab that keeps drawing an icon that was
- * replaced months ago, on a deployment serving the correct bytes the whole
- * time. That is not hypothetical: it is what the hosted console was doing.
- *
- * A changed file therefore has to mean a changed URL. `?v=<hash>` is the
- * whole mechanism, and it is what usebento.ai already gets for free from
- * Next, which fingerprints its icon links with a deployment id.
- *
- * Derived from the bytes rather than written by hand, because a version
- * somebody has to remember to bump is a version that will be wrong the
- * first time it matters. Replace an icon, rebuild, and the URL moves on
- * its own.
+ * Stamps each icon URL in index.html with `?v=<hash>` of its file. Browsers
+ * cache favicons past any max-age and Fly sends no ETag, so a changed file
+ * needs a changed URL.
  */
 function stampIcons(): Plugin {
   const publicDir = path.resolve(import.meta.dirname, "public");
@@ -42,9 +24,6 @@ function stampIcons(): Plugin {
       hashes.set(file, hash);
       return hash;
     } catch {
-      // A link to a file that is not there is a broken tag, not a build
-      // failure to introduce here. Left exactly as written so it stays
-      // as visible as it was.
       hashes.set(file, "");
       return null;
     }
@@ -53,11 +32,8 @@ function stampIcons(): Plugin {
   return {
     name: "bento-stamp-icons",
     /*
-     * The manifest's own icons, which index.html never names: they are
-     * the ones an installed app draws, and a home screen holds a stale
-     * icon far longer than a tab does. Rewritten in the build output
-     * rather than at the source, so `public/site.webmanifest` stays a
-     * file somebody can read.
+     * The manifest's icons too, rewritten in the build output so
+     * `public/site.webmanifest` stays readable.
      */
     writeBundle(options) {
       const dir = options.dir ?? path.resolve(import.meta.dirname, "dist");
@@ -75,8 +51,7 @@ function stampIcons(): Plugin {
       if (stamped !== text) writeFileSync(manifest, stamped);
     },
     transformIndexHtml: {
-      // Before Vite rewrites asset URLs, so what is matched here is what
-      // the file actually says.
+      // Before Vite rewrites asset URLs.
       order: "pre",
       handler(html) {
         return html.replace(
@@ -92,10 +67,8 @@ function stampIcons(): Plugin {
 }
 
 /**
- * Stamps the build id into index.html (see src/build-id.ts). The server
- * reads it from the file it serves and the console compares it with
- * its own page; a mismatch is the prompt to reload after a deploy.
- * Build only: the dev server emits no tag.
+ * Stamps the build id into index.html (see src/build-id.ts) so the console
+ * can prompt a reload after a deploy. Build only.
  */
 function stampBuild(): Plugin {
   return {

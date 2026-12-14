@@ -31,22 +31,9 @@ import { reopenRefusal, reopenSwarm } from "./reopen.js";
 import { swarmWorkspaceKey } from "./sandbox.js";
 
 /**
- * Reopening a finished swarm, all the way through.
- *
- * This is the exit criterion phase four is graded on, so it is driven
- * end to end rather than asserted a piece at a time: a swarm finishes
- * and publishes a pull request against a real bare repository, is
- * reopened with "address the review comments", grows a follow up
- * subtree under the node the reopen made, finishes again, and
- * publishes again. What is being proved is that the second publish
- * updates the first one's row and the first one's pull request instead
- * of opening a second one.
- *
- * The runs are stubbed, which is the coordinator test's own rule:
- * whether an agent actually starts is startRunIfIdle's test, and a
- * sandbox would prove nothing about which branch a publish pushed to.
- * The git and the GitHub call are not stubbed, because they are what
- * the criterion is about.
+ * Reopening a finished swarm end to end: the second publish must update the
+ * first one's row and pull request. Runs are stubbed; git and the GitHub call
+ * are not.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_reopen_test";
@@ -76,12 +63,7 @@ let remotePath: string;
 /** Every pull request GitHub was asked for, in order. */
 let opened: { head: string; base: string; title: string; body: string }[];
 
-/**
- * A GitHub that behaves the way GitHub does about a branch that
- * already has a pull request open on it: the same number comes back.
- * That is the behaviour the criterion turns on, so it is modelled
- * rather than assumed.
- */
+/** Like GitHub, a branch with an open pull request gets the same number back. */
 const publisher = {
   async pushToken() {
     return "unused: the remote is a directory";
@@ -106,11 +88,9 @@ function stubbedDeps(): SwarmTickDeps & { started: NewRun[] } {
   return {
     started,
     /*
-     * On the tick's own transaction, not on the pool. The tick holds
-     * the swarm row locked, and agent_runs carries the trigger that
-     * derives its organization from that very row, so an insert on a
-     * second connection waits for a lock the tick is holding until it
-     * hears back from this function.
+     * On the tick's transaction: the tick holds the swarm row locked and the
+     * agent_runs trigger reads it, so a second connection would wait on the
+     * tick.
      */
     async startRun(tx, values) {
       started.push(values);
@@ -192,11 +172,7 @@ beforeEach(async () => {
   opened.length = 0;
 });
 
-/**
- * A swarm that has finished its first pass: a plan node, a landed
- * leaf, and the work on the swarm's branch in a worktree the publish
- * can read, exactly as the merge queue leaves it.
- */
+/** A swarm after its first pass: a plan node, a landed leaf, a branch. */
 async function finishedSwarm(slug: string) {
   const [swarm] = await db
     .insert(swarms)
@@ -249,13 +225,9 @@ async function finishedSwarm(slug: string) {
 
 const prRows = (swarmId: string) => db.select().from(swarmPullRequests).where(eq(swarmPullRequests.swarmId, swarmId));
 
-/* ---------------------------------------------------------------- */
-
 test("a finished swarm reopened with a follow up lands a new subtree and updates the same pull request", async () => {
   const fx = await finishedSwarm("checkout");
 
-  // The first pass publishes, which is the pull request the review
-  // comments will arrive on.
   const first = await publishSwarmCompletion(ctx, fx.swarm, publisher, { remoteUrl: () => remotePath });
   assert.deepEqual(first.failures, []);
   assert.equal(first.published.length, 1);
@@ -263,7 +235,6 @@ test("a finished swarm reopened with a follow up lands a new subtree and updates
   assert.equal(firstRows.length, 1);
   const firstHead = firstRows[0]!.headSha;
 
-  // Then the review comes back.
   const reopened = await reopenSwarm(db, fx.swarm, {
     instruction: "Address the review comments on the totals module.",
     budgetUsd: 40,
@@ -280,21 +251,17 @@ test("a finished swarm reopened with a follow up lands a new subtree and updates
     "and it is the same branch, which is what keeps the pull request the same one",
   );
 
-  // The follow up node, at the top of the tree, carrying what it was
-  // asked for. This is what both views label a subtree by.
+  // The follow up node, which both views label the subtree by.
   const [node] = await db.select().from(swarmTasks).where(eq(swarmTasks.id, reopened.followUpTaskId));
   assert.equal(node!.parentId, null, "the follow up is a root of its own, not a child of the first pass");
   assert.equal(node!.nodeType, "plan");
   assert.equal(node!.followUpInstruction, "Address the review comments on the totals module.");
   assert.equal(node!.title, "Follow up 1");
 
-  // The first pass is untouched: a reopen adds work, it does not
-  // retract what was accepted.
+  // The first pass is untouched: a reopen adds work and retracts nothing.
   const [was] = await db.select().from(swarmTasks).where(eq(swarmTasks.id, fx.leaf.id));
   assert.equal(was!.status, "done");
 
-  // The planner hears it: the person's own words, and Bento's notice
-  // naming the node to hang the work off.
   const messages = await db
     .select()
     .from(swarmMessages)
@@ -307,12 +274,7 @@ test("a finished swarm reopened with a follow up lands a new subtree and updates
   assert.match(messages[1]!.text, new RegExp(reopened.followUpTaskId));
   assert.match(messages[1]!.text, /updated rather than replaced/);
 
-  /*
-   * What the planner then does, written out rather than run: a leaf
-   * under the follow up node, worked, landed. Stubbing the agent is
-   * the point of the coordinator's own tests; what this one is about
-   * starts again below.
-   */
+  /* The planner's part, written out: a leaf under the follow up node, landed. */
   const [followUpLeaf] = await db
     .insert(swarmTasks)
     .values({
@@ -345,8 +307,7 @@ test("a finished swarm reopened with a follow up lands a new subtree and updates
   assert.deepEqual(second.failures, []);
   assert.equal(second.published.length, 1);
 
-  // The criterion, read out of Postgres and out of git rather than
-  // off the result: one row, the same number, a moved head.
+  // Read from Postgres and git: one row, the same number, a moved head.
   const rows = await prRows(fx.swarm.id);
   assert.equal(rows.length, 1, "one pull request, not two");
   assert.equal(rows[0]!.number, 7);
@@ -364,8 +325,7 @@ test("a finished swarm reopened with a follow up lands a new subtree and updates
     "to the follow up's work",
   );
 
-  // Both publishes asked GitHub about the same branch, which is why
-  // GitHub gave back the same pull request.
+  // Both publishes asked GitHub about the same branch.
   assert.equal(opened.length, 2);
   assert.equal(opened[0]!.head, "swarm/checkout");
   assert.equal(opened[1]!.head, "swarm/checkout");

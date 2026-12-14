@@ -6,9 +6,8 @@ import { _electron } from "playwright";
 import { createPool } from "../../../packages/db/dist/index.js";
 import { closeElectron } from "./close-electron.mjs";
 
-// Changing a launcher setting while local Bento runs restarts it with the new
-// settings. Uses real Postgres and the real utility process, in a throwaway
-// profile and database.
+// Changing a launcher setting while local Bento runs restarts it. Uses real
+// Postgres and the real utility process, in a throwaway profile and database.
 const root = path.resolve(import.meta.dirname, "..");
 const temporary = await mkdtemp(path.join(os.tmpdir(), "bento-desktop-restart-"));
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5439/app";

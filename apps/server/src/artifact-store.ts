@@ -4,22 +4,12 @@ import { AwsClient } from "aws4fetch";
 import type { Env } from "./env.js";
 
 /**
- * Where binary artifacts live: the bytes only, never the authority.
- *
- * Who may read an artifact is decided by its run_artifacts row in
- * Postgres, behind the same access helpers and row-level security as
- * every other tenant row. The store is a dumb shelf: keys are
- * server-generated, org-prefixed for lifecycle bookkeeping, and no key
- * is ever derived from anything an agent wrote.
- *
- * Two implementations, chosen at boot. Multi mode wants an
- * S3-compatible bucket (Tigris via `fly storage create`, or anything
- * else that speaks S3), because the machine's own disk does not survive
- * a deploy. Local mode uses the data directory, the same way it brings
- * its own Postgres.
+ * Where binary artifact bytes live, never the authority: access is decided by
+ * the run_artifacts row in Postgres. Keys are server-generated and
+ * org-prefixed, never derived from agent output. Multi mode uses an
+ * S3-compatible bucket, local mode the data directory.
  */
 export interface ArtifactStore {
-  /** One line for the startup log, so the operator can see where bytes go. */
   description: string;
   put(key: string, data: Buffer, mime: string): Promise<void>;
   /** Null when the object is gone, which callers report rather than hide. */
@@ -28,9 +18,8 @@ export interface ArtifactStore {
 }
 
 /**
- * Keys are minted by the server, so a bad one is a bug, not input to
- * tolerate. Checked anyway: this is the only line between a key and the
- * filesystem in the disk store.
+ * Keys are minted by the server, so a bad one is a bug. Checked anyway: this
+ * is the only line between a key and the filesystem in the disk store.
  */
 function assertSafeKey(key: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/.test(key) || key.split("/").includes("..")) {
@@ -80,12 +69,7 @@ export interface S3StoreOptions {
   secretAccessKey: string;
 }
 
-/**
- * Any S3-compatible bucket over plain signed HTTP. aws4fetch rather
- * than the AWS SDK: four verbs do not need a hundred transitive
- * dependencies, and Tigris, R2, and S3 itself all answer the same
- * requests.
- */
+/** Any S3-compatible bucket (Tigris, R2, S3) over signed HTTP via aws4fetch. */
 export class S3ArtifactStore implements ArtifactStore {
   readonly description: string;
   private client: AwsClient;
@@ -135,14 +119,10 @@ export class S3ArtifactStore implements ArtifactStore {
 }
 
 /**
- * Boot-time choice of store. An S3 bucket wins whenever one is fully
- * configured; the BENTO_ARTIFACTS_* names take precedence, and the
- * plain AWS_* / BUCKET_NAME names are what `fly storage create`
- * injects, so a Tigris bucket works with no mapping at all. Local mode
- * falls back to the data directory. Multi mode without a bucket gets
- * null: the deploy's disk is ephemeral, and quietly writing artifacts
- * there would look like a working feature until the next deploy ate
- * the files.
+ * Boot-time choice of store. A fully configured S3 bucket wins:
+ * BENTO_ARTIFACTS_* first, then the AWS_* / BUCKET_NAME names `fly storage
+ * create` injects. Local mode falls back to the data directory. Multi mode
+ * without a bucket gets null, because the deploy's disk is ephemeral.
  */
 export function createArtifactStore(env: Env): ArtifactStore | null {
   const bucket = env.BENTO_ARTIFACTS_BUCKET ?? env.BUCKET_NAME;

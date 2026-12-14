@@ -28,13 +28,9 @@ import {
 } from "./billing-plan.js";
 
 /**
- * The team's plan, on hosted deployments.
- *
- * Everything here talks to /api/billing, which only exists when the
- * deployment loads the cloud module; on an open source install the
- * first fetch 404s and the card renders nothing. That absence is the
- * boundary: the console carries the surface, the closed module carries
- * every decision about money.
+ * The team's plan, on hosted deployments. /api/billing exists only when the
+ * cloud module is loaded; on an open source install the first fetch 404s and
+ * the card renders nothing.
  */
 export function BillingCard() {
   const toast = useToast();
@@ -81,12 +77,7 @@ export function BillingCard() {
     }
   }
 
-  /**
-   * "1 of 3 members" where a cap exists, and where none does, the fact
-   * that matters instead: on a paid plan every member is a billed
-   * seat, which "(no limit)" said nothing about while also failing to
-   * pluralise.
-   */
+  /** Without a cap, says every member is a billed seat. */
   const members = (used: number, limit: number | null) => {
     const word = used === 1 ? "member" : "members";
     if (limit !== null) return `${used} of ${limit} ${word}.`;
@@ -96,13 +87,6 @@ export function BillingCard() {
   return (
     <>
       <section className="section settings-card">
-        {/*
-          The plan is the headline, not a word inside a sentence. The
-          old line buried "Pro" mid-paragraph. The name is large; the
-          team's monthly total and the per-user rate sit under it as
-          two labeled figures, the same shape as Used and Left on the
-          hours card, so neither has to be parsed out of a clause.
-        */}
         <div className="plan-head">
           <h3 className="settings-title">Plan</h3>
           <span className="plan-name">{state.planName}</span>
@@ -115,12 +99,8 @@ export function BillingCard() {
           <p className="muted">Only an owner or admin can change the plan for this team.</p>
         )}
         <div className="actions">
-          {/*
-            One button to the comparison rather than one per plan. The
-            old pair named a limit and no price, so the first time anyone
-            saw what they were agreeing to was on Stripe's own page,
-            after the redirect.
-          */}
+          {/* One button to the comparison, which shows prices before the
+              Stripe redirect. */}
           {state.canManageBilling && state.upgradable && state.plan !== "enterprise" && (
             <button className="btn btn-primary" disabled={busy} onClick={() => setPlansOpen(true)}>
               {state.plan === "free" ? "See plans and prices" : "Change plan"}
@@ -147,17 +127,8 @@ export function BillingCard() {
           )}
         </div>
 
-        {/* Every upgrade, downgrade, cancellation and payment, so "did
-            this go through" and "when did we change plan" have an answer
-            in the product rather than only in the Stripe dashboard. */}
-        {/*
-          The recent few, expandable to the twenty the server sends,
-          newest first. Not paginated further on purpose: this card is a
-          glance at what happened lately, and the complete ledger with
-          every invoice already exists in Stripe's portal one button up,
-          under Manage billing. Building an archive here would duplicate
-          one that is better somewhere else.
-        */}
+        {/* The recent few, expandable to the twenty the server sends. The full
+            ledger is in Stripe's portal under Manage billing. */}
         {state.activity && state.activity.length > 0 && (
           <div className="field">
             <span className="label">Subscription activity</span>
@@ -228,9 +199,8 @@ export function BillingCard() {
           onChoose={(plan, overagePolicy) =>
             act(async () => {
               const result = await post("/api/billing/checkout", { plan, overagePolicy });
-              // An existing subscription switches in place and answers
-              // with no address, so there is nothing to redirect to and
-              // the card simply reloads on the new plan.
+              // An existing subscription switches in place and answers with
+              // no URL, so the card just reloads.
               if (result.url) window.location.assign(result.url);
               else {
                 setPlansOpen(false);
@@ -254,10 +224,6 @@ export function BillingCard() {
   );
 }
 
-/**
- * The two prices, labeled, so the team total is not a clause hanging
- * off the plan name and the per-user rate is not small print under it.
- */
 function PlanPriceFacts({ offer, held }: { offer: PlanOffer; held: number }) {
   const paid = offer.pricing.perSeatUsd !== null && offer.pricing.perSeatUsd > 0;
   const total = monthlyTotalParts(offer, held);
@@ -279,14 +245,9 @@ function PlanPriceFacts({ offer, held }: { offer: PlanOffer; held: number }) {
 }
 
 /**
- * Which cards spent the hours this billing month, without listing the board.
- *
- * Hours are summed per feature from the plan's period start (the
- * organization's billing anniversary), heaviest first. The heaviest
- * few are the signal. The rest collapse to a count and a title field,
- * because a "show all" of forty cards is a directory that pushes the
- * overage choice off the screen and still does not help anyone find a
- * card.
+ * Which cards spent the hours this billing period, summed per feature from
+ * the plan's period start, heaviest first. The rest collapse to a count and a
+ * title field.
  */
 function HoursByCard({ state, used }: { state: PlanState; used: number }) {
   const billed = state.usageByFeature;
@@ -419,14 +380,6 @@ function HoursEntryRow({
   );
 }
 
-/**
- * The team's hours this period, as their own card.
- *
- * Seats and hours were one paragraph, so the figure everyone opens
- * Billing to check (how much is left, which cards spent it) sat in a
- * sentence with the headcount. The meter, the leftover, and the
- * per-card rows are the same facts, readable without parsing prose.
- */
 function AgentHoursCard({
   state,
   busy,
@@ -500,13 +453,8 @@ function AgentHoursCard({
 
       <HoursByCard state={state} used={usage.used} />
 
-      {/*
-        What happens at the end of the allowance, as a choice rather
-        than as our policy. A team on a deadline would rather find $40
-        on the invoice than a board that stopped overnight, and a team
-        on a budget would much rather the reverse. Neither is wrong
-        about their own situation, so neither should be assumed.
-      */}
+      {/* What happens at the end of the allowance is the team's choice: stop,
+          or pay for overage. */}
       {state.overage.changeable && (
         <div className="field">
           <span className="label">When the included hours run out</span>
@@ -527,11 +475,7 @@ function AgentHoursCard({
           ))}
         </div>
       )}
-      {/*
-        A ceiling, which binds even for a team that chose to pay. They
-        agreed to pay for what they use; they did not agree to pay for
-        whatever a loop can spend overnight.
-      */}
+      {/* A ceiling that binds even for a team that chose to pay. */}
       {state.overage.changeable && state.overage.policy === "allow" && (
         <label className="field">
           <span className="label">Stop anyway past</span>
@@ -565,18 +509,6 @@ function AgentHoursCard({
   );
 }
 
-/**
- * The ladder, priced for this team, as a full height panel.
- *
- * A panel and not a modal, because comparing four plans is a reading
- * task: the cards sit side by side in one row, so a difference is a
- * glance across rather than a scroll and a memory. The layout borrows
- * the card drawer's idiom, slid in from the right over a backdrop,
- * just wider.
- *
- * Every plan shows what this team in particular would pay, since per
- * seat pricing makes the headline price the least useful number here.
- */
 function ChoosePlan({
   offers,
   currentPlan,
@@ -594,13 +526,7 @@ function ChoosePlan({
   onChoose: (plan: string, overagePolicy: "stop" | "allow") => void;
   onContactSales: () => void;
 }) {
-  /**
-   * Two steps on purpose. The plan is the decision they came for; what
-   * happens past the allowance is a second one, and stacking it into
-   * the same click is how it would get answered by not reading it. The
-   * question lands as a footer under the row, so the cards stay put
-   * for comparing against the choice.
-   */
+  /** Two steps: the plan, then what happens past the allowance. */
   const [picked, setPicked] = useState<PlanOffer | null>(null);
   const [policy, setPolicy] = useState<"stop" | "allow" | null>(null);
 
@@ -664,9 +590,8 @@ function ChoosePlan({
                       Contact sales
                     </button>
                   ) : offer.plan === "free" ? (
-                    // Downgrading to Free is a cancellation, and
-                    // cancelling belongs in the portal where the last
-                    // invoice and the end date are visible.
+                    // Downgrading to Free is a cancellation, which belongs in
+                    // the portal.
                     <span className="muted">Cancel under Manage billing</span>
                   ) : (
                     <button className="btn btn-primary" disabled={busy} onClick={() => setPicked(offer)}>
@@ -678,11 +603,7 @@ function ChoosePlan({
             })}
           </div>
         </div>
-        {/*
-          The question is asked here rather than defaulted, because a
-          default is wrong for somebody either way: stopping surprises
-          a team on a deadline, paying surprises a team on a budget.
-        */}
+        {/* Asked rather than defaulted: either default would surprise somebody. */}
         {picked && (
           <footer className="plans-panel-foot">
             <span className="label">
@@ -715,10 +636,7 @@ function ChoosePlan({
                 Back to plans
               </button>
             </div>
-            {/*
-              Said before they pick, not discovered when it bites. A
-              ceiling nobody was told about is worse than no ceiling.
-            */}
+            {/* The ceiling is said before they pick. */}
             <span className="muted">{overageCheckoutNote(policy, picked.monthlyTotalUsd)}</span>
           </footer>
         )}
@@ -727,11 +645,6 @@ function ChoosePlan({
   );
 }
 
-/**
- * The two answers, worded so that picking one does not need the other
- * explained. Each says what happens to the work and what happens to
- * the money, because those are the two things being traded.
- */
 const OVERAGE_CHOICES: {
   policy: "stop" | "allow";
   label: string;
@@ -766,11 +679,7 @@ const PLAN_WORDS: Record<string, string> = {
   enterprise: "Enterprise",
 };
 
-/**
- * The activity in words. Mirrors the cloud module's own wording; the
- * console cannot import from it, since that package is not part of the
- * open source build.
- */
+/** Mirrors the cloud module's wording, which the console cannot import. */
 function describeActivity(activity: string, fromPlan: string | null, toPlan: string | null): string {
   const from = fromPlan ? (PLAN_WORDS[fromPlan] ?? fromPlan) : null;
   const to = toPlan ? (PLAN_WORDS[toPlan] ?? toPlan) : null;

@@ -1,6 +1,6 @@
-//! The agent editor: name, coding agent, provider, model and skill, as the console's
-//! New agent and Edit forms. Providers and models come from the server's catalog; a model
-//! can always be typed instead.
+//! The agent editor, as the console's New agent and Edit forms. Providers and
+//! models come from the server's catalog, and a model can always be typed
+//! instead.
 
 use bento_client::{AgentProfile, CatalogProvider, CustomProvider, ProfileInput};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
@@ -77,7 +77,6 @@ pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
     }
 }
 
-/// A provider the form offers: one from the catalog, or a custom one from Settings, Providers.
 pub(crate) struct Choice<'a> {
     pub id: &'a str,
     pub name: &'a str,
@@ -141,8 +140,8 @@ pub fn model_string(cli: &str, provider: &str, model: &str) -> String {
     }
 }
 
-/// The provider whose list holds this exact model string, else none (typed by hand). A custom
-/// provider removed since leaves its model string typed.
+/// The provider whose list holds this exact model string, else none (typed by
+/// hand, or its custom provider was removed).
 fn owning(cli: &str, model: &str, catalog: &[CatalogProvider], custom: &[CustomProvider]) -> String {
     choices(cli, catalog, custom)
         .into_iter()
@@ -219,7 +218,6 @@ pub fn open_edit(s: &mut State, p: &AgentProfile) {
     });
 }
 
-/// Choosing a tool changes which providers and models apply.
 fn pick_cli(s: &mut State, cli: &str) {
     let first = choices(cli, catalog_for(s, cli), custom(s)).first().map(|p| (p.id.to_owned(), p.models.first().map(|(m, _)| p.model(cli, m))));
     let f = form(s);
@@ -487,9 +485,8 @@ fn missing_tool(s: &State, cli: &str, t: &Tokens, k: &Kit) -> Option<El> {
     missing_tool_note(s, cli, "agent", |tool| format!("{tool} is not installed in this server's agent sandbox. Install it, then this agent can start:"), t, k)
 }
 
-/// A CLI the machine that runs agents does not have, with its install command and guide, keyed
-/// under `key`. `says` words the sentence for the place it stands. None while the server has
-/// not answered, or could not tell.
+/// A CLI the machine that runs agents does not have, with its install command
+/// and guide. None while the server has not answered or could not tell.
 pub(crate) fn missing_tool_note(s: &State, cli: &str, key: &str, says: impl Fn(&str) -> String, t: &Tokens, k: &Kit) -> Option<El> {
     let Load::Ready(tools) = &s.settings.agents.tools else { return None };
     let tool = tools.iter().find(|x| x.cli == cli && x.installed == Some(false))?;
@@ -513,7 +510,6 @@ pub(crate) fn missing_tool_note(s: &State, cli: &str, key: &str, says: impl Fn(&
     Some(c)
 }
 
-/// Whether the server said this CLI is not installed where agents run.
 pub(crate) fn tool_missing(s: &State, cli: &str) -> bool {
     matches!(&s.settings.agents.tools, Load::Ready(tools) if tools.iter().any(|x| x.cli == cli && x.installed == Some(false)))
 }

@@ -9,20 +9,10 @@ import { formatAge } from "../swarm/time.js";
 import type { SwarmArtifact, SwarmTask } from "../swarm/types.js";
 
 /**
- * One of a swarm's artifacts, in a drawer that slides in from the left.
- *
- * From the left because the swarm page's own drawers (a task, the
- * planner's conversation) come in from the right, and an artifact is
- * often read beside one of those rather than instead of it.
- *
- * The rendering is `useArtifactCanvas`, the same one the card board's
- * viewer uses, so every rule about agent bytes stays in one place:
- * markdown with raw HTML off, HTML only inside the sandboxed iframe,
- * anything else as a download. Nothing here draws an artifact itself.
- *
- * Escape and a press outside close it, as every drawer on the page
- * does. Like them it traps no focus, so it does not claim to be modal. Left and right step through the swarm's artifacts in the order
- * the page lists them, except while a field has the keys.
+ * A swarm artifact in a drawer from the left. Rendering is
+ * `useArtifactCanvas` only, which holds the rules about agent bytes; nothing
+ * here draws an artifact itself. Left and right step through the artifacts
+ * unless a field has the keys.
  */
 export function SwarmArtifactDrawer({
   client,
@@ -34,9 +24,7 @@ export function SwarmArtifactDrawer({
   now = Date.now(),
 }: {
   client: BentoClient;
-  /** The swarm's artifacts, in the order the page lists them. */
   artifacts: SwarmArtifact[];
-  /** Which one is open. */
   index: number;
   tasks: Pick<SwarmTask, "id" | "title">[];
   onIndex: (index: number) => void;
@@ -49,9 +37,8 @@ export function SwarmArtifactDrawer({
   const step = useRef({ index, count: artifacts.length, onIndex });
   step.current = { index, count: artifacts.length, onIndex };
 
-  // Focus moves into the drawer when it opens and back to whatever
-  // opened it when it closes, so a keyboard user keeps their place in
-  // the table.
+  // Focus moves into the drawer when it opens and back to the opener when it
+  // closes.
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     panel.current?.focus({ preventScroll: true });
@@ -216,7 +203,6 @@ export function SwarmArtifactDrawer({
   );
 }
 
-/** What the footer says about how this artifact was drawn. */
 function footNote(kind: SwarmArtifact["kind"], mime: string): string {
   switch (kind) {
     case "markdown":

@@ -300,7 +300,6 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Load::Failed(e) => pipe = pipe.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
         Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No stages yet.", t)),
         Load::Ready((pipeline, features)) => {
-            // Plain rows with a divider between them, top to bottom in the order cards move.
             let mut rows = col().key("stages").w_full();
             for (i, stage) in pipeline.stages.iter().enumerate() {
                 if i > 0 {

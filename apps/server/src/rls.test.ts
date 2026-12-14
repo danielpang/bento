@@ -4,14 +4,8 @@ import pg from "pg";
 import { runMigrations } from "@bento/db";
 
 /**
- * Row-level security, checked against the database rather than through
- * the API.
- *
- * This exists because the first attempt at RLS passed every structural
- * check and isolated nothing: policies were enabled and forced, but the
- * connecting role was a superuser, and Postgres skips RLS entirely for
- * superusers and any role with BYPASSRLS. Only reading rows under a
- * foreign context catches that.
+ * RLS checked by reading rows under a foreign context. Structural checks pass
+ * while isolating nothing if the role is a superuser or has BYPASSRLS.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "rls_test";
@@ -111,8 +105,7 @@ test("policies are enabled AND forced on every tenant table", async () => {
   assert.equal(rows.length, TENANT_TABLES.length, "every tenant table must exist");
   for (const row of rows) {
     assert.ok(row.relrowsecurity, `${row.relname} has RLS disabled`);
-    // Without FORCE, the owning role bypasses the policy and the whole
-    // mechanism is decorative.
+    // Without FORCE, the owning role bypasses the policy.
     assert.ok(row.relforcerowsecurity, `${row.relname} does not FORCE RLS, so its owner bypasses it`);
   }
 });
@@ -157,8 +150,7 @@ test("every tenant table returns nothing under a foreign context", async () => {
 });
 
 test("a query that forgets its WHERE clause still cannot cross organizations", async () => {
-  // The point of RLS: correctness no longer depends on remembering to
-  // filter. This is the query an IDOR bug would issue.
+  // The query an IDOR bug would issue: RLS must hold without a filter.
   const { rows } = await asOrg("org-a", (c) => c.query("select organization_id from projects"));
   assert.ok(rows.length > 0, "the caller's own rows must still be reachable");
   assert.ok(
@@ -207,9 +199,8 @@ test("child inserts inherit their organization from the parent", async () => {
 });
 
 test("a message queued for a card belongs to that card's organization", async () => {
-  // Messages carry what a person said to a card, so a leak here is a
-  // leak of the conversation itself. The insert names no organization:
-  // the trigger has to derive it from the feature.
+  // Messages carry what a person said to a card. The insert names no
+  // organization: the trigger derives it from the feature.
   const projectA = "00000001-0000-0000-0000-000000000000";
   const pipelineId = "10000003-0000-0000-0000-000000000000";
   const featureId = "40000003-0000-0000-0000-000000000000";
@@ -286,8 +277,7 @@ test("a run cannot reference another tenant's stage or agent", async () => {
 });
 
 test("run artifacts inherit their organization from the run", async () => {
-  // Self-contained fixtures, so this test does not lean on rows another
-  // test happened to leave behind.
+  // Self-contained fixtures, not rows another test left behind.
   const projectA = "00000001-0000-0000-0000-000000000000";
   const pipeline = "10000009-0000-0000-0000-000000000000";
   const stage = "20000009-0000-0000-0000-000000000000";
@@ -339,13 +329,7 @@ test("run artifacts inherit their organization from the run", async () => {
     /run_artifacts_content_or_key/,
   );
 
-  /*
-   * And the board it names has to be the board its columns describe.
-   * A discriminator a row can disagree with is worse than none: every
-   * reader would have to decide which of the two to believe, and the
-   * access helper that serves these bytes to a browser believes the
-   * discriminator.
-   */
+  /* The board named must match its columns: the access helper trusts it. */
   await assert.rejects(
     pool.query(
       `insert into run_artifacts (run_id,type,feature_id,stage_slug,stage_name,path,kind,mime,size,content)
@@ -367,9 +351,8 @@ test("run artifacts inherit their organization from the run", async () => {
 });
 
 test("what an agent asks a pull request to say belongs to its run's organization", async () => {
-  // The rows carry text an agent wrote for GitHub, and the tool that
-  // writes them names no organization: the trigger derives it from
-  // the run, and another organization must not read them.
+  // The rows carry text an agent wrote for GitHub. The insert names no
+  // organization: the trigger derives it from the run.
   const projectA = "00000001-0000-0000-0000-000000000000";
   const pipeline = "1000000e-0000-0000-0000-000000000000";
   const stage = "2000000e-0000-0000-0000-000000000000";
@@ -396,8 +379,7 @@ test("what an agent asks a pull request to say belongs to its run's organization
     [feature, projectA, pipeline],
   );
   await pool.query(
-    // A run says which board it is on: the column lost its default, so
-    // a card's run has to name itself one rather than be filed as one.
+    // A run must say which board it is on: the column has no default.
     `insert into agent_runs (id,type,feature_id,organization_id,stage_id,agent_profile_id,prompt)
      values ($1,'pipeline',$2,'org-a',$3,$4,'work')`,
     [run, feature, stage, profile],
@@ -507,9 +489,8 @@ test("MCP server slugs are unique locally and within each organization", async (
 });
 
 test("a personal MCP server may share a slug with a team server, but not with the same member's own", async () => {
-  // A member's personal server can reuse a team slug (the run pipeline
-  // resolves that in the team's favor), and different members may each
-  // have a personal server on the same slug.
+  // A personal server may reuse a team slug (runs resolve it in the team's
+  // favor), and different members may share a slug.
   await pool.query(`insert into identity."user" (id,name,email) values ('u2','U2','u2@x.test')`);
   await pool.query(
     `insert into mcp_servers (owner_id,organization_id,user_id,name,slug,url,auth_type)
@@ -534,7 +515,6 @@ test("an MCP credential inherits its organization and stays unique per scope", a
   );
 
   // The org credential (user_id null) inherits the server's organization.
-  // asOrg rolls back, so this checks the trigger and leaves no row.
   const inserted = await asOrg("org-a", (client) =>
     client.query(
       `insert into mcp_credentials (server_id,kind,encrypted_secret)
@@ -594,10 +574,8 @@ test("the tenant role cannot write MCP OAuth codes", async () => {
 });
 
 test("the tenant role cannot update MCP connections", async () => {
-  // A GRANT does not undo what ALTER DEFAULT PRIVILEGES already gave,
-  // so this asserts the privilege itself rather than an RLS refusal:
-  // UPDATE is how a tenant-path bug would rewrite a token hash or
-  // widen a stored scope, which the migration promises it cannot.
+  // A GRANT does not undo ALTER DEFAULT PRIVILEGES, so the privilege is
+  // asserted: UPDATE could rewrite a token hash or widen a scope.
   const { rows } = await pool.query<{ upd: boolean; ins: boolean; del: boolean; sel: boolean }>(
     `select has_table_privilege('bento_user','mcp_connections','UPDATE') as upd,
             has_table_privilege('bento_user','mcp_connections','INSERT') as ins,
@@ -611,9 +589,7 @@ test("the tenant role cannot update MCP connections", async () => {
 });
 
 test("the tenant role cannot write the model catalog snapshot", async () => {
-  // The row is global, not org-scoped, so row-level security is not
-  // what keeps a request from replacing the list every tenant is served.
-  // The privilege is. Reading it is the same list the public route returns.
+  // The row is global, so the privilege, not RLS, protects the shared list.
   const { rows } = await pool.query<{ ins: boolean; upd: boolean; del: boolean; sel: boolean }>(
     `select has_table_privilege('bento_user','model_catalog_snapshots','INSERT') as ins,
             has_table_privilege('bento_user','model_catalog_snapshots','UPDATE') as upd,
@@ -627,10 +603,8 @@ test("the tenant role cannot write the model catalog snapshot", async () => {
 });
 
 test("the tenant role cannot write OAuth requests or client registrations", async () => {
-  // Neither table is org-scoped (a pending authorization predates the
-  // sign in, a client registration is global), so least privilege is
-  // the only guard there is. Rewriting a pending request's redirect_uri
-  // is what this stops.
+  // Neither table is org-scoped, so least privilege is the only guard. It
+  // stops a pending request's redirect_uri from being rewritten.
   for (const table of ["mcp_oauth_requests", "mcp_oauth_clients"]) {
     const { rows } = await pool.query<{ ins: boolean; upd: boolean; del: boolean; sel: boolean }>(
       `select has_table_privilege('bento_user',$1,'INSERT') as ins,
@@ -661,12 +635,7 @@ test("the tenant role cannot write MCP run grants", async () => {
   assert.match(denied?.message ?? "", /permission denied/);
 });
 
-/**
- * Swarm rows under org-a, so the foreign-context sweep above has
- * something to leak. A table nobody has written to reads as zero rows
- * whether its policy works or not, which is the shape of a test that
- * passes while isolating nothing.
- */
+/** Swarm rows under org-a, so the foreign-context sweep has something to leak. */
 const SWARM = {
   project: "00000001-0000-0000-0000-000000000000",
   swarm: "61000001-0000-0000-0000-000000000000",
@@ -681,8 +650,7 @@ test("a swarm and everything under it belongs to one organization", async () => 
      values ($1,'u1','org-a','Swarm worker','fake','fake-1')`,
     [SWARM.profile],
   );
-  // Only the swarm names its organization. Everything below it is
-  // inserted without one, so the triggers have to derive it.
+  // Only the swarm names its organization. Triggers derive the rest.
   await pool.query(
     `insert into swarms (id,project_id,organization_id,slug,title,worker_isolation)
      values ($1,$2,'org-a','ship','Ship it','sandbox')`,
@@ -726,8 +694,7 @@ test("a swarm and everything under it belongs to one organization", async () => 
 });
 
 test("another organization reads nothing of a swarm", async () => {
-  // Runs after the seeding test, so every one of these tables has rows
-  // to withhold. The policy is the only thing between them and org-b.
+  // Runs after the seeding test, so every table has rows to withhold.
   const tables = [
     "swarms",
     "swarm_tasks",
@@ -747,8 +714,7 @@ test("another organization reads nothing of a swarm", async () => {
       assert.equal(rows[0].n, 0, `${table} leaked ${rows[0].n} row(s) to another organization`);
     }
   });
-  // And the owner can still read its own, so the policy is confining
-  // rather than simply denying.
+  // The owner still reads its own: the policy confines, it does not deny.
   const mine = await asOrg("org-a", (client) => client.query("select title from swarm_tasks"));
   assert.deepEqual(mine.rows.map((r) => r.title), ["Write the parser"]);
 });
@@ -766,8 +732,7 @@ test("a swarm task cannot be smuggled into another organization", async () => {
 });
 
 test("one swarm lands one branch at a time", async () => {
-  // The merge queue's whole promise. A job option can be forgotten by
-  // the next caller; a partial unique index cannot.
+  // One landing in flight per swarm, by a partial unique index.
   await pool.query(
     `insert into swarm_landings (swarm_id,task_id,position,status) values ($1,$2,1,'landing')`,
     [SWARM.swarm, SWARM.task],
@@ -780,8 +745,7 @@ test("one swarm lands one branch at a time", async () => {
     /swarm_landings_one_in_flight_idx/,
     "two landings must not be in flight on one swarm",
   );
-  // Anything else queues freely: the index is on the in-flight state,
-  // not on the queue.
+  // Anything else queues freely: the index is on the in-flight state.
   await pool.query(
     `insert into swarm_landings (swarm_id,task_id,position,status) values ($1,$2,3,'queued')`,
     [SWARM.swarm, SWARM.task],
@@ -792,9 +756,7 @@ test("the discriminator and the columns have to agree", async () => {
   const featureA = "40000001-0000-0000-0000-000000000000";
   const stageA = "20000001-0000-0000-0000-000000000000";
 
-  // A swarm's run calling itself a card's. Refused, and this is the
-  // case a foreign key pair alone could never catch: without the
-  // discriminator both of these rows are simply "a run with one owner".
+  // A swarm's run calling itself a card's. Only the discriminator catches it.
   await assert.rejects(
     pool.query(
       `insert into agent_runs (type,swarm_id,agent_profile_id,organization_id,prompt,role)
@@ -812,8 +774,7 @@ test("the discriminator and the columns have to agree", async () => {
     ),
     /a swarm agent run must name its swarm/,
   );
-  // A run that names both boards is refused by the shape constraint,
-  // which is the backstop behind the trigger's presence checks.
+  // Naming both boards is refused by the shape constraint behind the trigger.
   await assert.rejects(
     pool.query(
       `insert into agent_runs (type,feature_id,stage_id,swarm_id,agent_profile_id,organization_id,prompt,role)
@@ -822,8 +783,7 @@ test("the discriminator and the columns have to agree", async () => {
     ),
     /agent_runs_swarm_shape/,
   );
-  // A card run with a swarm task hanging off it is refused too: the
-  // pipeline shape is a card and a stage and nothing of the other board.
+  // A card run with a swarm task hanging off it is refused too.
   await assert.rejects(
     pool.query(
       `insert into agent_runs (type,feature_id,stage_id,swarm_task_id,agent_profile_id,organization_id,prompt)
@@ -837,8 +797,8 @@ test("the discriminator and the columns have to agree", async () => {
 test("a role has to belong to its board", async () => {
   const featureA = "40000001-0000-0000-0000-000000000000";
   const stageA = "20000001-0000-0000-0000-000000000000";
-  // "stage" is the value every pipeline query filters on, so a swarm
-  // run must not be able to claim it.
+  // Every pipeline query filters on "stage", so a swarm run must not claim
+  // it.
   await assert.rejects(
     pool.query(
       `insert into agent_runs (type,swarm_id,agent_profile_id,organization_id,prompt,role)
@@ -855,8 +815,7 @@ test("a role has to belong to its board", async () => {
     ),
     /agent_runs_role_for_type/,
   );
-  // Judging is the exception, and the reason type and role are two
-  // columns: both boards do it, so neither owns the role.
+  // Judging is the exception: both boards do it, hence type and role columns.
   await pool.query(
     `insert into agent_runs (type,feature_id,stage_id,agent_profile_id,organization_id,prompt,role)
      values ('pipeline',$1,$2,$3,'org-a','judge the card','judge')`,
@@ -870,10 +829,7 @@ test("a role has to belong to its board", async () => {
 });
 
 test("an insert has to say which board it is for", async () => {
-  // The column was added with a default so the backfill was cheap, and
-  // the default was dropped in the same migration. This is that drop:
-  // without it a swarm run that forgot to say so would file itself as
-  // a card's and be picked up by every pipeline query.
+  // The default was dropped, or a swarm run could file itself as a card's.
   const { rows } = await pool.query(
     `select column_default from information_schema.columns
      where table_name = 'agent_runs' and column_name = 'type'`,
@@ -894,8 +850,8 @@ test("an insert has to say which board it is for", async () => {
 });
 
 test("every run that existed before the discriminator is a card's", async () => {
-  // The backfill, checked the way the migration checks it: nothing in
-  // the table names no card, so 'pipeline' was right for all of them.
+  // The backfill: no row lacks a card, so 'pipeline' was right for all of
+  // them.
   const { rows } = await pool.query(
     `select count(*)::int as n from agent_runs
      where type = 'pipeline' and (feature_id is null or stage_id is null)`,
@@ -905,12 +861,8 @@ test("every run that existed before the discriminator is a card's", async () => 
 
 test("a swarm run passes the tenant check in multi mode", async () => {
   /**
-   * The reason this test is here at all. The run tenant trigger used to
-   * dereference feature_id and stage_id unconditionally, which a swarm
-   * run leaves null. With an organization set, the derived feature
-   * organization came back null, IS DISTINCT FROM was true, and every
-   * swarm run was refused at the database edge. Locally the same insert
-   * succeeded, because there everything compared is null.
+   * A swarm run leaves feature_id and stage_id null. The tenant trigger must
+   * not dereference them, or every swarm run in an organization is refused.
    */
   const inserted = await pool.query(
     `insert into agent_runs (type,id,swarm_id,swarm_task_id,agent_profile_id,organization_id,prompt,role)
@@ -988,11 +940,8 @@ test("a swarm run cannot reference another tenant's swarm, task or agent", async
 
 test("a swarm run passes the tenant check in local mode", async () => {
   /**
-   * Local mode is the other half, and the half a swarm test suite would
-   * be tempted to stop at: no organizations, so every column compared
-   * is null. The same rows still have to insert, and a run that reaches
-   * across into an organization's agent still has to be refused, or
-   * "works locally" would mean nothing at all.
+   * Local mode: every column compared is null. The rows must still insert,
+   * and a run reaching into an organization's agent must still be refused.
    */
   const project = "00000009-0000-0000-0000-000000000000";
   const swarm = "61000009-0000-0000-0000-000000000000";
@@ -1025,8 +974,7 @@ test("a swarm run passes the tenant check in local mode", async () => {
   assert.equal(run.rows[0].feature_id, null);
   assert.equal(run.rows[0].stage_id, null);
 
-  // Local rows and a tenant's rows still may not be mixed, in either
-  // direction: nulls compare with IS DISTINCT FROM, not with =.
+  // Local and tenant rows must not mix: nulls compare by IS DISTINCT FROM.
   await assert.rejects(
     pool.query(
       `insert into agent_runs (type,swarm_id,agent_profile_id,prompt,role)
@@ -1038,9 +986,8 @@ test("a swarm run passes the tenant check in local mode", async () => {
 });
 
 test("a card run still has to name its stage", async () => {
-  // stage_id lost its NOT NULL so a swarm run could leave it empty. The
-  // pipeline's own requirement moved into the trigger and the shape
-  // constraint rather than being dropped.
+  // stage_id is nullable for swarm runs. The trigger and shape constraint
+  // keep the pipeline's requirement.
   const featureA = "40000001-0000-0000-0000-000000000000";
   await assert.rejects(
     pool.query(

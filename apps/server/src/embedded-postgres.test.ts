@@ -26,9 +26,8 @@ function alive(pid: number): boolean {
 }
 
 /**
- * The Mac app runs local Bento with nothing installed. Its database has
- * to keep what was written across a restart and across a crash that
- * left Postgres running with nobody to stop it.
+ * The database must keep its data across a restart and across a crash that
+ * left Postgres running.
  */
 test("embedded Postgres keeps its data across a clean stop and an orphaned server", { timeout: 180_000 }, async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "bento-embedded-pg-"));

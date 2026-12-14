@@ -3,28 +3,15 @@ import { mcpConnections, mcpOAuthClients, mcpOAuthCodes, mcpOAuthRequests } from
 import type { AppContext } from "../context.js";
 
 /**
- * Reclaims the rows the OAuth flow leaves behind when nobody finishes.
- *
- * Every happy path deletes its own row: an exchanged code, an approved
- * or denied request. The unhappy paths are the common ones, and none of
- * them deleted anything. A member who opens the consent page and closes
- * the tab leaves a request row forever, and `/register` is an
- * unauthenticated insert, so anyone who can reach the server could grow
- * the client table without bound. Both tables carry `expires_at` with
- * an index and nothing ever read them.
- *
- * The grace period is generous because none of this is urgent: a code
- * is dead the moment it expires, and these deletes only reclaim space.
+ * Reclaims rows an unfinished OAuth flow leaves. `/register` is an
+ * unauthenticated insert, so the client table would otherwise grow without
+ * bound.
  */
 
-/** Expired an hour ago is expired. Nothing here has audit value. */
+/** Grace before an expired row is deleted. */
 const GRACE_MS = 60 * 60_000;
 
-/**
- * A registered client with no connection is worth keeping for a while:
- * a host may register, send the member to consent, and have them
- * approve the next morning. A month later it is abandoned.
- */
+/** How long an unused client registration is kept. */
 const UNUSED_CLIENT_MS = 30 * 24 * 60 * 60_000;
 
 export async function sweepExpiredOAuth(ctx: AppContext): Promise<void> {
@@ -32,13 +19,7 @@ export async function sweepExpiredOAuth(ctx: AppContext): Promise<void> {
   await ctx.db.delete(mcpOAuthCodes).where(lt(mcpOAuthCodes.expiresAt, cutoff));
   await ctx.db.delete(mcpOAuthRequests).where(lt(mcpOAuthRequests.expiresAt, cutoff));
 
-  /**
-   * Clients only go once nothing points at them. A live connection
-   * names its client on every refresh, so the subquery is the whole
-   * safety check: registrations that never became a connection, and
-   * ones whose connection has since been disconnected, are what is
-   * left. A host that comes back simply registers again.
-   */
+  /** A client goes only once no connection names it. */
   const used = ctx.db
     .select({ clientId: sql<string>`${mcpConnections.oauthClientId}` })
     .from(mcpConnections)

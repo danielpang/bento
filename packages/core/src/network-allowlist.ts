@@ -1,14 +1,8 @@
 /**
- * The hosts a team adds to its locked down agents' network.
- *
- * One entry is a host name (`registry.npmjs.org`) or a wildcard over a
- * domain's subdomains (`*.example.com`), which is the form Modal's
- * domain allowlist takes. A wildcard must name a registrable domain:
- * `*.com` would open most of the internet, which is the setting turned
- * off. The console and the server read the same rules. Only the server
- * also refuses a wildcard over a multi part public suffix (`*.co.uk`,
- * `*.github.io`): that needs the public suffix list, which is too large
- * for the console's bundle, so the console hears it from the route.
+ * Hosts a team adds to its locked agents' network: a host name or
+ * `*.example.com`, as Modal's allowlist takes. Never a wildcard over a suffix
+ * like `*.com`. Only the server refuses multi part public suffixes
+ * (`*.co.uk`): the suffix list is too big for the console.
  */
 
 export interface AllowedHostOptions {
@@ -21,12 +15,7 @@ export const MAX_ALLOWED_HOSTS = 100;
 
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
-/**
- * One entry, normalized, or a sentence saying why it was refused.
- *
- * A pasted URL is reduced to its host, so `https://api.example.com/v1`
- * is `api.example.com`. Case and a trailing dot are dropped.
- */
+/** One entry, normalized, or the reason it was refused. A URL is cut to its host. */
 export function parseAllowedHost(
   raw: string,
   options: AllowedHostOptions = {},
@@ -52,10 +41,7 @@ export function parseAllowedHost(
   return { host: wildcard ? `*.${name}` : name };
 }
 
-/**
- * A whole list, deduplicated in the order given, or every refusal.
- * Blank lines are skipped, so a textarea's trailing newline is fine.
- */
+/** A list, deduplicated in order, or every refusal. Blank lines are skipped. */
 export function parseAllowedHosts(
   entries: readonly string[],
   options: AllowedHostOptions = {},

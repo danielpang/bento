@@ -2,9 +2,8 @@ import { useEffect } from "react";
 import { ToastHost, useToast } from "@bento/web";
 
 /**
- * ToastHost renders nothing until something inside it reports. These
- * previews raise a message on mount so the card shows the thing the
- * component exists for.
+ * ToastHost renders nothing until something reports, so these previews raise
+ * a message on mount.
  */
 function Raise({ kind, text }: { kind: "fail" | "note"; text: string }) {
   const toast = useToast();

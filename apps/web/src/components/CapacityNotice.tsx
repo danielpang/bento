@@ -5,7 +5,6 @@ import { SANDBOX_CAPACITY_TITLE } from "@bento/core";
 const ORANGE = sketchMascot("orange", 70, 76, 0.8, 1, "sitting");
 const BLUE = sketchMascot("blue", 178, 76, 0.8, 2, "sitting");
 
-/** A recoverable service limit, shown in the work that could not start. */
 export function CapacityNotice({ onRetry, busy = false, context = "run" }: {
   onRetry?: (() => void) | undefined;
   busy?: boolean | undefined;

@@ -16,7 +16,6 @@ export function artifactCountLabel(count: number): string {
   return count === 1 ? "1 artifact" : `${count} artifacts`;
 }
 
-/** Relative update line for grid tiles, e.g. "Updated 2h ago". */
 export function formatUpdatedAgo(iso: string, now = Date.now()): string {
   const ms = Math.max(0, now - new Date(iso).getTime());
   const minutes = Math.floor(ms / 60_000);

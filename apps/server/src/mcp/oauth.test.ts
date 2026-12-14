@@ -40,13 +40,10 @@ test("a signed state round-trips and rejects tampering", () => {
   const signed = signState(state, SECRET);
   assert.deepEqual(verifyState(signed, SECRET), state);
 
-  // Wrong key.
   assert.equal(verifyState(signed, "different-secret-key-32-chars-minimum!"), null);
-  // Tampered body.
   const [body, sig] = signed.split(".");
   const forged = Buffer.from(JSON.stringify(sampleState({ scope: "org" }))).toString("base64url");
   assert.equal(verifyState(`${forged}.${sig}`, SECRET), null);
-  // Missing signature and garbage.
   assert.equal(verifyState(body, SECRET), null);
   assert.equal(verifyState("not-a-state", SECRET), null);
   assert.equal(verifyState(undefined, SECRET), null);

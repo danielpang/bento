@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { matchesQuery } from "./components/Board.js";
 
-/**
- * The board's search, on its own.
- *
- * These are the shapes a ticket id arrives in when somebody reads one
- * off a Linear tab and types it here. Getting any of them wrong shows
- * an empty board, which reads as "no such card" rather than as "your
- * punctuation did not match mine".
- */
+/** The shapes a ticket id arrives in when typed from a Linear tab. */
 const card = { title: "ENG-441 Rework the mobile topbar", description: "The chrome wraps below 720px." };
 
 test("an empty query keeps every card", () => {
@@ -43,14 +36,7 @@ test("every term has to land, so more words narrow", () => {
   assert.equal(matchesQuery(card, "topbar drawer"), false);
 });
 
-/**
- * Punctuation on its own is not a search, and the two ways of treating
- * it as one are both wrong: matched literally, a stray dash filters the
- * board down to whichever titles happen to be hyphenated; squashed to
- * the empty string, it matches everything, since "" is a substring of
- * every string. Dropped, a half-typed id behaves like the query it is
- * on its way to being.
- */
+/** Bare punctuation is dropped: literal it over-filters, as "" it matches all. */
 test("punctuation on its own is not a search", () => {
   const plain = { title: "Plain", description: "" };
   const hyphenated = { title: "ENG-1 Something", description: "" };

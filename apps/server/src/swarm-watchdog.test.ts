@@ -22,19 +22,9 @@ import { tickSwarm } from "./orchestrator/swarm/coordinator.js";
 import { DOCUMENT_ASSEMBLY_FLAG } from "./orchestrator/swarm/deliverable.js";
 
 /**
- * The clock, against a real database and a real minute.
- *
- * A worker made to loop is the case this exists for, and it is tested
- * the way it happens: a run that started and never stopped, the clock
- * moved forward, and the two thresholds crossed one after the other.
- * Time is passed in rather than waited for, because a test that waits
- * forty five minutes is a test nobody runs; everything else is real,
- * including the rows the planner is woken with.
- *
- * What is pinned here is what a person and a planner actually get:
- * the node turns yellow at the first threshold and nothing else
- * happens, and at the second the planner is handed the worker's own
- * last lines, quoted as the untrusted output they are.
+ * The watchdog against a real database, with time passed in. The node turns
+ * yellow at the first threshold; at the second the planner gets the worker's
+ * last lines.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_watchdog_test";
@@ -43,7 +33,6 @@ const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
 const PROJECT = "11111111-1111-1111-1111-111111111111";
 const PROFILE = "22222222-2222-2222-2222-222222222222";
 
-/** The watchdog's thresholds. */
 const WARN_MIN = 20;
 const ESCALATE_MIN = 45;
 
@@ -166,12 +155,7 @@ async function workingLeaf(swarmId: string, minutesAgo: number, said: string[] =
 const readTask = async (taskId: string) =>
   (await db.select().from(swarmTasks).where(eq(swarmTasks.id, taskId)))[0]!;
 
-/* ---------------------------------------------------------------- */
-
-/**
- * The worker that will not stop, at both thresholds, a minute either
- * side of each.
- */
+/** Both thresholds, a minute either side of each. */
 test("a worker that keeps going turns yellow, and then escalates to the planner", async () => {
   const swarm = await makeSwarm();
   const { task } = await workingLeaf(swarm.id, WARN_MIN - 1, [
@@ -179,13 +163,11 @@ test("a worker that keeps going turns yellow, and then escalates to the planner"
     "Trying the same fix again.",
   ]);
 
-  // A minute before the warning, nothing is said: a board that turns
-  // yellow early is a board people stop believing.
+  // A minute before the warning, nothing is said.
   const early = await runWatchdog(ctx);
   assert.deepEqual(early.warned, [], "inside its window, a working leaf is just a working leaf");
   assert.equal((await readTask(task.id)).attention, null);
 
-  // A minute past it.
   const warned = await runWatchdog(ctx, new Date(Date.now() + 2 * 60_000));
   assert.deepEqual(warned.warned, [task.id]);
   assert.deepEqual(warned.escalated, [], "yellow is for a person to glance at, not a planner turn");
@@ -200,7 +182,6 @@ test("a worker that keeps going turns yellow, and then escalates to the planner"
     "the board is told, so the node turns yellow without a reload",
   );
 
-  // And a minute past the second threshold.
   const escalated = await runWatchdog(ctx, new Date(Date.now() + (ESCALATE_MIN - WARN_MIN + 2) * 60_000));
   assert.deepEqual(escalated.escalated, [task.id]);
   assert.equal((await readTask(task.id)).attention, "escalated");
@@ -218,7 +199,7 @@ test("a worker that keeps going turns yellow, and then escalates to the planner"
     "a wake nothing delivers is a wake nobody hears: the tick is what folds it into a turn",
   );
 
-  // Twice is not twice. The planner has been told.
+  // A second pass does not tell the planner again.
   queued.length = 0;
   const again = await runWatchdog(ctx, new Date(Date.now() + (ESCALATE_MIN + 10) * 60_000));
   assert.deepEqual(again.escalated, []);
@@ -229,12 +210,7 @@ test("a worker that keeps going turns yellow, and then escalates to the planner"
   );
 });
 
-/**
- * A planner stuck in a loop is the whole swarm stuck in a loop, so it
- * is said on the root rather than nowhere: a planner run has no node of
- * its own, and a board that stays plain while nothing moves is lying by
- * omission.
- */
+/** A planner run has no node, so a long turn is flagged on the root. */
 test("a planner turn that runs long turns the root yellow", async () => {
   const swarm = await makeSwarm();
   const [root] = await db
@@ -258,10 +234,7 @@ test("a planner turn that runs long turns the root yellow", async () => {
   assert.equal((await readTask(root!.id)).attention, "long_running");
 });
 
-/**
- * A node already asking for a person about something specific keeps
- * saying that: "waiting on your answer" beats "this is taking a while".
- */
+/** A node already asking for a person about something specific keeps saying that. */
 test("a node that already wants a person is not overwritten with the clock", async () => {
   const swarm = await makeSwarm();
   const { task } = await workingLeaf(swarm.id, WARN_MIN + 5);
@@ -271,10 +244,7 @@ test("a node that already wants a person is not overwritten with the clock", asy
   assert.equal((await readTask(task.id)).attention, "question");
 });
 
-/**
- * The swarm's own clock. Nothing is killed for it: the limit stops new
- * work, and the swarm ends when the last agent has stopped.
- */
+/** The time limit kills nothing: the swarm ends when its agents stop. */
 test("a swarm past its time limit ends once its agents have stopped", async () => {
   const swarm = await makeSwarm({ timeLimitMin: 60 });
   const { run } = await workingLeaf(swarm.id, 90);
@@ -291,13 +261,7 @@ test("a swarm past its time limit ends once its agents have stopped", async () =
   assert.equal(after.pausedReason, "time_limit");
 });
 
-/**
- * The swarm waiting on a ceiling somewhere else.
- *
- * Agent hours coming back is not an event this server hears about, so
- * without a clock asking on its behalf a swarm paused at the end of a
- * period would sit there until a person noticed.
- */
+/** Nothing announces hours coming back, so the watchdog asks again. */
 test("a swarm paused on a plan limit is asked to try again", async () => {
   const swarm = await makeSwarm({ status: "paused", pausedReason: "plan_limit" });
 
@@ -317,17 +281,7 @@ test("a swarm somebody paused by hand is left where they left it", async () => {
   assert.equal(queued.length, 0);
 });
 
-/**
- * The clock takes back what the clock said.
- *
- * "This has been going a while" stops being true when the thing stops
- * going, and nothing else in the swarm ever clears it: every other
- * path that clears attention works on a leaf, and a long planner turn
- * writes its attention on the root, which is a plan node. Left there
- * it holds the swarm's whole headline at "blocked" for the rest of its
- * life, and it latches the escalation so a planner that really does
- * get stuck later is never escalated again.
- */
+/** The watchdog must clear its own attention, or the root stays "blocked". */
 test("a node stops saying it is taking a while once it has stopped", async () => {
   const swarm = await makeSwarm();
   const { task, run } = await workingLeaf(swarm.id, ESCALATE_MIN + 1);
@@ -335,7 +289,6 @@ test("a node stops saying it is taking a while once it has stopped", async () =>
   await runWatchdog(ctx, new Date());
   assert.equal((await readTask(task.id)).attention, "escalated", "the clock said so while it was running");
 
-  // The agent finishes. Nothing else touches this node's attention.
   await db.update(agentRuns).set({ status: "succeeded", endedAt: new Date() }).where(eq(agentRuns.id, run.id));
 
   const after = await runWatchdog(ctx, new Date());
@@ -343,11 +296,7 @@ test("a node stops saying it is taking a while once it has stopped", async () =>
   assert.equal((await readTask(task.id)).attention, null, "and takes it back now that it has stopped");
 });
 
-/**
- * The same, for the planner, which is the case it was actually broken
- * for: a planner run has no node of its own, so its clock is said on
- * the root, and the root is a plan node no leaf path ever clears.
- */
+/** The same for the planner, whose attention sits on the root. */
 test("a long planner turn does not leave the whole swarm blocked for good", async () => {
   const swarm = await makeSwarm();
   const [root] = await db
@@ -378,20 +327,8 @@ test("a long planner turn does not leave the whole swarm blocked for good", asyn
   assert.equal((await readTask(root!.id)).attention, null);
 });
 
-/**
- * A node holding a conflict or a question is not the clock's to clear.
- *
- * The clock only ever takes back its own two words. Anything else on a
- * node was put there by something that knows more about it than "an
- * agent was on this for a while".
- */
-/**
- * The clock is the agent, not the claim.
- *
- * A run that has been queued or provisioning for longer than the
- * warning has not been working. A running row whose agent started a
- * minute ago has not either, however long ago it was claimed.
- */
+/** The watchdog clears only its own two reasons. */
+/** The clock starts when the agent does, not when the run was claimed. */
 test("a run that has not started its agent is not a long run", async () => {
   const swarm = await makeSwarm();
   const claimed = new Date(Date.now() - (WARN_MIN + 10) * 60_000);
@@ -461,13 +398,7 @@ test("the clock clears only what the clock wrote", async () => {
   assert.equal((await readTask(waiting!.id)).attention, "question", "somebody else's flag stays up");
 });
 
-/**
- * A swarm is a reconciler fed by events, and an event can be lost: a
- * job pg-boss gave up on, a send that failed after its commit, a tick
- * dropped under a singleton key. Each stalled a swarm until a reboot,
- * because boot was the only thing that ticked a swarm nothing had
- * happened to. The clock's pass is now that floor.
- */
+/** An event can be lost, so the watchdog's pass ticks every live swarm. */
 test("every swarm still being worked is reconciled each pass, even with nothing in flight", async () => {
   const running = await makeSwarm({ status: "running" });
   const planning = await makeSwarm({ status: "planning" });
@@ -498,12 +429,7 @@ test("every swarm still being worked is reconciled each pass, even with nothing 
   );
 });
 
-/**
- * The document assembly's lease is a working row with a fresh
- * updatedAt, and a process that died holding it left nothing that
- * would ever tick the swarm again. The pass's tick is what finds the
- * stale lease and takes it back.
- */
+/** The pass's tick takes back a lease whose holder died. */
 test("a document assembly whose lease ran out is taken back by the tick the pass asks for", async () => {
   const swarm = await makeSwarm({ status: "running", deliverable: "document" });
   await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "The findings", status: "done" });

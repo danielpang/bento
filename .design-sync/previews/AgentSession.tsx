@@ -1,10 +1,7 @@
 import { AgentSession } from "@bento/web";
 import { client, profiles, runs, workingRuns } from "./_fixtures.js";
 
-/**
- * The conversation with the card's agent: the transcript of what it did,
- * and the box that reaches it while it works.
- */
+/** The card's conversation: the transcript and the composer. */
 export function AfterARun() {
   return (
     <div style={{ height: 520, overflow: "hidden" }}>
@@ -37,9 +34,8 @@ export function Finished() {
 }
 
 /**
- * A run still going: the transcript above stays put and Stop sits
- * beside the composer, icon-only, while the working row names what
- * the agent is doing.
+ * A run still going: Stop sits beside the composer and the working row names
+ * what the agent is doing.
  */
 export function Working() {
   return (
@@ -56,11 +52,7 @@ export function Working() {
   );
 }
 
-/**
- * Show detail expands the collapsed tool card into its individual
- * calls: a name, a short reading of its input, and the phase, still
- * inside the same subdued card.
- */
+/** Show detail expands the collapsed tool card into its individual calls. */
 export function ToolDetail() {
   return (
     <div style={{ height: 520, overflow: "hidden" }}>

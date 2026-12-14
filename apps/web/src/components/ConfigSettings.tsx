@@ -6,12 +6,9 @@ import { YamlFileActions, downloadYaml, pipelineImportSummary } from "./YamlFile
 import { importBoardPipeline } from "../board-shape.js";
 
 /**
- * Import and export the YAML files that describe agents and a
- * project's pipeline. The same files live on the Agents and Pipeline
- * panels; they are here so both can be moved without opening the board.
- *
- * Agents belong to the person, so that card needs no picker. A
- * pipeline belongs to a project, so that card asks which one.
+ * Import and export the YAML files for agents and a project's pipeline.
+ * Agents belong to the person; a pipeline belongs to a project, so that card
+ * asks which one.
  */
 export function ConfigSettings({ client }: { client: BentoClient }) {
   const toast = useToast();

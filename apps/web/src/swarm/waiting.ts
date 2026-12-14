@@ -2,17 +2,10 @@ import { nodeLanding } from "./layout.js";
 import type { Swarm, SwarmDetail, SwarmTask } from "./types.js";
 
 /**
- * Why something on a swarm is not moving, in words, when the console
- * can tell from what it already holds.
- *
- * Each answer mirrors a rule the coordinator applies, so a sentence
- * here is the reason the server is acting on and not a guess: a leaf
- * starts only once every depends_on prerequisite above it is done
- * (`leafAncestorsDone`), only while the swarm spawns at all, and only
- * when it has an agent to run as.
+ * Why something on a swarm is not moving. Each answer mirrors a coordinator
+ * rule (`leafAncestorsDone`, spawning, an agent to run as).
  */
 
-/** Whether the swarm's branch failed its checks after this leaf landed, which sent it back. */
 export function checksFailedAfterLanding(task: Pick<SwarmTask, "nodeType" | "status" | "flags">): boolean {
   const rejection = (task.flags as { rejection?: unknown }).rejection;
   return task.nodeType === "leaf" && task.status === "assigned" &&
@@ -20,13 +13,8 @@ export function checksFailedAfterLanding(task: Pick<SwarmTask, "nodeType" | "sta
 }
 
 /**
- * Why an assigned leaf is not started, or null when nothing the console
- * can see is holding it.
- *
- * The first prerequisite that is not done, walking up the way the
- * coordinator does; then the swarm not spawning; then no agent to run
- * it as. A leaf with nothing in the way is waiting for a free worker
- * slot or for the next pass, which the drawer says on its own.
+ * The first unfinished prerequisite walking up, then the swarm not spawning,
+ * then no agent. Null when nothing visible holds it.
  */
 export function leafStartBlocker(
   task: SwarmTask,
@@ -59,7 +47,6 @@ export function leafStartBlocker(
   return null;
 }
 
-/** A status in the words the drawer would show for that node. */
 function statusWord(task: Pick<SwarmTask, "status" | "nodeType">): string {
   if (task.status === "assigned" || task.status === "open") return "not started";
   if (task.status === "working") return "in progress";
@@ -68,13 +55,8 @@ function statusWord(task: Pick<SwarmTask, "status" | "nodeType">): string {
 }
 
 /**
- * The header's sentence for a running swarm with nothing running.
- *
- * Null when something is running or landing, when the console cannot
- * tell (a fixture that sent no run count), or for any other status.
- * Otherwise what it is waiting on, the most actionable first: reports
- * the planner has not reviewed, failed tasks somebody can retry, tasks
- * held by a prerequisite, and no worker agent at all.
+ * What a running swarm with nothing running waits on, most actionable first.
+ * Null when something runs or the run count is unknown.
  */
 export function idleWords(detail: Pick<SwarmDetail, "swarm" | "tasks" | "landings" | "activeRunCount">): string | null {
   if (detail.swarm.status !== "running") return null;

@@ -17,9 +17,8 @@ import {
 } from "./modal.js";
 
 /**
- * The real Modal client. Tokens are arguments. This file is the only
- * place the SDK is imported, so unit tests that pass a fake `ModalApi`
- * never load it and never need credentials.
+ * The only place the Modal SDK is imported, so tests with a fake `ModalApi`
+ * never load it.
  */
 export async function createModalApi(options: {
   tokenId: string;
@@ -124,9 +123,8 @@ export async function createModalApi(options: {
 }
 
 /**
- * What sandboxes.create receives. idleTimeoutMs is omitted on purpose:
- * a daemonized agent does not count as activity, and a dropped follow
- * exec would idle-kill the machine.
+ * idleTimeoutMs is omitted on purpose: a daemonized agent is not activity,
+ * and a dropped follow exec would idle-kill the machine.
  */
 function createParams(params: ModalCreateParams) {
   return {
@@ -226,15 +224,10 @@ export function adaptProc(
     wait: () => proc.wait(),
     writeStdin: (text) => proc.stdin.writeText(text),
     /*
-     * The stream's own close, never closeStdin(). In modal 0.10.1
-     * closeStdin() sends EOF at offset 0, which is meant for a stream
-     * whose first write failed: after N bytes were written the server
-     * drops it as stale, and the SDK swallows the error. bento-exec
-     * stdin then never saw EOF, so a command fed through stdin (every
-     * sandbox file write) waited forever and the run hung with no log
-     * line. close() sends EOF at the offset the writes reached.
-     * closeStdin() stays as the fallback for a stream that errored and
-     * cannot close.
+     * The stream's own close, never closeStdin(): in modal 0.10.1 that sends
+     * EOF at offset 0, which the server drops once bytes were written, and
+     * the command waits on stdin forever. closeStdin() is only the fallback
+     * for a stream that cannot close.
      */
     endStdin: async () => {
       try {

@@ -1,18 +1,8 @@
 /**
- * Terminates a Modal sandbox by name, and deletes an exit snapshot
- * when the terminate left one.
- *
- * The last resort behind modal.e2e.test.ts. That test destroys its own
- * machine, but a cancelled job kills the process first. A sandbox
- * bills until something terminates it.
- *
- * Already gone is the normal case. Not being able to tell is an error.
- *
- * The product secret is MODAL_TOKEN_SECRET. This script, and only this
- * script plus the e2e file, also accepts MODAL_SECRET_TOKEN when the
- * product name is unset. The value is never printed.
- *
- *   node --import tsx scripts/delete-modal-sandbox.ts bento-e2e-123-1
+ * Terminates a Modal sandbox by name, with any exit snapshot, for when a
+ * cancelled modal.e2e.test.ts job leaves one billing. Already gone is fine,
+ * not knowing is an error.
+ * node --import tsx scripts/delete-modal-sandbox.ts bento-e2e-123-1
  */
 import { ModalClient, NotFoundError } from "modal";
 

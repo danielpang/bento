@@ -33,14 +33,8 @@ import { executeRun } from "./run-executor.js";
 import { singleDriver } from "./sandbox-driver.js";
 
 /**
- * A swarm's own machine is never made again without the work that had
- * landed on it.
- *
- * Production, swarm 7a33f51d: a reap destroyed the live swarm's sprite
- * and the two tasks landed on its branch with it. The next planner run
- * found the row destroyed, nothing on GitHub to restore from, and made
- * a fresh clone on the fallback provider without a word, and the swarm
- * went on landing onto a branch that was missing its earlier work.
+ * A swarm's own machine is never made again without the work landed on it
+ * (swarm 7a33f51d).
  */
 
 const run = promisify(execFile);
@@ -55,7 +49,6 @@ let profileId: string;
 let provisioned: number;
 let captured: { message: string; properties: Record<string, unknown> }[];
 
-/** A clone driver that refuses to make a machine, and counts being asked. */
 function cloneDriver(provider: "sprite" | "modal", extra: Partial<SandboxDriver> = {}): SandboxDriver {
   return {
     provider,
@@ -115,8 +108,8 @@ before(async () => {
         void captured.push({ message: (err as Error).message, properties: properties ?? {} }),
     } as unknown as AppContext["analytics"],
   };
-  // A remote the server can ask for its HEAD, so a provision that is
-  // allowed goes as far as asking the driver for a machine.
+  // A remote the server can ask for its HEAD, so an allowed provision reaches
+  // the driver.
   const remote = path.join(dataDir, "remote");
   await mkdir(remote);
   await run("git", ["-C", remote, "init", "-qb", "main"]);
@@ -153,10 +146,6 @@ beforeEach(() => {
   ctx.drivers = singleDriver(cloneDriver("sprite"));
 });
 
-/**
- * A swarm whose own machine is the row given, with nothing pushed to
- * GitHub, and a landed task when `landed` says so.
- */
 async function swarmWith(opts: {
   sandbox: "destroyed" | "ready" | null;
   provider?: "sprite" | "modal";
@@ -267,11 +256,7 @@ test("a worker whose swarm machine is gone with landed work is refused rather th
   assertRefused(await runRow(runId));
 });
 
-/**
- * The row said the machine was there and it was not. Waking it finds
- * that out and marks the row, and the worker takes the path a machine
- * that is gone already has: GitHub, and here, the refusal.
- */
+/** Waking a machine that is gone marks the row, and the worker is refused. */
 test("a worker whose swarm sprite vanished under a live row marks the row and is refused", async () => {
   const exported: string[] = [];
   ctx.drivers = singleDriver(

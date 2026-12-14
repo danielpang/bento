@@ -2,11 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { forgetsBetweenRuns, hasNoLiveTranscript, reportsCost } from "@bento/core";
 import { useSheetLayer } from "../sheet-layer.js";
 
-/**
- * Escape closes the drawer, matching the Modal's behavior. The drawers
- * previously offered only the Close button, which the Modal's own
- * comment wrongly claimed was already handled.
- */
+/** Escape closes the drawer, matching the Modal. */
 export function useEscapeToClose(onClose: () => void): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -18,30 +14,10 @@ export function useEscapeToClose(onClose: () => void): void {
 }
 
 /**
- * A panel that closes on Escape or on a click outside it, returning the
- * ref to put on the panel element.
- *
- * Both gestures, because a drawer that can only be dismissed by finding
- * its Close button traps attention: the board is right there and
- * clicking it should mean "I am done here". Mousedown rather than
- * click, so the panel is gone before the press lands on whatever was
- * behind it and opening another card stays one gesture.
- *
- * Dialogs opened from inside a drawer are exempt, and cannot be
- * recognised by containment: they are rendered into a portal at the
- * document root, so a click inside one is not inside the drawer that
- * opened it. They mark themselves with `data-portal-layer` instead.
- *
- * This is a real bug that shipped. When the dialog rendered inline,
- * `contains` answered correctly and no marker was needed. Moving it to
- * a portal made every click inside the agent editor read as a click
- * outside the panel behind it, so touching any field closed the panel
- * and dropped you back on the board.
- *
- * The handler is read through a ref so the listeners bind once. Keyed
- * on the callback they rebind every render, which is how a focus
- * effect elsewhere in this app once stole the cursor on every
- * keystroke.
+ * Closes a panel on Escape or an outside mousedown (not click, so the press
+ * does not land behind it); returns the panel ref. Portalled dialogs mark
+ * themselves `data-portal-layer`, since containment cannot see them. The
+ * handler is read through a ref so listeners bind once.
  */
 /** True for anything inside a dialog or menu rendered in a portal. */
 function inPortalLayer(node: EventTarget | null): boolean {
@@ -57,11 +33,9 @@ export function useDismissable<T extends HTMLElement>(onClose: () => void, keepO
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      // The topmost layer answers Escape, and this asks whether one is
-      // open by looking at the document. That only works from the
-      // capture phase: React flushes a discrete event synchronously, so
-      // a listener running after the dialog's own would find it already
-      // unmounted and close the panel behind it too.
+      // Capture phase only: React flushes a discrete event synchronously, so
+      // a later listener would find the dialog unmounted and close the panel
+      // too.
       if (document.querySelector("[data-portal-layer]")) return;
       closeRef.current();
     };
@@ -84,13 +58,7 @@ export function useDismissable<T extends HTMLElement>(onClose: () => void, keepO
   return panel;
 }
 
-/** Human names for gate criterion types; raw tokens read as debug output. */
-/**
- * One name per requirement, used both where they are chosen and where
- * their verdicts are read. Two vocabularies for one concept meant you
- * configured "The agent finished" and were later told "Agent run"
- * passed, with nothing saying they were the same thing.
- */
+/** One name per requirement, where it is chosen and where its verdict is read. */
 export const CRITERION_NAMES: Record<string, string> = {
   manual: "A person approves",
   run_succeeded: "The agent finished",
@@ -100,20 +68,14 @@ export const CRITERION_NAMES: Record<string, string> = {
   pr_comments_resolved: "No unresolved review comments",
 };
 
-/**
- * Names a requirement, including ones this build does not know. The
- * raw token was leaking onto the card whenever a newer server sent a
- * type this client predates.
- */
+/** Names a requirement, including types a newer server sends. */
 export function criterionName(type: string): string {
   return CRITERION_NAMES[type] ?? "A requirement this version does not recognize";
 }
 
 /**
- * Tools that hold a live stdin conversation, and what a mid-task
- * message means there. Mirrors the adapters' live capability: pi and
- * Codex steer the working agent; Claude Code and opencode queue behind
- * the current turn. Anything absent takes messages between runs.
+ * Live tools: pi and Codex steer mid-task; Claude Code and opencode queue.
+ * Others take messages between runs.
  */
 export const LIVE_TOOLS: Record<string, "steer" | "queue" | undefined> = {
   pi: "steer",
@@ -122,20 +84,13 @@ export const LIVE_TOOLS: Record<string, "steer" | "queue" | undefined> = {
   opencode: "queue",
 };
 
-/**
- * Tools whose live mode arrived with the run's liveSession record, so a
- * run without it (from before the record) ran one-shot.
- */
+/** Tools whose live mode came with the liveSession record; without it, one-shot. */
 const LIVE_SINCE_RECORD: ReadonlySet<string> = new Set(["codex", "opencode"]);
 
 /** Tools whose live session can stop a turn and keep the run open. */
 export const INTERRUPTIBLE_TOOLS: ReadonlySet<string> = new Set(["claude-code", "codex", "opencode", "pi"]);
 
-/**
- * How a mid-task message is treated in this run. The run says whether
- * it went live (liveSession, recorded as its agent started); until it
- * has, and for runs from before that record, the tool decides.
- */
+/** The run's liveSession record decides; before it exists, the tool does. */
 export function runLiveKind(cli: string, liveSession: boolean | null | undefined): "steer" | "queue" | undefined {
   if (liveSession === false) return undefined;
   if (liveSession === true) return LIVE_TOOLS[cli];
@@ -145,17 +100,7 @@ export function runLiveKind(cli: string, liveSession: boolean | null | undefined
 /** Tools whose upstream interface is explicitly unstable. */
 export const PREVIEW_TOOLS: Record<string, true | undefined> = { dsh: true };
 
-/**
- * The two facts worth knowing before assigning a coding agent to a
- * stage: whether you can talk to it mid-run, and whether it says what
- * it spent.
- *
- * Returned as data rather than a sentence, because these read as chips.
- * Three sentences of prose here described a tool nobody was reading
- * about; an icon and two words are seen while the tool is being picked.
- * The full sentence survives as `detail`, on hover and for screen
- * readers, so nothing that was said before is now unsayable.
- */
+/** Mid-run messaging and cost reporting, as chip data. `detail` is the sentence. */
 export interface ToolCapability {
   icon: "steer" | "queue" | "between-runs" | "cost" | "no-cost";
   label: string;
@@ -196,21 +141,13 @@ export function toolCapabilities(cli: string, model?: string): ToolCapability[] 
   return [messaging, cost];
 }
 
-/**
- * The same two facts as one sentence, for anywhere a chip does not fit.
- * Kept beside the chips so the two can never drift apart.
- */
+/** The same two facts as one sentence, for where a chip does not fit. */
 export function toolCapability(cli: string, model?: string): string {
   const quiet = hasNoLiveTranscript(cli) ? "Prints nothing until the run ends. " : "";
   return quiet + toolCapabilities(cli, model).map((c) => c.detail).join(" ");
 }
 
-/**
- * Whether a card is a session started from the Sessions tab that has
- * not been moved into a stage. Its runs name the pipeline's first stage
- * only because every card run must name one, so nothing should read
- * that stage back as what the run was.
- */
+/** A Sessions tab card with no stage yet; its runs name the first stage pro forma. */
 export function isSessionCard(feature: { standalone?: boolean; currentStageId: string | null }): boolean {
   return Boolean(feature.standalone) && feature.currentStageId === null;
 }

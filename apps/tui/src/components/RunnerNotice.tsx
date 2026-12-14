@@ -1,12 +1,6 @@
 import { Box, Text } from "ink";
 
-/**
- * Shown once when agents run on this machine against a shared server.
- *
- * The board itself is tracked normally: teammates see the cards, run
- * status, and transcripts. What stays here is the work product, so this
- * spells out the three consequences people are surprised by.
- */
+/** Shown once in runner mode: the board is shared, the work product stays here. */
 export function RunnerNotice({ server, sandbox }: { server: string; sandbox: string }) {
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1} marginBottom={1}>

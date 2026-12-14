@@ -6,16 +6,7 @@ import { DropdownMark } from "./DropdownMark.js";
 
 const NONE = "none";
 
-/**
- * The stage lane's agent pill. Clicking it switches which agent runs
- * the stage, or jumps to that agent's own settings, without leaving
- * the board.
- *
- * The menu behaviour is Radix's, same as the project switcher: a
- * native-looking label that is actually a button, with arrow keys and
- * typeahead, rather than a hand-rolled popover that only looked like
- * one.
- */
+/** The stage lane's agent pill: switch the stage's agent or open its settings. */
 export function LaneAgentMenu({
   stage,
   agent,

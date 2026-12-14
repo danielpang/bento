@@ -10,7 +10,6 @@ test("reads the build id the Vite build stamps into the head", () => {
     readBuildId('<!doctype html><html><head><meta name="bento-build" content="7225d36c"><meta charset="utf-8"></head></html>'),
     "7225d36c",
   );
-  // Attribute order is the build's to choose.
   assert.equal(readBuildId('<meta content="abc123" name="bento-build" />'), "abc123");
 });
 
@@ -32,7 +31,6 @@ test("follows the shell on disk, and reports a missing one", async (t) => {
   assert.equal(shell.load()?.build, "deadbeef");
   assert.equal(shell.build, "deadbeef");
 
-  // A rebuild under a running server moves the id with the bytes.
   await writeFile(path.join(dir, "index.html"), '<html><head><meta name="bento-build" content="cafef00d"></head></html>');
   assert.match(shell.load()?.html ?? "", /cafef00d/);
   assert.equal(shell.build, "cafef00d");

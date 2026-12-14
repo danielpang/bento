@@ -16,15 +16,7 @@ import {
 } from "./swarm/layout.js";
 import type { SwarmSpend, SwarmTask, TaskStatus } from "./swarm/types.js";
 
-/**
- * The plan's arithmetic.
- *
- * Every number the tree and the outline print comes out of
- * `buildSwarmModel`, so these assert the numbers rather than that
- * something came back: a rollup that agrees between the two views, a
- * collapse rule that never folds the frontier, and a layout that puts
- * a parent over its own children.
- */
+/** The numbers from `buildSwarmModel`: rollup, collapse rule and layout. */
 
 function spend(measured = 0, estimated = 0, assumed = 0): SwarmSpend {
   return { measuredUsd: measured, estimatedUsd: estimated, assumedUsd: assumed , notionalUsd: 0};
@@ -473,9 +465,8 @@ function deepChain(depth: number): SwarmTask[] {
 }
 
 test("a tree forty levels deep lays out at once, every card over its children", () => {
-  // Laying each child out twice, to measure and then to place, doubled
-  // the work at every level: forty levels would be about a trillion
-  // placements.
+  // Laying each child out twice doubled the work per level: forty levels
+  // would be about a trillion placements.
   const started = Date.now();
   const model = buildSwarmModel(deepChain(40), { now: 0 });
   const elapsed = Date.now() - started;

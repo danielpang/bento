@@ -26,43 +26,10 @@ import { TokenBuckets } from "../mcp/rate-limit.js";
 import { safeFetch, SafeFetchRefused, safeFetchPolicy } from "../mcp/safe-fetch.js";
 
 /**
- * The model proxy: what an agent's model calls go to in multi mode, and
- * in local mode on Docker unless BENTO_MODEL_PROXY is "false".
- *
- * The sandbox holds the run's grant token where a provider key would
- * be, and the proxy's address where the provider's base URL would be
- * (orchestrator/model-proxy-env.ts). Each request is authenticated by
- * that token, checked against the provider keys the grant names and
- * the inference endpoints the provider's entry lists (MODEL_PROVIDERS
- * in @bento/core), and sent to the provider with the organization's
- * real key in place of the token. The key never crosses into the
- * sandbox, and the token dies with the run.
- *
- * Where it goes is decided here and nowhere else: the provider's
- * default upstream, or the base URL the organization saved for it,
- * plus the path and query the client asked for. Nothing in the request
- * names a host. A saved base URL is a tenant-chosen address, so it is
- * fetched through safeFetch, which refuses private addresses and plain
- * http in multi mode; a default upstream is a fixed vendor host. A run
- * whose saved base URL fails that rule is never proxied (it is checked
- * at mint), so the refusal here is for a URL that changed since.
- *
- * Mounted outside the actor and tenant middleware, beside the MCP
- * gateway: the caller is an agent process, not a session. Every query
- * filters by hand, every refusal is the same 404 so a probe learns
- * nothing, and every read happens before the upstream fetch starts, so
- * a stream that runs for minutes holds no database connection (the
- * streams rule). A local server's grant also reads the keys the local
- * user keeps in this process's environment (readCredentials); a multi
- * mode server never does. The grant and its decrypted keys are cached per
- * process for a few minutes (mcp/model-proxy-cache.ts), so a run's
- * calls after its first read nothing at all. The writes are the
- * failure stamp, on Bento's own failure, and clearing it on the next
- * request the provider answers.
- *
- * Bodies pass through untouched in both directions, as they arrive:
- * a streamed completion reaches the agent chunk by chunk. Nothing here
- * logs a body.
+ * The model proxy. The sandbox holds the run's grant token in place of a
+ * provider key (orchestrator/model-proxy-env.ts); a request is checked
+ * against the grant and MODEL_PROVIDERS, then sent on with the real key.
+ * Every refusal is the same 404, and reads finish before the upstream fetch.
  */
 
 /** Generous for one agent and its subagents; a runaway loop is what it stops. */
@@ -84,11 +51,8 @@ const vendorDispatcher = new Agent({
 /** Where a client may put the key it was given, which is the run token here. */
 const CREDENTIAL_HEADERS = ["authorization", "x-api-key", "x-goog-api-key", "proxy-authorization"];
 /**
- * Hop by hop, anything about the connection or the caller rather than
- * the request, and two that fetch must own: `expect`, which undici
- * refuses outright (a client sending 100-continue would fail every
- * request), and `accept-encoding`, so the upstream compresses only in
- * a coding fetch decodes before the body reaches the agent.
+ * Hop by hop and caller headers, plus `expect` (undici refuses it) and
+ * `accept-encoding` (so the upstream uses only codings fetch decodes).
  */
 const DROPPED_REQUEST_HEADERS = new Set([
   ...CREDENTIAL_HEADERS,
@@ -137,11 +101,8 @@ const BENTO_FAILURE = {
 };
 
 /**
- * What the agent is told when the provider could not be reached or did
- * not answer in time. A 502 with `x-should-retry`, which every client
- * the proxy serves retries. The provider's failure, not Bento's, so
- * nothing is stamped and a run that ends on it is billed like any
- * other provider outage.
+ * The provider was unreachable or timed out: a 502 with `x-should-retry`. Not
+ * Bento's failure, so nothing is stamped and the run is billed.
  */
 const PROVIDER_UNREACHABLE = {
   type: "error",
@@ -154,13 +115,12 @@ const PROVIDER_UNREACHABLE = {
 /** One cache per process, made on its first request and fed by the bus. */
 const caches = new WeakMap<AppContext, ModelProxyCache>();
 
-/** The cache the routes for this context use. */
 export function modelProxyCacheFor(ctx: AppContext): ModelProxyCache {
   let cache = caches.get(ctx);
   if (!cache) {
     const created = new ModelProxyCache();
-    // The database announces a run's end and every change to its grant
-    // (migration 0068), and a bus that reconnects may have missed some.
+    // The database announces a run's end and every grant change (migration
+    // 0068). A bus that reconnects may have missed some.
     ctx.bus.onGrantChanged((runId) => created.evictRun(runId));
     ctx.bus.onResync(() => created.clear());
     caches.set(ctx, created);
@@ -170,19 +130,17 @@ export function modelProxyCacheFor(ctx: AppContext): ModelProxyCache {
 }
 
 /**
- * What the readiness route answers. A local run asks for it from inside
- * its sandbox before its keys are swapped for a token (see
- * model-proxy-env.ts), and goes on with raw keys when it does not get it.
+ * The readiness answer. A local run asks for it from inside its sandbox
+ * before its keys are swapped (see model-proxy-env.ts).
  */
 export const MODEL_PROXY_READY = "bento-model-proxy";
 
 export function modelProxyRoutes(ctx: AppContext) {
   const routes = new Hono();
-  // Reads nothing, needs no token, and names no grant or provider: it
-  // says only that this address reaches a Bento model proxy.
+  // Reads nothing, needs no token, and names no grant or provider.
   routes.get("/", (c) => c.json({ service: MODEL_PROXY_READY }));
-  // Made on the first request, so a process (or a test's context) that
-  // never serves the proxy never subscribes to the bus for it.
+  // Made on the first request, so a process that never serves the proxy never
+  // subscribes to the bus.
   routes.all("/:provider", (c) => proxy(ctx, modelProxyCacheFor(ctx), c));
   routes.all("/:provider/*", (c) => proxy(ctx, modelProxyCacheFor(ctx), c));
   return routes;
@@ -243,12 +201,8 @@ async function forward(
   const segment = provider.proxy.segment;
   const path = pathAfterSegment(url, segment);
   /**
-   * Codex opens each turn by asking to upgrade to the Responses API's
-   * WebSocket transport, and goes on over plain HTTP when it is told
-   * the upgrade is not on offer (426), which is the only answer that
-   * makes it fall back (verified on codex-cli 0.163.0: a 400 ended the
-   * turn). The proxy speaks HTTP, so that is the answer, after the
-   * token and the endpoint were checked like any other request's.
+   * Codex asks each turn to upgrade to a WebSocket and falls back to HTTP
+   * only on a 426 (codex-cli 0.163.0: a 400 ended the turn).
    */
   const upgrade = Boolean(c.req.header("upgrade"));
   const method = c.req.method;
@@ -271,9 +225,8 @@ async function forward(
     );
   }
 
-  // The key, and the base URL the organization saved when the grant
-  // says the run would have used it: from the cache, or read and
-  // decrypted now and kept there for the rest of its life.
+  // The key, and the saved base URL when the grant says the run would have
+  // used it, from the cache or read and decrypted now.
   const personal = provider.key.startsWith("BENTO_PERSONAL_");
   let account: Awaited<ReturnType<typeof personalCredentials>> = null;
   if (personal) {
@@ -298,8 +251,8 @@ async function forward(
       grant.proxyFailed = true;
       return c.json(BENTO_FAILURE, 502);
     }
-    // Deleted since the run started: the organization withdrew it, which
-    // is a refusal like any other, not Bento failing.
+    // Deleted since the run started: a refusal like any other, not Bento
+    // failing.
     if (!read) return c.json(NOT_FOUND, 404);
     credentials = read;
     cache.putCredentials(entry, provider.key, read, generation);
@@ -345,8 +298,8 @@ async function forward(
         });
   } catch (err) {
     if (err instanceof SafeFetchRefused) {
-      // The organization's own base URL is not one Bento will fetch.
-      // Its setting, not Bento failing, so nothing is stamped.
+      // The organization's own base URL is not one Bento will fetch. Its
+      // setting, so nothing is stamped.
       return c.json(
         {
           type: "error",
@@ -361,8 +314,8 @@ async function forward(
     // The agent went away; there is nobody to answer and nothing failed.
     if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
     if (upstreamUnreachable(err)) {
-      // The provider's outage, or its silence past the timeout: billed
-      // like any provider failure, and the client is told to try again.
+      // The provider's outage or timeout: billed like any provider failure,
+      // and the client is told to retry.
       console.warn(`model proxy could not reach ${segment} for grant ${grant.id}: ${describe(err)}`);
       c.header("x-should-retry", "true");
       return c.json(PROVIDER_UNREACHABLE, 502);
@@ -370,14 +323,14 @@ async function forward(
     throw err;
   }
 
-  // The provider answered, so the proxy did its part: a stamp from an
-  // earlier request no longer describes this run's model calls.
+  // The provider answered, so an earlier failure stamp no longer describes
+  // this run.
   if (grant.proxyFailed) {
     await clearModelProxyFailure(ctx, grant.id, request.started);
     grant.proxyFailed = false;
   }
-  // A key the provider refuses may have been rotated since it was
-  // cached; the next request reads it again.
+  // A refused key may have been rotated since it was cached, so the next
+  // request reads it again.
   if (upstream.status === 401 || upstream.status === 403) {
     entry.credentials.delete(provider.key);
     if (personal && account) {
@@ -389,19 +342,10 @@ async function forward(
 }
 
 /**
- * The key and saved base URL for one provider, read and decrypted; null
- * when the key was deleted.
- *
- * From the run's pinned personal keys or the organization's stored secrets,
- * with one exception: a local server's grant (local mode, no
- * organization) also reads this process's environment, because that is
- * where resolveAgentEnv found the local user's keys, and with the same
- * precedence it uses: a stored secret wins, and the environment's value
- * stands in when there is none (or it cannot be decrypted, which
- * resolveAgentEnv reads as missing too). A multi mode server never
- * reads its environment here, for any grant: those are the operator's
- * keys, and a tenant's run spending them is exactly what the proxy
- * exists to prevent.
+ * The decrypted key and saved base URL for one provider, or null when
+ * deleted. Only a local server's grant with no organization also reads this
+ * process's environment (a stored secret wins, as in resolveAgentEnv). Multi
+ * mode never does: those are the operator's keys.
  */
 async function readCredentials(
   ctx: AppContext,
@@ -424,8 +368,8 @@ async function readCredentials(
       try {
         return ctx.secretBox.decrypt(row.ciphertext);
       } catch (err) {
-        // Missing to resolveAgentEnv as well, so the run started on the
-        // environment's value; with none there, it is Bento's failure.
+        // resolveAgentEnv reads this as missing too, so the run started on
+        // the environment's value. With none there, it is Bento's failure.
         if (!fromEnvironment[name]) throw err;
       }
     }
@@ -438,9 +382,8 @@ async function readCredentials(
 }
 
 /**
- * The process environment a grant may read its keys from: a local
- * server's own, for a grant with no organization. Null for every other
- * grant, and always null in multi mode.
+ * A local server's own environment, for a grant with no organization. Null
+ * otherwise, and always null in multi mode.
  */
 function localEnvironmentFor(ctx: AppContext, grant: ResolvedGrant): NodeJS.ProcessEnv | null {
   if (ctx.env.BENTO_MODE !== "local" || grant.organizationId !== null) return null;
@@ -448,10 +391,8 @@ function localEnvironmentFor(ctx: AppContext, grant: ResolvedGrant): NodeJS.Proc
 }
 
 /**
- * Error tracking hears about every endpoint the proxy refused a live
- * token, so a CLI that starts calling a new one shows up rather than
- * failing quietly. Provider, method and path only, never a query, a
- * header or a body; at most once an hour per endpoint per process.
+ * An endpoint refused to a live token is reported, so a CLI calling a new one
+ * shows up. Provider, method and path only, at most hourly per endpoint.
  */
 const REFUSAL_REPORT_INTERVAL_MS = 60 * 60_000;
 const reportedRefusals = new Map<string, number>();
@@ -483,11 +424,8 @@ export function resetRefusalReports(): void {
 }
 
 /**
- * The run token, from wherever this provider's client puts its key:
- * Authorization Bearer (OpenAI and everything shaped like it), x-api-key
- * (Anthropic), x-goog-api-key or the `key` query parameter (Gemini).
- * Any of them for any provider, since the token is checked either way
- * and which header a CLI uses is its business; all of them are removed
+ * The run token, wherever the client puts its key: Authorization Bearer,
+ * x-api-key, x-goog-api-key or the `key` query parameter. All are removed
  * before the request goes on.
  */
 export function runToken(headers: Headers, url: URL): string | null {
@@ -501,8 +439,8 @@ export function runToken(headers: Headers, url: URL): string | null {
   const present = candidates.map((value) => value?.trim()
     .replace(/^sk-ant-oat01-bento-/, "")
     .replace(/^(bmg_[A-Za-z0-9_-]+)\.[A-Za-z0-9_=-]+\.bento$/, "$1")).filter((value): value is string => Boolean(value));
-  // A client that also sends some other credential beside the token
-  // (a placeholder key it was configured with) is still recognized.
+  // A client that also sends another credential (a placeholder key) is still
+  // recognized.
   return present.find((value) => value.startsWith("bmg_")) ?? present[0] ?? null;
 }
 
@@ -516,10 +454,8 @@ export function pathAfterSegment(requested: URL, segment: string): string | null
 }
 
 /**
- * The upstream address: the base, then the path the client asked for
- * after the provider segment, then its query without a `key`. Null when
- * the result would leave the base's origin, which a path cannot do
- * once appended, but which is checked rather than assumed.
+ * The base, the path after the provider segment, and the query without `key`.
+ * Null if the result would leave the base's origin.
  */
 export function upstreamUrl(base: string, requested: URL, segment: string): string | null {
   let baseUrl: URL;
@@ -559,10 +495,8 @@ export function upstreamHeaders(inbound: Headers, auth: ModelProxyAuth, key: str
 }
 
 /**
- * Whether fetch decoded this response's body, which it does for a body
- * in codings it knows. When it did, the encoding headers describe bytes
- * the agent never receives and are dropped; when it did not (a coding
- * it does not know, a response with no body), they are true and stay.
+ * Whether fetch decoded the body. If so, the encoding headers no longer
+ * describe the bytes and are dropped.
  */
 export function decodedByFetch(method: string, status: number, contentEncoding: string | null): boolean {
   if (!contentEncoding?.trim() || method === "HEAD" || NULL_BODY_STATUSES.has(status)) return false;
@@ -572,11 +506,7 @@ export function decodedByFetch(method: string, status: number, contentEncoding: 
     .every((coding) => DECODED_CODINGS.has(coding.trim()));
 }
 
-/**
- * The provider's answer as it came, errors included, streamed. Only
- * what belongs to the connection is dropped, and the encoding headers
- * when fetch already decoded the body.
- */
+/** The provider's answer as it came, streamed, minus connection headers. */
 function passBack(upstream: UndiciResponse, method: string): Response {
   const headers = new Headers();
   const decoded = decodedByFetch(method, upstream.status, upstream.headers.get("content-encoding"));
@@ -586,8 +516,8 @@ function passBack(upstream: UndiciResponse, method: string): Response {
     if (decoded && (lower === "content-encoding" || lower === "content-length")) return;
     headers.append(lower, value);
   });
-  // A redirect goes back as it came, without a body: safeFetch has
-  // already cancelled it, and Bento never follows one off the host.
+  // A redirect goes back without a body: safeFetch cancelled it, and Bento
+  // never follows one off the host.
   const redirect = upstream.status >= 300 && upstream.status < 400;
   const empty = upstream.status === 204 || redirect || !upstream.body;
   return new Response(empty ? null : (upstream.body as unknown as ReadableStream<Uint8Array>), {
@@ -598,9 +528,8 @@ function passBack(upstream: UndiciResponse, method: string): Response {
 }
 
 /**
- * Whether a fetch failed on the network or the provider's timeouts
- * rather than in this code: undici's "fetch failed" with the socket's
- * error as its cause, or one of its own timeout and socket errors.
+ * A network failure or provider timeout rather than this code: undici's
+ * "fetch failed" with a socket cause, or its timeout and socket errors.
  */
 function upstreamUnreachable(err: unknown): boolean {
   if (!(err instanceof Error)) return false;

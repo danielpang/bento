@@ -2,9 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hashGrantToken } from "./grants.js";
 
-// The pure token helpers are unit-testable without a database; the
-// mint/revoke/extend lifecycle is exercised end to end in
-// gateway.e2e.test.ts against a real grant row.
+// Only the pure token helpers are tested here; the mint, revoke and extend
+// lifecycle is in gateway.e2e.test.ts.
 
 test("the token hash is a stable sha256 hex digest", () => {
   const hash = hashGrantToken("bmg_example-token");

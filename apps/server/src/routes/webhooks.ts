@@ -11,19 +11,12 @@ import { slackClientFor, slackConnectionByTeam } from "../slack.js";
 import { interactiveChannelId, interactiveTeamId, isUuid, parseReviewTarget, projectPickFromInteractive, rejectModal } from "../orchestrator/slack-notify.js";
 import type { SlackInboundJob } from "../orchestrator/slack-sync.js";
 
-/**
- * GitHub webhook receiver. Any event that touches a PR we track queues a
- * gate re-evaluation for the matching feature, which is what makes
- * "advance when review comments are resolved" feel immediate.
- * Self-hosters without a public URL rely on the gate.sweep cron instead.
- */
+/** GitHub webhooks. An event on a tracked PR queues a gate re-evaluation. */
 export function webhookRoutes(ctx: AppContext) {
   return new Hono()
     /**
-     * Linear webhook receiver. The organization id rides in the path
-     * because Linear's payload carries no Bento tenant and each org
-     * verifies against its own secret. Verified events are queued and
-     * answered immediately; the worker does the actual import/update.
+     * Linear webhooks. The org id is in the path: Linear's payload names no
+     * tenant, and each org has its own secret.
      */
     .post("/linear/:orgId", async (c) => {
       const orgParam = c.req.param("orgId");
@@ -109,12 +102,7 @@ export function webhookRoutes(ctx: AppContext) {
     }
     return c.json({ ok: true, matched });
   })
-    /**
-     * Slack Events API. Signature checked against the app signing
-     * secret; the workspace is resolved later from team_id. Answered
-     * immediately so Slack does not retry while the worker creates
-     * the card.
-     */
+    /** Slack Events API. Answered at once so Slack does not retry. */
     .post("/slack/events", async (c) => {
       const raw = await c.req.text();
       const signed = slackSignatureStatus(ctx, raw, c.req.header("x-slack-request-timestamp"), c.req.header("x-slack-signature"));
@@ -142,9 +130,8 @@ export function webhookRoutes(ctx: AppContext) {
       return c.json({ ok: true });
     })
     /**
-     * Slack interactivity: project picker, Approve, Reject. Reject
-     * opens a modal here because Slack's trigger_id expires in three
-     * seconds, too short to wait on the queue.
+     * Slack interactivity. Reject opens its modal here: Slack's trigger_id
+     * expires in three seconds.
      */
     .post("/slack/interactive", async (c) => {
       const raw = await c.req.text();
@@ -291,13 +278,8 @@ interface SlackEventPayload {
 }
 
 /**
- * The human messages Bento handles from Slack.
- *
- * Channel conversations arrive as app_mention. Swarm threads begin in
- * a direct App Home conversation, and Slack explicitly does not emit
- * app_mention there, so those replies arrive as message.im instead.
- * Bot and subtype events are ignored to keep Bento's own notification
- * from feeding back into the inbound queue.
+ * Channel messages arrive as app_mention, App Home replies as message.im. Bot
+ * and subtype events are ignored so Bento does not answer itself.
  */
 export function slackInboundMessage(payload: SlackEventPayload): SlackInboundJob | null {
   if (payload.type !== "event_callback" || !payload.team_id) return null;

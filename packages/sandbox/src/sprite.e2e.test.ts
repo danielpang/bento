@@ -13,25 +13,10 @@ import { taskRequest } from "./keep-awake.js";
 import { SpriteDriver, spriteExistsWithRetry, spriteName, stagedCommandLine } from "./sprite.js";
 
 /**
- * The one test that provisions a real Fly Sprite and installs the real
- * agent CLIs into it.
- *
- * Everything else about the toolchain is checked against stubs, which
- * is fast and deterministic and cannot see the failures that actually
- * happen: an installer that moves its binary somewhere `publish` does
- * not look, a CDN that starts answering 403, opencode's release moving
- * to another GitHub organization, a CLI that installs but will not run
- * because the sprite's libc is older than the binary wants. Every one
- * of those is invisible to a stub and obvious here.
- *
- * It is not part of `pnpm test`. It costs a real machine and several
- * minutes, and it needs a Sprites token, so it runs on a schedule and
- * whenever the toolchain script changes, which includes every bump of
- * TOOLCHAIN_VERSION. See .github/workflows/sandbox-e2e.yml.
- *
- * Turned on by BENTO_SPRITE_E2E=1 and a SPRITES_TOKEN. Both, on
- * purpose: a token in the environment for some other reason must not
- * silently start creating machines during an ordinary test run.
+ * Provisions a real Fly Sprite and installs the real agent CLIs. Outside
+ * `pnpm test`: it costs a machine, and runs on a schedule and on toolchain
+ * changes (.github/workflows/sandbox-e2e.yml). Needs both BENTO_SPRITE_E2E=1
+ * and SPRITES_TOKEN.
  */
 const token = process.env.SPRITES_TOKEN;
 const skip = !process.env.BENTO_SPRITE_E2E
@@ -41,27 +26,16 @@ const skip = !process.env.BENTO_SPRITE_E2E
     : false;
 
 /**
- * A name nobody else is using, and one the workflow can work out for
- * itself. Sprites are one per feature and live until deleted, so a
- * fixed name would have two runs fighting over one machine and the
- * loser reporting failures that are really the other run's cleanup.
- *
- * Derived from the run rather than the process, because a job that is
- * cancelled or times out kills this process before it can tidy up, and
- * the only thing left that can delete the machine is a workflow step
- * that has to name it without asking us. See sandbox-e2e.yml.
+ * Unique per workflow run, and derivable by the workflow: a cancelled job
+ * cannot clean up, so a workflow step deletes the sprite by name
+ * (sandbox-e2e.yml).
  */
 const runTag = process.env.GITHUB_RUN_ID
   ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`
   : `local-${Date.now()}`;
 const workspaceKey = `e2e-${runTag}`;
 
-/**
- * git on the runner, for building the bundles a swarm's worker is
- * seeded from. Nothing here runs inside the sandbox: what is being
- * checked is that what this side produces is what the other side can
- * use.
- */
+/** git on the runner, for building the bundles a swarm's worker is seeded from. */
 const exec = promisify(execFile);
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await exec("git", ["-C", cwd, ...args], {
@@ -115,18 +89,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     workdir: "/workspace",
   };
   /**
-   * The driver answers "did it work" for everything except deletion:
-   * destroy swallows whatever deleteSprite says, so a machine that
-   * survived looks exactly like one that did not. The only honest way
-   * to know is to ask the API afterwards, so this test keeps a client
-   * of its own for that one question. spriteExists throws rather than
-   * guessing when the API cannot answer, which is what stops an
-   * unreachable API reading as a tidy machine.
-   *
-   * The lookup is retried when that request is aborted. A cold run's
-   * first getSprite hung until this client's minute-long timeout, and
-   * the suite ended before a machine existed. A missing sprite still
-   * answers 404. A lookup that keeps failing still throws.
+   * destroy swallows what deleteSprite says, so this client asks the API
+   * whether the machine survived. The lookup is retried when aborted and
+   * throws when unanswered.
    */
   const client = new SpritesClient(token!, { timeout: 60_000 });
   const exists = () =>
@@ -136,18 +101,15 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     });
 
   /**
-   * The net under the asserted teardown below, for the paths that never
-   * reach it: the test body throwing outside a subtest, or a bail.
-   * Deliberately quiet, because when teardown did run this is a second
-   * delete of something already gone.
+   * For paths that never reach the asserted teardown. Quiet, because it is
+   * usually a second delete.
    */
   let deleted = false;
   t.after(async () => {
     if (deleted) return;
     await driver.destroy(handle);
-    // Not asserted: this path is reached when something else already
-    // went wrong, and a second failure would bury the first. The
-    // workflow deletes by name afterwards whatever happens here.
+    // Not asserted: a second failure would bury the first, and the workflow
+    // deletes by name anyway.
     const survived = await exists().catch(() => true);
     if (survived) {
       console.error(`the test sprite ${handle.externalId} outlived the test and may still be billed`);
@@ -167,7 +129,6 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       },
     });
 
-  /** What the sprite itself says, which is the only answer that counts. */
   const shell = async (script: string) => {
     const result = await collectExec(driver.exec(handle, ["sh", "-c", script], { timeoutMs: 120_000 }));
     return { ...result, out: result.stdout.trim() };
@@ -183,19 +144,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   const expected = [...AGENT_BINARIES].sort();
 
   /**
-   * Removes a CLI from wherever it actually is, rather than from
-   * wherever it was expected to be.
-   *
-   * The first version listed the directories the installers use and
-    * deleted from those. It missed three of the original five: the sprite's HOME
-   * is not /root, so the binaries publish() links from sit somewhere
-   * the list never named, and that directory is on the PATH in its own
-   * right, so deleting the symlink in /usr/local/bin left the CLI
-   * working and the test asserting against a machine it had not
-   * changed. Asking the PATH where something is cannot miss it.
-   *
-   * Bounded rather than looping until gone: a path that cannot be
-   * removed should end the loop, not spin in it.
+   * Removes a CLI from wherever the PATH finds it: the sprite's HOME is not
+   * /root, so a list of expected directories misses copies. Bounded.
    */
   const uninstall = (binaries: readonly string[]) =>
     shell(
@@ -210,12 +160,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
         .join("\n"),
     );
 
-  /**
-   * Everything below the first check needs a machine to talk to, so a
-   * sprite that never came up would otherwise report the same failure
-   * five times over and bury the one that happened. This runs
-   * unattended overnight; the report has to be readable in the morning.
-   */
+  /** A sprite that never came up skips the rest instead of failing five times. */
   let up = false;
   const needsSprite = () => (up ? false : "the sprite never came up");
 
@@ -305,10 +250,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * `command -v` was the whole check in the image, and it cannot tell a
-   * working binary from one that will not start. A CLI built against a
-   * newer libc than the sprite carries passes it and then fails every
-   * run with an exec error.
+   * `command -v` cannot tell a working binary from one built against a newer
+   * libc than the sprite has.
    */
   await t.test("every installed CLI actually runs", { skip: needsSprite() }, async () => {
     const broken: string[] = [];
@@ -335,11 +278,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * agy signs in with a Google account unless settings.json redirects
-   * it to the Gemini API, and it refuses to start when the setting and
-   * the key disagree. The file is written by the same script that
-   * installs the CLI, so a real provision is the only thing that can
-   * say it landed where agy looks for it.
+   * agy uses a Google login unless settings.json redirects it to the Gemini
+   * API, and refuses to start when the setting and key disagree.
    */
   await t.test("agy is provisioned to run on a Gemini API key", { skip: needsSprite() }, async () => {
     const settings = await shell("cat \"$HOME/.gemini/antigravity-cli/settings.json\"");
@@ -380,12 +320,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     await shell("rm -f /workspace/dsh-e2e-marker /tmp/bento-dsh-*");
   });
 
-  /**
-   * fx is in AGENT_BINARIES, so install and --version are covered.
-   * `--json` and `--full-access` are what a headless run depends on,
-   * and a CLI that dropped either would leave Bento with no parseable
-   * result or hang every card on an approval nobody is there to give.
-   */
+  /** A headless run depends on `--json` and `--full-access`. */
   await t.test("fx ask exposes the headless flags Bento uses", { skip: needsSprite() }, async () => {
     const help = await shell("fx ask --help");
     assert.equal(help.exitCode, 0, help.stderr);
@@ -409,10 +344,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * Muse Code's echo provider needs no key and still emits the JSONL
-   * envelope Bento's adapter reads: a session stream, output deltas,
-   * and a completed terminal. That is the headless path a sandbox
-   * actually runs, without spending a Meta key in CI.
+   * Muse Code's echo provider needs no key and still emits the JSONL envelope
+   * the adapter reads.
    */
   await t.test("muse runs headlessly against its credential-free echo provider", { skip: needsSprite() }, async () => {
     const ran = await shell(
@@ -424,12 +357,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     assert.match(ran.out, /"kind":\s*"session"/);
   });
 
-  /**
-   * pool is in AGENT_BINARIES, so install and --version are covered.
-   * The flags Bento actually passes are what a headless run depends
-   * on, and a CLI that dropped --unsafe-auto-allow would hang every
-   * card on an approval nobody is there to give.
-   */
+  /** Without --unsafe-auto-allow every card would hang on an approval. */
   await t.test("pool exec exposes the headless flags Bento uses", { skip: needsSprite() }, async () => {
     const help = await shell("pool exec --help");
     assert.equal(help.exitCode, 0, help.stderr);
@@ -440,22 +368,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * The rule the sandbox design rests on: the Node that exists to run
-   * pi is not the Node a repository gets.
-   *
-   * The first real run showed that only half of that promise is ours
-   * to keep. A sprite ships its own node and npm at /.sprite/bin, on
-   * the default PATH, so `node` in a workspace already means Fly's
-   * rather than nothing at all, whatever this repository does. That is
-   * a platform fact, not something a test here can assert away, and a
-   * nightly that failed on it would be permanently red for a reason
-   * nobody could act on.
-   *
-   * So what is asserted is the half this repository owns: the Node
-   * installed here to run pi never becomes the one a project picks up.
-   * What `node` does resolve to is printed rather than checked, so a
-   * platform that changes its mind is visible in the log without
-   * turning the run red.
+   * The Node installed to run pi must never be the one a project picks up. A
+   * sprite ships its own node at /.sprite/bin, so what `node` resolves to is
+   * printed, not asserted.
    */
   await t.test("the private Node stays off the agent's PATH", { skip: needsSprite() }, async () => {
     const { out } = await shell("command -v node || echo absent; command -v npm || echo absent");
@@ -465,7 +380,6 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       /\/opt\/bento\/node/,
       `the Node installed for pi became the one a project would use: ${out}`,
     );
-    // pi still runs, which is the point of the shim.
     assert.equal((await shell("pi --version")).exitCode, 0);
   });
 
@@ -482,28 +396,18 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       said.filter((message) => message.includes("Could not install")),
       [],
     );
-    // Generous: this is a few round trips to the machine, not minutes
-    // of installers. It is here to catch a reinstall, not to time one.
+    // Generous: here to catch a reinstall, not to time one.
     assert.ok(elapsed < 3 * 60_000, `a warm provision took ${Math.round(elapsed / 1000)}s`);
   });
 
   /**
-   * The workspace sweep, against the real filesystem API. The fix for
-   * the artifacts directory rests on what that API answers for a
-   * missing path (an unmapped "no such file or directory" the SDK
-   * rethrows rather than a structured ENOENT), and only a live machine
-   * can say whether that shape still holds: the stray directory below
-   * forces the probe onto exactly that path, so an SDK or API that
-   * changes its answer fails this provision the way every provision of
-   * a real card would. The stub version of this test is in
-   * sprite.test.ts; this is the one that cannot agree with the code by
-   * construction.
+   * The stray directory forces the probe onto a missing path, whose answer
+   * (an unmapped "no such file or directory", not ENOENT) only a live API can
+   * confirm.
    */
   await t.test("a warm provision sweeps around artifacts and strays, and reaps checkouts", { skip: needsSprite() }, async () => {
-    // The abandoned .git carries a file, as every real one does: the
-    // live API lists an empty directory as no entries at all, which
-    // the SDK maps to ENOENT, so a bare mkdir'd .git reads as missing
-    // and the checkout is (correctly, it is not one) left alone.
+    // With a file inside: the live API lists an empty directory as no
+    // entries, which the SDK maps to ENOENT.
     const staged = await shell(
       [
         "mkdir -p /workspace/artifacts /workspace/stray /workspace/abandoned/.git",
@@ -524,19 +428,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     await shell("rm -rf /workspace/stray /workspace/artifacts");
   });
 
-  /**
-   * The bug, reproduced against the real installers: a CLI that is not
-   * there must come back, and only that one. Before the fix the marker
-   * ended the script before it ever looked, so this sprite would have
-   * stayed without opencode for the rest of the card's life and every
-   * run of it would have died with "executable file `opencode` not
-   * found in $PATH".
-   */
   await t.test("a CLI that goes missing is reinstalled by the next provision", { skip: needsSprite() }, async () => {
-    // Genuinely gone, rather than merely unlinked from one of the
-    // places it can live. This one happened to pass against a list of
-    // directories, because opencode's is on the list; three of its
-    // neighbours are not, which is what the next subtest found.
+    // Genuinely gone, not merely unlinked from one place it can live.
     await uninstall(["opencode"]);
     const removed = await shell("command -v opencode");
     assert.notEqual(removed.exitCode, 0, "opencode should be gone before the provision that restores it");
@@ -555,14 +448,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * The narrowing itself, against the real installers.
-   *
-   * Both halves matter, and they fail differently. Installing more than
-   * was asked for only wastes the minutes this change exists to save.
-   * Installing less is a run that dies at spawn with "executable file
-   * not found in $PATH", which is the failure the whole file is here to
-   * catch, so the CLIs are removed first and the sprite is asked
-   * afterwards rather than the script's own report being believed.
+   * The CLIs are removed first and the sprite itself is asked afterwards,
+   * rather than believing the script's report.
    */
   await t.test("a provision installs the agents it was asked for, and no others", { skip: needsSprite() }, async () => {
     await uninstall(["codex", "opencode"]);
@@ -574,7 +461,6 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       "the CLIs were not actually removed",
     );
 
-    // A card whose pipeline runs Claude Code and Codex.
     said.length = 0;
     await provision(["claude", "codex"]);
     assert.deepEqual(
@@ -585,8 +471,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     assert.ok(narrowed.includes("codex"), "an agent this card runs was not installed");
     assert.ok(!narrowed.includes("opencode"), "an agent this card never names was installed anyway");
 
-    // Somebody adds an opencode stage to that pipeline. The provision
-    // before the stage that needs it is where it arrives.
+    // An opencode stage is added to that pipeline.
     said.length = 0;
     await provision(["claude", "codex", "opencode"]);
     assert.deepEqual(
@@ -597,11 +482,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * What a stage whose agent this machine has never run looks like: one
-   * CLI to install and a repository to check out, at the same time.
-   * The stub agrees that the two overlap; only a machine can say that
-   * an installer and git do not trip over each other while they do,
-   * and that the check's "git is here" is true of a real sprite.
+   * One CLI installs while a repository is checked out: only a machine can
+   * say an installer and git do not trip over each other.
    */
   await t.test("a missing agent installs beside a real checkout", { skip: needsSprite() }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "bento-sprite-alongside-"));
@@ -631,7 +513,6 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
         projectId: "sprite-e2e",
         workspaceKey,
         hostWorkspacePath: "/unused",
-        // The stage's own agent and nothing else.
         agentBinaries: ["codex"],
         repositories: [
           {
@@ -674,11 +555,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * What a TOOLCHAIN_VERSION bump looks like from inside the sandbox:
-   * the marker it knows is gone, so the whole set installs again. This
-   * is the run that matters most after a bump, because it is the one
-   * where every warm sprite in the fleet reinstalls at once and the
-   * installers are most likely to be throttled.
+   * What a TOOLCHAIN_VERSION bump looks like: the marker is gone, so the
+   * whole set installs again.
    */
   await t.test("a version bump reinstalls the set and leaves nothing missing", { skip: needsSprite() }, async () => {
     const forget = `rm -rf ${TOOLCHAIN_STAMPS} ${TOOLCHAIN_LEGACY_MARKER}`;
@@ -698,40 +576,21 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * Which of them need api.github.com, and which only look like
-   * they might.
-   *
-   * opencode's installer asked that API which release was latest and
-   * then refused to install without the answer, which cost every
-   * sandbox its opencode for an hour at a time whenever a shared egress
-   * address spent its sixty unauthenticated requests. opencode no
-   * longer goes near it. Whether claude, codex, cursor or agy do is not
-   * something their installers will say, and they are not published
-   * anywhere they can be read: they are fetched from claude.ai,
-   * chatgpt.com, cursor.com and antigravity.google and could change any
-   * week.
-   *
-   * So the question is asked of the machine rather than of the source.
-   * With that one host unreachable, and the CLIs and the marker gone,
-   * a provision must still put the full set back. A failure here does not
-   * mean this repository broke something. It means the CLI it names is
-   * one busy hour away from being uninstallable, and wants the same
-   * treatment opencode got: fetch the release, do not ask which one.
+   * With api.github.com blocked, a provision must still install the full set.
+   * A failure names a CLI whose installer asks GitHub which release is
+   * latest, and wants opencode's fix: fetch the release, do not ask.
    */
   await t.test("every CLI installs with the GitHub API unreachable", { skip: needsSprite() }, async () => {
     const blackhole = "printf '127.0.0.1 api.github.com\\n' >> /etc/hosts";
     const restore = "sed -i '/api.github.com/d' /etc/hosts";
     try {
       assert.equal((await shell(blackhole)).exitCode, 0);
-      // Confirm the block really took, so a test that passes cannot be
-      // a test that never blocked anything.
+      // Confirm the block took, so a pass is not a test that blocked nothing.
       const reachable = await shell("curl -fsS -m 10 https://api.github.com/ >/dev/null 2>&1");
       assert.notEqual(reachable.exitCode, 0, "api.github.com was still reachable, so this proved nothing");
 
-      // Everything gone: every CLI wherever it lives, and the marker,
-      // so the whole set installs again. pi's private Node stays, since
-      // it comes from npm rather than from GitHub and re-downloading it
-      // tests nothing here.
+      // Every CLI and the marker gone. pi's private Node stays: it comes from
+      // npm, not GitHub.
       await uninstall(AGENT_BINARIES);
       await shell(`rm -rf ${TOOLCHAIN_STAMPS} ${TOOLCHAIN_LEGACY_MARKER}`);
       assert.deepEqual(await present(), [], "the CLIs were not actually removed");
@@ -747,20 +606,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * The requests that hold a machine awake, against the real management
+   * The request shapes came from documentation and a wrong one fails
+   * silently, so the production builder is run against the real management
    * socket.
-   *
-   * Every detail of their shape came from documentation: the socket
-   * path, the virtual host, the route, the body, the shorthand that
-   * wraps all four. A wrong one fails the way the platform's own
-   * behavior fails, which is silently. The hold is best effort by
-   * design, so a run whose registration 404s keeps going, finishes its
-   * quiet stretch, and dies to a pause exactly as if the fix had never
-   * been written. Nothing in the stub suite can catch that, because a
-   * stub answers whatever shape it is asked.
-   *
-   * So the production builder is run here, verbatim, and the machine is
-   * asked what it did with it.
    */
   await t.test("the management socket accepts the requests that hold a sandbox awake", { skip: needsSprite() }, async () => {
     const name = "bento-e2e-probe";
@@ -774,32 +622,20 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     );
     assert.match(await listed(), new RegExp(name), "the task was accepted but is not held");
 
-    // Renewal is what carries a hold past the platform's per task cap,
-    // so a run longer than that cap depends on this one answering.
+    // Renewal carries a hold past the platform's per task cap.
     const renewed = await shell(taskRequest("PUT", `/v1/tasks/${name}`, { expire: "5m" }));
     assert.equal(renewed.exitCode, 0, `the sandbox refused a renewal: ${renewed.stderr || renewed.out}`);
 
-    // And release, which is the difference between a machine that
-    // pauses when the work is done and one that bills until it expires.
+    // Without release a machine bills until the task expires.
     const released = await shell(taskRequest("DELETE", `/v1/tasks/${name}`));
     assert.equal(released.exitCode, 0, `the sandbox refused to release the hold: ${released.stderr || released.out}`);
     assert.doesNotMatch(await listed(), new RegExp(name), "the hold outlived the release that was supposed to drop it");
   });
 
   /**
-   * The bug itself, reproduced: a command that says nothing for longer
-   * than the sandbox's idle window.
-   *
-   * This is what an agent looks like while a model is thinking, and it
-   * is what killed the run this was written for. Without a hold the
-   * machine pauses under the silence, the pause ends the process, and
-   * the driver reports the exit it never got. The assertion is simply
-   * that the command lived: a quiet stretch is not a dead one.
-   *
-   * Long enough to be past any plausible idle window, because the
-   * window is the platform's to choose and a test tuned to today's
-   * number would pass on a machine that had already stopped protecting
-   * anything.
+   * A command silent for longer than any plausible idle window, as an agent
+   * is while a model thinks. Without a hold the machine pauses and the
+   * process dies.
    */
   await t.test("a command that goes quiet outlives the sandbox's idle window", { skip: needsSprite() }, async () => {
     const quiet = 150;
@@ -816,19 +652,15 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       `a command that said nothing for ${quiet}s did not survive it: ${result.stderr.trim()}`,
     );
     assert.match(result.stdout, /survived/);
-    // The two ways the old failure showed itself. Either means the hold
-    // is not holding, whatever the exit code says.
+    // Either means the hold is not holding, whatever the exit code says.
     assert.doesNotMatch(result.stderr, /went to sleep/);
     assert.doesNotMatch(result.stderr, /closed before the command reported an exit/);
   });
 
   /**
-   * The exec upgrade URL carries argv and the environment, and Fly's
-   * edge refuses it past roughly 64KB. A command that size is staged
-   * in a launcher on the sprite, which only a real edge can prove: a
-   * stub accepts any URL. Sized well past the line, so the test fails
-   * the day the staging stops happening rather than the day the limit
-   * moves.
+   * Fly's edge refuses an exec URL past roughly 64KB, so such a command is
+   * staged in a launcher. Sized well past the line, so the test fails when
+   * staging stops, not when the limit moves.
    */
   await t.test("a command that does not fit the exec URL still runs, with its environment", { skip: needsSprite() }, async () => {
     const payload = "<section class=\"hub\">{ color: #fff; }</section>\n".repeat(2_000);
@@ -844,9 +676,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     assert.equal(result.exitCode, 0, result.stderr.trim());
     assert.match(result.stdout, new RegExp(`^\\s*${payload.length}\\s*it's here$`));
     assert.doesNotMatch(result.stderr, /did not accept the exec connection/);
-    // The launcher carried the environment, and does not outlive the
-    // run. The SDK's exists() throws on a path that is not there rather
-    // than answering false, which is the answer this wants.
+    // The launcher must not outlive the run. The SDK's exists() throws on a
+    // missing path rather than answering false.
     const left = await client
       .sprite(handle.externalId)
       .filesystem("/")
@@ -859,16 +690,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * How the sprite lists a staged command while it runs, because the
-   * listing is what every reattach, handshake retry and HTTP kill of
-   * one depends on, and only a real sprite can say what it reports.
-   *
-   * It reports the process that is running, not the argv it was given:
-   * the first run of this test staged `sh -c 'sleep 20; ...'` and the
-   * sprite listed the session as `sleep 20`. So the driver looks for
-   * the launcher's line and for the command's own first word (the rule
-   * an unstaged run already lives by), and this command is one process
-   * for its whole life, the way an agent CLI is between tool calls.
+   * The sprite lists the process that is running, not the argv it was given,
+   * and every reattach, handshake retry and HTTP kill depends on that
+   * listing.
    */
   await t.test("a staged command's session is listed by a line the driver looks for", { skip: needsSprite() }, async () => {
     const sessionKey = "e2e-staged-listing";
@@ -898,37 +722,24 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * Two server processes reading one agent's exec session at once.
-   *
-   * This is what a lease hand-off looks like on a real machine
-   * (apps/server run-ownership.ts): the process that lost a run keeps
-   * consuming its stream so the socket does not drop the agent, while
-   * the adopter attaches to the same session and drives it from there.
-   * The drain path has had two readers for its grace period since
-   * reattach existed; a disowned reader stays for the rest of the run.
-   * Only a real sprite can say whether a second attach disturbs the
-   * first, whether both see the output and the exit, and whether the
-   * process keeps running until it is done rather than until a reader
-   * leaves. A stub agrees with anything.
+   * A lease hand-off (apps/server run-ownership.ts): the disowned process
+   * keeps consuming while the adopter attaches. A second attach must not
+   * disturb the first, and the process must run until it is done.
    */
   await t.test("two readers attached to one exec session both see it run to its end", { skip: needsSprite() }, async () => {
     /*
-     * One process for its whole life, the way an agent CLI is between
-     * tool calls, because the sprite lists a session by the process
-     * that is running and attach finds it by the command's own line:
-     * a shell script would be listed as whichever child it was in.
+     * One process for its whole life: a shell script would be listed as
+     * whichever child it was in.
      */
     const argv = ["sleep", "12"];
     const sessionKey = "e2e-two-readers";
-    // The first reader: the process that started the agent.
     let originalDone = false;
     const original = collectExec(driver.exec(handle, argv, { sessionKey, timeoutMs: 120_000 })).then((result) => {
       originalDone = true;
       return result;
     });
 
-    // Give the session a moment to be listed, then attach a second
-    // reader to it the way an adopting server does.
+    // Attach a second reader the way an adopting server does.
     const sprite = client.sprite(handle.externalId);
     let attached: AsyncIterable<ExecChunk> | null = null;
     let listed: string[] = [];
@@ -948,9 +759,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /*
-   * The leftover agent check before a swarm task's run: an attach by
-   * the command alone (no session key) finds a running agent, aborting
-   * that attach stops it, and a finished one is never found.
+   * The leftover agent check: an attach by command alone finds a running
+   * agent, aborting it stops it, and a finished one is never found.
    */
   await t.test("an attach by command finds only a live session, and aborting it stops the process", { skip: needsSprite() }, async () => {
     const finished = await collectExec(driver.exec(handle, ["true"], { timeoutMs: 60_000 }));
@@ -972,27 +782,10 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * A swarm's worker, provisioned the way a swarm actually provisions
-   * one: from bundles rather than from a remote.
-   *
-   * This is the path no stub can check. A swarm's branch exists in
-   * exactly one place, the machine its merge queue has been landing
-   * onto, because a swarm pushes once and only at the end. So a worker
-   * on a driver that clones from the remote cannot reach it: it is
-   * seeded with a bundle of the base branch and a second, incremental
-   * bundle carrying the swarm's branch, and its own work comes back
-   * out as a third bundle for the queue to land.
-   *
-   * Every one of those three steps is git talking to git inside a real
-   * machine, and the failures live in the seams: a bundle whose
-   * prerequisite commit is not in the seed, a branch cut from the base
-   * instead of from the swarm's head, an export that returns the
-   * commits already on the base as well as the new ones. A stub agrees
-   * with all of them.
-   *
-   * On the same sprite as everything above, deliberately. A second
-   * machine would be a second name, and the workflow's cleanup deletes
-   * one: a leaked sprite is billed until somebody notices.
+   * A worker provisioned from bundles: a seed of the base branch, an
+   * incremental bundle of the swarm's unpushed branch, and its own work
+   * exported as a third. On the same sprite as everything above, because the
+   * workflow's cleanup deletes one name.
    */
   await t.test("a worker seeded from bundles lands its work back out", { skip: needsSprite() }, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "bento-swarm-seed-"));
@@ -1004,24 +797,19 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       await git(origin, ["commit", "--quiet", "-m", "base"]);
       const baseSha = (await git(origin, ["rev-parse", "HEAD"])).trim();
 
-      // What the seed is: the base branch, whole.
       const seedPath = path.join(root, "seed.bundle");
       await git(origin, ["bundle", "create", seedPath, "main"]);
 
       /*
-       * And what the swarm's branch is: a commit the remote has never
-       * seen, carried as an incremental bundle whose prerequisite is
-       * the base commit above. This is exactly what the merge queue
-       * leaves behind after one leaf has landed.
+       * A commit the remote has never seen, as an incremental bundle whose
+       * prerequisite is the base commit above.
        */
       await git(origin, ["checkout", "--quiet", "-b", "swarm/e2e"]);
       await writeFile(path.join(origin, "totals.ts"), "export const total = 1;\n");
       await git(origin, ["commit", "--quiet", "-am", "Line item totals"]);
       const swarmSha = (await git(origin, ["rev-parse", "HEAD"])).trim();
       const startPath = path.join(root, "start.bundle");
-      // The same shape exportRepository writes: HEAD, not the branch
-      // name. A range (`base..branch`) carries the branch ref and hid
-      // the fetch that asks a HEAD bundle for that ref.
+      // The shape exportRepository writes: HEAD, not the branch name.
       await git(origin, ["bundle", "create", startPath, "HEAD", `^${baseSha}`]);
       await git(origin, ["checkout", "--quiet", "main"]);
 
@@ -1042,11 +830,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       });
 
       /*
-       * The worker's branch is cut from the swarm's head, not from the
-       * base. This is the assertion the whole path exists for: a
-       * worker that started from main would write against code the
-       * swarm has already moved past, and its branch would conflict
-       * with every leaf that landed before it.
+       * Cut from the swarm's head, not the base, or it would conflict with
+       * every leaf that landed before it.
        */
       const head = await shell("cd /workspace/app && git rev-parse HEAD");
       assert.equal(head.out, swarmSha, "the worker did not start from the swarm's branch");
@@ -1055,8 +840,6 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       const branch = await shell("cd /workspace/app && git rev-parse --abbrev-ref HEAD");
       assert.equal(branch.out, "swarm/e2e-aaaaaaaa", "the worker is not on its own branch");
 
-      // Then the worker works, the way one does: a commit with the
-      // trailer the merge queue matches on.
       const committed = await shell(
         [
           "cd /workspace/app",
@@ -1068,18 +851,13 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       );
       assert.equal(committed.exitCode, 0, `the worker could not commit: ${committed.stderr || committed.out}`);
 
-      /*
-       * And the queue reads it back out. Incremental against the
-       * swarm's branch rather than against the base, so what travels
-       * is this leaf's commit and not the one that already landed.
-       */
+      /* Incremental against the swarm's branch, so only this leaf's commit travels. */
       const exported = await driver.exportRepository(handle, "app", "swarm/e2e");
       assert.ok(exported, "the worker's commit did not come back out of the machine");
       assert.equal(exported!.headSha, committed.out.split("\n").at(-1)!.trim());
       assert.equal(exported!.baseSha, swarmSha, "the export is against the base, not the swarm's branch");
 
-      // The last step is the landing, so the bundle has to apply onto
-      // the branch it says it is based on.
+      // The bundle must apply onto the branch it says it is based on.
       const landing = path.join(root, "landing.bundle");
       await writeFile(landing, exported!.data);
       await git(origin, ["checkout", "--quiet", "swarm/e2e"]);
@@ -1103,25 +881,15 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
   });
 
   /**
-   * The half of the lifecycle that costs money if it is wrong, so it is
-   * asserted rather than left to a hook. A sprite is billed until it is
-   * deleted, and nothing outside these tests deletes one: the server
-   * has no call to driver.destroy at all, and destroy itself swallows
-   * whatever the API says, so a delete that silently failed would look
-   * from every side exactly like one that worked.
-   *
-   * Last, and a subtest of its own rather than an after hook, because a
-   * failure here has to turn the run red. A hook that only logged would
-   * be the same shape as the bug this whole branch is about: the one
-   * line that knew, printed and thrown away.
+   * destroy swallows what the API says and a leaked sprite is billed, so
+   * deletion is asserted, as a subtest so a failure turns the run red.
    */
   await t.test("the sprite is deleted afterwards", { skip: needsSprite() }, async () => {
     await driver.destroy(handle);
     deleted = true;
 
-    // Deletion is not always instant, so this asks for a while before
-    // calling it a leak. It has a bound: an answer that never comes is
-    // a machine still being billed, which is the thing worth failing on.
+    // Deletion is not instant, so this asks for a bounded while before
+    // calling it a leak.
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {
       if (!(await exists())) return;

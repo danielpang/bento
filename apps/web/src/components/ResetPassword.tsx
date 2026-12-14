@@ -3,25 +3,15 @@ import { authClient } from "../auth-client.js";
 import { internalPath } from "../internal-path.js";
 import { BrandLockup } from "./BrandLockup.js";
 
-/**
- * The other end of the reset email.
- *
- * A page rather than a dialog, because the person arrives here from
- * their inbox with no session and nothing else on screen. The token is
- * in the address; an absent or spent one is a dead end unless the page
- * says so and offers the way back, which is asking for a fresh link.
- */
+/** The other end of the reset email; the token is in the address. */
 export function ResetPassword() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("token") ?? "";
   /**
-   * Where to go once the password works. The sign-in page threads the
-   * place the person started (an invitation, usually) through the
-   * reset email; without it, resetting from an invitation link dropped
-   * the invitation on the floor. Only a path inside this app is
-   * honoured, and internalPath is what decides that: this is the page
-   * shown immediately after a credential change, so a link off this
-   * origin here is a phishing hand-off at the worst possible moment.
+   * Where to go once the password works, threaded through the reset email
+   * (usually an invitation). Only a path inside this app is honoured, decided
+   * by internalPath: an off-origin link right after a credential change would
+   * be a phishing hand-off.
    */
   const returnTo = internalPath(params.get("returnTo"), window.location.origin);
   const [password, setPassword] = useState("");

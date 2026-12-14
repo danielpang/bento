@@ -1,11 +1,7 @@
 import type { Octokit } from "@octokit/rest";
 import type { PullRequestDetails, PullRequestRef, PullRequestUpdateInput } from "./client.js";
 
-/**
- * Hidden marker naming what a comment was posted for, so a retry does
- * not post it twice. The id is whatever record the caller is applying:
- * a pull_request_updates row, say.
- */
+/** A hidden marker naming what a comment is for, so a retry never reposts it. */
 export function pullRequestMarker(id: string): string {
   return `<!-- bento-pr-update:${id} -->`;
 }

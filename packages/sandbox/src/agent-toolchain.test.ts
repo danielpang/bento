@@ -26,13 +26,7 @@ const dockerfile = path.join(
   "../../../infra/sandbox-image/Dockerfile",
 );
 
-/**
- * Two places install the agent CLIs, because two things need them: the
- * Docker image is built ahead of time, and a sprite is a bare machine
- * installed on first use. They have already drifted once, when pi
- * shipped as an adapter and only one of them learned about it, which
- * failed at exec with "not found" and no clue why.
- */
+/** The Docker image and the sprite script both install the CLIs and must not drift. */
 test("the Docker image installs every CLI the Sprite script does", async () => {
   const image = await readFile(dockerfile, "utf8");
   for (const binary of AGENT_BINARIES) {
@@ -40,17 +34,11 @@ test("the Docker image installs every CLI the Sprite script does", async () => {
   }
 });
 
-/**
- * The rule the whole design rests on: a sandbox has git, and no
- * language runtime for the project. The one Node here exists to run pi
- * and is deliberately kept off the PATH an agent's shell sees.
- */
+/** A sandbox has git and no project runtime. pi's private Node is off the PATH. */
 test("the toolchain installs git and keeps its private Node off the PATH", () => {
   assert.match(AGENT_TOOLCHAIN_SCRIPT, /packages="\$packages git"/);
   assert.match(AGENT_TOOLCHAIN_SCRIPT, /\/opt\/bento\/node/);
-  // Every mention of the private Node directory is either the install
-  // itself or the shim that scopes it to one process; none of them puts
-  // it on the PATH the sandbox exports.
+  // Each mention is the install itself or the shim scoping it to one process.
   for (const line of AGENT_TOOLCHAIN_SCRIPT.split("\n")) {
     if (!line.includes("/opt/bento/node/bin") || line.trim().startsWith("#")) continue;
     assert.match(
@@ -143,12 +131,7 @@ test("dsh is pinned, configured, and initialized for headless sandbox use", asyn
   }
 });
 
-/**
- * Muse Code is a standalone binary, same as pool and agy. Adding it
- * must not bump TOOLCHAIN_VERSION: a warm sprite holding the v3 marker
- * finds muse absent from the PATH, installs that one CLI, and leaves
- * the rest alone.
- */
+/** Adding muse must not bump TOOLCHAIN_VERSION: a warm sprite installs just muse. */
 test("adding muse does not bump TOOLCHAIN_VERSION", async () => {
   assert.equal(TOOLCHAIN_VERSION, 3, "adding muse must not stampede warm machines with a version bump");
   assert.match(AGENT_TOOLCHAIN_SCRIPT, /https:\/\/dev\.meta\.ai\/install\.sh/);
@@ -162,12 +145,7 @@ test("adding muse does not bump TOOLCHAIN_VERSION", async () => {
   );
 });
 
-/**
- * fx is a standalone binary, same as muse. Adding it must not bump
- * TOOLCHAIN_VERSION: a warm sprite holding the v3 marker finds fx
- * absent from the PATH, installs that one CLI, and leaves the rest
- * alone.
- */
+/** Adding fx must not bump TOOLCHAIN_VERSION: a warm sprite installs just fx. */
 test("adding fx does not bump TOOLCHAIN_VERSION", async () => {
   assert.equal(TOOLCHAIN_VERSION, 3, "adding fx must not stampede warm machines with a version bump");
   assert.match(AGENT_TOOLCHAIN_SCRIPT, /https:\/\/fx\.sh\/setup\.sh/);
@@ -203,16 +181,9 @@ test("a warm machine upgrades only fx when custom connections are missing", () =
 });
 
 /**
- * Antigravity's default credential is a Google account, and a sandbox
- * has no browser to sign in with. `modelProvider: "gemini"` is what
- * redirects it to GEMINI_API_KEY, and the CLI refuses to start with one
- * of the two and not the other, so the setting has to be on disk before
- * the first run rather than arriving with it.
- *
- * The file is written only when there is none. A local user who shares
- * their own ~/.gemini has it mounted over this, read only, and their
- * settings are the ones that should decide; overwriting it would also
- * fail the exec on a mount nothing can write to.
+ * A sandbox cannot sign in to Google, so `modelProvider: "gemini"` must be on
+ * disk before the first run. Written only when absent: a mounted read only
+ * ~/.gemini decides for itself.
  */
 test("agy is installed with the settings that make an API key its credential", async () => {
   const image = await readFile(dockerfile, "utf8");
@@ -232,8 +203,7 @@ test("agy is installed with the settings that make an API key its credential", a
     const settings = path.join(root, "home/.gemini/antigravity-cli/settings.json");
     assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { modelProvider: "gemini" });
 
-    // A settings file already there is left exactly as it was, which is
-    // what makes a mounted ~/.gemini authoritative.
+    // An existing settings file is left as it was.
     writeFileSync(settings, '{ "modelProvider": "signed-in" }');
     rmSync(path.join(root, "usr/local/bin/agy"), { force: true });
     rmSync(path.join(root, "home/.local/bin/agy"), { force: true });
@@ -242,11 +212,8 @@ test("agy is installed with the settings that make an API key its credential", a
     assert.ok(sandbox.published().includes("agy"), "agy was not reinstalled after being removed");
     assert.equal(readFileSync(settings, "utf8"), '{ "modelProvider": "signed-in" }');
 
-    // Its installer documents ~/.local/bin, which is where the stub
-    // above puts it, but an installer that moves is the failure mode
-    // this whole file exists for: nothing shows a symptom until a card
-    // runs that agent. Its own directory is searched too, so a move
-    // there costs nothing.
+    // Its own directory is searched too, in case the installer moves from
+    // ~/.local/bin.
     rmSync(path.join(root, "usr/local/bin/agy"), { force: true });
     rmSync(path.join(root, "home/.local/bin/agy"), { force: true });
     mkdirSync(path.join(root, "home/.antigravity/bin"), { recursive: true });
@@ -260,12 +227,7 @@ test("agy is installed with the settings that make an API key its credential", a
   }
 });
 
-/**
- * `curl | sh` reports the shell's exit status, not the download's, so a
- * fetch that answers 403 hands an empty script to a shell that exits 0.
- * Every installer here is downloaded first and run second, which is
- * what makes a failed fetch a failed install.
- */
+/** `curl | sh` hides a failed download, so installers are fetched, then run. */
 test("no installer is piped straight into a shell", async () => {
   assert.doesNotMatch(AGENT_TOOLCHAIN_SCRIPT, /curl[^\n]*\|\s*(ba)?sh/);
   assert.doesNotMatch(await readFile(dockerfile, "utf8"), /curl[^\n]*\|\s*(ba)?sh/);
@@ -282,58 +244,35 @@ test("the missing line names the CLIs that are not there, and nothing when they 
 });
 
 /**
- * The bug this file exists to keep fixed.
- *
- * The marker used to mean "the install ran", and it was written whether
- * the CLIs landed or not. So a sandbox that lost one installer to a bad
- * minute (opencode's asks the GitHub API which release is latest, and
- * that API rate limits a shared egress address) skipped straight past
- * it on every later provision, and every run of that agent died at
- * spawn with the runtime's own words: "executable file `opencode` not
- * found in $PATH".
- *
- * Run for real rather than pattern matched, because the earlier version
- * satisfied every reasonable reading of the script and still wedged the
- * sandbox. The script is relocated under a temporary root and given
- * stub installers, so nothing here touches the machine running the
- * test; the guard below fails if a future edit adds a path that would
- * escape the relocation.
+ * The marker bug: a sandbox that lost one installer skipped it on every later
+ * provision. Run for real against stub installers under a temporary root.
  */
 test("an installer that fails once is retried on the next provision, and the rest are not", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-"));
   try {
     const sandbox = new ToolchainSandbox(root);
 
-    // First provision, with both of opencode's routes down: the
-    // installer and the release it falls back to. Both, because one
-    // alone no longer leaves the CLI missing, which is the point of the
-    // fallback.
+    // First provision, with both of opencode's routes down.
     sandbox.breaks("opencode", "opencode-release");
     const first = sandbox.run();
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(toolchainMissing(first.stdout), ["opencode"]);
     assert.match(first.stderr, /opencode install failed/);
     assert.deepEqual(sandbox.published(), ["agy", "claude", "codex", "cursor-agent", "dsh", "fx", "muse", "pi", "pool"]);
-    // Not once and given up on: a blip passes within seconds. Both
-    // routes get their three, the release first and the installer only
-    // once that has failed.
+    // Three tries per route, the release first.
     assert.equal(sandbox.fetched().filter((url) => url.includes("releases/latest/download/opencode-")).length, 3);
     assert.equal(sandbox.fetched().filter((url) => url === "https://opencode.ai/install").length, 3);
 
-    // Second provision, with both reachable again. Only the CLI that is
-    // missing is fetched; the four that are there are not reinstalled,
-    // which is what keeps a warm sandbox warm.
+    // Second provision, both reachable: only the missing CLI is fetched.
     sandbox.breaks();
     const second = sandbox.run();
     assert.equal(second.status, 0, second.stderr);
     assert.deepEqual(toolchainMissing(second.stdout), []);
-    // Exactly one fetch, and it is the release: the CLI that was
-    // missing, by the route that does not need the API.
+    // One fetch, the release, which needs no API.
     assert.equal(sandbox.fetched().length, 1);
     assert.match(sandbox.fetched()[0] ?? "", /releases\/latest\/download\/opencode-linux-/);
     assert.deepEqual(sandbox.published(), ["agy", "claude", "codex", "cursor-agent", "dsh", "fx", "muse", "opencode", "pi", "pool"]);
 
-    // Third provision, with everything in place: no network at all.
     const third = sandbox.run();
     assert.equal(third.status, 0, third.stderr);
     assert.deepEqual(sandbox.fetched(), []);
@@ -485,23 +424,15 @@ test("a warm machine with current opencode, pi, and dsh versions fetches nothing
 });
 
 /**
- * The failure that actually happened, twice, and the reason opencode no
- * longer goes through its installer at all.
- *
- * That installer asks api.github.com which release is latest and exits
- * without installing when the call fails. It fails for an hour at a
- * time, because that is the window an address gets sixty
- * unauthenticated requests in, and a pool of sprites shares one
- * address. No retry worth writing waits out an hour, so the answer is
- * not to need the API: /releases/latest/download serves the newest
- * build without it, and without a version number.
+ * opencode's installer asks api.github.com for the latest release, which is
+ * rate limited for an hour at a time on a shared address.
+ * /releases/latest/download needs no API.
  */
 test("opencode comes from its release, never asking which version that is", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-release-"));
   try {
     const sandbox = new ToolchainSandbox(root);
-    // The installer is down, as it is for an hour at a time. Nothing
-    // should notice.
+    // The installer is down. Nothing should notice.
     sandbox.breaks("opencode");
     const result = sandbox.run();
 
@@ -512,9 +443,7 @@ test("opencode comes from its release, never asking which version that is", () =
       sandbox.fetched().some((url) => url.includes("releases/latest/download/opencode-linux-")),
       `the release was never fetched: ${sandbox.fetched().join(" ")}`,
     );
-    // Not merely tolerated: not consulted. The installer is the one
-    // thing here that can be rate limited, so the ordinary path must
-    // not touch it.
+    // Not consulted at all: only the installer can be rate limited.
     assert.ok(
       !sandbox.fetched().includes("https://opencode.ai/install"),
       "the rate limited installer was fetched on the ordinary path",
@@ -524,11 +453,7 @@ test("opencode comes from its release, never asking which version that is", () =
   }
 });
 
-/**
- * The installer earns its place only for the day upstream moves the
- * release: a renamed asset or another change of GitHub organization
- * 404s the download, and the vendor's own script can still be right.
- */
+/** The installer is the fallback for when upstream moves the release. */
 test("opencode falls back to its installer when the release download is gone", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-moved-"));
   try {
@@ -546,34 +471,23 @@ test("opencode falls back to its installer when the release download is gone", (
 });
 
 /**
- * A version bump is the riskiest moment this script has, and the one
- * most likely to bring the bug back.
- *
- * Bumping renames the marker, so every warm sandbox in the fleet
- * reinstalls the whole set on its next provision, all at once, from one
- * egress address. That is exactly the condition that gets an installer
- * throttled, so a bump makes a failed install more likely rather than
- * less. What must not follow is the old behaviour: the CLI that lost
- * its install during the stampede staying gone.
+ * A bump makes every warm sandbox reinstall at once, which invites
+ * throttling. A CLI that loses its install then must still be retried.
  */
 test("a bump reinstalls the set, and still retries a CLI the bump could not install", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-bump-"));
   try {
     const sandbox = new ToolchainSandbox(root);
-    // A machine that never got opencode, which is the state the fleet
-    // is in when a bump lands after a bad hour. Both of its routes are
-    // down, since either one alone would install it.
+    // A machine that never got opencode, with both routes down.
     sandbox.breaks("opencode", "opencode-release");
     const first = sandbox.run();
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(toolchainMissing(first.stdout), ["opencode"]);
 
-    // The bump, with opencode still unreachable while every warm
-    // machine reinstalls at once.
+    // The bump, with opencode still unreachable.
     const bumped = sandbox.runAfterVersionBump();
     assert.equal(bumped.status, 0, bumped.stderr);
-    // A bump means the whole set, not only what is missing: the point
-    // of bumping is that the CLIs already there may be too old.
+    // A bump reinstalls the whole set: present CLIs may be too old.
     for (const installer of ["claude", "codex", "opencode", "cursor", "poolside", "meta.ai"]) {
       assert.ok(
         sandbox.fetched().some((url) => url.includes(installer)),
@@ -581,13 +495,10 @@ test("a bump reinstalls the set, and still retries a CLI the bump could not inst
       );
     }
     assert.deepEqual(toolchainMissing(bumped.stdout), ["opencode"]);
-    // The four that did install are still usable. A bump that fails
-    // halfway must not take the working CLIs down with it.
+    // A bump that fails halfway keeps the working CLIs.
     assert.deepEqual(sandbox.published(), ["agy", "claude", "codex", "cursor-agent", "dsh", "fx", "muse", "pi", "pool"]);
 
-    // The provision after the bump. This is the assertion that would
-    // have caught the original bug: the new marker is on disk, and it
-    // must not be enough to end the script while a CLI is absent.
+    // The new marker on disk must not end the script while a CLI is absent.
     sandbox.breaks();
     const after = sandbox.runAfterVersionBump();
     assert.equal(after.status, 0, after.stderr);
@@ -602,17 +513,8 @@ test("a bump reinstalls the set, and still retries a CLI the bump could not inst
 });
 
 /**
- * The other half of a bump, written down because it is a deliberate
- * limit rather than an oversight: a machine that already has a CLI
- * keeps the copy it has when the reinstall cannot reach it at all.
- *
- * Nothing breaks, and the sandbox stays usable, but the upgrade the
- * bump existed to deliver did not happen and the script cannot tell.
- * Catching a stale binary used to mean knowing each CLI's version and
- * how to ask for it. opencode, pi, and dsh now do that on a warm
- * machine (DeepSeek floors and the dsh pin). A bump remains the way
- * the other CLIs refresh. What this still guarantees for every tool
- * is the part that matters for a run: a CLI is either there or reported.
+ * A deliberate limit: a CLI the reinstall cannot reach keeps its old copy,
+ * unnoticed. Every tool is still either there or reported.
  */
 test("a bump that cannot reach a CLI keeps the copy the machine already had", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-stale-"));
@@ -630,11 +532,7 @@ test("a bump that cannot reach a CLI keeps the copy the machine already had", ()
   }
 });
 
-/**
- * Adding a seventh CLI means adding something that installs it. Without
- * this, a binary added to the list alone would leave every provision
- * installing nothing, reporting it missing, and trying again forever.
- */
+/** A listed binary with no installer would be reported missing forever. */
 test("every binary the script promises has something that installs it", () => {
   for (const binary of AGENT_BINARIES) {
     assert.ok(
@@ -656,21 +554,13 @@ test("opencode is reported missing when the release and the installer are both u
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(toolchainMissing(result.stdout), ["opencode"]);
     assert.match(result.stderr, /opencode release download failed/);
-    // And the other four are unharmed.
     assert.deepEqual(sandbox.published(), ["agy", "claude", "codex", "cursor-agent", "dsh", "fx", "muse", "pi", "pool"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-/**
- * Runs the real script against stub installers inside a temporary root.
- *
- * Every absolute path the script writes to is rewritten to sit under
- * that root, and the PATH it runs with puts stubs for curl, git and
- * apt-get ahead of everything else, so a test run installs nothing and
- * changes nothing outside its own directory.
- */
+/** Runs the real script under a temporary root, with curl, git and apt-get stubbed. */
 class ToolchainSandbox {
   private script: string;
   private stubs: string;
@@ -686,16 +576,13 @@ class ToolchainSandbox {
     this.stub("apt-get", "exit 0");
     this.stub("sleep", "exit 0");
 
-    // A real release tarball for the fallback to unpack, so the test
-    // exercises the tar and the move rather than trusting them.
+    // A real release tarball, so the tar and the move are exercised.
     const fixtures = path.join(root, "fixtures");
     mkdirSync(fixtures, { recursive: true });
     writeFileSync(path.join(fixtures, "opencode"), "#!/bin/sh\nprintf '99.0.0\\n'\n");
     spawnSync("tar", ["-czf", path.join(fixtures, "opencode.tar.gz"), "-C", fixtures, "opencode"]);
-    // Codex's package is a tree, not one binary: bin/codex beside the
-    // helpers it finds by its own path. Its checksum list is the real
-    // format, "<sha256>  <asset>", so a download that does not match it
-    // is refused here as it would be on a sprite.
+    // Codex's package is a tree: bin/codex beside its helpers. The checksum
+    // list is the real format, "<sha256> <asset>".
     const codexPackage = path.join(fixtures, "codex-package");
     mkdirSync(path.join(codexPackage, "bin"), { recursive: true });
     mkdirSync(path.join(codexPackage, "codex-path"), { recursive: true });
@@ -709,8 +596,7 @@ class ToolchainSandbox {
     );
     this.breaks();
 
-    // The shared private Node, already unpacked, so the npm stub is all the
-    // rest of that branch needs.
+    // The shared private Node, already unpacked.
     const nodeBin = path.join(root, "opt/bento/node/bin");
     mkdirSync(nodeBin, { recursive: true });
     this.write(path.join(nodeBin, "node"), "#!/bin/sh\nprintf 'v22.22.2\\n'\n");
@@ -762,7 +648,6 @@ done
     spawnSync("tar", ["-cJf", path.join(fixtures, "node.tar.xz"), "-C", fixtures, path.basename(nodeFixture)]);
   }
 
-  /** Names the installers that answer with a failure rather than a script. */
   breaks(...broken: string[]): void {
     this.stub(
       "curl",
@@ -864,23 +749,14 @@ EOF
     return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
   }
 
-  /**
-   * Drops a stub so the machine's own tool is used instead. For the
-   * handful of assertions that are about a real tool's behaviour rather
-   * than about the script calling it; anything that would reach the
-   * network stays stubbed.
-   */
+  /** Uses the machine's own tool, for assertions about its real behaviour. */
   unstub(name: string): void {
     rmSync(path.join(this.stubs, name), { force: true });
   }
 
   /**
-   * The same sandbox after a TOOLCHAIN_VERSION bump. A bump renames both
-   * versioned paths, which is the whole of what a warm machine notices,
-   * so rendering the script against a stamp directory it has never seen
-   * is a faithful stand-in for the deploy that follows one. The legacy
-   * marker moves too: a bump must not inherit the previous version's
-   * word that every CLI was installed.
+   * The sandbox after a TOOLCHAIN_VERSION bump: new stamp paths, and the
+   * legacy marker moved so the old version's word is not inherited.
    */
   runAfterVersionBump(binaries?: readonly string[]): { status: number | null; stdout: string; stderr: string } {
     const bumped = agentToolchainScript(binaries)
@@ -889,7 +765,6 @@ EOF
     return this.run(this.relocate(bumped));
   }
 
-  /** The script rendered for one card's agents rather than all ten. */
   runFor(
     binaries: readonly string[],
     env: Record<string, string> = {},
@@ -897,7 +772,6 @@ EOF
     return this.run(this.relocate(agentToolchainScript(binaries)), env);
   }
 
-  /** The check a sprite runs first, for one card's agents. */
   check(
     binaries: readonly string[],
     env: Record<string, string> = {},
@@ -905,7 +779,6 @@ EOF
     return this.run(this.relocate(toolchainCheckScript(binaries)), env);
   }
 
-  /** The binaries a run could actually spawn afterwards. */
   published(): string[] {
     return readdirSync(path.join(this.root, "usr/local/bin")).sort();
   }
@@ -919,19 +792,14 @@ EOF
   }
 
   /**
-   * Rewrites every absolute path the script writes to so it sits under
-   * the test's root. The relocation is only as good as its coverage: a
-   * path it misses is a test that writes to the machine it runs on, so
-   * anything still absolute afterwards has to be read-only.
+   * Relocates every absolute path the script writes under the test's root.
+   * Any path left absolute must be read-only.
    */
   private relocate(script: string): string {
     const moved = script.replaceAll(/(?<![\w/])\/(opt|usr\/local|root|tmp|etc)\//g, `${this.root}/$1/`);
-    // /proc/cpuinfo is read, never written: the opencode download reads
-    // it to tell an avx2 machine from one that needs the baseline build.
+    // /proc/cpuinfo is only read, to pick opencode's avx2 or baseline build.
     const allowed = new Set(["/dev/null", "/bin/sh", "/root", "/proc/cpuinfo"]);
     for (const line of moved.split("\n")) {
-      // A comment touches nothing, and the script explains itself in
-      // terms of the paths and URLs it works with.
       if (line.trim().startsWith("#")) continue;
       for (const found of line.match(/(?<![\w.$/])\/[a-z][\w./-]*/g) ?? []) {
         if (found.startsWith(`${this.root}/`) || allowed.has(found)) continue;
@@ -957,34 +825,26 @@ function writeCliVersion(file: string, version: string): void {
   chmodSync(file, 0o755);
 }
 
-/** The marker names its version, so a bump reinstalls a warm sandbox. */
 test("the marker is versioned", () => {
   assert.match(TOOLCHAIN_STAMPS, /^\/opt\/bento\/toolchain\/v\d+$/);
   assert.match(TOOLCHAIN_LEGACY_MARKER, /^\/opt\/bento\/toolchain-v\d+$/);
   assert.ok(AGENT_TOOLCHAIN_SCRIPT.includes(`STAMPS=${TOOLCHAIN_STAMPS}`));
   assert.ok(AGENT_TOOLCHAIN_SCRIPT.includes(`LEGACY_MARKER=${TOOLCHAIN_LEGACY_MARKER}`));
-  // The stamps live beside the marker they replaced rather than on top
-  // of it: a warm machine holds that path as a file, and a directory
-  // cannot be created over one.
+  // Stamps sit beside the old marker: that path is a file on warm machines,
+  // and a directory cannot replace it.
   assert.notEqual(TOOLCHAIN_STAMPS, TOOLCHAIN_LEGACY_MARKER);
   assert.ok(!TOOLCHAIN_STAMPS.startsWith(`${TOOLCHAIN_LEGACY_MARKER}/`));
 });
 
 /**
- * pool's installer will not run without a terminal unless the EULA is
- * accepted in its environment, and the acceptance has to reach the
- * installer's own process rather than the script that fetched it. The
- * stub installer above refuses without it, so every assertion that
- * finds pool on the PATH already proves this; asserted here as well
- * because it is a term being accepted on the operator's behalf, and a
- * silent removal should read as a deliberate change.
+ * pool's installer needs the EULA accepted in its own environment. Asserted
+ * on purpose: it is accepted on the operator's behalf.
  */
 test("pool's install accepts the EULA, and only pool's", () => {
   const line = AGENT_TOOLCHAIN_SCRIPT.split("\n").find((candidate) => candidate.includes("install_from pool"));
   assert.ok(line, "nothing installs pool");
   assert.match(line, /POOL_INSTALL_ACCEPT_EULA=1 install_from pool/);
-  // Scoped to that command: nothing else in the script carries it, and
-  // it is never exported for the rest of the run.
+  // Scoped to that command, never exported.
   const mentions = AGENT_TOOLCHAIN_SCRIPT.split("\n").filter(
     (candidate) => candidate.includes("POOL_INSTALL_ACCEPT_EULA") && !candidate.trim().startsWith("#"),
   );
@@ -1010,12 +870,8 @@ test("an installer that fails for good leaves its last lines on stderr, and one 
 });
 
 /**
- * Codex comes from its release package, never its installer, unless the
- * release cannot be had. The installer keeps its own release state under
- * ~/.codex, and from Oct 23 a reinstall over that state failed on every
- * sprite while a first install still worked; the package has no state
- * to trip over. So this is run the way that failure ran: installed, the
- * command removed, and installed again.
+ * Codex installs from its release package: the installer's state under
+ * ~/.codex broke reinstalls. So install, remove the command, install again.
  */
 test("codex installs from its release package, checked against its checksum list", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-codex-"));
@@ -1026,8 +882,7 @@ test("codex installs from its release package, checked against its checksum list
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(toolchainMissing(first.stdout), []);
     assert.ok(!sandbox.fetched().includes("https://chatgpt.com/codex/install.sh"), "the installer ran anyway");
-    // The whole tree is kept together, and the command on the PATH is
-    // the package's own binary, which is how it finds the rg beside it.
+    // The tree stays together: the binary finds rg beside it.
     assert.ok(existsSync(path.join(root, "opt/bento/codex/codex-path/rg")), "the package was not unpacked whole");
     const ran = spawnSync(path.join(root, "usr/local/bin/codex"), ["--version"], { encoding: "utf8" });
     assert.equal(ran.stdout.trim(), "codex-cli 99.0.0");
@@ -1048,12 +903,7 @@ test("codex installs from its release package, checked against its checksum list
   }
 });
 
-/**
- * A package whose checksum does not match the list is not installed,
- * however well it unpacks: that is the one check between a sandbox and
- * whatever answered the download. It is retried, and then the vendor's
- * installer is the fallback, as it is when the release cannot be had.
- */
+/** A package failing its checksum is not installed. Retried, then the installer. */
 test("a codex package that fails its checksum is refused, and the installer is the fallback", () => {
   for (const broken of ["codex-checksum", "codex-release"]) {
     const root = mkdtempSync(path.join(tmpdir(), `bento-toolchain-${broken}-`));
@@ -1078,13 +928,7 @@ test("a codex package that fails its checksum is refused, and the installer is t
   }
 });
 
-/**
- * The point of the whole change: a card whose pipeline runs two agents
- * waits for two installers, not ten plus a private Node it will never
- * call. Asserted by what the script fetched, because "installed the
- * right things" and "went to the network for the wrong ones" are the
- * same on the PATH afterwards and very different on the clock.
- */
+/** Only the card's own agents are installed, asserted by what was fetched. */
 test("a card's own agents are the only ones installed", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-scoped-"));
   try {
@@ -1094,9 +938,7 @@ test("a card's own agents are the only ones installed", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(toolchainMissing(result.stdout), []);
     assert.deepEqual(sandbox.published(), ["claude", "codex"]);
-    // Two installers and nothing else. The private Node is the one that
-    // matters most here: it is the single largest download in the
-    // script, and only pi and dsh ever need it.
+    // Two installers only. The private Node is for pi and dsh alone.
     assert.deepEqual(sandbox.fetched().sort(), [
       "https://claude.ai/install.sh",
       "https://github.com/openai/codex/releases/latest/download/codex-package-x86_64-unknown-linux-musl.tar.gz",
@@ -1108,7 +950,6 @@ test("a card's own agents are the only ones installed", () => {
       "a card with no npm-only agent downloaded the private Node",
     );
 
-    // And the second stage of that card fetches nothing at all.
     const warm = sandbox.runFor(["claude", "codex"]);
     assert.equal(warm.status, 0, warm.stderr);
     assert.deepEqual(sandbox.fetched(), []);
@@ -1117,26 +958,19 @@ test("a card's own agents are the only ones installed", () => {
   }
 });
 
-/**
- * The case that makes narrowing safe to do at all: an agent can join a
- * pipeline between a card being created and the stage that runs it. The
- * sandbox already exists and has never heard of that CLI, so the
- * provision before that stage has to install it, and only it.
- */
+/** An agent added to the pipeline later is installed alone at the next provision. */
 test("an agent added to the pipeline later is installed by the stage that needs it", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-added-"));
   try {
     const sandbox = new ToolchainSandbox(root);
     assert.deepEqual(toolchainMissing(sandbox.runFor(["claude", "codex"]).stdout), []);
 
-    // Somebody puts an opencode stage on the pipeline. The next
-    // provision asks for three.
+    // An opencode stage is added: the next provision asks for three.
     const grown = sandbox.runFor(["claude", "codex", "opencode"]);
     assert.equal(grown.status, 0, grown.stderr);
     assert.deepEqual(toolchainMissing(grown.stdout), []);
     assert.deepEqual(sandbox.published(), ["claude", "codex", "opencode"]);
-    // Exactly one fetch: the agent that was added. The two already
-    // there are not reinstalled, which is what keeps that stage fast.
+    // One fetch: the agent that was added.
     assert.equal(sandbox.fetched().length, 1);
     assert.match(sandbox.fetched()[0] ?? "", /releases\/latest\/download\/opencode-linux-/);
   } finally {
@@ -1144,18 +978,13 @@ test("an agent added to the pipeline later is installed by the stage that needs 
   }
 });
 
-/**
- * A card that uses pi does pay for the private Node, and a card that
- * does not must not. The npm-only agents are the expensive half of the
- * cold path, so this is the split worth pinning down.
- */
+/** Only a card with an npm-only agent pays for the private Node. */
 test("the private Node is fetched only for the agents that are published on npm", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-node-scope-"));
   try {
     const sandbox = new ToolchainSandbox(root);
     writeFileSync(path.join(root, "stubs/uname"), "#!/bin/sh\nprintf 'x86_64\\n'\n", { mode: 0o755 });
-    // The harness leaves a usable Node already unpacked, which is the
-    // warm case. A genuinely cold machine has none.
+    // The harness leaves a Node unpacked. A cold machine has none.
     rmSync(path.join(root, "opt/bento/node"), { recursive: true, force: true });
 
     assert.deepEqual(toolchainMissing(sandbox.runFor(["claude"]).stdout), []);
@@ -1168,11 +997,7 @@ test("the private Node is fetched only for the agents that are published on npm"
   }
 });
 
-/**
- * The missing line is what provisioning puts in the run's transcript,
- * so it has to name what this card asked for. Reporting the eight CLIs
- * nobody wanted would read as a broken sandbox on every healthy run.
- */
+/** The missing line goes in the transcript, so it names only this card's agents. */
 test("the missing line names only the agents this card asked for", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-scoped-missing-"));
   try {
@@ -1184,8 +1009,7 @@ test("the missing line names only the agents this card asked for", () => {
     assert.deepEqual(toolchainMissing(result.stdout), ["claude"]);
     assert.deepEqual(sandbox.published(), ["codex"]);
 
-    // And the CLI that failed is the only one retried, because a failed
-    // install leaves no stamp while codex's stays.
+    // Only the failed CLI is retried: a failed install leaves no stamp.
     sandbox.breaks();
     const retry = sandbox.runFor(["claude", "codex"]);
     assert.deepEqual(toolchainMissing(retry.stdout), []);
@@ -1196,11 +1020,8 @@ test("the missing line names only the agents this card asked for", () => {
 });
 
 /**
- * Warm sprites across the fleet carry the single marker that stamps
- * replaced. Reading it as "nothing is installed" would make the deploy
- * that ships stamps reinstall every CLI on every machine at once, which
- * is the rate limit TOOLCHAIN_VERSION's comment spends forty lines
- * trying not to trigger.
+ * Warm sprites hold the pre-stamp marker. Reading it as empty would reinstall
+ * every CLI fleet wide at once.
  */
 test("a machine holding the marker stamps replaced does not reinstall", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-legacy-"));
@@ -1208,8 +1029,7 @@ test("a machine holding the marker stamps replaced does not reinstall", () => {
     const sandbox = new ToolchainSandbox(root);
     assert.deepEqual(toolchainMissing(sandbox.run().stdout), []);
 
-    // Exactly the state a warm sprite is in the moment this ships: every
-    // CLI on the PATH, the old whole-set marker on disk, no stamps.
+    // A warm sprite as this ships: every CLI, the old marker, no stamps.
     const stamps = path.join(root, TOOLCHAIN_STAMPS.replace(/^\//, ""));
     const legacy = path.join(root, TOOLCHAIN_LEGACY_MARKER.replace(/^\//, ""));
     rmSync(stamps, { recursive: true, force: true });
@@ -1221,17 +1041,10 @@ test("a machine holding the marker stamps replaced does not reinstall", () => {
     assert.deepEqual(sandbox.fetched(), [], "a warm machine reinstalled what it already had");
 
     /**
-     * And the marker is still there afterwards.
-     *
-     * Consuming it would be tidier, and it would also mean that a
-     * rollback to the version before stamps, or one older machine still
-     * serving during a rolling deploy, saw a sprite with no marker and
-     * no stamps it can read, and reinstalled all ten CLIs. Across the
-     * fleet at once, which is the fan-out this change exists to avoid.
+     * The marker must survive: a rollback or an older machine mid deploy
+     * would otherwise reinstall everything.
      */
-    // Stated as the predicate the pre-stamp script runs, `[ -f
-     // /opt/bento/toolchain-v<N> ]`, because that is the whole of what a
-     // rolled-back deploy asks before deciding to reinstall the set.
+    // The pre-stamp script's whole test: `[ -f /opt/bento/toolchain-v<N> ]`.
     assert.equal(
       spawnSync("sh", ["-c", `[ -f ${legacy} ]`]).status,
       0,
@@ -1243,23 +1056,14 @@ test("a machine holding the marker stamps replaced does not reinstall", () => {
 });
 
 
-/**
- * The git identity moved above the early exit, so it runs on every
- * provision rather than only the cold one. `--add` appends another
- * identical line each time, which on a card with many stages grows
- * /etc/gitconfig without bound.
- */
+/** Set on every provision, where `--add` would grow /etc/gitconfig each time. */
 test("the git identity is written the same way however often it runs", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-gitconfig-"));
   try {
     const sandbox = new ToolchainSandbox(root);
     const gitconfig = path.join(root, "etc/gitconfig");
     mkdirSync(path.dirname(gitconfig), { recursive: true });
-    /**
-     * The real git, pointed at a system config this test owns. Stubbed
-     * git would only ever prove what the stub does, and the thing under
-     * test is which of git's own flags was used.
-     */
+    /** The real git on a config this test owns: the flag used is what is under test. */
     sandbox.unstub("git");
 
     for (let provision = 0; provision < 3; provision += 1) {
@@ -1278,12 +1082,8 @@ test("the git identity is written the same way however often it runs", () => {
 });
 
 /**
- * A version bump is the one thing that must reinstall a CLI that is
- * present and working, because bumping means the commands Bento builds
- * now want a newer one. Stamping per CLI must not weaken that, and the
- * subtle way it could is a machine that installed only codex at the new
- * version then being asked for claude: the old design would have seen
- * "this version has run here" and skipped it.
+ * A bump must reinstall each agent even when another card already installed a
+ * different one at the new version.
  */
 test("a bump reinstalls a card's agents one card at a time", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-scoped-bump-"));
@@ -1291,7 +1091,6 @@ test("a bump reinstalls a card's agents one card at a time", () => {
     const sandbox = new ToolchainSandbox(root);
     assert.deepEqual(toolchainMissing(sandbox.run().stdout), []);
 
-    // First card after the bump runs codex, so codex reinstalls.
     const codexCard = sandbox.runAfterVersionBump(["codex"]);
     assert.equal(codexCard.status, 0, codexCard.stderr);
     assert.deepEqual(sandbox.fetched(), [
@@ -1299,9 +1098,7 @@ test("a bump reinstalls a card's agents one card at a time", () => {
       "https://github.com/openai/codex/releases/latest/download/codex-package_SHA256SUMS",
     ]);
 
-    // A second card on the same machine runs claude. The bump is still
-    // owed to claude even though the version has already installed
-    // something here, which is exactly what one shared marker got wrong.
+    // The bump is still owed to claude on this machine.
     const claudeCard = sandbox.runAfterVersionBump(["claude"]);
     assert.equal(claudeCard.status, 0, claudeCard.stderr);
     assert.deepEqual(sandbox.fetched(), ["https://claude.ai/install.sh"]);
@@ -1314,7 +1111,6 @@ test("a bump reinstalls a card's agents one card at a time", () => {
   }
 });
 
-/** Every CLI a profile can name maps to something the script installs. */
 test("every agent CLI maps to a binary the toolchain installs", () => {
   for (const [cli, binary] of Object.entries(AGENT_CLI_BINARIES)) {
     if (binary === null) {
@@ -1331,23 +1127,16 @@ test("every agent CLI maps to a binary the toolchain installs", () => {
 
 test("a pipeline's CLIs become the binaries to install, deduplicated and ordered", () => {
   assert.deepEqual(toolchainBinaries(["claude-code", "codex"]), ["claude", "codex"]);
-  // Order follows AGENT_BINARIES rather than the caller, so the same
-  // pipeline always renders the same script and a warm sandbox is not
-  // re-probed because two stages were listed the other way round.
+  // Order follows AGENT_BINARIES, so one pipeline always renders one script.
   assert.deepEqual(toolchainBinaries(["codex", "claude-code"]), ["claude", "codex"]);
   assert.deepEqual(toolchainBinaries(["cursor", "cursor", "antigravity"]), ["agy", "cursor-agent"]);
-  // The fake agent needs no sandbox binary, and asking for it alone
-  // must not render a `for tool in ; do` that no shell will parse.
+  // The fake agent alone must not render an unparseable `for tool in ; do`.
   assert.deepEqual(toolchainBinaries(["fake"]), []);
   assert.equal(spawnSync("sh", ["-n", "-c", agentToolchainScript([])]).status, 0);
   assert.equal(spawnSync("sh", ["-n", "-c", toolchainCheckScript([])]).status, 0);
 });
 
-/**
- * Parsing is not running. A card that asks for no agent still gets a
- * sandbox that can clone, because git is the repository's business
- * rather than any agent's and provisioning clones straight afterwards.
- */
+/** A card with no agent still gets git: provisioning clones straight afterwards. */
 test("a card that asks for no agent still gets a usable sandbox", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-empty-"));
   try {
@@ -1364,10 +1153,8 @@ test("a card that asks for no agent still gets a usable sandbox", () => {
 });
 
 /**
- * The check is the first round trip of every provision, and on a warm
- * machine the only one the toolchain costs. So it has to be the top of
- * the real script and none of its installers: small enough to send
- * whole, and unable to start a download.
+ * The check is the top of the real script with no installer: it is the only
+ * toolchain round trip on a warm machine.
  */
 test("the check script carries no installer and is not mistaken for the install", () => {
   const check = toolchainCheckScript(["claude", "codex"]);
@@ -1376,18 +1163,12 @@ test("the check script carries no installer and is not mistaken for the install"
   assert.doesNotMatch(check, /curl -fsSL|npm install|install_from/);
   assert.ok(check.length < full.length / 2, "the check is most of the script it was meant to avoid sending");
   assert.equal(spawnSync("sh", ["-n", "-c", check]).status, 0);
-  // The sprite driver finds a provisioning script still running by the
-  // first 80 characters of its body. A check read as an install that is
-  // still going would be joined instead of started.
+  // The sprite driver matches a running script by its first 80 characters, so
+  // the two must open differently.
   assert.notEqual(check.slice(0, 80), full.slice(0, 80));
 });
 
-/**
- * What the check decides: whether a provision is one round trip or an
- * install, and whether the transcript promises a wait. It must say
- * "ready" only when the full script would have nothing to do, and it
- * must change nothing when it says otherwise.
- */
+/** "ready" only when the full script has nothing to do. It changes nothing. */
 test("the check names what a machine lacks, installs nothing, and says ready once it is there", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-check-"));
   try {
@@ -1405,8 +1186,7 @@ test("the check names what a machine lacks, installs nothing, and says ready onc
     assert.deepEqual(toolchainCheck(warm.stdout), { ready: true, needed: [], git: false });
     assert.deepEqual(sandbox.fetched(), []);
 
-    // The next stage runs codex. The machine has never had it, so the
-    // check names that one CLI and leaves the one already here alone.
+    // The machine never had codex, so the check names it alone.
     assert.deepEqual(toolchainCheck(sandbox.check(["codex"]).stdout).needed, ["codex"]);
     assert.deepEqual(toolchainCheck(sandbox.check(["claude", "codex"]).stdout).needed, ["codex"]);
 
@@ -1437,11 +1217,8 @@ test("the check reads the pre-stamp marker, and a card with no agent is ready", 
 });
 
 /**
- * "git is here" is what lets a checkout start beside the install. With
- * another base package missing, the install runs a package manager,
- * certificates included, and a clone beside that can fail for a reason
- * that is only this machine's. So the check keeps quiet, and the two
- * run in order.
+ * With a base package missing the install runs a package manager, so no side
+ * by side checkout is offered.
  */
 test("the check does not offer a side by side checkout when a base package is missing", () => {
   const root = mkdtempSync(path.join(tmpdir(), "bento-toolchain-check-packages-"));
@@ -1455,9 +1232,8 @@ test("the check does not offer a side by side checkout when a base package is mi
     for (const dir of ["/usr/bin", "/bin"]) {
       for (const name of readdirSync(dir)) {
         if (name === "unzip") continue;
-        // /bin is often /usr/bin again, and either can hold a link that
-        // points nowhere, which existsSync reports as absent. The first
-        // link of a name wins; a second is not an error.
+        // /bin is often /usr/bin, and a dangling link reads as absent. The
+        // first link of a name wins.
         try {
           symlinkSync(path.join(dir, name), path.join(bin, name));
         } catch (err) {

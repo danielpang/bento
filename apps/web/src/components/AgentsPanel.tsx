@@ -3,7 +3,6 @@ import { PREVIEW_TOOLS, toolCapabilities, useDismissable, type ToolCapability } 
 import { useToast } from "./Toasts.js";
 import type { AgentProfile, AgentTool, BentoClient, CustomModelProvider } from "@bento/api-client";
 
-/** What the server reports about the machine it runs on. */
 type MachineSettings = Awaited<ReturnType<BentoClient["getMachineSettings"]>>;
 import { Modal } from "./Modal.js";
 import { ConfirmDialog } from "./PromptDialog.js";
@@ -35,34 +34,22 @@ const CLIS = MODEL_GUIDANCE.filter((tool) => tool.cli !== "fake").map((tool) => 
   model: tool.defaultModel,
 }));
 
-/**
- * How tall the skill editor may grow, in pixels, before it scrolls.
- * Long enough for a real role description, short enough that the
- * rest of the agent form still fits in the modal.
- */
+/** How tall the skill editor may grow, in pixels, before it scrolls. */
 const SKILL_MAX_HEIGHT = 480;
 
-/**
- * Grows the skill box to fit what has been typed. Height is reset
- * before it is measured, or the box could only ever grow.
- */
+/** Height is reset before measuring, or the box could only grow. */
 function growSkill(el: HTMLTextAreaElement | null): void {
   if (!el) return;
-  // Collapse first so scrollHeight is the content, not the last height
-  // we set. min-height still floors the used size after this.
+  // Collapse first so scrollHeight is the content, not the last height set.
   el.style.height = "0px";
   const content = el.scrollHeight;
   el.style.height = `${Math.min(content, SKILL_MAX_HEIGHT)}px`;
-  // Keep the textarea a native wheel-scroll target even when the dialog
-  // constrains its visible height. At its boundary the wheel can scroll
-  // the surrounding editor instead.
+  // Keeps the textarea a native wheel-scroll target when the dialog
+  // constrains its height.
   el.style.overflowY = "auto";
 }
 
-/**
- * Agents are named pairings of a CLI and a model. Stages point at one of
- * these, which is how "Codex implements, Claude reviews" gets expressed.
- */
+/** Agents are named pairings of a CLI and a model, which stages point at. */
 export function AgentsPanel({
   client,
   profiles,
@@ -74,7 +61,6 @@ export function AgentsPanel({
   profiles: AgentProfile[];
   onClose: () => void;
   onChanged: () => void;
-  /** Open the editor or the create form on mount, from the board pill. */
   initialAction?: { editId?: string; new?: boolean };
 }) {
   const beta = useBetaTesters();
@@ -102,11 +88,9 @@ export function AgentsPanel({
   }, [client, cli, listedByCli]);
 
   /**
-   * When a tool's own list arrives, the provider chosen from the catalog
-   * may no longer hold the model in the form, and a select whose value
-   * is none of its options shows one model and saves another. So the
-   * model is looked up again: under the provider that now lists it, or
-   * typed by hand when none does. The model itself never changes here.
+   * When a tool's own list arrives, the chosen provider may no longer hold
+   * the form's model, so the provider is looked up again (or the model
+   * becomes typed by hand). The model itself never changes here.
    */
   const listedForCli = listedByCli[cli];
   useEffect(() => {
@@ -122,21 +106,8 @@ export function AgentsPanel({
     if (!beta) return;
     void client.listCustomProviders().then((result) => setCustomProviders(result.providers)).catch(() => setCustomProviders([]));
   }, [client, beta]);
-  /**
-   * The agent being changed, or null when adding a new one. One form
-   * serves both: the fields, the cascade from tool to provider to
-   * model, and the pairing check are the same question either way.
-   */
   const [editingId, setEditingId] = useState<string | null>(null);
-  /**
-   * The form lives in a modal: filling fields at the bottom of a
-   * scrolled drawer was invisible from the Edit button that opened it.
-   */
   const [formOpen, setFormOpen] = useState(false);
-  /**
-   * Contact opened from this panel as a feature request: asking for a
-   * coding agent or model that is not in the list yet.
-   */
   const [requestAgentOpen, setRequestAgentOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [machine, setMachine] = useState<MachineSettings | null>(null);
@@ -145,22 +116,16 @@ export function AgentsPanel({
   const skillRef = useRef<HTMLTextAreaElement>(null);
   const [tokenHint, setTokenHint] = useState<string | null>(null);
   const [secrets, setSecrets] = useState<{ id: string; name: string; hint?: string | null }[]>([]);
-  /**
-   * A pending destructive action. Browser confirms are unstyled, sit
-   * outside the app, and block the tab, which stops a board that
-   * streams its own updates mid decision.
-   */
+  /** A pending destructive action, confirmed in the app. */
   const [confirming, setConfirming] = useState<{
     title: string;
     description: string;
     confirmLabel: string;
     run: () => Promise<unknown>;
   } | null>(null);
-  /** What the last import did, so it is not a button that seems inert. */
   const [imported, setImported] = useState("");
 
-  // Local mode only. A shared server has no machine logins to offer, so
-  // the whole section is absent there rather than shown and inert.
+  // Local mode only: a shared server has no machine logins to offer.
   useEffect(() => {
     void client
       .listSecrets()
@@ -179,11 +144,7 @@ export function AgentsPanel({
       .catch(() => setMachine(null));
   }, [client, busy]);
 
-  /**
-   * Which tools this deployment can actually start. Loaded once: it
-   * costs a container to answer, and the answer only changes when
-   * somebody installs something.
-   */
+  /** Tools this deployment can start. Loaded once: it costs a container. */
   const [tools, setTools] = useState<AgentTool[] | null>(null);
   useEffect(() => {
     void client
@@ -194,11 +155,7 @@ export function AgentsPanel({
   const missingTool = tools?.find((tool) => tool.cli === cli && tool.installed === false) ?? null;
 
   const guidance = modelGuidanceFor(cli);
-  /**
-   * The tool is chosen first and narrows what follows, so this normally
-   * agrees with the picker. It earns its place on the free text path,
-   * where a model can be typed that the tool cannot reach.
-   */
+  /** For the free text path, where a typed model may not suit the tool. */
   const customOptionsFor = (tool: AgentCli) => beta
     ? customProviders.filter((entry) => supportsCustomProvider(tool, entry.protocol)).map((entry) => ({
       id: entry.slug, name: entry.name, env: [] as string[], logo: "", models: entry.models,
@@ -220,7 +177,6 @@ export function AgentsPanel({
   ];
   const provider = providers.find((p) => p.id === providerId);
 
-  /** Selecting a tool changes which providers and models apply. */
   function pickCli(next: AgentCli) {
     setCli(next);
     const options = [...builtInFor(next), ...customOptionsFor(next)];
@@ -240,13 +196,9 @@ export function AgentsPanel({
   }
 
   /**
-   * Loads an existing agent into the form.
-   *
-   * The provider is only preselected when the stored model is actually
-   * one of that provider's options. Otherwise the field falls back to
-   * free text, because a select whose value matches no option renders
-   * blank, and a blank model field on an edit form reads as though the
-   * agent had no model at all.
+   * Loads an existing agent into the form. The provider is preselected only
+   * when it lists the stored model; otherwise the field is free text, because
+   * a select with no matching option renders blank.
    */
   function startEdit(profile: AgentProfile) {
     const editedCli = profile.cli as AgentCli;
@@ -262,7 +214,6 @@ export function AgentsPanel({
     setProviderId(owning?.id ?? "");
   }
 
-  /** Back to adding, discarding whatever was being edited. */
   function resetForm() {
     setEditingId(null);
     setName("");
@@ -280,11 +231,7 @@ export function AgentsPanel({
     setFormOpen(true);
   }
 
-  /**
-   * The board's pill can open this panel already sitting on an agent
-   * (or on the create form). Run once: later profile refreshes must
-   * not yank the form out from under whoever is filling it.
-   */
+  /** Run once, so profile refreshes do not replace the form being filled. */
   useEffect(() => {
     if (!initialAction) return;
     if (initialAction.new) {
@@ -297,11 +244,6 @@ export function AgentsPanel({
     }
   }, []);
 
-  /**
-   * Fit the skill to what is there, including a skill loaded for
-   * edit rather than typed in this sitting. The field is only
-   * mounted while the form is open.
-   */
   useLayoutEffect(() => {
     if (!formOpen) return;
     growSkill(skillRef.current);
@@ -341,9 +283,7 @@ export function AgentsPanel({
       <header className="drawer-head">
         <div className="drawer-title-row">
           <h2 className="drawer-title">Agents</h2>
-          {/* The primary action sits in the header rather than under a
-              list that grows: with a dozen agents, the way to add one
-              had scrolled off the screen. */}
+          {/* In the header so it does not scroll away under a long list. */}
           <button className="btn btn-primary" disabled={busy} onClick={openNew}>
             New agent
           </button>
@@ -406,9 +346,7 @@ export function AgentsPanel({
 
         <section className="section settings-card" hidden={beta && section !== "files"}>
           <h3 className="settings-title">Agents file</h3>
-          {/* Word for word with Settings, Config. Two descriptions of
-              one file taught two different things about how importing
-              behaves, and only one of them was right. */}
+          {/* Word for word with Settings, Config. */}
           <p className="muted">
             Every named agent: the tool, the model, and the skill. Importing matches by name, so
             importing twice edits rather than duplicating. Agents the file leaves out are left alone.
@@ -426,16 +364,9 @@ export function AgentsPanel({
         {machine && (
           <section className="section settings-card">
             <h3 className="settings-title">Claude subscription</h3>
-            {/*
-              The token leads because it is the answer that always
-              works. Sharing this machine's login needs the server to be
-              running where that login is, which a container never is,
-              and this card used to open by telling exactly those
-              readers to run `claude auth login` on a machine with no
-              browser to open and no keychain to put the result in. The
-              token was below it, described as what to try once runs
-              were already failing.
-            */}
+            {/* The token leads because it always works. Sharing this machine's
+                login needs the server to run where that login is, which a
+                container never does. */}
             <p className="muted">
               Use your Claude subscription instead of an API key. Get a token with{" "}
               <code>claude setup-token</code>. Rotate the token if it has expired.
@@ -460,14 +391,9 @@ export function AgentsPanel({
             {tokenHint && (
               <p className="muted">{`Saved (${tokenHint}).`}</p>
             )}
-            {/*
-              Absent, not disabled, when the server runs in a container.
-              Sharing carries the login of the machine the SERVER runs
-              on, and a container has a home of its own holding nobody's
-              login: the control could only ever report failure. It says
-              nothing about how sandboxes run, which is the reading the
-              old copy invited.
-            */}
+            {/* Absent when the server runs in a container: sharing carries the
+                login of the machine the server runs on, and a container holds
+                nobody's login. */}
             {machine.canShareMachineLogin !== false && (
               <>
                 <h4 className="field-heading">Or share this machine's login</h4>
@@ -509,9 +435,7 @@ export function AgentsPanel({
           </section>
         )}
 
-        {/* Credentials live here in every mode, local and hosted alike.
-            The Team panel used to keep a second, different copy, so
-            which one you got depended on how the server was run. */}
+        {/* Credentials live here in every mode, local and hosted. */}
         <ProviderKeysCard client={client} />
         <BetaOnly><CustomProviderKeys client={client} /></BetaOnly>
         </div>
@@ -586,10 +510,7 @@ export function AgentsPanel({
                   the run ends, and each message starts a fresh run instead of continuing the conversation.
                 </p>
               )}
-              {/* Said while the tool is being chosen, not when a run
-                  fails half an hour later. Only when the answer is
-                  known: an unanswerable probe stays quiet rather than
-                  accusing a tool that is probably fine. */}
+              {/* Only when the answer is known: an unanswerable probe stays quiet. */}
               {missingTool && (
                 <p className="warn">
                   {missingTool.label} is not installed in this server's agent sandbox. Install it, then this
@@ -632,11 +553,7 @@ export function AgentsPanel({
 
             <label className="field">
               <span className="label">Model</span>
-              {/*
-                A list when the provider is known, free text otherwise:
-                model names change faster than this app ships, and a tool
-                pointed at its own base URL can run anything.
-              */}
+              {/* A list when the provider is known, free text otherwise. */}
               {provider ? (
                 <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
                   {provider.models.map((option) => {
@@ -664,16 +581,13 @@ export function AgentsPanel({
               </datalist>
               {guidance && <p className="muted">{guidance.format}</p>}
               {cli === "fx" && selectedCustom && <p className="muted">fx custom connections require a preview build of fx.</p>}
-              {/* Only when there is something to act on. "Runs on
-                  Anthropic." restated the model id that is already in
-                  the field above it; a routing requirement or a pairing
-                  that cannot work is worth the line. */}
+              {/* Only when there is a routing requirement or a pairing that
+                  cannot work. */}
               {pairing.status !== "ok" && (
                 <p className={pairing.status === "impossible" ? "error" : "muted"}>{pairing.detail}</p>
               )}
-              {/* Said where the model is picked, not only on a chip's
-                  hover title: a spend total that silently leaves these
-                  runs out would read as cheap rather than unmeasured. */}
+              {/* Said where the model is picked, so a spend total that leaves
+                  these runs out reads as unmeasured. */}
               {cli === "claude-code" && isOllamaModel(model.trim()) && (
                 <p className="muted">
                   Cost is not recorded for runs on Ollama. Claude Code would price the model as a Claude model, so
@@ -693,12 +607,8 @@ export function AgentsPanel({
             </section>
             <section className="editor-section">
               <div className="editor-section-heading"><h3>Instructions</h3></div>
-            {/*
-              The skill is where an agent stops being a generic model and
-              becomes a role: it rides into every stage prompt this agent
-              runs, and it is where a team defines exactly what the stage
-              write-up must contain, which is what the next stage reads.
-            */}
+            {/* The skill rides into every stage prompt this agent runs, and
+                defines what the stage write-up must contain. */}
             <label className="field">
               <span className="label">Skill</span>
               <textarea
@@ -745,15 +655,7 @@ export function AgentsPanel({
 }
 
 
-/**
- * The two facts about a coding agent that change how a stage feels to
- * work with, as chips: can you talk to it while it runs, and does it
- * say what it spent.
- *
- * Icons carry it and two words confirm it. The sentence each one
- * replaced is still on the chip's title, so the detail is a hover away
- * rather than three lines of prose nobody finished.
- */
+/** Chips: can it be messaged while running, and does it report spend. */
 function CapabilityChips({ cli, model }: { cli: string; model?: string }) {
   return (
     <div className="cap-chips">
@@ -780,8 +682,8 @@ function CapabilityIcon({ icon }: { icon: ToolCapability["icon"] }) {
     strokeLinejoin: "round" as const,
     "aria-hidden": true,
   };
-  // A bolt for a message that lands now, stacked bars for one that
-  // waits its turn, a clock for one that waits for the run to end.
+  // Bolt: lands now. Stacked bars: waits its turn. Clock: waits for the run
+  // to end.
   if (icon === "steer") return <svg {...common}><path d="M9 1.5 3 9h4l-1 5.5L13 7H9z" /></svg>;
   if (icon === "queue")
     return (
@@ -796,7 +698,6 @@ function CapabilityIcon({ icon }: { icon: ToolCapability["icon"] }) {
         <path d="M8 4.5V8l2.5 1.5" />
       </svg>
     );
-  // A coin, struck through when nothing is reported.
   return (
     <svg {...common}>
       <circle cx="8" cy="8" r="6.25" />

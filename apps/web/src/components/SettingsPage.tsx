@@ -28,15 +28,9 @@ import {
 } from "../settings-tabs.js";
 
 /**
- * Settings as a page, not a drawer.
- *
- * Drawers are for working the board without leaving it; membership and
- * billing are not board work, and stacking them into a side panel made
- * every section fight for one narrow column. A page has room, a URL
- * that can be linked and reloaded, and tabs that only exist where they
- * apply: local mode is Appearance, Projects, and Config, a self-hosted
- * team adds Team, and only a deployment with the billing module shows
- * Billing.
+ * Settings as a page with a linkable URL. Tabs exist only where they apply:
+ * local mode is Appearance, Projects and Config, a self-hosted team adds
+ * Team, and Billing needs the billing module.
  */
 type Tab = SettingsTab;
 
@@ -53,10 +47,9 @@ export function SettingsPage({ client }: { client: BentoClient }) {
   });
 
   // A GitHub connection started from this page comes back to it, so the
-  // outcome is said here rather than only on the board.
+  // outcome is said here.
   useGitHubOutcome();
 
-  // Keep Radix's arrow-key behavior aligned with the visible navigation.
   useEffect(() => {
     const query = window.matchMedia("(min-width: 801px)");
     const update = () => setWideNavigation(query.matches);
@@ -64,9 +57,8 @@ export function SettingsPage({ client }: { client: BentoClient }) {
     return () => query.removeEventListener("change", update);
   }, []);
 
-  // Per-user MCP servers each member must connect for themselves: the
-  // count drives a dot on the MCP tab so the prompt is visible without a
-  // banner on the board.
+  // Per-user MCP servers this member has yet to connect: the count drives a
+  // dot on the MCP tab.
   const [mcpToConnect, setMcpToConnect] = useState(0);
 
   useEffect(() => {
@@ -104,24 +96,19 @@ export function SettingsPage({ client }: { client: BentoClient }) {
 
       <div className="settings-page">
         <h1 className="settings-heading">Settings</h1>
-        {/* Radix owns the tablist's keyboard behaviour. Hand rolled,
-            this markup claimed role="tab" and then ignored the arrow
-            keys that role promises, so assistive tech announced a tab
-            strip that could not be operated as one. */}
+        {/* Radix owns the tablist's keyboard behaviour. */}
         <Tabs.Root
           className="settings-layout"
           orientation={wideNavigation ? "vertical" : "horizontal"}
           value={active}
           onValueChange={(next) => {
             setTab(next as Tab);
-            // The address mirrors the tab so a reload or a shared link
-            // lands on the same section.
+            // The address mirrors the tab so a reload or a shared link lands
+            // on the same section.
             history.replaceState(null, "", next === "appearance" ? "/settings" : `/settings?tab=${next}`);
           }}
         >
-          {/* Same overflow cue as the provider tabs: on a phone the
-              strip runs off the right edge, and a clipped label reads
-              as a truncated name rather than as a row you can slide. */}
+          {/* Same overflow cue as the provider tabs: on a phone the strip slides. */}
           <div className="settings-navigation">
           <TabScroll active={active}>
             <Tabs.List className="tab-row" aria-label="Settings sections">

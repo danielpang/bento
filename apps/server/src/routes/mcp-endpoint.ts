@@ -18,23 +18,10 @@ import { activationRefusal, advanceFeature } from "../orchestrator/gate-evaluato
 import { queueLinearIssueCreate } from "../orchestrator/linear-sync.js";
 
 /**
- * Bento's own MCP server: outside agents connect here to create cards
- * and read their progress. The mirror image of the gateway, and mounted
- * the same way: the caller is an agent holding a connection token, not
- * a session, so this sits outside the actor and tenant middleware, runs
- * every query by hand on the owner pool filtered by the connection's
- * scope, and answers a missing or bad token with 401 plus resource
- * metadata so Claude and Cursor start OAuth. Tool refusals inside an
- * authenticated call stay the same "not found" the rest of the API
- * speaks.
- *
- * The transport is Streamable HTTP in its stateless shape: each POST
- * carries one JSON-RPC message and is answered with JSON. No session id
- * is issued, so a lost process loses nothing, and GET (the
- * server-initiated stream) answers 405, which the spec allows for a
- * server with nothing to push. The protocol surface is hand-rolled for
- * the same reason the gateway's proxying is: four methods do not earn a
- * protocol dependency.
+ * Bento's own MCP server for outside agents. The caller holds a connection
+ * token, not a session, so this sits outside the actor and tenant middleware
+ * and filters every query by the connection's scope. A bad token gets 401
+ * with resource metadata, which starts OAuth. Stateless: GET answers 405.
  */
 
 const BODY_LIMIT = 1024 * 1024;
@@ -218,13 +205,8 @@ export function mcpEndpointRoutes(ctx: AppContext) {
   }
 
   /**
-   * Bento as an MCP server is beta, so a connection only serves while
-   * the member it acts as is on the flag. The refusal is 404 rather
-   * than the 401 a missing token gets: 401 carries the pointer that
-   * starts OAuth, and sending a host round that loop to a consent page
-   * that will refuse it is worse than saying the endpoint is not there.
-   * It is also what the rest of the codebase answers for beta surfaces
-   * a non-tester must not learn about.
+   * Beta: served only while the member is on the flag. 404, not 401, which
+   * would start an OAuth loop the consent page refuses.
    */
   async function beta(c: Context, conn: ResolvedConnection): Promise<Response | null> {
     return (await connectionOwnerIsBetaTester(ctx, conn.ownerId, conn.organizationId)) ? null : notFound(c);
@@ -246,14 +228,14 @@ export function mcpEndpointRoutes(ctx: AppContext) {
     } catch {
       return c.json(rpcError(null, -32700, "the body is not JSON"), 200);
     }
-    // JSON-RPC batching was removed in the 2025-06-18 revision and no
-    // common client sends one; refusing keeps every response one message.
+    // JSON-RPC batching was removed in the 2025-06-18 revision. Refusing
+    // keeps every response one message.
     if (Array.isArray(message) || typeof message !== "object" || message === null) {
       return c.json(rpcError(null, -32600, "send one JSON-RPC message per request"), 200);
     }
 
-    // Notifications and client-side results carry no id to answer;
-    // accept and drop them, as the stateless shape allows.
+    // Notifications and client-side results carry no id to answer, so they
+    // are accepted and dropped.
     const id = message.id;
     const isRequest = typeof message.method === "string" && (typeof id === "string" || typeof id === "number");
     if (!isRequest) return c.body(null, 202);
@@ -297,8 +279,8 @@ export function mcpEndpointRoutes(ctx: AppContext) {
     }
   });
 
-  // No server-initiated stream and no session to end: a stateless
-  // server answers 405 for both, which Streamable HTTP clients accept.
+  // No server-initiated stream and no session to end: a stateless server
+  // answers 405 for both.
   routes.get("/", async (c) => {
     const conn = await authenticate(c);
     if (!conn) return unauthorized(c);
@@ -319,11 +301,7 @@ export function mcpEndpointRoutes(ctx: AppContext) {
   return routes;
 }
 
-/**
- * Reads the JSON-RPC body, capped while reading, for the same reason
- * the gateway does it this way: content-length is attacker controlled
- * and a chunked body carries none.
- */
+/** Capped while reading: content-length is attacker controlled or absent. */
 async function readBody(c: Context): Promise<string | null> {
   const body = c.req.raw.body;
   if (!body) return "";
@@ -347,11 +325,7 @@ async function readBody(c: Context): Promise<string | null> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/**
- * Runs one tool. Returns undefined for a name this server does not
- * have (a protocol error), and a result with isError for a refusal the
- * calling agent should read and act on.
- */
+/** Runs one tool. Undefined for an unknown name, isError for a refusal. */
 async function callTool(
   ctx: AppContext,
   conn: ResolvedConnection,
@@ -416,15 +390,12 @@ async function createFeature(ctx: AppContext, conn: ResolvedConnection, args: Re
   let started = false;
   let note: string | null = null;
   if (parsed.data.start) {
-    // The Slack-mention path: a plan refusal leaves the card in the
-    // backlog with the reason, rather than failing the create.
+    // A plan refusal leaves the card in the backlog with the reason, rather
+    // than failing the create.
     note = await activationRefusal(ctx, feature);
     if (!note) {
-      // advanceFeature answers null when the project has no stages to
-      // move into, which the console's own advance route refuses with
-      // a 400. Reporting "active" on that answer told the calling
-      // agent its card had started and left it polling a card sitting
-      // in the backlog, so the return decides what is reported.
+      // advanceFeature answers null when the project has no stages, so
+      // "active" is reported only when the card moved.
       const moved = await advanceFeature(ctx, feature.id, "manual", conn.ownerId);
       started = moved !== null;
       if (!moved) note = "this project has no stages yet, so the card is waiting in the backlog";
@@ -522,8 +493,8 @@ async function listFeatures(ctx: AppContext, conn: ResolvedConnection, args: Rec
     : [];
   return toolResult({
     count: rows.length,
-    // Said plainly, the way search_features does: a full page and a
-    // complete board look identical to a caller that cannot see the cap.
+    // A full page and a complete board look identical to a caller that cannot
+    // see the cap.
     truncated: rows.length === parsed.data.limit,
     features: rows.map((row) => ({
       id: row.id,
@@ -537,20 +508,15 @@ async function listFeatures(ctx: AppContext, conn: ResolvedConnection, args: Rec
 }
 
 /**
- * Cards matching words in their title or description, across the
- * connection's whole scope unless one project is named.
- *
- * The scope filter is the join condition rather than a post-filter, so
- * a card in a project this connection cannot reach is never read, let
- * alone returned. Ordered by most recently updated, because someone
- * searching for a card is nearly always looking for the one that moved.
+ * Cards matching words in title or description. The scope filter is the join
+ * condition, so a card out of reach is never read.
  */
 async function searchFeatures(ctx: AppContext, conn: ResolvedConnection, args: Record<string, unknown>) {
   const parsed = searchFeaturesArgs.safeParse(args);
   if (!parsed.success) return toolRefusal(argsProblem(parsed.error));
 
-  // A named project is resolved through the scope first, so asking about
-  // one out of reach reads as not found rather than as no matches.
+  // A named project is resolved through the scope first, so one out of reach
+  // reads as not found, not as no matches.
   let onlyProject: string | undefined;
   if (parsed.data.projectId !== undefined) {
     const project = await projectForConnection(ctx, conn, parsed.data.projectId);
@@ -584,8 +550,8 @@ async function searchFeatures(ctx: AppContext, conn: ResolvedConnection, args: R
   return toolResult({
     query: parsed.data.query,
     matches: rows.length,
-    // Said plainly, because a full page of results and a complete set
-    // look identical to a caller that cannot see the limit.
+    // A full page and a complete set look identical to a caller that cannot
+    // see the limit.
     truncated: rows.length === parsed.data.limit,
     features: rows.map(({ feature, projectName }) => ({
       id: feature.id,
@@ -601,16 +567,11 @@ async function searchFeatures(ctx: AppContext, conn: ResolvedConnection, args: R
   });
 }
 
-/**
- * A search term is data, not pattern syntax: without this a query
- * containing % or _ would match far more than it says, and a trailing
- * backslash would be a malformed pattern.
- */
+/** A search term is data: % and _ are escaped, and so is a backslash. */
 function likeEscape(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-/** The feature when its project is in the connection's scope, else null. */
 async function featureForConnection(ctx: AppContext, conn: ResolvedConnection, featureId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(featureId)) return null;
   const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);

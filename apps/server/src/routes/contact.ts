@@ -13,13 +13,8 @@ const contactBody = z.object({
 });
 
 /**
- * The contact form: an issue report or a feature request, mailed to
- * the address in BENTO_CONTACT_EMAIL.
- *
- * No entity and no tenant data, so there is no access helper here; the
- * actor middleware is the whole check. The sender is looked up rather
- * than taken from the body, so the report cannot claim to be from
- * someone else.
+ * The contact form, mailed to BENTO_CONTACT_EMAIL. The actor middleware is
+ * the whole check. The sender is looked up, never taken from the body.
  */
 export function contactRoutes(ctx: AppContext) {
   const mailer = createMailer(ctx.env);

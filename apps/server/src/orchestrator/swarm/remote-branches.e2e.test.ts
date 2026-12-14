@@ -22,15 +22,8 @@ import { releaseSwarmBranch } from "./release-branch.js";
 import { swarmTaskWorkspaceKey, swarmWorkspaceKey } from "./sandbox.js";
 
 /**
- * A swarm's branches reach the remote as the swarm goes, and the pull
- * requests are opened from them at the end, either one for the swarm
- * or one per task, stacked.
- *
- * Against a bare repository on disk standing in for GitHub, with the
- * checkouts on this host, which is the only way the git half of this
- * runs without a GitHub connection. The machines are the host's
- * worktrees here; a clone driver differs only in where the bundle is
- * exported from.
+ * A swarm's branches reach the remote as it goes, and pull requests open from
+ * them. A bare repository stands in for GitHub; machines are host worktrees.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_remote_branches_test";
@@ -163,7 +156,6 @@ async function swarmOnHost(slug: string) {
   return { swarm: swarm!, tree };
 }
 
-/** A worker's branch cut from the swarm's, with one commit on it. */
 async function workerCommits(swarm: typeof swarms.$inferSelect, title: string, file: string, position: number) {
   const branch = `${swarm.branchName}-${title.toLowerCase()}`;
   const [task] = await db
@@ -253,8 +245,8 @@ test("each landing pushes the swarm's branch and the task's branch in its landed
   const prs = ((await readTask(second.task.id)).flags as { pullRequests?: Record<string, { number: number }> }).pullRequests;
   assert.ok(prs?.[REPO_URL]?.number, "the task records its pull request");
 
-  // The combined pull request still works after the early pushes: its
-  // lease is the commit those pushes recorded, not a stale one.
+  // The combined pull request's lease is the commit the early pushes
+  // recorded.
   opened = [];
   const combined = await publishSwarmCompletion(ctx, await readSwarm(swarm.id), publisher, { remoteUrl: () => remotePath });
   assert.deepEqual(combined.failures, []);
@@ -306,7 +298,6 @@ test("a branch somebody else pushed to is refused rather than forced over", asyn
   await git(theirs, ["push", "--quiet", "origin", swarm.branchName!]);
   const their = await git(theirs, ["rev-parse", "HEAD"]);
 
-  // The swarm moves on and pushes again.
   await writeFile(path.join(tree, "more.ts"), "more\n");
   await git(tree, ["add", "."]);
   await git(tree, ["commit", "--quiet", "-m", "more"]);
@@ -314,11 +305,7 @@ test("a branch somebody else pushed to is refused rather than forced over", asyn
   assert.equal(await remoteHead(swarm.branchName!), their, "their commit is still there");
 });
 
-/**
- * A machine on a clone driver, standing in for a sprite or a Modal box:
- * its checkout is a directory the server can only read by export, and
- * the reap destroys it for good.
- */
+/** A clone driver's machine: read only by export, destroyed for good by a reap. */
 function cloneMachine(checkout: () => string) {
   const destroyed: string[] = [];
   const driver = {
@@ -391,11 +378,8 @@ test("a finished swarm's machine is kept while its branch cannot reach GitHub", 
 });
 
 /**
- * A leaf that never landed (cancelled, failed, or marked done by a
- * person) kept its machine after its swarm was over. On a clone driver
- * that machine is the only copy of whatever the worker committed since
- * its last push, so the swarm's reap pushes the leaf's branch first and
- * keeps the machine when it cannot.
+ * A leaf's clone machine may hold its only unpushed commits, so the swarm's
+ * reap pushes the leaf's branch first and keeps the machine when it cannot.
  */
 test("a leaf's machine goes with its finished swarm only once GitHub holds the leaf's branch", async () => {
   const { swarm } = await swarmOnHost("leaf-reap");
@@ -438,9 +422,8 @@ test("a leaf's machine goes with its finished swarm only once GitHub holds the l
   assert.deepEqual(machine.destroyed, [], "the leaf's machine, the only copy of its commit, is still there");
   assert.equal((await db.select().from(sandboxes).where(eq(sandboxes.id, leaf!.id)))[0]?.status, "ready");
 
-  // The push wakes a hibernated machine to export from it, which moves
-  // the row to a new generation: the reap destroys the machine as it is
-  // after the push, not as it was read before.
+  // The push wakes a hibernated machine, which moves the row to a new
+  // generation: the reap destroys the machine as it is after the push.
   const waking = {
     publisher: {
       ...publisher,
@@ -535,16 +518,10 @@ test("a pull request over a branch GitHub has only part of says so, rather than 
 });
 
 /**
- * The first `git push --force-with-lease` for `branch` is answered the
- * way production answered the reap, then later pushes run real git.
- *
- * `reject-once` leaves the remote untouched. `reject-always` refuses
- * every lease push, which is how a reap that should not push is told
- * apart from one that does. `land-then-reject` performs the push and
- * then reports the rejection, which is a concurrent push of this same
- * commit winning the race. `move-then-reject` points the branch at
- * `moveTo` and reports the rejection, which is some other update
- * landing between the list and the push.
+ * Answers the first `git push --force-with-lease` for `branch`, then runs
+ * real git. `reject-once`: remote untouched. `reject-always`: every lease
+ * push refused. `land-then-reject`: pushed, then rejected (a concurrent push
+ * won). `move-then-reject`: the branch is first moved to `moveTo`.
  */
 async function withLeaseShim(
   branch: string,
@@ -654,8 +631,7 @@ test("a reap whose commit is already on GitHub does not push again", async () =>
 test("a reap push rejected with stale info lists again and then saves the branch", async () => {
   const { swarm, tree } = await finishedOnMachine("reap-stale");
   const machine = cloneMachine(() => tree);
-  // The sandbox row names modal, so the push that records the lease has
-  // to use the same stand-in driver the reap will.
+  // The row names modal, so this push uses the reap's stand-in driver.
   await pushSwarmBranch(machine.ctx, swarm.id, undefined, options);
   await writeFile(path.join(tree, "later.ts"), "later\n");
   await git(tree, ["add", "."]);

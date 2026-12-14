@@ -40,8 +40,8 @@ export async function runUpdate(installationRoot = fileURLToPath(new URL("../", 
       stdio: "inherit",
       env: {
         ...process.env,
-        // Updating always targets this installation and the official stable release,
-        // regardless of overrides left over from a previous install command.
+        // Always targets this installation and the official stable release,
+        // whatever overrides a previous install left.
         BENTO_INSTALL_DIR: root,
         BENTO_BIN_DIR: binDir,
         BENTO_GITHUB_REPO: "danielpang/bento",

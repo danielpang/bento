@@ -5,17 +5,10 @@ import { ModalDriver } from "./modal.js";
 import { sandboxFileExists, writeSandboxFiles } from "./sandbox-files.js";
 
 /**
- * A real Modal sandbox: toolchain image, one agent CLI, a follow stream
- * dropped and read again from byte 0, then hibernate and restore.
- *
- * Not part of `pnpm test`. It costs a machine and needs Modal tokens.
- * Turned on by BENTO_MODAL_E2E=1 and both token vars. A token sitting
- * in the environment for some other reason must not create machines
- * during an ordinary test run. See .github/workflows/modal-e2e.yml.
- *
- * The secret's product name is MODAL_TOKEN_SECRET. A local shell that
- * only has MODAL_SECRET_TOKEN can still run this file. That fallback
- * stays here, not in the driver.
+ * A real Modal sandbox: toolchain image, one agent CLI, a dropped follow
+ * stream read again from byte 0, then hibernate and restore. Outside `pnpm
+ * test`: needs BENTO_MODAL_E2E=1 and both token vars. The MODAL_SECRET_TOKEN
+ * fallback stays here, not in the driver.
  */
 const tokenId = process.env.MODAL_TOKEN_ID;
 const tokenSecret = process.env.MODAL_TOKEN_SECRET || process.env.MODAL_SECRET_TOKEN;
@@ -54,11 +47,9 @@ test(
       assert.equal(version.exitCode, 0, version.stderr);
       assert.ok(version.stdout.trim().length > 0);
 
-      // What a swarm run does before its agent starts: copy the plan
-      // sources in through stdin. The swarm that hung handed over about
-      // 50KB of plan, 67KB as base64, past the 64KB a pipe holds. Each
-      // step has a deadline, so a regression fails here instead of
-      // hanging the job.
+      // A swarm's plan copied in through stdin: 67KB as base64, past the 64KB
+      // a pipe holds. Each step has a deadline, so a regression fails instead
+      // of hanging.
       const plan = Buffer.alloc(50 * 1024, "plan line\n");
       const written = await within(
         3 * 60_000,
@@ -79,10 +70,8 @@ test(
       assert.match(sizes.stdout, new RegExp(`${plan.length} /workspace/.bento/plan/1-index.html`));
       assert.equal(await sandboxFileExists(driver, handle, written[1]!), true);
 
-      // The shape of the hang itself: stdin fed to a command that is not
-      // there. Nothing reads the pipe, and the feeder must give up when
-      // the command's exit is written rather than wait for the input to
-      // drain.
+      // Stdin fed to a command that is not there: the feeder must give up
+      // when the exit is written, not wait for the input to drain.
       const missing = await within(
         3 * 60_000,
         "feeding stdin to a missing command",
@@ -122,8 +111,8 @@ test(
       assert.match(rest.stdout, /beta/);
       assert.equal(rest.exitCode, 0);
 
-      // The leftover agent check: an attach by command alone finds a
-      // running process, aborting it stops it, and then nothing is found.
+      // The leftover agent check: an attach by command alone finds a running
+      // process, and aborting it stops it.
       const leftover = driver.exec(handle, ["sh", "-c", "echo up; sleep 300"])[Symbol.asyncIterator]();
       for (;;) {
         const next = await leftover.next();
@@ -159,7 +148,6 @@ test(
   },
 );
 
-/** Fails with `label` when `promise` has not settled after `ms`, instead of hanging the job. */
 async function within<T>(ms: number, label: string, promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {

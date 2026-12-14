@@ -68,7 +68,6 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   );
 }
 
-/** A field that filters as it is typed. Escape clears it, as on the board. */
 function ArtifactSearchField({
   value,
   onChange,
@@ -81,7 +80,6 @@ function ArtifactSearchField({
   onChange: (next: string) => void;
   label: string;
   placeholder: string;
-  /** The count the query leaves, shown and announced while searching. */
   status: string;
   className?: string;
 }) {
@@ -124,7 +122,6 @@ function ArtifactSearchField({
   );
 }
 
-/** A drawing of what a diagram or a page looks like, for tiles whose newest artifact is one. */
 function TileSketch({ kind }: { kind: string }) {
   if (kind === "mermaid") {
     return (
@@ -187,10 +184,6 @@ function TilePreview({ client, card }: { client: BentoClient; card: ProjectArtif
   return <TileSketch kind={preview.kind} />;
 }
 
-/**
- * The divider between the file list and the reader. Drag it, use the
- * arrow keys on it, or double click it to go back to the default.
- */
 function PaneDivider({
   width,
   splitRef,

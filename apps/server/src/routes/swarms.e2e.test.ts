@@ -45,14 +45,7 @@ import { archiveReapsSandboxes, checkpointSwarmSandboxes } from "../orchestrator
 import { RUNNER_PROJECT_REFUSAL, defaultWorkerIsolation } from "./swarms.js";
 import { minimalPdf, ONE_PIXEL_PNG, scannedPdf } from "../orchestrator/swarm/plan-sources.fixtures.js";
 
-/**
- * The swarm routes, driven as a client drives them.
- *
- * Local mode, because that is where both gates collapse and the routes
- * themselves are what is being checked; the foreign tenant refusals are
- * in auth.e2e.test.ts's matrix, where there are two tenants to refuse
- * between.
- */
+/** The swarm routes in local mode. Tenant refusals are in auth.e2e.test.ts. */
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_routes_test";
@@ -62,7 +55,6 @@ let ctx: AppContext;
 let app: ReturnType<typeof createApp>;
 let db: Db;
 let projectId: string;
-/** The project's repository on disk, for the route that reads git. */
 let repoDir: string;
 /** Jobs the routes queued, instead of a real pg-boss. */
 let queued: { queue: string; data: unknown; options?: unknown }[];
@@ -86,7 +78,7 @@ before(async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "bento-swarm-data-"));
   const env = loadEnv({
     BENTO_MODE: "local",
-    // Swarms are beta: started with beta features on, as the desktop app does.
+    // Started with beta features on, as the desktop app does.
     BENTO_BETA_FEATURES: "true",
     DATABASE_URL: testUrl,
     BENTO_DATA_DIR: dataDir,
@@ -96,8 +88,8 @@ before(async () => {
   const pool = createPool(testUrl);
   statements = [];
   const query = pool.query.bind(pool);
-  // Counted rather than mocked: the streams rule is about how many
-  // statements a stream runs, and only the pool knows.
+  // Counted rather than mocked: only the pool knows how many statements a
+  // stream runs.
   (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
     const first = args[0];
     statements.push(typeof first === "string" ? first : String((first as { text?: string })?.text ?? ""));
@@ -182,11 +174,7 @@ async function createSwarm(overrides: Record<string, unknown> = {}) {
   return (await res.json()) as { id: string; slug: string; status: string; branchName: string; plannerRunId: string };
 }
 
-/**
- * The swarm's planner, as it is once its agent is actually away: the
- * row in the running status, this process holding its abort handle, and
- * its sandbox holding a gateway token for Bento's own swarm tools.
- */
+/** A running planner: its row, its abort handle, and a gateway token. */
 async function plannerAtWork(swarmId: string) {
   const [run] = await db.select().from(agentRuns).where(eq(agentRuns.swarmId, swarmId));
   await db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, run!.id));
@@ -203,11 +191,7 @@ async function plannerAtWork(swarmId: string) {
   return { run: run!, controller, token };
 }
 
-/**
- * One tool call, made the way the agent makes it: through the gateway,
- * with the run's bearer token and nothing else. A dead grant is a 404
- * there, the same answer as a token that never existed.
- */
+/** One tool call through the gateway with the run's token. A dead grant is a 404. */
 async function callSwarmTool(token: string, name: string, args: Record<string, unknown>) {
   const res = await app.request(`/api/mcp-gateway/${BENTO_SWARM_SERVER_ID}`, {
     method: "POST",
@@ -219,8 +203,6 @@ async function callSwarmTool(token: string, name: string, args: Record<string, u
 
 const tasksOf = async (swarmId: string) =>
   await db.select().from(swarmTasks).where(eq(swarmTasks.swarmId, swarmId));
-
-/* ---------------------------------------------------------------- */
 
 test("creating a swarm plans it, and puts a planner to work at once", async () => {
   const swarm = await createSwarm();
@@ -398,7 +380,6 @@ test("work starts only once there is a plan to work", async () => {
   assert.equal((await tasksOf(swarm.id)).find((task) => task.id === later!.id)?.status, "assigned");
   assert.ok(queued.some((job) => job.queue === "swarm.tick"), "the newly approved work wakes the coordinator");
 
-  // A cancelled node is not a plan.
   const other = await createSwarm({ title: "Other" });
   await db.insert(swarmTasks).values({ swarmId: other.id, title: "withdrawn", status: "cancelled" });
   assert.equal((await post(`/api/swarms/${other.id}/start`)).status, 409);
@@ -566,7 +547,6 @@ test("the swarm reads back with its plan, and the strip reads back with its numb
   assert.equal(strip.length, 1);
   assert.deepEqual(strip[0]!.counts, { tasks: 3, done: 1, attention: 1 });
 
-  // A project that is not there is not a filter, it is a 404.
   assert.equal((await app.request("/api/swarms?projectId=11111111-1111-1111-1111-111111111111")).status, 404);
 });
 
@@ -651,16 +631,7 @@ test("a finished swarm releases only a clean worktree and keeps its branch", asy
 });
 
 test("the merge queue is still visible on a swarm with more landings than the cap", async () => {
-  /**
-   * A long swarm, which is the shape that made this blind.
-   *
-   * position is monotonic per acceptance, so one capped query ordered
-   * by position hands back the oldest rows: a swarm on its twenty first
-   * leaf sent twenty landings that had already finished and left out
-   * the branch that was actually landing and the conflict somebody
-   * opened the panel to find. The panel then drew "one branch at a
-   * time" over a queue whose front it could not see.
-   */
+  /** One capped query ordered by position once hid the branch that was landing. */
   const swarm = await createSwarm();
   for (let index = 0; index < 22; index += 1) {
     const [task] = await db
@@ -759,15 +730,7 @@ test("pausing and resuming are a person's, and resuming wakes the reconciler", a
   assert.equal((await readSwarm(swarm.id)).budgetUsd, null);
 });
 
-/**
- * Stopping a swarm stops its agents, which is the whole of what the
- * button means.
- *
- * Setting the swarm's status and leaving the runs alone was cosmetic:
- * the planner kept working, kept calling these tools on a plan the
- * person had already stopped, and kept spending. So the assertion here
- * is not that a row changed but that the agent can no longer act.
- */
+/** Asserts the agent can no longer act, not just that the status changed. */
 test("cancelling a swarm stops the agents working in it, and their tools with them", async () => {
   const swarm = await createSwarm();
   const { run, controller, token } = await plannerAtWork(swarm.id);
@@ -775,7 +738,6 @@ test("cancelling a swarm stops the agents working in it, and their tools with th
   assert.equal(await callSwarmTool(token, "create_task", { title: "before" }), 200);
   assert.equal((await tasksOf(swarm.id)).length, 1, "the planner could act while the swarm was running");
 
-  // A run that ended before the stop is somebody else's ending.
   const endedAt = new Date("2026-01-01T00:00:00.000Z");
   const [finished] = await db
     .insert(agentRuns)
@@ -810,11 +772,7 @@ test("cancelling a swarm stops the agents working in it, and their tools with th
   assert.equal(untouched!.endedAt?.getTime(), endedAt.getTime(), "and its ending did not move");
 });
 
-/**
- * Pausing is the other decision, and it is deliberately the gentler
- * one: a worker mid task finishes and reports. Pinned here because the
- * cancel above is a stop, and the two must not converge by accident.
- */
+/** Pausing lets a worker mid task finish. It must not converge with cancel. */
 test("pausing lets the agent in flight finish", async () => {
   const swarm = await createSwarm();
   const { run, controller, token } = await plannerAtWork(swarm.id);
@@ -826,7 +784,7 @@ test("pausing lets the agent in flight finish", async () => {
   assert.equal(await callSwarmTool(token, "create_task", { title: "finishing up" }), 200, "and it can still report");
 });
 
-/** A queue nothing will ever serve is not a queue, it is a lie. */
+/** Nothing will ever serve a cancelled swarm's queue. */
 test("a cancelled swarm's landings are not left queued", async () => {
   const swarm = await createSwarm();
   const [a, b, c, d] = await db
@@ -860,12 +818,7 @@ test("a cancelled swarm's landings are not left queued", async () => {
   assert.equal(byTask.get(a!.id)!.status, "landed", "and what already landed keeps its ending");
 });
 
-/**
- * Deletion refuses while agents are working (the run would keep going
- * in its sandbox with nothing left to report to), so the way to delete
- * a live swarm is to stop it first. That only works if stopping it
- * really stops the runs, which is what this walks: cancel, then delete.
- */
+/** Deletion refuses while agents are working, so this walks cancel, then delete. */
 test("a stopped swarm can then be deleted, agents and all", async () => {
   const swarm = await createSwarm();
   await plannerAtWork(swarm.id);
@@ -879,15 +832,7 @@ test("a stopped swarm can then be deleted, agents and all", async () => {
   assert.equal((await db.select().from(swarms).where(eq(swarms.id, swarm.id))).length, 0);
 });
 
-/**
- * Where a swarm is in its life is not a field a client sets.
- *
- * Every rule about it (a plan to start, and refusing a swarm that is
- * over) lives on the lifecycle routes, so a status accepted on the
- * general update would be a second door past all of them: PATCH
- * {status: "running"} used to resurrect a stopped swarm and set the
- * reconciler going on it again.
- */
+/** PATCH {status: "running"} once resurrected a stopped swarm. */
 test("status and the original goal cannot be patched onto a swarm", async () => {
   const swarm = await createSwarm();
   await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Cart page" });
@@ -908,13 +853,11 @@ test("status and the original goal cannot be patched onto a swarm", async () => 
   assert.equal(changedGoal.status, 400, "follow-up work goes through reopen instead");
   assert.equal((await readSwarm(swarm.id)).goal, "make it work", "the request the swarm was created from is history");
 
-  // The door that does move a swarm keeps its own refusals.
   const restarted = await post(`/api/swarms/${swarm.id}/start`);
   assert.equal(restarted.status, 409);
   assert.match(((await restarted.json()) as { error: string }).error, /cancelled/);
   assert.equal((await post(`/api/swarms/${swarm.id}/pause`)).status, 409, "nor is there anything to pause");
 
-  // A rename is still a rename.
   assert.equal((await patch(`/api/swarms/${swarm.id}`, { title: "Renamed" })).status, 200);
   assert.equal((await readSwarm(swarm.id)).title, "Renamed");
 });
@@ -939,7 +882,6 @@ test("a message waits for the planner rather than starting a second one", async 
   const listed = (await (await app.request(`/api/swarms/${swarm.id}/messages`)).json()) as { text: string }[];
   assert.deepEqual(listed.map((row) => row.text), ["use Stripe"]);
 
-  // A task from another swarm is not this swarm's to address.
   const other = await createSwarm({ title: "Other" });
   const [foreign] = await db.insert(swarmTasks).values({ swarmId: other.id, title: "theirs" }).returning();
   const refused = await post(`/api/swarms/${swarm.id}/messages`, { text: "hi", taskId: foreign!.id });
@@ -1026,23 +968,17 @@ test("the stream queries at setup and then never again", async () => {
   const decoder = new TextDecoder();
 
   /**
-   * Two reads, and no more: the swarm and the project it hangs off
-   * (together the access check). The beta gate reads local Bento's
-   * startup flag, which costs no query. Pinned exactly, because the number that matters is what
-   * happens after: a stream that queried anything on a timer would hold
-   * a pooled connection for the length of a swarm, which is what the
-   * card stream was fixed for.
+   * Exactly two reads at setup (the access check). A stream must never query
+   * on a timer.
    */
   const setup = statements.filter((sql) => /select/i.test(sql)).length;
   assert.equal(setup, 2, `the stream ran ${setup} statements at setup, not 2:\n${statements.join("\n")}`);
 
-  // Events reach it off the bus, and cost nothing.
   ctx.bus.emitBoardEvent({ type: "swarm_updated", projectId, swarmId: swarm.id, status: "running" });
   const first = decoder.decode((await reader.read()).value);
   assert.match(first, /event: swarm_event/);
   assert.match(first, /"status":"running"/);
 
-  // Another swarm's event is not this stream's business.
   ctx.bus.emitBoardEvent({
     type: "swarm_task_updated",
     projectId,
@@ -1063,15 +999,9 @@ test("the stream queries at setup and then never again", async () => {
   await reader.cancel().catch(() => {});
 });
 
-/* ---------------------------------------------------------------- *
- * Finishing a leaf by hand.                                        *
- * ---------------------------------------------------------------- */
+/* Finishing a leaf by hand. */
 
-/**
- * A plan node over two leaves, which is the smallest tree where a
- * rollup is visible: finishing both children has to move the parent,
- * and finishing one must not.
- */
+/** A plan node over two leaves, the smallest tree with a visible rollup. */
 async function treeOf(swarmId: string) {
   const [plan] = await db
     .insert(swarmTasks)
@@ -1147,8 +1077,7 @@ test("marking a leaf done stops the agent still working it", async () => {
   const [after] = await db.select().from(agentRuns).where(eq(agentRuns.id, worker!.id));
   assert.equal(after!.status, "cancelled", "an agent working a task the board calls done is spending for nobody");
   assert.equal(controller.signal.aborted, true, "and it was interrupted, not only marked");
-  // The task keeps no pointer at a run that is over: the drawer reads
-  // this to decide whether anything is on the node.
+  // The drawer reads assignedRunId to decide whether anything is on the node.
   assert.equal((await readTask(tree.first.id)).assignedRunId, null);
 });
 
@@ -1208,17 +1137,9 @@ async function readSwarm(id: string) {
   return row!;
 }
 
-/* ---------------------------------------------------------------- *
- * One node, opened.
- * ---------------------------------------------------------------- */
+/* One node, opened. */
 
-/**
- * The project's checkout, for the tests that need git to answer.
- *
- * The fixture already has that repository, so this only adds one when
- * a test removed it. A second row named "app" would collide with the
- * unique name.
- */
+/** Adds the repository only if a test removed it: the name "app" is unique. */
 async function withRepository<T>(run: () => Promise<T>): Promise<T> {
   const [existing] = await db
     .select({ id: repositories.id })
@@ -1238,12 +1159,7 @@ async function withRepository<T>(run: () => Promise<T>): Promise<T> {
 }
 
 test("a node answers with the commits its trailer names and the history it has", async () => {
-  /**
-   * The commits are found through the `Bento-Task` trailer rather than
-   * through a column, which is what makes them survive the rebase a
-   * landing performs. So the test writes a real commit with a real
-   * trailer on a real branch and asks the route for it.
-   */
+  /** Commits are found by the `Bento-Task` trailer, so this writes a real one. */
   const swarm = await createSwarm();
   const [task] = await db
     .insert(swarmTasks)
@@ -1301,12 +1217,7 @@ test("a node of another swarm is not this swarm's to read", async () => {
 });
 
 test("a message to a node is queued against that node, and is refused for a node that is not there", async () => {
-  /**
-   * The composer in the node drawer sends here. The row carries the
-   * task, which is what keeps it out of the planner's wake: the planner
-   * is woken by messages addressed to the plan, and this one is for
-   * whichever agent works the leaf next.
-   */
+  /** The row carries the task, which keeps it out of the planner's wake. */
   const swarm = await createSwarm();
   const [task] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Totals" }).returning();
 
@@ -1326,12 +1237,7 @@ test("a message to a node is queued against that node, and is refused for a node
 });
 
 test("a node's messages are handed to one run, oldest first, and never twice", async () => {
-  /**
-   * The other end of the composer. A message that stayed queued after
-   * an agent read it would be shown to the next one as well, which on
-   * a leaf that keeps being sent back is the same note every time; and
-   * one handed to two runs would be two agents acting on it.
-   */
+  /** A read message must not stay queued, nor be handed to two runs. */
   const swarm = await createSwarm();
   const [task] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Totals" }).returning();
   const [other] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Elsewhere" }).returning();
@@ -1360,14 +1266,7 @@ test("a node's messages are handed to one run, oldest first, and never twice", a
 });
 
 test("a local install's swarm runs its agents in worktrees, two at a time", async () => {
-  /**
-   * The shape is written onto the swarm rather than read off the
-   * driver every time a run starts. A container per worker is a
-   * container on the machine somebody is also using, which is why a
-   * local install wants worktrees and two of them; recording it is
-   * what stops that shape changing under a swarm if the install later
-   * joins a team.
-   */
+  /** The isolation shape is recorded on the swarm, so it cannot change later. */
   const swarm = await readSwarm((await createSwarm({ title: "Shape" })).id);
   assert.equal(swarm.workerIsolation, "worktree");
   assert.equal(swarm.maxWorkers, 2);
@@ -1419,7 +1318,6 @@ test("a swarm is created with its run settings, and they can be changed after", 
   });
   assert.equal(strangerJudge.status, 404, "an agent that is not the team's reads as not there");
 
-  // The same for the agents themselves, on the way in and afterwards.
   const stranger = "00000000-0000-4000-8000-000000000001";
   for (const field of ["plannerProfileId", "workerProfileId"]) {
     const res = await app.request(`/api/swarms/${created.id}`, {
@@ -1448,15 +1346,7 @@ test("a swarm's workers go where the driver can put them", () => {
   assert.equal(defaultWorkerIsolation("multi", "clone"), "sandbox");
 });
 
-/**
- * A refusal that leaves a swarm behind is worse than a refusal.
- *
- * The plan question used to be asked at the planner's door, which is
- * after the swarm row is written: a team over its limit got a 402 and
- * a swarm nobody had asked for, in the planning state, with no planner
- * and no way to start one. The allowance is asked first now, and the
- * door asks again for the run itself.
- */
+/** The plan is asked before the swarm row is written. */
 test("a team over its plan is told before a swarm is written, not after", async () => {
   await ctx.pool.query(
     `insert into identity.organization (id,name,slug) values ('org-a','A','org-a') on conflict do nothing`,
@@ -1498,14 +1388,6 @@ test("a team over its plan is told before a swarm is written, not after", async 
   }
 });
 
-/**
- * A swarm's own machine outlives everything else it has.
- *
- * Its planner and its coordinator work in one sprite from before the
- * plan exists until the last leaf lands, and a sprite is billed for as
- * long as it exists rather than for as long as it is used. Stopping a
- * swarm is the moment nothing will work in it again.
- */
 test("stopping a swarm hands its own machine to the reaper", async () => {
   const swarm = await createSwarm();
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.swarmId, swarm.id));
@@ -1519,16 +1401,8 @@ test("stopping a swarm hands its own machine to the reaper", async () => {
   );
 });
 
-/* ---------------------------------------------------------------- *
- * The node controls: retry, cancel, split, reassign, and editing the
- * description that made the retry worth doing.
- * ---------------------------------------------------------------- */
+/* The node controls: retry, cancel, split, reassign, and editing the description. */
 
-/**
- * The whole point of retrying: the leaf goes back in the queue with the
- * attempt that failed cleared off it, and the reconciler is what puts a
- * new agent on it.
- */
 test("retrying a leaf puts it back in the queue and clears the attempt that failed", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -1691,9 +1565,8 @@ test("retrying a failed merge queue entry keeps the worker's accepted work", asy
 });
 
 test("a merge queue entry whose leaf the planner accepted again can be retried", async () => {
-  // Production's shape: the landing failed, the planner retried the leaf
-  // and accepted the new report, and the leaf stayed "working". The
-  // retry used to answer that there was no failed entry to retry.
+  // Production's shape: the landing failed, the planner retried the leaf and
+  // accepted the new report, and the leaf stayed "working".
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.swarmId, swarm.id));
@@ -1745,13 +1618,11 @@ test("a leaf can be started over whatever it is stuck in, and leaves the merge q
   const [after] = await db.select().from(swarmLandings).where(eq(swarmLandings.id, landing!.id));
   assert.equal(after!.status, "cancelled", "the discarded branch is not landed");
 
-  // A leaf whose agent is still on it starts over too.
   await db.update(swarmTasks).set({ status: "working", flags: {} }).where(eq(swarmTasks.id, tree.first.id));
   const working = await post(`/api/swarms/${swarm.id}/tasks/${tree.first.id}/retry`, { fresh: true });
   assert.equal(working.status, 200, await working.clone().text());
 });
 
-/** A worker run on one leaf, in an active status. */
 async function workerOn(swarmId: string, taskId: string, status: "queued" | "running" = "running") {
   const [run] = await db.insert(agentRuns).values({
     type: "swarm", swarmId, swarmTaskId: taskId, role: "worker",
@@ -1793,9 +1664,8 @@ test("a task's detail says how long its working agent has been silent", async ()
 const landingOf = async (id: string) => (await db.select().from(swarmLandings).where(eq(swarmLandings.id, id)))[0]!;
 
 test("a plain retry takes the old attempt's branch out of the merge queue too", async () => {
-  // An accepted leaf whose branch is queued, retried in the same sandbox:
-  // the queued row used to stay, land the old branch, and mark the task
-  // done under the new worker.
+  // An accepted leaf whose branch is queued, retried in the same sandbox: the
+  // queued row must not stay and land the old branch.
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.swarmId, swarm.id));
@@ -1917,7 +1787,7 @@ test("a leaf of a failed swarm can be split", async () => {
 test("the merge queue retry is refused only by an agent on its own task, and requeues the entry fresh", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
-  // The planner the failure woke is working: that used to refuse the retry.
+  // A working planner woken by the failure must not refuse the retry.
   const { run: planner } = await plannerAtWork(swarm.id);
   await db.update(swarmTasks).set({
     status: "failed", attention: "conflict", report: "done", flags: { accepted: true, conflict: "CONFLICT in a.ts" },
@@ -1934,8 +1804,7 @@ test("the merge queue retry is refused only by an agent on its own task, and req
   const node = await (await app.request(`/api/swarms/${swarm.id}/tasks/${tree.first.id}`)).json() as { task: { canRetryLanding: boolean } };
   assert.equal(node.task.canRetryLanding, true, "the drawer's own route says the same");
 
-  // An agent on this task does refuse it, in its own words, and the
-  // tree says so before anybody presses the button.
+  // An agent on this task does refuse it, and the tree says so beforehand.
   const worker = await workerOn(swarm.id, tree.first.id, "queued");
   const busy = await post(`/api/swarms/${swarm.id}/tasks/${tree.first.id}/landing/retry`);
   assert.equal(busy.status, 409);
@@ -2034,7 +1903,6 @@ test("retrying a worker cannot bypass a plan limit pause", async () => {
   assert.equal((await readSwarm(swarm.id)).pausedReason, "plan_limit");
 });
 
-/** Retrying replaces the agent, so the one that is there stops first. */
 test("retrying a leaf that still has an agent on it stops that agent", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2062,7 +1930,6 @@ test("retrying a leaf that still has an agent on it stops that agent", async () 
   assert.equal((await readTask(tree.first.id)).status, "assigned");
 });
 
-/** A plan node is worked through its children, so there is nothing to retry. */
 test("a plan node is not a person's to retry", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2080,17 +1947,7 @@ test("a landed leaf cannot be retried into a branch already merged", async () =>
   assert.equal((await readTask(tree.first.id)).status, "done");
 });
 
-/**
- * A retry that is refused has to leave everything where it was.
- *
- * The planner's own cancel deliberately lets a worker finish its turn,
- * so a cancelled leaf can still have an agent on it for a while. Open
- * a swarm just before that happens, press Retry just after, and the
- * route answered "this task was cancelled, nothing changed" having
- * already destroyed the run and abandoned its branch. Refusing is
- * something a route decides before it touches anything, which is how
- * split has always done it.
- */
+/** A refused retry must not have already stopped the worker on a cancelled leaf. */
 test("a retry that is refused does not stop the agent first", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2108,7 +1965,6 @@ test("a retry that is refused does not stop the agent first", async () => {
     .returning();
   const controller = new AbortController();
   ctx.running.set(run!.id, controller);
-  // The planner cancelled the leaf, and its worker is finishing its turn.
   await db
     .update(swarmTasks)
     .set({ status: "cancelled", assignedRunId: run!.id })
@@ -2121,10 +1977,7 @@ test("a retry that is refused does not stop the agent first", async () => {
   assert.equal(untouched!.status, "running", "and the agent is still working its branch");
 });
 
-/**
- * Cancelling takes the subtree, the same rule the planner's own tool
- * follows, because both call the same function.
- */
+/** Cancelling takes the subtree, the same function the planner's tool calls. */
 test("cancelling a plan node cancels everything under it and stops its agents", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2158,7 +2011,6 @@ test("splitting a leaf turns it into a plan node with the tasks it should have b
   assert.equal(children.every((task) => task.status === "open"), true, "none of them is started");
 });
 
-/** Splitting a leaf an agent is on would orphan the work it is doing. */
 test("a leaf being worked is not split out from under its agent", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2171,10 +2023,6 @@ test("a leaf being worked is not split out from under its agent", async () => {
   assert.equal((await res.json()).code, "CANNOT_SPLIT");
 });
 
-/**
- * Reassigning writes the agent on the node, so the next spawn uses it
- * and every other leaf keeps the swarm's own worker.
- */
 test("reassigning a leaf puts a different agent on that leaf alone", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2190,8 +2038,7 @@ test("reassigning a leaf puts a different agent on that leaf alone", async () =>
   assert.equal((await readTask(tree.first.id)).agentProfileId, stronger!.id);
   assert.equal((await readTask(tree.second.id)).agentProfileId, null, "and its sibling is untouched");
 
-  // Reassigning does not start anything: a leaf waiting its turn keeps
-  // its place, and the retry is what pushes it.
+  // Reassigning does not start anything.
   assert.equal((await readTask(tree.first.id)).status, tree.first.status);
 
   const back = await post(`/api/swarms/${swarm.id}/tasks/${tree.first.id}/reassign`, { agentProfileId: null });
@@ -2199,7 +2046,6 @@ test("reassigning a leaf puts a different agent on that leaf alone", async () =>
   assert.equal((await readTask(tree.first.id)).agentProfileId, null, "and it can be put back on the swarm's own");
 });
 
-/** An agent id nobody can reach is not an agent this swarm can run. */
 test("a leaf cannot be reassigned to an agent that is not there", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2209,11 +2055,6 @@ test("a leaf cannot be reassigned to an agent that is not there", async () => {
   assert.equal(res.status, 404);
 });
 
-/**
- * The half of "edit before retry" that is not the retry. A leaf that
- * failed because its description was wrong fails again against the same
- * description.
- */
 test("a task's description can be corrected, and its status cannot", async () => {
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
@@ -2232,14 +2073,7 @@ test("a task's description can be corrected, and its status cannot", async () =>
   assert.equal((await readTask(tree.first.id)).status, tree.first.status);
 });
 
-/**
- * Raising a budget has to wake the reconciler, or it does nothing.
- *
- * A swarm that spent its budget is stopped rather than slowed, and
- * money coming back is a person's decision rather than an event
- * anything fires on: without a tick from here, the swarm would sit at
- * budget_exhausted with a budget it was no longer over.
- */
+/** Nothing else fires when a budget is raised, so the route must tick. */
 test("raising the budget wakes the swarm, and the planner's warning is due again", async () => {
   const swarm = await createSwarm();
   await db
@@ -2260,14 +2094,7 @@ test("raising the budget wakes the swarm, and the planner's warning is due again
   );
 });
 
-/**
- * The clock's ending gets what the budget's ending got.
- *
- * Both are ceilings a person raises to reopen, and only one of them was
- * wired for it. Raising the time limit changed a column and woke
- * nothing, and the console offers Resume on a timed out swarm, so the
- * button was there and the swarm stayed exactly where it was.
- */
+/** The same for the time limit: raising it must wake a timed out swarm. */
 test("raising the time limit wakes the swarm the clock stopped", async () => {
   const swarm = await createSwarm();
   await db
@@ -2284,10 +2111,7 @@ test("raising the time limit wakes the swarm the clock stopped", async () => {
   );
 });
 
-/**
- * The Spend page lists every swarm's spend, for everyone: the Swarms
- * tab is shown to everyone, so there is nothing left to hide.
- */
+/** The Spend page lists every swarm's spend, for everyone. */
 test("the spend page lists swarms whatever the beta flag says", async () => {
   const swarm = await createSwarm();
   await db
@@ -2307,17 +2131,7 @@ test("the spend page lists swarms whatever the beta flag says", async () => {
 });
 
 test("a swarm somebody moved says so on the bus, so every other viewer hears it", async () => {
-  /**
-   * The routes wrote their rows and said nothing.
-   *
-   * The console masked it, because it refetches after its own action,
-   * so it looked right as long as it was the only viewer. A second
-   * tab, a teammate watching the same swarm, and `bento swarm watch`
-   * in a terminal all heard nothing at all: stopping a swarm from one
-   * window left it reading as running on every other screen until some
-   * unrelated tick happened to fire. Found by running the terminal
-   * against a live server, which is the only place it shows.
-   */
+  /** Every route that moves a swarm must emit a board event for other viewers. */
   const swarm = await createSwarm();
   const heard: { type: string; status?: string }[] = [];
   const stop = ctx.bus.onBoardEvent(projectId, (event) => {
@@ -2350,8 +2164,7 @@ test("reopening a finished swarm adds a follow up subtree and says so on the bus
   const swarm = await createSwarm();
   await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Leaf", status: "done" });
   await db.update(swarms).set({ status: "done" }).where(eq(swarms.id, swarm.id));
-  // The planner this swarm was created with has settled by the time a
-  // real swarm is done, and the reopen route refuses while one has not.
+  // The reopen route refuses while the planner has not settled.
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.swarmId, swarm.id));
 
   const heard: string[] = [];
@@ -2432,8 +2245,7 @@ test("a swarm's artifacts are listed by the swarm, and served by the artifact ro
   assert.equal(listed[0]!.path, "docs/plan.md");
   assert.equal(listed[0]!.kind, "markdown");
 
-  // And the bytes come from the artifact routes, under the rules that
-  // keep agent output from ever running as the console.
+  // The bytes come from the artifact routes, under their rules.
   const content = await app.request(`/api/artifacts/${artifact!.id}/content`);
   assert.equal(content.status, 200);
   assert.equal(content.headers.get("content-security-policy"), "sandbox");
@@ -2441,11 +2253,8 @@ test("a swarm's artifacts are listed by the swarm, and served by the artifact ro
   assert.equal(await content.text(), "# Hi\n");
 });
 
-/* ---------------------------------------------------------------- *
- * Putting a swarm away, and taking it out again.
- * ---------------------------------------------------------------- */
+/* Putting a swarm away, and taking it out again. */
 
-/** A machine this swarm holds, as the executor records one. */
 async function sandboxFor(swarmId: string, externalId = "bento-swarm-1") {
   const [row] = await db
     .insert(sandboxes)
@@ -2455,12 +2264,7 @@ async function sandboxFor(swarmId: string, externalId = "bento-swarm-1") {
 }
 
 test("pausing a swarm checkpoints the machines it holds", async () => {
-  /**
-   * A paused swarm is one nobody is working in and everybody is still
-   * paying for. The machine stays, because a person means to come
-   * back to it, and the point of the checkpoint is that coming back
-   * starts from where it stopped rather than from a fresh clone.
-   */
+  /** A paused swarm keeps its machine. */
   const swarm = await createSwarm();
   const box = await sandboxFor(swarm.id);
   const asked: { externalId: string; label: string }[] = [];
@@ -2511,13 +2315,7 @@ test("a snapshot that fails leaves the row alone rather than failing the pause",
 });
 
 test("archiving a finished swarm reaps its machine, and archiving a live one does not", async () => {
-  /**
-   * Putting a swarm away is a person saying they are finished with it,
-   * and a machine kept for a swarm nobody will open again is pure
-   * cost. But somebody tidying their strip while a swarm still runs is
-   * not saying that, and destroying a machine an agent is working in
-   * would leave a branch nobody chose.
-   */
+  /** Archiving reaps a finished swarm's machine, never one still being worked in. */
   const live = await createSwarm();
   assert.equal(archiveReapsSandboxes({ status: "running" }), false);
   assert.equal(archiveReapsSandboxes({ status: "planning" }), false);
@@ -2546,8 +2344,6 @@ test("archiving a finished swarm reaps its machine, and archiving a live one doe
     immediate: true,
   });
 
-  // And restoring it simply takes it out again: the next run
-  // provisions a machine the way the first one appeared.
   queued.length = 0;
   await patch(`/api/swarms/${live.id}`, { archived: false });
   const [restored] = await db.select().from(swarms).where(eq(swarms.id, live.id));
@@ -2555,19 +2351,10 @@ test("archiving a finished swarm reaps its machine, and archiving a live one doe
   assert.equal(queued.filter((job) => job.queue === "sandbox.reap").length, 0);
 });
 
-/* ---------------------------------------------------------------- *
- * Adding a task by hand.
- * ---------------------------------------------------------------- */
+/* Adding a task by hand. */
 
 test("a person can add a task, and the planner is told and can object", async () => {
-  /**
-   * The tree is an agent's to fill in and a person's to correct. A
-   * task added by hand goes in ready to be worked, because somebody
-   * who adds one has decided it needs doing and leaving it open would
-   * be the planner overruling them by inaction. What keeps that
-   * honest is the notice: the planner hears about it and can cancel
-   * it, which is a decision somebody can see.
-   */
+  /** A task added by hand goes in assigned, and the planner is told. */
   const swarm = await createSwarm();
   const tree = await treeOf(swarm.id);
 
@@ -2612,8 +2399,7 @@ test("a task added at the top of the plan needs no parent, and a foreign node is
   assert.equal(top.status, 201);
   assert.equal(((await top.json()) as { parentId: string | null }).parentId, null);
 
-  // A node from another swarm reads as not there rather than as one
-  // this caller may add work under.
+  // A node from another swarm reads as not there.
   const other = await createSwarm({ title: "Another" });
   const otherTree = await treeOf(other.id);
   const foreign = await post(`/api/swarms/${swarm.id}/tasks`, {
@@ -2648,11 +2434,8 @@ test("finished work cannot be changed without reopening the swarm", async () => 
   }
 });
 
-/* ---------------------------------------------------------------- *
- * A plan the person already has.
- * ---------------------------------------------------------------- */
+/* A plan the person already has. */
 
-/** One tool call through the gateway, unwrapped to the text the agent reads. */
 async function swarmToolText(token: string, name: string, args: Record<string, unknown> = {}) {
   const res = await app.request(`/api/mcp-gateway/${BENTO_SWARM_SERVER_ID}`, {
     method: "POST",
@@ -2663,7 +2446,6 @@ async function swarmToolText(token: string, name: string, args: Record<string, u
   return { status: res.status, text: body.result?.content?.[0]?.text ?? "", isError: body.result?.isError === true };
 }
 
-/** A page of our own to point a swarm at. */
 async function servePage(html: string, status = 200): Promise<{ url: string; close: () => Promise<void> }> {
   const server = createServer((_req, res) => {
     res.writeHead(status, { "content-type": "text/html; charset=utf-8" });
@@ -2689,7 +2471,6 @@ test("a swarm handed a plan stores it, lists it, and its planner reads it throug
     const [row] = await db.select().from(swarms).where(eq(swarms.id, swarm.id));
     assert.equal(row!.planMode, "existing");
 
-    // The rows: the file as sent, the page as its text, in the person's order.
     const stored = await db.select().from(swarmPlanSources).where(eq(swarmPlanSources.swarmId, swarm.id)).orderBy(asc(swarmPlanSources.position));
     assert.deepEqual(stored.map((source) => [source.position, source.kind, source.name, source.url, source.mime]), [
       [0, "file", "docs/plan.md", null, "text/markdown"],
@@ -2698,7 +2479,6 @@ test("a swarm handed a plan stores it, lists it, and its planner reads it throug
     assert.equal(stored[1]!.content, "# Design\n\nRound before converting.", "the page reaches the planner as text, not markup");
     assert.equal(stored[1]!.size, stored[1]!.content.length);
 
-    // The detail lists what was handed over, without the text.
     const detail = (await (await app.request(`/api/swarms/${swarm.id}`)).json()) as {
       swarm: { planMode: string };
       planSources: Record<string, unknown>[];
@@ -2710,7 +2490,6 @@ test("a swarm handed a plan stores it, lists it, and its planner reads it throug
     ]);
     assert.ok(detail.planSources.every((source) => !("content" in source)), "the text is the planner's to read, not the list's to carry");
 
-    // The planner reads it through its tool: all of it, or one source.
     const { token } = await plannerAtWork(swarm.id);
     const all = await swarmToolText(token, "read_plan");
     assert.equal(all.status, 200);
@@ -2803,7 +2582,6 @@ test("a PDF and an image are shelved by key, served through the swarm, read by t
     ],
   });
 
-  // The rows: text where a PDF had any, bytes for all three, keys the server minted.
   const stored = await db.select().from(swarmPlanSources).where(eq(swarmPlanSources.swarmId, swarm.id)).orderBy(asc(swarmPlanSources.position));
   assert.deepEqual(stored.map((row) => [row.name, row.mime, row.size, row.content, row.byteSize]), [
     ["docs/plan.pdf", "application/pdf", 39, "Totals plan\n1. Add the rounding helper.", pdf.byteLength],
@@ -2816,7 +2594,6 @@ test("a PDF and an image are shelved by key, served through the swarm, read by t
     assert.equal(bytes?.byteLength, row.byteSize, "and the bytes are on the shelf under it");
   }
 
-  // The detail lists what each one is, without the text or the key.
   const detail = (await (await app.request(`/api/swarms/${swarm.id}`)).json()) as {
     planSources: { id: string; media: string; hasText: boolean; byteSize: number | null; storageKey?: unknown; content?: unknown }[];
   };
@@ -2827,8 +2604,8 @@ test("a PDF and an image are shelved by key, served through the swarm, read by t
   ]);
   assert.ok(detail.planSources.every((source) => !("storageKey" in source) && !("content" in source)), "a key is bookkeeping and the text is the planner's");
 
-  // The content route: an image inline, a PDF as a download, with the
-  // headers that keep a person's upload from acting as the console.
+  // An image inline, a PDF as a download, with the headers that keep an
+  // upload from acting as the console.
   const image = await app.request(`/api/swarms/${swarm.id}/plan-sources/${stored[1]!.id}/content`);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-type"), "image/png");
@@ -2846,7 +2623,6 @@ test("a PDF and an image are shelved by key, served through the swarm, read by t
   const crossed = await app.request(`/api/swarms/${other.id}/plan-sources/${stored[0]!.id}/content`);
   assert.equal(crossed.status, 404, "a source is reached through its own swarm and no other");
 
-  // The planner reads the text it can, and is told where the rest is.
   const { token } = await plannerAtWork(swarm.id);
   const all = await swarmToolText(token, "read_plan");
   assert.match(all.text, /1\. the PDF docs\/plan\.pdf, \d+ bytes, 39 characters of text/);
@@ -2857,7 +2633,6 @@ test("a PDF and an image are shelved by key, served through the swarm, read by t
   assert.match(all.text, /a PDF with no text in it, which is a scan\. If it was copied into your workspace when this run started, it is in the plan-sources directory, named 3-scan\.pdf/);
   assert.match(all.text, /If it is not there, this is all you have of it/, "and the agent is told what to do when the copy is missing, rather than sent looking twice");
 
-  // Deleting the swarm takes the objects off the shelf once the rows are gone.
   await db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.swarmId, swarm.id));
   const keys = stored.map((row) => row.storageKey!);
   const deleted = await app.request(`/api/swarms/${swarm.id}`, { method: "DELETE" });
@@ -2898,13 +2673,7 @@ test("a PDF or an image is refused where there is nowhere to put it, before the 
   assert.deepEqual(await db.select().from(swarms), []);
 });
 
-/**
- * A message to a node whose worker holds a live session is written into
- * that session here, and the row says so: sent, bound to the run, and
- * answered as live. A node whose worker has no session (another server
- * holds it, or its adapter has no live mode) keeps the old answer:
- * queued, and handed to the next agent on the leaf in its prompt.
- */
+/** A node message is written into a live worker's session, else stays queued. */
 test("a message to a node reaches a live worker now, and otherwise waits for the next agent", async () => {
   const swarm = await createSwarm();
   const [planner] = await db.select().from(agentRuns).where(eq(agentRuns.swarmId, swarm.id));
@@ -2929,9 +2698,8 @@ test("a message to a node reaches a live worker now, and otherwise waits for the
     const [row] = await db.select().from(swarmMessages).where(eq(swarmMessages.id, message.id));
     assert.equal(row!.status, "sent");
     assert.equal(row!.runId, worker!.id);
-    // Nothing is left for the next agent's prompt: the running one has it.
     assert.deepEqual(await takeNodeMessages(db, task!.id, worker!.id), []);
-    // And the swarm hears about it: an answer can clear an attention pause.
+    // An answer can clear an attention pause, so the swarm is ticked.
     assert.ok(queued.some((job) => job.queue === "swarm.tick"), "a live answer still ticks the swarm");
   } finally {
     ctx.liveInputs.delete(worker!.id);
@@ -2950,10 +2718,10 @@ test("stopping a task's agent cancels its run and leaves the task for a retry", 
   const [planner] = await db.select().from(agentRuns).where(eq(agentRuns.swarmId, swarm.id));
   const [task] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Empty cart state", status: "working" }).returning();
 
-  // Nobody on it yet: nothing to stop.
   assert.equal((await post(`/api/swarms/${swarm.id}/tasks/${task!.id}/stop`)).status, 409);
 
-  // A resolver on the leaf is not a worker: Stop leaves the merge conflict's one try alone.
+  // A resolver on the leaf is not a worker: Stop leaves the merge conflict's
+  // one try alone.
   const [resolver] = await db
     .insert(agentRuns)
     .values({ type: "swarm", swarmId: swarm.id, swarmTaskId: task!.id, role: "resolver", agentProfileId: planner!.agentProfileId, prompt: "", status: "running" })
@@ -2976,7 +2744,6 @@ test("stopping a task's agent cancels its run and leaves the task for a retry", 
   assert.equal(run!.status, "cancelled");
   assert.ok(queued.some((job) => job.queue === "swarm.tick"), "and the coordinator decides what the stop means for the leaf");
 
-  // Another swarm's task is not this swarm's to stop.
   const other = await createSwarm({ title: "Other" });
   const [foreign] = await db.insert(swarmTasks).values({ swarmId: other.id, title: "theirs" }).returning();
   assert.equal((await post(`/api/swarms/${swarm.id}/tasks/${foreign!.id}/stop`)).status, 404);

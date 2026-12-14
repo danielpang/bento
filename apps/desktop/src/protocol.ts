@@ -70,9 +70,9 @@ export async function installConsoleProtocol(options: {
     // better-auth's CSRF checks enabled, including its trusted origin check.
     headers.set("origin", origin);
     try {
-      // HTTP event streams go through Node. session.fetch keeps an aborted
-      // HTTP stream open, and a reload then fills Chromium's per-host
-      // connection cap until the board's next requests never complete.
+      // HTTP event streams go through Node: session.fetch keeps an aborted
+      // stream open, and reloads then fill Chromium's per-host connection
+      // cap.
       const response = shouldProxyApiStream(request.method, url, headers)
         ? await proxyApiStream(new Request(request.url, { method: request.method, headers, signal: request.signal }))
         : await session.fetch(request.url, {
@@ -81,10 +81,9 @@ export async function installConsoleProtocol(options: {
           ...(request.method !== "GET" && request.method !== "HEAD" ? { body: await request.arrayBuffer() } : {}),
         });
       if (url.pathname === "/api/auth/sign-out" && response.ok) await options.signedOut();
-      // Keep Electron's original fetch Response so protocol.handle can relay
-      // its native loader, including cancellation when a window reloads or
-      // closes. Wrapping response.body leaves SSE connections alive and can
-      // exhaust Chromium's per-origin connection pool across project windows.
+      // Keep Electron's original Response so protocol.handle relays
+      // cancellation on reload or close. Wrapping response.body leaves SSE
+      // connections alive.
       const outgoing = response.headers;
       // The installed console updates with the desktop release. Comparing it
       // with a separately deployed web build would create an endless reload toast.

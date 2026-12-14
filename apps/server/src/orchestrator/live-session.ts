@@ -10,63 +10,38 @@ import {
 import { claimAnswers, recordQuestion, requeueAnswers, withdrawQuestions, type ClaimedAnswer } from "./questions.js";
 
 /**
- * Where a live session's messages come from and whether it waits for
- * more, which is the part that differs between a card's agent, a
- * swarm's planner, and a swarm's worker.
- *
- * The stdin mechanics (writing a line, closing the process, parking a
- * message that arrived mid turn) are the same for all three and live
- * in attachLiveConversation. What a card parks on its feature, a
- * worker parks on its node, and a planner has folded for it by the
- * coordinator, so each one answers these questions its own way.
+ * Where a live session's messages come from and whether it waits for more,
+ * which differs for a card, a planner and a worker. attachLiveConversation
+ * owns the stdin mechanics.
  */
 export interface LiveConversation {
   /**
-   * Messages that parked while a turn ran, oldest first. Taken, not
-   * read: the rows are the caller's to bind to the run (markSent) or
-   * put back (requeue) depending on whether the write reached stdin.
+   * Takes the messages that parked during a turn, oldest first. The caller
+   * marks them sent or requeues them.
    */
   claim(): Promise<{ id: string; text: string }[]>;
   markSent(ids: string[]): Promise<void>;
   requeue(ids: string[]): Promise<void>;
   /**
-   * How long to keep the process open after a finished turn with
-   * nothing waiting, in seconds. 0 closes stdin, which ends the run.
-   * Asked after every turn, so a hold can stop re-arming once there is
-   * nobody left to wait for.
+   * Seconds to hold the process after a finished turn. 0 closes stdin and
+   * ends the run.
    */
   holdFor(ok: boolean): Promise<number>;
   /** The transcript line announcing the hold, said once per run. */
   waitingNotice(idleSec: number): string;
-  /**
-   * Called each time the hold is armed, after `waiting()` turns true.
-   * The planner's conversation uses it to ask the coordinator for
-   * whatever folded up while the turn ran.
-   */
+  /** Called each time the hold is armed, after `waiting()` turns true. */
   onWaiting?(): Promise<void>;
-  /**
-   * How long to keep the process open after a person interrupted its
-   * turn, in seconds: they stopped it to say something else, so the
-   * session waits for that message whatever the stage's gate would do
-   * after a finished turn. Absent or 0 ends the run as a failed turn
-   * would.
-   */
+  /** Seconds to hold after a person interrupted a turn. Absent or 0 ends the run. */
   holdAfterInterrupt?(): number;
   /** The transcript line saying the session is waiting after an interrupt. */
   interruptedNotice?(idleSec: number): string;
-  /**
-   * Where the agent's questions go when a person can answer them. Absent
-   * means nobody can, and a question is declined at once so the agent
-   * decides by itself rather than waiting for the run limit.
-   */
+  /** Where questions go when a person can answer. Absent: declined at once. */
   questions?: {
-    /** Stores a question; the row's id, or null when it was already stored. */
+    /** Stores a question. Returns the row's id, or null when it was already stored. */
     record(ask: LiveAsk): Promise<string | null>;
     /** Answers a person gave that the agent does not have yet, taken for writing. */
     claimAnswers(): Promise<ClaimedAnswer[]>;
-    /** Answers whose write failed, back for the next pump. */
     requeueAnswers(ids: string[]): Promise<void>;
-    /** Questions the agent withdrew, by its request id. */
     withdraw(requestIds: string[]): Promise<void>;
   };
 }
@@ -77,92 +52,58 @@ export const NOBODY_TO_ASK =
 
 export interface LiveConversationHandle {
   deliver: (text: string) => Promise<boolean>;
-  /** `interrupted` when a person stopped the turn (see LiveConversation.holdAfterInterrupt). */
+  /** `interrupted` when a person stopped the turn. */
   onTurnFinished: (ok: boolean, interrupted?: boolean) => Promise<void>;
-  /**
-   * Stops the turn in progress without ending the session. False when
-   * the tool cannot, or this process no longer holds the conversation.
-   */
+  /** Stops the current turn, not the session. False when it cannot. */
   interrupt: () => boolean;
   /**
-   * The same, saying why nothing was sent: "waiting" (no turn to stop),
-   * "unnamed" (a turn the protocol cannot name, one that started before
-   * this process attached), "closed" (no tool, no stdin, or not ours).
+   * The same, with the reason nothing was sent: "waiting" (no turn),
+   * "unnamed" (a turn from before this process attached), "closed".
    */
   tryInterrupt: () => "sent" | "waiting" | "unnamed" | "closed";
   /** Questions the agent just asked, as the protocol read them off its output. */
   ask: (asks: LiveAsk[]) => Promise<void>;
-  /** Questions the agent withdrew, by its request id. */
   withdraw: (requestIds: string[]) => Promise<void>;
   /**
-   * Settles once every question the agent asked so far is stored (or
-   * failed to be), so whatever withdraws questions after the stream
-   * ends sees all of them rather than racing an insert.
+   * Settles once every question so far is stored, so a withdrawal does not
+   * race an insert.
    */
   recorded: () => Promise<void>;
   dispose: () => void;
   /** True between turns while the process is held open for a message. */
   waiting: () => boolean;
   /**
-   * Claims what is parked for this conversation and writes it in now,
-   * without waiting for the turn to end. The answer to a nudge from
-   * another server, which enqueued the row and could not reach this
-   * process's stdin itself. True when something was written.
+   * Writes what is parked now, without waiting for the turn's end (a nudge
+   * from another server). True when something was written.
    */
   pump: () => Promise<boolean>;
-  /**
-   * Lets go of the conversation without ending it: the hold timer is
-   * cleared and nothing further is written, but stdin stays open,
-   * because another process now owns this session and will close it
-   * when it is done. For a run this process was disowned of.
-   */
+  /** Lets go without ending: timer cleared, stdin left open for the new owner. */
   detach: () => void;
 }
 
 /**
- * Owns the live stdin conversation for one run: delivering a message
- * the user typed, feeding messages that parked while a turn ran, and
- * either holding the process open after a successful turn (so they can
- * keep talking without a second run) or closing stdin so the process
- * ends.
- *
- * Shared by the first execution and by a reattach after a restart, so
- * the hold cannot exist on one path and vanish on the other.
+ * Owns one run's live stdin conversation: delivery, parked messages, and the
+ * hold or close after a turn. Shared by first execution and reattach.
  */
 export function attachLiveConversation(input: {
   runId: string;
-  /** The process's side of the protocol: what to write for a message. */
   wire: LiveWire;
   liveChannel: LineChannel;
   conversation: LiveConversation;
   /**
-   * The moment past which no hold may reach, as epoch milliseconds:
-   * the run limit, less a margin. A process held past the limit is
-   * killed mid wait and the run fails as timed out, so a hold that
-   * would end after this closes stdin instead and the next message
-   * starts a fresh run on the same session.
+   * Epoch ms no hold may pass (the run limit less a margin); a longer hold
+   * closes stdin instead.
    */
   holdUntil?: number;
-  /**
-   * Asked before stdin is closed at the end of a hold or a turn. False
-   * leaves it open: the run belongs to another process now (adopted
-   * while this one was suspended, or handed to a successor on drain),
-   * and the EOF would end the agent under it. Absent means always.
-   */
+  /** Asked before closing stdin. False: another process owns the run now. */
   mayEnd?: () => Promise<boolean>;
   sayAsUser: (text: string) => Promise<void>;
   saySystem: (text: string) => Promise<void>;
-  /**
-   * The transcript line saying the agent asked a question, carrying the
-   * question's id, which is how a watching console knows to show it.
-   */
+  /** The transcript line for a question, carrying its id for the console. */
   sayAsked?: (questionId: string, ask: LiveAsk) => Promise<void>;
   /**
-   * Each change between the agent working on a turn and waiting for a
-   * message, starting with "working" as the conversation attaches. The
-   * executor puts it on the bus, which is how the console's Stop knows
-   * whether there is a turn to stop without reading it off the
-   * transcript.
+   * Each switch between working and waiting, starting with "working". Goes on
+   * the bus so the console's Stop knows whether a turn is running.
    */
   onTurnState?: (state: TurnState) => void;
 }): LiveConversationHandle {
@@ -185,19 +126,10 @@ export function attachLiveConversation(input: {
     idleTimer = null;
   };
 
-  /**
-   * Nothing is waiting to reach the process: no line the channel has
-   * not handed over, and no message the protocol is holding until its
-   * handshake answers (a thread id the message has to name).
-   */
+  /** Nothing is waiting to reach the process, including messages held for a handshake. */
   const quiet = () => liveChannel.pending === 0 && wire.held === 0;
 
-  /**
-   * A message into the process. False when it did not go in, so the
-   * caller can put it back: the channel closed, or the protocol says
-   * this process will never take it. Held counts as in: it goes out
-   * when the handshake answers.
-   */
+  /** Writes a message. False when it did not go in; a held message counts as in. */
   const write = (text: string): boolean => {
     const lines = wire.send(text);
     if (lines === null) return false;
@@ -210,12 +142,7 @@ export function attachLiveConversation(input: {
     if (quiet()) liveChannel.end();
   };
 
-  /**
-   * Ends stdin once nothing is waiting to be read, if this process may
-   * still do so. The hold timer and the no-hold close both come through
-   * here, because both can fire on a process that no longer owns the
-   * run; dispose does not, because by then the stream has ended.
-   */
+  /** Ends stdin once nothing is waiting, if this process still owns the run. */
   const endStdinIfOurs = async (): Promise<void> => {
     if (!quiet()) return;
     if (input.mayEnd && !(await input.mayEnd())) return;
@@ -234,11 +161,8 @@ export function attachLiveConversation(input: {
   };
 
   /**
-   * Feeds in whatever parked while the agent worked, oldest first, as
-   * one message. Shared by the turn's end and by a nudge, so the two
-   * doors agree on what a delivered message is: written to stdin, then
-   * marked sent, then shown in the transcript. A write the channel
-   * refused puts the rows back for the next door.
+   * Feeds parked messages as one: written, marked sent, then shown. A refused
+   * write requeues them.
    */
   const pumpParked = async (): Promise<boolean> => {
     if (detached) return false;
@@ -257,11 +181,7 @@ export function attachLiveConversation(input: {
     return false;
   };
 
-  /**
-   * Writes answers a person gave into the agent, which is blocked on
-   * them mid turn, so this never waits for a turn to end. Each answer is
-   * shown in the transcript as the person's words. True when one went in.
-   */
+  /** Writes a person's answers into the agent mid turn. True when one went in. */
   const pumpAnswers = async (): Promise<boolean> => {
     if (detached || !conversation.questions || !wire.answer) return false;
     const claimed = await conversation.questions.claimAnswers();
@@ -283,14 +203,13 @@ export function attachLiveConversation(input: {
     return failed.length < claimed.length;
   };
 
-  /** Answers first: the agent is blocked on those; messages queue behind its turn. */
+  /** Answers first: the agent is blocked on those. */
   const pump = async (): Promise<boolean> => {
     const answered = await pumpAnswers();
     const sent = await pumpParked();
     return answered || sent;
   };
 
-  /** Keeps the process open for `idleSec` for a message, then closes stdin. */
   const hold = async (idleSec: number, notice: string | null): Promise<void> => {
     if (notice) await input.saySystem(notice);
     clearIdle();
@@ -309,11 +228,8 @@ export function attachLiveConversation(input: {
   const fits = (idleSec: number) => input.holdUntil === undefined || Date.now() + idleSec * 1000 <= input.holdUntil;
 
   /**
-   * The questions asked in this process's life still open, and every
-   * insert of one still in flight. A turn that ended is waiting on none
-   * of them: Claude Code
-   * withdraws its own, but pi resolves a dialog its abort cut short and
-   * says nothing, so the end of the turn is what takes the card away.
+   * Open questions and inserts in flight. A turn's end withdraws them: pi
+   * says nothing when an abort resolves a dialog.
    */
   const asked = new Set<string>();
   let recording: Promise<void> = Promise.resolve();
@@ -329,13 +245,11 @@ export function attachLiveConversation(input: {
     if (detached) return;
     await withdrawAsked();
     if (await pumpParked()) return;
-    // Another turn is due (Claude Code takes what was sent mid turn as a
-    // turn of its own): its result decides, so the agent is not "waiting"
-    // while it works and its turn can still be stopped.
+    // Another turn is due (Claude Code takes what was sent mid turn as its
+    // own turn), so the agent is not "waiting" yet.
     if (wire.working) return;
 
-    // A person stopped the turn to say something else: wait for it,
-    // whatever the stage would do with an ordinary finished turn.
+    // A person stopped the turn to say something else: wait for it.
     if (interrupted && quiet()) {
       const idleSec = conversation.holdAfterInterrupt?.() ?? 0;
       if (idleSec > 0 && fits(idleSec)) {
@@ -363,8 +277,8 @@ export function attachLiveConversation(input: {
 
   const tryInterrupt = (): "sent" | "waiting" | "unnamed" | "closed" => {
     if (detached || !wire.interrupt || liveChannel.ended) return "closed";
-    // Held open between turns: nothing is working. Interrupting here
-    // would also clear the hold's timer with no turn end to come.
+    // Held between turns, so there is no turn to stop. Interrupting would
+    // also clear the hold timer with no turn end to come.
     if (waiting) return "waiting";
     const lines = wire.interrupt();
     if (lines === null) return "unnamed";
@@ -373,11 +287,7 @@ export function attachLiveConversation(input: {
   };
   const interrupt = (): boolean => tryInterrupt() === "sent";
 
-  /**
-   * Questions the agent asked. Stored for a person to answer when this
-   * conversation has someone who can, and declined at once when it does
-   * not, so the agent never waits on nobody.
-   */
+  /** Questions are stored when someone can answer, and declined at once otherwise. */
   const ask = async (asks: LiveAsk[]): Promise<void> => {
     if (detached) return;
     if (conversation.questions && wire.answer) for (const one of asks) asked.add(one.id);
@@ -398,7 +308,8 @@ export function attachLiveConversation(input: {
   const withdraw = async (requestIds: string[]): Promise<void> => {
     if (detached || requestIds.length === 0) return;
     for (const id of requestIds) asked.delete(id);
-    // After any insert in flight, or the row would be written after its withdrawal.
+    // After any insert in flight, or a row would be written after its
+    // withdrawal.
     await recording;
     await conversation.questions?.withdraw(requestIds);
   };
@@ -421,18 +332,14 @@ export function attachLiveConversation(input: {
     pump,
     detach() {
       detached = true;
-      // The timer only, never the channel: ending stdin here would end
-      // the agent under the process that now owns it.
+      // The timer only, never the channel: ending stdin would end the agent
+      // under its new owner.
       clearIdle();
     },
   };
 }
 
-/**
- * A card's conversation: messages park on the feature, the stage's
- * gate decides whether the process waits, and the feature message
- * route delivers through the executor's handle.
- */
+/** A card's conversation: messages park on the feature, and the gate decides the hold. */
 export function cardConversation(
   ctx: Pick<AppContext, "db">,
   input: {
@@ -441,7 +348,7 @@ export function cardConversation(
     role: string;
     gateType: string;
     idleSec: number;
-    /** A session card: a conversation whatever its bookkeeping stage's gate says. */
+    /** A session card: held whatever its stage's gate says. */
     session?: boolean;
   },
 ): LiveConversation {
@@ -459,12 +366,11 @@ export function cardConversation(
       })
         ? input.idleSec
         : 0,
-    // Nothing is said when the agent waits, or after a stopped turn: to the
-    // person a card is one conversation, and when a run ends under it is
-    // bookkeeping (the next message resumes the same session either way).
-    // The composer and Stop already show that the agent is waiting.
+    // Nothing is said when the agent waits or after a stopped turn: to the
+    // person a card is one conversation, and the composer and Stop already
+    // show the wait.
     waitingNotice: () => "",
-    // Every stage, manual or not: the person stopped the turn to redirect it.
+    // Every stage, manual or not.
     holdAfterInterrupt: () => input.idleSec,
     questions: {
       record: (ask) => recordQuestion(ctx.db, input.runId, ask),
@@ -476,13 +382,8 @@ export function cardConversation(
 }
 
 /**
- * No conversation at all: the process gets its prompt, and stdin is
- * closed the moment its first turn ends.
- *
- * For a run on a live adapter that nobody can talk to (a swarm's judge
- * or resolver, a subplanner). Before this, such a run attached nothing
- * and nothing ended its stdin, so a CLI that reads stdin to end of
- * input sat idle after its result until the run limit.
+ * No conversation: stdin closes when the first turn ends. For live adapter
+ * runs nobody talks to (a swarm's judge, resolver, subplanner).
  */
 export function headlessConversation(): LiveConversation {
   return {

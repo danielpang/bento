@@ -2,11 +2,7 @@ import { Fragment } from "react";
 import { useBetaTesters } from "../beta.js";
 import { isMac, keyLabel, visibleShortcutGroups } from "../keyboard-shortcuts.js";
 
-/**
- * Every key the console answers, read from the one table the board's
- * handler is written against. Keys only a beta tester has are listed
- * only for them.
- */
+/** Read from the board handler's own table. Beta keys show to beta only. */
 export function KeyboardShortcutsSettings() {
   const beta = useBetaTesters();
   const mac = isMac();

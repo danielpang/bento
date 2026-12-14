@@ -1,4 +1,4 @@
-//! What a card drawer shows for review: the stage's requirements, the card's history, and the
+//! What a card drawer shows for review: requirements, history, and the
 //! earlier lines of a long run.
 
 use serde::Deserialize;
@@ -22,7 +22,6 @@ pub struct CheckDetail {
     pub message: Option<String>,
 }
 
-/// One requirement's verdict for the card's current stage.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GateCheck {
@@ -45,7 +44,6 @@ pub struct GateState {
     pub checks: Vec<GateCheck>,
 }
 
-/// One thing that happened to a card: a stage move or a status change.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureEvent {

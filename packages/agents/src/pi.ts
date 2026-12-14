@@ -3,10 +3,8 @@ import { lastResultEvent, providerBaseUrl, providerKeyFor, type AgentAdapter, ty
 import { PI_ASK_USER_ENV, PI_ASK_USER_EXTENSION, PI_ASK_USER_PATH, piLiveProtocol } from "./pi-live.js";
 
 /**
- * pi's own id for each provider the model proxy carries, keyed by the
- * provider's entry in @bento/core's MODEL_PROVIDERS (whose base URL
- * variable each one reads), and the path, if any, pi's built-in models
- * of it add to that base URL (see piProviderBaseUrls).
+ * pi's id for each proxied provider (keyed as in MODEL_PROVIDERS) and the
+ * path its models add to the base URL (see piProviderBaseUrls).
  */
 const PI_PROVIDERS: Readonly<Record<string, { id: string; suffix?: (model: string) => string }>> = {
   ANTHROPIC_API_KEY: { id: "anthropic" },
@@ -21,23 +19,14 @@ const PI_PROVIDERS: Readonly<Record<string, { id: string; suffix?: (model: strin
 };
 
 /**
- * pi, the open source BYOK coding agent from earendil-works.
- *
- * Unlike the other adapters, pi is provider agnostic: one agent loop over
- * Anthropic, OpenAI, Google and others, selected by a `provider/id` model
- * string. So it declares no required credential and accepts whichever
- * keys the organization has stored.
- *
- * `--mode json` emits the session's events as NDJSON. The first line is a
- * session header carrying the id used to resume.
- *
- * https://github.com/earendil-works/pi
+ * pi, a provider agnostic BYOK agent: the `provider/id` model string picks
+ * the provider, so no credential is required. The first NDJSON line carries
+ * the resume id. https://github.com/earendil-works/pi
  */
 export const piAdapter: AgentAdapter = {
   cli: "pi",
   requiredEnv: [],
   requiredEnvFor: providerKeyFor,
-  // Whichever of these is present decides which provider pi can reach.
   optionalEnv: [
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
@@ -48,11 +37,8 @@ export const piAdapter: AgentAdapter = {
   ],
   configPaths: [".pi"],
   /**
-   * pi takes a built-in provider's base URL only from models.json,
-   * where setting `baseUrl` alone on a built-in provider id re-routes
-   * every model of it and keeps its auth (pi's docs/models.md, "route a
-   * built-in provider through a proxy"). So the proxy's addresses reach
-   * pi as that file in the sandbox home.
+   * pi takes a built-in provider's base URL only from models.json
+   * (docs/models.md), so the proxy's addresses travel as that home file.
    */
   modelProxy: { keys: Object.keys(PI_PROVIDERS), homeFile: true },
 
@@ -86,9 +72,8 @@ export const piAdapter: AgentAdapter = {
   },
 
   /**
-   * The ask_user extension stays in the sandbox once written, and loads
-   * in every pi run there; it registers its tool only for a run that a
-   * person can answer.
+   * The ask_user extension loads in every pi run but registers its tool only
+   * when a person can answer.
    */
   env(input: BuildCommandInput): Record<string, string> {
     return input.askUser ? { [PI_ASK_USER_ENV]: "1" } : {};
@@ -103,13 +88,7 @@ export const piAdapter: AgentAdapter = {
     return argv;
   },
 
-  /**
-   * pi's RPC mode is built for exactly this: JSON commands on stdin,
-   * the same event stream on stdout. A mid-task message is a steer,
-   * pi's own word: delivered after the in-flight tool call, before the
-   * next model turn. Where a person can answer, Bento's ask_user
-   * extension is there too (see pi-live.ts).
-   */
+  /** pi's RPC mode. A mid-task message steers, after the in-flight tool call. */
   live: {
     delivery: "steer",
     interrupts: true,
@@ -122,15 +101,7 @@ export const piAdapter: AgentAdapter = {
     connect: () => piLiveProtocol(),
   },
 
-  /**
-   * message_update, the event parseEvent deliberately drops, is where
-   * the live typing lives. In JSON mode each one carries an
-   * assistantMessageEvent with the fragment and no cumulative
-   * snapshot ("message_start provides the initial message, deltas
-   * build it, and message_end provides the final authoritative
-   * message", pi's own words), so the fragment is appended, not
-   * replaced.
-   */
+  /** message_update fragments are deltas, not snapshots: appended, never replaced. */
   parseDelta(line: string): Pick<AgentDelta, "channel" | "text"> | null {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) return null;
@@ -146,9 +117,7 @@ export const piAdapter: AgentAdapter = {
       if (inner.type === "text_delta") return { channel: "text", text: inner.delta };
       if (inner.type === "thinking_delta") return { channel: "thinking", text: inner.delta };
     }
-    // The rest of message_update is chatter: toolcall_delta streams
-    // half a JSON object, starts and ends carry no new prose. Consumed
-    // as empty so it stays out of the failure tail.
+    // Other message_update kinds are chatter, consumed as empty.
     return { channel: "text", text: "" };
   },
 
@@ -164,7 +133,6 @@ export const piAdapter: AgentAdapter = {
     }
 
     switch (parsed.type) {
-      // The header, which is where the resumable session id comes from.
       case "session":
         return {
           type: "init",
@@ -172,11 +140,7 @@ export const piAdapter: AgentAdapter = {
           raw: parsed,
         };
 
-      /**
-       * message_end carries the finished assistant message. message_update
-       * is deliberately ignored: it fires per token delta, and persisting
-       * one row per delta would bury the transcript.
-       */
+      /** Only message_end is persisted; message_update fires per token. */
       case "message_end": {
         const text = assistantText(parsed.message);
         if (!text) return null;
@@ -189,21 +153,16 @@ export const piAdapter: AgentAdapter = {
       case "tool_execution_end":
         return { type: "tool", name: parsed.toolName ?? "tool", phase: "end", raw: parsed };
 
-      /**
-       * agent_end closes the run. Cost and turns are summed from the
-       * assistant messages, because pi reports usage per message rather
-       * than once at the end.
-       */
+      /** pi reports usage per message, so cost and turns are summed here. */
       case "agent_end": {
         const messages = parsed.messages ?? [];
         const assistants = messages.filter((m) => m.role === "assistant");
         const costUsd = assistants.reduce((total, m) => total + (m.usage?.cost?.total ?? 0), 0);
-        // An abort, which only a live session's interrupt sends: the
-        // turn stopped for a person, and the session goes on.
+        // Only a live interrupt sends an abort: the turn stopped, the session
+        // goes on.
         if (assistants.at(-1)?.stopReason === "aborted") {
           return { type: "result", ok: false, interrupted: true, error: "Interrupted.", costUsd, numTurns: assistants.length, raw: parsed };
         }
-        // A message that stopped on an error is how pi reports failure.
         const failed = assistants.find((m) => m.errorMessage);
         return {
           type: "result",
@@ -222,8 +181,8 @@ export const piAdapter: AgentAdapter = {
 
   extractOutcome(events: AgentEvent[], exitCode: number): RunOutcome {
     const result = lastResultEvent(events);
-    // pi can exit non-zero without emitting agent_end, for example when
-    // the model or a credential is rejected before the loop starts.
+    // pi can exit non-zero with no agent_end, e.g. a rejected model or
+    // credential.
     if (!result) {
       return { ok: false, error: `pi stopped before reporting a result (exit code ${exitCode})` };
     }
@@ -256,7 +215,6 @@ interface PiMessage {
   content?: ({ type?: string; text?: string } | unknown)[];
   usage?: PiUsage;
   errorMessage?: string;
-  /** Why the model call ended; "aborted" when an abort command stopped it. */
   stopReason?: string;
 }
 
@@ -266,11 +224,9 @@ interface PiLine {
   toolName?: string;
   message?: PiMessage;
   messages?: PiMessage[];
-  /** On message_update: the streaming fragment (pi-ai's event shape). */
   assistantMessageEvent?: { type?: string; delta?: string };
 }
 
-/** Assistant content is a list of blocks; only the text ones are prose. */
 function assistantText(message: PiMessage | undefined): string {
   if (!message?.content) return "";
   const parts: string[] = [];
@@ -282,15 +238,9 @@ function assistantText(message: PiMessage | undefined): string {
 }
 
 /**
- * Built-in providers pointed at the base URLs this run was given, in
- * the shape each one's built-in models use (read off pi 1.4.0's own
- * catalog): Anthropic, DeepSeek and AI Gateway at the origin, OpenAI
- * with /v1 (which OPENAI_BASE_URL already carries), Google with
- * /v1beta. OpenRouter serves its anthropic/ models over Anthropic's API
- * at /api and the rest over OpenAI's at /api/v1, and one provider has
- * one base URL, so the run's own model decides which. Nothing for a
- * provider the run was given no base URL for, so pi's own default
- * stands.
+ * Base URL shapes per provider (pi 1.4.0): origin for Anthropic, DeepSeek and
+ * AI Gateway, /v1 for OpenAI, /v1beta for Google. OpenRouter is /api for
+ * anthropic/ models and /api/v1 otherwise, so the run's model decides.
  */
 function piProviderBaseUrls(input: BuildCommandInput): Record<string, { baseUrl: string }> {
   const credentials = input.credentials ?? {};
@@ -303,11 +253,7 @@ function piProviderBaseUrls(input: BuildCommandInput): Record<string, { baseUrl:
   return out;
 }
 
-/**
- * pi's first-class Gateway provider is `vercel-ai-gateway`, not
- * `vercel`. The picker writes `vercel/<slug>` so every tool shares one
- * catalog id; this is the rewrite that provider expects.
- */
+/** pi's Gateway provider is `vercel-ai-gateway`; the picker writes `vercel/<slug>`. */
 function piModelArgs(model: string): string[] {
   if (model.startsWith("vercel/")) {
     return ["--provider", "vercel-ai-gateway", "--model", model.slice("vercel/".length)];

@@ -22,7 +22,6 @@ before(async () => {
     };
     switch (url.pathname) {
       case "/mcp":
-        // Unauthenticated: point at the protected resource metadata.
         res.writeHead(401, {
           "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"`,
         });
@@ -79,12 +78,7 @@ test("discovery walks the 401 challenge to the authorization server metadata", a
   assert.equal(discovered.scopesSupported, "files:read files:write");
 });
 
-/**
- * The case the fixture above hides by making the two equal: a server at
- * /mcp whose metadata names the bare origin as the resource. Sending the
- * typed URL as the indicator is what an authorization server that checks
- * it refuses, with invalid_request, and only once a real code is in play.
- */
+/** A server at /mcp whose metadata names the bare origin as the resource. */
 test("discovery takes the resource the metadata declares, not the URL", async () => {
   issuerMismatch = false;
   declaredResource = base;

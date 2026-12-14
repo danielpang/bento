@@ -1,12 +1,7 @@
 /**
- * Wall-clock hours a run spent inside a billing month.
- *
- * The window is the plan's period: from the organization's billing
- * start to the next anniversary, not 1 to 30 of the calendar month.
- * Billing meters finished (and still-running) sandbox time, not token
- * spend. A run that started last period and ended in this one only
- * counts the overlap, so the card breakdown can sit next to the period
- * meter without inventing hours from outside it.
+ * Wall-clock hours a run spent inside a billing period (the organization's
+ * billing start to the next anniversary). Only the overlap with the period
+ * counts.
  */
 export function runHoursInPeriod(
   startedAt: Date | null,
@@ -32,9 +27,8 @@ export type RunSlice = {
 };
 
 /**
- * Hours by card for a billing month. Every run on a feature is summed.
- * Cards that spent nothing in the window are omitted: this is a
- * ranking of spenders, not a board.
+ * Hours by card for a billing period, summed over every run. Cards with no
+ * hours in the window are omitted.
  */
 export function hoursByFeature(
   runs: RunSlice[],

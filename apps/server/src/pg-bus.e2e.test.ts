@@ -25,12 +25,8 @@ import { attachPgBus, type PgBus } from "./pg-bus.js";
 const run = promisify(execFile);
 
 /**
- * The production bug, reproduced end to end: two full server stacks
- * against one database, standing in for two Fly machines. The run
- * executes on server A (only A registers pg-boss workers) and the
- * viewer's SSE stream is served by server B, which never touches the
- * run. Before the bus was replicated, B's stream replayed whatever
- * was persisted at open and then sat silent forever.
+ * Two server stacks on one database, standing in for two Fly machines: the
+ * run executes on A, and a viewer's SSE stream on B must still hear it.
  */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
@@ -109,8 +105,7 @@ before(async () => {
 
   ctxA = await makeContext();
   ctxB = await makeContext();
-  // Only A works the queue, so every run executes there; B is purely
-  // a viewer's machine.
+  // Only A works the queue, so every run executes there.
   await registerJobs(ctxA);
   pgBusA = await replicate(ctxA);
   pgBusB = await replicate(ctxB);
@@ -156,8 +151,7 @@ function sseFrames(body: ReadableStream<Uint8Array>) {
 }
 
 test("a run executing on one server streams live to a viewer on the other", { timeout: 120_000 }, async () => {
-  // All writes go through A; B first hears of the run when the viewer
-  // opens the stream.
+  // All writes go through A. B first hears of the run from the viewer.
   const project = await json<{ id: string }>(
     await appA.request("/api/projects", {
       method: "POST",
@@ -165,8 +159,7 @@ test("a run executing on one server streams live to a viewer on the other", { ti
       body: JSON.stringify({ name: "Cross machine", localPath: repoDir }),
     }),
   );
-  // Seeded agents off the stages, or advancing the card would start a
-  // real claude-code run instead of the fake.
+  // Seeded agents come off the stages, or a real claude-code run would start.
   const pipeline = await json<{ stages: { id: string }[] }>(
     await appA.request(`/api/projects/${project.id}/pipeline`),
   );
@@ -203,8 +196,7 @@ test("a run executing on one server streams live to a viewer on the other", { ti
     }),
   );
 
-  // The viewer lands on the machine that is not executing the run,
-  // subscribed before the worker picks it up.
+  // The viewer subscribes on B before the worker picks the run up.
   const live = await appB.request(`/api/runs/${started.id}/events?since=0`);
   assert.ok(live.body, "the events endpoint streams on the non-executing server");
   const frames = sseFrames(live.body!);

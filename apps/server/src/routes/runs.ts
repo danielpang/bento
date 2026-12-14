@@ -29,9 +29,7 @@ const createRun = z.object({
   agentProfileId: z.string().uuid(),
   /** Defaults to the feature's current stage. */
   stageId: z.string().uuid().optional(),
-  /** Overrides the generated stage prompt when set. */
   prompt: z.string().optional(),
-  /** Resume a previous CLI session. */
   resumeSessionId: z.string().optional(),
 });
 
@@ -45,8 +43,8 @@ export function runRoutes(ctx: AppContext) {
       if (!feature) return c.json({ error: "feature not found" }, 404);
       const stageId = body.stageId ?? feature.currentStageId;
       if (!stageId) return c.json({ error: "feature has no current stage; advance it first" }, 400);
-      // A done card keeps the stage it finished in, so the stage check
-      // alone would let an agent run on a card nobody is watching.
+      // A done card keeps the stage it finished in, so the stage check alone
+      // is not enough.
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
@@ -63,9 +61,8 @@ export function runRoutes(ctx: AppContext) {
       const [project] = await db(c, ctx).select().from(projects).where(eq(projects.id, feature.projectId));
       const executor = project?.executor ?? "server";
 
-      // An agent held open between turns is not work in progress: it
-      // is let go, so starting a run by hand never answers "busy" for
-      // an agent that is only waiting to be spoken to.
+      // A held agent is released, so a run started by hand never answers
+      // "busy" for an agent that is only waiting.
       await releaseHeldRuns(ctx, feature.id);
       const run = await startRunIfIdle(db(c, ctx), {
         type: "pipeline" as const,
@@ -78,7 +75,6 @@ export function runRoutes(ctx: AppContext) {
         startedBy: actor(c),
       }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
       if (run === "busy") return c.json({ error: CARD_BUSY }, 409);
-      // The card was deleted while this request was in flight.
       if (run === "gone") return c.json({ error: "feature not found" }, 404);
       if ("outOfCompute" in run) return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
 
@@ -92,19 +88,14 @@ export function runRoutes(ctx: AppContext) {
       const [run] = await runsForCaller(ctx, c, [found.run]);
       return c.json(run);
     })
-    /**
-     * Continues a finished run in the same CLI session, so the agent
-     * keeps its context ("also handle the empty case"). Requires the
-     * original run to have captured a session id.
-     */
+    /** Continues a finished run in its CLI session, which must have been captured. */
     .post("/:id/resume", zValidator("json", z.object({ prompt: z.string().min(1) })), async (c) => {
       const accessible = await getAccessibleRun(ctx, c, c.req.param("id"));
       if (!accessible) return c.json({ error: "not found" }, 404);
       const previous = accessible.run;
       if (!previous.cliSessionId) return c.json({ error: "this run did not record a session, so it cannot be continued; start a new run instead" }, 400);
       if (!TERMINAL.has(previous.status)) return c.json({ error: "run is still active" }, 409);
-      // Continuing a session is still starting a run, so the same rule
-      // as starting one: not on a card that has already finished.
+      // Same rule as starting a run: not on a card that has already finished.
       const [owner] = await db(c, ctx).select().from(features).where(eq(features.id, previous.featureId));
       if (owner && (owner.status === "done" || owner.status === "cancelled")) {
         return c.json({ error: `feature is ${owner.status}; reopen it first` }, 409);
@@ -123,7 +114,7 @@ export function runRoutes(ctx: AppContext) {
         cliSessionId: previous.cliSessionId,
         executor: previous.executor,
         // The person resuming owns the hours, not whoever started the
-        // run being resumed.
+        // original run.
         startedBy: actor(c),
       }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
       if (run === "busy") return c.json({ error: CARD_BUSY }, 409);
@@ -133,12 +124,8 @@ export function runRoutes(ctx: AppContext) {
       return c.json(run, 201);
     })
     /**
-     * Stops a running agent. The user is taking over, so this is a
-     * terminal state but not a failure, and it does not trip the gate.
-     *
-     * Server-executed runs are interrupted in place. A runner-executed
-     * run is marked here and the machine notices when it next reports,
-     * because the server cannot reach into someone else's process.
+     * Stops a run: terminal, not a failure, no gate trip. A runner run is
+     * only marked.
      */
     .post("/:id/cancel", async (c) => {
       const found = await getAccessibleRun(ctx, c, c.req.param("id"));
@@ -160,11 +147,8 @@ export function runRoutes(ctx: AppContext) {
       return c.json(visible);
     })
     /**
-     * Stops the turn the agent is working on, without ending the run: the
-     * session stays open for the person's next message, which is what
-     * they stopped it to send. Only where the run went live on a tool
-     * that can (Claude Code, Codex, opencode); anything else answers 409
-     * and Stop remains.
+     * Stops the turn, not the run. 409 unless the run is live on a tool that
+     * interrupts.
      */
     .post("/:id/interrupt", async (c) => {
       const found = await getAccessibleRun(ctx, c, c.req.param("id"));
@@ -173,9 +157,8 @@ export function runRoutes(ctx: AppContext) {
       if (run.status !== "running" || run.liveSession !== true) {
         return c.json({ error: "Only a running live session can be interrupted." }, 409);
       }
-      // A stage's agent waits for the person after an interrupt. A judge
-      // or a rebase is the board's own work, which a stop should end
-      // rather than leave half done and then publish.
+      // Only a stage's agent waits for a person after an interrupt. A judge
+      // or a rebase is ended by Stop instead.
       if (run.role !== "stage") {
         return c.json({ error: "Only a stage's agent can be interrupted. Stop ends this run instead." }, 409);
       }
@@ -186,28 +169,19 @@ export function runRoutes(ctx: AppContext) {
       if (!profile || !interrupts(profile.cli)) {
         return c.json({ error: "This agent cannot be interrupted. Stop ends the run instead." }, 409);
       }
-      // Through whichever process holds the run. Held here, the answer
-      // is what happened; held elsewhere, it is "requested", and the
-      // turn state that process announces next is the rest.
+      // Held by this process, the answer is what happened; held elsewhere, it
+      // is "requested".
       const outcome = requestRunInterrupt(ctx, run.id);
       return c.json({ interrupted: outcome === "sent" || outcome === "stopped" || outcome === "requested", outcome });
     })
-    /**
-     * The questions the run's agent is waiting on a person to answer.
-     * Empty once the run is no longer running: nothing would read them.
-     */
+    /** The agent's open questions. Empty once the run is no longer running. */
     .get("/:id/questions", async (c) => {
       const found = await getAccessibleRun(ctx, c, c.req.param("id"));
       if (!found) return c.json({ error: "not found" }, 404);
       if (found.run.status !== "running") return c.json([]);
       return c.json(await openQuestions(db(c, ctx), found.run.id));
     })
-    /**
-     * Answers one of the agent's questions. The choice is checked against
-     * what was asked (only offered options, one answer for a single
-     * choice question, every question answered), stored, and handed to
-     * the process holding the run once the row is committed.
-     */
+    /** Answers a question: checked against what was asked, stored, then handed over. */
     .post(
       "/:id/questions/:questionId/answer",
       zValidator(
@@ -247,12 +221,7 @@ export function runRoutes(ctx: AppContext) {
         return c.json({ answered: true, answers: result.answers });
       },
     )
-    /**
-     * Undoes a run by restoring the sandbox to the snapshot taken before
-     * it started. Only available where the driver supports snapshots,
-     * and only for finished runs: rolling back under a live agent would
-     * race its writes.
-     */
+    /** Restores the pre-run snapshot. Finished runs only: a live agent would race it. */
     .post("/:id/rollback", async (c) => {
       const found = await getAccessibleRun(ctx, c, c.req.param("id"));
       if (!found) return c.json({ error: "not found" }, 404);
@@ -274,9 +243,8 @@ export function runRoutes(ctx: AppContext) {
         driver = sandbox ? driverForSandbox(ctx.drivers, sandbox, ctx) : ctx.drivers.default;
       } catch (err) {
         if (!(err instanceof SandboxDriverUnavailable)) throw err;
-        // The driver was never asked to restore. "Does not support
-        // rollback" would name a capability the missing driver might
-        // have had. Name the provider that was asked.
+        // No driver was asked to restore, so the error names the provider
+        // rather than a missing capability.
         return c.json({ error: err.message }, 501);
       }
       if (!driver.restore) {
@@ -314,11 +282,9 @@ export function runRoutes(ctx: AppContext) {
           },
           run.checkpointId,
         );
-        // A stopped Modal machine is booted again here. The row was
-        // still hibernated, which neither the hibernate job nor the
-        // sweep will touch, so the new machine would run until the
-        // 24 hour cap. Ready plus a later job puts it back on the
-        // same path as a run that just finished.
+        // Rollback boots a stopped Modal machine while its row still says
+        // hibernated, which no job would touch. Ready plus a new hibernation
+        // job keeps it from running until the 24 hour cap.
         if (driver.provider === "modal" && sandbox) {
           await markSandboxAwake(db(c, ctx), ctx, sandbox.id);
         }
@@ -330,18 +296,11 @@ export function runRoutes(ctx: AppContext) {
         return c.json({ error: `the sandbox could not be restored (${String(err)}). The run's work may be partly in place, so check the card's changes before retrying` }, 502);
       }
 
-      // The filesystem went back, so the gate decision made from it is
-      // stale: re-evaluate rather than leaving the card showing checks
-      // that passed against code no longer there.
+      // The filesystem went back, so the gate decision made from it is stale.
       await ctx.boss.send("gate.evaluate", { featureId: run.featureId });
       return c.json({ ok: true, restoredTo: run.checkpointId });
     })
-    /**
-     * Plain-text transcript for clients that cannot parse JSON or hold
-     * SSE connections (the TUI's full transcript view reads this). Line 1 is
-     * "cursor|<lastSeq>|<runStatus>"; following lines are rendered
-     * events after ?since=<seq>.
-     */
+    /** Plain-text transcript for the TUI. Line 1 is "cursor|<lastSeq>|<runStatus>". */
     .get("/:id/transcript", async (c) => {
       const runId = c.req.param("id");
       const since = Number(c.req.query("since") ?? 0);
@@ -378,8 +337,7 @@ export function runRoutes(ctx: AppContext) {
           interrupted?: boolean;
         };
         if (ev.type === "message") {
-          // The profile's name, not the wire role: "Product Designer>"
-          // reads as a colleague, "assistant>" reads as a protocol.
+          // The profile's name, not the wire role.
           const speaker = ev.role === "assistant" ? agentName : ev.role === "user" ? "you" : (ev.role ?? "agent");
           for (const line of (ev.text ?? "").split("\n")) lines.push(`${speaker}> ${line}`);
         } else if (ev.type === "tool") {
@@ -398,12 +356,6 @@ export function runRoutes(ctx: AppContext) {
       }
       return c.text(lines.join("\n"));
     })
-    /**
-     * A page of a run's events before a sequence number, oldest first:
-     * what the conversation route left out of a long run's block. The
-     * answer carries where the page begins and how many lines still
-     * precede it, so a client can keep asking until there are none.
-     */
     .get("/:id/events/before", async (c) => {
       const runId = c.req.param("id");
       const found = await getAccessibleRunOutput(ctx, c, runId);
@@ -429,16 +381,8 @@ export function runRoutes(ctx: AppContext) {
       return c.json({ events: page.map(recordedRunEvent), firstSeq, earlier });
     })
     /**
-     * SSE stream of a run's events. Replays persisted events after
-     * ?since=<seq>, then stays live until the run reaches a terminal
-     * status. Event data is the run_events row shape.
-     *
-     * Reconnects resume rather than restart: every frame carries its
-     * seq as the SSE id, so EventSource sends Last-Event-ID when it
-     * reopens the stream (after a deploy or a network drop), and the
-     * replay below starts from there. Honouring it is what keeps a
-     * reconnect from replaying the whole run (every message twice) or
-     * skipping whatever fired while the socket was down.
+     * SSE stream of a run's events. Each frame's id is its seq, so a
+     * reconnect resumes from Last-Event-ID.
      */
     .get("/:id/events", async (c) => {
       const runId = c.req.param("id");
@@ -453,16 +397,7 @@ export function runRoutes(ctx: AppContext) {
 
       return streamSSE(c, async (stream) => {
         let lastSeq = since;
-        /**
-         * Streaming is push based: the orchestrator already publishes
-         * every event to the bus as it persists it, so a stream needs
-         * the database exactly once, for replay.
-         *
-         * The previous version polled run status every second per
-         * viewer, which cost a query per second per open stream and
-         * delayed agent output by up to a second even though the event
-         * was already in hand.
-         */
+        /** Push based: the database is read only for replay. Never poll here. */
         const queue: ({ seq: number; event: unknown } | { delta: AgentDelta } | { turn: TurnState })[] = [];
         let finished: string | null = null;
         let wake: (() => void) | null = null;
@@ -476,15 +411,9 @@ export function runRoutes(ctx: AppContext) {
           queue.push({ seq: envelope.seq, event: envelope.event });
           nudge();
         });
-        // One queue for both, so a fragment can never overtake the
-        // message that finishes it. Deltas are live only: nothing is
-        // stored, so there is nothing to replay and no seq to carry.
-        // Contiguous fragments merge into the queue's tail at enqueue
-        // time: per token frames were one awaited socket write each,
-        // and a viewer on a slow link let the backlog grow at token
-        // rate. The merge is safe by construction, because the
-        // client's contiguity check accepts a merged fragment exactly
-        // as it accepts the run of small ones.
+        // One queue for events and deltas, so a fragment never overtakes the
+        // message that finishes it. Deltas are live only, and contiguous
+        // fragments merge at the tail.
         const unsubscribeDeltas = ctx.bus.onRunDelta(runId, (delta) => {
           const tail = queue[queue.length - 1];
           if (
@@ -499,9 +428,8 @@ export function runRoutes(ctx: AppContext) {
           }
           nudge();
         });
-        // Whether the agent is in a turn, from the process holding the
-        // run; live only, like a delta, and in the same queue so it
-        // never overtakes the result that ended the turn.
+        // Turn state is live only, and shares the queue so it never overtakes
+        // the result that ended the turn.
         const unsubscribeTurns = ctx.bus.onRunTurn(runId, (turn) => {
           queue.push({ turn });
           nudge();
@@ -510,11 +438,9 @@ export function runRoutes(ctx: AppContext) {
           finished = status;
           nudge();
         });
-        // The replication listener reconnected, so events emitted on
-        // another machine may have passed unheard. The loop answers
-        // with the same catch-up query the stream runs at open. This
-        // is the one exception to "the database exactly once", and it
-        // fires only after a LISTEN outage, never on a timer.
+        // Set when the replication listener reconnected: events from another
+        // machine may have been missed, so the loop reruns the catch-up
+        // query. Fires only after a LISTEN outage, never on a timer.
         let needResync = false;
         const unsubscribeResync = ctx.bus.onResync(() => {
           needResync = true;
@@ -533,20 +459,9 @@ export function runRoutes(ctx: AppContext) {
           }
 
           /**
-           * The in-flight message so far, as one offset zero fragment.
-           * Without it, a viewer arriving mid message has no draft
-           * until the next message starts: the fragments it missed are
-           * gone by design, so the whole is sent instead.
-           *
-           * Read after the replay, in the same synchronous stretch as
-           * the write. A snapshot taken before the replay went stale
-           * during it: when the message finished mid replay, the
-           * replay delivered the persisted copy, and the stale draft
-           * then arrived as a phantom duplicate that nothing cleared,
-           * because the clearing event had already been consumed as
-           * replay. Fragments queued between here and the drain below
-           * continue exactly where this snapshot ends, so the client's
-           * contiguity check accepts them.
+           * The in-flight message as one offset zero fragment, for a viewer
+           * arriving mid message. Read after the replay: an earlier snapshot
+           * can go stale and arrive as a duplicate draft.
            */
           const draft = ctx.bus.runDraft(runId);
           if (draft) {
@@ -559,8 +474,8 @@ export function runRoutes(ctx: AppContext) {
           const turn = ctx.bus.runTurn(runId);
           if (turn) await stream.writeSSE({ event: "run_turn", data: JSON.stringify({ state: turn }) });
 
-          // A run that already ended before we subscribed has no further
-          // events coming, so check its status once rather than waiting.
+          // A run that ended before the subscription has no further events
+          // coming, so check its status once.
           const [current] = await db(c, ctx)
             .select({ status: agentRuns.status })
             .from(agentRuns)
@@ -596,16 +511,15 @@ export function runRoutes(ctx: AppContext) {
                 await stream.writeSSE({ event: "run_event", id: String(row.seq), data: JSON.stringify(recordedRunEvent(row)) });
                 lastSeq = row.seq;
               }
-              // The run may have ended while this process was deaf,
-              // and the run_done that says so is not replayable.
+              // The run may have ended during the outage, and run_done is not
+              // replayable.
               const [now] = await db(c, ctx)
                 .select({ status: agentRuns.status })
                 .from(agentRuns)
                 .where(eq(agentRuns.id, runId));
               if (!now || TERMINAL.has(now.status)) finished = now?.status ?? "unknown";
-              // Queued live events may now be stale duplicates of the
-              // replay above; the seq guard at the top of the drain
-              // already discards them, so loop rather than sleep.
+              // Queued live events may duplicate the replay; the seq guard in
+              // the drain discards them.
               continue;
             }
             if (finished) {
@@ -614,9 +528,8 @@ export function runRoutes(ctx: AppContext) {
             }
             if (stream.aborted || stream.closed) return;
 
-            // Sleep until something arrives. The timeout is only a
-            // keepalive for proxies that drop idle connections; it
-            // touches the socket, never the database.
+            // Sleep until something arrives. The timeout is only a keepalive
+            // for proxies; it never touches the database.
             await new Promise<void>((resolve) => {
               wake = resolve;
               setTimeout(() => {
@@ -645,8 +558,8 @@ export function boardEventRoutes(ctx: AppContext) {
   return new Hono().get("/:id/events", async (c) => {
     const projectId = c.req.param("id");
     if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-    // Push based, like the run stream: this never touches the database
-    // and never wakes on a timer except to keep the socket alive.
+    // Push based, like the run stream: no database, and a timer only for the
+    // keepalive.
     return streamSSE(c, async (stream) => {
       let open = true;
       const queue: unknown[] = [];
@@ -689,7 +602,6 @@ export function boardEventRoutes(ctx: AppContext) {
   });
 }
 
-/** Whether this tool can stop a turn and keep its session (see LiveSession.interrupts). */
 function interrupts(cli: string): boolean {
   try {
     return getAdapter(cli as AgentCli).live?.interrupts === true;

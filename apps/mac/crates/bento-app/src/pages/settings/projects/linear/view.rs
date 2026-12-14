@@ -11,9 +11,8 @@ use crate::theme::{Tokens, label};
 const NO_TEAM: &str = "No team";
 const NO_PROJECT: &str = "No project";
 
-/// The Linear panels under a project's pipeline. Issues from Linear is hidden rather than
-/// disabled when Linear is not connected: nothing arrives without a connection, so its toggle
-/// would be a switch that does nothing.
+/// The Linear panels under a project's pipeline. Issues from Linear is
+/// hidden, not disabled, when Linear is not connected.
 pub fn view(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let mut out = Vec::new();
     if let Load::Ready(st) = &s.settings.projects.linear.status
@@ -35,8 +34,8 @@ struct Choice<'a> {
     disabled: bool,
 }
 
-/// A field select that calls `on_choose` with the chosen id, None for the leading entry, and
-/// only when it differs from the current one.
+/// A field select that calls `on_choose` with the chosen id (None for the
+/// leading entry), only when it changed.
 fn choice(s: &State, c: Choice, on_choose: impl Fn(&mut State, Option<String>) + Clone + 'static, k: &Kit, layer: &mut Vec<El>) -> El {
     let ids: Vec<Option<String>> = std::iter::once(None).chain(c.options.iter().map(|(id, _)| Some(id.clone()))).collect();
     let labels: Vec<String> = std::iter::once(c.none.to_owned()).chain(c.options.into_iter().map(|(_, l)| l)).collect();
@@ -66,8 +65,8 @@ fn team_label(name: &str, key: &str) -> String {
     if key.is_empty() { name.to_owned() } else { format!("{name} ({key})") }
 }
 
-/// The options with the stored choice first when Linear did not list it, because a select
-/// whose value matches none of its options reads as "nothing is set" when something is.
+/// Puts the stored choice first when Linear did not list it, so the select
+/// does not read as unset.
 fn with_saved(mut options: Vec<(String, String)>, saved: Option<&str>, saved_label: impl FnOnce() -> String) -> Vec<(String, String)> {
     if let Some(id) = saved
         && !options.iter().any(|(x, _)| x == id)

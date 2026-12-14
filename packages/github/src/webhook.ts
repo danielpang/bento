@@ -1,9 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-/**
- * Verifies GitHub's X-Hub-Signature-256 header. Constant time compare so
- * the check cannot be probed byte by byte.
- */
+/** Verifies X-Hub-Signature-256 with a constant time compare. */
 export function verifyWebhookSignature(secret: string, body: string, signature: string | undefined): boolean {
   if (!signature) return false;
   const expected = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;

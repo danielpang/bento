@@ -1,36 +1,19 @@
 /**
- * What a sandbox needs before an agent can run in it, and nothing more.
- *
- * The line is deliberate: Bento installs git and the agent CLIs, and no
- * language runtime for the project. A repository's toolchain belongs to
- * the repository, so it arrives through that repository's setup command,
- * where the people who work in it can name the version they need. An
- * image that shipped Node would make every Node project appear to work
- * on whatever version happened to be baked in, and every Go project
- * start by fighting it.
- *
- * Eight of the ten CLIs ship standalone binaries, so they carry no
- * runtime of their own. pi and dsh are published only on npm, so they get a
- * private Node under /opt/bento that runs them and nothing else: it is
- * never placed on the PATH an agent's shell sees, so `node` in a
- * workspace still means "the one this repository installed".
+ * What a sandbox needs before an agent can run: git and the agent CLIs, and
+ * no language runtime for the project (that comes from the repository's setup
+ * command). pi and dsh are npm only, so they get a private Node under
+ * /opt/bento that is never on the agent's PATH.
  */
 
 import type { AgentCli } from "@bento/core";
 
-/** Binaries this script is responsible for putting on the PATH. */
 export const AGENT_BINARIES = ["agy", "claude", "codex", "cursor-agent", "dsh", "fx", "muse", "opencode", "pi", "pool"] as const;
 
 export type AgentBinary = (typeof AGENT_BINARIES)[number];
 
 /**
- * Which binary a profile's CLI spawns. This is what lets a sandbox
- * install the one agent a run is about to spawn instead of all ten, so
- * a run waits for one installer rather than for ten plus a Node
- * runtime.
- *
- * `fake` maps to nothing: it is the in-process test agent, and a
- * sandbox never spawns a binary for it.
+ * Which binary a profile's CLI spawns. `fake` is the in-process test agent
+ * and has none.
  */
 export const AGENT_CLI_BINARIES: Record<AgentCli, AgentBinary | null> = {
   "claude-code": "claude",
@@ -46,11 +29,7 @@ export const AGENT_CLI_BINARIES: Record<AgentCli, AgentBinary | null> = {
   fake: null,
 };
 
-/**
- * The binaries a set of CLIs needs, deduplicated and in AGENT_BINARIES
- * order so the same pipeline always renders the same script. A CLI with
- * no binary contributes nothing.
- */
+/** In AGENT_BINARIES order, so the same pipeline always renders the same script. */
 export function toolchainBinaries(clis: Iterable<AgentCli>): AgentBinary[] {
   const wanted = new Set<AgentBinary>();
   for (const cli of clis) {
@@ -61,102 +40,24 @@ export function toolchainBinaries(clis: Iterable<AgentCli>): AgentBinary[] {
 }
 
 /**
- * Bumped whenever the script changes what it installs, or when the
- * commands Bento builds start requiring newer CLIs than a warm
- * machine may hold. It names the marker file, so a sprite that
- * survives a Bento deploy installs the new set instead of reporting
- * the old one as done.
- *
- * v2: claude is invoked with --include-partial-messages, which a
- * binary installed under v1 may predate; the reinstall brings every
- * warm sprite to a CLI that has it.
- *
- * v3: the marker used to be written whether the CLIs landed or not, so
- * a sandbox that lost one installer to a bad minute never installed it
- * again. Machines carrying a v2 marker may be missing a CLI because of
- * it, and the bump makes them install the set once more.
- *
- * Bumping this is not free, and it is worth knowing why before you do.
- * Every warm sprite in the fleet reinstalls the whole set on its next
- * provision, so the next run of every card pays minutes it did not
- * expect, and six vendors' installers are all called at once from one
- * egress address. That is the condition that gets one of them
- * throttled, which means a bump is the change most likely to hit the
- * failure this version exists to fix: bumping to fix a rate limit feeds
- * it. Nothing wedges when it does, and agent-toolchain.test.ts holds
- * that guarantee, but a real sprite is the only thing that can say the
- * installers themselves still work, so
- * .github/workflows/sandbox-e2e.yml runs one whenever this file
- * changes. Wait for it before merging a bump.
- *
- * Which is also why fixing opencode did not need one. Since v3 the
- * retry decision comes from the binaries rather than the marker, so a
- * sandbox missing a CLI already reinstalls it on its next provision and
- * picks up whatever this script now does. Adding pool did not need one
- * either, and for the same reason: a warm sprite holding the v3 marker
- * finds pool absent from the PATH, installs that one CLI, and leaves
- * the five it already has alone. Adding dsh is the same for a machine
- * that never had it, and so is adding agy. Warm sprites that already
- * have pi or opencode too old for native DeepSeek, or a dsh pin that
- * has moved, are caught by the version check below rather than a bump.
- * Adding muse is the same for a machine that never had it.
- * Adding fx is the same for a machine that never had it.
- * fx's custom connections require the dev-channel binary. A separate
- * marker upgrades only fx on warm machines that already have the v3 set.
- *
- * Installing only a card's own agents did not need one either, and the
- * reasoning is the same one more time. A warm sprite's whole-set marker
- * is still read, and counts for every CLI it covers, so such a machine
- * reinstalls nothing; any CLI it is later asked for that it does not
- * have is absent from the PATH and installed then. Bumping for it would have done the
- * one thing this change exists to avoid: send every warm sprite in the
- * fleet to ten installers at once.
- *
- * It does change what a bump costs, and for the better. A bump used to
- * mean every warm sprite reinstalling all ten CLIs on its next
- * provision, which is the fan-out most likely to get a vendor to
- * throttle us. Now each card reinstalls the two or three agents it
- * actually runs, spread over whenever those cards next run. Wait for
- * .github/workflows/sandbox-e2e.yml before merging a bump all the same:
- * a real sprite is still the only thing that can say the installers
- * themselves work.
+ * Names the stamp directory. Bump when the script changes what it installs. A
+ * bump makes every warm sprite reinstall, which is when installers get
+ * throttled, so wait for .github/workflows/sandbox-e2e.yml before merging
+ * one. Adding a CLI or moving a version floor needs no bump.
  */
 export const TOOLCHAIN_VERSION = 3;
 
-/**
- * Where the script records what it has installed: one empty file per
- * CLI, in a directory named for the toolchain version. Exported so
- * provisioning can ask "are this card's agents still ahead of us?"
- * cheaply and say so before the minutes-long wait rather than after.
- *
- * Per CLI rather than one marker for the whole set, because a provision
- * now installs only the agent the run in front of it uses. One marker
- * cannot answer "was claude installed at this version?" on a machine
- * where only codex has ever run, and answering that wrong is how a
- * version bump would silently skip the very CLI it was bumped for.
- */
+/** One empty stamp file per CLI, in a directory named for the toolchain version. */
 export const TOOLCHAIN_STAMPS = `/opt/bento/toolchain/v${TOOLCHAIN_VERSION}`;
 
 /**
- * What TOOLCHAIN_STAMPS replaced: a single file meaning "every CLI was
- * attempted at this version". Warm sprites across the fleet still carry
- * one, and it is good evidence, so the script reads it as a stamp for
- * any CLI rather than reinstalling ten working binaries to learn what
- * the machine already knows. Versioned exactly like the stamps, so a
- * bump cannot inherit the previous version's word for it.
- *
- * Read, never written and never removed. A machine that has it keeps
- * it, so a deploy of this change can be rolled back without sending the
- * whole fleet through ten installers at once.
+ * The old whole-set marker, read as a stamp for any CLI. Never written or
+ * removed, so a rollback stays cheap.
  */
 export const TOOLCHAIN_LEGACY_MARKER = `/opt/bento/toolchain-v${TOOLCHAIN_VERSION}`;
 const FX_CUSTOM_MARKER = "/opt/bento/fx-custom-connections";
 
-/**
- * How the script names the CLIs that are still not on the PATH when it
- * finishes. Printed on stdout so provisioning can put the failure in
- * the run's transcript, where the person who started the run reads it.
- */
+/** Prefix of the stdout line naming CLIs still missing from the PATH. */
 export const TOOLCHAIN_MISSING_PREFIX = "bento-toolchain-missing:";
 
 /** What the check script prints when there is nothing to install. */
@@ -173,63 +74,22 @@ const NODE_VERSION = "22.22.2";
 const OPENCODE_MIN_VERSION = "1.14.24";
 /** Native DeepSeek on pi needs this floor; warm sprites below it reinstall. */
 const PI_MIN_VERSION = "0.70.1";
-/**
- * Pin bumps reinstall via the version check below, not a TOOLCHAIN_VERSION
- * bump: warm sprites that already have dsh compare --version to this string.
- */
+/** A pin bump reinstalls through the version check, not TOOLCHAIN_VERSION. */
 const DSH_VERSION = "0.1.1-rc.2";
 /**
- * dsh 0.1.1-rc.2 depends on @deepseek-ai/cordis-plugin-hmr with a caret.
- * 1.0.18 removed registerConfig, which a headless run calls to watch
- * the user patch layer. 1.0.17 is the last release that still provides
- * it. Installed beside dsh so npm dedupes to this version.
- *
- * That pin is not enough on its own. Cordis hides a service from
- * ctx.get until the plugin fiber is active, and the HMR plugin's
- * startup waits on a realpath. dsh creates the plugin and then
- * immediately asks for the service, so the lookup misses and the run
- * dies with "user patch-layer watching requires the Cordis HMR
- * service" even when 1.0.17 is the copy on disk. The install patches
- * that lookup to wait out the startup. The pin file records both, so
- * a machine that only has the plugin version installs again.
+ * 1.0.18 removed registerConfig, which a headless dsh run calls. Installed
+ * beside dsh so npm dedupes to it. The install also patches dsh's HMR service
+ * lookup to wait for the plugin's startup, and the pin file records both.
  */
 const DSH_HMR_VERSION = "1.0.17";
 const DSH_HMR_PIN_VALUE = `${DSH_HMR_VERSION}+wait`;
 const DSH_HMR_PIN = "/opt/bento/dsh-hmr-pin";
 
 /**
- * The provisioning script, rendered for the CLIs this sandbox is asked
- * to be able to spawn. Defaults to all of them, which is what the
- * Docker image installs and what a caller naming nothing gets.
- *
- * Idempotent, and safe to run on every provision: a sandbox that
- * already has the asked-for CLIs exits immediately, which is the common
- * case once a card is past its first stage.
- *
- * Written as POSIX sh because it runs wherever the sandbox came from,
- * and installer failures are tolerated one CLI at a time: a run using
- * Claude Code should not be stopped by opencode's CDN being down. What
- * changed in v3 is what happens next. The marker used to mean "the
- * install ran", so a sandbox that lost one installer to a rate limit
- * skipped straight past it on every later provision and every run of
- * that agent died at spawn with the runtime's own words, "executable
- * file `opencode` not found in $PATH". Now a stamp goes on one CLI at a
- * time and only for a CLI that resolves, and a later provision retries
- * the ones that do not, so the sandbox heals itself the moment the
- * installer is reachable again.
- *
- * What changed after that is the scope. A card whose pipeline runs
- * Claude Code and Codex used to wait on ten installers plus a private
- * Node it would never call, every one of them on the critical path of
- * its first stage. Asking for two installs two, and the caller now
- * asks for one: the agent the run is about to spawn. A stage that runs
- * another agent, or an agent added to the pipeline after the card was
- * created, is not a special case: it is absent from the PATH and
- * unstamped, so the provision that first needs it installs it and the
- * run proceeds.
- *
- * `checkOnly` renders the top of the script alone, up to where the
- * installers begin: what `toolchainCheckScript` sends first.
+ * The provisioning script for the given CLIs (all by default). POSIX sh,
+ * idempotent, and one failed installer does not stop the rest. A CLI is
+ * stamped only once it resolves, so a later provision retries it. `checkOnly`
+ * renders only the part before the installers.
  */
 export function agentToolchainScript(
   binaries: readonly string[] = AGENT_BINARIES,
@@ -790,37 +650,20 @@ fi
 }
 
 /**
- * The first thing a sprite is asked on every provision: is there any
- * toolchain work here at all?
- *
- * It is the top of the script above and none of its installers. On a
- * machine that already has the asked-for CLIs, which is every stage of
- * a card after the first one that used this agent, it does everything
- * the full script would (publish, the staleness floors, the git
- * identity) and says it is ready, so the warm path is one
- * round trip where it used to be a probe and then the whole script.
- * Otherwise it names what is missing and changes nothing, and the
- * caller runs the full script.
- *
- * Opens with its own comment line on purpose. The sprite driver finds
- * a provisioning script that is still running by the first characters
- * of its body, and the check and the install must never be mistaken
- * for each other.
+ * The top of the script with no installers: says ready or names what is
+ * missing, so a warm machine takes one round trip. Opens with its own comment
+ * line because the sprite driver identifies a running script by the first
+ * characters of its body.
  */
 export function toolchainCheckScript(binaries: readonly string[] = AGENT_BINARIES): string {
   return `# bento-toolchain-check\n${agentToolchainScript(binaries, { checkOnly: true })}`;
 }
 
 export interface ToolchainCheck {
-  /** Every asked-for CLI is installed, current, and on the PATH. Nothing is left to run. */
   ready: boolean;
   /** The CLIs the full script would install. Empty when only a base package is missing. */
   needed: string[];
-  /**
-   * git and every other base package are already on the machine, so
-   * the full script will run no package manager and a checkout can
-   * start beside it. Only reported when there is work.
-   */
+  /** Base packages are present, so a checkout can run beside the install. */
   git: boolean;
 }
 
@@ -835,17 +678,10 @@ export function toolchainCheck(output: string): ToolchainCheck {
   };
 }
 
-/**
- * The script with every CLI asked for. What the Docker image mirrors,
- * and what a driver that names no agents installs.
- */
+/** What the Docker image mirrors. */
 export const AGENT_TOOLCHAIN_SCRIPT = agentToolchainScript();
 
-/**
- * The CLIs the script could not put on the PATH, read back from its
- * output. An empty array means every one of them is there, which is
- * both the common case and the only case a run can rely on.
- */
+/** The CLIs the script could not put on the PATH, read from its output. */
 export function toolchainMissing(output: string): string[] {
   const line = output.split("\n").find((candidate) => candidate.startsWith(TOOLCHAIN_MISSING_PREFIX));
   if (!line) return [];

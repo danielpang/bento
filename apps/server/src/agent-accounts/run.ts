@@ -6,9 +6,10 @@ import { resolveGatewayBase, runGrantTtlMs } from "../orchestrator/mcp-run.js";
 import { personalKey, personalMarker, personalSegment } from "./store.js";
 import type { AccountProvider } from "./oauth.js";
 
-/** These carry only a Bento token, not a provider credential or real account id.
- * Pi's native adapters inspect OAuth token shapes before constructing requests.
- * The proxy unwraps them and authenticates the opaque grant in the usual way.
+/**
+ * These carry only a Bento token, never a provider credential or real account
+ * id. Pi's native adapters inspect OAuth token shapes, so the proxy unwraps
+ * them and authenticates the opaque grant as usual.
  */
 export function subscriptionRunToken(token: string, provider: AccountProvider) {
   if (provider === "anthropic") return `sk-ant-oat01-bento-${token}`;

@@ -28,17 +28,9 @@ export class DockerUnavailableError extends Error {
 }
 
 /**
- * Ensures a Postgres container exists, is running, and accepts
- * connections, then returns its URL.
- *
- * Embedded mode already requires Docker for agent sandboxes, so using it
- * for the database too keeps `bento` a single command with no compose file
- * and no host Postgres install. Data lives in a named volume, so it
- * survives container replacement.
- *
- * The host port is chosen at creation time and read back from the
- * container afterwards, so an unrelated Postgres already holding the
- * preferred port does not break anything.
+ * Ensures a running Postgres container and returns its URL. The host port is
+ * read back from the container, so a Postgres already on the preferred port
+ * breaks nothing.
  */
 export async function ensureLocalPostgres(): Promise<LocalPostgres> {
   const docker = createDockerClient();
@@ -94,15 +86,14 @@ interface ManagedInfo {
   port: number;
 }
 
-/** Reads the managed container's state and bound host port, if it exists. */
 async function inspectManaged(docker: Docker): Promise<ManagedInfo | null> {
   try {
     const info = await docker.getContainer(CONTAINER_NAME).inspect();
     const binding = info.NetworkSettings?.Ports?.["5432/tcp"]?.[0]?.HostPort;
     const port = binding ? Number(binding) : PREFERRED_PORT;
 
-    // A container that exists but never started successfully is useless
-    // and blocks creation by name, so replace it.
+    // A container that never started successfully blocks creation by name, so
+    // replace it.
     if (!info.State.Running && info.State.ExitCode !== 0 && info.State.StartedAt === "0001-01-01T00:00:00Z") {
       await docker.getContainer(CONTAINER_NAME).remove({ force: true });
       return null;
@@ -149,26 +140,14 @@ function isPortOpen(port: number): Promise<boolean> {
   });
 }
 
-/**
- * Waits for a connection that can actually run a query.
- *
- * An open port does not mean a ready database. Docker publishes the port
- * the moment the container starts, so a TCP probe connects while Postgres
- * is still running initdb, and the first real query dies with
- * "Connection terminated unexpectedly". A fresh data directory takes a
- * couple of seconds to initialise, which is precisely the first run on a
- * new machine.
- *
- * Exported for the test that holds this behaviour in place.
- */
+/** Waits for a real query to succeed: the port opens before initdb finishes. */
 export async function waitForPostgres(url: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastError = "no connection attempt completed";
   while (Date.now() < deadline) {
     const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2_000 });
-    // end() never settles on a client that failed to connect, so it is
-    // called only once there is a connection to close. pg tears down the
-    // socket itself when connecting times out.
+    // end() never settles on a client that failed to connect, so call it only
+    // once connected. pg tears down the socket itself on a connect timeout.
     let connected = false;
     try {
       await client.connect();

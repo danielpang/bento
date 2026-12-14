@@ -4,7 +4,6 @@ import { localSettingsChanged } from "./local-settings.js";
 const bridge = (window as unknown as { bentoLauncher: LauncherBridge }).bentoLauncher;
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => element<HTMLInputElement>(id);
-// One action per card: the button pressed is the mode.
 const actions: Record<DesktopMode, { id: string; label: string }> = {
   local: { id: "start", label: "Start" },
   remote: { id: "connect", label: "Continue with email" },
@@ -18,10 +17,9 @@ let runningLocal: DesktopStatus["local"];
 let busy = false;
 
 /**
- * The sandbox choice decides what the model proxy box means: a local
- * process has no sandbox to keep keys out of, so the box is disabled
- * there with a note, and its checked state is left alone, so choosing
- * Docker again brings back what the user had.
+ * A local process has no sandbox to keep keys out of, so the model proxy box
+ * is disabled there. Its checked state is left alone for when Docker is
+ * chosen again.
  */
 function renderIsolation() {
   const local = element<HTMLSelectElement>("sandbox").value === "local-process";
@@ -41,7 +39,6 @@ function fillForm(settings: LocalSettings) {
   field("model-proxy").checked = settings.modelProxy;
 }
 
-/** The sign in card's email or provider, for the browser page to start from. */
 function loginHint(submitterId: string | undefined): LoginHint {
   const provider = submitterId === "connect-github" ? "github" : undefined;
   const email = field("login-email").value.trim();
@@ -89,9 +86,8 @@ function renderStatus(status: DesktopStatus) {
 }
 
 /**
- * While local Bento runs, Advanced settings show what it runs with,
- * filled in once per start so an edit in progress survives each status.
- * They stay editable: Start with changed settings restarts it.
+ * Advanced settings show what local Bento runs with, filled in once per start
+ * so an edit in progress survives each status.
  */
 function renderLocal(local: DesktopStatus["local"]) {
   const started = local && (!runningLocal || localSettingsChanged(runningLocal, local));

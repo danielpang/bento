@@ -44,20 +44,15 @@ import type {
 } from "./types.js";
 
 /**
- * One finished run in a card's conversation: the tail of its events,
- * where that tail begins, and how many earlier lines the server kept
- * back for getEventsBefore.
+ * One finished run in a card's conversation: the tail of its events, and how
+ * many earlier lines remain for getEventsBefore.
  */
 export interface ConversationBlock {
   runId: string;
   agentName: string;
   queuedAt: string;
   status: string;
-  /**
-   * This run is the next message of the conversation in the block
-   * above it (a follow-up answered in the same session), so it is drawn
-   * without a header of its own. Absent from older servers.
-   */
+  /** Continues the block above it (same session), so it is drawn without a header. */
   continues?: boolean;
   events: AgentEvent[];
   firstSeq: number | null;
@@ -74,11 +69,7 @@ export interface ClientOptions {
   /** Bearer token source for non-browser clients (TUI, Mac app). */
   tokens?: TokenStore;
   fetch?: typeof fetch;
-  /**
-   * A response named a console build (`x-bento-build`) this client had
-   * not seen. Fires once per distinct value. The console uses it to
-   * offer a reload after a deploy; other clients leave it unset.
-   */
+  /** Fires once per new console build (`x-bento-build`) seen on a response. */
   onBuild?: (build: string) => void;
 }
 
@@ -102,14 +93,9 @@ export interface CustomModelProvider extends CustomModelProviderInput {
 export interface RunStreamHandlers {
   onEvent?: (event: RecordedRunEvent, seq: number) => void;
   onDelta?: (delta: AgentDelta) => void;
-  /** A live run's agent started or ended a turn, as the server holding it says. */
   onTurn?: (state: TurnState) => void;
   onDone?: (status: string) => void;
-  /**
-   * The stream failed: a rejected token, a dropped connection, or a
-   * handler that threw. Fired on the fetch transport only; the
-   * EventSource transport reconnects on its own instead.
-   */
+  /** Fired on the fetch transport only; EventSource reconnects on its own. */
   onError?: (error: Error) => void;
 }
 
@@ -120,17 +106,11 @@ export interface GitHubConnection {
   canPublish: boolean;
   canManage: boolean;
   installation: { accountLogin: string; accountType: string } | null;
-  /**
-   * Whether this user has a GitHub identity attached to their Bento
-   * account. Installing the App needs one, so an account made with an
-   * email and a password has a step to do first.
-   */
+  /** Whether the user has a GitHub identity attached, which installing the App needs. */
   identityLinked: boolean;
-  /** Whether attaching one is possible here, which needs GitHub sign in configured. */
   canLinkIdentity: boolean;
 }
 
-/** An installation of the App the signed-in user could connect. */
 export interface GitHubInstallationOption {
   installationId: string;
   accountLogin: string | null;
@@ -254,9 +234,8 @@ export interface McpServerPatch {
 }
 
 /**
- * An inbound MCP connection: a token an outside agent presents to
- * Bento's own MCP server. The raw token appears only in the create
- * response; rows carry a masked hint.
+ * A token an outside agent presents to Bento's MCP server. The raw token
+ * appears only in the create response.
  */
 export interface McpConnection {
   id: string;
@@ -370,22 +349,14 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
   ) {
-    // A refusal arrives as {"error":"..."}, and every client was
-    // showing that envelope to a person. The sentence inside is the
-    // message; the envelope was only ever transport.
+    // A refusal arrives as {"error":"..."}; the sentence inside is the
+    // message.
     super(unwrapError(message));
     this.name = "ApiError";
   }
 }
 
-/**
- * The sentence inside a refusal body, whatever shape it arrived in.
- *
- * Handlers answer with {"error":"a sentence"}, but a request the
- * validator rejects answers with the ZodError itself under the same
- * key. String() on that object renders "[object Object]", which is
- * what every client used to show for a bad enum value.
- */
+/** Handles both {"error":"a sentence"} and a ZodError under the same key. */
 export function unwrapError(body: string): string {
   try {
     const parsed: unknown = JSON.parse(body);
@@ -404,11 +375,7 @@ export function unwrapError(body: string): string {
   return body;
 }
 
-/**
- * A validation failure as the fields it happened on. Three at most:
- * the rest of a long list scrolls the first one, which is usually the
- * one that was typed wrong.
- */
+/** A validation failure as its fields, three at most. */
 function summariseIssues(issues: unknown): string | null {
   if (!Array.isArray(issues) || issues.length === 0) return null;
   const lines = issues.slice(0, 3).map((raw) => {
@@ -427,11 +394,8 @@ function summariseIssues(issues: unknown): string | null {
 }
 
 /**
- * Shared REST client for the web app and TUI.
- *
- * Browsers authenticate with better-auth's session cookie (credentials:
- * include); the TUI and Mac app send a bearer token from the device
- * flow. Supplying a TokenStore switches on the bearer path.
+ * Shared REST client. Browsers use the session cookie; a TokenStore switches
+ * to a bearer token.
  */
 export class BentoClient {
   private baseUrl: string;
@@ -449,9 +413,8 @@ export class BentoClient {
   }
 
   /**
-   * Every request goes through here: the bearer token or the cookie,
-   * and the build header check before the status check, since a 404
-   * from a renamed route is a deploy too.
+   * Every request goes through here. The build header is checked before the
+   * status: a 404 from a renamed route is a deploy too.
    */
   private async send(url: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
@@ -572,7 +535,6 @@ export class BentoClient {
       body: JSON.stringify({ allowedHosts }),
     });
   }
-  /** Whether this team lets its members turn on beta features, and whether the caller may change that. */
   getTeamBeta() {
     return this.request<{ allowed: boolean; canEdit: boolean }>("/api/team/beta");
   }
@@ -616,10 +578,7 @@ export class BentoClient {
     });
   }
 
-  /**
-   * The same request path, for routes whose body is a document rather
-   * than JSON. Kept separate so `request` can go on assuming JSON.
-   */
+  /** For routes whose body is a document rather than JSON. */
   private async requestText(path: string, init: RequestInit = {}): Promise<string> {
     const res = await this.send(`${this.baseUrl}${path}`, init);
     const body = await res.text();
@@ -627,7 +586,6 @@ export class BentoClient {
     return body;
   }
 
-  /** The whole pipeline as a YAML document: stages, agents, commands. */
   exportPipeline(projectId: string) {
     return this.requestText(`/api/projects/${projectId}/pipeline/export`);
   }
@@ -646,7 +604,6 @@ export class BentoClient {
     });
   }
 
-  /** Every named agent as a YAML document: tool, model, skill. */
   exportAgents() {
     return this.requestText("/api/profiles/export");
   }
@@ -667,38 +624,24 @@ export class BentoClient {
       driver: string;
       /** Remote providers this server can run, beside the default in `driver`. */
       selectableSandboxProviders?: string[];
-      /**
-       * The console build the server serves, when it serves one. The
-       * same value rides on every API response as `x-bento-build`.
-       */
+      /** The console build the server serves, also sent as `x-bento-build`. */
       build?: string;
-      /**
-       * Whether the server can mail the contact form. False sends the
-       * console's contact dialog to GitHub issues instead.
-       */
+      /** False sends the console's contact dialog to GitHub issues instead. */
       contact?: boolean;
-      /** Which social logins the server is configured for (multi mode). */
       social?: { github: boolean; google: boolean };
       /**
-       * Public PostHog project token. Present only in multi mode when
-       * the server has a key. The console uses it for exception
-       * capture. A project token is designed to be in the browser; it
-       * is not a secret. Local mode omits this so the console never
-       * phones home.
+       * Public PostHog project token, multi mode only. Not a secret. Local
+       * mode omits it so the console never phones home.
        */
       posthog?: { apiKey: string; host: string; environment: string };
     }>("/api/health");
   }
 
-  /**
-   * Permanent feature flags for the signed-in user. New product that
-   * is not ready for everyone is gated on `betaTesters`.
-   */
+  /** Permanent feature flags for the signed-in user. */
   flags() {
     return this.request<FlagSnapshot>("/api/flags");
   }
 
-  /** Asks to be let in to swarms on hosted Bento. */
   joinSwarmWaitlist() {
     return this.request<{ ok: true; alreadyJoined: boolean }>("/api/swarm-waitlist", { method: "POST" });
   }
@@ -707,11 +650,7 @@ export class BentoClient {
     return this.request<Project[]>("/api/projects");
   }
 
-  /**
-   * `localPath` is the single repository shorthand; `repositories` is
-   * for a project spanning several, which become one workspace per
-   * card with a worktree each. Give one or the other.
-   */
+  /** Give `localPath` (one repository) or `repositories` (several), not both. */
   createProject(input: {
     name: string;
     localPath?: string;
@@ -727,10 +666,7 @@ export class BentoClient {
     return this.request<Project>("/api/projects", { method: "POST", body: JSON.stringify(input) });
   }
 
-  /**
-   * The project's own settings: its name, and whether an arriving
-   * Linear issue starts its pipeline. Only what is passed is written.
-   */
+  /** Only what is passed is written. */
   updateProject(projectId: string, patch: { name?: string; autoStartPipeline?: boolean }) {
     return this.request<Project>(`/api/projects/${projectId}`, {
       method: "PATCH",
@@ -738,26 +674,18 @@ export class BentoClient {
     });
   }
 
-  /**
-   * The project and everything on its board. Refused with 409 while an
-   * agent is still working a card.
-   */
+  /** Refused with 409 while an agent is still working a card. */
   deleteProject(projectId: string) {
     return this.request<{ ok: boolean; deletedCards: number }>(`/api/projects/${projectId}`, {
       method: "DELETE",
     });
   }
 
-  /** Every conversation in the project, newest activity first. */
   listSessions(projectId: string) {
     return this.request<{ sessions: ProjectSession[] }>(`/api/projects/${projectId}/sessions`);
   }
 
-  /**
-   * Starts a conversation with an agent without a stage: the chosen
-   * coding agent and model, given this message. The session is a card
-   * in the backlog, which the answer names.
-   */
+  /** Starts a conversation with an agent without a stage, as a card in the backlog. */
   startSession(projectId: string, input: { cli: AgentCli; model: string; prompt: string; title?: string }) {
     return this.request<{ featureId: string; run: AgentRun }>(`/api/projects/${projectId}/sessions`, {
       method: "POST",
@@ -773,7 +701,6 @@ export class BentoClient {
     return this.request<Repository[]>(`/api/projects/${projectId}/repositories`);
   }
 
-  /** A project can span several checkouts, each its own worktree. */
   addRepository(
     projectId: string,
     input: {
@@ -792,11 +719,7 @@ export class BentoClient {
     });
   }
 
-  /**
-   * The setup and test commands and the base branch, changed without
-   * re-adding the checkout. A blank base branch asks the checkout for
-   * its default again.
-   */
+  /** A blank base branch asks the checkout for its default again. */
   updateRepository(
     projectId: string,
     repositoryId: string,
@@ -808,7 +731,6 @@ export class BentoClient {
     });
   }
 
-  /** Which coding agents this deployment can start, and how to install the rest. */
   listAgentTools() {
     return this.request<AgentTool[]>("/api/profiles/tools");
   }
@@ -817,7 +739,6 @@ export class BentoClient {
     return this.request<GitHubConnection>("/api/github/status");
   }
 
-  /** An issue report or feature request, mailed to the operator. */
   sendContact(input: { kind: "issue" | "feature"; message: string }) {
     return this.request<{ ok: boolean }>("/api/contact", {
       method: "POST",
@@ -833,7 +754,6 @@ export class BentoClient {
     });
   }
 
-  /** What Bento puts into a pull request, as opposed to how it signs in. */
   githubSettings() {
     return this.request<{ includeStageNotesInPr: boolean; canManage: boolean }>("/api/github/settings");
   }
@@ -849,8 +769,7 @@ export class BentoClient {
     return this.request<{ url: string }>("/api/github/install", { method: "POST" });
   }
 
-  /** Installations of the App this user could connect: the after-the-fact
-      path for installs a GitHub owner approved from a request. */
+  /** Installations this user could connect, for installs approved from a request. */
   listGitHubInstallations() {
     return this.request<GitHubInstallationOption[]>("/api/github/installations");
   }
@@ -1049,16 +968,7 @@ export class BentoClient {
     return this.request<Feature[]>(`/api/features?projectId=${encodeURIComponent(projectId)}`);
   }
 
-  /**
-   * Every card's newest run status and latest spoken line, in one
-   * request.
-   *
-   * A client that polls needs this for the whole board, not for the
-   * card someone happens to have selected: a board where four of five
-   * cards claim to be idle while their agents work is worse than no
-   * status at all. The line snapshot already carries it, so this reads
-   * that rather than asking per card and growing with the board.
-   */
+  /** Every card's newest run status and latest spoken line, in one request. */
   async getBoardSnapshot(
     projectId: string,
   ): Promise<{ statuses: Record<string, string>; outputs: Record<string, string> }> {
@@ -1075,25 +985,19 @@ export class BentoClient {
     return { statuses, outputs };
   }
 
-  /** Just the statuses of the board snapshot, for polling clients. */
   async getRunStatuses(projectId: string): Promise<Record<string, string>> {
     return (await this.getBoardSnapshot(projectId)).statuses;
   }
 
   /**
-   * `parentId` files the card as a part of another one, which is what
-   * a split produces. Refused with 400 when that card is in another
-   * project, already at the depth limit, or already full.
+   * `parentId` files the card as a part of another (a split). 400 when that
+   * card is in another project, too deep, or full.
    */
   createFeature(input: { projectId: string; title: string; description?: string; parentId?: string }) {
     return this.request<Feature>("/api/features", { method: "POST", body: JSON.stringify(input) });
   }
 
-  /**
-   * The group a card belongs to: the card a split started from, and
-   * every card it produced. Null when this card is neither, which is
-   * most cards. Answers 404 for users not on the beta flag.
-   */
+  /** The split group a card belongs to, or null. 404 without the beta flag. */
   relatedFeatures(featureId: string) {
     return this.request<RelatedGroup | null>(`/api/features/${featureId}/related`);
   }
@@ -1103,17 +1007,14 @@ export class BentoClient {
       Feature & {
         runs: AgentRun[];
         pullRequests: FeaturePullRequest[];
-        /** Every pull request the card has opened, newest first. */
         pullRequestHistory: FeaturePullRequestRecord[];
       }
     >(`/api/features/${featureId}`);
   }
 
   /**
-   * Removes the card, its runs and their transcripts, and the sandbox
-   * it was worked in. The branch and any pull request are left alone.
-   * Refused with 409 while an agent works the card, and answered 404
-   * for a card that is already gone.
+   * Removes the card, runs, transcripts and sandbox; the branch and pull
+   * request stay. 409 while an agent works it.
    */
   deleteFeature(featureId: string) {
     return this.request<{ ok: boolean }>(`/api/features/${featureId}`, { method: "DELETE" });
@@ -1129,17 +1030,14 @@ export class BentoClient {
     });
   }
 
-  /** Rejects a manual gate, sending the card back for rework. */
   rejectFeature(featureId: string, reason?: string) {
     const query = reason ? `?reason=${encodeURIComponent(reason)}` : "";
     return this.request<Feature>(`/api/features/${featureId}/reject${query}`, { method: "POST" });
   }
 
   /**
-   * Puts the card in any stage, or the backlog with null. Forward
-   * behaves like advance, backward like send-back (the previous agent
-   * stops, the destination waits for a conversation); no approval is
-   * recorded either way.
+   * Any stage, or the backlog with null. Forward acts like advance, backward
+   * like send-back; no approval is recorded.
    */
   moveFeature(featureId: string, stageId: string | null) {
     return this.request<Feature>(`/api/features/${featureId}/move`, {
@@ -1148,30 +1046,22 @@ export class BentoClient {
     });
   }
 
-  /** Sends the card back one stage, for work that needs redoing. */
   moveFeatureBack(featureId: string) {
     return this.request<Feature>(`/api/features/${featureId}/back`, { method: "POST" });
   }
 
-  /**
-   * Marks the card done from whatever stage it is in, skipping the rest
-   * of the pipeline. It keeps that stage, so reopening returns it there.
-   */
+  /** Marks the card done from its current stage, which it keeps for a reopen. */
   finishFeature(featureId: string) {
     return this.request<Feature>(`/api/features/${featureId}/finish`, { method: "POST" });
   }
 
-  /** Stops a running agent so a person can take over. */
   cancelRun(runId: string) {
     return this.request<AgentRun>(`/api/runs/${runId}/cancel`, { method: "POST" });
   }
 
   /**
-   * Stops the turn the agent is working on and keeps the run open for
-   * the next message. A card's live session on an agent that can.
-   * `interrupted` is false when there was nothing to stop: the agent was
-   * already waiting ("waiting"), or the session was closing ("closed").
-   * "requested" went to another server, whose turn state follows.
+   * Stops the current turn and keeps the run open. `interrupted` is false
+   * when nothing was running; "requested" went to another server.
    */
   interruptRun(runId: string) {
     return this.request<{ interrupted: boolean; outcome: "sent" | "stopped" | "waiting" | "closed" | "requested" }>(
@@ -1180,12 +1070,10 @@ export class BentoClient {
     );
   }
 
-  /** The agent's questions waiting on a person. */
   listRunQuestions(runId: string) {
     return this.request<RunQuestion[]>(`/api/runs/${runId}/questions`);
   }
 
-  /** Answers one of the agent's questions; see QuestionChoice. */
   answerRunQuestion(runId: string, questionId: string, answers: QuestionChoice[]) {
     return this.request<{ answered: true; answers: Record<string, string> }>(
       `/api/runs/${runId}/questions/${questionId}/answer`,
@@ -1193,12 +1081,10 @@ export class BentoClient {
     );
   }
 
-  /** Everything that has happened to this feature, oldest first. */
   getHistory(featureId: string) {
     return this.request<FeatureEvent[]>(`/api/features/${featureId}/history`);
   }
 
-  /** Appends a stage to a pipeline; it starts manual with no agent. */
   createStage(pipelineId: string, name: string) {
     return this.request<Stage>("/api/stages", { method: "POST", body: JSON.stringify({ pipelineId, name }) });
   }
@@ -1213,9 +1099,8 @@ export class BentoClient {
   }
 
   /**
-   * Says something to the card's agent. Resumes the latest session
-   * immediately when the agent is idle; queues for delivery at the end
-   * of the run when it is working. The result says which happened.
+   * Resumes the latest session when the agent is idle, queues when it is
+   * working. The result says which.
    */
   messageFeature(featureId: string, text: string, attachments?: { name: string; mime: string; data: string }[]) {
     return this.request<{
@@ -1231,11 +1116,7 @@ export class BentoClient {
     });
   }
 
-  /**
-   * Every finished run's events in order, with who spoke them, plus
-   * the messages still waiting for an agent (queued on the card or
-   * sent to a run that has not confirmed a turn yet).
-   */
+  /** Every finished run's events in order, plus messages still waiting for an agent. */
   getConversation(featureId: string) {
     return this.request<{
       blocks: ConversationBlock[];
@@ -1243,10 +1124,7 @@ export class BentoClient {
     }>(`/api/features/${featureId}/conversation`);
   }
 
-  /**
-   * A page of a finished run's events before a sequence number: what
-   * the conversation left out of a long run's block, oldest first.
-   */
+  /** A page of a finished run's events before a sequence number, oldest first. */
   getEventsBefore(runId: string, seq: number, limit = 200, signal?: AbortSignal) {
     return this.request<{ events: RecordedRunEvent[]; firstSeq: number | null; earlier: number }>(
       `/api/runs/${runId}/events/before?seq=${seq}&limit=${limit}`,
@@ -1254,24 +1132,20 @@ export class BentoClient {
     );
   }
 
-  /** Committed work: per-repo diffs and the stage write-ups, from the feature branch. */
   getChanges(featureId: string) {
     return this.request<FeatureChanges>(`/api/features/${featureId}/changes`);
   }
 
-  /** The card's artifacts, newest first: write-ups, mockups, screenshots. */
   listArtifacts(featureId: string) {
     return this.request<RunArtifact[]>(`/api/features/${featureId}/artifacts`);
   }
 
-  /** Every card in a project that has pipeline artifacts, newest activity first. */
   listProjectArtifacts(projectId: string) {
     return this.request<ProjectArtifactCard[]>(
       `/api/projects/${encodeURIComponent(projectId)}/artifacts`,
     );
   }
 
-  /** One artifact's body as text, for the kinds the console renders itself. */
   getArtifactText(artifactId: string) {
     return this.requestText(`/api/artifacts/${artifactId}/content`);
   }
@@ -1322,43 +1196,29 @@ export class BentoClient {
     return bytes;
   }
 
-  /**
-   * One artifact's metadata, for a tab that opens the viewer by id
-   * rather than from a card's already-loaded list.
-   */
+  /** One artifact's metadata, for opening the viewer by id. */
   getArtifact(artifactId: string) {
     return this.request<RunArtifact>(`/api/artifacts/${artifactId}`);
   }
 
   /**
-   * Where an artifact's bytes are served. For <img> tags and download
-   * links in the browser, which ride the session cookie; bearer-token
-   * clients fetch through getArtifactText instead.
+   * For <img> tags and links that ride the session cookie. Bearer clients use
+   * getArtifactText.
    */
   artifactContentUrl(artifactId: string): string {
     return `${this.baseUrl}/api/artifacts/${artifactId}/content`;
   }
 
-  /* ---------------------------------------------------------------- *
-   * Swarms.
-   *
-   * The same routes the console uses, so a terminal and a browser are
-   * looking at one thing. Every one of them is behind the beta gate on
-   * the server and answers 404 to anybody not on it, which is what a
-   * caller sees when swarms are not available to them.
-   * ---------------------------------------------------------------- */
+  /* Swarms. The same routes the console uses. */
 
-  /** This project's swarms, newest first, with the counts a list shows. */
   listSwarms(projectId: string) {
     return this.request<SwarmSummaryRow[]>(`/api/swarms?projectId=${encodeURIComponent(projectId)}`);
   }
 
-  /** One swarm with its plan, its active runs, and its merge queue. */
   getSwarm(swarmId: string) {
     return this.request<SwarmDetailResponse>(`/api/swarms/${swarmId}`);
   }
 
-  /** Starts a swarm off, which puts its planner to work at once. */
   createSwarm(input: {
     projectId: string;
     title: string;
@@ -1368,28 +1228,18 @@ export class BentoClient {
     maxWorkers?: number;
     budgetUsd?: number | null;
     timeLimitMin?: number | null;
-    /** A branch that already exists, to carry on from. */
     startBranch?: string;
     /** A change to the code, or a document. Fixed once the swarm exists. */
     deliverable?: "code" | "document";
-    /** The agent that reads the finished branch before it is done. */
     judgeProfileId?: string | null;
-    /** A command that has to pass on the finished branch. */
     completionCommand?: string | null;
     /** 1: one planner writes the whole plan. More allows sub planners. */
     maxPlanDepth?: number;
     plannerInstructions?: string | null;
     workerInstructions?: string | null;
-    /**
-     * "existing" says the person already has a plan, in the sources
-     * below or in the goal, and the planner builds the tree from it
-     * rather than planning from scratch. Absent is "goal".
-     */
+    /** "existing" builds the tree from the person's plan. Absent is "goal". */
     planMode?: "goal" | "existing";
-    /**
-     * Files as text, PDFs and images as base64 bytes with their media
-     * type, and addresses the server fetches itself.
-     */
+    /** Files as text, PDFs and images as base64, and addresses the server fetches. */
     planSources?: (
       | { kind: "file"; name: string; content: string }
       | { kind: "file"; name: string; data: string; mime: string }
@@ -1402,27 +1252,16 @@ export class BentoClient {
     });
   }
 
-  /** Says the plan is worth running. Resuming a paused swarm is the same door. */
   startSwarm(swarmId: string) {
     return this.request<SwarmRow>(`/api/swarms/${swarmId}/start`, { method: "POST" });
   }
 
-  /**
-   * Stops a swarm for good, agents included.
-   *
-   * Not a pause: pausing lets the workers that are mid task finish,
-   * and this stops them where they are, because a person who pressed
-   * stop is not asking to keep paying for the turn in flight.
-   */
+  /** Stops a swarm for good: unlike a pause, agents stop mid task. */
   stopSwarm(swarmId: string) {
     return this.request<SwarmRow>(`/api/swarms/${swarmId}/cancel`, { method: "POST" });
   }
 
-  /**
-   * Takes a finished swarm up again with a follow up, on the same
-   * branch, so the pull requests it already opened are updated rather
-   * than joined by a second set.
-   */
+  /** Continues a finished swarm on the same branch, updating its pull requests. */
   reopenSwarm(
     swarmId: string,
     input: { instruction: string; budgetUsd?: number | null; timeLimitMin?: number | null },
@@ -1433,7 +1272,6 @@ export class BentoClient {
     );
   }
 
-  /** Pushes the card's branch and opens (or updates) its pull requests. */
   publishFeature(featureId: string) {
     return this.request<{
       published: { name: string; repoUrl: string; prNumber: number; url: string; draft?: boolean }[];
@@ -1446,22 +1284,17 @@ export class BentoClient {
     return this.request<Feature>(`/api/features/${featureId}/recheck`, { method: "POST" });
   }
 
-  /** Asks GitHub whether each of the card's pull requests merges cleanly. */
   getMergeStatus(featureId: string, includeHistory = false) {
     return this.request<FeatureMergeStatus[]>(
       `/api/features/${featureId}/merge-status${includeHistory ? "?history=all" : ""}`,
     );
   }
 
-  /**
-   * Asks GitHub how each pull request the card has opened ended:
-   * merged, open, closed without merging, or unknown.
-   */
+  /** How each of the card's pull requests ended, as GitHub says. */
   getPullRequestStatus(featureId: string) {
     return this.request<FeaturePullRequestStatus[]>(`/api/features/${featureId}/pull-request-status`);
   }
 
-  /** Asks GitHub how CI checks on each pull request head are doing. */
   getCheckStatus(featureId: string, includeHistory = false) {
     return this.request<FeatureCheckStatus[]>(
       `/api/features/${featureId}/check-status${includeHistory ? "?history=all" : ""}`,
@@ -1469,20 +1302,16 @@ export class BentoClient {
   }
 
   /**
-   * Starts a run that fixes failing CI checks GitHub is reporting; the
-   * server publishes when the run finishes. Refused with 409 when no
-   * checks are failing or an agent is already working the card.
+   * Starts a run that fixes failing CI; the server publishes after. 409 when
+   * nothing fails or the card is busy.
    */
   fixCiTests(featureId: string) {
     return this.request<AgentRun>(`/api/features/${featureId}/fix-ci-tests`, { method: "POST" });
   }
 
   /**
-   * Starts a run that rebases the card's branch onto the latest base
-   * branch and resolves the conflicts GitHub is reporting; the server
-   * force pushes the result with lease protection when the run
-   * finishes. Refused with 409 when nothing conflicts or an agent is
-   * already working the card.
+   * Starts a run that rebases and resolves conflicts; the server force pushes
+   * with lease after. 409 when nothing conflicts or the card is busy.
    */
   resolveConflicts(featureId: string) {
     return this.request<AgentRun>(`/api/features/${featureId}/resolve-conflicts`, { method: "POST" });
@@ -1561,29 +1390,21 @@ export class BentoClient {
     return this.request<{ ok: boolean }>(`/api/secrets/${secretId}`, { method: "DELETE" });
   }
 
-  /**
-   * The model list the server is serving. Public. Newer than the
-   * snapshot bundled in this client once a refresh has landed.
-   */
+  /** Public. Newer than this client's bundled snapshot once a refresh has landed. */
   getModelCatalog() {
     return this.request<CatalogProvider[]>("/api/catalog/models");
   }
 
   /**
-   * The models one coding agent offers: its own CLI's list where a local
-   * server could ask it (`source: "cli"`), else the catalog's providers
-   * for that tool. Cached on the server for a day. Public.
+   * The CLI's own list where a local server could ask it (`source: "cli"`),
+   * else the catalog's. Cached a day. Public.
    */
   getAgentModels(cli: AgentCli, options: { refresh?: boolean } = {}) {
     const query = options.refresh ? "?refresh=1" : "";
     return this.request<AgentModels>(`/api/catalog/models/${encodeURIComponent(cli)}${query}`);
   }
 
-  /**
-   * Settings belonging to the machine the server runs on, and which
-   * agent logins that machine has. Local mode only: a shared server
-   * reports mode "multi" and nothing else.
-   */
+  /** Local mode only: a shared server reports mode "multi" and nothing else. */
   getMachineSettings() {
     return this.request<{
       mode: "local" | "multi";
@@ -1595,12 +1416,7 @@ export class BentoClient {
       /** What a commit would actually say, from whichever source wins. */
       gitIdentity?: { name: string; email: string } | null;
       logins: { cli: string; signedIn: boolean; detail?: string }[];
-      /**
-       * Whether the server can offer its machine's login at all. False
-       * when the server runs in a container, whose home holds nobody's
-       * login. Optional: an older server does not send it, and the
-       * console treats only an explicit false as "hide".
-       */
+      /** False when the server runs in a container. Only an explicit false hides it. */
       canShareMachineLogin?: boolean;
       claude?: { loggedIn: boolean; subscriptionType?: string; email?: string } | null;
     }>("/api/settings");
@@ -1613,7 +1429,6 @@ export class BentoClient {
     });
   }
 
-  /** Who agent commits are attributed to. Blank clears it. */
   setGitIdentity(input: { gitAuthorName: string; gitAuthorEmail: string }) {
     return this.request<{ gitAuthorName: string; gitAuthorEmail: string }>("/api/settings", {
       method: "PATCH",
@@ -1621,27 +1436,17 @@ export class BentoClient {
     });
   }
 
-  /**
-   * Agent spend for a project. `runsWithoutCost` matters: the total
-   * only covers tools that report one, and most do not. `byFeature`
-   * is every card, so a spend page can sort without a second fetch.
-   */
+  /** The total covers only tools that report cost; `runsWithoutCost` counts the rest. */
   getUsage(projectId: string) {
     return this.request<ProjectUsage>(`/api/projects/${projectId}/usage`);
   }
 
-  /**
-   * Cards completed over the asked-for window, bucketed server-side so
-   * the chart never re-derives week or month boundaries.
-   */
+  /** Cards completed over the window, bucketed server-side. */
   getCompletions(projectId: string, range: CompletionRange) {
     return this.request<ProjectCompletions>(`/api/projects/${projectId}/completions?range=${range}`);
   }
 
-  /**
-   * The Analytics page's figures for one window: a preset, or two
-   * dates. Everything in the answer covers that one window.
-   */
+  /** The Analytics figures for one window: a preset, or two dates. */
   getAnalytics(projectId: string, query: AnalyticsQuery) {
     const params = new URLSearchParams("range" in query ? { range: query.range } : { from: query.from, to: query.to });
     return this.request<ProjectAnalytics>(`/api/projects/${projectId}/analytics?${params}`);
@@ -1651,7 +1456,6 @@ export class BentoClient {
     return this.request<AgentProfile[]>("/api/profiles");
   }
 
-  /** Whether Browse can open the OS folder dialog through this server (local mode). */
   folderPickerStatus() {
     return this.request<{ available: boolean }>("/api/settings/folder-picker");
   }
@@ -1661,7 +1465,6 @@ export class BentoClient {
     return this.request<{ path: string | null }>("/api/settings/folder-picker", { method: "POST", body: "{}" });
   }
 
-  /** Whether the console should open the onboarding walkthrough for this person. */
   getOnboarding() {
     return this.request<{ walkthrough: boolean }>("/api/account/onboarding");
   }
@@ -1688,8 +1491,8 @@ export class BentoClient {
   }
 
   /**
-   * Turns beta features on or off for this person, on a hosted server.
-   * Read it back from `flags()`, which also says whether the team allows it.
+   * Hosted only. Read back from `flags()`, which also says whether the team
+   * allows it.
    */
   setBetaFeatures(enabled: boolean) {
     return this.request<{ enabled: boolean }>("/api/account/beta", {
@@ -1702,10 +1505,7 @@ export class BentoClient {
     return this.request<AgentProfile>("/api/profiles", { method: "POST", body: JSON.stringify(input) });
   }
 
-  /**
-   * Changes an agent in place. Every stage pointing at it follows,
-   * which is the difference between editing one and replacing it.
-   */
+  /** Changes an agent in place; every stage pointing at it follows. */
   updateProfile(
     profileId: string,
     changes: { name?: string; cli?: string; model?: string; extraArgs?: string[]; skill?: string | null },
@@ -1745,7 +1545,6 @@ export class BentoClient {
     });
   }
 
-  /** Restores the sandbox to the snapshot taken before this run. */
   rollbackRun(runId: string) {
     return this.request<{ ok: boolean; restoredTo: string }>(`/api/runs/${runId}/rollback`, {
       method: "POST",
@@ -1770,28 +1569,19 @@ export class BentoClient {
   }
 
   /**
-   * Streams a run's events. Replays from `since`, then follows live
-   * until the run ends. Returns a function that stops the stream.
-   *
-   * onDelta carries the typing: token sized fragments of the message
-   * the agent is composing. Live only, never replayed; the finished
-   * message arrives through onEvent and supersedes every fragment
-   * before it.
+   * Replays from `since`, then follows live until the run ends. Returns a
+   * stop function. onDelta fragments are live only; onEvent delivers the
+   * finished message.
    */
   streamRun(runId: string, handlers: RunStreamHandlers, since = 0): () => void {
     const url = `${this.baseUrl}/api/runs/${runId}/events?since=${since}`;
-    // EventSource cannot carry an Authorization header, so a client
-    // that authenticates with a bearer token (the TUI, the Mac app)
-    // reads the same stream over fetch. This is why the TUI could
-    // never follow a run live before.
+    // EventSource cannot send an Authorization header, so bearer clients read
+    // the stream over fetch.
     if (this.tokens) return this.streamRunWithFetch(url, handlers, since);
 
     /**
-     * EventSource reconnects on its own after a drop, and the server
-     * replays from ?since= on every connection, so without this
-     * filter a wifi blip showed the whole conversation twice. The
-     * seq rides on the SSE id field precisely so replays are
-     * recognizable.
+     * EventSource reconnects and the server replays from ?since=, so replays
+     * are filtered by the seq in the SSE id.
      */
     let lastSeq = since;
     const source = new EventSource(url, { withCredentials: true });
@@ -1819,21 +1609,9 @@ export class BentoClient {
   }
 
   /**
-   * The SSE stream over plain fetch: same frames, but the request can
-   * carry the bearer token. Reconnects after a drop from the last seen
-   * seq, which is the same recovery a browser gets from EventSource
-   * itself: the server replays persisted events past ?since=, so a
-   * deploy or a network blip costs at most the in-flight typing. It
-   * used to not reconnect at all, and the TUI spent the rest of the
-   * run on its polling fallback with nothing saying so.
-   *
-   * It keeps trying for as long as the caller wants the stream, with
-   * the delay capped, because the outage it most has to survive is a
-   * deploy: the agent works on inside its sandbox and the restarted
-   * server reattaches to it, so a client that gave up after a handful
-   * of seconds would go blind exactly when there was still something
-   * to watch. Only a refusal that retrying cannot fix, an expired or
-   * rejected token, stops the loop and reaches onError.
+   * SSE over fetch, for the bearer token. Reconnects from the last seq with
+   * capped backoff for as long as the caller wants the stream, to survive a
+   * deploy. Only a rejected token ends it.
    */
   private streamRunWithFetch(url: string, handlers: RunStreamHandlers, since: number): () => void {
     const controller = new AbortController();
@@ -1849,24 +1627,18 @@ export class BentoClient {
           const decoder = new TextDecoder();
           const parser = new SseParser();
           /**
-           * Whether this connection carried anything. The backoff grows
-           * on connections that deliver nothing as well as on ones that
-           * fail outright, because a server that accepts and closes at
-           * once would otherwise be reconnected to every second for as
-           * long as it kept doing it.
+           * Backoff also grows on connections that deliver nothing, against a
+           * server that accepts and closes at once.
            */
           let carried = false;
           while (true) {
             const { value, done } = await reader.read();
-            // The server only ends the stream on purpose after a done
-            // frame; a bare end is a disconnect, so reconnect and let
-            // ?since= deduplicate.
+            // A bare end without a done frame is a disconnect: reconnect.
             if (done) break;
             carried = true;
             failures = 0;
             for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
-              // A consumer handler that throws must not kill the
-              // stream: the frames after it are still wanted.
+              // A handler that throws must not kill the stream.
               try {
                 if (frame.event === "run_event") {
                   const seq = Number(frame.id);
@@ -1892,9 +1664,8 @@ export class BentoClient {
           if (!carried) failures += 1;
         } catch (err) {
           if (controller.signal.aborted) return;
-          // A credential the server refuses is the one failure another
-          // attempt cannot mend, so it ends the stream and is said out
-          // loud. Everything else is an outage to wait out.
+          // Only a refused credential ends the stream. Anything else is an
+          // outage.
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
             handlers.onError?.(err);
             return;
@@ -1909,40 +1680,24 @@ export class BentoClient {
   }
 
   /**
-   * Streams board changes for a project (card moved, run status changed).
-   *
-   * Board events live only in memory on the server, so anything emitted
-   * while this stream was down (a deploy, a network drop) never arrives.
-   * `onReconnect` fires when the stream opens again after a drop, which
-   * is the caller's cue to refetch a snapshot and fill the gap.
+   * Board events live only in server memory, so `onReconnect` is the cue to
+   * refetch a snapshot.
    */
   streamBoard(projectId: string, onEvent: (event: unknown) => void, onReconnect?: () => void): () => void {
     return this.streamNamedEvents(`${this.baseUrl}/api/board/${projectId}/events`, "board_event", onEvent, onReconnect);
   }
 
   /**
-   * One swarm's changes: a node moved, a landing went in, the swarm
-   * finished.
-   *
-   * Scoped to the swarm server side, so a busy card board on the same
-   * project does not wake a terminal watching one swarm. The frames
-   * carry only the wake; whatever is watching refetches the tree,
-   * which is also why a dropped event costs nothing.
+   * Scoped to the swarm server side. Frames only wake: the watcher refetches
+   * the tree.
    */
   streamSwarm(swarmId: string, onEvent: (event: unknown) => void, onReconnect?: () => void): () => void {
     return this.streamNamedEvents(`${this.baseUrl}/api/swarms/${swarmId}/events`, "swarm_event", onEvent, onReconnect);
   }
 
   /**
-   * One named SSE event, from whichever transport this client has.
-   *
-   * Both streams above are the same machinery over a different URL and
-   * a different event name, and the interesting half of it is the
-   * fetch transport: EventSource cannot attach a bearer token and does
-   * not exist in Node at all, so a terminal client reads the stream
-   * over fetch and reconnects itself with a backoff. Written once,
-   * because a second copy of that loop is a second place for the
-   * backoff and the abort handling to drift.
+   * One named SSE event over either transport: fetch with its own backoff
+   * when there is a bearer token or no EventSource (Node).
    */
   private streamNamedEvents(
     url: string,
@@ -1950,7 +1705,6 @@ export class BentoClient {
     onEvent: (event: unknown) => void,
     onReconnect?: () => void,
   ): () => void {
-    // EventSource cannot attach a bearer token and is absent in Node.
     if (this.tokens || typeof EventSource === "undefined") {
       const controller = new AbortController();
       let retry: ReturnType<typeof setTimeout> | undefined;

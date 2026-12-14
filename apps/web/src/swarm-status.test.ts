@@ -24,15 +24,7 @@ import { attentionFor, buildSwarmModel, elapsedFor, nodeReview, outlineRows, LON
 import { formatElapsed, elapsedSince } from "./swarm/time.js";
 import type { SwarmStatus, SwarmTask, TaskStatus } from "./swarm/types.js";
 
-/**
- * Status is one axis and attention is another.
- *
- * The distinction these protect: a worker that has been going for an
- * hour is still `working`, and a leaf asking a question is still
- * doing whatever it was doing. Yellow is painted over the status
- * rather than instead of it, and it has to mean the same thing in the
- * tree, in the outline, and in the drawer.
- */
+/** Status and attention are separate axes: yellow never replaces the status. */
 
 function leaf(status: TaskStatus, extra: Partial<SwarmTask> = {}): SwarmTask {
   return {
@@ -161,13 +153,7 @@ test("attention is not a status: the same status carries either answer", () => {
   assert.equal(attentionWords("none"), null);
   assert.equal(attentionWords("long_running"), "Still running");
   assert.equal(attentionWords("escalated"), "Planner notified of long run task");
-  /*
-   * One sentence per reason, which is the point of carrying the
-   * server's own word through. They all read "needs you" once, which
-   * is true of every one of them and useful about none: a conflict
-   * wants a resolver, a question wants an answer, and a swarm out of
-   * money wants a decision about money.
-   */
+  /* One sentence per attention reason, from the server's own word. */
   assert.equal(attentionWords("question"), "Waiting for your answer");
   assert.equal(attentionWords("conflict"), "Merge conflict");
   assert.equal(attentionWords("budget"), "Budget limit reached");
@@ -272,14 +258,7 @@ test("the controls a swarm offers follow the state it is in", () => {
   assert.equal(ceilingAction("timed_out"), "Raise time limit");
   assert.equal(ceilingAction("paused"), null);
   assert.equal(canResume("running"), false);
-  /*
-   * Starting is not resuming, and a planned swarm needs it.
-   *
-   * A swarm is created in planning and stays there until a person
-   * says the plan is worth running. Every door the console had for
-   * starting work was behind canResume, which planning is not, so the
-   * one action that swarm needed was never on screen.
-   */
+  /* Starting is not resuming: a swarm in planning must be startable. */
   assert.equal(canStart("planning"), true);
   assert.equal(canStart("running"), false);
   assert.equal(canStart("paused"), false, "that is Resume, and it says Resume");

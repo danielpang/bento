@@ -1,5 +1,2 @@
-/**
- * The file writer lives with the drivers, so the real-sandbox tests in
- * @bento/sandbox exercise the same script the server runs.
- */
+/** Lives with the drivers, so @bento/sandbox's tests run the same script. */
 export { sandboxFileExists, writeSandboxFiles, type SandboxFile } from "@bento/sandbox";

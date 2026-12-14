@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SignOutButton, StopButton } from "./components/IconButtons.js";
 
-/** Every tag stripped: what is left is what a sighted user would read. */
+/** Every tag stripped: what a sighted user would read. */
 function visibleText(html: string): string {
   return html.replace(/<[^>]*>/g, "").trim();
 }

@@ -32,8 +32,8 @@ test("a planner's reject reads as the planner sending it back, with its reason",
   assert.equal(eventWords(rejected), "Planner sent it back");
   assert.equal(eventNote(rejected), "Run the full suite.");
 
-  // A failed leaf the planner assigns again with a reason writes the same
-  // status change and text, but no report was sent back.
+  // A failed leaf the planner reassigns with a reason writes the same status
+  // change, but no report was sent back.
   const reassigned = event({
     kind: "status_changed",
     fromStatus: "failed",

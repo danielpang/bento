@@ -24,20 +24,9 @@ import { enqueueSwarmPush } from "./swarm/remote-branches.js";
 import type { PipelineRun } from "./pipeline-run.js";
 
 /**
- * What a run is working on, resolved once at the top of the executor.
- *
- * agent_runs carries two boards, and the executor is one function on
- * purpose: a second copy of it would drift, and the parts that differ
- * between a card's run and a swarm's are few and specific. They are
- * exactly these: which rows the run hangs off, which workspace and
- * branch it gets, what its prompt is built from, which tools it is
- * given, where its artifacts are filed, what its board events say, and
- * what its settlement queues. Everything between those points is the
- * same work.
- *
- * So the differences are resolved here, once, into one value, and the
- * executor reads it. A new board would be a third case here rather
- * than a third executor.
+ * What a run is working on, resolved once at the top of the executor. Every
+ * difference between a card's run and a swarm's is resolved here into one
+ * value, so there is one executor.
  */
 
 type Run = typeof agentRuns.$inferSelect;
@@ -48,21 +37,14 @@ interface CommonSubject {
   project: typeof projects.$inferSelect;
   organizationId: string | null;
   repoRows: (typeof repositories.$inferSelect)[];
-  /** The branch this run's work is on. */
   branch: string;
-  /** Names the workspace directory and the machine; see provisionWorkspace. */
+  /** Names the workspace directory and the machine. See provisionWorkspace. */
   workspaceKey: string;
-  /** Which rows the sandbox belongs to. */
   sandboxOwner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null };
-  /** The label a pre-run snapshot is taken under. */
   snapshotLabel: string;
-  /** Bento's own MCP servers this run is given, beyond the team's. */
   ownMcpServers: { id: string; slug: string }[];
-  /** Tells the board this run changed state. */
   emitBoard(status: string): void;
-  /** Tells the board what the agent last said. */
   emitOutput(text: string): void;
-  /** What to queue once the run has settled. */
   settle(ctx: AppContext): Promise<void>;
 }
 
@@ -76,29 +58,17 @@ export interface PipelineSubject extends CommonSubject {
 export interface SwarmSubject extends CommonSubject {
   kind: "swarm";
   swarm: typeof swarms.$inferSelect;
-  /** The leaf this run works, for a worker or a sub planner. */
   task: typeof swarmTasks.$inferSelect | null;
-  /**
-   * Where this swarm's agents work, as recorded when the swarm was
-   * created.
-   *
-   * Read here rather than at provisioning, because this is where every
-   * other fact a run needs is gathered and where a row that crosses a
-   * boundary is refused.
-   */
+  /** Where this swarm's agents work, as recorded when the swarm was created. */
   workerIsolation: WorkerIsolation;
 }
 
 export type RunSubject = PipelineSubject | SwarmSubject;
 
 /**
- * Reads everything a run needs, and refuses a row whose references
- * cross a boundary.
- *
- * The tenant checks are repeated here rather than trusted from the
- * insert triggers, because this is the last point before a sandbox is
- * provisioned with somebody's code in it, and a check that only ran at
- * insert time cannot see a row that was repointed since.
+ * Reads everything a run needs and refuses a row whose references cross a
+ * boundary. The tenant checks are repeated here because a row can be
+ * repointed after its insert triggers ran.
  */
 export async function describeRunSubject(ctx: AppContext, run: Run): Promise<RunSubject> {
   const [profile] = await ctx.db.select().from(agentProfiles).where(eq(agentProfiles.id, run.agentProfileId));
@@ -144,8 +114,7 @@ async function pipelineSubject(
     workspaceKey: feature.id,
     sandboxOwner: { featureId: feature.id },
     snapshotLabel: `before ${stage.name}`,
-    // A card's agent gets the team's servers and nothing of Bento's:
-    // the pipeline's own verbs are the board, not tools.
+    // A card's agent gets the team's servers and none of Bento's.
     ownMcpServers: [],
     emitBoard: (status) =>
       ctx.bus.emitBoardEvent({
@@ -193,29 +162,18 @@ async function swarmSubject(
   const repoRows = await repositoriesFor(ctx, project.id);
 
   /**
-   * A worker gets its own machine and its own branch off the swarm's;
-   * everything that acts on the swarm as a whole (the planner, the
-   * merge queue's resolver) shares the swarm's machine and its branch.
-   * A worker on the swarm's own branch would be several agents
-   * committing to one branch, which is the thing the merge queue
-   * exists to avoid.
+   * A worker gets its own machine and branch off the swarm's. The planner and
+   * the merge queue share the swarm's.
    */
   /**
-   * A resolver is on this list because it works the leaf's branch, in
-   * the leaf's workspace: what it does is merge the swarm's branch into
-   * that branch and fix the result, so a resolver given the swarm's own
-   * checkout would be merging a branch into itself.
+   * A resolver works the leaf's branch in the leaf's workspace, merging the
+   * swarm's branch into it.
    */
-  /** The shape the swarm was created with, which the deployment either honours or refuses. */
   const workerIsolation: WorkerIsolation = swarm.workerIsolation;
 
   /**
-   * A judge is on it too, though it changes nothing: the final check
-   * runs while the planner may still be on the swarm's machine, and
-   * two runs provisioning one sprite at once is how a fallback on one
-   * of them deletes the machine under the other. The judge reads the
-   * swarm's branch from a checkout of its own, cut the way a worker's
-   * is, and leaves it as it found it.
+   * A judge gets its own checkout too: two runs provisioning one sprite at
+   * once lets a fallback on one delete the machine under the other.
    */
   const perTask =
     (run.role === "worker" || run.role === "subplanner" || run.role === "resolver" || run.role === "judge") && task;
@@ -237,9 +195,8 @@ async function swarmSubject(
     workerIsolation,
     sandboxOwner: { swarmId: swarm.id, swarmTaskId: task?.id ?? null },
     snapshotLabel: `before ${run.role}`,
-    // The plan is made through tools, so every swarm agent gets Bento's
-    // own server. Which of its tools the agent may call is decided per
-    // call from the run's role, not by handing out different servers.
+    // Every swarm agent gets Bento's own server. Which tools it may call is
+    // decided per call from the run's role.
     ownMcpServers: [{ id: BENTO_SWARM_SERVER_ID, slug: BENTO_SWARM_SLUG }],
     emitBoard: (status) =>
       ctx.bus.emitBoardEvent({
@@ -249,24 +206,12 @@ async function swarmSubject(
         ...(task ? { taskId: task.id } : {}),
         status,
       }),
-    // Nothing an agent said travels on a swarm's board event: a task's
-    // line is read from its own transcript, and the event exists to say
-    // that something changed.
+    // Nothing an agent said travels on a swarm's board event.
     emitOutput: () => {},
     settle: async (context) => {
-      // The reconciler, not a gate. Everything a finished swarm run
-      // implies (a parent's status, the next worker, the landing queue)
-      // is decided by reading the rows, so the settlement's whole job
-      // is to say that they changed.
-      //
-      // Through enqueueSwarmTick rather than a bare send, for the
-      // reason enqueueRun exists: the one door is what holds the
-      // singleton key and, now, what makes sure a worker is running to
-      // read the job.
-      //
-      // And the task's branch goes to GitHub first, whatever the run's
-      // outcome: a failed attempt's commits are still work, and the
-      // machine holding them can be gone by the time anybody asks.
+      // Settlement only says the rows changed. Through enqueueSwarmTick,
+      // never a bare send. The task's branch goes to GitHub first whatever
+      // the outcome, since its machine can be gone later.
       if (task && (run.role === "worker" || run.role === "resolver")) {
         await enqueueSwarmPush(context, { kind: "task", taskId: task.id });
       }
@@ -282,14 +227,8 @@ async function requireProject(ctx: AppContext, projectId: string) {
 }
 
 /**
- * The project's repositories, or none.
- *
- * Empty is not refused here, deliberately. This function describes a
- * run, and closing a run that a restart stranded has to work whether or
- * not the project still spans anything; only actually starting an agent
- * needs a checkout. That refusal cancels a run already queued. It
- * does not throw: a throw leaves the row queued, and the job is then
- * retried. It does not fail the run either: nothing ran.
+ * The project's repositories, or none. Empty is not refused here: closing a
+ * stranded run must work without a checkout.
  */
 async function repositoriesFor(ctx: AppContext, projectId: string) {
   const selected = await ctx.db
@@ -298,8 +237,7 @@ async function repositoriesFor(ctx: AppContext, projectId: string) {
     .where(eq(repositories.projectId, projectId))
     .orderBy(asc(repositories.position));
   if (selected.length === 0) return selected;
-  // Repositories added by path before their remote was read still have
-  // no URL, which anything that publishes would report as "no GitHub
-  // remote is linked". Read it from the checkout once.
+  // Repositories added by path before their remote was read have no URL. Read
+  // it from the checkout once.
   return ctx.env.BENTO_MODE === "multi" ? selected : linkGitHubRemotes(ctx.db, selected);
 }

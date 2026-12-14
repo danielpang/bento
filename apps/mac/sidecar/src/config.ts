@@ -21,10 +21,9 @@ export interface SidecarConfig {
 }
 
 /**
- * Reads the sidecar's configuration from its environment. Everything
- * is optional; see the README for each variable. `bundleDir` is where
- * the running script lives, so a bundled build finds the Postgres
- * binaries, web dir and Dockerfile copied beside it.
+ * Reads the sidecar's configuration from its environment (see the README).
+ * `bundleDir` is where the running script lives, so a bundled build finds the
+ * files copied beside it.
  */
 export function readConfig(env: NodeJS.ProcessEnv, bundleDir: string): SidecarConfig {
   const sandbox = env.BENTO_SANDBOX_DRIVER ?? "local-process";

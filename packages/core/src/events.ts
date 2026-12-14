@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-/**
- * Normalized agent event. Every adapter maps its CLI's native stream
- * (Claude Code NDJSON, Codex ThreadEvents, Cursor stream-json, opencode SSE)
- * into this shape before it is persisted to run_events.
- */
+/** Normalized agent event: every adapter maps its CLI's stream into this shape. */
 export const agentEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("init"),
@@ -17,11 +13,9 @@ export const agentEvent = z.discriminatedUnion("type", [
     role: z.enum(["assistant", "user", "system"]),
     text: z.string(),
     /**
-     * A status line for a step that is under way ("Starting sandbox.",
-     * "Installing tools."), which the next one replaces on screen. The
-     * transcript keeps every one of them, in order: a restart and the
-     * stall reaper read what the last step was. Only how a console
-     * draws them changes; see `foldProgress`.
+     * A step line the next one replaces on screen (see `foldProgress`). Every
+     * one stays in the transcript: a restart and the stall reaper read the
+     * last.
      */
     progress: z.boolean().optional(),
     raw: z.unknown().optional(),
@@ -38,20 +32,12 @@ export const agentEvent = z.discriminatedUnion("type", [
     ok: z.boolean(),
     sessionId: z.string().optional(),
     costUsd: z.number().optional(),
-    /**
-     * What the tool counted, for the tools that count tokens instead
-     * of dollars. Codex prints these and no cost at all, which is the
-     * whole reason a run can be priced rather than guessed at.
-     */
+    /** Token counts, for tools that report tokens instead of dollars (Codex). */
     inputTokens: z.number().int().optional(),
     outputTokens: z.number().int().optional(),
     numTurns: z.number().int().optional(),
     error: z.string().optional(),
-    /**
-     * The turn ended because a person interrupted it, not because the
-     * agent finished or failed. The session is still open: the person
-     * is about to say what they want instead.
-     */
+    /** A person interrupted the turn. The session is still open. */
     interrupted: z.boolean().optional(),
     raw: z.unknown().optional(),
   }),
@@ -59,15 +45,9 @@ export const agentEvent = z.discriminatedUnion("type", [
 export type AgentEvent = z.infer<typeof agentEvent>;
 
 /**
- * A run's events as a console draws them: a run of progress lines is
- * one line, the latest. A boot that went through four steps reads
- * "Agent started." rather than four rows, and while it is under way the
- * one row changes in place.
- *
- * Only a progress line directly followed by another is dropped.
- * Anything between them (a retry notice, a warning, the agent's first
- * word) is a reason the earlier line still matters, so it stays where
- * it was. Pure, so history and the live stream fold the same way.
+ * Folds a run of progress lines into its latest. Only a line directly
+ * followed by another is dropped. Pure, so history and the live stream fold
+ * alike.
  */
 export function foldProgress<T extends AgentEvent>(events: readonly T[]): T[] {
   const isProgress = (event: T | undefined): boolean =>
@@ -79,51 +59,29 @@ export function foldProgress<T extends AgentEvent>(events: readonly T[]): T[] {
 export type RecordedRunEvent = AgentEvent & { recordedAt?: string };
 
 /**
- * A token-sized slice of what the agent is composing right now.
- *
- * Ephemeral on purpose: deltas travel process, bus, SSE, screen and
- * are never persisted. The transcript's authoritative text arrives as
- * a "message" event when the message finishes; a run_events row per
- * token would bury it. That is also why this is a plain type rather
- * than part of the agentEvent schema: nothing stored ever validates
- * against it.
- *
- * "thinking" is separate from "text" because clients show them
- * differently: text is a draft of the message being written, thinking
- * is only a sign of life.
+ * A token-sized slice of the message being composed. Never persisted: the
+ * authoritative text arrives as a "message" event. "thinking" is only a sign
+ * of life.
  */
 export interface AgentDelta {
   channel: "text" | "thinking";
   text: string;
   /**
-   * Characters of this channel's current message that streamed before
-   * this fragment. A viewer that subscribed mid message receives a
-   * fragment whose offset exceeds what it has, and can tell it is
-   * holding a torn draft rather than rendering a sentence that starts
-   * in the middle. Resets to zero with each new message.
+   * Characters of the current message streamed before this fragment, so a
+   * viewer that joined mid message knows its draft is torn. Resets per
+   * message.
    */
   offset: number;
 }
 
-/**
- * Whether a live run's agent is in a turn or waiting for a message,
- * as the server holding the run sees it. Bus only, like a delta: the
- * holder announces each change, and a viewer that knows nothing yet
- * reads it off the transcript instead.
- */
+/** Whether a live run's agent is in a turn or waiting. Bus only, like a delta. */
 export type TurnState = "working" | "waiting";
 
 export interface RunOutcome {
   ok: boolean;
   sessionId?: string;
   costUsd?: number;
-  /**
-   * Tokens in and out, when the tool reports those rather than a
-   * price. Kept beside costUsd rather than converted here, because
-   * turning tokens into dollars needs a rate card and an adapter has
-   * no business holding one: the ledger prices them from the model
-   * catalog and records the rate it used.
-   */
+  /** Tokens in and out. The ledger prices them from the catalog, not the adapter. */
   inputTokens?: number;
   outputTokens?: number;
   numTurns?: number;

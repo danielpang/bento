@@ -1,5 +1,3 @@
-//! Artifacts endpoints: what agents produced, per project and per card, and one artifact's bytes.
-
 use std::io::Read;
 
 use serde::Deserialize;

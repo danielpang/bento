@@ -9,8 +9,8 @@ export async function redirectTerminalLogs(dataDir: string): Promise<() => Promi
   const file = await open(path.join(directory, "tui.log"), "a", 0o600);
   const stream = file.createWriteStream();
   const previous = globalThis.console;
-  // React also uses inspector methods such as timeStamp, which a new Console
-  // instance does not provide. Preserve those from Node's original console.
+  // React uses inspector methods such as timeStamp that a new Console lacks,
+  // so keep Node's original console as the prototype.
   globalThis.console = Object.assign(Object.create(previous), new Console({ stdout: stream, stderr: stream }));
   return async () => {
     globalThis.console = previous;

@@ -1,18 +1,7 @@
 /**
- * The marks for the social sign-in buttons.
- *
- * Inline SVG rather than the `<img>` route ProviderMark takes, for two
- * reasons. These sit on a button whose background changes on hover, so
- * they have to follow the theme rather than be corrected by the
- * `--logo-filter` invert that agent provider logos rely on. And a
- * sign-in button that waits on a network request to show its logo
- * flashes an unmarked button on every cold load, which is the first
- * frame of the product.
- *
- * GitHub's mark is monochrome by design and takes `currentColor`, so it
- * is white on the dark theme and near black on the light one without
- * being touched. Google's is the four-colour G, which their brand terms
- * require be used as issued, so it keeps its own fills in both themes.
+ * The marks for the social sign-in buttons, inline SVG so they follow the
+ * theme and need no request. GitHub's takes `currentColor`. Google's
+ * four-colour G keeps its own fills, as its brand terms require.
  */
 
 export function GitHubIcon() {

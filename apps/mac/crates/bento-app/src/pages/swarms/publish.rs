@@ -1,5 +1,5 @@
-//! The swarm's pull requests, and the offer to open them: the console's pull request card
-//! (`SwarmPullRequestCard` in SwarmPage.tsx), with the same words and the same rules.
+//! The swarm's pull requests and the offer to open them, with the words and
+//! rules of the console's `SwarmPullRequestCard` in SwarmPage.tsx.
 
 use bento_client::{PublishMode, SwarmPublishOutcome, SwarmDetail, SwarmTask};
 use rune::{El, Tx, col, row, spacer};
@@ -18,7 +18,6 @@ pub struct Offer {
     pub stack_only: bool,
 }
 
-/// One task's pull request in a stack.
 pub struct Stacked {
     pub title: String,
     pub repo_url: String,
@@ -104,8 +103,8 @@ fn open(url: String) -> impl Fn(&mut State, &mut Tx) + 'static {
     }
 }
 
-/// A pull request's name, then its number as the link, the way a card's pull request rows read.
-/// The number is a link only when its address is one the app would follow.
+/// A pull request's name, then its number, which is a link only when its
+/// address is one the app would follow.
 fn pr_link(name: String, number: u64, url: Option<String>, key: String, t: &Tokens, k: &Kit) -> El {
     let number_el = match url {
         Some(url) => Button::new(format!("#{number}"))
@@ -136,8 +135,8 @@ fn outcome(o: &SwarmPublishOutcome, t: &Tokens, k: &Kit) -> El {
     c
 }
 
-/// The card, when it has anything to say: a pull request, a stack, what a publish just did, or
-/// an offer to open one.
+/// The card, when it has anything to say: a pull request, a stack, a publish
+/// outcome, or an offer to open one.
 pub fn card(s: &State, d: &SwarmDetail, publish: Option<&Publish>, t: &Tokens, k: &Kit) -> Option<El> {
     let prs = &d.pull_requests;
     let stack = stacked(&d.tasks);

@@ -2,25 +2,15 @@ import { parseArgs } from "node:util";
 import os from "node:os";
 import path from "node:path";
 
-/**
- * Where the board data lives, and which machine runs the agents. These are separate
- * choices, which is what gives the three useful combinations:
- *
- *   client  server data,  server agents   thin client
- *   runner  server data,  local agents    shared board, your machine does the work
- *   local   local data,   local agents    everything on this machine
- */
+/** client: server data and agents. runner: server data, local agents. local: all here. */
 export type Mode = "client" | "runner" | "local";
 
-/** A subcommand, or the interactive board when none is given. */
 export type Command = "board" | "serve" | "runner" | "login" | "update" | "uninstall" | "setup" | "repos" | "agents" | "pipeline" | "spend" | "sessions" | "mcp" | "swarm";
 
 export interface CliOptions {
   command: Command;
   mode: Mode;
-  /** Server URL. Set for client and runner modes. */
   server?: string;
-  /** Sandbox driver used wherever agents run locally. */
   sandbox: "docker" | "local-process";
   /** Database URL for local mode. Absent means "manage one with Docker". */
   db?: string;
@@ -28,37 +18,21 @@ export interface CliOptions {
   port: number;
   /** Local mode saves this choice; runner mode uses it for this process. */
   shareAgentAuth?: boolean;
-  /** Identifies this machine when claiming work in runner mode. */
   runnerId: string;
-  /** Which project a command acts on, by name or id. */
   project?: string;
   /** Bare words after a subcommand: the action, then its subject. */
   positionals: string[];
-  /** Coding tool for `agents add` and `agents edit`. */
   tool?: string;
   skill?: string;
-  /**
-   * A repository's own toolchain and its check, for `repos add` and
-   * `repos set`. Empty string clears one, which is why these are
-   * distinguished from absent rather than falsy.
-   */
+  /** For `repos add` and `repos set`. An empty string clears one. */
   setupCommand?: string;
   testCommand?: string;
-  /**
-   * The branch cards start from and open pull requests against, for
-   * `repos add` and `repos set`. Empty string asks the checkout for its
-   * default, which is also what leaving it out does on `repos add`.
-   */
+  /** For `repos add` and `repos set`. Empty asks the checkout for its default. */
   baseBranch?: string;
-  /** Model for `agents add` and `agents edit`. */
   model?: string;
-  /** New name for `agents edit`. */
   agentName?: string;
-  /** MCP server URL for `mcp add`. */
   url?: string;
-  /** MCP API key for `mcp add`. */
   mcpKey?: string;
-  /** Silence the local stack's startup progress, for scripts. */
   quiet: boolean;
   help: boolean;
   version: boolean;
@@ -226,14 +200,13 @@ export function parseCliOptions(argv: string[]): CliOptions {
       );
     }
     command = first;
-    // Not offered in the terminal yet; whatever follows is ignored so
-    // cli.tsx can say so rather than fail on a flag.
+    // Not offered in the terminal yet. The rest is ignored so cli.tsx can say
+    // so rather than fail on a flag.
     args = first === "swarm" ? [] : argv.slice(1);
   }
 
-  // `repos` and `agents` take bare words after the subcommand. They are
-  // consumed before flag parsing so a path or a name starting with "-"
-  // cannot be read as a flag.
+  // `repos` and `agents` take bare words, consumed before flag parsing so a
+  // path or name starting with "-" is not read as a flag.
   const positionals: string[] = [];
   if (
     command === "repos" ||
@@ -252,9 +225,8 @@ export function parseCliOptions(argv: string[]): CliOptions {
     options: {
       server: { type: "string" },
       "run-agents": { type: "string" },
-      // The old spelling, kept working but no longer documented: it sat
-      // next to the `agents` subcommand and read as being about it,
-      // when it decides where runs execute.
+      // The old spelling, kept working but undocumented: it decides where
+      // runs execute.
       agents: { type: "string" },
       sandbox: { type: "string" },
       db: { type: "string" },
@@ -333,7 +305,6 @@ export function parseCliOptions(argv: string[]): CliOptions {
   };
 }
 
-/** One line describing the active setup, shown in the TUI header. */
 export function describeMode(options: CliOptions, sandbox?: string): string {
   const driver = sandbox ?? options.sandbox;
   switch (options.mode) {

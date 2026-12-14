@@ -1,10 +1,6 @@
 import { useState } from "react";
 
-/**
- * The accents on offer. Each carries both renditions because a swatch
- * previews the value the current theme would actually use; the CSS
- * variants in styles.css hold the same numbers.
- */
+/** Both renditions per accent; styles.css holds the same numbers. */
 const ACCENTS = [
   { id: "orange", name: "Orange", dark: "#ff8a3d", light: "#b34a00" },
   { id: "magenta", name: "Magenta", dark: "#ee5396", light: "#c31765" },
@@ -17,16 +13,14 @@ const THEMES = [
   { id: "system", name: "System" },
   { id: "dark", name: "Dark" },
   { id: "light", name: "Light" },
-  // The palette the console shipped with, kept for anyone who prefers
-  // the cool navy. Only a pinned choice reaches it; "System" resolves
-  // to the warm pair above.
+  // The original navy palette. Only a pinned choice reaches it; "System"
+  // resolves to the warm pair above.
   { id: "navy", name: "Dark blue" },
 ] as const;
 
 type ThemeId = (typeof THEMES)[number]["id"];
 type ResolvedTheme = Exclude<ThemeId, "system">;
 
-/** What the system prefers right now, which "System" resolves to. */
 function systemTheme(): "dark" | "light" {
   return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
@@ -44,11 +38,6 @@ function applyTheme(resolved: ResolvedTheme) {
     ?.setAttribute("content", THEME_COLOR[resolved]);
 }
 
-/**
- * Appearance choices that live in the browser, not on the server: the
- * accent names a preference of the person at this screen, so another
- * machine or another teammate keeps their own.
- */
 export function AppearanceSettings() {
   const [accent, setAccent] = useState<AccentId>(() => {
     const current = document.documentElement.dataset.accent;
@@ -63,9 +52,7 @@ export function AppearanceSettings() {
     }
     return "system";
   });
-  /** What the swatches preview: "System" resolves to a real palette. */
   const resolved = theme === "system" ? systemTheme() : theme;
-  /** Which accent rendition that palette uses; navy shares the dark one. */
   const rendition = resolved === "light" ? "light" : "dark";
 
   function chooseTheme(next: ThemeId) {

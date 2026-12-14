@@ -3,10 +3,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const MAX_WEBHOOK_AGE_MS = 60_000;
 
 /**
- * Verifies Linear's Linear-Signature header: an HMAC-SHA256 hex digest of
- * the raw request body. Constant time compare so the check cannot be
- * probed byte by byte. Also rejects stale deliveries via the payload's
- * webhookTimestamp, per Linear's replay guidance.
+ * Verifies Linear-Signature (HMAC-SHA256 hex of the raw body) in constant
+ * time, and rejects stale deliveries by webhookTimestamp.
  */
 export function verifyLinearWebhookSignature(
   secret: string,

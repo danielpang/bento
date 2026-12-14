@@ -1,15 +1,5 @@
 import { useState } from "react";
 
-/**
- * A field for a pasted credential, with its save button beside it.
- *
- * Two things people need here and did not have. Sight: a token is
- * pasted, not typed, and a masked field cannot tell you whether the
- * clipboard held what you thought, so the eye reveals it while the
- * page is yours to look at. And proximity: the button sat under the
- * field on its own line, which read as a separate step rather than as
- * the end of this one.
- */
 export function SecretField({
   value,
   onChange,
@@ -23,7 +13,6 @@ export function SecretField({
   value: string;
   onChange: (next: string) => void;
   onSubmit: () => void;
-  /** For screen readers, since the row carries no visible label of its own. */
   label: string;
   placeholder: string;
   submitLabel: string;

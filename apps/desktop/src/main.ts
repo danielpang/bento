@@ -31,10 +31,8 @@ const windows = new Set<BrowserWindow>();
 let store: DesktopStore;
 let runtime: RuntimeController;
 /**
- * Every Bento this app is connected to, at once: at most one local server
- * (it owns the runtime) and any number of servers elsewhere. Each console
- * window belongs to exactly one, so a local window and a server window
- * can sit side by side, and opening one never closes the other.
+ * A connection to one Bento: at most one local server and any number of
+ * remote ones. Each console window belongs to exactly one.
  */
 interface Connection { key: string; origin: string; session: Session; settings: DesktopSettings; windows: Set<BrowserWindow> }
 const connections = new Map<string, Connection>();
@@ -148,7 +146,6 @@ function assertSender(event: IpcMainInvokeEvent, kind: "launcher" | "console") {
   }
 }
 
-/** Forgets local Bento and closes every window on it. */
 function closeLocal() {
   const local = connections.get("local");
   connections.delete("local");
@@ -163,7 +160,6 @@ function consoleConnection(event: IpcMainInvokeEvent): Connection {
   return connection;
 }
 
-/** The status with the settings local Bento runs with, when it runs. */
 function withLocal(next: DesktopStatus): DesktopStatus {
   const { local: _stale, ...rest } = next;
   const running = connections.get("local")?.settings;

@@ -1,6 +1,6 @@
-//! Ways to give agents credentials other than an API key: a personal Claude or ChatGPT
-//! subscription, a Claude subscription token, and this machine's own Claude login. Tokens
-//! stay on the server; nothing here shows one back.
+//! Ways to give agents credentials other than an API key: a personal Claude
+//! or ChatGPT subscription, a Claude subscription token, and this machine's
+//! Claude login. Tokens stay on the server and are never shown back.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,7 +25,6 @@ const LOGIN_TTL: Duration = Duration::from_secs(15 * 60);
 /// (provider, name, tools), as the console lists them.
 const ACCOUNTS: [(&str, &str, &str); 2] = [("anthropic", "Claude", "Claude Code and Pi"), ("openai-codex", "ChatGPT", "Codex and Pi")];
 
-/// How a subscription stands, as its row says it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
     Connected,
@@ -43,8 +42,8 @@ impl Standing {
     }
 }
 
-/// The row's second line: the tools the account serves, how it stands, and for Claude the
-/// other way it is reached when the account itself is not connected.
+/// The row's second line: the tools the account serves, how it stands, and
+/// for Claude the other way it is reached when not connected.
 pub fn account_line(tools: &str, standing: Standing, other: Option<&str>) -> String {
     let status = match standing {
         Standing::Connected => "Connected",
@@ -89,7 +88,6 @@ pub struct Connections {
     pub busy: bool,
     /// Present only on a local server.
     pub machine: Option<MachineSettings>,
-    /// "Other ways to connect Claude" is open.
     pub other_open: bool,
 }
 
@@ -155,8 +153,8 @@ pub fn started(s: &mut State, provider: &'static str, result: Result<AccountLogi
     conn(s).login = Some(l);
 }
 
-/// Asks until the person approves the code, the attempt lapses, or it is cancelled
-/// (`Ok(false)`, which nothing reports).
+/// Asks until the person approves the code, the attempt lapses, or it is
+/// cancelled (`Ok(false)`, which nothing reports).
 fn wait_for_approval(c: &Client, provider: &str, id: &str, every: Duration, stop: &AtomicBool) -> Result<bool, String> {
     let until = Instant::now() + LOGIN_TTL;
     loop {
@@ -275,15 +273,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
             p = p.child(claude(s, t, k));
         }
     }
-    // Sharing this machine's logins covers every agent CLI, not one subscription, so it is a
-    // row of its own, and its warning shows whenever it is on.
+    // Sharing this machine's logins covers every agent CLI, so it is a row of
+    // its own, with its warning shown whenever it is on.
     if let Some(m) = c.machine.as_ref().filter(|m| m.can_share_machine_login != Some(false)) {
         p = p.child(line(t)).child(machine(s, m, t, k));
     }
     p
 }
 
-/// What else gives agents Claude: a saved token.
 fn other_way(s: &State) -> Option<&'static str> {
     s.settings.agents.connections.machine.as_ref()?;
     match &s.settings.agents.secrets {
@@ -306,8 +303,8 @@ fn account_row(c: &Connections, provider: &'static str, name: &str, detail: &str
         .center_y()
         .child(el().size(7.0, 7.0).radius(3.5).fill(tone))
         .child(col().grow(1.0).shrink().gap(2.0).child(label(name.to_owned(), 13.0, 550.0, t.text)).child(note(detail.to_owned(), t)));
-    // One button: connect what is not connected, disconnect what is. An account that needs
-    // signing in again offers that first, and keeps Disconnect beside it.
+    // One button connects or disconnects. An account that needs signing in
+    // again offers that first, with Disconnect beside it.
     if standing != Standing::Connected {
         r = r.child(
             Button::new(if standing == Standing::Reconnect { "Reconnect" } else { "Connect" })
@@ -402,8 +399,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
     b
 }
 
-/// "Use a Claude token instead": a `claude setup-token` token, for a Claude account that is not
-/// connected here.
+/// "Use a Claude token instead": a `claude setup-token` token.
 fn claude(s: &State, t: &Tokens, k: &Kit) -> El {
     let open = s.settings.agents.connections.other_open;
     let mut section = Collapsible::new("Use a Claude token instead", open)
@@ -478,7 +474,6 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
     p
 }
 
-/// What VoiceOver and the row say about sharing this machine's logins.
 pub fn machine_line(sharing: bool, who: &str) -> String {
     let state = if sharing { "On" } else { "Off" };
     format!("Claude Code, Codex and the other agent CLIs signed in on this Mac · {state} · {who}")
@@ -564,8 +559,8 @@ mod tests {
     }
 }
 
-/// The device code a person types on the provider's page: selectable, with a copy button beside
-/// it, because retyping eight characters from one window into another is where codes go wrong.
+/// The device code a person types on the provider's page: selectable, with a
+/// copy button.
 fn device_code(code: &str, t: &Tokens, k: &Kit) -> El {
     let copied = code.to_owned();
     let copy = icons::button(&icons::COPY, "Copy the code")

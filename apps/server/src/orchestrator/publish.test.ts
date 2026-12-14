@@ -309,11 +309,7 @@ test("draft publish opens a draft pull request", async () => {
   assert.equal(published[0]?.draft, true);
 });
 
-/**
- * A plan stage commits only its write-up. With write-ups kept out of
- * the pull request, that branch is the base again, and pushing it would
- * open a pull request with no files changed on every new card.
- */
+/** A branch that only changed stage notes equals the base once they are stripped. */
 test("a branch that only changed stage notes opens no pull request", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bento-publish-notes-"));
   await git(root, "init", "-b", "main");
@@ -373,12 +369,10 @@ test("a branch that only changed stage notes opens no pull request", async () =>
   const { stdout: remoteBranch } = await git(bare, "branch", "--list", branch);
   assert.equal(remoteBranch.trim(), "", "and nothing is pushed");
 
-  // With the notes in the pull request, they are the change, so it opens.
   const withNotes = await publishFeatureBranches(db, publisher, plan, { remoteUrl: () => bare, includeStageNotes: true });
   assert.equal(withNotes.published.length, 1);
   assert.equal(opened, 1);
 
-  // And once a stage commits code, the stripped branch has a diff again.
   await writeFile(path.join(root, "feature.txt"), "code\n");
   await git(root, "add", "feature.txt");
   await git(root, "commit", "-m", "code");
@@ -388,13 +382,7 @@ test("a branch that only changed stage notes opens no pull request", async () =>
   assert.equal(opened, 2);
 });
 
-/**
- * A branch with nothing past the base: pushed before the agent
- * committed anything, or merged into the base since. Its head is the
- * merge base, and a bundle bounded there is one git refuses to write
- * ("Refusing to create empty bundle"), which failed every provision of
- * such a card.
- */
+/** git refuses to write the empty bundle of a branch with nothing past the base. */
 test("a branch is restored from the remote, and one already in its base says so", async () => {
   const remote = await seedRemote("main");
   const work = await mkdtemp(path.join(tmpdir(), "bento-restore-work-"));

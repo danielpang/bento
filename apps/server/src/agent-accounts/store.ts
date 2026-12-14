@@ -15,9 +15,10 @@ export function personalProvider(cli: string, model: string): AccountProvider | 
   if (cli === "pi" && (model.startsWith("openai-codex/") || model.startsWith("openai/"))) return "openai-codex";
   return null;
 }
-/** Shared by queueing and execution, including local process endpoints.
- * Hosted runs never consult the operator's environment. A stored override
- * wins even if it is empty or cannot be decrypted: it is not a subscription.
+/**
+ * Shared by queueing and execution. Hosted runs never consult the operator's
+ * environment. A stored override wins even if empty or undecryptable: it is
+ * not a subscription.
  */
 export async function personalEndpointRedirected(
   db: Pick<Db, "select">,

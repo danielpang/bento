@@ -19,7 +19,8 @@ test("the mascots are two buttons: one adds a card, one puts them away, and they
   assert.match(html, /^<div class="board-mascots">/);
   assert.match(html, /<button type="button" class="board-mascots-art"[^>]*aria-label="New card"/);
   assert.match(html, /<button type="button" class="board-mascots-dismiss"[^>]*aria-label="Hide the mascots"/);
-  // The drawing itself is not read out; the buttons' labels say what they do.
+  // The drawing is hidden from screen readers. The buttons' labels say what
+  // they do.
   assert.equal(html.match(/<svg[^>]*aria-hidden="true"/g)?.length, 2);
   assert.match(html, /What are we working on\?/);
   assert.match(html, /What should we build\?/);

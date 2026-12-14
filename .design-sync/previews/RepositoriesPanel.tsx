@@ -1,10 +1,7 @@
 import { RepositoriesPanel } from "@bento/web";
 import { Frame, client } from "./_fixtures.js";
 
-/**
- * The checkouts a project spans, each its own card: the name, the path,
- * and the two commands that tell a sandbox how to build and check it.
- */
+/** A project's checkouts, each with its build and check commands. */
 export function TwoRepositories() {
   return (
     <Frame height={620}>

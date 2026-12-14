@@ -2,7 +2,6 @@ import { useState } from "react";
 import { SecretField } from "@bento/web";
 import { Surface } from "./_fixtures.js";
 
-/** The field as it appears with nothing typed yet. */
 export function Empty() {
   const [value, setValue] = useState("");
   return (
@@ -36,10 +35,7 @@ export function Masked() {
   );
 }
 
-/**
- * Not every value in this row is a secret. A base URL is configuration,
- * so it reads in plain text and offers no reveal.
- */
+/** A base URL is configuration, not a secret: plain text, no reveal. */
 export function NotSecret() {
   const [value, setValue] = useState("https://openrouter.ai/api/v1");
   return (

@@ -32,14 +32,9 @@ export interface RepositoryChanges {
 }
 
 /**
- * What a card's agents have produced so far, read from git rather than
- * the sandbox: the worktree may be gone (a runner's machine, a swept
- * workspace) but the feature branch in the source repository has every
- * commit, and the stage write-ups under docs/bento/ ride along in it.
- *
- * A repository the branch never touched reports nothing rather than an
- * error, so a card spanning three repos where the agent changed one
- * reads as exactly that.
+ * What a card's agents have produced, read from the feature branch in the
+ * source repository, so it works with the worktree gone. A repository the
+ * branch never touched reports nothing, not an error.
  */
 export async function collectFeatureChanges(
   ctx: AppContext,
@@ -61,11 +56,9 @@ export async function collectFeatureChanges(
     } catch {
       continue; // No branch here: the agent never touched this repository.
     }
-    // The card's changes are what happened ON its branch, so the base
-    // is the fork point. The default branch's merge-base is not enough:
-    // a feature branched from a checkout sitting on unmerged work would
-    // count all of that work as the card's. The newest merge-base
-    // across every local branch is the actual divergence point.
+    // The base is the fork point: the newest merge-base across every local
+    // branch. The default branch's merge-base would count unmerged work in
+    // the checkout as the card's.
     const base = await forkPoint(git, branch, repo.defaultBranch || "main");
 
     const numstat = await git("diff", "--numstat", `${base}..${branch}`, "--");
@@ -100,7 +93,6 @@ export async function collectFeatureChanges(
 
 type Git = (...args: string[]) => Promise<{ stdout: string }>;
 
-/** The newest commit the branch shares with any other local branch. */
 async function forkPoint(git: Git, branch: string, defaultBranch: string): Promise<string> {
   const { stdout } = await git("for-each-ref", "refs/heads", "--format=%(refname:short)");
   const others = stdout.split("\n").filter((ref) => ref && ref !== branch);

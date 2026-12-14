@@ -4,12 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LinearIssueOption } from "@bento/api-client";
 
-/**
- * The panel reaches the auth client through the dialogs it imports, and
- * that reads an origin off window as it loads. Enough window to get the
- * module graph in, then the import: a browser global is not what this
- * row is being asked about.
- */
+/** The auth client reads window.location on import, so stub window first. */
 (globalThis as { window?: unknown }).window = { location: { origin: "http://localhost" } };
 const { ImportIssueRow } = await import("./components/LinearPanel.js");
 

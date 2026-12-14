@@ -1,5 +1,4 @@
-//! What Stop does, as the console decides it (`stop-action.ts`), for the drawer and the Sessions
-//! page alike.
+//! What Stop does, as the console's `stop-action.ts` decides it.
 
 use bento_client::{AgentEvent, MessageRole, TurnState};
 
@@ -58,8 +57,8 @@ impl Turn {
         }
     }
 
-    /// Clears an interrupt that never heard back. Returns whether it did, and otherwise how long
-    /// until it would.
+    /// Clears an interrupt that never heard back. Returns whether it did, and
+    /// otherwise how long until it would.
     pub fn settle(&mut self, now: f64) -> (bool, Option<f64>) {
         match self.interrupt_sent {
             Some(sent) if now - sent >= INTERRUPT_SETTLE => {
@@ -72,7 +71,6 @@ impl Turn {
     }
 }
 
-/// The newest run as Stop sees it.
 pub struct RunFacts<'a> {
     pub active: bool,
     pub live_session: Option<bool>,
@@ -93,7 +91,6 @@ pub fn stop_does(run: Option<RunFacts>, turn: &Turn) -> StopDoes {
     if turn.working() { StopDoes::Interrupt } else { StopDoes::None }
 }
 
-/// The button's tooltip.
 pub fn stop_help(does: StopDoes, turn: &Turn) -> &'static str {
     match does {
         StopDoes::End => "Stop the agent",

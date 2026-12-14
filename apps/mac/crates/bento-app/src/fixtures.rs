@@ -38,7 +38,6 @@ fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Car
     }
 }
 
-/// The models the server's catalog lists, as the app loads them once it connects.
 pub fn model_catalog(s: &mut State) {
     s.settings.agents.catalog = crate::pages::settings::Load::Ready(
         serde_json::from_value(serde_json::json!([
@@ -76,13 +75,11 @@ pub fn listed_models(s: &mut State) {
     );
 }
 
-/// The board with the sidebar hidden: its pages and live cards as a rail of icons.
 pub fn sidebar_hidden(s: &mut State) {
     board(s);
     s.sidebar.set_open(false);
 }
 
-/// The hidden sidebar with its live cards turned on in Settings, Appearance.
 pub fn sidebar_hidden_live(s: &mut State) {
     sidebar_hidden(s);
     s.settings.rail_live = true;
@@ -209,13 +206,11 @@ pub fn new_card_missing_tool(s: &mut State) {
     );
 }
 
-/// The board with a notice too long for one line, which the toast shows whole.
 pub fn toast_long(s: &mut State) {
     board(s);
     s.toast("Could not start the agent: git refused the checkout of /Users/ada/code/bento/.bento/worktrees/add-rate-limit because the branch is already checked out in another worktree. Remove that worktree, or pick another branch.");
 }
 
-/// The board with an update downloaded and waiting for a restart.
 pub fn update_ready(s: &mut State) {
     board(s);
     s.updates = crate::updates::Updates::new(None);
@@ -229,7 +224,6 @@ pub fn update_available(s: &mut State) {
     s.updates.apply(crate::updates::Event::Available("0.4.0".into()));
 }
 
-/// The board after Restart, while Sparkle quits Bento to install.
 pub fn update_installing(s: &mut State) {
     update_ready(s);
     s.updates.restart();

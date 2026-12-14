@@ -38,33 +38,10 @@ import { performLanding } from "./orchestrator/swarm/landing.js";
 import { swarmTaskWorkspaceKey, swarmWorkspaceKey } from "./orchestrator/swarm/sandbox.js";
 
 /**
- * One swarm, start to finish, through the doors a swarm actually uses.
- *
- * The other suites each prove one joint. landing-git.test.ts proves the
- * git, landing.e2e.test.ts proves what the rows say afterwards,
- * coordinator.e2e.test.ts proves the reconciler's arithmetic, and
- * complete.e2e.test.ts proves the push. None of them proves that the
- * pieces are connected, and that is the failure this repository fears:
- * every part green while the thing does not work.
- *
- * So this is the story, once, with nothing stubbed between the parts.
- * The planner builds its plan through the real MCP tools over the real
- * gateway with a real run grant. The reconciler spawns the workers
- * through startRunIfIdle. The workers commit in the worktrees the
- * executor would have given them, with the trailer the prompt tells
- * them to write. The planner accepts through its tools. The merge
- * queue lands, one branch at a time, and runs the repository's check
- * inside the swarm's sandbox before it accepts each one. The second
- * leaf is made to conflict on purpose, so the resolver is started by
- * the tick, does its work, and the branch is tried again. And when the
- * root is done the swarm publishes: a real push to a bare repository
- * on disk, and a row read back out of Postgres.
- *
- * What is not here is the agent process itself. The fake adapter can
- * commit, but it cannot call a tool, so a run that "worked a leaf"
- * would be a run that never reported and never accepted anything. The
- * tools are driven directly instead, over the same gateway and the
- * same grants an agent would hold.
+ * One swarm start to finish with nothing stubbed between the parts: real MCP
+ * tools and gateway, real worktrees, the merge queue, a conflict and its
+ * resolver, a real push. Only the agent process is missing, so the tools are
+ * driven directly.
  */
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_story_test";
@@ -90,7 +67,6 @@ let repoPath: string;
 let remotePath: string;
 let dataDir: string;
 let queued: { queue: string; data: Record<string, unknown> }[];
-/** The body the fake GitHub was asked to open the pull request with. */
 let openedBody = "";
 
 before(async () => {
@@ -103,18 +79,18 @@ before(async () => {
 
   dataDir = await mkdtemp(path.join(tmpdir(), "bento-swarm-story-"));
 
-  // A bare repository standing in for GitHub, and the project's
-  // checkout of it on this host.
+  // A bare repository standing in for GitHub, and the project's checkout of
+  // it.
   remotePath = path.join(dataDir, "remote.git");
   await run("git", ["init", "--quiet", "--bare", "-b", "main", remotePath]);
   repoPath = path.join(dataDir, "source");
   await run("git", ["init", "--quiet", "-b", "main", repoPath]);
-  // Two files a leaf each, and one both leaves are told to touch,
-  // which is how the conflict below is arranged.
+  // A file per leaf, and one both leaves touch, which arranges the conflict
+  // below.
   await writeFile(path.join(repoPath, "cart.txt"), "cart\n");
   await writeFile(path.join(repoPath, "shared.txt"), "one\ntwo\nthree\n");
-  // The repository's own check, which the merge queue runs inside the
-  // swarm's sandbox after each fast forward.
+  // The repository's check, which the merge queue runs in the swarm's sandbox
+  // after each fast forward.
   await writeFile(path.join(repoPath, "check.sh"), "#!/bin/sh\ntest -f cart.txt\n");
   await git(repoPath, ["add", "."]);
   await git(repoPath, ["commit", "--quiet", "-m", "base"]);
@@ -123,7 +99,7 @@ before(async () => {
 
   const env = loadEnv({
     BENTO_MODE: "local",
-    // Swarms are beta: started with beta features on, as the desktop app does.
+    // Started with beta features on, as the desktop app does.
     BENTO_BETA_FEATURES: "true",
     DATABASE_URL: testUrl,
     BENTO_DATA_DIR: dataDir,
@@ -180,7 +156,6 @@ after(async () => {
   await ctx?.pool.end();
 });
 
-/** One tool call, the way an agent makes it: the gateway and a bearer token. */
 async function tool(token: string, name: string, args: Record<string, unknown>): Promise<string> {
   const res = await app.request(`/api/mcp-gateway/${BENTO_SWARM_SERVER_ID}`, {
     method: "POST",
@@ -193,7 +168,6 @@ async function tool(token: string, name: string, args: Record<string, unknown>):
   return body.result?.content?.map((part) => part.text ?? "").join("\n") ?? "";
 }
 
-/** A grant for one run, scoped the way the executor scopes it. */
 async function grantFor(runId: string, swarmId: string, taskId?: string): Promise<string> {
   return mintRunGrant(ctx, {
     runId,
@@ -206,17 +180,11 @@ async function grantFor(runId: string, swarmId: string, taskId?: string): Promis
   });
 }
 
-/** Marks a run finished, which is what the executor's settlement does. */
 async function finish(runId: string): Promise<void> {
   await db.update(agentRuns).set({ status: "succeeded", endedAt: new Date() }).where(eq(agentRuns.id, runId));
 }
 
-/**
- * The worktree the executor would have given this leaf's agent, built
- * through the same manager and the same workspace key, off the swarm's
- * branch. Anything that made its own directory would prove the git and
- * nothing about the wiring.
- */
+/** The worktree the executor would give this leaf's agent, off the swarm's branch. */
 async function workerCheckout(swarmId: string, taskId: string, branch: string, from: string): Promise<string> {
   const [prepared] = await ctx.worktrees.ensureAll(
     [{ name: "app", localPath: repoPath, defaultBranch: "main", startFromBranch: from }],
@@ -229,7 +197,7 @@ async function workerCheckout(swarmId: string, taskId: string, branch: string, f
 const taskRow = async (id: string) => (await db.select().from(swarmTasks).where(eq(swarmTasks.id, id)))[0]!;
 
 test("a swarm plans, works, lands through a conflict, and opens a pull request", { timeout: 180_000 }, async () => {
-  /* ---- the swarm, and a planner with its tools ---- */
+  /* The swarm, and a planner with its tools. */
 
   const created = await app.request("/api/swarms", {
     method: "POST",
@@ -244,9 +212,8 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   const swarm = (await created.json()) as { id: string; branchName: string; plannerRunId: string };
   const swarmBranch = swarm.branchName;
 
-  // The swarm's own checkout and its machine, which is what the
-  // planner's run would have provisioned and what the merge queue runs
-  // the repository's check inside.
+  // The swarm's own checkout and machine, where the merge queue runs the
+  // repository's check.
   await ctx.worktrees.ensureAll(
     [{ name: "app", localPath: repoPath, defaultBranch: "main" }],
     swarmWorkspaceKey(swarm.id),
@@ -288,10 +255,9 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   await tool(plannerToken, "assign", { taskId: refund.id });
   await finish(swarm.plannerRunId);
 
-  // Started, which is the thing the tree cannot say for itself.
   assert.equal((await app.request(`/api/swarms/${swarm.id}/start`, { method: "POST" })).status, 200);
 
-  /* ---- one worker lands cleanly ---- */
+  /* One worker lands cleanly. */
 
   const first = await tickSwarm(ctx, swarm.id);
   assert.ok(first!.workerRunIds.length >= 1, "the reconciler put agents on the assigned leaves");
@@ -309,8 +275,7 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   await tool(cartToken, "report", { summary: "Added the empty state and touched shared.txt." });
   await finish(cartRun);
 
-  // The planner hears about it and accepts, which is what puts the
-  // branch on the merge queue.
+  // The planner's accept is what puts the branch on the merge queue.
   const woken = await tickSwarm(ctx, swarm.id);
   assert.ok(woken!.plannerRunId, "a reported leaf wakes the planner");
   const acceptToken = await grantFor(woken!.plannerRunId!, swarm.id);
@@ -329,18 +294,13 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
     "and the swarm's branch really moved",
   );
 
-  /* ---- the second worker conflicts, and goes through the resolver ---- */
+  /* The second worker conflicts, and goes through the resolver. */
 
   const refundRun = (await taskRow(refund.id)).assignedRunId ?? (await tickSwarm(ctx, swarm.id))!.workerRunIds[0]!;
   const refundBranch = (await taskRow(refund.id)).branchName ?? `${swarmBranch}-${refund.id.slice(0, 8)}`;
   await db.update(swarmTasks).set({ branchName: refundBranch }).where(eq(swarmTasks.id, refund.id));
 
-  /**
-   * Branched from where the swarm's branch stood before the first leaf
-   * landed, which is exactly how two workers conflict in a real swarm:
-   * both were given the same starting point and both edited the same
-   * lines.
-   */
+  /** Branched before the first leaf landed, so both edited the same lines. */
   const refundTree = await workerCheckout(swarm.id, refund.id, refundBranch, "main");
   await writeFile(path.join(refundTree, "shared.txt"), "one\nREFUND\nthree\n");
   await git(refundTree, ["add", "."]);
@@ -360,8 +320,8 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   assert.equal(conflicted?.status, "conflicted", "two leaves on the same lines is a conflict, not a landing");
   assert.equal((await taskRow(refund.id)).attention, "conflict");
 
-  // The tick is what puts an agent on it, and the resolver works the
-  // leaf's own checkout: it merges the swarm's branch in and resolves.
+  // The tick puts a resolver on it, which merges the swarm's branch into the
+  // leaf's checkout.
   const resolving = await tickSwarm(ctx, swarm.id);
   assert.equal(resolving!.resolverRunIds.length, 1, "one resolver, on the conflict holding the queue");
   const resolverRunId = resolving!.resolverRunIds[0]!;
@@ -389,7 +349,7 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   const landings = await db.select().from(swarmLandings).where(eq(swarmLandings.swarmId, swarm.id));
   assert.equal(landings.filter((row) => row.status === "landed").length, 2);
 
-  /* ---- the root is done: its branch is pushed, and a person opens the pull request ---- */
+  /* The root is done: its branch is pushed, and a person opens the pull request. */
 
   const finished = await tickSwarm(ctx, swarm.id);
   assert.equal(finished!.status, "done");
@@ -430,28 +390,24 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   assert.deepEqual(published.failures, []);
   assert.equal(published.published.length, 1);
 
-  // The branch really reached the remote, with both leaves on it.
   assert.equal(
     await git(remotePath, ["show", `refs/heads/${swarmBranch}:shared.txt`]),
     "one\nCART\nREFUND\nthree",
   );
 
-  // And the row, read back out of Postgres.
   const prs = await db.select().from(swarmPullRequests).where(eq(swarmPullRequests.swarmId, swarm.id));
   assert.equal(prs.length, 1);
   assert.equal(prs[0]!.number, 11);
   assert.equal(prs[0]!.url, "https://github.com/acme/app/pull/11");
   assert.equal(prs[0]!.headSha, await git(remotePath, ["rev-parse", `refs/heads/${swarmBranch}`]));
 
-  // The body a reviewer opens: the goal, the planner's own write-up,
-  // the tree, and what landed.
+  // The body: the goal, the planner's write-up, the tree, and what landed.
   assert.match(openedBody, /Replace the checkout with the hosted card field\./);
   assert.match(openedBody, /One leaf per surface/);
   assert.match(openedBody, /- Empty cart state \(done\)/);
   assert.match(openedBody, /- Refund path/);
   assert.match(openedBody, /## What was merged into this branch/);
 
-  // The console's view of the same swarm, through the route it reads.
   const detail = (await (await app.request(`/api/swarms/${swarm.id}`)).json()) as {
     pullRequests: { number: number; url: string }[];
   };
@@ -459,8 +415,8 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
     { id: prs[0]!.id, repoUrl: "https://github.com/acme/app", number: 11, url: prs[0]!.url, headSha: prs[0]!.headSha },
   ]);
 
-  // And one node, with its commits found through the trailer that
-  // survived the rebase.
+  // The node's commits are found through the trailer that survived the
+  // rebase.
   const node = (await (await app.request(`/api/swarms/${swarm.id}/tasks/${cart.id}`)).json()) as {
     commits: { subject: string }[];
     events: { kind: string }[];
@@ -472,8 +428,7 @@ test("a swarm plans, works, lands through a conflict, and opens a pull request",
   );
   assert.ok(node.events.some((event) => event.kind === "landed"));
 
-  // The check really ran: the repository's command is a script in the
-  // checkout, and a branch that had not landed would not have it.
+  // The check ran: check.sh exists only on a branch that landed.
   assert.match(await readFile(path.join(swarmTree, "check.sh"), "utf8"), /test -f cart\.txt/);
 });
 

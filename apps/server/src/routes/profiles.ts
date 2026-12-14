@@ -18,11 +18,9 @@ import { upsertAgentsFromFile } from "../upsert-agents.js";
 const PROJECT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Absent project, a project id that is not a uuid, or a project the
- * caller cannot access, uses the default driver. An accessible project
- * asks driverForProject, so a Modal project is probed with Modal.
- * Unknown and inaccessible ids answer the same body as no parameter,
- * so the route does not say whether a project exists.
+ * No project, a non-uuid id, or one the caller cannot access all use the
+ * default driver, so the route does not reveal whether a project exists. An
+ * accessible project asks driverForProject.
  */
 async function toolsDriver(ctx: AppContext, c: Context): Promise<SandboxDriver> {
   const projectId = c.req.query("projectId");
@@ -46,12 +44,7 @@ const createProfile = z.object({
   skill: z.string().max(20000).optional(),
 });
 
-/**
- * Every field is optional, so renaming an agent does not require
- * restating which model it runs. No default on extraArgs either: the
- * create schema defaults it to empty, which here would silently clear
- * the flags of anyone who only meant to rename.
- */
+/** No default on extraArgs: an empty one would clear the flags on a rename. */
 const updateProfile = z
   .object({
     name: z.string().min(1).optional(),
@@ -64,16 +57,8 @@ const updateProfile = z
   .refine((v) => Object.keys(v).length > 0, { message: "nothing to change" });
 
 /**
- * Agents read alphabetically wherever they are listed: the panel, the
- * stage pickers, the TUI.
- *
- * Unordered, Postgres hands back heap order, and an update rewrites the
- * row at the end of the table, so editing an agent moved it to the
- * bottom of the list. That looked like a "recently changed" sort nobody
- * chose, and it moved an agent out from under the pointer that had just
- * edited it. Case-folded, because otherwise every capitalised name
- * sorts ahead of every lowercase one, and the id breaks ties so two
- * agents sharing a name keep a stable order between requests.
+ * Alphabetical, case-folded, id as tie break. Unordered, an update would move
+ * the row to the end of the list.
  */
 const byName = [sql`lower(${agentProfiles.name})`, asc(agentProfiles.id)];
 
@@ -88,18 +73,9 @@ export function profileRoutes(ctx: AppContext) {
       return c.json(rows);
     })
     /**
-     * Which coding agents this deployment can actually start, so the
-     * form that picks one can say "not installed here" before a run
-     * says it half an hour later.
-     *
-     * The probe asks the sandbox, not the server: agents run inside the
-     * image or the sprite, so what the server's own machine happens to
-     * have is beside the point. `installed: null` means the question
-     * could not be answered (no image built, daemon unreachable), which
-     * is not the same as "no" and is never shown as one.
-     *
-     * Cached for a minute. It costs a throwaway container per call, and
-     * a form that re-renders should not start one each time.
+     * Which coding agents this deployment can start, asked of the sandbox,
+     * not the server. `installed: null` means unanswered, not "no". Cached
+     * for a minute: each probe costs a throwaway container.
      */
     .get("/tools", async (c) => {
       const tools = MODEL_GUIDANCE.filter((tool) => tool.cli !== "fake");
@@ -116,22 +92,15 @@ export function profileRoutes(ctx: AppContext) {
         })),
       );
     })
-    /**
-     * Every named agent as a file: tool, model, skill, extra flags.
-     *
-     * The pipeline file already carries the agents a board uses. This
-     * is the same list without the stages, so the pairings can move on
-     * their own.
-     */
+    /** Every named agent as a file: the pipeline file's agents without the stages. */
     .get("/export", async (c) => {
       const rows = await db(c, ctx)
         .select()
         .from(agentProfiles)
         .where(eq(agentProfiles.ownerId, actor(c)))
         .orderBy(...byName);
-      // Written from the rows themselves, not re-validated against the
-      // import cap: a roster can grow past what one file will accept,
-      // and refusing to export it would trap the agents in this database.
+      // Written from the rows, not re-validated against the import cap, so a
+      // roster too large to import can still be exported.
       return c.text(
         writeAgentFile({
           version: 1,
@@ -151,10 +120,8 @@ export function profileRoutes(ctx: AppContext) {
       );
     })
     /**
-     * Applies an agents file to this user. Matched by name, so
-     * importing twice edits rather than duplicating. Agents the file
-     * leaves out are left alone: deleting one takes its recorded runs
-     * with it, and a file is not a confirmation of that.
+     * Applies an agents file, matched by name. Agents it leaves out are kept:
+     * deleting one takes its recorded runs with it.
      */
     .post("/import", async (c) => {
       const membership = await getActiveOrganizationMembership(ctx, c);
@@ -173,18 +140,9 @@ export function profileRoutes(ctx: AppContext) {
       return c.json({ agents: parsed.data.agents.length });
     })
     /**
-     * Refuses a pairing the tool cannot run.
-     *
-     * Choosing the tool first narrows the models on offer, which is what
-     * normally prevents this. The check is here because two paths skip
-     * that: a model typed by hand, and the API. Without it an impossible
-     * pairing is stored, assigned to a stage, and only fails once a
-     * sandbox has started and a run is already underway.
-     *
-     * Only the provably impossible is refused. A model the catalog does
-     * not carry is allowed through: the snapshot trails the tools, and
-     * refusing a model released last week would be worse than the run
-     * failing.
+     * Refuses a pairing the tool cannot run, for a typed model or the API.
+     * Only the provably impossible: the catalog trails the tools, so an
+     * unknown model passes.
      */
     .post("/", zValidator("json", createProfile), async (c) => {
       const membership = await getActiveOrganizationMembership(ctx, c);
@@ -204,14 +162,9 @@ export function profileRoutes(ctx: AppContext) {
       return c.json(profile, 201);
     })
     /**
-     * Changes an existing agent, one field or all of them.
-     *
-     * The pairing is checked against the merged row rather than the
-     * body: changing only the model would otherwise skip the check
-     * entirely, and it is exactly the field most likely to break the
-     * pairing. Stages keep pointing at this agent through its id, so
-     * editing one re-points every stage using it, which is the reason
-     * to edit rather than replace.
+     * The pairing is checked against the merged row, so changing only the
+     * model is still checked. Stages point at the agent by id, so an edit
+     * reaches them all.
      */
     .patch("/:id", zValidator("json", updateProfile), async (c) => {
       const body = c.req.valid("json");
@@ -224,9 +177,8 @@ export function profileRoutes(ctx: AppContext) {
 
       const cli = body.cli ?? existing.cli;
       const model = body.model ?? existing.model;
-      // Only a change of tool or model is judged. A pairing saved under
-      // an older, looser rule must still be renameable, and its runs say
-      // whether it works.
+      // Only a change of tool or model is judged, so a pairing saved under an
+      // older rule can still be renamed.
       const pairing = cli !== existing.cli || model !== existing.model ? checkAgentPairing(cli, model) : null;
       if (pairing?.status === "impossible") {
         return c.json({ error: pairing.detail, cli, model }, 400);
@@ -241,12 +193,7 @@ export function profileRoutes(ctx: AppContext) {
     })
     .delete("/:id", async (c) => {
       const id = c.req.param("id");
-      /**
-       * Whose it is, before anything else is asked about it. Counting
-       * the runs first answered 409 to a stranger, which tells them the
-       * id exists and that it has history: the same leak 404-not-403 is
-       * there to prevent.
-       */
+      /** Ownership first: a 409 for runs would tell a stranger the id exists. */
       const [owned] = await db(c, ctx)
         .select({ id: agentProfiles.id })
         .from(agentProfiles)
@@ -254,21 +201,14 @@ export function profileRoutes(ctx: AppContext) {
         .limit(1);
       if (!owned) return c.json({ error: "not found" }, 404);
 
-      // The stages pointing at it are released, which is what the
-      // confirmation has always promised: "stages assigned to it are
-      // left with no agent". Without this the delete hit that foreign
-      // key and answered 500, so the promise was never kept.
+      // The stages pointing at it are released first, or the delete hits
+      // their foreign key.
       await db(c, ctx)
         .update(stages)
         .set({ defaultAgentProfileId: null, updatedAt: new Date() })
         .where(eq(stages.defaultAgentProfileId, id));
 
-      /**
-       * Counted before the delete, purely to say what was taken. The
-       * runs go with the agent (the foreign key cascades, and their
-       * transcripts cascade from there), so the number is only
-       * recoverable now.
-       */
+      /** Counted before the delete, because the runs cascade with the agent. */
       const [used] = await db(c, ctx)
         .select({ runs: count(agentRuns.id) })
         .from(agentRuns)
@@ -278,8 +218,8 @@ export function profileRoutes(ctx: AppContext) {
         .delete(agentProfiles)
         .where(and(eq(agentProfiles.id, id), eq(agentProfiles.ownerId, actor(c))))
         .returning();
-      // Reporting success for a row that was never touched said the same
-      // thing to "deleted it" and to "that is not yours".
+      // 404 for a row nothing touched: success would say the same to "deleted
+      // it" and "that is not yours".
       if (deleted.length === 0) return c.json({ error: "not found" }, 404);
       return c.json({ ok: true, deletedRuns: Number(used?.runs ?? 0) });
     });

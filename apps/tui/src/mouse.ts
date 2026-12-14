@@ -88,7 +88,7 @@ type Target = { node: DOMElement; handlers: MouseHandlers };
 const MouseContext = createContext<Map<string, Target> | null>(null);
 const MouseSuspension = createContext<() => () => void>(() => () => {});
 
-/** Give inherited terminal applications their own input until they return. */
+/** Hands input to an inherited terminal application until it returns. */
 export const useSuspendMouse = () => useContext(MouseSuspension);
 
 /** One dispatcher chooses the most specific mounted control. Nested controls never both activate. */

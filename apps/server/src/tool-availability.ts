@@ -2,16 +2,7 @@ import { modelGuidanceFor } from "@bento/core";
 import type { SandboxDriver } from "@bento/sandbox";
 import type { AppContext } from "./context.js";
 
-/**
- * Whether a driver can run each agent CLI, as `GET /api/profiles/tools`
- * reports it and as the doors that start an agent check it.
- *
- * Docker's probe is a container start, so its answer is held briefly
- * rather than repeated per keystroke; short enough that installing a tool
- * and reopening the form tells the truth. The local process driver reads
- * its PATH in a few file checks, so it is asked every time: a person who
- * just installed pi should not be refused for another minute.
- */
+/** Docker's probe is a container start, so it is cached. PATH checks are not. */
 const TOOL_CACHE_MS = 60_000;
 const toolCache = new Map<string, { at: number; value: Record<string, boolean> | null }>();
 
@@ -25,8 +16,7 @@ export async function toolAvailability(
   if (cached && Date.now() - cached.at < TOOL_CACHE_MS && (cached.value === null || binaries.every((b) => b in cached.value!))) {
     return cached.value;
   }
-  // A driver with no opinion (a runner's machine is not this one) leaves
-  // the question open rather than guessing.
+  // A driver with no check (a runner's machine) leaves the question open.
   const value = driver.checkTools
     ? await driver.checkTools(binaries, ctx.env.BENTO_SANDBOX_IMAGE).catch(() => null)
     : null;
@@ -35,11 +25,8 @@ export async function toolAvailability(
 }
 
 /**
- * The CLI an agent on `cli` would be started with, when `driver` is sure
- * it cannot start it: only the local process driver, which runs agents
- * from this computer's PATH and installs nothing. A sandbox installs its
- * agents as it is made, so a CLI it lacks today is not a reason to refuse.
- * Null for "it is there", "nobody can tell", and every other driver.
+ * The CLI `driver` is sure it cannot start: only the local process driver,
+ * which installs nothing. Null otherwise.
  */
 export async function missingAgentTool(ctx: AppContext, driver: SandboxDriver, cli: string): Promise<string | null> {
   if (driver.provider !== "local-process") return null;
@@ -50,13 +37,8 @@ export async function missingAgentTool(ctx: AppContext, driver: SandboxDriver, c
 }
 
 /**
- * What to say when the agent's CLI was not there to start. A sandbox
- * installs its agents on the way in, so a missing one is an install that
- * did not finish and the next run tries again. The local process driver
- * (local Bento's default, and the Mac app's) runs the CLI straight from
- * this computer's PATH and installs nothing, so the same words sent people
- * waiting on a retry that could never help: there the fix is to install
- * it, and the message says how.
+ * A sandbox reinstalls a missing CLI on the next run. The local process
+ * driver never does, so the message says how to install it.
  */
 export function missingToolMessage(provider: string | undefined, binary: string, cli: string): string {
   if (provider === "local-process") {

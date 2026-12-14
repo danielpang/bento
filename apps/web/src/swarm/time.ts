@@ -1,12 +1,4 @@
-/**
- * Elapsed time, as a swarm needs it read.
- *
- * A card's run duration is minutes and seconds, because a stage takes
- * minutes. A swarm runs for hours, and "184m 12s" is a number nobody
- * converts in their head, so the unit steps up: seconds under a
- * minute, minutes and seconds under an hour, hours and minutes above
- * it. Two parts at most, which is what keeps it the width of a chip.
- */
+/** Seconds, then minutes and seconds, then hours and minutes. Two parts at most. */
 export function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0s";
   const seconds = Math.floor(ms / 1000);
@@ -17,7 +9,6 @@ export function formatElapsed(ms: number): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-/** The same figure from a stamp, for a header that ticks on its own. */
 export function elapsedSince(iso: string | null, now: number): number {
   if (!iso) return 0;
   const started = new Date(iso).getTime();
@@ -25,12 +16,7 @@ export function elapsedSince(iso: string | null, now: number): number {
   return Math.max(0, now - started);
 }
 
-/**
- * A span long enough to be counted in days, as a figure on the page.
- *
- * Under a day it is `formatElapsed`. A swarm that ran a weekend reads
- * as "2d 6h" rather than "54h 12m", the same two parts at most.
- */
+/** `formatElapsed`, stepping up to days ("2d 6h") past one day. */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0s";
   const hours = Math.floor(ms / 3_600_000);
@@ -39,10 +25,8 @@ export function formatDuration(ms: number): string {
 }
 
 /**
- * How long ago something happened, in the few characters a table cell
- * has: "just now", "12m ago", "3h ago", "2d ago", and the date once it
- * is more than a week old. A stamp in the future (a clock ahead of the
- * server's) reads as just now rather than as a negative age.
+ * "just now", "12m ago", "3h ago", "2d ago", then the date past a week. A
+ * future stamp reads as just now.
  */
 export function formatAge(iso: string | null | undefined, now: number): string {
   if (!iso) return "";
@@ -59,7 +43,6 @@ export function formatAge(iso: string | null | undefined, now: number): string {
   return shortDate(iso, now);
 }
 
-/** A date as the page prints one: "Oct 24", with the year only when it is not this one. */
 export function shortDate(iso: string, now = Date.now()): string {
   const date = new Date(iso);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();

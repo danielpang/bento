@@ -16,15 +16,10 @@ import { useDismissable } from "./ui.js";
 export interface RunActivity {
   /** The stream is still open: the agent is in its sandbox. */
   running: boolean;
-  /** The tool it is in, when known. */
   tool: string | null;
 }
 
-/**
- * The orb row the card conversation shows between the transcript and
- * the composer: the agent is still in its sandbox, and this is what it
- * is doing.
- */
+/** The orb row between the transcript and the composer. */
 export function WorkingRow({ activity, agentName }: { activity: RunActivity; agentName: string }) {
   if (!activity.running) return null;
   return (
@@ -35,13 +30,7 @@ export function WorkingRow({ activity, agentName }: { activity: RunActivity; age
   );
 }
 
-/**
- * The same persisted run events as the board conversation, with no
- * composer. A caller that renders its own composer takes the activity
- * through onActivity and draws the orb row above it, the way the card
- * conversation does; one that does not gets the row at the foot of
- * the log.
- */
+/** Run events with no composer. onActivity hands the orb row to the caller. */
 export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plannerRuns, onActivity, onPlannerInput }: {
   client: BentoClient;
   runId: string;
@@ -55,7 +44,6 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState("");
-  /** The tool the agent is in, so the orb can say what kind of work it is. */
   const [tool, setTool] = useState<string | null>(null);
   const lastSeq = useRef(0);
   const draftRef = useRef("");
@@ -155,8 +143,7 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
           }} />
         <RunConversationRows events={events} runId={runId} agentName={agentName} messages={messagesFor(runId)} running={running} continues={historyRunIds.length > 0} />
         {error && <p className="error" role="alert">{error}</p>}
-        {/* Nothing said yet and the agent is in its sandbox: the large
-            orb, the way a card's conversation opens. */}
+        {/* Nothing said yet and the agent is in its sandbox: the large orb. */}
         {!hasOutput && !draft && !error && running && (
           <div className="orb-hero" aria-label={`${agentName} is getting started`}>
             <AgentOrb hero label={`${agentName} working`} />
@@ -179,12 +166,7 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
 /** Guidance and replies share the same transcript, including across runs. */
 export function RunConversationRows({ events: recorded, runId, agentName, messages, running = false, continues = false }: {
   events: RecordedRunEvent[];
-  /**
-   * A planner run after the first carries on the planner's conversation,
-   * so it is drawn without its boot steps: "Starting sandbox." under
-   * every wake is the restart nobody needs to read. They stay while the
-   * run is still coming up, when they are the only sign of life.
-   */
+  /** Drawn without boot steps, except while the run is still coming up. */
   continues?: boolean;
   runId: string;
   agentName: string;
@@ -210,13 +192,7 @@ type HistorySlot =
   | { status: "error"; page: HistoryPage | null }
   | { status: "ready"; page: HistoryPage; loadingEarlier: boolean };
 
-/**
- * One loading line and one failure line for the whole earlier history.
- * Each run used to announce its own, so a long history was a stack of
- * the same sentence. A run that already failed keeps its Try again
- * while another read is still in flight: that read can stall, and the
- * failure would otherwise have no retry.
- */
+/** One loading and one failure line for the earlier history; Try again survives. */
 export function EarlierPlannerNotice({ pending, failed, onRetry }: {
   pending: boolean;
   failed: boolean;

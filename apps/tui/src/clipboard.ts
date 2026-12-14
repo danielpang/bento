@@ -63,7 +63,6 @@ JSON.stringify(result);`;
       if (bytes.length)
         return { image: { name: "clipboard.png", mime: "image/png", data: bytes.toString("base64") } };
     } catch {
-      /* Try plain text or the next clipboard provider. */
     }
     try {
       return {
@@ -72,7 +71,6 @@ JSON.stringify(result);`;
         ).toString("utf8"),
       };
     } catch {
-      /* Try the next provider. */
     }
   }
   throw new Error("Clipboard unavailable. Use your terminal's paste shortcut or install wl-clipboard/xclip.");
@@ -99,7 +97,6 @@ export async function copyToClipboard(text: string): Promise<void> {
       await command(binary, [...args], text);
       return;
     } catch {
-      /* Try the next provider. */
     }
   }
   throw new Error("Could not copy. Install wl-clipboard or xclip for clipboard access.");

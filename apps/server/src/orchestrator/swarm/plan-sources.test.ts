@@ -16,11 +16,7 @@ import {
 } from "./plan-sources.js";
 import { minimalPdf, ONE_PIXEL_PNG, scannedPdf } from "./plan-sources.fixtures.js";
 
-/**
- * The plan a person hands over, from the two directions it arrives:
- * as text the console already read, and as an address the server has
- * to read for them.
- */
+/** A person's plan, arriving as text or as an address the server reads for them. */
 
 const ENV = { BENTO_MODE: "local" as const, BETTER_AUTH_URL: "http://localhost:4400" };
 
@@ -168,9 +164,7 @@ test("a source's file name in the workspace is its number and a safe name with a
   assert.equal(name({ position: 3, kind: "file", name: "../../etc/passwd", mime: "text/plain", url: null }), "4-passwd.txt");
 });
 
-/* ---------------------------------------------------------------- *
- * Fetching an address, against a server of our own.
- * ---------------------------------------------------------------- */
+/* Fetching an address, against a local server. */
 
 let server: Server;
 let origin: string;
@@ -300,9 +294,7 @@ test("in multi mode an address has to be https, said in the plan's own words", a
   );
 });
 
-/* ---------------------------------------------------------------- *
- * The copy in the agent's workspace, written through a real driver.
- * ---------------------------------------------------------------- */
+/* The copy in the agent's workspace, written through a real driver. */
 
 test("every source is copied into the workspace by number, bytes from the store and text as text", async () => {
   const { mkdtemp, readFile, readdir } = await import("node:fs/promises");

@@ -1,13 +1,8 @@
 import type { AgentEvent, TurnState } from "@bento/core";
 
 /**
- * What the composer's one Stop button does.
- *
- * On an agent that can be interrupted, Stop only ever stops the turn the
- * agent is working on: the run stays open, and the agent waits for the
- * person's next message. With no turn running (the agent is already
- * waiting) there is nothing to stop, so the button rests. Everywhere
- * else Stop ends the run, as it always did.
+ * The composer's Stop. On an interruptible agent it stops the running turn
+ * and the run stays open; with no turn it rests. Elsewhere it ends the run.
  */
 export type StopAction = "interrupt" | "end" | "none";
 
@@ -17,16 +12,10 @@ export function stopAction(canInterrupt: boolean, events: readonly AgentEvent[],
 }
 
 /**
- * Whether the agent is in a turn. The server holding the run says so
- * when it changes (`turn`), and that is the answer whenever this viewer
- * has heard it: the transcript cannot tell, because Claude Code ends a
- * turn and then takes what was sent during it as one more, so a result
- * after a person's message is not always the end of the work.
- *
- * Before the server has said anything (a run on a server from before
- * this, or a stream that just opened), it is read off the transcript: a
- * turn runs from a person's message (the prompt included) until its
- * result. With neither yet, the run is starting its first turn.
+ * Whether the agent is in a turn. The server's `turn` wins once heard: Claude
+ * Code ends a turn and takes what was sent during it as one more, so the
+ * transcript cannot tell. Until then: a turn runs from a person's message (or
+ * the prompt) to its result.
  */
 export function turnRunning(events: readonly AgentEvent[], turn: TurnState | null = null): boolean {
   if (turn) return turn === "working";

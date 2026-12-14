@@ -1,34 +1,16 @@
 import { z } from "zod";
 
 /**
- * A stage's exit criteria, used by AUTOMATIC stages only.
- *
- * A stage has a mode. Manual waits for a person to approve or reject
- * and consults nothing here: the two modes are genuinely different
- * questions, not one being the other plus a step. Automatic advances
- * when every criterion below passes.
- *
- * The "manual" criterion predates the mode and now says the same thing
- * as it, so a stage carrying one is read as manual whatever its mode
- * field says. That keeps every pipeline built before this behaving
- * exactly as it did.
+ * Exit criteria for automatic stages, which advance when all pass. A legacy
+ * "manual" criterion makes the stage manual whatever its mode says.
  */
 export const gateCriterion = z.discriminatedUnion("type", [
   z.object({ type: z.literal("manual") }),
-  /**
-   * The stage's own agent finished successfully. This is what an
-   * automatic stage means when nothing else is asked of it: run the
-   * agent, then move on. An automatic stage with an empty list is read
-   * as carrying this one.
-   */
+  /** The stage's agent succeeded. An empty list on an automatic stage means this. */
   z.object({ type: z.literal("run_succeeded") }),
   /**
-   * A second agent inspects the work and rules on it. The judge runs
-   * once the stage's work is done, told to end its reply with
-   * "VERDICT: COMPLETE" or "VERDICT: INCOMPLETE", and the criterion
-   * reads that verdict. Judged again whenever newer work lands. Works
-   * best as a different agent from the one doing the work, with a
-   * skill saying what complete means for this stage.
+   * A second agent rules on the work, ending "VERDICT: COMPLETE" or "VERDICT:
+   * INCOMPLETE". Judged again when newer work lands.
    */
   z.object({ type: z.literal("agent_judge"), agentProfileId: z.string().uuid() }),
   z.object({ type: z.literal("pr_comments_resolved") }),

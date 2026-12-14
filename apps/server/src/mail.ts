@@ -10,19 +10,11 @@ export interface Message {
 }
 
 export interface Mailer {
-  /** Describes where mail goes, for startup output and diagnostics. */
   readonly description: string;
   send(message: Message): Promise<void>;
 }
 
-/**
- * Writes messages to the log instead of sending them.
- *
- * Used when no SMTP server is configured, which is the normal case for a
- * laptop or a small self-hosted install. An invitation still works: the
- * link is in the log, ready to pass to the person by hand. Failing the
- * invitation instead would be worse, since the record is already created.
- */
+/** Logs messages when no SMTP server is configured. Invitation links are in the log. */
 export class LoggingMailer implements Mailer {
   readonly description = "logging (no SMTP configured)";
 
@@ -78,14 +70,10 @@ export interface InvitationEmailInput {
   role: string;
   acceptUrl: string;
   expiresInDays: number;
-  /** Base URL of the console, for the footer link. */
   appUrl: string;
 }
 
-/**
- * The invitation message. Plain text carries everything that matters, so
- * a client that refuses HTML still gets a usable link.
- */
+/** The invitation message. The plain text carries a usable link. */
 export function invitationMessage(input: InvitationEmailInput): Message {
   const subject = `${input.inviterName} invited you to ${input.organizationName} on Bento`;
   const note = `The link expires in ${input.expiresInDays} days. If you were not expecting this, you can ignore it.`;
@@ -127,16 +115,10 @@ export interface ContactEmailInput {
   message: string;
   senderName: string;
   senderEmail: string;
-  /** Base URL of the console, for the footer link. */
   appUrl: string;
 }
 
-/**
- * A contact form submission, delivered to the operator's inbox. The
- * sender's address is in the body because the mail comes from the
- * server's own from address, and a report nobody can reply to is a
- * report that goes unanswered.
- */
+/** A contact form submission. The body carries the sender's address for replies. */
 export function contactMessage(input: ContactEmailInput): Message {
   const label = input.kind === "issue" ? "Issue report" : "Feature request";
   const subject = `[Bento] ${label} from ${input.senderEmail}`;
@@ -174,7 +156,6 @@ export interface SwarmWaitlistEmailInput {
   appUrl: string;
 }
 
-/** A person asking to run swarms on hosted Bento. */
 export function swarmWaitlistMessage(input: SwarmWaitlistEmailInput): Message {
   const subject = `[Bento] Swarms waitlist: ${input.senderEmail}`;
   const github = input.githubUsername ?? "not linked";
@@ -206,17 +187,10 @@ export interface LinkEmailInput {
   email: string;
   url: string;
   expiresInHours: number;
-  /** Base URL of the console, for the footer link. */
   appUrl: string;
 }
 
-/**
- * The verification message.
- *
- * Sent before an account can sign in, so it has to explain why it
- * arrived and what happens next; a bare link from a product nobody has
- * used yet reads as phishing.
- */
+/** The verification message. Explains itself so it does not read as phishing. */
 export function verificationMessage(input: LinkEmailInput): Message {
   const subject = "Confirm your email for Bento";
   const note = `The link expires in ${input.expiresInHours} hours. If you did not create a Bento account, you can ignore this.`;
@@ -248,11 +222,7 @@ export function verificationMessage(input: LinkEmailInput): Message {
   return { to: input.email, subject, text, html: body };
 }
 
-/**
- * The password reset message. Says plainly that ignoring it changes
- * nothing, because the most common reader of this email is someone who
- * did not ask for it.
- */
+/** The password reset message. Says that ignoring it changes nothing. */
 export function passwordResetMessage(input: LinkEmailInput): Message {
   const subject = "Reset your Bento password";
   const note = `The link expires in ${input.expiresInHours} hours. If this was not you, ignore this email and your password stays as it is.`;
@@ -285,11 +255,7 @@ export function passwordResetMessage(input: LinkEmailInput): Message {
   return { to: input.email, subject, text, html: body };
 }
 
-/**
- * The account deletion confirmation. Deleting is irreversible and
- * takes the person's work with it, so the email states the
- * consequence rather than only carrying a link.
- */
+/** The account deletion confirmation. States that deletion is irreversible. */
 export function deleteAccountMessage(input: LinkEmailInput): Message {
   const subject = "Confirm deleting your Bento account";
   const note = `The link expires in ${input.expiresInHours} hours. If this was not you, ignore this email and nothing happens.`;
@@ -330,7 +296,6 @@ export function deleteAccountMessage(input: LinkEmailInput): Message {
 export interface NoticeEmailInput {
   to: string;
   subject: string;
-  /** The line clients show beside the subject in the inbox list. */
   preheader: string;
   heading: string;
   /** Plain copy, one string per paragraph. Escaped, never markup. */
@@ -338,20 +303,10 @@ export interface NoticeEmailInput {
   action?: { label: string; url: string };
   note?: string;
   footerNote: string;
-  /** Base URL of the console, for the footer link. */
   appUrl: string;
 }
 
-/**
- * A notice from the deployment extension, in the same envelope as the
- * rest of Bento's mail.
- *
- * The cloud module lives in another repository and knows nothing about
- * the layout, so it hands over copy and this builds both halves of the
- * message from it. Copy rather than markup on purpose: everything it
- * passes is escaped on the way in, and the plain text is derived from
- * the same paragraphs, so the two halves cannot drift apart.
- */
+/** A notice from the deployment extension. It passes copy, never markup. */
 export function noticeMessage(input: NoticeEmailInput): Message {
   const text = renderText({
     lines: [

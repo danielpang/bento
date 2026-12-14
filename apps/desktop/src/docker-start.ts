@@ -13,7 +13,6 @@ export const DOCKER_APPS = [
 export const DOCKER_NOT_INSTALLED_MESSAGE =
   "Install OrbStack or Docker Desktop, then try again. Local agents use Docker sandboxes.";
 
-/** How long a launched app gets to answer before the start gives up. */
 export const DOCKER_START_TIMEOUT_MS = 90_000;
 const POLL_MS = 1_500;
 /** One check's limit: a socket that accepts and never answers is a Docker still starting. */
@@ -23,11 +22,9 @@ export interface DockerStartDeps {
   /** Resolves when Docker answers. A fresh client each time: the socket may not exist until the app is up. */
   ping(): Promise<void>;
   exists(file: string): Promise<boolean>;
-  /** Launches an app bundle, the way Finder would. */
   launch(bundlePath: string): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
-  /** How long one ping may take before it counts as no answer. */
   pingTimeoutMs: number;
   platform: NodeJS.Platform;
   applicationDirs: string[];
@@ -47,10 +44,9 @@ export const realDockerStartDeps = (): DockerStartDeps => ({
 });
 
 /**
- * Makes sure Docker answers before local Bento needs it, starting OrbStack
- * (preferred) or Docker Desktop on macOS when it is installed but not
- * running. Throws a sentence the launcher shows when that cannot happen.
- * `cancelled` stops the wait when the person cancels or the app quits.
+ * Makes sure Docker answers, starting OrbStack (preferred) or Docker Desktop
+ * on macOS when installed but not running. Throws a sentence the launcher
+ * shows. `cancelled` stops the wait.
  */
 export async function ensureDockerRunning(
   deps: DockerStartDeps,

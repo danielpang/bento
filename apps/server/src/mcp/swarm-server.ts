@@ -27,33 +27,17 @@ import { MCP_PROTOCOL_VERSION } from "./client.js";
 import type { ResolvedGrant } from "./grants.js";
 
 /**
- * Bento's own MCP server: the tools a swarm's agents act through.
- *
- * Served in process by the gateway rather than over a socket, so
- * nothing about the attach path or the token model changes: the run's
- * grant lists this server's id alongside the organization's real ones,
- * the sandbox holds one run-scoped token and one gateway URL, the per
- * grant rate limit applies to these calls exactly as it does to a
- * proxied one, and the token dies when the run settles.
- *
- * Authorization is per call, and it comes from the grant rather than
- * from anything the agent says. The grant names a run; the run names
- * its swarm, its task, and its role; and every argument is checked
- * against those three. A planner token for one swarm cannot read or
- * change another, and a role's tools are the only tools it has.
+ * Bento's own MCP server: the tools a swarm's agents act through, served in
+ * process by the gateway. Authorization is per call and from the grant: its
+ * run names the swarm, task and role.
  */
 
-/**
- * The virtual server id. It is not an mcp_servers row: there is no URL
- * to proxy to and no credential to attach, and giving it a row would
- * mean a team could disable, repoint, or delete Bento's own tools.
- */
+/** The virtual server id. Not an mcp_servers row, which a team could alter. */
 export const BENTO_SWARM_SERVER_ID = "bento-swarm";
 
 /** The tool name the harness sees, which is the slug in its config. */
 export const BENTO_SWARM_SLUG = "bento_swarm";
 
-/** Which role a run acts as. A role's tools are the only tools it has. */
 type SwarmRole = (typeof agentRuns.$inferSelect)["role"];
 
 /** Who is calling, resolved from the grant and never from the request body. */
@@ -67,13 +51,7 @@ export interface SwarmCaller {
   role: SwarmRole;
 }
 
-/**
- * Turns a grant into a caller, or refuses.
- *
- * Every refusal is null, which the gateway answers as 404, so a probe
- * cannot tell a finished run from a foreign swarm from a role with no
- * business here.
- */
+/** Turns a grant into a caller. Every refusal is the same null (a 404). */
 export async function resolveSwarmCaller(ctx: AppContext, grant: ResolvedGrant): Promise<SwarmCaller | null> {
   const [row] = await ctx.db
     .select({ run: agentRuns, projectId: swarms.projectId, swarmOrg: swarms.organizationId })
@@ -84,8 +62,8 @@ export async function resolveSwarmCaller(ctx: AppContext, grant: ResolvedGrant):
   if (!row) return null;
   const { run } = row;
   if (run.type !== "swarm" || !run.swarmId) return null;
-  // A grant outlives its run by the sweep interval, and a finished run
-  // has no business editing a plan that has moved on since.
+  // A grant outlives its run by the sweep interval, and a finished run must
+  // not edit the plan.
   if (!(ACTIVE_RUN_STATUSES as readonly string[]).includes(run.status)) return null;
   // The grant carries the swarm it was minted for. Equality includes
   // local mode's null on both sides.
@@ -101,19 +79,9 @@ export async function resolveSwarmCaller(ctx: AppContext, grant: ResolvedGrant):
   };
 }
 
-/* ------------------------------------------------------------------ *
- * Input validation.
- * ------------------------------------------------------------------ */
+/* Input validation. */
 
-/**
- * A task title is one line of plain text and never markup.
- *
- * Refused rather than stripped: a title is written by an agent and read
- * by a person on a board, and silently rewriting it would hide that an
- * agent tried to put a tag there. Angle brackets are the whole test,
- * because every renderer downstream is free to treat text as text once
- * this holds.
- */
+/** A task title is one line of plain text. Angle brackets are refused. */
 const title = z
   .string()
   .trim()
@@ -179,22 +147,13 @@ type ToolName = keyof typeof shapes;
 
 interface ToolSpec {
   description: string;
-  /** Roles allowed to call it. A role's tools are the only tools it has. */
   roles: SwarmRole[];
   inputSchema: Record<string, unknown>;
 }
 
 const str = (description: string) => ({ type: "string", description });
 
-/**
- * The catalogue, in the shape tools/list answers.
- *
- * The JSON Schema is written out beside the zod shape rather than
- * derived from it. They are two audiences: one tells a model what to
- * send, the other decides what this server accepts, and generating the
- * first from the second would put a dependency between a description
- * and a check that has to hold whatever the description said.
- */
+/** The catalogue tools/list answers. The JSON Schema is hand written, not from zod. */
 const TOOLS: Record<ToolName, ToolSpec> = {
   get_tree: {
     description:
@@ -415,9 +374,7 @@ const TOOLS: Record<ToolName, ToolSpec> = {
   },
 };
 
-/* ------------------------------------------------------------------ *
- * JSON-RPC.
- * ------------------------------------------------------------------ */
+/* JSON-RPC. */
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -427,7 +384,6 @@ interface JsonRpcRequest {
 }
 
 export interface SwarmMcpAnswer {
-  /** The JSON-RPC response, or null for a notification (202, no body). */
   body: unknown | null;
   /** Board events to emit once the answer is written. */
   events: BoardEvent[];
@@ -444,20 +400,11 @@ function rpcResult(id: JsonRpcRequest["id"], result: unknown) {
   return { jsonrpc: "2.0", id: id ?? null, result };
 }
 
-/** A tool answer. isError is how MCP says "the model should read this and retry". */
 function toolText(id: JsonRpcRequest["id"], text: string, isError = false) {
   return rpcResult(id, { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 }
 
-/**
- * Handles one JSON-RPC message for a swarm agent.
- *
- * Returns the response and the board events its writes produced. The
- * events are the caller's to emit after the response is composed, for
- * the reason the coordinator emits after commit: an event tells a
- * viewer to refetch, and a refetch that arrives before the write is
- * visible reads the old rows.
- */
+/** Handles one JSON-RPC message. The caller emits the board events after responding. */
 export async function handleSwarmMcp(
   ctx: AppContext,
   caller: SwarmCaller,
@@ -468,7 +415,6 @@ export async function handleSwarmMcp(
   const method = request.method;
 
   if (method === undefined) return { body: rpcError(request.id, RPC_METHOD_NOT_FOUND, "no method"), events };
-  // Notifications carry no id and take no answer.
   if (method.startsWith("notifications/")) return { body: null, events };
 
   if (method === "initialize") {
@@ -498,12 +444,7 @@ export async function handleSwarmMcp(
     return { body: rpcError(request.id, RPC_METHOD_NOT_FOUND, `unknown tool ${name}`), events };
   }
   const tool = name as ToolName;
-  /**
-   * The role check is before the arguments are even parsed. A role that
-   * may not call this tool is told the tool is not there, which is what
-   * tools/list already told it, rather than being told its arguments
-   * were wrong about a tool it cannot use.
-   */
+  /** Role before arguments: a role without the tool is told it does not exist. */
   if (!TOOLS[tool].roles.includes(caller.role)) {
     return { body: rpcError(request.id, RPC_METHOD_NOT_FOUND, `unknown tool ${name}`), events };
   }
@@ -523,17 +464,10 @@ export async function handleSwarmMcp(
   }
 }
 
-/**
- * A refusal the agent is meant to read and act on: the wrong task, a
- * leaf that is not finished, a group where a leaf was needed. Told back
- * as an error result rather than a protocol error, because the model
- * can fix all of these itself.
- */
+/** A refusal the agent can fix, returned as an error result. */
 class ToolRefusal extends Error {}
 
-/* ------------------------------------------------------------------ *
- * The tools.
- * ------------------------------------------------------------------ */
+/* The tools. */
 
 type Args<T extends ToolName> = z.infer<(typeof shapes)[T]>;
 
@@ -588,15 +522,7 @@ async function runTool(
   }
 }
 
-/**
- * Reads one task and proves it is the caller's to touch.
- *
- * Two checks, and both matter. The task has to be in the caller's own
- * swarm, which is what stops a planner token for swarm A from reading
- * or changing swarm B. And a sub planner may only reach its own subtree,
- * because it was given one group to decompose and the rest of the plan
- * is not its business.
- */
+/** Reads a task the caller may touch: its swarm, and a sub planner's own subtree. */
 async function requireTask(ctx: AppContext, caller: SwarmCaller, taskId: string) {
   const [task] = await ctx.db.select().from(swarmTasks).where(eq(swarmTasks.id, taskId)).limit(1);
   if (!task || task.swarmId !== caller.swarmId) throw new ToolRefusal(`there is no task ${taskId} in this swarm`);
@@ -608,7 +534,7 @@ async function requireTask(ctx: AppContext, caller: SwarmCaller, taskId: string)
   return task;
 }
 
-/** Walks parents up to the root; the tree is shallow and this is bounded by its depth. */
+/** Walks parents up to the root, bounded by the tree's depth. */
 async function isSelfOrDescendant(ctx: AppContext, taskId: string, ancestorId: string): Promise<boolean> {
   let current: string | null = taskId;
   for (let hops = 0; current && hops < 64; hops += 1) {
@@ -646,7 +572,6 @@ async function nextPosition(ctx: AppContext, swarmId: string, parentId: string |
   return row?.next ?? 0;
 }
 
-/** The position right after a sibling, shifting the ones behind it down by one. */
 async function makeRoomAfter(
   ctx: AppContext,
   swarmId: string,
@@ -688,8 +613,8 @@ async function getTree(ctx: AppContext, caller: SwarmCaller): Promise<string> {
   const latestRuns = await latestRunByTask(ctx, caller.swarmId, [...visibleIds]);
   const tree = visible.map((task) => ({
     id: task.id,
-    // A sub planner's root is the top of what it was given. Do not
-    // leak the id of a parent it cannot otherwise see.
+    // A sub planner's root is the top of what it was given. Do not leak the
+    // id of a parent it cannot see.
     parentId: task.parentId && visibleIds.has(task.parentId) ? task.parentId : null,
     parentRelation: task.parentId && visibleIds.has(task.parentId) ? task.parentRelation : "contains",
     nodeType: task.nodeType,
@@ -728,7 +653,7 @@ async function selectRows<T>(ctx: AppContext, query: SQL): Promise<T[]> {
 
 const NEWEST_RUN_FIRST = sql`queued_at desc`;
 
-/** The newest event the agent itself produced on run `r`, leaving out Bento's system lines and the prompt. */
+/** The newest event the agent produced on run `r`, not Bento's lines or the prompt. */
 const LAST_AGENT_EVENT = sql`
   left join lateral (
     select e.ts from run_events e
@@ -804,8 +729,8 @@ async function createTask(
     }
     parentId = parent.id;
   } else if (caller.role === "subplanner" && caller.taskId) {
-    // A sub planner was given one group. A node with no parent would be
-    // a new top level branch of somebody else's plan.
+    // A sub planner was given one group, so it cannot create a node with no
+    // parent.
     if (parentRelation === "depends_on") {
       throw new ToolRefusal("A dependent task needs an explicit parentId.");
     }
@@ -862,13 +787,7 @@ async function splitTask(
   events: BoardEvent[],
 ): Promise<string> {
   const task = await requireTask(ctx, caller, args.taskId);
-  /*
-   * The same function the drawer's Split calls. What splitting a leaf
-   * means (it becomes a plan node, its assignment goes to its
-   * children, and a leaf being worked or already done is refused) is
-   * one rule, and a second copy of it here is how the planner's tree
-   * and a person's tree would start to differ.
-   */
+  /* The function the drawer's Split calls, so there is one splitting rule. */
   const created = await ctx.db.transaction(async (tx) =>
     splitLeaf(tx, {
       task,
@@ -922,17 +841,9 @@ async function assign(
 }
 
 /**
- * Hands one plan node to a planner of its own.
- *
- * The node is marked assigned, and the coordinator does the rest: it
- * is the only thing that starts runs, and a tool that started one
- * itself would be a second door past startRunIfIdle.
- *
- * Refused for a leaf, for a node that already has children, and for a
- * node deeper than this swarm allows. The depth is the
- * point of the ceiling: what it bounds is a planner that plans
- * planners, and a refusal that says which setting stopped it
- * is one a team can act on.
+ * Hands a plan node to its own planner by marking it assigned; the
+ * coordinator starts the run. Refused for a leaf, a node with children, or
+ * one too deep.
  */
 async function delegate(
   ctx: AppContext,
@@ -947,16 +858,8 @@ async function delegate(
     );
   }
   /*
-   * A node that already has children, refused rather than accepted
-   * and dropped.
-   *
-   * The handover is a status on the node, and a plan node's status
-   * belongs to the rollup: the next tick rewrites it from its children
-   * before the coordinator looks for nodes to put a planner on, so a
-   * node with children would be marked, un-marked, and never started,
-   * while this tool had already answered that a planner was coming.
-   * Asked before the status check for the same reason: on such a node
-   * "working" is the rollup's word for its children, not a planner.
+   * Refused with children: the rollup owns the node's status and would unmark
+   * it. Asked before the status check.
    */
   const [child] = await ctx.db
     .select({ id: swarmTasks.id })
@@ -974,12 +877,7 @@ async function delegate(
 
   const allowed = await delegationDepth(ctx, caller.swarmId);
   const depth = await depthOf(ctx, task.id);
-  /*
-   * The swarm's own planner is level one, so a planner on a node at
-   * depth d is level d + 2. A swarm that allows one level allows
-   * no sub planners at all, which is what every swarm did before this
-   * existed.
-   */
+  /* The swarm's planner is level one, so a planner at depth d is level d + 2. */
   if (depth + 2 > allowed) {
     throw new ToolRefusal(
       allowed <= 1
@@ -1004,7 +902,6 @@ async function delegate(
   return `Task ${task.id} is handed to a planner of its own. It starts when the swarm has room, and it may only touch that node and what it puts under it.`;
 }
 
-/** How deep this swarm lets a plan be decomposed by an agent. */
 async function delegationDepth(ctx: AppContext, swarmId: string): Promise<number> {
   const [row] = await ctx.db
     .select({ maxPlanDepth: swarms.maxPlanDepth })
@@ -1014,7 +911,7 @@ async function delegationDepth(ctx: AppContext, swarmId: string): Promise<number
   return row?.maxPlanDepth ?? 1;
 }
 
-/** How far this node sits from the top of the tree. A root is zero. */
+/** Distance from the top of the tree. A root is zero. */
 async function depthOf(ctx: AppContext, taskId: string): Promise<number> {
   let current: string | null = taskId;
   for (let depth = 0; depth < 64; depth += 1) {
@@ -1036,8 +933,7 @@ async function cancelTask(
   events: BoardEvent[],
 ): Promise<string> {
   const task = await requireTask(ctx, caller, args.taskId);
-  // Through the shared rule, so the subtree goes whoever asked: a plan
-  // node nobody needs has no children anybody needs.
+  // Through the shared rule, so the whole subtree is cancelled.
   const cancelled = await cancelTaskTree(ctx.db, {
     task,
     reason: args.reason ?? null,
@@ -1059,13 +955,7 @@ async function accept(
   if (task.status === "cancelled" || task.status === "done") {
     throw new ToolRefusal(`task ${task.id} is ${task.status}, so there is nothing left to accept.`);
   }
-  /*
-   * Not while an agent is on it. report is a tool call, not the end of
-   * a turn: a worker can report and keep committing, and a branch
-   * accepted then is landed as it stood halfway through. The wake
-   * waits for the run to end before it hands a report over; an accept
-   * made from an earlier look at the tree has to wait the same way.
-   */
+  /* Not while an agent is on it: report is not the end of a turn. */
   const [active] = await ctx.db
     .select({ id: agentRuns.id })
     .from(agentRuns)
@@ -1076,27 +966,14 @@ async function accept(
       `an agent is still working task ${task.id}, so its branch may still change. Wait for its run to end; you are told when it does.`,
     );
   }
-  /*
-   * A failed leaf keeps its report, and accepting it is the planner
-   * deciding the work is good after all (a landing that failed for a
-   * reason it has dealt with, a worker that stopped after reporting).
-   * It goes back to working, which is what an accepted leaf waiting to
-   * land is, with the failure's marks taken off.
-   */
+  /* Accepting a failed leaf revives it: back to working, failure marks cleared. */
   const revived = task.status === "failed";
 
   await ctx.db.transaction(async (tx) => {
     /**
-     * Accepting is a verdict on the work, not the end of the leaf.
-     *
-     * The status stays "working", which is what the tree means by a
-     * node still in flight, because what comes next is the landing:
-     * the branch has to go onto the swarm's branch, the tests have to
-     * pass there, and either of those can fail. A leaf marked done
-     * here would be a leaf claiming to be finished with a landing
-     * still queued behind it, and a swarm whose every leaf said done
-     * would publish while the merge queue was still working. The
-     * landing is what writes "done".
+     * Accepting is a verdict. The status stays "working" until the landing
+     * writes "done", or a swarm could publish with the merge queue still
+     * working.
      */
     await tx
       .update(swarmTasks)
@@ -1132,12 +1009,9 @@ async function accept(
       detail: { accepted: true, ...(args.note ? { note: args.note } : {}) },
     });
     /*
-     * Accepted work joins the merge queue. One live row per task, so
-     * accepting twice does not queue the branch twice. A row that
-     * already ended without landing (it failed, or the queue dropped it
-     * when the leaf went back to be worked) is this acceptance's row
-     * again: back to queued, at the back of the line, with its old
-     * attempt's marks cleared. A landed one is left alone.
+     * Accepted work joins the merge queue, one live row per task. A row that
+     * failed or was dropped is requeued at the back; a landed row is left
+     * alone.
      */
     const rows = await tx
       .select({ id: swarmLandings.id, status: swarmLandings.status })
@@ -1194,20 +1068,13 @@ async function askUser(
   events: BoardEvent[],
 ): Promise<string> {
   /*
-   * A sub planner is never allowed to raise a swarm-wide question.
-   * Its authority is one subtree, so an unqualified question belongs
-   * to that subtree's root. Otherwise it could pause work owned by the
-   * main planner without even naming a task outside its grant.
+   * A sub planner's unqualified question belongs to its subtree's root, so it
+   * cannot pause the whole swarm.
    */
   const taskId = args.taskId ?? (caller.role === "subplanner" ? caller.taskId : null);
   const task = taskId ? await requireTask(ctx, caller, taskId) : null;
   await ctx.db.transaction(async (tx) => {
-    /**
-     * The question goes into the swarm's own thread, which is where a
-     * person reads and answers it. A row with a run and no user is the
-     * agent's side of that conversation; delivered, because nothing is
-     * waiting to hand it to anybody.
-     */
+    /** The agent's side of the swarm's thread: a run and no user, already delivered. */
     await tx.insert(swarmMessages).values({
       swarmId: caller.swarmId,
       ...(task ? { taskId: task.id } : {}),
@@ -1230,17 +1097,9 @@ async function askUser(
       });
     } else {
       /*
-       * A question about the goal itself has no leaf to hang off, so
-       * it is the swarm that is waiting, and the reason is where that
-       * is recorded.
-       *
-       * The status is deliberately left alone: it is the tree's, and
-       * the reconciler recomputes it from the tree on the next tick,
-       * so anything written here would not survive. The reason is
-       * therefore the whole of the record, and the board reads it as
-       * waiting whatever the status says (swarmStatusOf in the
-       * console). Answering clears it, in the messages route, which is
-       * the same door that clears a leaf's attention.
+       * A question about the goal has no leaf, so the swarm waits and the
+       * reason records it. The status is the reconciler's and is left alone;
+       * the messages route clears the reason.
        */
       await tx
         .update(swarms)
@@ -1309,8 +1168,7 @@ async function writeDesign(ctx: AppContext, caller: SwarmCaller, args: Args<"wri
   }
 
   await ctx.db.transaction(async (tx) => {
-    // One note per swarm: the previous one is replaced rather than
-    // added to, so nothing has to guess which of five is current.
+    // One note per swarm: the previous one is replaced.
     await tx
       .delete(runArtifacts)
       .where(and(eq(runArtifacts.swarmId, caller.swarmId), eq(runArtifacts.path, SWARM_DESIGN_PATH)));
@@ -1354,13 +1212,7 @@ async function readDesign(ctx: AppContext, caller: SwarmCaller): Promise<string>
   return row.content;
 }
 
-/**
- * How much plan one read_plan reply carries when no source is named.
- *
- * Past this the reply lists the sources and asks for them one at a
- * time: a reply that is the whole of a large plan is a reply the
- * model reads the start of.
- */
+/** How much plan one read_plan reply carries; past it, sources are listed. */
 const READ_PLAN_INLINE_CHARS = 120_000;
 
 /** Whether this run's driver can hold a copy of the plan in the workspace. */
@@ -1386,13 +1238,8 @@ async function readPlan(ctx: AppContext, caller: SwarmCaller, args: Args<"read_p
 
   const label = (source: (typeof sources)[number]) => describeSource(source);
   /*
-   * Where the copy is, said as far as this tool can know it. The
-   * executor writes the copies when a run starts and tells the prompt
-   * which ones it managed; this tool only knows the name a copy would
-   * have, so it says that, and says what to do when the file is not
-   * there rather than sending an agent looking for it twice. A driver
-   * that cannot take stdin never has a copy, and then nothing is
-   * promised at all.
+   * Only the copy's name is known here (the executor writes copies at run
+   * start). A driver that cannot take stdin never has one.
    */
   const copies = await planCopyAvailable(ctx, caller.runId);
   const where = (source: (typeof sources)[number]) =>
@@ -1609,18 +1456,12 @@ const MESSAGE_STATE: Record<SwarmMessage["status"], (runId: string) => string> =
   queued: () => "waiting for the next agent on this task",
 };
 
-/* ------------------------------------------------------------------ *
- * The worker's tools.
- * ------------------------------------------------------------------ */
+/* The worker's tools. */
 
 /**
- * The leaf this run was started on.
- *
- * Read from the grant's run rather than taken as an argument, which is
- * the whole of a worker's authorization model: a worker has no task id
- * to pass and therefore no task but its own. requireTask's swarm check
- * would not be enough here, because every worker in a swarm is in the
- * same swarm as every other one.
+ * The leaf this run was started on, from the grant's run and never an
+ * argument: every worker shares the swarm, so requireTask's check is not
+ * enough.
  */
 async function requireOwnTask(ctx: AppContext, caller: SwarmCaller) {
   if (!caller.taskId) throw new ToolRefusal("this run is not working a task.");
@@ -1644,18 +1485,9 @@ async function myTask(ctx: AppContext, caller: SwarmCaller): Promise<string> {
 }
 
 /**
- * A worker finishing.
- *
- * The report is written onto the leaf and the leaf's status is left
- * alone: the coordinator rolls a finished worker's run up, and the
- * planner is what decides whether this is done or is going back.
- * Writing "done" here would put a branch nobody reviewed into the
- * merge queue on the worker's own say so.
- *
- * Reporting twice replaces the report rather than refusing. An agent
- * that calls report, notices something, and calls it again means the
- * second one, and a refusal would leave the planner reading the
- * version the worker withdrew.
+ * A worker finishing. The report goes on the leaf and the status is left for
+ * the planner, so no unreviewed branch is queued to land. A second report
+ * replaces the first.
  */
 async function report(
   ctx: AppContext,
@@ -1669,13 +1501,7 @@ async function report(
       .update(swarmTasks)
       .set({
         report: args.summary,
-        /**
-         * A leaf that reported is no longer waiting on a person for
-         * whatever it flagged: it either finished anyway or said so in
-         * the report, and both are the planner's to read. Leaving the
-         * attention up would hold the whole swarm's headline at blocked
-         * over a question the worker answered itself.
-         */
+        /** A reported leaf no longer waits on a person, so its attention is cleared. */
         attention: null,
         endedAt: new Date(),
         updatedAt: new Date(),
@@ -1688,17 +1514,8 @@ async function report(
 }
 
 /**
- * A worker that cannot finish.
- *
- * Raises attention on the leaf, which is what the board reads and what
- * makes the swarm's own status blocked, and records the detail as an
- * event so a person arriving later sees what was said without opening
- * a transcript.
- *
- * It does not end the run. A worker that flags a question can usually
- * keep going on the part that does not depend on the answer, and a
- * tool that stopped the turn would make flagging cost more than
- * guessing, which is the opposite of what it is for.
+ * A worker that cannot finish. Raises attention on the leaf (the swarm reads
+ * blocked) and records the detail as an event. Does not end the run.
  */
 async function flag(
   ctx: AppContext,

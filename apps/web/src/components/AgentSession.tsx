@@ -30,18 +30,10 @@ const TERMINAL_RUN = new Set(["succeeded", "failed", "cancelled"]);
 /** How long Stop rests after an interrupt whose turn end never arrived. */
 const INTERRUPT_SETTLE_MS = 15_000;
 
-/**
- * How close to the end still counts as reading the newest line, in
- * pixels. Inside it the pane keeps following the agent; outside it the
- * reader is somewhere further up and is offered the way back down.
- */
+/** Pixels from the end that still count as reading the newest line. */
 const AT_BOTTOM_SLACK = 120;
 
-/**
- * The conversation is rendered from these, never from raw events: a
- * run's event list is folded into rows first, so tool bursts collapse
- * and the pane reads as an exchange between people.
- */
+/** The conversation renders from these rows, never from raw events. */
 export type ChatItem =
   | { key: string; kind: "message"; role: "assistant" | "user" | "system"; text: string; speaker: string }
   | { key: string; kind: "tools"; calls: ToolCall[] }
@@ -50,7 +42,6 @@ export type ChatItem =
       kind: "result";
       ok: boolean;
       costUsd?: number | undefined;
-      /** How long the turn took, when the events say when it began and ended. */
       workedMs?: number | undefined;
       error?: string | undefined;
       /** A turn a person stopped, which is not a failure: the session goes on. */
@@ -59,18 +50,12 @@ export type ChatItem =
 
 type ToolCall = ToolActivity;
 
-/** A message the server accepted but has not echoed back yet. */
 interface PendingMessage {
   id: number;
   text: string;
   queued: boolean;
 }
 
-/**
- * One conversation with a card's agents: the chat, the run selector,
- * and the composer with its stop control. Shared by the card drawer
- * and the full-page session view, so the two cannot drift.
- */
 export function AgentSession({
   client,
   featureId,
@@ -92,43 +77,27 @@ export function AgentSession({
   featureId: string;
   runs: AgentRun[];
   profiles: AgentProfile[];
-  /** Names the stage each run belongs to in the run picker, when known. */
   stages?: Stage[];
-  /** A finished card takes no messages; reopen first. */
   finished: boolean;
   onChanged: () => void;
   onEvent?: (featureId: string, event: AgentEvent) => void;
-  /** When set, the pane offers opening the session in its own tab. */
   expandHref?: string;
   /** A diff line the user picked to ask about; sent with the message. */
   quote?: LineQuote | null;
   onQuoteClear?: () => void;
   /** Falls back to this when localStorage has no saved detail preference yet. */
   defaultShowDetail?: boolean;
-  /**
-   * Fully controlled detail mode for durable previews. When set, it
-   * wins over both the saved preference and defaultShowDetail.
-   */
+  /** Fully controlled: wins over the saved preference and defaultShowDetail. */
   showDetail?: boolean;
   /** Hidden drawer tabs keep the stream and draft, but defer scrolling. */
   visible?: boolean;
-  /**
-   * A message would start a run that cannot. The composer stays, disabled,
-   * with the reason and the control that fixes it.
-   */
+  /** A message would start a run that cannot: the composer shows why. */
   blocked?: { message: string; action: string; onFix?: () => void };
 }) {
   const [events, setEvents] = useState<AgentEvent[]>([]);
-  /**
-   * The finished part of the conversation, every prior run in order.
-   * Without it, each follow-up run reset the pane and the exchange
-   * looked lost, even though the agent kept its session context.
-   */
+  /** The finished part of the conversation, every prior run in order. */
   const [blocks, setBlocks] = useState<ConversationBlock[]>([]);
-  /**
-   * A long run's block arrives as its tail; the lines before it are
-   * fetched a page at a time when the reader asks, and prepended.
-   */
+  /** Loading state for a long run's earlier lines, fetched a page at a time. */
   const [loadingEarlier, setLoadingEarlier] = useState<string | null>(null);
   const loadEarlier = useCallback(
     async (runId: string) => {
@@ -145,58 +114,39 @@ export function AgentSession({
           ),
         );
       } catch {
-        // The block keeps what it has; the button stays for another try.
       } finally {
         setLoadingEarlier(null);
       }
     },
     [blocks, client],
   );
-  // Remembered across cards and sessions: detail is a reading
-  // preference, not a per-card state. Only an absent preference falls
-  // back to defaultShowDetail; a saved "0" still means hidden.
+  // Detail is a reading preference, not per-card state. Only an absent
+  // preference falls back to defaultShowDetail; a saved "0" still means
+  // hidden.
   const [showDetailState, setShowDetailState] = useState(() => {
     const saved = localStorage.getItem("bento:logDetail");
     return saved === null ? (defaultShowDetail ?? false) : saved === "1";
   });
   const showDetail = controlledShowDetail ?? showDetailState;
-  // Which sandbox provider ran each run, for beta testers only: the
-  // rest of the console never names a provider (see sandbox-provider.ts).
+  // Which sandbox provider ran each run, for beta testers only (see
+  // sandbox-provider.ts).
   const showsSandbox = useBetaTesters();
   const [say, setSay] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // The pane can be pointed at any run; null follows the newest, which
-  // is also where it snaps back when a new run starts.
+  // null follows the newest run, and a new run snaps back to it.
   const [viewedRunId, setViewedRunId] = useState<string | null>(null);
-  /**
-   * Sent messages the transcript has not echoed yet. Shown immediately
-   * so the composer never appears to swallow one, and reconciled
-   * against the persisted record the moment it streams in or lands in
-   * a finished block, so nothing shows twice.
-   */
+  /** Sent messages not yet echoed, reconciled so nothing shows twice. */
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const pendingId = useRef(0);
-  /**
-   * What the agent is doing between spoken lines. Tool events used to
-   * land in the log as "[tool Bash start] [tool tool_result end]" over
-   * and over: room spent, nothing said. They feed this indicator now,
-   * and collapse into one row in the conversation.
-   */
+  /** What the agent is doing between spoken lines, fed by tool events. */
   const [activity, setActivity] = useState<{ tool: string | null; steps: number }>({ tool: null, steps: 0 });
   const stepsSinceMessage = useRef(0);
-  /**
-   * Highest event seq applied for the viewed stream. The server
-   * resumes a reconnect from Last-Event-ID, and this guard is the
-   * other half: an event that somehow arrives twice renders once.
-   */
+  /** Highest seq applied, so a re-delivered event renders once. */
   const lastSeq = useRef(0);
   /**
-   * The message being typed, built from streamed fragments. Fragments
-   * arrive per token, so they accumulate in a ref and reach state once
-   * a frame; per token setState would render hundreds of times a
-   * second. Cleared whenever a finished message or result lands: the
-   * transcript's copy is authoritative and showing both says it twice.
+   * The message being typed. Fragments reach state once a frame, and it
+   * clears when the finished message or result lands.
    */
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
@@ -211,21 +161,12 @@ export function AgentSession({
   };
   const paneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  /** Whether the pane is pinned to the newest row; reading history unpins it. */
   const stickToBottom = useRef(true);
-  /**
-   * Whether the way back down is offered. A ref cannot drive it: the
-   * pin above is read during scroll and paint, while this decides what
-   * renders, so it has to be state.
-   */
+  /** State, not a ref, because it decides what renders. */
   const [scrolledUp, setScrolledUp] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
 
-  /**
-   * Read the pane's position once and let both halves follow from it,
-   * so the pin and the button can never disagree about where the
-   * reader is.
-   */
+  /** Reads the pane's position once so the pin and the button cannot disagree. */
   const readPosition = () => {
     const el = paneRef.current;
     if (!el || el.clientHeight === 0) return;
@@ -234,12 +175,7 @@ export function AgentSession({
     setScrolledUp(!atBottom);
   };
 
-  /**
-   * Straight to the newest line, and pinned there again. Not a smooth
-   * scroll: a long history is thousands of pixels of somebody else's
-   * conversation to sit through, and every frame on the way down reads
-   * as scrolled up, which flickers this very button back into view.
-   */
+  /** Not a smooth scroll: mid-scroll frames would flicker this button. */
   const jumpToBottom = () => {
     const el = paneRef.current;
     if (!el) return;
@@ -248,25 +184,17 @@ export function AgentSession({
     el.scrollTop = el.scrollHeight;
   };
 
-  // The server sends runs newest first.
   const latestRun = runs[0];
   const viewedRun = runs.find((r) => r.id === viewedRunId) ?? latestRun;
   const viewedAgent = profiles.find((p) => p.id === viewedRun?.agentProfileId);
   const latestAgent = profiles.find((p) => p.id === latestRun?.agentProfileId);
   const runActive = !!latestRun && !TERMINAL_RUN.has(latestRun.status);
-  /** How the latest agent's tool treats a mid-task message, if at all. */
   const liveKind = latestAgent ? runLiveKind(latestAgent.cli, latestRun?.liveSession) : undefined;
-  /**
-   * Interrupting and answering the agent's questions, only for a run
-   * that went live on a tool that supports them.
-   */
+  /** Interrupts and questions, only on a live run whose tool supports them. */
   const liveRun = runActive && latestRun?.liveSession === true;
   const canInterrupt =
     liveRun && (latestRun.role ?? "stage") === "stage" && Boolean(latestAgent && INTERRUPTIBLE_TOOLS.has(latestAgent.cli));
-  /**
-   * An interrupt sent and its turn not yet ended: Stop rests until the
-   * turn's end arrives (or, should it never, a little while later).
-   */
+  /** Stop rests until the turn ends or INTERRUPT_SETTLE_MS passes. */
   const [interruptPending, setInterruptPending] = useState(false);
   useEffect(() => {
     if (!interruptPending) return;
@@ -292,13 +220,11 @@ export function AgentSession({
         if (current) setQuestions(open);
       })
       .catch(() => {
-        // The card stays as it was; the next tick asks again.
       });
     return () => {
       current = false;
     };
   }, [client, liveRun, latestRun?.id, questionsTick]);
-  /** Whether a new run can pick the conversation up where this left it. */
   const resumes = !latestAgent || !forgetsBetweenRuns(latestAgent.cli);
   const quietTool = Boolean(latestAgent && hasNoLiveTranscript(latestAgent.cli));
   const quietLabel = latestAgent ? (modelGuidanceFor(latestAgent.cli)?.label ?? latestAgent.cli) : "";
@@ -314,12 +240,10 @@ export function AgentSession({
     setViewedRunId(null);
   }, [featureId, latestRun?.id]);
 
-  // A different card has a different conversation waiting for it.
   useEffect(() => {
     setPending([]);
   }, [featureId]);
 
-  // Finished runs come from one fetch; the live run streams below.
   const finishedCount = runs.filter((r) => TERMINAL_RUN.has(r.status)).length;
   useEffect(() => {
     void client
@@ -327,11 +251,8 @@ export function AgentSession({
       .then((conv) => {
         setBlocks(conv.blocks);
         /**
-         * Messages parked on the server outlive this tab: after a
-         * reload the optimistic entries are gone, and without this a
-         * waiting message looked like it never existed. Server rows
-         * merge behind whatever is already showing; the transcript
-         * reconciliation above retires them once a run echoes them.
+         * Messages parked on the server outlive this tab; merge them behind
+         * what is showing.
          */
         setPending((prev) => {
           const showing = new Set(prev.map((p) => p.text));
@@ -344,7 +265,6 @@ export function AgentSession({
       .catch(() => setBlocks([]));
   }, [client, featureId, finishedCount]);
 
-  // Follow the viewed run's transcript; finished runs replay in full.
   const streamedRun = viewedRunId ? viewedRun : runActive ? latestRun : null;
   useEffect(() => {
     setEvents([]);
@@ -357,13 +277,12 @@ export function AgentSession({
     setActivity({ tool: null, steps: 0 });
     const stop = client.streamRun(streamedRun.id, {
       onEvent: (event, seq) => {
-        // Replays and reconnects both re-deliver; seq is the
-        // exactly-once cursor the pane renders by.
+        // Replays and reconnects re-deliver; seq is the exactly-once cursor.
         if (seq > 0 && seq <= lastSeq.current) return;
         if (seq > lastSeq.current) lastSeq.current = seq;
         onEvent?.(featureId, event);
-        // A question arrived (the transcript line names it), or a turn
-        // ended, which is when an interrupted question is withdrawn.
+        // A question arrived, or a turn ended (which withdraws an interrupted
+        // question).
         if (
           event.type === "result" ||
           (event.type === "message" && (event.raw as { bento?: unknown } | undefined)?.bento === "question")
@@ -371,11 +290,9 @@ export function AgentSession({
           setQuestionsTick((tick) => tick + 1);
         }
         if (event.type === "result") setInterruptPending(false);
-        // The persisted line supersedes the fragments that previewed
-        // it. Assistant lines and results only: a steer the user sends
-        // mid turn says nothing about the message still being typed,
-        // and clearing on it left the draft permanently behind the
-        // stream's offsets, frozen mid sentence.
+        // The persisted line supersedes its fragments. Assistant lines and
+        // results only: clearing on a mid-turn steer leaves the draft behind
+        // the stream's offsets.
         if (event.type === "result" || (event.type === "message" && event.role === "assistant")) {
           clearDraft();
         }
@@ -388,25 +305,19 @@ export function AgentSession({
           stepsSinceMessage.current = 0;
           setActivity({ tool: null, steps: 0 });
         }
-        // The pane shows the tail; a long run would otherwise re-render
-        // an ever-growing conversation on every event. Whatever the cap
-        // drops returns when the finished run's block is refetched.
+        // The pane keeps the tail; what the cap drops returns with the
+        // finished run's block.
         setEvents((prev) => [...prev.slice(-1999), event]);
       },
       onDelta: (delta) => {
-        // Thinking has no text worth previewing; it only proves life.
         if (delta.channel === "thinking") {
           setActivity((prev) => (prev.tool === "thinking" ? prev : { tool: "thinking", steps: prev.steps }));
           return;
         }
         setActivity((prev) => (prev.tool === "thinking" ? { tool: null, steps: prev.steps } : prev));
         /**
-         * Offset zero starts a draft (a new message, or the server's
-         * catch-up snapshot of one already in flight); anything else
-         * must continue exactly where this draft ends. A fragment from
-         * the middle of a sentence renders as text that starts
-         * nowhere, so it is dropped; the finished message arrives
-         * whole regardless.
+         * Offset zero starts a draft; any other offset must continue it or is
+         * dropped.
          */
         if (delta.offset === 0) draftRef.current = delta.text;
         else if (delta.offset === draftRef.current.length) draftRef.current += delta.text;
@@ -423,9 +334,8 @@ export function AgentSession({
         if (state === "waiting") setInterruptPending(false);
       },
       onDone: () => {
-        // A cancelled run ends with no result event, so this is the
-        // only thing standing between a stopped run and a half typed
-        // sentence pinned to the transcript.
+        // A cancelled run ends with no result event, so the draft is cleared
+        // here.
         clearDraft();
         onChanged();
       },
@@ -440,11 +350,8 @@ export function AgentSession({
   }, [client, streamedRun?.id]);
 
   /**
-   * The conversation as sections, one per run, newest last. Default
-   * view: every finished run's block in order, then the latest run's
-   * live events (or a just-finished run's, until its block arrives:
-   * clearing them there blanked the exchange that had only moments
-   * left to read). A run picked from the list shows alone.
+   * One section per run, newest last. The live run's events stay until its
+   * block arrives. A picked run shows alone.
    */
   const sections = useMemo(() => {
     const out: {
@@ -521,11 +428,7 @@ export function AgentSession({
     return out;
   }, [events, blocks, viewedRunId, viewedRun, latestRun, runActive, viewedAgent?.name, latestAgent?.name, profiles, runs]);
 
-  /**
-   * Pendings that have not been echoed by the transcript, counting
-   * occurrences so sending the same words twice still reconciles one
-   * at a time.
-   */
+  /** Counts occurrences, so identical messages reconcile one at a time. */
   const visiblePending = useMemo(() => {
     const echoed = new Map<string, number>();
     const count = (text: string) => echoed.set(text, (echoed.get(text) ?? 0) + 1);
@@ -552,30 +455,21 @@ export function AgentSession({
   const hasMessages = sections.some((s) => s.items.length > 0) || visiblePending.length > 0;
 
   useEffect(() => {
-    // After paint: on the first render the pane has not been laid out
-    // yet, so setting scrollTop immediately left a long conversation
-    // parked at its oldest run. And only when pinned: reading history
-    // must not be yanked back to the newest line on every event, and
-    // the draft updates once per animation frame while text streams.
+    // After paint, because the pane is not laid out on first render. Only
+    // when pinned, so reading history is not yanked to the newest line.
     if (!visible) return;
     const frame = requestAnimationFrame(() => {
       const el = paneRef.current;
       if (!el) return;
       if (stickToBottom.current) el.scrollTop = el.scrollHeight;
-      // Output that arrives while the reader is up in the history
-      // pushes the newest line further away, so the offer to jump has
-      // to be reconsidered whenever the transcript grows, not only
-      // when the reader scrolls.
+      // Output arriving while the reader is up in history must also
+      // reconsider the jump offer.
       readPosition();
     });
     return () => cancelAnimationFrame(frame);
   }, [sections, visiblePending.length, draft, visible]);
 
-  /**
-   * Fit the composer to what is typed, including a long line that
-   * wrapped rather than a newline. Resetting height first is what
-   * lets it shrink again after send.
-   */
+  /** Fits the composer to its text. Resetting height first lets it shrink. */
   useLayoutEffect(() => {
     growComposer(composerRef.current);
   }, [say]);
@@ -583,8 +477,7 @@ export function AgentSession({
   async function send() {
     const question = say.trim();
     if (!question) return;
-    // A picked diff line travels with the question, so the agent knows
-    // exactly which change is being asked about.
+    // A picked diff line travels with the question.
     const prompt = quote
       ? `In ${quote.repo}/${quote.file} at line ${quote.line}:\n> ${quote.text.trim()}\n\n${question}`
       : question;
@@ -594,12 +487,10 @@ export function AgentSession({
       const sent = await client.messageFeature(featureId, prompt);
       onQuoteClear?.();
       setSay("");
-      // Watch the answer, not the historical run that happened to be open.
       setViewedRunId(null);
       stickToBottom.current = true;
-      // Live deliveries echo back through the event stream on their
-      // own; anything else would be invisible until then, so it is
-      // shown now and reconciled when the persisted line arrives.
+      // Live deliveries echo back through the event stream; anything else is
+      // shown now and reconciled later.
       if (!("live" in sent && sent.live)) {
         setPending((prev) => [...prev, { id: ++pendingId.current, text: prompt, queued: sent.queued }]);
       }
@@ -627,8 +518,8 @@ export function AgentSession({
             className="session-expand"
             aria-pressed={showDetail}
             onClick={() => {
-              // Controlled previews pin the mode; only the uncontrolled
-              // path remembers a preference across cards and sessions.
+              // Controlled previews pin the mode; only the uncontrolled path
+              // saves a preference.
               if (controlledShowDetail !== undefined) return;
               const next = !showDetailState;
               setShowDetailState(next);
@@ -644,14 +535,8 @@ export function AgentSession({
           )}
         </span>
       </span>
-      {/*
-        The latest run is what the pane follows by default; earlier
-        runs stay reachable through this picker rather than a list, so
-        a long card's history does not stack rows in the pane. At the
-        top, because it says what the pane below is showing. Picking
-        the newest entry hands the pane back to "follow the latest",
-        which is also where it snaps when a new run starts.
-      */}
+      {/* Earlier runs stay reachable through this picker. Picking the newest
+          hands the pane back to "follow the latest". */}
       {runs.length > 0 && viewedRun && (
         <div className="session-runs">
           <RunPicker
@@ -666,10 +551,7 @@ export function AgentSession({
       {latestRun ? (
         !hasMessages && !draft && runActive && !viewedRunId ? (
           <div className="chat orb-hero" aria-label={quietTool ? quietRunMessage(quietLabel) : "The agent is starting"}>
-            {/*
-              fx prints nothing until it exits, so this orb stays for
-              the whole run instead of giving way to a transcript.
-            */}
+            {/* fx prints nothing until it exits, so this orb stays for the whole run. */}
             <ThinkingOrb state="shaping" size={64} paused={REDUCED_MOTION} />
             {quietTool ? (
               <QuietRunCopy label={quietLabel} startedAt={latestRun.startedAt} clock={clock} />
@@ -682,12 +564,8 @@ export function AgentSession({
             {sections.length === 0 && !hasMessages && !draft && !quietTool && <p className="muted">Waiting for output...</p>}
             {sections.map((section, index) => (
               <div className="chat-section" key={section.key}>
-                {/*
-                  A follow-up answered in the same session is the next
-                  message of the exchange above, so it gets no header.
-                  The first section shown always has one: with nothing
-                  above it, there is nothing for it to continue.
-                */}
+                {/* A follow-up answered in the same session gets no header.
+                    The first section shown always has one. */}
                 {(!section.continues || index === 0) && (
                   <div className="chat-run">
                     <span>
@@ -719,12 +597,7 @@ export function AgentSession({
                 <QuietRunCopy label={quietLabel} startedAt={latestRun.startedAt} clock={clock} />
               </div>
             )}
-            {/*
-              The message being typed, in the agent's own bubble: the
-              fragments preview what the finished message will say, and
-              its arrival replaces them. Only the live run produces
-              fragments, so the latest agent is always the one talking.
-            */}
+            {/* The message being typed. Only the live run produces fragments. */}
             {!viewedRunId && draft && (
               <MessageBubble role="assistant" speaker={workingName} text={draft} state="draft" />
             )}
@@ -738,13 +611,8 @@ export function AgentSession({
                   state="pending"
                 />
               ))}
-            {/*
-              The way back down, offered only while the reader is far
-              enough up that the newest line is out of sight. It rides
-              the bottom of the pane rather than the end of the
-              transcript, so it stays reachable from anywhere in a long
-              history.
-            */}
+            {/* The way back down, pinned to the bottom of the pane while the
+                newest line is out of sight. */}
             {scrolledUp && (
               <div className="chat-jump-anchor">
                 <button type="button" className="chat-jump" onClick={jumpToBottom}>
@@ -771,11 +639,8 @@ export function AgentSession({
         </div>
       )}
       {error && <p className="error">{error}</p>}
-      {/*
-        Talking never demands a stop: live tools (pi, Claude Code) hear
-        the message while working; the rest receive it when the run
-        ends. Stop sits beside the field, where the conversation is.
-      */}
+      {/* Talking never demands a stop: live tools hear the message while
+          working, the rest receive it when the run ends. */}
       {quote && (
         <div className="quote-chip">
           <span className="quote-chip-text" title={quote.text}>
@@ -826,9 +691,7 @@ export function AgentSession({
               disabled={busy || !!blocked}
               placeholder={blocked ? "Add a repository before sending" : composer.placeholder}
               aria-label={composer.ariaLabel}
-              // Enter sends, as it did when this was a single-line
-              // field. Shift+Enter is the newline; wrapping a long
-              // line grows the box on its own.
+              // Enter sends, Shift+Enter is a newline.
               onKeyDown={(e) => {
                 if (blocked) return;
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -858,7 +721,6 @@ export function AgentSession({
                     void client
                       .interruptRun(latestRun.id)
                       .then(({ interrupted }) => {
-                        // Nothing was running to stop: no turn end is coming.
                         if (!interrupted) setInterruptPending(false);
                       })
                       .catch((err: unknown) => {
@@ -888,9 +750,7 @@ export function AgentSession({
           </form>
           {!blocked && (
           <p className="muted composer-hint">
-          {/* Nothing is running, so no delivery rule applies: saying one
-              anyway ("delivered when the run ends") described a run that
-              had already finished. */}
+          {/* Nothing is running, so no delivery rule is stated. */}
           {!runActive
             ? resumes
               ? "The agent has stopped for now. Your message picks this conversation up where it left off."
@@ -936,7 +796,6 @@ export function MessageBubble({
   );
 }
 
-/** One row of the conversation, whatever it carries. */
 export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: boolean }) {
   if (item.kind === "message") {
     if (item.role === "user") {
@@ -964,10 +823,7 @@ export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: bool
   }
   return (
     <div className="chat-row chat-row-system">
-      {/* A finished turn is said the way the agent's own CLI says it:
-          one quiet line with how long it worked. A bordered "finished"
-          chip with a price under every reply read as a receipt, and the
-          card's header already carries the cost. */}
+      {/* A finished turn is one quiet line with how long it worked. */}
       {item.ok
         ? <span className="chat-worked">{item.workedMs !== undefined ? `Worked for ${workedFor(item.workedMs)}` : "Done"}</span>
         : <span className="chat-result" data-ok={false}>failed: {linkifiedError(item.error ?? "no reason reported")}</span>}
@@ -975,7 +831,6 @@ export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: bool
   );
 }
 
-/** A turn's length the way a CLI prints it: "8s", "1m 12s", "1h 4m". */
 export function workedFor(ms: number): string {
   const seconds = Math.max(1, Math.round(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -984,12 +839,7 @@ export function workedFor(ms: number): string {
   return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 60)}h`;
 }
 
-/**
- * Folds a run's events into conversation rows. Consecutive tool events
- * gather into one row so a burst of file reads is a line, not a
- * screen; everything else keeps its order. Pure, so history and the
- * live stream render identically.
- */
+/** Folds a run's events into rows; consecutive tool events share one. Pure. */
 export function toChatItems(
   events: AgentEvent[],
   agentName: string,
@@ -1001,12 +851,7 @@ export function toChatItems(
   const byId = new Map<string, ToolCall>();
   let callNumber = 0;
   let n = 0;
-  /**
-   * When the turn being read began: the agent's own start when the turn
-   * has one (so a boot is not counted as work), else the first thing in
-   * it that is not a notice from Bento, which after a wait is the
-   * message that woke the agent.
-   */
+  /** The agent's own start when there is one, else the first event not from Bento. */
   let turnStart: number | undefined;
   let turnStartIsInit = false;
   const stamp = (event: AgentEvent) => {
@@ -1019,8 +864,8 @@ export function toChatItems(
     n += 1;
     calls = [];
   };
-  // A boot's steps are one row that changes, not a row each. Keys are
-  // positions, so the row keeps its place as its text moves on.
+  // A boot's steps are one row that changes. Keys are positions, so the row
+  // keeps its place.
   for (const event of foldProgress(events)) {
     if (event.type === "init" && !turnStartIsInit) {
       turnStart = stamp(event);
@@ -1083,13 +928,7 @@ export function toChatItems(
   return items;
 }
 
-/**
- * What the composer field says. Naming the agent ("Message Claude")
- * made the box look like a DM, and hid whether the words go now or
- * wait. Send vs queue is the distinction the box needs to make: idle
- * and live-steer deliver immediately; a live queue and tools that only
- * take messages between runs wait.
- */
+/** Says whether the message is delivered now or waits. */
 export function composerPrompt(
   runActive: boolean,
   liveKind: "steer" | "queue" | undefined,
@@ -1100,11 +939,6 @@ export function composerPrompt(
   return { placeholder: "Queue a message...", ariaLabel: "Queue a message" };
 }
 
-/**
- * A run's status as a phrase. The raw enum reads as debug output in a
- * conversation meant for people, and "queued" beside an agent's name
- * told nobody whether anything was happening.
- */
 export function runWords(status: string): string {
   switch (status) {
     case "queued":
@@ -1124,12 +958,6 @@ export function runWords(status: string): string {
   }
 }
 
-/**
- * The send arrow. Drawn on the same stroke weight as the console's
- * other marks, and used instead of a worded button so the composer's
- * width goes to the input.
- */
-/** "Jul 29, 11:42 PM": enough to tell runs apart without a full ISO stamp. */
 export function runTime(iso: string): string {
   return new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
@@ -1148,7 +976,6 @@ export function isLongQuietRun(startedAt: string | null, now: number): boolean {
   return elapsedMs(startedAt, now) >= 30 * 60 * 1000;
 }
 
-/** The sentence under the thinking orb while a quiet tool is still running. */
 function QuietRunCopy({
   label,
   startedAt,
@@ -1172,12 +999,7 @@ function QuietRunCopy({
   );
 }
 
-/**
- * When a result is a model-provider outage, the status page rides on
- * the same line the transcript already shows. Applied at display time
- * so a result event that predates the server-side sentence still
- * names the page.
- */
+/** Adds the provider's status page to an outage result, at display time. */
 export function withProviderOutageErrors(
   items: ChatItem[],
   agent?: { cli: string; model: string } | undefined,
@@ -1202,12 +1024,7 @@ export function withNoLiveTranscriptNote(items: ChatItem[], prefix: string, tool
   return noted;
 }
 
-/**
- * A run's status as a dot state. One mapping for every run list, so a
- * stopped run cannot pulse as live in one place while reading as
- * stopped in another: cancelled gets its own grey, and only the
- * statuses that are actually in motion get the breathing dot.
- */
+/** One mapping for every run list. Only statuses in motion breathe. */
 export function runDot(status: string): "succeeded" | "failed" | "cancelled" | "running" {
   switch (status) {
     case "succeeded":
@@ -1221,16 +1038,6 @@ export function runDot(status: string): "succeeded" | "failed" | "cancelled" | "
   }
 }
 
-/**
- * Which run the conversation is showing.
- *
- * A native select cannot carry a CSS dot, which is why this used to be
- * a coloured emoji in each option. The menu is the same control the
- * project picker uses, so each row can wear the same 6px status dot
- * the sessions list already uses: colour still carries the outcome,
- * the stage names the work, and the timestamp tells three red
- * "Code review" attempts apart.
- */
 function RunPicker({
   runs,
   profiles,
@@ -1278,7 +1085,6 @@ function RunPicker({
   );
 }
 
-/** " · Fly sprite" for a run whose provider is known, nothing otherwise. */
 function sandboxLabel(runs: AgentRun[], runId: string): string {
   const words = sandboxProviderWords(runs.find((run) => run.id === runId)?.sandboxProvider);
   return words ? ` · ${words}` : "";

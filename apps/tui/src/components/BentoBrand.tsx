@@ -32,7 +32,6 @@ function BentoMark() {
   );
 }
 
-/** Artwork for the loading screen. */
 export function BentoBrand() {
   return (
     <Box gap={3} alignItems="center" flexShrink={0}>

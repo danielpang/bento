@@ -7,13 +7,9 @@ import { createDb, createPool } from "./client.js";
 
 const migrationsFolder = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "migrations");
 
-/**
- * A fixed key for the migration advisory lock. Two machines booting at
- * once would otherwise race the same DDL.
- */
+/** Advisory lock key, so two machines booting at once do not race the same DDL. */
 const MIGRATION_LOCK_KEY = 8_472_113_004;
 
-/** One line of drizzle-kit's journal: a migration file and when it was generated. */
 type JournalEntry = { idx: number; when: number; tag: string };
 
 function readJournal(): JournalEntry[] {
@@ -23,13 +19,8 @@ function readJournal(): JournalEntry[] {
 }
 
 /**
- * The newest `created_at` in the migrator's own bookkeeping table.
- *
- * Drizzle records each applied migration's journal timestamp there and
- * applies exactly the entries newer than the latest one, so this single
- * value splits the journal into applied and pending. Null means a fresh
- * database: the table does not exist until the first migration run
- * creates it, which is a state to report, not an error.
+ * The newest applied `created_at` in drizzle's table, which applies only
+ * newer journal entries. Null on a fresh database.
  */
 async function appliedWatermark(pool: pg.Pool): Promise<number | null> {
   try {
@@ -54,9 +45,8 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
     // nothing left to apply.
     await pool.query("select pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
     try {
-      // Read after the lock is held, so a runner that waited behind
-      // another reports what is true now, not what was true when it
-      // started waiting.
+      // Read under the lock, so a runner that waited reports what is true
+      // now.
       const entries = readJournal();
       const watermark = await appliedWatermark(pool);
       const applied = entries.filter((e) => watermark !== null && e.when <= watermark);
@@ -84,7 +74,6 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  // Prefer the direct connection when one is set.
   const url =
     process.env.BENTO_DIRECT_DATABASE_URL ?? process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
   runMigrations(url).catch((err) => {

@@ -3,11 +3,7 @@ export function deviceApprovalCallbackUrl(code: string): string {
   return code ? `/device?${new URLSearchParams({ user_code: code })}` : "/device";
 }
 
-/**
- * The page's address once the desktop app's provider has been acted on:
- * the same code and email without `provider`, so Back or a reload shows
- * the form with the address filled in instead of leaving for GitHub again.
- */
+/** The address without `provider`, so Back or a reload shows the form again. */
 export function withoutAutoProvider(href: string): string {
   const url = new URL(href);
   url.searchParams.delete("provider");

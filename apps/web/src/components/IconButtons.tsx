@@ -1,7 +1,7 @@
 /**
- * The composer's one Stop. On an agent that can be interrupted it stops
- * the turn and keeps the run (see stop-action.ts); otherwise it ends the
- * run. The label says which.
+ * The composer's one Stop. On an agent that can be interrupted it stops the
+ * turn and keeps the run (see stop-action.ts); otherwise it ends the run. The
+ * label says which.
  */
 export function StopButton({
   disabled,
@@ -42,13 +42,11 @@ export function SignOutButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** Rename, sat beside the name it renames rather than in a button row. */
 export function RenameButton({
   label,
   disabled,
   onClick,
 }: {
-  /** Names the target, since the icon alone says "rename" but not what. */
   label: string;
   disabled?: boolean;
   onClick: () => void;

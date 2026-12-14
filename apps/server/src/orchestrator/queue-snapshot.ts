@@ -27,21 +27,10 @@ export function tallyServerRunCounts(
 }
 
 /**
- * How many server-executed runs are waiting for a worker, versus
- * already occupying one.
- *
- * Counted from `agent_runs`, not pg-boss: a job can sit in the queue
- * after the run has already started (or finished), and `executeRun`
- * no-ops in that case. Runner-queued rows wait on a runner machine,
- * not this process's `run.execute` workers, so they are excluded.
- *
- * `queued` is the number to scale workers on. `busy` and `workers`
- * say whether this process is already saturated.
- *
- * `app` and `instance` name the reporting process on Fly, and are
- * omitted elsewhere. Every machine reports the same database wide
- * `queued`, so a dashboard must average or max these snapshots, never
- * sum them.
+ * Server runs waiting for a worker (`queued`) and occupying one (`busy`),
+ * counted from `agent_runs`, not pg-boss. Every machine reports the same
+ * database wide `queued`, so a dashboard must average or max the snapshots,
+ * never sum them.
  */
 export async function captureRunQueueDepth(
   ctx: Pick<AppContext, "db" | "analytics" | "env">,

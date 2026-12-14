@@ -30,13 +30,7 @@ function render(g: RelatedGroup, currentId = "p") {
   );
 }
 
-/**
- * The acceptance check the investigation names as a bug if it fails: an
- * arrow with a diagonal in it. Orthogonality is a property of how the
- * path is built, so this asserts on the built path data rather than on
- * pixels: M, H and V are the only commands, and none of them can move
- * in two axes at once.
- */
+/** No diagonals: the built path data uses only M, H and V. */
 test("every arrow is made only of horizontal and vertical segments", () => {
   const layout = layoutGroup(5);
   assert.equal(layout.links.length, 5);
@@ -56,9 +50,8 @@ test("the arrows in the rendered view carry no diagonal command either", () => {
 });
 
 test("every part is drawn, including one already finished and one in another lane", () => {
-  // The whole reason the view reads from the server rather than the
-  // board: a part that is done, or that sits in a lane the viewer has
-  // scrolled past, must not go missing.
+  // Read from the server, so a part that is done or scrolled past is not
+  // missing.
   const html = render(
     group([
       related("a", { title: "Done part", status: "done" }),

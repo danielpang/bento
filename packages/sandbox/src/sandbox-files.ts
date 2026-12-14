@@ -2,40 +2,21 @@ import path from "node:path";
 import { collectExec, type SandboxDriver, type SandboxHandle } from "./driver.js";
 
 /**
- * Puts files a person chose into a sandbox.
- *
- * Through stdin into a script inside the sandbox, never as a shell
- * argument: a name or a byte a person chose must not reach a command
- * line. Both the card message attachments and a swarm's plan sources
- * go through here, so there is one script to read and one to keep
- * right.
- *
- * The script is POSIX sh and coreutils base64, because that is all
- * every sandbox image is guaranteed to carry. It once ran `node -e`,
- * and neither the Modal toolchain image nor the Docker sandbox image
- * puts a node on the PATH (agent-toolchain.ts keeps its private one
- * off it on purpose). On Modal the command was missing, the feeder
- * that writes its stdin had no reader, and a plan larger than the
- * pipe buffer wedged the write: every swarm run there hung before its
- * agent started.
- *
- * The directory is made if it is missing. `overwrite` says whether a
- * file that is already there is an error (an attachment directory is
- * fresh per message and a collision is a bug) or expected (a plan is
- * copied again on every run on the same machine).
+ * Through stdin into a script, never as a shell argument: a name or byte a
+ * person chose must not reach a command line. POSIX sh and coreutils base64
+ * only, because no sandbox image guarantees node on the PATH. `overwrite`
+ * says whether an existing file is expected or an error.
  */
 export interface SandboxFile {
   /** The name inside the directory. Already made safe by the caller. */
   name: string;
-  /** The bytes, as base64. */
   data: string;
 }
 
 /**
- * Reads, one line each: the directory, "overwrite" or "create", then a
- * name and its base64 for every file. Every value is quoted where it
- * is used, so a name is only ever a word, never shell. Under `set -C`
- * a redirect onto an existing file fails, which is what "create" asks.
+ * Reads the directory, "overwrite" or "create", then a name and its base64
+ * per file. Every value is quoted, so a name is never shell. `set -C` makes a
+ * redirect onto an existing file fail.
  */
 const WRITE_FILES_SCRIPT = `set -eu
 umask 077

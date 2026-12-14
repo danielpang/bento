@@ -1,13 +1,7 @@
 /*
- * Geist and Geist Mono, the leading families in the --sans and --mono
- * stacks. Variable weight files, so every weight the console uses
- * (400 through 700) comes out of one request per family.
- *
- * `swap` for the same reason JetBrains Mono uses it: the fallback in
- * each stack is metrically close, so a flash of it beats invisible
- * labels on a slow connection.
- *
- * Vercel's typefaces, SIL Open Font License 1.1 — see Geist-LICENSE.txt.
+ * Geist and Geist Mono, variable weight (400 through 700). `swap` because the
+ * fallbacks are metrically close. SIL Open Font License 1.1: see
+ * Geist-LICENSE.txt.
  */
 @font-face {
   font-family: "Geist";

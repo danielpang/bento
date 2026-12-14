@@ -82,48 +82,20 @@ import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, SWARM_FUL
 import { enqueueRun } from "../orchestrator/queue.js";
 
 /**
- * The swarm board's routes.
- *
- * Every handler resolves its swarm through getAccessibleSwarm and
- * answers 404 for anything else, the same convention as the card
- * routes: not yours reads as not there, so a probe cannot learn that an
- * id exists. The swarm gate goes first and answers 404 as well, so a
- * person who is not a beta tester cannot tell that swarms exist at all.
+ * The swarm board's routes. Every handler resolves its swarm through
+ * getAccessibleSwarm and answers 404 otherwise.
  */
 
 /**
- * Why a swarm cannot be created on this project.
- *
- * A runner project's runs execute on a machine the team owns, and the
- * server only hands out work and takes reports back. A swarm needs the
- * opposite: the coordinator holds the sandboxes, because landing one
- * worker's branch onto the swarm's branch is a git operation in a
- * checkout it has to be holding, and the runner protocol has no verb
- * for it. This is a decision, not a gap to fill in later: a swarm on a
- * runner project would need a second merge queue that lives on the
- * runner, which is a different product.
+ * A swarm's coordinator must hold the sandboxes to land branches, which the
+ * runner protocol cannot do. A decision, not a gap.
  */
 export const RUNNER_PROJECT_REFUSAL =
   "Swarms need Bento to hold the sandboxes, because the merge queue lands one branch onto another inside them. This project runs its agents on your own machines, so it cannot run a swarm. Use a card, or move the project to server-run agents.";
 
-/**
- * How much of the merge queue the detail carries.
- *
- * Enough to answer what a person opens the panel to ask: what is
- * landing now, what is behind it, and did the last few go in. The rest
- * of the history is a page of `GET /:id/landings`, asked for only when
- * a person scrolls or searches for an older branch, because the detail
- * is refetched on every swarm event and a long swarm has a landing per
- * leaf.
- *
- * Counted per half, because the two halves answer different questions
- * and one cap over both hid the half that matters: the front of the
- * queue is what is happening, and the history is how a person finds
- * what already went in.
- */
+/** Landings the detail carries, per half (queue, history). The rest is paged. */
 const LANDINGS_SHOWN = 50;
 const LANDINGS_HISTORY = 10;
-/** The most one page of `GET /:id/landings` answers with. */
 const LANDINGS_PAGE_MAX = 50;
 const FINISHED_LANDING_STATUSES = ["landed", "failed", "cancelled"] as const;
 
@@ -137,14 +109,12 @@ const LANDING_COLUMNS = {
   error: swarmLandings.error,
   errorCode: swarmLandings.errorCode,
   resolverRunId: swarmLandings.resolverRunId,
-  // When a queued row may be tried again, so the panel can say a
-  // branch is waiting out a backoff rather than waiting its turn.
+  // When a queued row may be tried again, so the panel can show a backoff.
   notBefore: swarmLandings.notBefore,
   startedAt: swarmLandings.startedAt,
   endedAt: swarmLandings.endedAt,
 };
 
-/** What a request that would pull a branch out from under a landing in flight is told. */
 const LANDING_IN_FLIGHT = "This task's branch is landing right now. Try again when the merge queue finishes with it.";
 
 /** A restart can overwrite a failure the agent already recorded. Show the agent's reason. */
@@ -164,31 +134,13 @@ async function plannerFailureText(ctx: AppContext, c: Context, run: { id: string
   return agentError ?? run.error;
 }
 
-/**
- * How much of one node's history the drawer is sent.
- *
- * A node that was assigned, reported, rejected and reassigned six
- * times has an event per step, and the drawer is something a person
- * reads rather than a log they page through. The newest are the ones
- * that explain where the node is now.
- */
+/** How many of a node's events the drawer is sent, newest first. */
 const TASK_EVENTS_SHOWN = 50;
 
-/**
- * How many of a swarm's artifacts the console is sent.
- *
- * A swarm of fifty leaves can capture a file per leaf, and the list is
- * a panel a person glances at rather than a directory they page
- * through. Newest first, so the assembled document (written last, at
- * the moment the swarm finished) is at the top.
- */
+/** How many of a swarm's artifacts the console is sent, newest first. */
 const SWARM_ARTIFACTS_SHOWN = 50;
 
-/**
- * A piece of free text a person may leave empty. Trimmed, and empty
- * stored as null, so "no instructions" and "   " are the same row and
- * a prompt is never handed a heading with nothing under it.
- */
+/** Optional free text: trimmed, and empty stored as null. */
 const optionalText = (max: number) =>
   z
     .string()
@@ -196,11 +148,7 @@ const optionalText = (max: number) =>
     .transform((value) => value.trim() || null)
     .nullable();
 
-/**
- * How the swarm is run, beyond its agents and ceilings. Every one is
- * optional and defaults to what a swarm does when nobody says: no
- * judge, no completion command, one planner, no extra instructions.
- */
+/** How the swarm is run, beyond its agents and ceilings. All optional. */
 const swarmSettings = {
   judgeProfileId: z.string().uuid().nullable().optional(),
   completionCommand: optionalText(4000).optional(),
@@ -221,16 +169,7 @@ const createSwarm = z.object({
   /** A change to the code, or a document. Fixed once the swarm exists. */
   deliverable: z.enum(["code", "document"]).default("code"),
   ...swarmSettings,
-  /**
-   * A branch that already exists, to start from.
-   *
-   * The swarm's own branch is cut from this rather than from the
-   * repository's default branch, and the planner's first prompt
-   * carries what is on it and what its pull request is still being
-   * asked about. Refused here rather than sanitized: the value reaches
-   * git, and a name with a space, a colon or a leading dash in it is
-   * either a mistake or an argument.
-   */
+  /** A branch to start from. Refused, not sanitized: the value reaches git. */
   startBranch: z
     .string()
     .trim()
@@ -239,28 +178,17 @@ const createSwarm = z.object({
     .refine((value) => isSafeBranchName(value), "that is not a branch name")
     .nullish(),
   /**
-   * Where the plan comes from, and the plan itself.
-   *
-   * "goal" is the ordinary swarm: the planner reads the goal and the
-   * code and writes the plan. "existing" says the person already has
-   * one, in the sources below or in the goal text, and the planner
-   * turns it into the task tree rather than planning from scratch.
-   * Sources without the mode are reference material; the mode
-   * without sources means the goal text is the plan.
+   * "goal": the planner plans. "existing": the person's plan (the sources, or
+   * the goal text) becomes the tree. Sources without the mode are reference
+   * material.
    */
   planMode: z.enum(["goal", "existing"]).default("goal"),
   planSources: planSourcesInput.optional(),
 });
 
 /**
- * How large a create request may be.
- *
- * A plan arrives inline: text as text, PDFs and images as base64,
- * which is a third larger than the bytes. The caps are on the sources
- * themselves (MAX_SWARM_PLAN_CHARS of text, MAX_SWARM_PLAN_BYTES of
- * bytes across every source), so this only has to be generous against
- * the sum of both with JSON escaping on top, and still far below
- * anything an uploaded plan has a reason to be.
+ * Body cap for create: must exceed MAX_SWARM_PLAN_CHARS plus
+ * MAX_SWARM_PLAN_BYTES as base64, with JSON escaping.
  */
 const CREATE_BODY_BYTES = 48 * 1024 * 1024;
 
@@ -272,7 +200,6 @@ const PUBLISH_CLAIM_INTERVAL = "10 minutes";
 
 const PUBLISH_IN_PROGRESS = "Already opening pull requests.";
 
-/** A reason written as a clause, as a sentence for the person. */
 function sentence(clause: string): string {
   const text = clause.charAt(0).toUpperCase() + clause.slice(1);
   return /[.!?]$/.test(text) ? text : `${text}.`;
@@ -291,21 +218,8 @@ function headerSafeName(name: string): string {
 }
 
 /**
- * What a person may change about a swarm: what it is called, its
- * ceilings, how it is run, and whether it is put away.
- *
- * The goal is deliberately absent. It is the immutable request the
- * swarm was created from, and changing it in place would rewrite the
- * meaning of every earlier task and run. Further work belongs through
- * the reopen route as a follow-up, where the original request remains
- * visible beside the new instruction.
- *
- * Deliberately not its status. Where a swarm is in its life is decided
- * by the routes below, which is where the rules about it live: /start
- * refuses a swarm with no plan and one that is over, and pausing
- * records why it is paused. A status accepted here walked past all of
- * that, so a PATCH could resurrect a cancelled swarm and set the
- * reconciler on it again.
+ * What a person may change. Not the goal (immutable; further work goes
+ * through reopen) and not the status (the lifecycle routes own its rules).
  */
 const updateSwarm = z
   .object({
@@ -313,11 +227,7 @@ const updateSwarm = z
     maxWorkers: z.number().int().min(1).max(MAX_SWARM_WORKERS).optional(),
     budgetUsd: z.number().min(0).max(100_000).nullable().optional(),
     timeLimitMin: z.number().int().min(1).max(60 * 24 * 7).nullable().optional(),
-    /**
-     * The agents, which a person changes when one was deleted or was
-     * not up to the work. Not nullable: a swarm with no planner has
-     * nobody to plan with, so clearing one is not a setting.
-     */
+    /** Not nullable: a swarm needs a planner and a worker. */
     plannerProfileId: z.string().uuid().optional(),
     workerProfileId: z.string().uuid().optional(),
     ...swarmSettings,
@@ -328,20 +238,8 @@ const updateSwarm = z
 
 
 /**
- * Says the swarm changed, once the change is committed.
- *
- * Every route below that moves a swarm calls this, and the reason is
- * the one thing a board event is for: somebody who is not the person
- * who pressed the button. The console refetches after its own action
- * and so looked correct while it was the only viewer; a second tab, a
- * terminal running `bento swarm watch`, and a teammate watching the
- * same swarm heard nothing at all until the next tick happened to fire
- * for some other reason. Stopping a swarm from one window left it
- * running on every other screen.
- *
- * After the commit, never inside it, for the reason the coordinator
- * emits after its transaction: a viewer that refetches on the event
- * has to find the state the event describes.
+ * Emits the board event for a changed swarm. After the commit, never inside
+ * it, so a refetch finds the state the event describes.
  */
 function saySwarmChanged(
   ctx: AppContext,
@@ -359,7 +257,6 @@ function saySwarmChanged(
   });
 }
 
-/** Releases saved work when a person starts or resumes a swarm. */
 async function releaseOpenSwarmLeaves(
   ctx: AppContext,
   c: Context,
@@ -444,34 +341,21 @@ async function repairEmptyPlanDependencies(
 }
 
 /**
- * Workers a swarm starts with when the person creating it did not say.
- *
- * Two on a local install, four on a hosted one. A hosted worker is its
- * own machine, so four of them cost four machines and nothing of the
- * person's laptop. A local worker is a worktree and a container on the
- * machine somebody is also using: four agents each running the
- * repository's test command is four builds competing for the same
- * cores. A starting value and not a limit; MAX_SWARM_WORKERS is that.
+ * Default workers: two locally (they share the person's machine), four
+ * hosted. MAX_SWARM_WORKERS is the limit.
  */
 export function defaultMaxWorkers(ctx: AppContext): number {
   return ctx.env.BENTO_MODE === "multi" ? 4 : 2;
 }
 
 /**
- * Where a new swarm's workers work.
- *
- * Worktrees of the checkout on the server wherever the driver can
- * provide them, which is a local install on its own machine; a machine
- * per agent otherwise. Read off the driver as well as the mode, because
- * a local install can run its agents on sprites, and a sprite holds its
- * own clone: asking for worktrees there would be refused at the first
- * run, with nothing a person could change to get past it.
+ * Worktrees where the driver has a host checkout, else a machine per agent.
+ * Reads the driver too: a local install can run on sprites.
  */
 export function defaultWorkerIsolation(mode: "local" | "multi", workspace: "host" | "clone"): "sandbox" | "worktree" {
   return mode === "multi" || workspace === "clone" ? "sandbox" : "worktree";
 }
 
-/** Whether this swarm's checkouts live inside the sandbox rather than on the server. */
 async function swarmCloneWorkspace(
   ctx: AppContext,
   c: Context,
@@ -485,10 +369,8 @@ async function swarmCloneWorkspace(
       .limit(1);
     if (row && row.status !== "destroyed") return driverForSandbox(ctx.drivers, row, ctx).workspace === "clone";
   }
-  // No machine yet. A project set to a clone driver (Sprite or Modal)
-  // still lands inside the sandbox. A project left on the default
-  // keeps that driver's workspace, which is the host on Docker and
-  // local-process.
+  // No machine yet: a project set to a clone driver (Sprite or Modal) lands
+  // inside the sandbox, and the default keeps that driver's workspace.
   const [project] = await db(c, ctx)
     .select({ sandboxProvider: projects.sandboxProvider, ownerId: projects.ownerId })
     .from(projects)
@@ -498,14 +380,7 @@ async function swarmCloneWorkspace(
   return (await driverForProject(ctx, project, actor(c))).workspace === "clone";
 }
 
-/**
- * Whether this agent is one a swarm in this organization may run.
- *
- * The agent has to belong to the swarm's team, or on a local install
- * to the caller, the same rule the agent routes apply. Answered as a
- * yes or no so every caller can refuse with the same 404: an agent id
- * from another team reads as not there.
- */
+/** Whether this swarm may run this agent: its team's, or locally the caller's. */
 async function canUseProfile(
   ctx: AppContext,
   c: Context,
@@ -525,11 +400,7 @@ async function canUseProfile(
 
 export function swarmRoutes(ctx: AppContext) {
   return new Hono()
-    /**
-     * The strip: this project's swarms, newest first, with the numbers
-     * a card in a list shows. The tree is not here: a strip that loaded
-     * every plan would load every node of every swarm to draw a row.
-     */
+    /** This project's swarms, newest first, without their trees. */
     .get("/", async (c) => {
       const refusal = await requireSwarms(ctx, c);
       if (refusal) return c.json(refusal.body, refusal.status);
@@ -554,14 +425,8 @@ export function swarmRoutes(ctx: AppContext) {
       );
     })
     /**
-     * Starts a swarm off, in the planning state, and puts its planner
-     * to work at once.
-     *
-     * The planner's first run is started here rather than by the
-     * coordinator, because the coordinator's job is to react to rows
-     * and at this moment there is nothing to react to: no tasks, no
-     * reports, no messages. What there is, is a goal somebody just
-     * wrote, which is exactly the planner's opening prompt.
+     * Creates a swarm and starts its planner here: the coordinator only
+     * reacts to rows, and there are none yet.
      */
     .post("/", bodyLimit({ maxSize: CREATE_BODY_BYTES }), zValidator("json", createSwarm), async (c) => {
       const body = c.req.valid("json");
@@ -569,8 +434,8 @@ export function swarmRoutes(ctx: AppContext) {
       if (!project || !(await canAccessProject(ctx, c, project.id))) {
         return c.json({ error: "not found" }, 404);
       }
-      // The gate is asked about the team whose project this is, rather
-      // than whichever tab the caller has open.
+      // The gate is asked about the project's team, not the caller's open
+      // tab.
       const refusal = await requireSwarmCompute(ctx, c, project.organizationId);
       if (refusal) return c.json(refusal.body, refusal.status);
 
@@ -591,17 +456,7 @@ export function swarmRoutes(ctx: AppContext) {
         }, 409);
       }
 
-      /*
-       * The plan's allowance, asked before anything at all is written.
-       *
-       * startRunIfIdle asks it again at the door where the planner
-       * actually starts, and that door is still the one that decides;
-       * this is here because the answer used to arrive after the swarm
-       * row had been inserted, so a team over its limit was left
-       * holding a swarm it could not start and had not asked for. The
-       * organization is the project's, not whichever tab the caller
-       * has open.
-       */
+      /* Asked before anything is written. startRunIfIdle asks again. */
       if (ctx.entitlements?.canStartRun && project.organizationId) {
         const overLimit = await ctx.entitlements.canStartRun(project.organizationId);
         if (overLimit) return c.json({ error: overLimit.reason, code: "PLAN_LIMIT" }, 402);
@@ -616,12 +471,7 @@ export function swarmRoutes(ctx: AppContext) {
           return c.json({ error: "agent not found" }, 404);
         }
       }
-      /*
-       * The agents a person did not choose are the install's own
-       * Swarm Planner and Swarm Worker, made the first time anybody
-       * needs them. Asked only when one is missing, so a swarm with
-       * both chosen writes nothing it did not ask for.
-       */
+      /* Missing agents default to the install's Swarm Planner and Swarm Worker. */
       const defaults =
         body.plannerProfileId && body.workerProfileId
           ? null
@@ -645,12 +495,7 @@ export function swarmRoutes(ctx: AppContext) {
       });
       if (budget) return c.json({ error: budget, code: "PLAN_LIMIT" }, 402);
 
-      /*
-       * The plan the person handed over, resolved before anything is
-       * written: every website in it is fetched now, by the server,
-       * and a page that cannot be read refuses the whole request
-       * rather than leaving a swarm with half its plan.
-       */
+      /* Resolved before anything is written: an unreadable page refuses it all. */
       let planSources;
       try {
         planSources = await collectPlanSources(ctx.env, body.planSources ?? [], { hasStore: ctx.artifacts !== null });
@@ -669,14 +514,7 @@ export function swarmRoutes(ctx: AppContext) {
           goal: body.goal,
           plannerProfileId,
           workerProfileId,
-          /*
-           * Where the workers work, written down now rather than read
-           * off the deployment on every run: a local install's agents
-           * share the checkout on disk, each in a worktree; a hosted
-           * one gives each agent a machine holding its own clone. An
-           * install that later joins a team is then told its swarms
-           * cannot keep their shape, instead of quietly given another.
-           */
+          /* Recorded now, so the shape cannot change under the swarm. */
           workerIsolation: defaultWorkerIsolation(
             ctx.env.BENTO_MODE === "multi" ? "multi" : "local",
             (await driverForProject(ctx, project, actor(c))).workspace,
@@ -686,9 +524,7 @@ export function swarmRoutes(ctx: AppContext) {
           maxPlanDepth: body.maxPlanDepth ?? 1,
           plannerInstructions: body.plannerInstructions ?? null,
           workerInstructions: body.workerInstructions ?? null,
-          // Planning, not draft: the planner starts below, and a person
-          // watching should see that rather than a swarm that looks
-          // like it is waiting for them.
+          // Planning, not draft: the planner starts below.
           status: "planning",
           branchName: swarmBranchName(slug),
           deliverable: body.deliverable,
@@ -702,13 +538,8 @@ export function swarmRoutes(ctx: AppContext) {
         .returning();
       if (!swarm) return c.json({ error: "something went wrong starting the swarm; try again" }, 500);
       /*
-       * The bytes go on the shelf now, inside the request. If anything
-       * after this throws, the rows roll back with the request and the
-       * objects would stay with nothing pointing at them; the removal
-       * registered here runs on exactly that path. Not a refusal to
-       * answer with 400: collectPlanSources already refused bytes with
-       * nowhere to go, so a throw here is a bug, and answering it
-       * politely would commit a swarm with no sources and no planner.
+       * The bytes are stored now, and the removal registered here runs on a
+       * rollback. A throw here is a bug, not a 400.
        */
       const shelved = await insertPlanSources(db(c, ctx), ctx.artifacts, { id: swarm.id, organizationId: swarm.organizationId }, planSources);
       if (shelved.length > 0 && ctx.artifacts) {
@@ -725,9 +556,8 @@ export function swarmRoutes(ctx: AppContext) {
           swarmId: swarm.id,
           role: "planner",
           agentProfileId: plannerProfileId,
-          // Empty, so the executor builds the planner's own opening
-          // prompt: it needs the checkout paths, which do not exist
-          // until the sandbox does.
+          // Empty, so the executor builds the opening prompt: it needs
+          // checkout paths that do not exist until the sandbox does.
           prompt: "",
           executor: "server",
           startedBy: actor(c),
@@ -737,13 +567,7 @@ export function swarmRoutes(ctx: AppContext) {
         (task) => deferAfterCommit(c, async () => task()),
       );
       if (run === "gone") return c.json({ error: "not found" }, 404);
-      /*
-       * Neither refusal is reachable on a swarm this request just
-       * created: nothing else can be planning it, and a worker ceiling
-       * is a worker's answer rather than a planner's. Folded together
-       * so the swarm still reads back, with no planner run named,
-       * rather than turning into a 500 over a case that cannot happen.
-       */
+      /* Neither refusal is reachable on a swarm just created. */
       const started = run === "busy" || run === SWARM_FULL ? null : run;
       if (started && "outOfCompute" in started) {
         return c.json({ error: started.outOfCompute, code: "PLAN_LIMIT" }, 402);
@@ -756,14 +580,7 @@ export function swarmRoutes(ctx: AppContext) {
       deferAfterCommit(c, () => queueSwarmSlackNotify(ctx, { type: "swarm_created", swarmId: swarm.id, userId: actor(c) }));
       return c.json({ ...swarm, plannerRunId: started?.id ?? null }, 201);
     })
-    /**
-     * One swarm with its plan.
-     *
-     * The tree travels flat, with each node naming its parent. It is
-     * the same tree either way, and a flat list is what a client can
-     * re-render from one event without rebuilding a nested structure it
-     * would then have to diff.
-     */
+    /** One swarm with its plan. The tree travels flat, each node naming its parent. */
     .get("/:id", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
@@ -821,24 +638,9 @@ export function swarmRoutes(ctx: AppContext) {
         : [];
       const plannerError = plannerRun?.status === "failed" ? await plannerFailureText(ctx, c, plannerRun) : plannerRun?.error ?? null;
       /**
-       * The merge queue, as the panel draws it: what is waiting, what
-       * is landing, and the last of what has landed.
-       *
-       * Two queries rather than one, and that is the whole point. A
-       * long swarm has a landing per leaf, and one capped query ordered
-       * by position hands back the oldest rows: position is monotonic
-       * per acceptance, so a swarm on its twenty first leaf sent twenty
-       * finished rows and left out the branch that was actually landing
-       * and the conflict somebody opened the panel to find. The panel
-       * then drew "one branch at a time" over a queue it could not see.
-       *
-       * So the queue is asked for separately from the history. What has
-       * not finished, in the queue's own order and then by when the row
-       * was made so two rows sharing a position do not swap between
-       * refetches; and the last few that have, newest first. Both
-       * capped, because the cap belongs here rather than in the browser:
-       * a swarm of two hundred leaves must not send two hundred rows on
-       * every refetch.
+       * The queue and the history are separate capped queries: one query
+       * ordered by position would return only the oldest rows. The queue
+       * orders by position, then creation.
        */
       const inQueue = await db(c, ctx)
         .select(LANDING_COLUMNS)
@@ -870,13 +672,7 @@ export function swarmRoutes(ctx: AppContext) {
         })
         .from(swarmLandings)
         .where(eq(swarmLandings.swarmId, swarm.id));
-      /**
-       * What the swarm published, for the chips on the header.
-       *
-       * Through the tenant-scoped handle like everything else here, so
-       * a row somebody else's swarm owns is not reachable by asking for
-       * this one. One per repository, so no cap is needed.
-       */
+      /** What the swarm published, one row per repository. */
       const pullRequests = await db(c, ctx)
         .select({
           id: swarmPullRequests.id,
@@ -888,11 +684,7 @@ export function swarmRoutes(ctx: AppContext) {
         .from(swarmPullRequests)
         .where(eq(swarmPullRequests.swarmId, swarm.id))
         .orderBy(asc(swarmPullRequests.createdAt));
-      /**
-       * What the person handed the planner, without the text: the
-       * list is for a page that says what the plan was built from,
-       * and the text is the planner's to read through its tools.
-       */
+      /** What the person handed the planner, without the text. */
       const planSources = await listPlanSources(db(c, ctx), swarm.id);
       const retryable = await landingRetryableTasks(ctx, c, swarm, tasks);
       const reviewerIds = [
@@ -937,12 +729,7 @@ export function swarmRoutes(ctx: AppContext) {
         pullRequests,
       });
     })
-    /**
-     * The merge queue's history past the detail's first page, newest
-     * first, and a search over it by task title or branch name. Asked
-     * for only when a person scrolls or searches, so a long swarm's
-     * refetches carry ten finished rows rather than all of them.
-     */
+    /** Older merge queue history, newest first, searchable by title or branch. */
     .get("/:id/landings", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
@@ -1013,10 +800,9 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json({ error: "This swarm has no local branch to release." }, 409);
       }
       try {
-        // The finished swarm may still have an idle container mounting
-        // this directory. Stop it before Git removes the checkout. The
-        // leaves' machines wait on this route's lock, so they go in a
-        // reap of their own once it commits.
+        // An idle container may still mount this directory, so stop it before
+        // git removes the checkout. The leaves' machines wait on this route's
+        // lock and go in their own reap after the commit.
         await reapSwarmSandbox(ctx, swarm.id, { leaves: false, immediate: true });
         await releaseSwarmBranch(ctx.worktrees, swarm.id, swarm.branchName, repos);
       } catch (error) {
@@ -1031,9 +817,8 @@ export function swarmRoutes(ctx: AppContext) {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
-      // A new ceiling, agent or setting can put agents back to work (a
-      // raised budget resumes a paused swarm), so only a rename or an
-      // archive is spared the waitlist.
+      // A new ceiling, agent or setting can put agents back to work, so only
+      // a rename or an archive skips the waitlist check.
       const startsWork = Object.keys(body).some((key) => key !== "title" && key !== "archived");
       const refusal = startsWork
         ? await requireSwarmCompute(ctx, c, swarm.organizationId)
@@ -1057,30 +842,11 @@ export function swarmRoutes(ctx: AppContext) {
         .where(eq(swarms.id, swarm.id))
         .returning();
       /*
-       * Raising any ceiling is a change the reconciler has to act on,
-       * and for the same reason: there may be leaves waiting for a
-       * slot, for money, or for the clock, that it refused when the
-       * ceiling was lower. The budget and the time limit matter most,
-       * because a swarm that reached either is stopped rather than
-       * merely slowed, and nothing else would ever ask again: raising
-       * one is a person's decision, not an event this server hears.
-       *
-       * Lowering either takes effect as workers finish. Nothing is
-       * killed mid task, which is the rule every ceiling in a swarm
-       * follows.
-       *
-       * The warning latch goes with a changed budget, because a raised
-       * budget is a different budget: running low on it is news again,
-       * and a planner that was told once about the old one would never
-       * be told about this one.
+       * A raised ceiling must tick the reconciler: nothing else asks a
+       * stopped swarm again. Lowering applies as workers finish. A changed
+       * budget clears the warning latch.
        */
-      /*
-       * The run settings are read fresh on every tick, so a judge or a
-       * completion command set on a swarm that is already waiting on
-       * its last leaf is asked about on the next one rather than after
-       * whatever happens to wake the swarm next. A new worker is the
-       * same: leaves that were waiting for one can start now.
-       */
+      /* A new judge, completion command or worker also needs a tick. */
       const ceilingMoved =
         rest.maxWorkers !== undefined ||
         budgetUsd !== undefined ||
@@ -1094,18 +860,7 @@ export function swarmRoutes(ctx: AppContext) {
         await db(c, ctx).update(swarms).set({ budgetWarnedAt: null }).where(eq(swarms.id, swarm.id));
       }
       if (ceilingMoved) deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
-      /*
-       * A swarm somebody put away holds a machine nobody will work in
-       * again, and a sprite costs money for as long as it exists
-       * rather than for as long as it is used.
-       *
-       * Only when the swarm is actually finished with: archiving one
-       * that is still running is a person tidying their strip, and
-       * destroying a machine an agent is working in would leave a
-       * branch nobody chose. Queued rather than destroyed inline, for
-       * the reason a finished swarm's reap is queued, and safe to
-       * queue twice because a machine already gone is no rows.
-       */
+      /* Only a finished swarm's machines are reaped. Safe to queue twice. */
       if (archived === true && archiveReapsSandboxes(swarm)) {
         deferAfterCommit(c, () => queueSwarmSandboxReap(ctx, swarm.id, { immediate: true }));
       }
@@ -1113,17 +868,8 @@ export function swarmRoutes(ctx: AppContext) {
       return c.json(updated);
     })
     /**
-     * Pauses a swarm, and says a person did it.
-     *
-     * Its own route rather than a status a client patches, because
-     * what "paused" means here is two writes that have to agree: the
-     * status, and why. The reason is what tells the board whether
-     * resuming is a button or a plan change, and a swarm paused
-     * without one reads as paused for a reason nobody recorded.
-     *
-     * Nothing already running is killed. A worker finishes its leaf and
-     * reports; what pausing stops is the next one starting, which the
-     * coordinator decides by reading this status.
+     * Pauses a swarm, writing the status and the reason together. Nothing
+     * running is killed.
      */
     .post("/:id/pause", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -1138,31 +884,14 @@ export function swarmRoutes(ctx: AppContext) {
         .set({ status: "paused", pausedReason: "manual", updatedAt: new Date() })
         .where(eq(swarms.id, swarm.id))
         .returning();
-      /*
-       * And the machines are put away with a point to come back to.
-       *
-       * After the commit and off the request, because the provider is
-       * a network call away and pausing must not fail because Fly was
-       * slow. A driver that cannot snapshot does nothing here, which
-       * is right for the local ones: their containers hold nothing the
-       * repository on this host does not already have.
-       */
+      /* After the commit and off the request: a slow provider must not fail it. */
       deferAfterCommit(c, async () => {
         await checkpointSwarmSandboxes(ctx.db, ctx.drivers, swarm.id, `swarm-pause-${swarm.id}`);
       });
       saySwarmChanged(ctx, c, swarm, "paused");
       return c.json(paused);
     })
-    /**
-     * Stops a swarm for good, agents included.
-     *
-     * Separate from pausing because it is a different decision, and it
-     * is the stronger one in both directions. Pausing lets the workers
-     * that are mid task finish; cancelling stops them where they are,
-     * because a person who pressed stop is not asking to keep paying
-     * for the turn in flight. Its rows stay, so what it did and what
-     * it cost is still readable.
-     */
+    /** Stops a swarm for good, agents included. Its rows stay. */
     .post("/:id/cancel", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
@@ -1173,18 +902,9 @@ export function swarmRoutes(ctx: AppContext) {
       }
       const now = new Date();
       /*
-       * The status lands first, and the runs are stopped after it. That
-       * order is the whole safety of this route. Both of the
-       * reconciler's spawn steps read this status (a cancelled swarm
-       * wakes no planner and is given no worker), and a tick takes the
-       * swarm row's lock before it reads anything, so once this update
-       * holds that lock a concurrent tick either waited for it and then
-       * spawns nothing, or already held it and whatever it started is
-       * queued or running by now, which is exactly what the query below
-       * looks for. Stopping the runs first would leave that second tick
-       * free to put a fresh agent on a swarm that was still running
-       * when it looked, and the person's stop would have killed one run
-       * and started another.
+       * The status is written before the runs are stopped. A tick locks the
+       * swarm row first, so it either waits and spawns nothing, or its runs
+       * are found by the query below.
        */
       const [cancelled] = await db(c, ctx)
         .update(swarms)
@@ -1193,13 +913,8 @@ export function swarmRoutes(ctx: AppContext) {
         .returning();
 
       /*
-       * The merge queue goes with it, in the same transaction as the
-       * status, because it is the same decision: a landing waiting its
-       * turn, or waiting for somebody to resolve a conflict, is waiting
-       * on a swarm that will never run again, and a queue full of rows
-       * that say "queued" reads as work still to come. Landed and
-       * failed rows keep the ending they already have, and a landing in
-       * flight belongs to whatever is performing it.
+       * Queued and conflicted landings go in the same transaction. A landing
+       * in flight belongs to whatever is performing it.
        */
       await db(c, ctx)
         .update(swarmLandings)
@@ -1209,22 +924,9 @@ export function swarmRoutes(ctx: AppContext) {
         );
 
       /*
-       * And the agents themselves, through the card board's own
-       * cancellation rather than a second one: markCancelled is a
-       * compare-and-set against the active statuses, so a run some
-       * other path already ended is not ended twice, and it is what
-       * revokes the run's gateway token (an agent that keeps talking
-       * finds the swarm tools gone), meters the hours, and tells the
-       * streams.
-       *
-       * A swarm's runs are always this server's (a project on a runner
-       * cannot have a swarm at all), but the abort handle lives in the
-       * memory of the process carrying the run, so one this process is
-       * not carrying is marked rather than interrupted: its token is
-       * dead from here, so its tools stop answering, and the finish it
-       * eventually writes is refused by the same compare-and-set. A run
-       * still queued stops outright, because the executor picks up
-       * nothing that is no longer queued.
+       * Through markCancelled: a compare-and-set that also revokes the run's
+       * gateway token and meters the hours. A run held by another process is
+       * marked, and its later finish is refused.
        */
       const active = await db(c, ctx)
         .select({ id: agentRuns.id })
@@ -1235,48 +937,18 @@ export function swarmRoutes(ctx: AppContext) {
         await markCancelled(ctx, run.id);
       }
 
-      /*
-       * And the swarm's own machine, which nothing will work in again.
-       * Queued rather than destroyed inline, the way a finished card's
-       * is: the provider is a network call away and stopping a swarm
-       * must not fail because Fly was slow. After the commit, so the
-       * reap reads the cancelled runs rather than the active ones it
-       * would refuse to reap under.
-       */
+      /* After the commit, so the reap reads the runs as cancelled. */
       deferAfterCommit(c, () => queueSwarmSandboxReap(ctx, swarm.id, { immediate: true }));
-      /*
-       * And what it cost, because a swarm somebody stopped is one of
-       * the more interesting things to know the spend of: it is the
-       * shape of a swarm that was not converging. After the commit, so
-       * the figures the event reads are the ones this request wrote.
-       */
+      /* After the commit, so the event reads the figures just written. */
       deferAfterCommit(c, () => captureSwarmSpend(ctx, swarm.id, "cancelled"));
       saySwarmChanged(ctx, c, swarm, "cancelled");
       return c.json(cancelled);
     })
+    /** Starts or resumes the work. Until then the coordinator spawns nobody. */
     /**
-     * Starts the work, once there is a plan to work.
-     *
-     * Separate from creation on purpose. Creating a swarm starts a
-     * planner; this is the person saying the plan is worth running,
-     * and until they do, the coordinator spawns nobody. A swarm with an
-     * empty tree has nothing to start, and saying so beats starting a
-     * swarm that then does nothing.
-     *
-     * Resuming a paused swarm comes through here too, and gets the
-     * same two refusals: there is no second door with its own idea of
-     * when a swarm may run.
-     */
-    /**
-     * Opens a swarm's pull requests, in the shape a person chose:
-     * "combined", one pull request of the swarm's branch with every task
-     * merged in order, or "stacked", one per landed task against the task
-     * before it. Any time once a task has landed, not only once the swarm
-     * is done, because a person who wants the work out of the sandbox
-     * before it can be reaped should not have to wait for the planner.
-     * Asking again while the swarm runs adds the tasks that landed since
-     * to the stack; a combined pull request follows the swarm's branch
-     * by itself, since every landing pushes it.
+     * Opens pull requests: "combined" (the swarm's branch) or "stacked" (one
+     * per landed task). Allowed once a task has landed; asking again adds the
+     * tasks landed since.
      */
     .post("/:id/publish", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -1295,10 +967,8 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json({ error: "Nothing has been committed to the swarm's branch yet, so there is nothing to open a pull request for." }, 409);
       }
       /*
-       * One publish per swarm at a time. Two at once race on the push
-       * lease, and the loser reports a failure for a pull request the
-       * winner opened. The claim lapses on its own, so a server that died
-       * mid publish does not hold it.
+       * One publish at a time: two race on the push lease. The claim lapses,
+       * so a dead server does not hold it.
        */
       const [claimed] = await db(c, ctx)
         .update(swarms)
@@ -1309,8 +979,8 @@ export function swarmRoutes(ctx: AppContext) {
         ))
         .returning({ id: swarms.id });
       if (!claimed) return c.json({ error: PUBLISH_IN_PROGRESS }, 409);
-      // After the commit, so the push and the GitHub calls do not hold
-      // the request's pooled connection.
+      // After the commit, so the push and the GitHub calls hold no pooled
+      // connection.
       respondAfterCommit(c, async () => {
         let result: SwarmPublishResult | null;
         try {
@@ -1331,11 +1001,8 @@ export function swarmRoutes(ctx: AppContext) {
           return c.json({ error: `Could not open the pull request. ${reasons}`.trim() }, 502);
         }
         /*
-         * The work is on GitHub with a pull request over it now, so a
-         * swarm that has ended gives its machines back. The reap saves
-         * every branch again before anything goes, and keeps a machine
-         * whose branch it cannot save. A swarm still running keeps its
-         * machines; it asks for this itself when it ends.
+         * Published, so an ended swarm gives its machines back. The reap
+         * saves every branch first.
          */
         const [ended] = await ctx.db.select({ status: swarms.status }).from(swarms).where(eq(swarms.id, swarm.id)).limit(1);
         if (ended && archiveReapsSandboxes(ended)) {
@@ -1422,13 +1089,7 @@ export function swarmRoutes(ctx: AppContext) {
       saySwarmChanged(ctx, c, swarm);
       return c.json({ runId: run.id, status: "cancelled" });
     })
-    /**
-     * Stops the agent on one leaf, the way the card conversation's stop
-     * ends a run: the attempt is cancelled, and the coordinator reads a
-     * worker that stopped without reporting as a failed leaf, which the
-     * planner is told about. The leaf itself is not cancelled; a retry
-     * puts a new agent on it.
-     */
+    /** Stops the worker on one leaf. The leaf fails; it is not cancelled. */
     .post("/:id/tasks/:taskId/stop", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
@@ -1448,9 +1109,8 @@ export function swarmRoutes(ctx: AppContext) {
           and(
             eq(agentRuns.swarmId, swarm.id),
             eq(agentRuns.swarmTaskId, task.id),
-            // A worker only. A resolver on the same leaf is working a
-            // merge conflict, and stopping it would spend the conflict's
-            // one try; a judge is the swarm's final check.
+            // A worker only: stopping a resolver would spend the conflict's
+            // one try, and a judge is the swarm's final check.
             eq(agentRuns.role, "worker"),
             inArray(agentRuns.status, ACTIVE_RUN_STATUSES),
           ),
@@ -1471,14 +1131,7 @@ export function swarmRoutes(ctx: AppContext) {
       const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
       if (refusal) return c.json(refusal.body, refusal.status);
 
-      /*
-       * A ceiling is lifted by raising it, not by starting. Starting one
-       * put the swarm back to "running" until the next tick refused the
-       * spawn and ended it again, so the button looked like it worked.
-       * Raising the ceiling (PATCH /api/swarms/:id, the Settings dialog)
-       * is what the coordinator acts on, and reopen raises it with a
-       * follow up.
-       */
+      /* A ceiling is lifted by raising it (PATCH or reopen), not by starting. */
       if (swarm.status === "budget_exhausted") {
         return c.json({
           error: "This swarm reached its budget. Raise the budget in Settings and it carries on, or add a follow up with a higher budget.",
@@ -1515,10 +1168,8 @@ export function swarmRoutes(ctx: AppContext) {
           409,
         );
       }
-      // Older coordinator versions could mark a swarm done while a
-      // dependent leaf was still open. Let a person approve that saved
-      // work through the normal start path instead of asking them to
-      // create a duplicate follow up task.
+      // Older coordinator versions could mark a swarm done with a dependent
+      // leaf still open. Such a swarm may be started again to work it.
       const [unfinishedLeaf] = swarm.status === "done"
         ? await db(c, ctx)
           .select({ id: swarmTasks.id })
@@ -1558,15 +1209,12 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json({ error: "The planner is still working. Wait for it to finish or stop it before approving the plan." }, 409);
       }
 
-      // Start and Resume are an explicit decision to work the saved plan.
-      // A planner can put the first task below an empty plan group as
-      // depends_on. That cannot start, since the group's status comes
-      // from contained work. Treat those children as the group's work.
+      // A planner can put a task below an empty plan group as depends_on,
+      // which can never start. Such children are treated as the group's work.
       await repairEmptyPlanDependencies(ctx, c, swarm);
-      // A planner interrupted after creating the tree can leave every
-      // leaf open, which the coordinator deliberately does not spawn.
-      // Assign all open leaves now; its dependency check will hold each
-      // descendant until its prerequisite has finished.
+      // A planner interrupted after creating the tree can leave every leaf
+      // open, which the coordinator does not spawn. Assign them all; the
+      // dependency check still holds each until its prerequisite finishes.
       await releaseOpenSwarmLeaves(ctx, c, swarm);
       const now = new Date();
       const [started] = await db(c, ctx)
@@ -1586,22 +1234,8 @@ export function swarmRoutes(ctx: AppContext) {
       return c.json(started);
     })
     /**
-     * Takes a finished swarm up again with a follow up.
-     *
-     * Its own route rather than a start with an instruction on it,
-     * because it is a different thing: /start is a person saying a
-     * plan is worth running, and this adds work to a swarm that has
-     * already finished and published. What it must not do is give the
-     * swarm a new branch, which is the whole reason it exists: the
-     * pull requests already open on that branch are updated by the
-     * publish at the end, and a second branch would mean a second pull
-     * request over the same change.
-     *
-     * The rules live in reopen.ts, shared with anything else that
-     * reopens a swarm, and both ceilings are refused before anything
-     * is written: a swarm put back to "running" that the coordinator
-     * then refuses to spawn on is a board that says it is working and
-     * never moves.
+     * Reopens a finished swarm with a follow up, on the same branch, so its
+     * open pull requests update. Rules live in reopen.ts.
      */
     .post(
       "/:id/reopen",
@@ -1622,27 +1256,14 @@ export function swarmRoutes(ctx: AppContext) {
         if (refusal) return c.json(refusal.body, refusal.status);
         const body = c.req.valid("json");
 
-        /*
-         * Whether this swarm can be reopened at all is asked first,
-         * off the row already in hand, because it is the refusal a
-         * person is most likely to hit and the one they can act on. A
-         * swarm that is still running gets "there is nothing to
-         * reopen" rather than "an agent is still finishing", which is
-         * true of every running swarm and says nothing.
-         */
+        /* Asked first, off the row in hand: it is the refusal a person can act on. */
         const cannot = reopenRefusal(swarm, {
           ...(body.budgetUsd === undefined ? {} : { budgetUsd: body.budgetUsd }),
           ...(body.timeLimitMin === undefined ? {} : { timeLimitMin: body.timeLimitMin }),
         });
         if (cannot) return c.json({ error: cannot.refused, code: cannot.code }, 409);
 
-        /*
-         * Then, on a swarm that has finished: one whose last agent has
-         * not settled yet is one the coordinator is still about to
-         * hear from, and its report would land on a tree this request
-         * is about to change under it. Waiting a moment is the whole
-         * fix.
-         */
+        /* Wait for the last agent to settle, or it reports onto a changed tree. */
         if (await swarmHasActiveRun(db(c, ctx), swarm.id)) {
           return c.json(
             {
@@ -1680,34 +1301,17 @@ export function swarmRoutes(ctx: AppContext) {
         if ("refused" in reopened) return c.json({ error: reopened.refused, code: reopened.code }, 409);
 
         // The planner hears the instruction through the wake the tick
-        // delivers, which is the same door every other message uses.
+        // delivers.
         deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
         saySwarmChanged(ctx, c, swarm, "running");
         return c.json({ swarm: reopened.swarm, followUpTaskId: reopened.followUpTaskId, followUp: reopened.followUp }, 201);
       },
     )
+    /** Artifact metadata only. The artifact routes serve the bytes. */
     /**
-     * What this swarm produced for people to read: its assembled
-     * document, and anything else its agents captured.
-     *
-     * Metadata only. The bytes are served by the artifact routes, which
-     * is where every rule about serving agent output lives: a sandboxing
-     * CSP, nosniff, and HTML offered as a download rather than rendered.
-     * Duplicating any of that here would be a second place for it to
-     * drift out of date.
-     */
-    /**
-     * The bytes of one plan source, for the console: an image drawn
-     * under the goal, a PDF offered as a download, a text file as it
-     * was uploaded.
-     *
-     * Resolved through the swarm and the row, never through the key:
-     * a key is bookkeeping, and nothing is served because one matched.
-     * The headers are the artifact route's, for the artifact route's
-     * reason: a person's upload is not this app, and must never run
-     * as it. Images are safe inline because an image element runs
-     * nothing; a PDF viewer runs script and SVG can carry it, so both
-     * download.
+     * One plan source's bytes. Resolved through the swarm and the row, never
+     * the storage key. Images inline; PDF and SVG download, so an upload
+     * never runs as the console.
      */
     .get("/:id/plan-sources/:sourceId/content", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -1723,7 +1327,7 @@ export function swarmRoutes(ctx: AppContext) {
         .limit(1);
       if (!source) return c.json({ error: "not found" }, 404);
 
-      // Sources are immutable, so the id is the strongest ETag there is.
+      // Sources are immutable, so the id is the ETag.
       const etag = `"${source.id}"`;
       if (c.req.header("if-none-match") === etag) return c.body(null, 304);
 
@@ -1734,13 +1338,11 @@ export function swarmRoutes(ctx: AppContext) {
         body = await ctx.artifacts.get(source.storageKey);
       } else if (source.content !== null) {
         body = Buffer.from(source.content, "utf8");
-        // A page's text is served as text, not as the HTML it was
-        // stripped from, and nothing text-shaped is given a type a
-        // browser would render as markup.
+        // Nothing text-shaped is given a type a browser would render as
+        // markup.
         mime = source.mime === "text/markdown" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8";
       }
-      // The row outlived its bytes, which is a true answer rather than
-      // an error to dress up: the object was removed from the store.
+      // The row outlived its bytes: the object was removed from the store.
       if (body === null) return c.json({ error: "not found" }, 404);
 
       c.header("content-type", mime);
@@ -1777,7 +1379,6 @@ export function swarmRoutes(ctx: AppContext) {
         .limit(SWARM_ARTIFACTS_SHOWN);
       return c.json(rows);
     })
-    /** The swarm's thread: what people asked, and what agents asked back. */
     .get("/:id/messages", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
@@ -1791,19 +1392,9 @@ export function swarmRoutes(ctx: AppContext) {
       return c.json(rows);
     })
     /**
-     * Sends a message into the swarm: to the planner by default, or to
-     * one node when a task is named.
-     *
-     * Queued first, whoever it is for: the row is the message's
-     * identity, and the tick is what hands it on. A message to the
-     * planner is folded by the coordinator into its next wake, which
-     * reaches a planner held open between turns at once and otherwise
-     * starts a run, and that folding is what makes five answers in a
-     * minute one turn rather than five. A message to a node whose
-     * worker holds a live session is written into it here, queued
-     * behind the worker's current turn by its adapter; a worker with
-     * no live session, or one held by another server, is handed the
-     * message in the prompt of the next agent on the leaf.
+     * Sends a message to the planner, or to one node. Queued first: the row
+     * is the message. A node message goes into a live worker's session here,
+     * else waits for the next agent.
      */
     .post(
       "/:id/messages",
@@ -1832,12 +1423,7 @@ export function swarmRoutes(ctx: AppContext) {
           text: body.text,
           userId: actor(c),
         });
-        /*
-         * A tick either way. Recording the answer may have cleared an
-         * attention pause, and only a tick rolls that up, emits the board
-         * event the console redraws from, and starts the workers the pause
-         * was holding back.
-         */
+        /* An answer may have cleared an attention pause, which only a tick rolls up. */
         deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
         const liveWorker = workerRunId ? ctx.liveInputs.get(workerRunId) : undefined;
         if (liveWorker && workerRunId && (await liveWorker.deliver(body.text))) {
@@ -1849,13 +1435,9 @@ export function swarmRoutes(ctx: AppContext) {
           return c.json({ ...message, status: "sent", runId: workerRunId, sentAt, live: true, delivery: liveWorker.delivery }, 201);
         }
         /*
-         * The worker may be live on another server, whose stdin this
-         * process cannot see. The row is committed first, then that
-         * server is told to claim it (run-ownership.ts), and the row is
-         * watched for about a second for its answer: sent means the
-         * holder wrote it into the agent, and the response says live.
-         * A worker with no live session anywhere leaves it parked for
-         * the next agent, as before, and the response says not live.
+         * The worker may be live on another server: commit the row, tell that
+         * server to claim it (run-ownership.ts), and watch about a second for
+         * "sent".
          */
         if (workerRunId) {
           const runId = workerRunId;
@@ -1876,20 +1458,7 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json({ ...message, live: false }, 201);
       },
     )
-    /**
-     * Adds a task to the plan, because a person saw something the
-     * planner did not.
-     *
-     * The other half of a tree a person and an agent share. It goes in
-     * assigned, because somebody who adds a task has decided it needs
-     * doing and leaving it open would be the planner overruling them
-     * by inaction, and the planner is told about it in the same breath
-     * and can cancel it: objecting is a decision somebody can see.
-     *
-     * Through the same function the planner's own create_task will use
-     * when it grows one, for the reason every other node control is
-     * shared: one rule about what may hang off what, not two.
-     */
+    /** Adds a task by hand, assigned. The planner is told and can cancel it. */
     .post(
       "/:id/tasks",
       zValidator(
@@ -1926,11 +1495,7 @@ export function swarmRoutes(ctx: AppContext) {
           );
         }
 
-        /*
-         * The parent, scoped to this swarm rather than looked up by id
-         * alone, so a node from another team's swarm reads as not
-         * there rather than as one this caller may add work under.
-         */
+        /* Scoped to this swarm, so a foreign node reads as not there. */
         let parent: typeof swarmTasks.$inferSelect | null = null;
         if (body.parentId) {
           const [row] = await db(c, ctx)
@@ -1952,11 +1517,7 @@ export function swarmRoutes(ctx: AppContext) {
         });
         if ("refused" in created) return c.json({ error: created.refused, code: "CANNOT_ADD" }, 409);
 
-        /*
-         * And the planner hears about it, as a notice rather than as a
-         * message: this is Bento's sentence about a row it holds, with
-         * the person's own words quoted inside it.
-         */
+        /* The planner is told as a notice, quoting the person's words. */
         await db(c, ctx).insert(swarmMessages).values({
           swarmId: swarm.id,
           source: "system",
@@ -1974,25 +1535,15 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json(created, 201);
       },
     )
-    /**
-     * One node, in the detail the drawer needs and the plan does not
-     * carry: what was committed for it, and what has happened to it.
-     *
-     * Its own route rather than fields on the plan. The commits are
-     * read out of git by grepping a branch for the task's trailer, so
-     * a plan of two hundred nodes on a project spanning three
-     * repositories would be six hundred git processes per refetch, for
-     * a list nobody is looking at until they open one node. The
-     * drawer asks for the node it opened.
-     */
+    /** One node, for the drawer. Its own route: commits cost a git grep per node. */
     .get("/:id/tasks/:taskId", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
       const refusal = await requireSwarms(ctx, c, swarm.organizationId);
       if (refusal) return c.json(refusal.body, refusal.status);
 
-      // Scoped to this swarm, so a task id from another team's swarm
-      // reads as not there rather than as one this caller may not read.
+      // Scoped to this swarm, so a task id from another team's swarm reads as
+      // not there.
       const [task] = await db(c, ctx)
         .select()
         .from(swarmTasks)
@@ -2000,19 +1551,7 @@ export function swarmRoutes(ctx: AppContext) {
         .limit(1);
       if (!task) return c.json({ error: "not found" }, 404);
 
-      /**
-       * What has happened to this node, resolver runs included.
-       *
-       * The events are already written by everything that touches a
-       * task: the planner creating and assigning it, the queue raising
-       * a conflict and putting an agent on it, the landing that
-       * finished it. `runId` is what makes a resolver legible here,
-       * because it is the only record on the node itself that an agent
-       * other than its worker was ever on it.
-       *
-       * Newest last, capped: a node that has been retried all day is
-       * still a drawer somebody scrolls, not a log.
-       */
+      /** The node's events, resolver runs included. Newest last, capped. */
       const events = await db(c, ctx)
         .select()
         .from(swarmTaskEvents)
@@ -2030,8 +1569,8 @@ export function swarmRoutes(ctx: AppContext) {
           endedAt: agentRuns.endedAt,
           error: agentRuns.error,
           sandboxProvider: agentRuns.sandboxProvider,
-          // Columns qualified by hand: drizzle leaves a single-table
-          // select unqualified, and a bare "id" here is the event's.
+          // Columns qualified by hand: drizzle leaves a single-table select
+          // unqualified, and a bare "id" here is the event's.
           quietMs: sql<number | null>`case when ${agentRuns.status} in ('starting', 'running') then
             (extract(epoch from now() - coalesce(
               (select max(e.ts) from run_events e where e.run_id = "agent_runs"."id"),
@@ -2052,23 +1591,8 @@ export function swarmRoutes(ctx: AppContext) {
       });
     })
     /**
-     * Marks a leaf done, because a person says so.
-     *
-     * The tree is an agent's to fill in and a person's to correct. A
-     * leaf a worker cannot finish, or one somebody finished by hand in
-     * their own checkout, is still done, and a board that cannot be
-     * told so is a board that drifts from the repository it describes.
-     *
-     * Only a leaf. A plan node is finished by its own children
-     * finishing, and letting a person close one directly would leave
-     * its subtree open underneath a node that says it is complete,
-     * which is the one shape the rollup cannot render honestly.
-     *
-     * The runs go with it, the way cancelling a swarm takes its runs:
-     * an agent still working a task the board calls done is spending
-     * money on work nobody is waiting for, and its report would land
-     * on a finished node. Marking done is the decision; the agent
-     * stopping is that decision reaching the sandbox.
+     * Marks a leaf done by hand and stops its runs. A plan node cannot be
+     * closed directly.
      */
     .post("/:id/tasks/:taskId/done", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -2076,9 +1600,8 @@ export function swarmRoutes(ctx: AppContext) {
       const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
       if (refusal) return c.json(refusal.body, refusal.status);
 
-      // Scoped to this swarm rather than looked up by id alone, so a
-      // task id from another team's swarm reads as not there rather
-      // than as a task this caller may not touch.
+      // Scoped to this swarm, so a task id from another team's swarm reads as
+      // not there.
       const [task] = await db(c, ctx)
         .select()
         .from(swarmTasks)
@@ -2098,20 +1621,11 @@ export function swarmRoutes(ctx: AppContext) {
           409,
         );
       }
-      // Already done is the answer the caller wanted, so it is not an
-      // error: a second click, or two people in the same drawer, both
-      // get the finished row rather than a refusal for something that
-      // did happen.
+      // Already done is not an error: a second click gets the finished row.
       if (task.status === "done") return c.json(task);
 
       const now = new Date();
-      /*
-       * Done by hand is done without the merge queue, so the branch
-       * leaves it: a queued row would land work on a task that is
-       * already finished, and a failed one kept offering to. A landing
-       * moving the branch right now is waited for, the way a retry
-       * waits for it.
-       */
+      /* The branch leaves the merge queue. A landing in flight is waited for. */
       if ((await withdrawTaskLandings(db(c, ctx), task.id, now)) === "landing") {
         return c.json({ error: LANDING_IN_FLIGHT, code: "LANDING_IN_FLIGHT" }, 409);
       }
@@ -2119,13 +1633,10 @@ export function swarmRoutes(ctx: AppContext) {
         .update(swarmTasks)
         .set({
           status: "done",
-          // Nothing is waiting on a finished node, and an attention
-          // flag left behind would keep it lit on a board whose whole
-          // job is saying where to look.
+          // An attention flag left behind would keep a finished node lit.
           attention: null,
           assignedRunId: null,
-          // Nor a merge queue failure: it is about a landing that is
-          // not going to happen, and it kept a retry on offer.
+          // A leftover merge queue failure would keep a retry on offer.
           flags: { ...task.flags, landingError: undefined, landingErrorCode: undefined },
           endedAt: now,
           updatedAt: now,
@@ -2133,13 +1644,7 @@ export function swarmRoutes(ctx: AppContext) {
         .where(eq(swarmTasks.id, task.id))
         .returning();
 
-      /*
-       * Then the agents, through the card board's cancellation, for
-       * the reasons /cancel states: markCancelled is a compare-and-set
-       * against the active statuses, it revokes the run's gateway
-       * token, and a run this process is not carrying is marked rather
-       * than interrupted.
-       */
+      /* Then the agents, through markCancelled, for the reasons /cancel states. */
       const active = await db(c, ctx)
         .select({ id: agentRuns.id })
         .from(agentRuns)
@@ -2149,26 +1654,15 @@ export function swarmRoutes(ctx: AppContext) {
         await markCancelled(ctx, run.id);
       }
 
-      // The rollup is the reconciler's, not this route's: one place
-      // decides what a finished leaf means for the nodes above it.
+      // The rollup is the reconciler's: one place decides what a finished
+      // leaf means above it.
       deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
       saySwarmChanged(ctx, c, swarm);
       return c.json(done);
     })
     /**
-     * The node controls: retry, cancel, split, reassign, and editing
-     * the description before any of them.
-     *
-     * All five under the swarm rather than on a route of their own, for
-     * the reason the drawer's other routes are: a task id is only
-     * meaningful inside its swarm, and resolving the swarm first is
-     * what makes a task id from another team's swarm read as not there
-     * rather than as a row this caller may not touch.
-     *
-     * What they change, they change through the same functions the
-     * planner's tools use. A person and a planner editing one tree with
-     * two different ideas of what cancelling means is exactly how the
-     * two drift apart.
+     * The node controls. Each resolves the swarm first, and changes the tree
+     * through the functions the planner's tools use.
      */
     .post("/:id/tasks/:taskId/retry", async (c) => {
       const found = await accessibleTask(ctx, c, { compute: true });
@@ -2183,41 +1677,21 @@ export function swarmRoutes(ctx: AppContext) {
       const finished = swarm.status === "failed" ? null : finishedTaskMutationRefusal(c, swarm);
       if (finished) return finished;
 
-      /*
-       * Whether this may be retried at all is asked before anything is
-       * touched, the way split asks it. A refusal that has already
-       * killed an agent is a route that destroyed a branch and then
-       * told the caller nothing had changed: the planner's own cancel
-       * lets a worker finish its turn, so a cancelled leaf can still
-       * have an agent on it, and that leaf is exactly the one somebody
-       * reaches for Retry on.
-       */
+      /* Decided before anything is touched: a refused retry must stop nothing. */
       const refusedFor = retryRefusal(task, { fresh });
       if (refusedFor) return c.json({ error: refusedFor, code: "NOT_A_LEAF" }, 409);
       /*
-       * Every retry takes the branch out of the merge queue first, not
-       * only a start over. A start over discards the branch; a plain
-       * retry puts a new worker on it, whose report is accepted or not
-       * on its own. A queued row of the old attempt left behind landed
-       * the old branch and marked the task done under the new worker.
-       * One being landed this moment is the one thing this waits for.
+       * Every retry withdraws the branch from the merge queue, or the old
+       * attempt's row lands under the new worker.
        */
       if ((await withdrawTaskLandings(db(c, ctx), task.id, new Date())) === "landing") {
         return c.json({ error: LANDING_IN_FLIGHT, code: "LANDING_IN_FLIGHT" }, 409);
       }
 
+      /* Stop the agent first, or two agents commit to one branch. */
       /*
-       * Then the agent on it stops, and then the leaf goes back in the
-       * queue. That order and not the other: the other starts a second
-       * agent on a branch the first one is still committing to, which
-       * is the one thing the merge queue cannot sort out afterwards.
-       */
-      /*
-       * Starting over is cut from the swarm's branch. With the swarm's
-       * machine gone, that branch is read back from GitHub, where every
-       * landing pushed it; a swarm that never pushed (no GitHub) starts
-       * the task from the base branch, which the console says before a
-       * person confirms.
+       * Cut from the swarm's branch, read back from GitHub if its machine is
+       * gone, else from the base branch.
        */
       await stopRunsOnTask(ctx, c, task.id);
       const retried = await retryLeaf(db(c, ctx), {
@@ -2230,9 +1704,8 @@ export function swarmRoutes(ctx: AppContext) {
       if (await reactivateSwarmForRetry(db(c, ctx), swarm.id)) {
         saySwarmChanged(ctx, c, swarm, "running");
       }
-      // Starting over takes the old machine down in a job, not in this
-      // request: a slow provider would time the request out with the
-      // agent already stopped. The task reads "Restarting" until then.
+      // Starting over takes the old machine down in a job: a slow provider
+      // would time the request out with the agent already stopped.
       if (fresh) deferAfterCommit(c, () => enqueueTaskStartOver(ctx, task.id));
       deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
       return c.json(retried);
@@ -2247,8 +1720,7 @@ export function swarmRoutes(ctx: AppContext) {
       const [agentOnTask] = await db(c, ctx).select({ id: agentRuns.id }).from(agentRuns)
         .where(and(eq(agentRuns.swarmTaskId, task.id), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
         .limit(1);
-      // The same predicate the detail routes answer `canRetryLanding`
-      // with, so the drawer offers exactly what this accepts.
+      // The same predicate the detail routes answer `canRetryLanding` with.
       const refused = landingRetryRefusal({ swarm, task, failedLanding: !!landing, agentOnTask: !!agentOnTask });
       if (refused || !landing) {
         return c.json({ error: refused ?? "This task has no failed merge queue entry to retry.", code: "CANNOT_RETRY_LANDING" }, 409);
@@ -2257,13 +1729,8 @@ export function swarmRoutes(ctx: AppContext) {
       const now = new Date();
       const retried = await db(c, ctx).transaction(async (tx) => {
         /*
-         * Requeued the way the planner's accept requeues a row: nothing
-         * of the landing that failed (its count of tries, its resolver,
-         * its backoff) is about this attempt, and a resolver id left on
-         * it read as "the resolver already tried" and failed the next
-         * conflict at once. It keeps its place in the queue, which is
-         * ahead of anything accepted since: a person asked for this
-         * branch to land, and it was accepted before the ones behind it.
+         * Tries, resolver and backoff are cleared: a leftover resolver id
+         * fails the next conflict at once. The row keeps its place.
          */
         const [row] = await tx.update(swarmLandings)
           .set(requeuedLanding(landing.branchName ?? task.branchName, landing.position, now))
@@ -2288,30 +1755,19 @@ export function swarmRoutes(ctx: AppContext) {
       saySwarmChanged(ctx, c, swarm, "running");
       return c.json({ landingId: landing.id, status: "queued" });
     })
-    /**
-     * Cancels a node, and everything under it.
-     *
-     * Its agent stops rather than being left to finish: a person
-     * cancelling a task is not asking to keep paying for the turn in
-     * flight. The planner's own cancel_task deliberately lets the run
-     * end on its own, because a planner cancels to change the plan and
-     * a person cancels to stop something.
-     */
+    /** Cancels a node and its subtree, and stops its agent. */
     .post("/:id/tasks/:taskId/cancel", async (c) => {
       const found = await accessibleTask(ctx, c);
       if ("refusal" in found) return found.refusal;
       const { swarm, task } = found;
-      // A failed swarm is the one a person unsticks by hand, so its
-      // tasks can be cancelled the way they can be retried. Done and
-      // stopped swarms go through reopen.
+      // A failed swarm is unstuck by hand, so its tasks can be cancelled.
+      // Done and stopped swarms go through reopen.
       const finished = swarm.status === "failed" ? null : finishedTaskMutationRefusal(c, swarm);
       if (finished) return finished;
 
       /*
-       * The branches of the subtree leave the merge queue with it (see
-       * cancelTaskTree). Asked first, over the whole subtree, so a
-       * landing in flight refuses the request before anything is
-       * cancelled rather than leaving half of it done.
+       * Asked first over the whole subtree, so a landing in flight refuses
+       * before anything is cancelled.
        */
       const subtree = [task.id, ...(await descendantIds(db(c, ctx), task.id))];
       if ((await withdrawTaskLandings(db(c, ctx), subtree, new Date())) === "landing") {
@@ -2323,13 +1779,7 @@ export function swarmRoutes(ctx: AppContext) {
       deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
       return c.json({ cancelled });
     })
-    /**
-     * Splits a leaf into the tasks it should have been.
-     *
-     * The planner is not asked first, and is told afterwards by the
-     * tree changing under it: a person who has read the diff usually
-     * knows before the planner does that a leaf was too big.
-     */
+    /** Splits a leaf into smaller tasks. */
     .post(
       "/:id/tasks/:taskId/split",
       zValidator(
@@ -2351,8 +1801,7 @@ export function swarmRoutes(ctx: AppContext) {
         const found = await accessibleTask(ctx, c, { compute: true });
         if ("refusal" in found) return found.refusal;
         const { swarm, task } = found;
-        // Allowed on a failed swarm for the reason cancel is: a leaf too
-        // big to finish is one way a swarm fails.
+        // Allowed on a failed swarm, as cancel is.
         const finished = swarm.status === "failed" ? null : finishedTaskMutationRefusal(c, swarm);
         if (finished) return finished;
 
@@ -2367,17 +1816,8 @@ export function swarmRoutes(ctx: AppContext) {
       },
     )
     /**
-     * Puts a different agent on one leaf.
-     *
-     * On the leaf rather than on the swarm, because the answer to
-     * one task a cheap worker could not finish is a stronger agent on
-     * that task, not a stronger agent on every task that has not
-     * started yet. Null puts it back on the swarm's own worker.
-     *
-     * The agent has to be one this caller can reach, which is the same
-     * check every other route that names an agent makes: an id from
-     * another team's agent list would otherwise become the agent a
-     * swarm runs, with that team's credentials behind it.
+     * Puts another agent on one leaf (null restores the swarm's worker). It
+     * must be one this caller can reach.
      */
     .post(
       "/:id/tasks/:taskId/reassign",
@@ -2399,25 +1839,11 @@ export function swarmRoutes(ctx: AppContext) {
 
         const reassigned = await reassignLeaf(db(c, ctx), { task, agentProfileId, actorUserId: actor(c) });
         if ("refused" in reassigned) return c.json({ error: reassigned.refused, code: "NOT_A_LEAF" }, 409);
-        // No tick: reassigning does not start anything. A leaf waiting
-        // its turn keeps its place, and a retry is what pushes it.
+        // No tick: reassigning does not start anything.
         return c.json(reassigned);
       },
     )
-    /**
-     * Edits what a task says, which is what makes retrying it worth
-     * anything.
-     *
-     * A leaf that failed because its description was wrong will fail
-     * again against the same description. This is the half of "edit
-     * before retry" that is not the retry: the two are separate calls
-     * so a person can correct a task without restarting it, which is
-     * the ordinary case while a plan is still being read.
-     *
-     * Not the status, and not the cost. Where a task is in its life is
-     * decided by the routes above and by the reconciler, and a status
-     * accepted here would walk past every one of their rules.
-     */
+    /** Edits what a task says. Never its status or cost. */
     .patch(
       "/:id/tasks/:taskId",
       zValidator(
@@ -2448,25 +1874,15 @@ export function swarmRoutes(ctx: AppContext) {
           actorUserId: actor(c),
           detail: { edited: Object.keys(body) },
         });
-        // The tree changed, so the board should say so. Nothing here
-        // starts work: the rollup is the reconciler's either way.
+        // The tick only redraws the board. Nothing here starts work.
         deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
         return c.json(updated);
       },
     )
     /**
-     * Deletes a swarm and everything under it, machines included.
-     *
-     * Refused while an agent is working, the way a card is: the run
-     * would keep going in its sandbox with nothing left to report to,
-     * and its machine would be nobody's to reap.
-     *
-     * The machines go before the rows, and a failure fails the request,
-     * which is the card delete's order and its reason. A swarm holds
-     * more of them than a card does (its own, and one per leaf), and
-     * sandboxes.swarm_id is "set null", so deleting the swarm first
-     * left every one of them running and billing with nothing in the
-     * product still naming it.
+     * Deletes a swarm and its machines. Refused while an agent works.
+     * Machines go first: sandboxes.swarm_id is "set null", so deleting the
+     * swarm first would orphan them.
      */
     .delete("/:id", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -2483,11 +1899,7 @@ export function swarmRoutes(ctx: AppContext) {
         return c.json({ error: "Agents are working in this swarm. Stop it or wait for them to finish, then delete." }, 409);
       }
 
-      /*
-       * Read whole, destroyed ones included: their rows have to go too,
-       * or the delete leaves exactly the pointerless row that is
-       * supposed to mean a machine is adrift.
-       */
+      /* Destroyed rows included, or a pointerless row stays. */
       const owned = await db(c, ctx).select().from(sandboxes).where(eq(sandboxes.swarmId, swarm.id));
       for (const sandbox of owned.filter((row) => row.status !== "destroyed")) {
         try {
@@ -2496,8 +1908,8 @@ export function swarmRoutes(ctx: AppContext) {
             externalId: sandbox.externalId,
             provider: driver.provider,
             workdir: sandbox.workdir,
-            // A hibernated Modal machine is its image; without it the
-            // image outlives the swarm and goes on billing.
+            // A hibernated Modal machine is its image, which would outlive
+            // the swarm and keep billing.
             ...(sandbox.imageRef ? { imageRef: sandbox.imageRef } : {}),
           };
           await driver.destroy(handle);
@@ -2511,12 +1923,7 @@ export function swarmRoutes(ctx: AppContext) {
         }
       }
 
-      /*
-       * What the plan's PDFs and images hold in the store, read before
-       * the rows go, and taken down once the delete has committed: a
-       * row that is gone is not reachable, and an object that stayed
-       * would only be bytes on a shelf nobody can ask for.
-       */
+      /* Storage keys are read before the rows go; objects go after the commit. */
       const planKeys = await planSourceStorageKeys(db(c, ctx), swarm.id);
       await db(c, ctx).delete(swarms).where(eq(swarms.id, swarm.id));
       if (planKeys.length > 0 && ctx.artifacts) {
@@ -2526,11 +1933,8 @@ export function swarmRoutes(ctx: AppContext) {
         });
       }
       /*
-       * The sandbox rows last, and by id: the delete above has already
-       * set their swarm_id to null, so a delete by swarm_id would now
-       * match nothing and leave them behind. Explicitly rather than by
-       * cascade, because that "set null" is what makes a row deleted
-       * outside Bento evidence of a machine still running.
+       * By id: the swarm delete already nulled their swarm_id. Not a cascade,
+       * so a row deleted outside Bento still means a machine running.
        */
       if (owned.length > 0) {
         await db(c, ctx).delete(sandboxes).where(
@@ -2543,17 +1947,9 @@ export function swarmRoutes(ctx: AppContext) {
       return c.json({ ok: true });
     })
     /**
-     * The live view of one swarm.
-     *
-     * Two queries at setup and then nothing: the access check, and the
-     * snapshot the client renders before the first event. After that
-     * every update comes off the in-process bus. There is no polling
-     * loop here and there must never be one: a swarm runs for as long
-     * as its agents do, and a query per viewer per second is what the
-     * card stream was fixed for.
-     *
-     * Outside the tenant transaction, like every other stream, so it
-     * holds no pooled connection while it waits.
+     * The live view of one swarm. Two queries at setup, then only the bus.
+     * Never add a polling loop. Outside the tenant transaction, so it holds
+     * no pooled connection.
      */
     .get("/:id/events", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
@@ -2572,12 +1968,7 @@ export function swarmRoutes(ctx: AppContext) {
           wake = null;
         };
 
-        /**
-         * Both boards' events travel on the project's channel, so this
-         * takes the swarm's own out of it. One subscription rather than
-         * a channel per swarm: a project has a handful of swarms and an
-         * emitter comparison is cheaper than a second bus key.
-         */
+        /** The project's channel carries both boards, so filter for this swarm. */
         const unsubscribe = ctx.bus.onBoardEvent(projectId, (event) => {
           if (!("swarmId" in event) || event.swarmId !== swarmId) return;
           queue.push(event);
@@ -2613,19 +2004,12 @@ export function swarmRoutes(ctx: AppContext) {
 }
 
 /**
- * The swarm, the node, and the three refusals the node routes share.
- *
- * Written once because it is the part that must never be forgotten:
- * the swarm is resolved first, the plan gate is asked about that
- * swarm's own organization, and the task is looked up scoped to the
- * swarm rather than by id alone. A task id from another team's swarm
- * then reads as not there, which is the convention every route in this
- * file follows.
+ * Resolves the swarm, then the task scoped to it, so a task id from another
+ * team's swarm reads as not there.
  */
 async function accessibleTask(
   ctx: AppContext,
   c: Context,
-  /** The route starts an agent, so the hosted waitlist is asked too. */
   { compute = false }: { compute?: boolean } = {},
 ): Promise<
   | { swarm: typeof swarms.$inferSelect; task: typeof swarmTasks.$inferSelect }
@@ -2650,12 +2034,8 @@ async function accessibleTask(
 }
 
 /**
- * Status-changing node controls on an ended swarm go through reopen.
- *
- * Retry, start over, cancel, split and the merge queue retry let a
- * failed swarm through (each says so where it asks), because a failed
- * swarm is the one a person unsticks by hand. The console mirrors this
- * in `taskActionRefusal`, so a change here belongs there too.
+ * On an ended swarm these go through reopen, except a failed one. Mirrored by
+ * the console's `taskActionRefusal`: change both.
  */
 function finishedTaskMutationRefusal(
   c: Context,
@@ -2671,12 +2051,7 @@ function finishedTaskMutationRefusal(
   );
 }
 
-/**
- * The tasks whose failed merge queue entry the landing retry route
- * would take right now, by `landingRetryRefusal`, the predicate the
- * route itself asks. Two queries for the whole tree rather than two per
- * task: which tasks have a failed row, and which have an agent on them.
- */
+/** Tasks whose failed landing can be retried now, by `landingRetryRefusal`. */
 async function landingRetryableTasks(
   ctx: AppContext,
   c: Context,
@@ -2708,17 +2083,7 @@ async function landingRetryableTasks(
   );
 }
 
-/**
- * Stops whatever agent is on one node.
- *
- * Through the card board's own cancellation rather than a second one:
- * markCancelled is a compare and set against the active statuses, so a
- * run some other path already ended is not ended twice, and it is what
- * revokes the run's gateway token, meters the hours, and tells the
- * streams. A run this process is not carrying is marked rather than
- * interrupted; its token is dead from here either way, so its tools
- * stop answering.
- */
+/** Stops the agents on one node, through markCancelled (see /cancel). */
 async function stopRunsOnTask(ctx: AppContext, c: Context, taskId: string): Promise<void> {
   const active = await db(c, ctx)
     .select({ id: agentRuns.id })
@@ -2731,27 +2096,9 @@ async function stopRunsOnTask(ctx: AppContext, c: Context, taskId: string): Prom
 }
 
 /**
- * What one node's worker committed, read out of git.
- *
- * Through the `Bento-Task` trailer rather than from a column, which is
- * the whole reason the trailer exists: landing a worker's branch
- * rebases its commits onto the swarm's branch, every sha changes, and
- * a list of shas recorded when the work was done would name commits
- * that are no longer in any branch. The trailer survives the rebase,
- * so the same question can be asked of whichever branch the work is on
- * now.
- *
- * Which branch that is depends on where the node got to. Before it
- * lands, its commits are only on its own branch; after, they are on
- * the swarm's and its own branch may have been deleted. The swarm's
- * branch is asked first because that is where landed work is, and the
- * node's own branch answers for work that has not landed yet.
- *
- * A deployment whose driver keeps the repository inside the machine
- * has no checkout here to read, and `commitsForTask` answers an
- * unreadable repository with nothing rather than an error: the drawer
- * then says no commits, which is the truthful answer for a console
- * that cannot see them.
+ * A node's commits, found by the `Bento-Task` trailer, which survives a
+ * landing's rebase. The swarm's branch is asked first, then the node's own.
+ * An unreadable repository answers with none.
  */
 async function taskCommits(
   ctx: AppContext,
@@ -2776,15 +2123,7 @@ async function taskCommits(
   return found;
 }
 
-/**
- * A handle for this swarm inside its project, from its title.
- *
- * It ends up in a branch name and a URL, so it is lowercase, short, and
- * has no characters git would argue about. Uniqueness is per project
- * (the index says so), and a collision takes a numeric suffix rather
- * than a random one: "checkout-rewrite-2" is a thing a person can read
- * in a branch list.
- */
+/** A slug for branch names and URLs. Unique per project, by numeric suffix. */
 async function uniqueSlug(
   ctx: AppContext,
   c: Parameters<typeof actor>[0],
@@ -2810,7 +2149,6 @@ async function uniqueSlug(
     const candidate = `${base}-${n}`;
     if (!taken.has(candidate)) return candidate;
   }
-  // A project with a thousand swarms of one name: the id is unique and
-  // legibility has already lost.
+  // Past the numeric suffixes, fall back to a random one.
   return `${base}-${Math.random().toString(36).slice(2, 8)}`;
 }

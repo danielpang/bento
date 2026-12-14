@@ -5,11 +5,7 @@ import { isConsolePath } from "@bento/core";
 
 const ID = "00000000-0000-0000-0000-000000000000";
 
-/**
- * Every path the console routes on, read from the routing code itself,
- * with each id pattern filled in. A page added there and not to
- * CONSOLE_PAGES would open in the browser from the Mac app.
- */
+/** Routed paths from the routing code; each must be in CONSOLE_PAGES for the Mac app. */
 function routedPaths(): string[] {
   const paths = new Set<string>();
   for (const file of ["./App.tsx", "./artifacts-routes.ts"]) {

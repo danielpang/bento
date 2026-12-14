@@ -4,13 +4,7 @@ import { swarmTone, swarmWords } from "../swarm/status.js";
 import type { SwarmSummary } from "../swarm/types.js";
 import { DropdownMark } from "./DropdownMark.js";
 
-/**
- * A project's swarms in one switcher.
- *
- * The selected swarm keeps its completion ring in the trigger. The
- * menu puts creation first, then recent swarms and archived swarms.
- * Radix handles keyboard navigation, focus, and dismissing the menu.
- */
+/** A project's swarms in one switcher: create, then recent, then archived. */
 export function SwarmStrip({
   swarms,
   selectedId,
@@ -20,12 +14,7 @@ export function SwarmStrip({
 }: {
   swarms: SwarmSummary[];
   selectedId: string | null;
-  /**
-   * The open swarm's completion, as the page computed it. The list
-   * endpoint sends its own for every other item; this keeps the switcher
-   * and the header of the swarm you are actually looking at from
-   * disagreeing by a poll.
-   */
+  /** The open swarm's completion as the page computed it, so the two agree. */
   completionFor?: (swarm: SwarmSummary) => number;
   onSelect: (swarmId: string) => void;
   onNew: () => void;

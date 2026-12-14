@@ -31,34 +31,26 @@ import { shellQuote } from "./shell.js";
 import { checkoutStepFailure, checkoutSteps, type CheckoutStep } from "./checkout-steps.js";
 
 /**
- * One App for every sandbox this deployment creates. Development and
- * production pass different Modal environments, so the same feature id
- * does not collide across them.
+ * One App for all sandboxes. Development and production use different Modal
+ * environments, so ids do not collide.
  */
 export const MODAL_APP_NAME = "bento-sandboxes";
 
-/**
- * The account rejects anything outside 10s through 86400s. A multi-hour
- * agent run uses the top of that range. A larger value is refused
- * before a sandbox exists.
- */
+/** Modal rejects anything outside 10s through 86400s. */
 export const MODAL_SANDBOX_TIMEOUT_MS = 86_400_000;
 
 /** Hibernation images are kept for 30 days. An expired one clones fresh. */
 export const MODAL_SNAPSHOT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * How long a Modal sandbox stays up after a run finishes, before the
- * hibernation job snapshots it. Idle timeout is not this window: a
- * daemonized agent does not count as activity, so an idle timeout would
- * kill the sandbox during a deploy.
+ * How long a sandbox stays up after a run before hibernation snapshots it.
+ * Not an idle timeout, which a daemonized agent would not reset.
  */
 export const MODAL_WARM_WINDOW_MS = 5 * 60 * 1000;
 
 /**
- * One repository clone inside provision. The row is inserted only
- * after every clone finishes, so the orphan sweep's grace has to
- * outlast more than one of these.
+ * One repository clone. The row is inserted only after every clone, so the
+ * orphan sweep's grace must outlast several of these.
  */
 export const MODAL_REPO_PREPARE_TIMEOUT_MS = 10 * 60 * 1000;
 /** The toolchain check: a few stats and a CLI's `--version`. */
@@ -71,11 +63,8 @@ const CREATE_NAME_RETRY_MS = [2_000, 2_000];
 const LIFETIME_NOTICE_MS = 23 * 60 * 60 * 1000;
 
 /**
- * How long a stdin feeder may take to exit once its input is closed.
- * It exits as soon as EOF reaches it, so this only runs out when EOF
- * was lost. The command's own result never waits on the feeder longer
- * than this: before the bound, a lost EOF left exec's `finally` waiting
- * on the feeder forever, so even the command timeout could not end it.
+ * How long a stdin feeder may take to exit after its input closes. It only
+ * runs out when EOF was lost, and it bounds exec's `finally`.
  */
 export const MODAL_STDIN_DRAIN_MS = 30_000;
 
@@ -127,30 +116,22 @@ export interface ModalCreateParams {
 }
 
 /**
- * The slice of the Modal SDK the driver uses. Tests pass a fake.
- * Production builds one from modal@0.10.1 in modal-client.ts.
- * Tokens are an argument to that builder. This interface never sees them.
+ * The slice of the Modal SDK the driver uses. It never sees the tokens, which
+ * go to the builder in modal-client.ts.
  */
 export interface ModalApi {
   fromName(name: string): Promise<ModalBox | null>;
   create(image: ModalImageRef, params: ModalCreateParams): Promise<ModalBox>;
   imageFromId(id: string): Promise<ModalImageRef | null>;
   deleteImage(id: string): Promise<void>;
-  /**
-   * The toolchain image for this binary set. A failed build rejects.
-   * The caller must not start a sandbox when it does.
-   */
+  /** A failed build rejects, and the caller must not start a sandbox then. */
   toolchainImage(binaries: readonly string[]): Promise<ModalImageRef>;
   listRunning(): Promise<{ externalId: string; tags: Record<string, string> }[]>;
 }
 
 /**
- * Provision created a sandbox and could not stop it.
- *
- * The run's error stays the original failure. The executor marks a
- * hibernated row destroyed so the sweep can see the machine: that
- * row would otherwise count as live and the orphan would bill until
- * the 24 hour cap.
+ * Provision created a sandbox and could not stop it. The executor marks a
+ * hibernated row destroyed so the sweep can see the machine.
  */
 export class ModalProvisionLeak extends Error {
   readonly externalId: string;
@@ -199,11 +180,8 @@ export function toolchainDockerfile(binaries: readonly string[]): string[] {
 }
 
 /**
- * Hosts a restricted Modal sandbox may open.
- *
- * Empty means open egress, which is the default. A restricted run with
- * a host that cannot be named, or with no hosts at all, refuses.
- * Opening the network instead would ignore the organization's setting.
+ * Empty means open egress. A restricted run with no hosts, or one that cannot
+ * be named, refuses rather than opening the network.
  */
 export function modalOutboundAllowlist(spec: Pick<ProvisionSpec, "network" | "allowedHosts">): string[] | undefined {
   if (spec.network !== "restricted") return undefined;
@@ -244,17 +222,10 @@ function hostnameOf(value: string): string | null {
 }
 
 /**
- * Modal sandboxes. One machine per workspace, named `bento-<workspaceKey>`,
- * in the `bento-sandboxes` App.
- *
- * A card's key is its feature id, which is what every existing machine
- * is already named after. A swarm passes a key of its own.
- *
- * The agent is a daemon started by bento-exec. That process keeps
- * running after the server dies, and it does not count as Modal
- * activity, so idleTimeoutMs stays unset for the life of the sandbox.
- * The hibernation job and the nightly tag sweep are what stop billing.
- * The hard cap is 24 hours.
+ * One machine per workspace, named `bento-<workspaceKey>`. The agent is a
+ * bento-exec daemon that outlives the server and is not Modal activity, so
+ * idleTimeoutMs stays unset: the hibernation job and the nightly tag sweep
+ * stop billing, with a 24 hour hard cap.
  */
 export class ModalDriver implements SandboxDriver {
   provider = "modal" as const;
@@ -309,7 +280,7 @@ export class ModalDriver implements SandboxDriver {
     const say = async (message: string, step = false) => {
       await spec.onProgress?.(message, step ? { step: true } : undefined);
     };
-    // Short, and never the provider: see the sprite driver's first line.
+    // Short, and never names the provider.
     await say("Starting sandbox.", true);
     const acquireStarted = performance.now();
     const name = modalSandboxName(spec.workspaceKey);
@@ -335,8 +306,8 @@ export class ModalDriver implements SandboxDriver {
     }
     this.remembered.set(name, box);
     try {
-      // Stopped where the sprite stops it, before the caller records the
-      // machine, so the two providers' numbers mean the same thing.
+      // Stopped where the sprite stops it, so the two providers' numbers mean
+      // the same.
       reportProvisionPhase(spec, "acquire", acquireStarted);
       await spec.onAcquired?.({ externalId: name, provider: "modal", workdir: "/workspace", createdSandbox: created });
       const installStarted = performance.now();
@@ -375,9 +346,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Checks the image the toolchain would contain. No sandbox is started.
-   * A binary outside that set is not installed, which is a real "no"
-   * rather than an unanswered question.
+   * Checks the image's set without starting a sandbox. A binary outside it is
+   * a real "no".
    */
   async checkTools(binaries: readonly string[]): Promise<Record<string, boolean>> {
     const installed = new Set<string>(AGENT_BINARIES);
@@ -395,9 +365,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * The newest directory for argv[0]. `exit` already written means the
-   * process ended while nobody was attached, which is conclusive.
-   * Output is read from byte 0. There is no SDK reattach.
+   * The newest directory for argv[0], read from byte 0. `exit` already
+   * written means the process ended while nobody was attached.
    */
   async attach(
     handle: SandboxHandle,
@@ -429,10 +398,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Puts the workspace directory back. The snapshot is a directory
-   * image, so mountImage replaces that path on a running sandbox and
-   * leaves the rest of the filesystem alone. A machine that has
-   * already stopped is started again, then mounted the same way.
+   * The snapshot is a directory image, so mountImage replaces only the
+   * workspace path. A stopped machine is started first.
    */
   async restore(handle: SandboxHandle, snapshotId: string): Promise<void> {
     const api = await this.api();
@@ -440,10 +407,8 @@ export class ModalDriver implements SandboxDriver {
     if (!image) throw new Error("snapshot image is gone");
     let box = await this.runningBox(api, handle.externalId);
     if (!box) {
-      // The same allowlist provision would have sent. Restricted with
-      // no hosts throws here, before a sandbox exists. Tags are what
-      // the sweep matches, so a machine booted this way is not an
-      // unnamed orphan hiding behind a hibernated row.
+      // The allowlist provision would have sent. The tags are what the sweep
+      // matches, so this machine is not an unnamed orphan.
       const allowlist = modalOutboundAllowlist({
         ...(handle.network ? { network: handle.network } : {}),
         ...(handle.allowedHosts ? { allowedHosts: handle.allowedHosts } : {}),
@@ -462,15 +427,10 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Starts a hibernated machine again under its own name, from the
-   * newest image of its workspace: the exit snapshot of the stopped
-   * box when this process can still see one, else the hibernation
-   * image on the row. Never a fresh toolchain image, because the
-   * caller wants the branches that only the snapshot holds.
-   *
-   * The network is the one provision would have given it, for the
-   * reason restore takes it: the next run in the warm window reuses
-   * this machine as it is.
+   * Boots a hibernated machine from its exit snapshot, else the row's
+   * hibernation image. Never a fresh toolchain image, which lacks the
+   * branches. Gets the network provision would give it, because the next run
+   * reuses it.
    */
   async wake(
     handle: SandboxHandle,
@@ -503,8 +463,7 @@ export class ModalDriver implements SandboxDriver {
     }
     this.remembered.set(handle.externalId, box);
     if (image.imageId === handle.imageRef) return { booted: true };
-    // Booted from the exit snapshot, which supersedes the stored
-    // image. The row records the new one, and the old one is nobody's.
+    // The exit snapshot supersedes the stored image, which is now nobody's.
     if (handle.imageRef) await api.deleteImage(handle.imageRef).catch(() => {});
     return { booted: true, imageRef: image.imageId };
   }
@@ -529,9 +488,8 @@ export class ModalDriver implements SandboxDriver {
       'if ! git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then base="origin/$base"; fi',
       'base_sha=$(git merge-base "$base" HEAD 2>/dev/null || git rev-parse "$base^{commit}")',
       'head_sha=$(git rev-parse "HEAD^{commit}")',
-      // A landing snapshot has to carry every object the trusted
-      // checkout will need. An incremental bundle is enough when the
-      // reader already has the base, which is the publish path.
+      // A landing bundle must carry every object. An incremental one is
+      // enough when the reader has the base (publish).
       ...(options.selfContained ? [] : ['if [ "$base_sha" = "$head_sha" ]; then exit 3; fi']),
       // HEAD, not the branch name. The checkout fetches whichever
       // ref the bundle lists. See fetchStartBundleCommand.
@@ -555,12 +513,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Fast-forwards a branch held only inside this sandbox after the
-   * server has reconciled a worker bundle in a disposable checkout.
-   *
-   * The same compare-and-swap the host landing path gets from
-   * `git merge --ff-only`: the branch, a clean tree, and the exact old
-   * head, then a fast-forward. Never a force.
+   * Compare-and-swap like `git merge --ff-only`: the branch, a clean tree and
+   * the exact old head, then a fast-forward. Never a force.
    */
   async importRepository(
     handle: SandboxHandle,
@@ -615,14 +569,10 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Snapshot, then stop, unless `finish` says a run has taken the machine.
-   *
-   * `finish` runs after the snapshot and calls `apply` to terminate.
-   * The hibernation job holds the workspace lock across `apply`, so a
-   * start that arrives during the snapshot does not lose its sandbox,
-   * and a start that arrives after the lock waits until the machine
-   * is already stopped. A missing exit snapshot is a fresh clone: the
-   * previous image id is not returned.
+   * Snapshot, then stop, unless `finish` says a run took the machine. The
+   * hibernation job holds the workspace lock across `apply`, so a start
+   * during the snapshot keeps its sandbox. A missing exit snapshot returns no
+   * image: a fresh clone.
    */
   async hibernate(
     handle: SandboxHandle,
@@ -672,9 +622,9 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * True when the named sandbox is running, or the hibernation image
-   * still resolves. A lookup that fails for any other reason is thrown:
-   * "gone" would let a reaper mark a machine destroyed while it bills.
+   * Running, or the hibernation image still resolves. Any other lookup
+   * failure throws: "gone" would let a reaper mark a billing machine
+   * destroyed.
    */
   async exists(handle: SandboxHandle): Promise<boolean> {
     const api = await this.api();
@@ -715,8 +665,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   private async createNamed(api: ModalApi, image: ModalImageRef, params: ModalCreateParams): Promise<ModalBox> {
-    // idleTimeoutMs is never set. A daemonized agent does not reset it,
-    // and a dropped follow exec would idle-kill the sandbox within a minute.
+    // Never set: a daemonized agent does not reset it, and a dropped follow
+    // exec would idle-kill the sandbox.
     delete params.idleTimeoutMs;
     let last: unknown;
     for (let attempt = 0; attempt <= CREATE_NAME_RETRY_MS.length; attempt++) {
@@ -733,8 +683,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * `terminate` returns while the name still polls as running. The next
-   * provision would reuse that machine and exec into the shutdown.
+   * `terminate` returns while the name still polls as running, and the next
+   * provision would exec into the shutdown.
    */
   private async stop(box: ModalBox): Promise<void> {
     if ((await box.poll().catch(() => null)) !== null) return;
@@ -769,10 +719,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * A dead sandbox this process can still see, including one `fromName`
-   * returns whose `poll` is already an exit. A running sandbox is not
-   * dead. `fromName` usually returns nothing for a stopped machine, so
-   * the box remembered at create is the one that can answer.
+   * `fromName` usually returns nothing for a stopped machine, so the box
+   * remembered at create is the one that can answer.
    */
   private async deadBox(api: ModalApi, name: string): Promise<ModalBox | null> {
     const found = (await api.fromName(name)) ?? this.remembered.get(name) ?? null;
@@ -787,9 +735,8 @@ export class ModalDriver implements SandboxDriver {
     name: string,
     say: (message: string, step?: boolean) => Promise<void>,
   ): Promise<{ image: ModalImageRef; recordedImageRef?: string | null }> {
-    // An exit snapshot is the workspace after the last stored image.
-    // It wins over that older id. A failure here is a fresh clone:
-    // restoring the older id would call it the latest workspace.
+    // The exit snapshot is newer than the stored image. If it fails, clone
+    // fresh: the older id is not the latest workspace.
     const exit = await this.exitSnapshot(name, say);
     if (exit && "image" in exit) {
       return { image: exit.image, recordedImageRef: exit.image.imageId };
@@ -813,9 +760,6 @@ export class ModalDriver implements SandboxDriver {
 
   private async toolchain(api: ModalApi, spec: ProvisionSpec): Promise<ModalImageRef> {
     try {
-      // The pipeline's whole set when the caller named one: an image is
-      // built once per set and cached, so the wider one costs a new
-      // card nothing and spares its later stages an install.
       return await api.toolchainImage(spec.imageAgentBinaries ?? spec.agentBinaries ?? AGENT_BINARIES);
     } catch (err) {
       throw err instanceof Error ? err : new Error("toolchain image build failed");
@@ -871,9 +815,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Stop a running sandbox and return the image to store.
-   * A machine that is already gone, with no exit snapshot, stores
-   * nothing: the caller clears the previous image id.
+   * A machine already gone with no exit snapshot stores nothing, and the
+   * caller clears the previous image id.
    */
   private async commitHibernation(
     handle: SandboxHandle,
@@ -998,9 +941,8 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * The toolchain image is cached by CLI set, not by this script, so a
-   * running sandbox can still have the copy it was built with. The
-   * daemon has to be the one this process follows.
+   * The image is cached by CLI set, not by this script, so a running sandbox
+   * can hold an older bento-exec.
    */
   private async installExec(box: ModalBox): Promise<void> {
     if (this.execInstalled.has(box.sandboxId)) return;
@@ -1015,24 +957,9 @@ export class ModalDriver implements SandboxDriver {
   }
 
   /**
-   * Makes the workspace directory and sees that this run's CLI is in
-   * the machine. Answers whether an installer ran.
-   *
-   * The image a machine was made from carries the agents its card's
-   * pipeline named that day. A machine outlives that answer: a stage's
-   * agent is changed, a person starts a run with another one, or the
-   * workspace is restored from a snapshot of an older image, and the
-   * run died at spawn with the shell's "not found" because nothing
-   * here ever looked. So the check a sprite runs is run here too, in
-   * the exec that made the directory anyway, and a CLI it names is
-   * installed in place by the same script the image was built with. A
-   * later hibernation snapshot keeps it.
-   *
-   * Never on a locked network, where no installer is reachable and the
-   * attempt would only spend the retries: that machine keeps what its
-   * image has. And never the reason a provision fails. A CLI that
-   * could not be installed is said in the transcript and reported, as
-   * on a sprite, and the next run tries again.
+   * Makes the workspace directory and installs this run's CLI when the
+   * machine lacks it. Answers whether an installer ran. Never on a locked
+   * network, and never the reason a provision fails.
    */
   private async prepareAgentTools(
     box: ModalBox,
@@ -1046,12 +973,8 @@ export class ModalDriver implements SandboxDriver {
       return false;
     }
     /**
-     * The check is extra work this exec did not use to carry, and it
-     * runs the CLIs' own `--version`. So it cannot be what fails a
-     * provision: one that throws or runs out of time is read as a
-     * machine that said nothing, and the directory, which is all this
-     * exec was ever required to do, is made on its own. That call
-     * fails the provision when it fails, as it always did.
+     * A check that throws or times out is read as a machine that said
+     * nothing, and the directory is made on its own.
      */
     let checkOutput = "";
     try {

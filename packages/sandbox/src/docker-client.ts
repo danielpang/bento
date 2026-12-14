@@ -4,10 +4,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 /**
- * Socket locations used by the common Docker runtimes on macOS and
- * Linux, in probe order. dockerode only looks at /var/run/docker.sock,
- * so OrbStack, Colima, and Rancher Desktop users would otherwise get
- * ECONNREFUSED even though `docker ps` works for them.
+ * In probe order. dockerode only looks at /var/run/docker.sock, which
+ * OrbStack, Colima and Rancher Desktop do not use.
  */
 function candidateSockets(): string[] {
   const home = homedir();
@@ -20,17 +18,12 @@ function candidateSockets(): string[] {
   ];
 }
 
-/** The socket this machine's Docker is listening on, if one is found. */
 export function resolveDockerSocket(): string | null {
   return candidateSockets().find((socket) => existsSync(socket)) ?? null;
 }
 
-/**
- * Creates a Docker client, honouring DOCKER_HOST first and otherwise
- * probing the known runtime sockets.
- */
+/** Honours DOCKER_HOST, otherwise probes the known runtime sockets. */
 export function createDockerClient(): Docker {
-  // DOCKER_HOST wins: dockerode parses it natively.
   if (process.env.DOCKER_HOST) return new Docker();
   const socketPath = resolveDockerSocket();
   return socketPath ? new Docker({ socketPath }) : new Docker();

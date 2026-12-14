@@ -1,17 +1,8 @@
 /**
- * Writes every email to disk so it can be opened in a browser.
- *
- * Emails are the one part of the product nobody sees while building
- * it: they are sent from a code path that needs SMTP, an invitation,
- * and a second account, and the reward for all that setup is one look
- * in one client. So this renders all of them from the same functions
- * the server calls, with no mailer and no database in the way.
- *
- *   pnpm --filter @bento/server preview:email
- *
- * A browser is not a mail client, so this proves layout and copy, not
- * that Outlook agrees. Send a real one before trusting a change to the
- * table structure.
+ * Writes every email to disk, rendered by the functions the server calls,
+ * with no mailer or database. Run: pnpm --filter @bento/server preview:email.
+ * A browser is not a mail client: send a real one before trusting a change to
+ * the table structure.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -69,9 +60,8 @@ const samples: { name: string; message: Message }[] = [
   },
   {
     /**
-     * A notice from the cloud module. The copy for these lives in that
-     * repository, so this is a representative one: what it is here for
-     * is the envelope, which is this repository's.
+     * A representative cloud module notice. Its copy lives in that
+     * repository. The envelope is this one's.
      */
     name: "usage-notice",
     message: noticeMessage({
@@ -111,8 +101,7 @@ async function main(): Promise<void> {
   for (const sample of samples) {
     const { subject, html, text } = sample.message;
     await writeFile(path.join(outDir, `${sample.name}.html`), html ?? "", "utf8");
-    // The plain text half is half the email, and the half that is
-    // easiest to break without noticing.
+    // The plain text half too.
     await writeFile(path.join(outDir, `${sample.name}.txt`), `Subject: ${subject}\n\n${text}\n`, "utf8");
     console.log(`${sample.name.padEnd(16)} ${subject}`);
   }

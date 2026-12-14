@@ -1,10 +1,8 @@
 import type { AskQuestion } from "./adapter.js";
 
 /**
- * The questions in an AskUserQuestion-shaped input, `{ questions: [{
- * question, header?, multiSelect?, options: [{ label, description? }] }] }`,
- * keeping only well formed ones. Claude Code's tool takes this shape,
- * and Bento's ask_user tool for pi was written to take the same.
+ * Well formed questions from an AskUserQuestion-shaped input, the shape
+ * Claude Code's tool and Bento's pi ask_user share.
  */
 export function readAskQuestions(input: unknown): AskQuestion[] {
   const list = (input as { questions?: unknown } | undefined)?.questions;

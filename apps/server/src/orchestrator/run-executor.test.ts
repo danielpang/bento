@@ -90,13 +90,7 @@ test("adapter environment reaches the agent process with credential precedence",
   );
 });
 
-/**
- * Every string below is what pool 1.0.16 actually printed: the first
- * two against Poolside-hosted inference with a refused key, the next
- * against an OpenAI-compatible endpoint answering 401 and 404, and the
- * last against a run that simply worked. Written from captures rather
- * than from the docs, because the docs describe none of them.
- */
+/** Every string below is what pool 1.0.16 actually printed, from captures. */
 test("a key pool cannot use names the key, wherever the refusal came from", () => {
   const platform = poolFailureAdvice(
     "403 Forbidden: please check the api-key you provided: encountered unexpected error",
@@ -104,9 +98,8 @@ test("a key pool cannot use names the key, wherever the refusal came from", () =
   assert.match(platform ?? "", /Replace POOLSIDE_API_KEY under Model provider keys/);
   const compatible = poolFailureAdvice("401 Unauthorized: Incorrect API key provided: encountered unexpected error");
   assert.match(compatible ?? "", /Replace POOLSIDE_API_KEY/);
-  // The same advice for a key that is missing from the sandbox rather
-  // than refused by the endpoint: pool cannot tell them apart, and the
-  // fix is the same screen either way.
+  // Pool cannot tell a missing key from a refused one, and the fix is the
+  // same.
   assert.match(poolFailureAdvice("no auth token provided") ?? "", /Replace POOLSIDE_API_KEY/);
 });
 
@@ -120,9 +113,8 @@ test("a model the endpoint does not serve names the model and where to change it
   );
   assert.match(advice ?? "", /pool could not run the model laguna-xl-9\./);
   assert.match(advice ?? "", /Change the model on this agent under Agents, then run again\./);
-  // Deliberately a different sentence from the key one: "no key" and
-  // "wrong model" have different fixes, and one auth-shaped message
-  // for both hides the case where the credentials are correct.
+  // Deliberately a different sentence: "no key" and "wrong model" have
+  // different fixes.
   assert.doesNotMatch(advice ?? "", /POOLSIDE_API_KEY/);
 });
 
@@ -253,10 +245,6 @@ test("text-mode adapters do not announce launch on their first event", () => {
   assert.equal(announcesLaunchOnFirstEvent({ stdoutMode: undefined }), true);
 });
 
-/**
- * Thenable drizzle chain for captureRunFinished: the one select it
- * issues resolves to the canned row, join and all.
- */
 function dbReturning(rows: unknown[]) {
   const obj: Record<string, unknown> = {};
   const next = () => obj;
@@ -289,7 +277,6 @@ const FINISHED_ROW = {
   agentProfileId: "profile-1",
   harness: "claude-code",
   model: "claude-opus-5",
-  // Both parents are read, and only the run's own board fills one in.
   featureOrganizationId: "org-1",
   featureProjectId: "project-1",
   swarmOrganizationId: null,

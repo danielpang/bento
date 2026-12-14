@@ -1,62 +1,28 @@
 /*
- * Bento console.
- *
- * Status hues are reserved words: blue means running, green succeeded,
- * coral failed, gold gated. The brand hue (orange) sits deliberately
- * outside that set so an interactive control never reads as a state.
- * The gate is gold rather than amber for exactly that reason: amber
- * neighboured the orange accent too closely to stay a reserved word.
+ * Bento console. Status hues are reserved: blue running, green succeeded,
+ * coral failed, gold gated. The brand orange sits outside that set.
  */
 :root {
-  /*
-   * This palette is dark, and the browser has to be told so. Without
-   * it the UA renders its own furniture light: scrollbars, form control
-   * interiors, and the system colours that unstyled elements fall back
-   * to. A card title was resolving to `buttontext`, which is black,
-   * giving 1.3:1 against the card behind it.
-   */
+  /* Without this the UA draws scrollbars, form controls and system colours light. */
   color-scheme: dark;
 
-  /*
-   * A warm near-black, not a blue one. The neutrals carry a slight
-   * amber cast so the orange brand sits inside the palette instead of
-   * fighting a cool navy for the same eye. Same three-plane structure
-   * as before: page, panel, raised panel, each one step lighter.
-   */
+  /* Warm near-black neutrals. Three planes: page, panel, raised panel. */
   --bg: #0e0d0b;
   --panel: #161411;
   --panel-raised: #1d1b17;
   --line: #2a2722;
   --line-bright: #3d392f;
-  /*
-   * The edge of a control you type into, which is a different job from
-   * a divider. WCAG puts a 3:1 floor on the visual information needed
-   * to identify a component, and an input here is --bg inside a
-   * --panel card: the fill alone says nothing, so the border is the
-   * only thing saying where the field is. This is the quietest value
-   * on the warm ramp that clears 3:1 against the page (3.45), a card
-   * (3.27), and a raised card (3.06) alike.
-   */
+  /* A field's border must clear 3:1: 3.45 on the page, 3.27 card, 3.06 raised card. */
   --field-line: #6d6759;
   --text: #ededed;
   --text-dim: #a8a49b;
-  /*
-   * The small-text floor is 4.5:1 and this is not decoration: it
-   * carries every field label, the lane counts, and "no agent
-   * assigned". 4.75 on a raised panel, 5.08 on a card, 5.36 on the
-   * page. Quiet is the intent, unreadable was not.
-   */
+  /* Small-text floor is 4.5:1: 4.75 on a raised panel, 5.08 card, 5.36 page. */
   --text-faint: #8b867c;
 
   --brand: #ff8a3d;
-  /*
-   * Ambient wash at the top of the page. The entrance screens used to
-   * be the only place it appeared; it now lives on the page itself, at
-   * a strength you notice without being able to point at a gradient.
-   */
+  /* Ambient wash at the top of the page. */
   --glow: color-mix(in srgb, var(--brand) 9%, transparent);
-  /* Text sitting on a brand or failed fill. Dark ink here; the light
-     theme flips it to white because its fills are deeper. */
+  /* Text on a brand or failed fill. The light theme flips it to white. */
   --on-brand: #0e0d0b;
   --on-danger: #0e0d0b;
 
@@ -69,8 +35,7 @@
   --shadow-1: rgba(0, 0, 0, 0.25);
   --shadow-2: rgba(0, 0, 0, 0.45);
   --backdrop: rgba(10, 9, 7, 0.66);
-  /* Most provider marks are near black, which vanishes on a dark
-     background, so they are lightened rather than recoloured. */
+  /* Provider marks are near black, so they are lightened on dark. */
   --logo-filter: invert(1) grayscale(1) brightness(1.6);
 
   --mono: "Geist Mono", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
@@ -83,10 +48,9 @@
 }
 
 /*
- * Light theme. Same hue names, deeper values: every status colour was
- * checked at 4.5:1 or better against the page, the panel, and a raised
- * panel. The default follows the system; the topbar toggle pins it and
- * index.html applies the stored choice before first paint.
+ * Light theme: same hue names, deeper values, status colours at 4.5:1 or
+ * better. The topbar toggle pins it; index.html applies the stored choice
+ * before first paint.
  */
 :root[data-theme="light"] {
   color-scheme: light;
@@ -96,8 +60,7 @@
   --panel-raised: #ffffff;
   --line: #e2dfd8;
   --line-bright: #c9c4b9;
-  /* Same floor, measured against this theme's own surfaces:
-     3.51 on the page, 3.73 on a card, 3.97 on a raised card. */
+  /* Same 3:1 floor: 3.51 on the page, 3.73 on a card, 3.97 on a raised card. */
   --field-line: #877f6f;
   --text: #1d1a14;
   --text-dim: #575145;
@@ -118,19 +81,11 @@
   --shadow-2: rgba(29, 26, 20, 0.22);
   --backdrop: rgba(29, 26, 20, 0.4);
   --logo-filter: grayscale(1);
-  /* The same wash, quieter: a deep burnt orange at 9% on a pale ground
-     reads as a stain rather than as light. */
+  /* The same wash, quieter: 9% on a pale ground reads as a stain. */
   --glow: color-mix(in srgb, var(--brand) 5%, transparent);
 }
 
-/*
- * The original palette, kept as a pinned choice. Same structure as the
- * warm dark theme, cool navy instead: these are the values the console
- * shipped with before the neutrals went warm, and every one of them
- * was contrast-checked against this palette's own surfaces when it was
- * the default. Only an explicit choice reaches it; "System" resolves
- * to the warm pair.
- */
+/* The original cool navy palette. Only an explicit choice reaches it. */
 :root[data-theme="navy"] {
   color-scheme: dark;
 
@@ -152,12 +107,7 @@
   --backdrop: rgba(6, 9, 15, 0.66);
 }
 
-/*
- * Accent choices, from the Settings panel. Orange is the default and
- * needs no attribute; each alternative carries a per-theme value so it
- * keeps 4.5:1 on both palettes. The gate stays gold in every accent:
- * a reserved word does not change meaning when the brand changes.
- */
+/* Accents: each carries a per-theme value to keep 4.5:1. The gate stays gold. */
 :root[data-accent="magenta"] {
   --brand: #ee5396;
 }
@@ -185,17 +135,7 @@ body,
   margin: 0;
 }
 
-/*
- * The document never scrolls: every screen is an .app shell exactly as
- * tall as the viewport, and the board, the swarm page and the drawers
- * each scroll inside themselves. So a drag that lands on chrome rather
- * than a scroller (the bottom bar, the topbar) has nothing to move but
- * the page, and on iOS that rubber-banded the whole shell up and left
- * a screen of empty background under Contact and Changelog.
- *
- * None on the root stops that bounce. The inner scrollers keep theirs,
- * and their own `contain` already keeps a drag from chaining out here.
- */
+/* The document never scrolls; .app scrolls inside. None stops iOS rubber-banding. */
 html,
 body {
   overscroll-behavior: none;
@@ -209,17 +149,11 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  /* Own stacking, so the wash can sit behind the page without falling
-     through to the canvas and disappearing. */
+  /* Own stacking context, so the wash sits behind the page, not the canvas. */
   isolation: isolate;
 }
 
-/*
- * The brand wash, fixed to the viewport so a long settings page does
- * not scroll it away. Pointer-events none, and behind every descendant:
- * opaque lanes and cards keep their own fill, and anything transparent
- * (the topbar, page padding, the entrance screens) lets it show.
- */
+/* The brand wash, fixed to the viewport, behind every descendant. */
 body::before {
   content: "";
   position: fixed;
@@ -231,9 +165,7 @@ body::before {
 
 button {
   font: inherit;
-  /* Inherited, not defaulted. A button does not take its colour from
-     the page, so any button without an explicit one (a card is a
-     button) would otherwise render in the UA's own text colour. */
+  /* Inherited: a button (a card is one) otherwise takes the UA's text colour. */
   color: inherit;
   cursor: pointer;
 }
@@ -243,14 +175,11 @@ button {
   outline-offset: 2px;
 }
 
-/* Selected text carries the brand, quietly. */
 ::selection {
   background: color-mix(in srgb, var(--brand) 30%, transparent);
 }
 
-/* Overlay-thin scrollbars, in the palette. The board, the transcript
-   and the drawer all scroll; the default gutter is the one piece of
-   chrome the tokens could not otherwise reach. */
+/* Overlay-thin scrollbars, in the palette. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--line-bright) transparent;
@@ -265,25 +194,7 @@ button {
   color: var(--text-faint);
 }
 
-/*
- * The name of something you type into, as opposed to the name of a
- * region.
- *
- * One class was doing both jobs. Tracked-out uppercase is right over a
- * lane count or above the drawer's ACTIONS and CHANGES rules, where it
- * reads as instrumentation. Over a text field it reads as an
- * enterprise form, which is exactly what it was doing on the sign-in
- * screen before that page was rewritten.
- *
- * A direct child of .field is the test, and it draws the line where it
- * belongs: every label in the agent editor, the stage editor, the
- * dialogs, the repository panel and the credentials panel is one,
- * while the drawer's four section rules have no .field around them and
- * keep the instrument voice untouched.
- *
- * The tracking goes with the uppercase. Letter-spacing that opens up
- * capitals makes lowercase look broken.
- */
+/* A field's own label: no tracked-out uppercase. Region labels keep it. */
 .field > .label {
   letter-spacing: 0.02em;
   text-transform: none;
@@ -297,9 +208,7 @@ button {
   height: 100dvh;
 }
 
-/* Chrome on the page itself, hairline below: the board slab stays the
-   only panel on screen, so the three planes read page, lane, card
-   rather than starting one plane up. */
+/* Chrome on the page itself, hairline below. */
 .topbar {
   display: flex;
   align-items: center;
@@ -307,19 +216,12 @@ button {
   padding: 0 24px;
   height: 52px;
   border-bottom: 1px solid var(--line);
-  /* Transparent so the page wash reads at the top, the way it does on
-     the entrance screens this bar used to cover. */
+  /* Transparent so the page wash reads at the top. */
   background: transparent;
   flex-shrink: 0;
 }
 
-/*
- * The wordmark. The glyph is a bento box: four compartments of uneven
- * size on their own plate, drawn as an inline SVG in BrandLockup so it
- * stays byte-identical to favicon.svg instead of being approximated a
- * second time in CSS. Sans against the mono chrome around it, so the
- * name reads as a name, not as another label.
- */
+/* The wordmark. The glyph is an inline SVG in BrandLockup, matching favicon.svg. */
 .brand {
   display: inline-flex;
   align-items: center;
@@ -339,9 +241,7 @@ button {
   display: block;
 }
 
-/* The entrance screens, where the mark is the page's own heading
-   rather than a corner of the chrome. The mark scales as one piece,
-   so there is nothing to retune here beyond its size. */
+/* The entrance screens, where the mark is the page's heading. */
 .brand-lg {
   font-size: 20px;
   gap: 10px;
@@ -389,31 +289,19 @@ button {
   flex: 1;
 }
 
-/*
- * The board's tools, and the chrome that follows them. Replaced by the
- * hamburger below 720px; see the narrow-screen block.
- *
- * A real flex container rather than `display: contents`, which would
- * have laid the buttons out identically and been the tidier rule.
- * Browsers have shipped `display: contents` removing an element from
- * the accessibility tree, and this one is a landmark carrying a name.
- * The gap repeats the topbar's so the row is unchanged either way.
- */
+/* Real flex, not `display: contents`, which can drop a landmark from the a11y tree. */
 .topbar-nav {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-/* Project context comes first; its navigation and tools sit below it.
-   Both rows keep the same DOM and keyboard order on smaller screens. */
+/* Project context first; navigation and tools below. DOM order is unchanged. */
 .workspace-nav .brand {
   margin-right: 12px;
 }
 
-/* Brand and the project picker travel together. Settings and Sign out
-   travel together too, so a narrow screen can place each cluster
-   without splitting one button onto a line of its own. */
+/* Brand and picker travel together, as do Settings and Sign out. */
 .workspace-identity,
 .workspace-actions {
   display: flex;
@@ -421,8 +309,7 @@ button {
   gap: 20px;
 }
 
-/* Shrink the project name before the row overflows. The brand stays
-   intact: only the picker, which already ellipsizes, gives up width. */
+/* Shrink the project name before the row overflows; the brand stays intact. */
 .workspace-identity {
   flex: 0 1 auto;
   min-width: 0;
@@ -448,13 +335,7 @@ button {
 .workspace-toolbar a[aria-current="page"]::after {
   content: "";
   position: absolute;
-  /*
-   * The tab is 36px so the row is an easy target, and the label sits
-   * in the middle of that. A line on the control's lower edge would
-   * land about a line below the word. This keeps the mark a few
-   * pixels under the label. The 14px inset matches the padding, so
-   * the bar is as wide as the word.
-   */
+  /* The live mark sits just under the label; the 14px inset matches the padding. */
   left: 14px;
   right: 14px;
   top: calc(50% + 1.1em);
@@ -490,17 +371,14 @@ button {
   max-width: min(420px, 40vw);
 }
 
-/* Inset on both sides, so the hover fill does not sit flush against
-   "Project" or against the mark. The negative margin keeps the label
-   where it was when nothing is hovered. */
+/* Inset so the hover fill is not flush; the negative margin keeps the label put. */
 .workspace-nav .picker-trigger {
   background: transparent;
   border-color: transparent;
   padding: 2px 10px;
   margin-left: -10px;
   gap: 12px;
-  /* The margin shrinks the wrapper by as much, so the name would be cut
-     10px short of the room it has. */
+  /* The margin shrinks the wrapper, so give the 10px back. */
   max-width: calc(100% + 10px);
 }
 
@@ -548,9 +426,7 @@ button {
   width: clamp(220px, 24vw, 320px);
 }
 
-/* Hidden from sight, kept for a screen reader. Position rather than
-   display: none, which would take the element out of the accessibility
-   tree along with the live region announcement it exists to carry. */
+/* Not display: none, which would drop its live region from the a11y tree. */
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -563,13 +439,7 @@ button {
   border: 0;
 }
 
-/*
- * The board's search.
- *
- * Built as a field rather than as an .input with an icon beside it: the
- * magnifier and the clear button sit inside the border, so the whole
- * thing reads as one control and clicking anywhere in it starts typing.
- */
+/* The board's search: icon and clear button sit inside the border. */
 .search {
   display: flex;
   align-items: center;
@@ -594,12 +464,7 @@ button {
   flex: none;
 }
 
-/*
- * The input itself carries no border of its own: the wrapper is the
- * field. `appearance: none` because a type="search" is a platform
- * widget in WebKit, and it arrives with a cancel button of its own
- * drawn in the system's colours next to ours.
- */
+/* The wrapper is the field. WebKit's type="search" draws its own cancel button. */
 .search-input {
   appearance: none;
   flex: 1;
@@ -648,15 +513,13 @@ button {
   }
 }
 
-/* The hamburger. Absent until the row it replaces is gone, so the two
-   are never on screen at once saying the same thing twice. */
+/* The hamburger. Absent until the row it replaces is gone. */
 .nav-menu-trigger {
   display: none;
   padding: 6px 8px;
 }
 
-/* Wider than the project menu's floor: these are labels, not names
-   that need room to be long. */
+/* Wider than the project menu's floor. */
 .nav-menu {
   min-width: 190px;
 }
@@ -674,30 +537,9 @@ select,
 }
 
 /*
- * A select that belongs to this interface.
- *
- * Keyed to the element, not just the class. Eleven of the console's
- * nineteen dropdowns carried `.input` instead of `.select` and so drew
- * the platform widget: a different arrow per OS, jammed against the
- * right edge, next to eight that looked like ours. Which one you got
- * depended on the class whoever wrote the field happened to pick.
- *
- * `select.input` is listed as well as `select`: the shared field rule
- * matches those through `.input`, which outranks a bare element
- * selector, and its `padding` and `background` shorthands would
- * otherwise undo both the room on the right and the chevron itself.
- *
- * Nothing ever reset `appearance`, so every dropdown in the console was
- * drawing the platform widget: a grey bevelled arrow on macOS, a
- * different one elsewhere, neither of them ours and both of them dated.
- * The mark is the console's one dropdown mark (`DropdownMark`), a pair
- * of chevrons, drawn here as a background because a select has no
- * children. It sits as far in from the right edge as the value does
- * from the left, and the field keeps room for it so a long value never
- * runs under it.
- *
- * The colour is baked into the data URI because a background image
- * cannot read currentColor, which is why each theme states its own.
+ * Every select draws the console's chevron (`DropdownMark`). `select.input`
+ * is listed because `.input` outranks `select`. A background image cannot
+ * read currentColor, so each theme states its own colour.
  */
 select,
 select.input,
@@ -705,9 +547,7 @@ select.input,
   appearance: none;
   -webkit-appearance: none;
   padding-right: 34px;
-  /* The padding alone is not enough: Chromium lets a value too long
-     for the field slide under it, over the chevron. Ellipsis at the
-     content edge keeps the mark visible however long the value is. */
+  /* Chromium lets a long value slide over the chevron; ellipsis prevents it. */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -739,11 +579,7 @@ select.input,
   box-sizing: border-box;
 }
 
-/*
- * For the fields someone composes in rather than fills in. A card's
- * title and description are written once and read by an agent, so they
- * get room to be written properly.
- */
+/* For fields someone composes in: a card's title and description. */
 .input-lg {
   font-size: 14px;
   padding: 9px 12px;
@@ -753,9 +589,7 @@ select.input,
 .textarea-grow {
   resize: vertical;
   min-height: 96px;
-  /* Height is also set from script as the text grows; this is the
-     ceiling, past which the field scrolls rather than pushing the
-     dialog's buttons off screen. */
+  /* The ceiling for the script-set height; past it the field scrolls. */
   max-height: 320px;
 }
 
@@ -769,10 +603,7 @@ select.input,
   font-size: 12px;
   transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
   font-weight: 500;
-  /* Seven controls in the console are anchors wearing this class,
-     because they navigate rather than act: Team and the settings gear
-     in the topbar among them. Without this they keep the browser's
-     underline and read as the one odd item in a row of buttons. */
+  /* Anchors wearing .btn drop the browser's underline. */
   text-decoration: none;
 }
 
@@ -800,8 +631,7 @@ select.input,
   font-weight: 600;
 }
 
-/* Reserved for an action that discards work, so it reads as a state
-   rather than as the brand. */
+/* Reserved for an action that discards work. */
 .btn-danger {
   background: var(--failed);
   border-color: var(--failed);
@@ -809,16 +639,7 @@ select.input,
   font-weight: 600;
 }
 
-/*
- * A filled button darkens its own fill on hover.
- *
- * Without this the generic `.btn:hover` above wins on specificity and
- * repaints the fill with --line, a pale grey, while the label stays the
- * --on-brand white the fill was chosen for: white on a pale grey is 1.4:1,
- * so the primary action of every screen became the least readable
- * thing on it the moment the cursor arrived. Mixing toward --text keeps
- * the hue and moves it in the same direction on both themes.
- */
+/* Darkens its own fill on hover; the generic `.btn:hover` would leave 1.4:1. */
 @media (hover: hover) {
   .btn-primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--brand) 85%, var(--text));
@@ -831,10 +652,7 @@ select.input,
   }
 }
 
-/* A button that owns its line: the whole width, one height, its mark
-   and its label centred together. Every control on an auth card is one
-   of these, because a stack of buttons that each measure themselves
-   makes the card look assembled from spare parts. */
+/* Full width, one height, mark and label centred: every auth card control. */
 .btn-block {
   display: flex;
   align-items: center;
@@ -856,18 +674,7 @@ select.input,
   color: var(--text-dim);
 }
 
-/*
- * The icon-only control in the topbar.
- *
- * Below `.btn` on purpose. Both selectors weigh the same, so anything
- * this sets that `.btn` also sets has to come after it or it silently
- * does nothing, which is what happened to an earlier padding here.
- *
- * The visual box stays the size `.btn` gives it, because a taller
- * gear would be the one control breaking the row's rhythm. The
- * clickable region is what grows: the pseudo-element takes the hit
- * area past the 44x44 floor without moving a pixel of what is drawn.
- */
+/* Must stay below `.btn` (equal weight). The pseudo-element grows the hit area. */
 .settings-gear,
 .icon-button {
   position: relative;
@@ -886,9 +693,7 @@ select.input,
   inset: -7px -1px;
 }
 
-/* Text that acts, inside a sentence. The stacked ghost buttons this
-   replaces read as three equal choices, which put "I forgot my
-   password" at the same weight as signing in. */
+/* Text that acts, inside a sentence. */
 .btn-link {
   padding: 0;
   border: none;
@@ -911,10 +716,6 @@ select.input,
   }
 }
 
-/*
- * The pipeline is a continuous work surface. Stage headers and their
- * numbered markers give it direction; cards provide the raised plane.
- */
 .board {
   flex: 1;
   display: flex;
@@ -923,22 +724,12 @@ select.input,
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  /* Lanes are columns: they fill the board height rather than shrinking
-     to their cards, so an empty stage still reads as a lane. */
+  /* Lanes fill the board height, so an empty stage still reads as a lane. */
   align-items: stretch;
   overscroll-behavior-x: contain;
 }
 
-/*
- * The two mascots of a quiet board (BoardMascots.tsx). They stand in the
- * bottom left, in the toast dock above the stack, so a toast pushes them
- * up rather than covering them, and the bottom bar stays clear below.
- * Clicking them opens the new card dialog, and hovering shows a circled
- * x that puts them away. While a card is dragged they let the pointer
- * through, so a drop aimed at the lane under them lands. The characters
- * keep the logo's own orange and blue in both themes, and the bubbles
- * are paper and ink, as a comic's are.
- */
+/* Board mascots (BoardMascots.tsx), docked above the toasts. Drags pass through. */
 .board-mascots {
   position: relative;
   width: 220px;
@@ -1004,8 +795,7 @@ select.input,
 .board-mascot-hatch { fill: none; stroke-width: 1; stroke-linecap: round; }
 .board-mascot-orange .board-mascot-hatch { stroke: rgb(180 82 15 / 45%); }
 .board-mascot-blue .board-mascot-hatch { stroke: rgb(31 79 176 / 45%); }
-/* The characters' outline follows the theme, light ink on the dark board
-   as the videos draw them on navy; the bubbles stay paper and dark ink. */
+/* The characters' outline follows the theme; the bubbles stay paper and ink. */
 .board-mascot .board-mascots-ink { stroke: var(--text); }
 .board-mascot-eyes { fill: #2a1d15; }
 .board-mascots-paper { fill: #f6f1e6; }
@@ -1017,12 +807,7 @@ select.input,
   text-anchor: middle;
 }
 
-/*
- * The boil. Each piece is drawn three times with different jitter and
- * the frames take turns, eight a second, the rate the videos re-roll
- * their lines. A frame is visible for the first third of the cycle;
- * the delays offset the other two into the second and third thirds.
- */
+/* The boil: three jittered frames take turns, eight a second, offset by delays. */
 .board-mascots-frame { visibility: hidden; animation: board-mascots-boil 375ms steps(1, end) infinite; }
 .board-mascots-frame[data-frame="1"] { animation-delay: -250ms; }
 .board-mascots-frame[data-frame="2"] { animation-delay: -125ms; }
@@ -1061,9 +846,7 @@ select.input,
 }
 
 .lane {
-  /* Lanes share the row: a 7-column pipeline fits a 1440px screen at
-     the 192px floor, and fewer lanes relax toward the 340px ceiling
-     instead of leaving a void on the right. */
+  /* Seven lanes fit 1440px at the 192px floor; fewer relax toward 340px. */
   flex: 1 1 var(--lane-width);
   min-width: 200px;
   max-width: 380px;
@@ -1095,16 +878,7 @@ select.input,
   position: relative;
 }
 
-/*
- * A lane that is about to receive something.
- *
- * A run upstream has succeeded on an automatic stage, so the move is
- * queued but has not happened. The gate hue rather than the running
- * one, because what is pending is the evaluation: if the requirements
- * fail the card stays where it is and this simply fades, having
- * promised nothing it could not keep. Twice, then done, so a board left
- * open does not pulse at you all afternoon.
- */
+/* A lane about to receive a card: the gate hue, pulsed twice. */
 .lane-head[data-expecting]::after {
   content: "";
   position: absolute;
@@ -1131,8 +905,7 @@ select.input,
   gap: 8px;
 }
 
-/* The stage's position in the pipeline. The order is real data (a
-   card walks it left to right), so it speaks in the mono voice. */
+/* The stage's position in the pipeline. */
 .lane-ord {
   font-family: var(--mono);
   font-size: 10px;
@@ -1184,8 +957,7 @@ select.input,
   line-height: 1;
 }
 
-/* One line, ellipsized: a long stage name must not stagger the row of
-   lane heads. The full name lives in the tooltip. */
+/* One line, ellipsized; the full name lives in the tooltip. */
 .lane-title-text {
   display: flex;
   align-items: center;
@@ -1224,25 +996,14 @@ select.input,
   background: var(--bg);
 }
 
-/*
- * A chip carrying a provider mark, which is the only kind that needs to
- * lay its contents out. As a plain inline box the mark sat hard against
- * the first letter with nothing between them, and a 14px image on a
- * 10px line has nowhere to go, so it rendered across the chip's border.
- *
- * Scoped with :has rather than applied to every chip: flex resolves a
- * chip's height from its contents instead of its line box, which made
- * the text-only chips on the board and in the drawer 4px taller for a
- * problem they do not have.
- */
+/* Scoped with :has: flex made text-only chips 4px taller. */
 .chip:has(.provider-logo) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-/* Sized to the chip's own text rather than to the 14px the mark takes
-   beside a full size control, so it reads as part of the label. */
+/* Sized to the chip's text, not the 14px of a full size control. */
 .chip .provider-logo {
   width: 12px;
   height: 12px;
@@ -1298,20 +1059,16 @@ select.input,
   display: flex;
   flex-direction: column;
   gap: 10px;
-  /* overflow-y: auto would otherwise compute overflow-x to auto as
-     well, and a chip that did not wrap would grow a horizontal
-     scrollbar instead of staying inside the card. */
+  /* overflow-y: auto would compute overflow-x to auto too. */
   overflow-x: hidden;
   overflow-y: auto;
   min-width: 0;
-  /* Fill the lane and scroll. A content-sized basis grew past the
-     screen on a phone and the extra cards were clipped. */
+  /* Fill the lane and scroll; a content-sized basis clipped cards on a phone. */
   flex: 1 1 auto;
   min-height: 0;
 }
 
-/* An empty lane is an open compartment: the dashed slot is the same
-   shape a card will take, so the lane reads as ready rather than dead. */
+/* An empty lane shows a dashed slot the shape of a card. */
 .lane-empty {
   margin: 0;
   padding: 24px 10px;
@@ -1335,8 +1092,7 @@ select.input,
   text-align: left;
   width: 100%;
   min-width: 0;
-  /* Cards are buttons. The UA stylesheet sets those to nowrap, which
-     is why a URL title used to paint into the next lane. */
+  /* Cards are buttons, which the UA sets to nowrap. */
   white-space: normal;
   display: flex;
   flex-direction: column;
@@ -1372,13 +1128,7 @@ select.input,
   --card-accent: var(--running);
 }
 
-/*
- * A running pipeline card or swarm agent glows like a monitor backlight:
- * a soft arc of the running hue circling it. Two copies of
- * one conic gradient: a tight ring, and a blurred halo behind it.
- * They sit at negative z-index, so the surface masks the
- * centre and only the rim shows. Status colour on a status, not chrome.
- */
+/* A running card's glow: one conic gradient twice, a ring and a blurred halo. */
 @property --glow-angle {
   syntax: "<angle>";
   inherits: false;
@@ -1402,8 +1152,7 @@ select.input,
     var(--running) 0.8turn,
     transparent 1turn
   );
-  /* Only the rim band survives: the masks punch out everything inside
-     the padding box, so the card face stays clean. */
+  /* The masks punch out the padding box, so only the rim shows. */
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
     linear-gradient(#fff 0 0);
@@ -1434,15 +1183,7 @@ select.input,
   }
 }
 
-/*
- * How the halo ends.
- *
- * The sweep used to stop dead when a run finished, so the effect that
- * announced "working" said nothing about the outcome. It now takes one
- * last revolution in the colour of the result and fades, which is the
- * same gesture closing rather than a second idiom opening. Held for
- * 900ms by the card, so the rule and the timer agree.
- */
+/* The halo's last turn, in the result's colour. The card holds data-finish 900ms. */
 .card[data-finish]::before,
 .card[data-finish]::after {
   content: "";
@@ -1501,9 +1242,7 @@ select.input,
   }
 }
 
-/* Without motion the sweep becomes a still, even glow, the closing
-   gesture is not attempted at all (the card never sets data-finish),
-   and a lane says nothing rather than blinking. */
+/* Without motion: a still glow, and no closing gesture (data-finish is never set). */
 @media (prefers-reduced-motion: reduce) {
   .lane-head[data-expecting]::after {
     animation: none;
@@ -1541,13 +1280,7 @@ select.input,
   word-break: break-word;
 }
 
-/*
- * The status marker: a short rounded tick beside the title's first
- * line, in the card's state colour. It used to be a border-left, which
- * on a rounded card bent around both corners into a bracket. Set in
- * from the edge, it stays a clean mark at any radius, and centring it
- * on the first line (1lh) keeps it there whatever the title wraps to.
- */
+/* The status tick beside the title's first line (1lh), in the state colour. */
 .card-title::before {
   content: "";
   position: absolute;
@@ -1569,12 +1302,7 @@ select.input,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  /* Seven-column boards squeeze lanes to the 192px floor, where
-     status, spend, and the PR chip no longer fit on one line. Wrap
-     rather than overflow or scroll: a chip hanging off the card was
-     painting into the gutter, and a horizontal bar is not a fit.
-     Width is capped at the card: a button flex item otherwise sizes
-     to its contents and wrap never starts. */
+  /* Wrap at the 192px lane floor. Capped at the card, or wrap never starts. */
   flex-wrap: wrap;
   width: 100%;
   max-width: 100%;
@@ -1596,8 +1324,7 @@ select.input,
   flex: none;
   min-width: 0;
   max-width: 100%;
-  /* Stay on the right when the row wraps, not only when it shares a
-     line with the status. */
+  /* Stay on the right when the row wraps. */
   margin-left: auto;
 }
 
@@ -1651,11 +1378,7 @@ select.input,
   }
 }
 
-/*
- * The run pulse: one tick per recent agent event, so scanning the board
- * shows which agents are actually emitting rather than merely "in
- * progress".
- */
+/* The run pulse: one tick per recent agent event. */
 .pulse {
   display: flex;
   align-items: flex-end;
@@ -1723,18 +1446,13 @@ select.input,
   flex-direction: column;
   min-width: 0;
   overflow-x: hidden;
-  /* A drag that reaches the end of the sheet must not keep going
-     into the board behind it. */
+  /* A drag past the sheet's end must not scroll the board behind it. */
   overscroll-behavior: contain;
   animation: slide-in 180ms ease-out;
   z-index: 20;
 }
 
-/*
- * Agents and Pipeline stack more than a card does: skills, providers,
- * every stage's gate. On a desktop they take extra width so those
- * fields can be read; below 721px they are already a full-width sheet.
- */
+/* Agents and Pipeline get extra width on a desktop. */
 @media (min-width: 721px) {
   .drawer-wide {
     width: min(720px, 100vw);
@@ -1786,8 +1504,7 @@ select.input,
   gap: 20px;
 }
 
-/* Feature detail is a workspace within the board. The header stays in
-   place while each tab keeps its own scroll position and mounted state. */
+/* The header stays in place; each tab keeps its own scroll. */
 .feature-drawer .drawer-head {
   gap: 16px;
   padding-bottom: 20px;
@@ -1982,9 +1699,7 @@ select.input,
   border-bottom: 0;
 }
 
-/* The transcript is the only scroller in this tab. A second scroller
-   on the pane let a drag fall through to the board, and a minimum
-   height on the transcript pushed the composer below the sheet. */
+/* The transcript is the only scroller here, or drags fall through to the board. */
 .feature-pane-conversation {
   display: flex;
   flex-direction: column;
@@ -2003,9 +1718,7 @@ select.input,
 }
 
 .feature-pane-conversation .chat {
-  /* height 0 plus flex-grow is what makes a flex child a real
-     scrollport on iOS. A content-sized basis grew with the transcript
-     and the drag moved the board instead. */
+  /* height 0 plus flex-grow is what makes a flex child a real scrollport on iOS. */
   flex: 1 1 auto;
   height: 0;
   min-height: 0;
@@ -2143,18 +1856,7 @@ select.input,
   }
 }
 
-/*
- * A card's drawer is five different things stacked: what you can do,
- * what it opened, what it is waiting on, what happened, and what
- * changed. A trailing hairline beside each label was not enough to tell
- * them apart, so each one is its own surface, the way a stage card and
- * a repository card already are elsewhere.
- *
- * The topmost block keeps its own treatment: it stays flush with the
- * header rather than floating as one panel among five. That is the
- * actions on a card with no brief, and the description on one that has
- * a brief, which is the thing the header is about either way.
- */
+/* Each drawer section is its own surface; the top one stays flush with the header. */
 .drawer-body-sectioned > .section {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2168,19 +1870,12 @@ select.input,
   border-color: var(--line-bright);
 }
 
-/* Inside a panel the label needs no rule of its own: the panel edge is
-   the separation the rule was standing in for. */
+/* Inside a panel the panel edge replaces the label's rule. */
 .drawer-body-sectioned > .section > .label::after {
   display: none;
 }
 
-/*
- * The brief the card was filed with, as typed. Paragraphs are kept
- * (pre-wrap) because Linear issue bodies and multi line requests are
- * the normal input; the wrap rule is for the other normal input, a
- * bare Slack permalink or Linear URL, which is one unbroken token long
- * enough to push the whole drawer sideways without it.
- */
+/* pre-wrap keeps paragraphs; the wrap rule breaks a bare URL's one long token. */
 .card-description {
   margin: 0;
   font-size: 13px;
@@ -2189,12 +1884,7 @@ select.input,
   overflow-wrap: anywhere;
 }
 
-/*
- * A long brief opens cut off, so the buttons stay on screen. Twelve
- * lines, which is what needsClamp counts in card-description.ts: the two
- * have to stay together, or Show more appears over text that was never
- * cut and does nothing when pressed.
- */
+/* Twelve lines, matching needsClamp in card-description.ts. Keep them together. */
 .card-description.clamped {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -2217,11 +1907,7 @@ select.input,
   max-width: 100%;
 }
 
-/*
- * `.input` is width 100% for stacked fields. Inside a button row that
- * makes the field ask for the whole row plus the button, and the
- * pipeline command editor then scrolls the modal sideways.
- */
+/* `.input` is width 100%, which would overflow a button row. */
 .actions .input,
 .actions .select {
   flex: 1 1 12rem;
@@ -2229,13 +1915,7 @@ select.input,
   width: auto;
 }
 
-/*
- * A row of labelled fields. Not `.actions`: that row stretches its
- * items to equal height and hands `.input` `flex: 1 1 12rem`, which on
- * an input nested in a `.field` column grows it downwards, so every box
- * came out as tall as the row. Here the column takes the flex, the
- * input keeps its own height, and the row aligns to the top.
- */
+/* Not `.actions`, whose stretch and `.input` flex grow nested inputs downwards. */
 .field-row {
   display: flex;
   flex-wrap: wrap;
@@ -2268,15 +1948,7 @@ select.input,
   max-width: 100%;
 }
 
-/*
- * The trailing slot in a member row.
- *
- * It holds either a Remove button or the note explaining why there
- * isn't one, and those are different shapes: a bare span sat higher
- * than a button and, being wider, shoved that row's role picker left of
- * the one below it. One slot of one width, centred, so the rows line up
- * whichever it contains.
- */
+/* One fixed, centred slot for Remove or its note, so member rows line up. */
 .member-action {
   display: inline-flex;
   align-items: center;
@@ -2286,20 +1958,8 @@ select.input,
   min-height: 30px;
 }
 
-/*
- * A passed requirement, drawn.
- *
- * Negative side margins pull a 12px glyph into the 6px slot the dot it
- * replaces occupies, so a list holding a mix of passed and pending
- * rows keeps one text edge. It encroaches 3px into an 8px gap, which
- * is space, not another element.
- */
-/*
- * Status mark for a requirement row. The name and detail are two
- * lines; aligning the mark to the start of the block left the 6px
- * dot on the shoulder of the title. Centre it on the row so it
- * sits in the middle of the two-line card.
- */
+/* Negative margins fit a 12px glyph into the dot's 6px slot. */
+/* Status mark for a requirement row, centred on the two-line row. */
 .gate-check-mark {
   display: flex;
   align-items: center;
@@ -2309,11 +1969,7 @@ select.input,
   width: 6px;
 }
 
-/*
- * Provider logos in agent rows share the same two-line card as the
- * requirement mark above. Left at flex-start they ride the title;
- * centre them on the row so they sit in the middle of name + model.
- */
+/* Provider logos in agent rows, centred like the requirement mark. */
 .gate-check > .provider-logo {
   align-self: center;
 }
@@ -2343,11 +1999,7 @@ select.input,
   }
 }
 
-/* The pull requests a card has open, one row per repository.
-   They were bare anchors dropped into the middle of the actions, in the
-   browser's own link blue, reading as debris between the button that
-   made them and the spend line under it. A card that spans two
-   repositories has two of these, and both have to be reachable. */
+/* The pull requests a card has open, one row per repository. */
 .pr-list {
   display: flex;
   flex-direction: column;
@@ -2367,31 +2019,11 @@ select.input,
   font-size: 12px;
 }
 
-/*
- * One table, not a stack of independently sized rows.
- *
- * Each row used to lay itself out, so the number, the chips and the
- * buttons landed wherever that row's own text ran out: two pull
- * requests on the same card put their #numbers in different places and
- * the eye had to hunt for each one. The list owns the columns and the
- * rows borrow them, which is what subgrid is for, and the row stays a
- * row so it keeps its border and its background.
- *
- * Guarded rather than assumed: without subgrid the declaration is
- * dropped and every cell would stack, so the flex layout above stands
- * as it always did.
- */
+/* Rows borrow the list's columns via subgrid; without it the flex layout stands. */
 @supports (grid-template-columns: subgrid) {
   .pr-list {
     display: grid;
-    /*
-     * repository | state | actions | number
-     *
-     * The number last, hard against the right edge, because it is the
-     * one thing every row has and the thing people click: down a list
-     * of four it wants to be a straight edge, not a column that shifts
-     * left whenever a row happens to carry a button.
-     */
+    /* repository | state | actions | number, the number against the right edge. */
     grid-template-columns: auto 1fr auto auto;
   }
 
@@ -2403,16 +2035,7 @@ select.input,
     row-gap: 2px;
   }
 
-  /*
-   * The branch takes a line of its own under the repository it was
-   * opened in, rather than a column between them.
-   *
-   * Squeezed into the row it lost its ending to an ellipsis, and the
-   * ending is the whole of what distinguishes a card's second branch
-   * from its first. Underneath, it has the width of the row and needs
-   * no trimming, while the chips, the numbers and the buttons keep the
-   * columns they line up in.
-   */
+  /* The branch gets its own line, so its ending is not lost to an ellipsis. */
   .pr-branch {
     grid-column: 1 / -1;
     grid-row: 2;
@@ -2436,13 +2059,7 @@ select.input,
   gap: 8px;
 }
 
-/*
- * The branch a pull request came from, kept out of the way but not cut
- * short: what tells two of them apart is the counter on the end of the
- * name, so the branch takes the width the fixed columns leave and only
- * a name too long for the drawer ellipsizes. Empty on the rows of the
- * branch the card is on now, which the header already names.
- */
+/* Takes the width the fixed columns leave. Empty on the card's current branch. */
 .pr-branch {
   color: var(--text-faint);
   font-family: var(--mono);
@@ -2490,8 +2107,7 @@ a.pr-row {
   outline-offset: 1px;
 }
 
-/* The repository is what tells two rows apart, so it leads and takes
-   the space; a long name truncates rather than pushing the number off. */
+/* The repository leads and takes the space; a long name truncates. */
 .pr-repo {
   flex: 1;
   min-width: 0;
@@ -2515,11 +2131,7 @@ a.pr-row:hover .pr-external {
   color: var(--brand);
 }
 
-/* A checkout and the two commands that belong to it, as one card.
-   A hairline between them was not enough separation: three repositories
-   read as one long form, and it was never obvious which setup command
-   belonged to which checkout. Same treatment as a stage card, for the
-   same reason. */
+/* A checkout and its two commands, as one card. */
 .repo-card {
   display: flex;
   flex-direction: column;
@@ -2547,8 +2159,7 @@ a.pr-row:hover .pr-external {
   white-space: nowrap;
 }
 
-/* The path is what tells two checkouts of the same name apart, so it is
-   present but quiet, and never wraps the card into two heights. */
+/* The path tells same-named checkouts apart: quiet, never wrapping. */
 .repo-card-path {
   font-family: var(--mono);
   font-size: 11px;
@@ -2572,11 +2183,7 @@ a.pr-row:hover .pr-external {
   border-color: var(--line);
 }
 
-/*
- * The capability chips under the coding agent field. A row rather than
- * a sentence: two short facts read faster side by side than in prose,
- * and they wrap together when the dialog is narrow.
- */
+/* The capability chips under the coding agent field. */
 .cap-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2584,8 +2191,7 @@ a.pr-row:hover .pr-external {
   margin-top: 6px;
 }
 
-/* Flex so the glyph centers on the label's line box rather than sitting
-   on the baseline, which put a 12px icon through the chip's border. */
+/* Flex centres the glyph on the label's line box, not the baseline. */
 .cap-chip {
   display: inline-flex;
   align-items: center;
@@ -2593,22 +2199,19 @@ a.pr-row:hover .pr-external {
   cursor: default;
 }
 
-/* A chip closing a row: held at its own width, so a long issue title
-   wraps rather than squeezing "Already in Bento" onto three lines. */
+/* Held at its own width, so a long issue title wraps instead of the chip. */
 .gate-check .chip {
   flex: none;
 }
 
-/* Shell, so it is read as shell: a proportional font turns a pasted
-   command into something that has to be squinted at. */
+/* Shell, so mono. */
 .repo-command-input {
   font-family: var(--mono);
   font-size: 12px;
   min-height: 56px;
 }
 
-/* A branch name is short and typed, never pasted prose: a narrow field
-   beside the path it belongs to, in the same face as the commands. */
+/* A narrow field beside its path, in the same face as the commands. */
 .repo-branch-input {
   font-family: var(--mono);
   font-size: 12px;
@@ -2634,11 +2237,7 @@ a.pr-row:hover .pr-external {
   overflow-wrap: anywhere;
 }
 
-/*
- * The conversation pane. Rows, not a pre: the agent on the left, the
- * user on the right, tool work folded into subdued lines between them,
- * and a hairline divider wherever one run hands over to the next.
- */
+/* The conversation: agent left, user right, tool work folded between. */
 .chat {
   background: var(--bg);
   border: 1px solid var(--line);
@@ -2648,8 +2247,7 @@ a.pr-row:hover .pr-external {
   line-height: 1.55;
   color: var(--text);
   max-height: 380px;
-  /* Vertical scroll only. Long tool paths and URLs wrap inside the
-     bubbles instead of widening the drawer (or the page behind it). */
+  /* Vertical scroll only: long paths and URLs wrap inside the bubbles. */
   overflow-x: hidden;
   overflow-y: auto;
   margin: 0;
@@ -2661,14 +2259,7 @@ a.pr-row:hover .pr-external {
   overscroll-behavior: contain;
 }
 
-/*
- * The way back to the newest line. The anchor is the last row and
- * sticks to the pane's bottom edge, so the button hovers over the
- * conversation wherever the reader has scrolled to. It carries no
- * height of its own and the button hangs off it absolutely: appearing
- * must not nudge the transcript, or every new line while scrolled up
- * would shift the text being read.
- */
+/* Zero-height sticky anchor: the jump button must not nudge the transcript. */
 .chat-jump-anchor {
   position: sticky;
   bottom: 0;
@@ -2691,9 +2282,7 @@ a.pr-row:hover .pr-external {
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
-  /* A ring of the pane's own background first, so the pill reads as
-     floating above the conversation instead of blending into whichever
-     bubble happens to be behind it. */
+  /* A ring of the pane's background, so the pill floats above the bubbles. */
   box-shadow: 0 0 0 3px var(--bg), 0 6px 20px var(--shadow-2);
 }
 .chat-jump:hover {
@@ -2707,8 +2296,7 @@ a.pr-row:hover .pr-external {
   max-width: 100%;
 }
 
-/* Where a run begins inside the conversation: a centred caption
-   between hairlines, the way a chat app marks a new day. */
+/* Where a run begins: a centred caption between hairlines. */
 .chat-run {
   display: flex;
   align-items: center;
@@ -2788,24 +2376,12 @@ a.pr-row:hover .pr-external {
 }
 
 .chat-bubble-user {
-  /*
-   * A light tint, not a fill: at 14% the meta label (10.5px, already
-   * the smallest text in the pane) measured below the 4.5:1 floor in
-   * warm dark, navy, and worst on teal-on-navy (3.59:1). 8% keeps the
-   * user side visibly warmer than the assistant bubble while the
-   * tinted border still does most of the work of telling the roles
-   * apart, and clears 4.5:1 in every theme and accent measured.
-   */
+  /* 8% clears 4.5:1 for the 10.5px meta label everywhere; 14% did not. */
   background: color-mix(in srgb, var(--brand) 8%, var(--panel-raised));
   border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
 }
 
-/*
- * Accepted but not yet echoed by the run. A dashed border alone was
- * too quiet on the tinted user fill (about 1.7:1 against itself).
- * Dropping the fill keeps the label above 4.5:1 and makes the pending
- * turn obviously unfinished next to delivered bubbles.
- */
+/* Accepted but not yet echoed by the run: no fill, so it reads unfinished. */
 .chat-bubble[data-pending] {
   border-style: dashed;
   background: transparent;
@@ -2821,9 +2397,7 @@ a.pr-row:hover .pr-external {
 .chat-meta {
   font-size: 10.5px;
   font-weight: 600;
-  /* text-faint reads fine on the plain assistant surface, but under
-     the user bubble's brand tint it fell below 4.5:1 for several
-     theme and accent pairs. text-dim clears the floor everywhere. */
+  /* text-faint falls below 4.5:1 on the user bubble's tint; text-dim clears it. */
   color: var(--text-dim);
 }
 
@@ -2837,12 +2411,7 @@ a.pr-row:hover .pr-external {
   overflow-wrap: anywhere;
 }
 
-/*
- * Tool work collapses to one card per burst, quieter than either
- * bubble: an outlined, transparent card rather than the assistant's
- * own panel-raised surface, so a page of tool steps does not read as
- * more messages than were actually said.
- */
+/* Tool work: one outlined card per burst, quieter than either bubble. */
 .chat-tools {
   max-width: min(88%, 720px);
   min-width: 0;
@@ -2857,7 +2426,6 @@ a.pr-row:hover .pr-external {
   font-size: 11px;
   color: var(--text-faint);
 }
-/* Per-burst and per-call disclosure stays quiet until the reader asks for detail. */
 .chat-tool-group {
   width: fit-content;
   box-sizing: border-box;
@@ -2981,11 +2549,9 @@ a.pr-row:hover .pr-external {
   }
 }
 
-/* How a run ended, as a pill in the conversation's own colours. */
 .chat-result {
   font-size: 11px;
-  /* Rectangular like chat bubbles: a pill radius clips multi-line
-     failure text at the curved ends. */
+  /* Rectangular: a pill radius clips multi-line failure text. */
   border-radius: var(--radius);
   padding: 8px 12px;
   border: 1px solid var(--line);
@@ -3019,8 +2585,7 @@ a.pr-row:hover .pr-external {
   max-width: 100%;
 }
 
-/* Sits between the toolbar and the board: unmissable without being a
-   modal, since the board behind it is still worth reading. */
+/* Between the toolbar and the board; not a modal. */
 .setup-prompt {
   display: flex;
   align-items: center;
@@ -3040,14 +2605,12 @@ a.pr-row:hover .pr-external {
   min-width: 200px;
 }
 
-/* The same prompt inside a drawer or a dialog, where the board's
-   outer margin would shove it past the section it belongs to. */
+/* The same prompt inside a drawer or dialog, without the board's outer margin. */
 .setup-prompt-inline {
   margin: 0;
 }
 
-/* Provider choice reads as a row of marks, not another dropdown: the
-   logo is the fastest way to recognise who you are about to bill. */
+/* Provider choice as a row of marks, not a dropdown. */
 .provider-row {
   display: flex;
   flex-wrap: wrap;
@@ -3087,8 +2650,7 @@ a.pr-row:hover .pr-external {
   filter: var(--logo-filter);
 }
 
-/* A control with its provider mark beside it, so the mark lines up with
-   the field rather than with the label above it. */
+/* A control with its provider mark beside it, aligned to the field. */
 .field-with-mark {
   display: flex;
   align-items: center;
@@ -3129,13 +2691,7 @@ a.pr-row:hover .pr-external {
   overflow-wrap: anywhere;
 }
 
-/*
- * The page an entrance sits on.
- *
- * The brand wash now lives on the body, so this is only the layout:
- * one card, centred. A second copy of the gradient here would stack
- * with the page's and date itself.
- */
+/* One card, centred. The brand wash is on the body, so no gradient here. */
 .center {
   min-height: 100%;
   display: grid;
@@ -3143,26 +2699,8 @@ a.pr-row:hover .pr-external {
   padding: 24px;
 }
 
-/*
- * The entrances: sign in, sign up, confirm, reset, invitation, device.
- *
- * Everything below is scoped to this card rather than set globally.
- * The console speaks in mono for labels, counts and statuses, which is
- * right for an instrument panel and wrong for a front door: uppercase
- * tracked-out EMAIL over a text field is the single thing that made
- * this screen read as enterprise software. Inside the card the voice
- * is plain sans; one step past it, the instrument voice resumes.
- */
-/*
- * No card.
- *
- * A rounded panel with a border and a drop shadow, centred in an empty
- * page, is the shape every business tool's login has: the chrome is
- * the tell, not the contents. Taking it away leaves the form sitting
- * directly on the page, which is how the tools this one belongs beside
- * do it. Narrower and tighter too, because generous whitespace around
- * six controls is what corporate looks like.
- */
+/* The entrance screens. Scoped to this card: plain sans, not the mono voice. */
+/* No card chrome: the form sits directly on the page, narrower and tighter. */
 .card-panel {
   width: 100%;
   max-width: 336px;
@@ -3171,16 +2709,7 @@ a.pr-row:hover .pr-external {
   gap: 14px;
 }
 
-/*
- * Lowercase mono.
- *
- * This is the console's own instrumentation voice and it was a mistake
- * to strip it from the entrance: it is the thing that says a developer
- * wrote this. Lowercase rather than the tracked-out uppercase the
- * console uses, because UPPERCASE at 11px with wide tracking is the
- * enterprise dashboard tell, and the same face set lowercase reads as
- * a terminal.
- */
+/* Lowercase mono, not the console's tracked-out uppercase. */
 .card-panel h1 {
   margin: 0;
   font-family: var(--mono);
@@ -3189,15 +2718,12 @@ a.pr-row:hover .pr-external {
   letter-spacing: 0.01em;
 }
 
-/* Tighter than the console's, so a label reads as belonging to the
-   field under it rather than floating between two. */
+/* Tighter than the console's, so a label belongs to the field under it. */
 .card-panel .field {
   gap: 5px;
 }
 
-/* `none`, not absent: the console's own .label sets uppercase, so
-   dropping the declaration here hands the field labels straight back
-   to EMAIL and PASSWORD. */
+/* `none`, not absent: the console's .label sets uppercase. */
 .card-panel .label {
   font-size: 11px;
   letter-spacing: 0.02em;
@@ -3205,8 +2731,7 @@ a.pr-row:hover .pr-external {
   color: var(--text-faint);
 }
 
-/* What you type is data, so it is set in the data face. An email
-   address in a proportional font is a form; in mono it is a value. */
+/* What you type is data, so it is set in mono. */
 .card-panel .input {
   min-height: 36px;
   border-radius: 6px;
@@ -3229,33 +2754,18 @@ a.pr-row:hover .pr-external {
   color: var(--text-faint);
 }
 
-/* A pair of decisions (Accept and Decline, Approve and Deny) sits under
-   a centred masthead with no form around it, so its row opts into
-   centring. Opt in rather than a rule on every card panel: an actions
-   row beside form fields belongs on the card's left edge, and a global
-   rule here would centre it from two thousand lines away. */
+/* Opt-in centring for a pair of decisions under a centred masthead. */
 .actions-centered {
   justify-content: center;
 }
 
-/* The invitation card is a message with buttons, not a form, so its
-   prose centres with the masthead too. Cards with fields keep their
-   left edge: a label has to share an edge with the field under it. */
+/* The invitation card is a message, not a form, so its prose centres too. */
 .card-panel-centered {
   text-align: center;
 }
 
-/* Left aligned, on the same edge as every label and field below it.
-   Centring a heading over a left aligned form is the layout of a
-   letterhead, and it is most of why this read as corporate. */
-/*
- * The mark, the heading, and the line under it, centred as one block.
- *
- * Everything below stays on one left edge. A label and its field have
- * to share an edge to scan as a pair, so the form cannot follow the
- * heading in; what keeps this from reading as a letterhead is that the
- * centred part is the masthead and nothing else.
- */
+/* Left aligned, on the same edge as every label and field below it. */
+/* The masthead, centred as one block. Everything below keeps one left edge. */
 .auth-head {
   display: flex;
   flex-direction: column;
@@ -3281,8 +2791,7 @@ a.pr-row:hover .pr-external {
   flex-direction: column;
   gap: 5px;
   margin: 0;
-  /* Centred under the form, the way the masthead is centred over it,
-     so the column is bracketed rather than trailing off. */
+  /* Centred under the form, as the masthead is over it. */
   align-items: center;
   text-align: center;
   font-family: var(--mono);
@@ -3307,8 +2816,7 @@ a.pr-row:hover .pr-external {
   overflow-wrap: anywhere;
 }
 
-/* Run failure in the card summary: same rectangular box as the
-   transcript result, so the reason is easy to spot above the actions. */
+/* Run failure in the card summary, boxed like the transcript result. */
 .error-box {
   display: block;
   margin: 0;
@@ -3329,9 +2837,7 @@ a.pr-row:hover .pr-external {
   text-decoration: underline;
 }
 
-/* Something is not right but nothing has failed: a tool that is not
-   installed yet, which is a thing to go and do rather than an error the
-   form made. Amber, the same hue a gate waiting uses. */
+/* Not right, but not failed (a tool not installed yet). Amber, as a waiting gate. */
 .warn {
   color: var(--gated);
   font-family: var(--sans);
@@ -3450,20 +2956,9 @@ a.pr-row:hover .pr-external {
 }
 
 /*
- * Loading bones. They take the space the real content will, so a fetch
- * does not first render the empty state (a claim that nothing exists)
- * and then swap it for the board. The shine is a sweep, gated by the
- * reduced-motion rule further down this file.
- *
- * The sweep is one band of light painted against the viewport
- * (background-attachment: fixed), not one per bone. A per-bone
- * translate moved a 40px bone and a 300px bone at different speeds and
- * out of phase, and a stagger on top made lanes start late and catch
- * up, which read as jitter. Against the viewport every bone shows the
- * same band at the same instant, so the page shimmers as one surface
- * at one steady speed. The bones fade in after a beat, so a fetch that
- * answers at once never flashes them, and the first sweep starts from
- * off screen rather than mid stride.
+ * Loading bones, sized like the real content. One band of light is painted
+ * against the viewport (background-attachment: fixed), so all bones shimmer
+ * in phase. They fade in after a beat, so a fast fetch never flashes them.
  */
 .skeleton {
   display: block;
@@ -3494,9 +2989,7 @@ a.pr-row:hover .pr-external {
   animation: skeleton-shimmer 3s linear infinite;
 }
 
-/* The band's centre sits at 100vw within its 200vw image, so these
-   carry it from just off the left edge to just off the right one, then
-   rest off screen for the last part of the cycle before the next. */
+/* The band travels from off the left edge to off the right, then rests off screen. */
 @keyframes skeleton-shimmer {
   0% {
     background-position: -130vw 0;
@@ -3507,8 +3000,7 @@ a.pr-row:hover .pr-external {
   }
 }
 
-/* Without motion the band would stop wherever the shortened animation
-   left it, a stripe frozen across the bones near the right edge. */
+/* Without motion the band would freeze as a stripe across the bones. */
 @media (prefers-reduced-motion: reduce) {
   .skeleton::after {
     display: none;
@@ -3596,20 +3088,14 @@ a.pr-row:hover .pr-external {
   max-height: none;
 }
 
-/*
- * The swarm page's bones: its own header, goal and diagram bar (the
- * page's classes), and a small tree in the stage where the real one
- * draws. Nodes sit in percentages of the tree, so it shrinks to fit a
- * narrow stage instead of scrolling.
- */
+/* The swarm page's bones. Nodes sit in percentages, so the tree shrinks to fit. */
 /* Doubled so it outranks the stage's own padding, set further down. */
 .swarm-stage.swarm-stage-skeleton {
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 56px 24px 24px;
-  /* The real stage pans by drag; this one has nothing to pan, so a
-     swipe that starts on it scrolls the page as anywhere else would. */
+  /* Nothing to pan here, so a swipe scrolls the page. */
   cursor: default;
   touch-action: auto;
   user-select: auto;
@@ -3696,9 +3182,7 @@ a.pr-row:hover .pr-external {
   .input {
     padding: 10px 12px;
   }
-  /* The rule above weighs the same as the select rule and comes later,
-     so on a touch screen a `.select` lost its room on the right and its
-     value ran under the mark. */
+  /* The rule above ties with the select rule and comes later; restore the room. */
   select,
   select.input,
   .select {
@@ -3712,10 +3196,7 @@ a.pr-row:hover .pr-external {
     padding: 12px 12px 12px 26px;
   }
 
-  /* iOS Safari zooms the whole page into any focused text control
-     smaller than 16px, in every orientation and on iPad too, so this
-     cannot hang off a viewport width. Bare element selectors catch
-     controls that carry no class. */
+  /* iOS Safari zooms into any focused text control under 16px, at every width. */
   .select,
   .input,
   input,
@@ -3725,21 +3206,7 @@ a.pr-row:hover .pr-external {
   }
 }
 
-/*
- * Where the topbar's row stops fitting, which is not where the board's
- * layout changes.
- *
- * Measured rather than guessed: with the picker, the search field, the
- * three board tools, the gear and the primary action, the row runs out
- * of slack at about 940px and starts wrapping the primary button's
- * label onto a second line while squeezing the search field down to a
- * stub. 980px leaves a margin over that, and keeps the full row at the
- * 1024px a tablet in landscape reports.
- *
- * The board keeps its own breakpoint at 720px, further down: lane
- * widths and the drawer becoming a sheet are a different question from
- * whether eight controls fit on one line.
- */
+/* The topbar row runs out of slack near 940px. The board breaks at 720px. */
 @media (max-width: 980px) {
   .topbar-nav {
     display: none;
@@ -3781,10 +3248,7 @@ a.pr-row:hover .pr-external {
     margin-right: 0;
   }
 
-  /* Two lines, in the same order as the wide row. Line one is the
-     project, so the name stays readable instead of collapsing to the
-     caret. Line two is the board switch, Spend, Settings, and Sign
-     out: Sign out stays with the gear, not on a line by itself. */
+  /* Two lines: the project, then the board switch, Spend, Settings and Sign out. */
   .workspace-nav {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -3835,9 +3299,7 @@ a.pr-row:hover .pr-external {
     max-width: 100%;
   }
 
-  /* Coarse pointers enlarge every .btn. On this row that extra padding
-     is what pushed Sign out onto its own line. The hit target still
-     clears 44px: the pseudo-element grows, the drawn box does not. */
+  /* No coarse-pointer padding here; the pseudo-element keeps the 44px target. */
   .topbar .settings-gear,
   .topbar .icon-button {
     padding: 6px 8px;
@@ -3909,8 +3371,7 @@ a.pr-row:hover .pr-external {
   }
 
   .lane {
-    /* Back to fixed widths and its own outline: on a phone the board
-       pages lane by lane, so each compartment stands alone. */
+    /* Fixed widths again: on a phone the board pages lane by lane. */
     flex: 0 0 var(--lane-width);
     max-width: none;
     scroll-snap-align: start;
@@ -3928,8 +3389,7 @@ a.pr-row:hover .pr-external {
     padding-inline: 16px;
   }
 
-  /* The drawer becomes a bottom sheet: reachable with a thumb, and the
-     board stays visible behind it as context. */
+  /* The drawer becomes a bottom sheet. */
   .drawer {
     top: auto;
     left: 0;
@@ -3944,8 +3404,7 @@ a.pr-row:hover .pr-external {
     animation: sheet-up 200ms ease-out;
   }
 
-  /* While a sheet is open the board is not a scroller. A drag that
-     missed the transcript was moving the lanes behind the card. */
+  /* While a sheet is open the board is not a scroller. */
   html[data-sheet-open],
   html[data-sheet-open] body {
     overflow: hidden;
@@ -3962,17 +3421,13 @@ a.pr-row:hover .pr-external {
   }
 
   .drawer-body {
-    /* A flex child with a content minimum clips the tail of a long
-       form and then has nothing to scroll. Zero lets the body become
-       the sheet's scrollport. */
+    /* Zero lets the body become the sheet's scrollport. */
     min-height: 0;
     flex: 1 1 auto;
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
 
-  /* Chat fills the screen, below the status bar. viewport-fit=cover
-     lets a fixed top edge sit under the clock, so the header starts
-     at the safe inset and the stage and the agent stay visible. */
+  /* Below the status bar: viewport-fit=cover puts a fixed top edge under the clock. */
   .feature-drawer.sheet-chat {
     top: 0;
     height: auto;
@@ -4005,13 +3460,7 @@ a.pr-row:hover .pr-external {
   }
 }
 
-/*
- * The software keyboard does not shrink the layout viewport, so a
- * sheet fixed to the bottom sits under the keys and the field with
- * it. sheet-layer.ts adds this class and sets the height to the
- * visible region. The sheet then scrolls as one piece and the
- * composer sticks to the top of the keys.
- */
+/* Set by sheet-layer.ts, with the height of the region above the keyboard. */
 .drawer.sheet-lifted {
   top: auto;
   min-height: 0;
@@ -4102,9 +3551,7 @@ a.pr-row:hover .pr-external {
   font-size: 11px;
 }
 
-/* Dialogs in Bento's own chrome. The browser's prompt and confirm
-   cannot be styled, block the tab while a streaming board is open, and
-   hold one field at most, so nothing here uses them. */
+/* Bento's own dialogs: prompt and confirm cannot be styled and block the tab. */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -4121,15 +3568,7 @@ a.pr-row:hover .pr-external {
   width: min(460px, 100%);
   max-width: 100%;
   min-width: 0;
-  /*
-   * This panel is a flex item of the backdrop. The default
-   * min-height: auto is the content height, and when that is taller
-   * than max-height the max is ignored: the dialog grows off screen,
-   * overflow never starts, and Save sits below the fold. Zero lets
-   * the max apply. 100% is the backdrop's padded box, so the panel
-   * stays inside the viewport and the actions at the end stay in
-   * the scroll.
-   */
+  /* min-height: auto (the content height) would override max-height. Zero fixes it. */
   min-height: 0;
   max-height: 100%;
   background: var(--panel);
@@ -4140,9 +3579,7 @@ a.pr-row:hover .pr-external {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  /* Long model ids and shell commands wrap inside the dialog instead
-     of stretching it past the viewport. Large editors get more width;
-     this is the backstop when they still overflow. */
+  /* Long model ids and shell commands wrap inside the dialog. */
   overflow-x: hidden;
   overflow-y: auto;
   animation: modal-rise 140ms ease-out;
@@ -4180,8 +3617,7 @@ a.pr-row:hover .pr-external {
   flex: none;
 }
 
-/* Two stacked fields need room between them, or the focus ring on one
-   crowds the label of the next. */
+/* Room between stacked fields, so a focus ring does not crowd the next label. */
 .modal form {
   display: flex;
   flex-direction: column;
@@ -4212,7 +3648,6 @@ a.pr-row:hover .pr-external {
   }
 }
 
-/* A lane saying yes to the card being dragged over it. */
 .lane[data-drop] {
   outline: 2px dashed var(--brand);
   outline-offset: -2px;
@@ -4223,8 +3658,7 @@ a.pr-row:hover .pr-external {
   cursor: grab;
 }
 
-/* The agent's latest line, one line only, on a working card. Mono,
-   because it is the agent's output, and output is data. */
+/* The agent's latest line on a working card: one line, mono. */
 .card-line {
   font-family: var(--mono);
   font-size: 10.5px;
@@ -4235,7 +3669,6 @@ a.pr-row:hover .pr-external {
   max-width: 100%;
 }
 
-/* The Changes section: what the agents committed, reviewable in place. */
 .repo-changes {
   margin-bottom: 10px;
 }
@@ -4282,15 +3715,11 @@ a.pr-row:hover .pr-external {
 .diff-hunk {
   color: var(--running);
 }
-/* Scoped: the review workspace reuses this class name for its file
-   container, and an unscoped colour rule here is harmless where an
-   unscoped border there put a box around every +++ line. */
+/* Scoped: the review workspace reuses this class name for its file container. */
 .diff .diff-file {
   color: var(--text);
 }
 
-/* Drawer header meta: each value named, so nobody has to guess which
-   box is the stage and which is the status. */
 .drawer-meta {
   display: flex;
   align-items: flex-end;
@@ -4342,7 +3771,6 @@ a.pr-row:hover .pr-external {
   color: var(--failed);
   border-color: var(--failed);
 }
-/* How a pull request in the card's history ended. */
 .chip[data-status="pr-merged"] {
   color: var(--succeeded);
   border-color: var(--succeeded);
@@ -4356,17 +3784,7 @@ a.pr-row:hover .pr-external {
   border-color: var(--line);
 }
 
-/* Card actions as an even grid rather than free-wrapping rows. */
-/*
- * Every action the same size, in one block.
- *
- * Three narrow columns made "Approve and advance" wrap to two lines
- * while "Reject" stayed on one, so the row it led was taller than the
- * row below it and the primary action was the ugliest button on the
- * card. Two columns give the longest label room to stay on one line,
- * and stretch makes every cell the height of the tallest, so the block
- * reads as one grid rather than as rows of different weights.
- */
+/* Two columns, stretched: every action the same size, each label on one line. */
 .action-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -4374,8 +3792,7 @@ a.pr-row:hover .pr-external {
   align-items: stretch;
 }
 
-/* The rule the design asks for: the action grid is a set of things you
-   do to move work along, and what follows it ends the card. */
+/* A rule between the action grid and what ends the card. */
 .danger-row {
   display: flex;
   margin-top: 4px;
@@ -4383,8 +3800,7 @@ a.pr-row:hover .pr-external {
   border-top: 1px solid var(--line);
 }
 
-/* Quiet at rest, danger where it is reached for. A permanently red
-   button beside "Approve and advance" would read as its peer. */
+/* Quiet at rest, danger on hover, so it is not a peer of "Approve and advance". */
 .btn-danger-quiet:hover:not(:disabled),
 .btn-danger-quiet:focus-visible {
   color: var(--failed);
@@ -4396,14 +3812,12 @@ a.pr-row:hover .pr-external {
   min-height: 38px;
   justify-content: center;
   text-align: center;
-  /* One line each. A label that cannot fit is the label's problem to
-     fix, not something to solve by making one button taller. */
+  /* One line each; a label that cannot fit should be shortened. */
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The server-unreachable screen: an outage said as an outage. */
 .unreachable {
   display: flex;
   flex-direction: column;
@@ -4428,11 +3842,7 @@ a.pr-row:hover .pr-external {
   border-color: var(--text-faint);
 }
 
-/*
- * Surface polish: depth from background deltas and one soft shadow,
- * not from a border around everything. The board should read in three
- * planes: page, lane, card.
- */
+/* Depth from background deltas and one soft shadow, not borders. */
 .btn {
   font-size: 13px;
 }
@@ -4448,8 +3858,7 @@ a.pr-row:hover .pr-external {
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-/* Section labels rule across the drawer, so ACTIONS, GATE, CHANGES
-   and AGENT LOGS scan as a structured document rather than a list. */
+/* Section labels rule across the drawer. */
 .section > .label {
   display: flex;
   align-items: center;
@@ -4479,12 +3888,7 @@ a.pr-row:hover .pr-external {
 .run-row[data-viewing] {
   border-color: var(--brand);
 }
-/*
- * The sessions tab: a conversation list, one card per session,
- * shaped like a messaging app so the same layout carries from a
- * desktop window down to a phone. It is the slab between the topbar
- * and the bottom bar, the way the board is, and scrolls itself.
- */
+/* The sessions tab: a conversation list between the topbar and the bottom bar. */
 .sessions-screen {
   flex: 1;
   min-height: 0;
@@ -4504,33 +3908,19 @@ a.pr-row:hover .pr-external {
   font-weight: 650;
 }
 
-/*
- * Analytics: a page, not a tooltip. Same slab as Sessions (between the
- * topbar and the bottom bar): the intro, the window picker that scopes
- * everything under it, a row of tiles, the chart, the stage flow, and
- * then the spend tables, one row per card so a long board can be
- * ranked by what it actually cost.
- */
+/* Analytics: the same slab as Sessions, a page of tiles, charts and spend tables. */
 .analytics-screen {
-  /* The space between the page's blocks: intro, picker, tiles, and
-     each section under them. */
   --analytics-gap: 28px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  /* The page scrolls, not a column in it: the scroller spans the slab,
-     so its bar sits at the window's edge, and the padding centres a
-     960px column inside it. */
+  /* The scroller spans the slab; the padding centres a 960px column inside it. */
   padding: 20px max(16px, calc((100% - 960px) / 2 + 16px)) 48px;
   box-sizing: border-box;
 }
 
-/*
- * Project artifacts: a grid of cards between Board and Sessions, and a
- * card's files beside a reader. The file list is a Finder column: its
- * width is dragged on the divider and kept per browser.
- */
+/* Project artifacts: a card grid, and a card's files beside a reader. */
 .artifacts-screen {
   flex: 1;
   min-height: 0;
@@ -4857,8 +4247,7 @@ a.pr-row:hover .pr-external {
   font-weight: 600;
   margin: 0 0 8px;
 }
-/* An anchor wearing .btn is inline, so a top margin alone moved
-   nothing and its padding spilled up over the paragraph above. */
+/* An anchor wearing .btn is inline, so a top margin alone moves nothing. */
 .artifacts-empty .btn {
   display: inline-block;
   margin-top: 16px;
@@ -5174,15 +4563,11 @@ a.pr-row:hover .pr-external {
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-/*
- * A label with a shorter form for a phone: one of the pair is always
- * display: none, so a screen reader hears only the one on screen.
- */
+/* Two forms of one label; one is always display: none, so readers hear one. */
 .analytics-narrow {
   display: none;
 }
-/* The window picker: one row above everything it scopes, the dates it covers at its start and the picker at its end.
-   The dates come first in the markup too, so reading order is the order on screen. */
+/* The window picker. The dates come first in the markup, matching the screen. */
 .analytics-filters {
   display: flex;
   align-items: center;
@@ -5252,10 +4637,7 @@ a.pr-row:hover .pr-external {
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
-/*
- * Refetch keeps the frame: while a new window loads, the figures stay
- * up at reduced opacity rather than collapsing into a skeleton.
- */
+/* During a refetch the figures stay up at reduced opacity. */
 .analytics-body {
   margin-top: var(--analytics-gap);
   transition: opacity 0.15s ease;
@@ -5263,7 +4645,6 @@ a.pr-row:hover .pr-external {
 .analytics-body[data-loading] {
   opacity: 0.55;
 }
-/* The headline figures, five tiles across, each against the window before. */
 .analytics-tiles {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -5338,11 +4719,7 @@ a.pr-row:hover .pr-external {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-/*
- * The chart: one column per bucket, the brand hue carrying the one
- * series shown. Text stays in text tokens; the series picker is
- * ordinary buttons above the chart, not a chart mark.
- */
+/* The chart: one column per bucket, in the brand hue. */
 .analytics-chart {
   margin-top: 6px;
 }
@@ -5442,7 +4819,6 @@ a.pr-row:hover .pr-external {
   color: var(--text-faint);
   white-space: nowrap;
 }
-/* Moves into each stage: a bar per stage, in pipeline order, not ranked. */
 .analytics-stages {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr) 72px 110px;
@@ -5762,37 +5138,19 @@ a.pr-row:hover .pr-external {
   color: var(--text-faint);
 }
 
-/*
- * The sessions split: on screens with room for two panes (a desktop
- * window, an iPad), an opened conversation sits to the right of the
- * list, like a mail client. First load is the list alone; the split
- * only exists once a row has been picked, and phones never enter it
- * because their rows navigate to the session's own page.
- */
+/* The sessions split: an open conversation sits right of the list. Not on phones. */
 .sessions-pane {
-  /* Invisible until the split engages, so the one-pane view lays out
-     exactly as it did before the wrapper existed. */
+  /* Invisible until the split engages. */
   display: contents;
 }
-/*
- * Whether two panes fit, and the only place that decides it.
- *
- * SessionsPage reads this off the element to choose between opening a
- * conversation beside the list and following the row's link, so the
- * breakpoint is not written twice. It used to be: a matchMedia query
- * in the component holding the hand written complement of the number
- * in the media query below, which agreed only until somebody retuned
- * one of them.
- */
+/* The only place that decides whether two panes fit; SessionsPage reads it. */
 .sessions-screen {
   --split: 1;
 }
 .sessions-screen[data-split] {
   max-width: 1560px;
   display: grid;
-  /* The list's width is the person's (SessionsPage drags it); the
-     share keeps a width saved on a big screen from crushing the
-     conversation on a smaller one. */
+  /* The list's width is dragged; the share stops it crushing the conversation. */
   grid-template-columns: minmax(240px, min(var(--sessions-list-width, 340px), 60%)) auto minmax(0, 1fr);
   overflow: hidden;
   padding-bottom: 0;
@@ -5828,11 +5186,7 @@ a.pr-row:hover .pr-external {
   min-width: 0;
   min-height: 0;
 }
-/*
- * The line between the list and the pane, and the handle that resizes
- * the list. A wider hit area than the line it draws, so it is easy to
- * catch without looking like a bar.
- */
+/* The divider and resize handle; its hit area is wider than the line. */
 .sessions-resize {
   position: relative;
   width: 9px;
@@ -5864,19 +5218,15 @@ a.pr-row:hover .pr-external {
   user-select: none;
   cursor: col-resize;
 }
-/* The page sizes itself to the pane, not to the viewport it fills
-   when it is a tab of its own. */
+/* Sized to the pane, not the viewport. */
 .sessions-detail .session-page {
   height: 100%;
   max-width: none;
   padding: 4px 4px 12px 20px;
 }
-/* Shrunk below two panes with a conversation open (a narrowed window,
-   a rotated phone): the conversation wins the width, and its Close
-   button is the way back to the list. */
+/* Below two panes with a conversation open, the conversation wins the width. */
 @media (max-width: 720px) {
-  /* Read by SessionsPage: below this width a row navigates instead of
-     opening a pane. Changing the width here moves both. */
+  /* Read by SessionsPage: below this width a row navigates. One number moves both. */
   .sessions-screen {
     --split: 0;
   }
@@ -5903,20 +5253,17 @@ a.pr-row:hover .pr-external {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
-  /* Height is also set from script as the text wraps; this is the
-     ceiling, past which the field scrolls rather than eating the form. */
+  /* The ceiling for the script-set height; past it the field scrolls. */
   max-height: 480px;
 }
 
-/* The agent form is the tallest modal; it scrolls inside itself
-   rather than growing past the viewport. */
+/* The agent form is the tallest modal, so it scrolls inside itself. */
 .modal {
   max-height: min(85vh, 720px);
   overflow-y: auto;
 }
 
-/* The field and its hint travel together. When the keyboard lifts
-   the sheet, the pair sticks to the bottom of the visible region. */
+/* The field and its hint stick together above a lifted keyboard. */
 .composer-dock {
   display: flex;
   flex-direction: column;
@@ -5924,13 +5271,7 @@ a.pr-row:hover .pr-external {
   min-width: 0;
 }
 
-/*
- * The composer is one surface: the form draws the border and the
- * field inside it has none, so the text, Stop and Send read as a
- * single control rather than an input with buttons stood beside it.
- * Buttons sit on the last line so a wrapped message does not stretch
- * them into a tall column.
- */
+/* One surface: the form draws the border. Buttons sit on the last line. */
 .composer {
   display: flex;
   gap: 6px;
@@ -5939,8 +5280,7 @@ a.pr-row:hover .pr-external {
   flex-shrink: 0;
   padding: 5px 5px 5px 6px;
   background: var(--bg);
-  /* The edge is invisible until the field has focus, so the box blends
-     into the chat and only its softer fill marks where to type. */
+  /* The edge is invisible until the field has focus. */
   border: 1px solid transparent;
   border-radius: 12px;
   transition: border-color 150ms ease;
@@ -5955,8 +5295,7 @@ a.pr-row:hover .pr-external {
   outline: 0;
   box-shadow: none;
   border-radius: 8px;
-  /* 20px line + 7px above and below = the 34px of Stop and Send, so a
-     one-line message is centred against them, not riding the top. */
+  /* 20px line + 7px above and below = the 34px of Stop and Send. */
   line-height: 20px;
   padding: 7px 6px 7px 8px;
   font-size: 13.5px;
@@ -5971,12 +5310,9 @@ a.pr-row:hover .pr-external {
   overflow-y: hidden;
   line-height: 1.4;
   min-height: 34px;
-  /* A long token (a URL, a path) wraps instead of sliding out of
-     the field, which is what grows the height in the first place. */
+  /* A long token (a URL, a path) wraps instead of sliding out of the field. */
   overflow-wrap: anywhere;
-  /* Height is also set from script as the text wraps; this is the
-     ceiling, past which the field scrolls rather than eating the
-     transcript. */
+  /* The ceiling for the script-set height; past it the field scrolls. */
   max-height: 160px;
 }
 .composer-stop {
@@ -6011,11 +5347,7 @@ a.pr-row:hover .pr-external {
   border-radius: 2px;
   background: var(--failed);
 }
-/*
- * Topbar icon controls keep `.btn` padding so Sign out matches the
- * gear beside it. Compact sizing belongs only to the composer, where
- * Stop matches a one-line field and should not grow wider.
- */
+/* Topbar icon controls keep `.btn` padding; compact sizing is the composer's. */
 .icon-button::after {
   inset: -7px -5px;
 }
@@ -6025,11 +5357,7 @@ a.pr-row:hover .pr-external {
   height: 34px;
   padding: 0;
 }
-/*
- * Stop stays the height of a one-line field even when the composer
- * grows. Keep the free upward hit growth, and stop the downward
- * growth before the hint.
- */
+/* Stop stays one line tall: the hit area grows upward, not down into the hint. */
 .composer .icon-button::after {
   inset: -7px -5px -4px;
 }
@@ -6062,11 +5390,7 @@ a.pr-row:hover .pr-external {
   stroke-linejoin: round;
 }
 
-/*
- * Sits with the name, not in the action row: a pencil next to the text
- * it edits needs no label, while the same action as a word in a row of
- * words has to be read to be told apart from the two beside it.
- */
+/* A pencil beside the name it edits needs no label. */
 .name-edit {
   padding: 0 4px;
   margin-left: 4px;
@@ -6122,16 +5446,10 @@ a.pr-row:hover .pr-external {
   line-height: 1.45;
 }
 
-/* The full-page session: the log gets the room it deserves. */
 /*
- * The session page is an app screen, not a document: the header and
- * composer stay put, and the diff and the log each scroll themselves.
- * At every width, so a phone gets a chat screen rather than a long
- * document with the composer somewhere in the middle. Scoped to the
- * page so the drawer keeps its natural flow. Overflow scrolls rather
- * than clips: on a viewport too short for the column's fixed parts
- * (landscape phone, raised keyboard) a hidden overflow put the
- * composer past the edge with no way to reach it.
+ * An app screen at every width: header and composer stay put, the diff and
+ * the log scroll. Overflow scrolls, not clips, or a short viewport puts the
+ * composer out of reach.
  */
 .session-page {
   max-width: 980px;
@@ -6205,11 +5523,8 @@ a.pr-row:hover .pr-external {
   max-width: min(92%, 720px);
 }
 /*
- * A narrow viewport widens bubbles everywhere they appear. This has
- * to repeat the session-page selectors at equal specificity and come
- * after the rule above, or the unqualified 94% here loses the tie to
- * the two-class session-page rule regardless of source order within
- * its own media query.
+ * Must repeat the session-page selectors at equal specificity, after the rule
+ * above, or the bare 94% loses to the two-class rule.
  */
 @media (max-width: 720px) {
   .chat-bubble,
@@ -6224,9 +5539,7 @@ a.pr-row:hover .pr-external {
   align-items: center;
   gap: 12px;
 }
-/* One line always; the full title waits in the tooltip. A wrapped
-   heading pushed the conversation down on exactly the screens with
-   the least height to give. */
+/* One line always; the full title waits in the tooltip. */
 .session-head h1 {
   font-size: 17px;
   margin: 0;
@@ -6284,11 +5597,7 @@ button.session-expand[aria-pressed="true"] {
   color: var(--text);
 }
 
-/* With a card open, the board keeps a drawer's width of runway so any
-   lane can scroll clear of the panel instead of hiding under it. The
-   side-panel layout only: on small screens the drawer is a bottom
-   sheet, and runway wider than the board would push the card off the
-   left edge rather than out from under anything. */
+/* With a card open the board keeps a drawer's width of runway. Side panel only. */
 @media (min-width: 721px) {
   .board[data-drawer-open] {
     padding-right: calc(min(560px, 100vw) + 24px);
@@ -6296,10 +5605,7 @@ button.session-expand[aria-pressed="true"] {
   }
 }
 
-/*
- * The review workspace: diff left, conversation right, like a pull
- * request with the author sitting next to you.
- */
+/* The review workspace: diff left, conversation right. */
 .session-page-review {
   max-width: 1560px;
 }
@@ -6327,9 +5633,7 @@ button.session-expand[aria-pressed="true"] {
   gap: 12px;
   margin-top: 6px;
 }
-/* Scoped to the review workspace: the drawer's raw diff uses the same
-   class name for its +++ and --- line spans, which must not grow a
-   border and an overflow of their own. */
+/* Scoped: the drawer's raw diff reuses this class for its +++ and --- spans. */
 .diff-review .diff-file {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -6404,8 +5708,7 @@ button.session-expand[aria-pressed="true"] {
   border-radius: 3px;
   border: none;
   background: var(--brand);
-  /* The ink each theme pairs with a brand fill: white on the dark
-     theme's bright orange measured 1.9:1. */
+  /* The ink each theme pairs with a brand fill; white on orange measured 1.9:1. */
   color: var(--on-brand);
   font-size: 12px;
   opacity: 0;
@@ -6436,9 +5739,7 @@ button.session-expand[aria-pressed="true"] {
   font-size: 11.5px;
 }
 
-/* The app-screen internals: each region of the session page scrolls
-   itself. The page-level sizing lives on .session-page above, beside
-   the rest of its rules, one block per selector. */
+/* Each region of the session page scrolls itself. */
 .session-body {
   flex: 1;
   min-height: 0;
@@ -6466,7 +5767,6 @@ button.session-expand[aria-pressed="true"] {
 .session-page .session-runs {
   flex-shrink: 0;
 }
-/* One row: the label, then the picker taking the rest of it. */
 .session-runs {
   display: flex;
   align-items: center;
@@ -6492,10 +5792,7 @@ button.session-expand[aria-pressed="true"] {
   max-width: min(420px, calc(100vw - 24px));
 }
 
-/*
- * One column shows one pane at a time, switched here; side by side
- * the toggle disappears because both panes are already on screen.
- */
+/* One column shows one pane at a time, switched here. */
 .pane-toggle {
   display: inline-flex;
   gap: 4px;
@@ -6525,12 +5822,9 @@ button.session-expand[aria-pressed="true"] {
     display: none;
   }
 }
-/* The exact complement of the query above, not max-width: 1100px: a
-   fractional width between the two (browser zoom, 125% DPI) would
-   otherwise show a toggle whose buttons changed nothing. */
+/* The exact complement of the query above, safe at fractional widths (zoom, DPI). */
 @media not (min-width: 1101px) {
-  /* One visible pane, one track, stretched to the screen so the pane
-     scrolls inside itself instead of growing past the composer. */
+  /* One visible pane, one track, scrolling inside itself. */
   .session-body.review-grid {
     grid-template-rows: minmax(0, 1fr);
     align-items: stretch;
@@ -6543,8 +5837,7 @@ button.session-expand[aria-pressed="true"] {
   }
 }
 
-/* The phone fit: tighter frame, and an input large enough that iOS
-   does not zoom into it. */
+/* The phone fit: tighter frame, and an input iOS does not zoom into. */
 @media (max-width: 720px) {
   .session-page {
     padding: 10px 12px 10px;
@@ -6558,7 +5851,6 @@ button.session-expand[aria-pressed="true"] {
   }
 }
 
-/* Stage cards: each stage is a box you can tell from its neighbours. */
 .stage-card {
   display: flex;
   align-items: center;
@@ -6580,11 +5872,7 @@ button.session-expand[aria-pressed="true"] {
   align-items: center;
   gap: 2px;
 }
-/*
- * Edit and Remove sit in their own column so they stay centred on the
- * two-line card. Left in the title row they hugged the top edge while
- * the agent and the exit rule filled the space below.
- */
+/* Edit and Remove get their own column, centred on the two-line card. */
 .stage-card-actions {
   display: flex;
   align-items: center;
@@ -6598,8 +5886,7 @@ button.session-expand[aria-pressed="true"] {
   justify-content: center;
 }
 
-/* The grip. Only this drags, so a card's text stays selectable, and it
-   is a real button so the order can be changed from the keyboard. */
+/* The grip. Only this drags; a real button, so the keyboard can reorder. */
 .drag-handle {
   display: inline-flex;
   align-items: center;
@@ -6626,9 +5913,7 @@ button.session-expand[aria-pressed="true"] {
   cursor: default;
 }
 
-/* The place the card came from, while a picture of the whole card
-   follows the cursor. The list rearranges live, so this outline is the
-   gap the stage will fall into rather than a hint about one. */
+/* The gap the dragged stage will fall into; the list rearranges live. */
 .stage-card[data-dragging] {
   opacity: 0.4;
   border-style: dashed;
@@ -6653,18 +5938,8 @@ button.session-expand[aria-pressed="true"] {
   font-size: 12.5px;
 }
 
-/* Settings drawer: one bordered card per concern (agents, subscription,
-   provider keys, GitHub), so the boundaries read at a glance instead of
-   sections blending into one scroll. */
-/*
- * A grouping, not an object.
- *
- * The raised fill, the brighter border and the drop shadow together
- * made every section look like a component in a dashboard grid. A
- * hairline and a larger radius group the same controls without
- * announcing themselves, which is what the tools this one sits beside
- * do. The shadow also used a raw rgba that no theme could reach.
- */
+/* Settings drawer: one bordered card per concern. */
+/* A grouping, not an object: a hairline and a larger radius, no shadow. */
 .settings-card {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -6716,8 +5991,7 @@ button.session-expand[aria-pressed="true"] {
   font-weight: 550;
   margin: 0 0 8px;
 }
-/* An anchor wearing .btn is inline, so a top margin alone moved
-   nothing and its padding spilled up over the paragraph above. */
+/* An anchor wearing .btn is inline, so a top margin alone moves nothing. */
 .surface-empty .btn {
   display: inline-block;
   margin-top: 16px;
@@ -6728,10 +6002,7 @@ button.session-expand[aria-pressed="true"] {
   gap: 12px;
   flex-shrink: 0;
 }
-/*
- * A new session's composer: the swarm composer's look, in the pane a
- * conversation would take, or as the whole tab before there is one.
- */
+/* A new session's composer, styled like the swarm composer. */
 .sessions-screen-compose {
   display: flex;
   flex-direction: column;
@@ -6762,13 +6033,7 @@ button.session-expand[aria-pressed="true"] {
 .session-composer-cancel-under {
   display: none;
 }
-/*
- * On a phone the toolbar is one row: the harness and the model share
- * the width evenly, each showing only its value (the menu it opens
- * says which is which), and send sits at the end. Wrapping left the
- * two pickers on lines of different lengths with Cancel squeezed
- * between them; Cancel lives under the composer here instead.
- */
+/* On a phone the toolbar is one row; Cancel lives under the composer. */
 @media (max-width: 720px) {
   .session-composer-toolbar {
     flex-wrap: nowrap;
@@ -6847,8 +6112,7 @@ button.session-expand[aria-pressed="true"] {
 .stage-exit { color: var(--text-faint); font-size: 12px; }
 .stage-exit::before { content: "·"; margin-right: 10px; }
 .repository-add { margin-top: 4px; }
-/* A heading with one action beside it, for cards that are a page of
-   their own and need a way back on the heading line. */
+/* A heading with one action beside it, such as a way back. */
 .settings-title-row {
   display: flex;
   align-items: center;
@@ -6856,15 +6120,8 @@ button.session-expand[aria-pressed="true"] {
   gap: 8px;
 }
 
-/* Provider tabs inside the settings card. The dot answers "which of
-   these is already set" without opening each tab. */
-/*
- * Tabs, in the instrumentation voice the rest of the chrome uses:
- * uppercase mono labels under a hairline, with the accent marking the
- * live one. They were browser-style folder tabs before, which is a
- * shape from a different application: a raised box with a notch in the
- * rule, competing with the settings cards right underneath it.
- */
+/* Provider tabs in the settings card. The dot marks which are already set. */
+/* Tabs: labels under a hairline, with the accent marking the live one. */
 .tab-scroll {
   position: relative;
   min-width: 0;
@@ -6878,13 +6135,7 @@ button.session-expand[aria-pressed="true"] {
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  /*
-   * Inset rather than border-bottom: overflow clips at the padding
-   * edge, so a real border would sit outside it and the live tab's 2px
-   * rule (drawn over the hairline) would be chopped. A scrollbar here
-   * would sit under the hairline and read as a gap; the edge cue is
-   * what says the row continues.
-   */
+  /* Inset: a real border sits outside the overflow clip and chops the live rule. */
   box-shadow: inset 0 -1px 0 var(--line);
   scrollbar-width: none;
   scroll-padding-inline: 28px;
@@ -6892,11 +6143,7 @@ button.session-expand[aria-pressed="true"] {
 .tab-row::-webkit-scrollbar {
   display: none;
 }
-/*
- * A fade and a chevron on whichever end still has labels off-screen.
- * Clipping the last word is not enough: it reads as a truncated name
- * rather than as a strip you can slide.
- */
+/* A fade and a chevron on whichever end has labels off-screen. */
 .tab-scroll-cue {
   appearance: none;
   position: absolute;
@@ -6949,14 +6196,7 @@ button.session-expand[aria-pressed="true"] {
   right: 6px;
   transform: translateY(-50%) rotate(-45deg);
 }
-/*
- * Sentence case sans.
- *
- * APPEARANCE GITHUB TEAM ACCOUNT in tracked-out mono is the enterprise
- * dashboard tell, the same one the sign-in screen's field labels had.
- * These are navigation, not instrumentation: they name places, and a
- * place reads as a word rather than as a reading on a dial.
- */
+/* Sentence case sans: these are navigation, not instrumentation. */
 .tab {
   appearance: none;
   position: relative;
@@ -6980,11 +6220,7 @@ button.session-expand[aria-pressed="true"] {
 .tab:hover {
   color: var(--text-dim);
 }
-/*
- * The rule under the live tab, drawn over the row's own hairline. A
- * pseudo-element rather than a border, so switching tabs cannot shift
- * the label by a pixel.
- */
+/* The live tab's rule: a pseudo-element, so switching never shifts the label. */
 .tab::after {
   content: "";
   position: absolute;
@@ -7016,8 +6252,7 @@ button.session-expand[aria-pressed="true"] {
   background: var(--succeeded);
 }
 
-/* A pull request chip that is actually a link. Underlined on hover so
-   it reads as reachable rather than as another status badge. */
+/* A pull request chip that is a link, underlined on hover. */
 .chip-link {
   text-decoration: none;
   cursor: pointer;
@@ -7030,8 +6265,7 @@ button.session-expand[aria-pressed="true"] {
   color: var(--text);
   font-weight: 600;
 }
-/* Finished titles recede without fading their status or spend below
-   the contrast floor. */
+/* Finished titles recede; status and spend stay above the contrast floor. */
 .card[data-state="done"] .card-title,
 .card[data-state="cancelled"] .card-title {
   color: var(--text-dim);
@@ -7061,9 +6295,7 @@ button.session-expand[aria-pressed="true"] {
   min-width: 0;
 }
 
-/* The stage's agent under the lane title. The mark and the name are one
-   object, so they need room between them: butted together the logo read
-   as the first letter of the name. */
+/* The stage's agent under the lane title, with room between mark and name. */
 .lane-agent {
   display: inline-flex;
   align-items: center;
@@ -7090,8 +6322,7 @@ button.session-expand[aria-pressed="true"] {
   color: var(--text-faint);
 }
 
-/* The pill is a menu trigger on a stage. Backlog and Completed keep
-   the span, so these rules only apply where it is a button. */
+/* Only where the pill is a button (a stage); Backlog and Completed keep the span. */
 button.lane-agent {
   font: inherit;
   cursor: pointer;
@@ -7162,9 +6393,7 @@ button.lane-agent[data-saving] {
   font-size: 11px;
 }
 
-/* The project switcher. A board is always about one project, so the
-   control says which, rather than making its name look like a value in
-   a form. */
+/* The project switcher. */
 .picker {
   position: relative;
 }
@@ -7184,9 +6413,7 @@ button.lane-agent[data-saving] {
 .picker-trigger:hover {
   border-color: var(--text-faint);
 }
-/* One line, not two. Stacked, the kicker made the trigger the tallest
-   thing in a 52px topbar and pushed the name off its centre; beside the
-   name it still says what the control is and costs nothing. */
+/* One line: stacked, the kicker made the trigger too tall for the 52px topbar. */
 .picker-labels {
   display: flex;
   align-items: baseline;
@@ -7210,8 +6437,7 @@ button.lane-agent[data-saving] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The dropdown mark on every menu trigger (`DropdownMark`). Faint at
-   rest, like the select's, and brought up with the trigger on hover. */
+/* The dropdown mark on every menu trigger (`DropdownMark`). */
 .dropdown-mark {
   flex: none;
   color: var(--text-faint);
@@ -7221,11 +6447,7 @@ button.lane-agent[data-saving] {
 [data-state="open"] > .dropdown-mark {
   color: var(--text-dim);
 }
-/* Radix places this now: it is portalled to the body and anchored to
-   the trigger, so `align="start"` and `sideOffset={6}` say what
-   `left: 0` and `top: calc(100% + 6px)` used to. Leaving the absolute
-   positioning here would offset it a second time, against a wrapper
-   Radix has already positioned. */
+/* Radix positions this; absolute positioning here would offset it twice. */
 .picker-menu {
   min-width: 240px;
   max-width: 320px;
@@ -7234,8 +6456,7 @@ button.lane-agent[data-saving] {
   border-radius: var(--radius);
   background: var(--panel-raised);
   box-shadow: 0 10px 30px var(--shadow-2);
-  /* Portalled to the body. The card drawer is z-index 20, so without
-     this a run list opened from inside it paints under the panel. */
+  /* Portalled to the body: above the card drawer's z-index 20. */
   z-index: 30;
 }
 .picker-group {
@@ -7257,10 +6478,7 @@ button.lane-agent[data-saving] {
   font: inherit;
   font-size: 13px;
   text-align: left;
-  /* Some entries are anchors (the nav menu's Changelog and Settings
-     carry addresses on purpose). Without this they were the only two
-     underlined lines in a menu of plain ones, which read as a different
-     kind of thing rather than as the same list. */
+  /* Some entries are anchors; this drops their underline. */
   text-decoration: none;
   cursor: pointer;
 }
@@ -7293,11 +6511,7 @@ button.lane-agent[data-saving] {
 }
 
 /* The settings page: one readable column, tabs above the content. */
-/*
- * What you type here is data: a model string, a base URL, a git
- * identity, a key. Mono says so, the same way it does on the entrance,
- * and it is the difference between a form and a console.
- */
+/* What you type here is data (a model, a URL, a key), so it is set in mono. */
 .settings-page .input,
 .settings-page .select {
   font-family: var(--mono);
@@ -7314,11 +6528,7 @@ button.lane-agent[data-saving] {
   flex-direction: column;
   align-items: center;
   gap: 24px;
-  /* The shell is a fixed viewport, so this page scrolls, the same way
-     Sessions and Spend do. The scroller is the full width of the
-     window: a max-width column would park the bar in the middle of
-     the screen. overflow-x stays hidden so a wide field cannot turn
-     that into a second bar. */
+  /* This page scrolls, full width so the bar sits at the window's edge. */
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
@@ -7372,16 +6582,7 @@ button.lane-agent[data-saving] {
   font-weight: 600;
   letter-spacing: -0.02em;
 }
-/*
- * One rhythm for every settings tab.
- *
- * The spacing came from two sources that did not agree: this column's
- * gap plus each card's own margin-bottom set the space between cards,
- * while the space above the first card was this padding alone. So every
- * tab opened tight against the strip and then breathed twice as much
- * between its cards. The gap owns it now, and a card in this column
- * brings no margin of its own.
- */
+/* The gap owns the spacing: a card in this column brings no margin of its own. */
 .settings-body {
   display: flex;
   flex-direction: column;
@@ -7469,35 +6670,17 @@ button.lane-agent[data-saving] {
   margin-bottom: 0;
 }
 
-/*
- * An inactive tab panel is still in the DOM, carrying `hidden`. A class
- * that sets `display` beats the browser's own `[hidden] { display:none }`,
- * so all nine of them kept their padding and stacked up above the panel
- * you were reading: the gap over a tab's first card was this padding
- * times the number of tabs to its left, which is why every tab sat at a
- * different height.
- */
+/* A class that sets `display` beats `[hidden]`, so hide inactive panels here. */
 .settings-body[hidden] {
   display: none;
 }
 
-/*
- * A tab strip's panel needs room under the strip. Butted straight up
- * against the rule, the first thing in the panel reads as part of the
- * tabs rather than as their content.
- */
+/* A tab strip's panel needs room under the strip. */
 .tab-panel {
   padding-top: 14px;
 }
 
-/*
- * Names a group of controls, as opposed to one field.
- *
- * "API key" heads what is saved, the field that replaces it, and a note
- * on where the key is used. As a .label it was 11px mono in the faintest
- * colour, which put the quietest type on the page in charge of three
- * elements.
- */
+/* Names a group of controls, as opposed to one field. */
 .field-heading {
   margin: 0;
   font-family: var(--sans);
@@ -7506,9 +6689,7 @@ button.lane-agent[data-saving] {
   color: var(--text);
 }
 
-/* A pasted credential and the button that saves it, on one line. The
-   button beside the field reads as the end of the action rather than a
-   separate step below it. */
+/* A pasted credential and the button that saves it, on one line. */
 .secret-row {
   display: flex;
   align-items: center;
@@ -7549,10 +6730,7 @@ button.lane-agent[data-saving] {
   color: var(--brand);
 }
 
-/* Transient messages, bottom left. The drawers live on the right, so a
-   message about what just failed in one does not sit on top of it. The
-   dock holds the stack and, above it, anything that should rise as
-   toasts arrive instead of being covered (the board's mascots). */
+/* Toasts, bottom left; above them, what should rise with them (the mascots). */
 .toasts-dock {
   position: fixed;
   left: 16px;
@@ -7562,8 +6740,7 @@ button.lane-agent[data-saving] {
   flex-direction: column;
   gap: 8px;
   max-width: min(420px, calc(100vw - 32px));
-  /* The dock catches nothing; each toast takes its own clicks, so the
-     board underneath stays workable while one is showing. */
+  /* The dock catches nothing; each toast takes its own clicks. */
   pointer-events: none;
 }
 
@@ -7640,23 +6817,11 @@ button.lane-agent[data-saving] {
   }
 }
 
-/*
- * The bottom bar.
- *
- * Everything about Bento rather than about your board: the contact
- * form and the changelog. A hairline above and the page's own
- * background, so it reads as the far edge of the chrome rather than as
- * a third panel competing with the board slab.
- *
- * A flex item of .app, not a fixed overlay: the board is a flex child
- * that takes the height that is left, so a fixed strip would sit on
- * top of the last row of cards in every lane.
- */
+/* The bottom bar. A flex item of .app: a fixed overlay would cover the last cards. */
 .bottombar {
   display: flex;
   align-items: center;
-  /* Centred: against the left edge the pair reads as a continuation of
-     the board's own controls, which start there. */
+  /* Centred, so the pair does not read as part of the board's controls. */
   justify-content: center;
   gap: 4px;
   flex-shrink: 0;
@@ -7669,12 +6834,7 @@ button.lane-agent[data-saving] {
   background: var(--bg);
 }
 
-/*
- * A tab, in the sense the settings page's tabs are: a place, named by a
- * word, with a rule under the one you are on. Same shape as .tab,
- * mirrored, because the rule belongs on the edge the bar is attached
- * to rather than under the label.
- */
+/* A tab like the settings page's, mirrored: the rule is on the bar's edge. */
 .bottombar-tab {
   appearance: none;
   position: relative;
@@ -7723,13 +6883,7 @@ button.lane-agent[data-saving] {
   border-radius: 3px;
 }
 
-/*
- * The changelog.
- *
- * A document, so it reads like one: a single measured column, dates in
- * their own rail down the left, and releases separated by a rule rather
- * than boxed into cards. The board is the app; this is a page about it.
- */
+/* The changelog: one measured column, dates in a rail down the left. */
 .changelog {
   flex: 1;
   min-height: 0;
@@ -7758,12 +6912,7 @@ button.lane-agent[data-saving] {
   font-size: 14px;
 }
 
-/*
- * One release. The date rail is a column of its own on a wide screen,
- * and the heading is what the anchor lands on, so it keeps the topbar's
- * height clear of itself: a deep link that put the heading under the
- * chrome would look like it had scrolled to the wrong place.
- */
+/* One release. The heading clears the topbar's height for anchor links. */
 .release {
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr);
@@ -7774,9 +6923,7 @@ button.lane-agent[data-saving] {
 }
 
 .release-rail {
-  /* Sticky, so a long release keeps saying when it shipped while it is
-     being read. Bounded by its own grid row, so it releases at the next
-     one rather than travelling down the whole page. */
+  /* Sticky within its own grid row, so it releases at the next release. */
   position: sticky;
   top: 20px;
   align-self: start;
@@ -7802,12 +6949,7 @@ button.lane-agent[data-saving] {
   scroll-margin-top: 20px;
 }
 
-/*
- * The link on a heading. Quiet until the heading is hovered or it is
- * focused: it is an affordance for the person who wants it, not a
- * character in every title. Focus is the important half, since keyboard
- * users never trigger the hover that reveals it.
- */
+/* The heading link, shown on hover or focus (keyboard users never hover). */
 .release-anchor {
   flex: none;
   color: var(--text-faint);
@@ -7827,8 +6969,7 @@ button.lane-agent[data-saving] {
   color: var(--brand);
 }
 
-/* Coarse pointers have no hover to reveal it with, and a link nobody
-   can reach is worse than one that is always faintly there. */
+/* Coarse pointers have no hover, so it is always faintly there. */
 @media (hover: none) {
   .release-anchor {
     opacity: 1;
@@ -7867,8 +7008,7 @@ button.lane-agent[data-saving] {
   line-height: 1.6;
 }
 
-/* On a phone the rail would spend a third of the width holding eight
-   characters, so the date becomes a line above the heading. */
+/* On a phone the date becomes a line above the heading. */
 @media (max-width: 720px) {
   .changelog {
     padding: 24px 16px 60px;
@@ -7893,10 +7033,7 @@ button.lane-agent[data-saving] {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Artifacts: what a run produced for people, listed on the card and
-   opened in a wide modal. The rows are buttons, not links: the viewer
-   is state in the drawer, and a full page load would drop the board. */
+/* Artifact rows are buttons, not links: the viewer is state in the drawer. */
 
 .artifact-list {
   display: flex;
@@ -7944,8 +7081,7 @@ button.lane-agent[data-saving] {
   width: min(920px, 100%);
 }
 
-/* The agent and stage editors: more fields than a confirm, less than a
-   document. Wide enough for model ids and the skill to be readable. */
+/* The agent and stage editors: wide enough for model ids and the skill. */
 .modal-large {
   width: min(680px, 100%);
 }
@@ -8015,9 +7151,7 @@ button.lane-agent[data-saving] {
 .modal-editor .actions { gap: 8px; }
 .modal-editor .actions .btn { white-space: normal; }
 .modal-editor > .modal-actions { flex: none; margin: 0; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--panel-raised); }
-/* The keyboard fit in sheet-layer.ts shrinks the backdrop to the
-   visible region. Cap every dialog at that box so Save stays on screen
-   and the fields scroll to it. */
+/* sheet-layer.ts shrinks the backdrop to the visible region; cap dialogs to it. */
 html[data-keyboard] .modal,
 html[data-keyboard] .modal.modal-large,
 html[data-keyboard] .modal.modal-editor {
@@ -8079,9 +7213,7 @@ html[data-keyboard] .modal.modal-editor {
   flex-direction: column;
 }
 
-/* The HTML preview runs sandboxed with no reach into the console; the
-   light background is the frame's own, since most generated pages
-   assume one. */
+/* The sandboxed HTML preview. The light background is the frame's own. */
 .artifact-frame {
   width: 100%;
   height: min(62vh, 640px);
@@ -8158,8 +7290,7 @@ html[data-keyboard] .modal.modal-editor {
   white-space: pre-wrap;
 }
 
-/* Mermaid draws for a light surface (theme "neutral"), so it brings
-   its own, and reads the same under either console theme. */
+/* Mermaid draws for a light surface (theme "neutral"), so it brings its own. */
 .mermaid-diagram {
   background: #fff;
   border-radius: var(--radius-lg);
@@ -8271,11 +7402,7 @@ html[data-keyboard] .modal.modal-editor {
   margin: 1.2em 0;
 }
 
-/*
- * One plan card. Lives inside the plans panel's row. The team's monthly
- * total and the per-user rate sit as two labeled facts, stacked, because
- * four columns is too narrow to put them side by side.
- */
+/* One plan card. The monthly total and the per-user rate are stacked. */
 .plan-option {
   display: flex;
   flex-direction: column;
@@ -8287,8 +7414,7 @@ html[data-keyboard] .modal.modal-editor {
   min-width: 0;
 }
 
-/* The plan they already have, marked without a badge that would
-   compete with the button on every other column. */
+/* The plan they already have, marked without a badge. */
 .plan-option-current {
   border-color: var(--brand);
 }
@@ -8314,14 +7440,12 @@ html[data-keyboard] .modal.modal-editor {
   color: var(--text-dim);
 }
 
-/* The button sits at the bottom of every column whatever the bullets
-   above it do, so the row of choices reads as a row. */
+/* The button sits at the bottom of every column. */
 .plan-option > :last-child {
   margin-top: auto;
 }
 
-/* The two answers to "what happens when the hours run out", each on
-   its own line: they are a paragraph apiece, not a row of chips. */
+/* The two overage answers, each on its own line. */
 .overage-choice {
   display: flex;
   align-items: flex-start;
@@ -8342,14 +7466,7 @@ html[data-keyboard] .modal.modal-editor {
   opacity: 0.7;
 }
 
-/*
- * The plans panel: the card drawer's idiom, wider.
- *
- * A panel rather than a modal because comparing four plans is a
- * reading task. All four cards sit in one row, so a difference is a
- * glance across rather than a scroll and a memory; the pop-up version
- * wrapped them two by two and cut the second row off at the fold.
- */
+/* The plans panel: all four cards in one row. */
 .plans-backdrop {
   position: fixed;
   inset: 0;
@@ -8388,8 +7505,7 @@ html[data-keyboard] .modal.modal-editor {
   align-items: stretch;
 }
 
-/* Below four cards' worth of width the row folds to two, then one:
-   side by side still beats the fold cutting cards in half. */
+/* Below four cards' width the row folds to two, then one. */
 @media (max-width: 1000px) {
   .plan-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -8402,8 +7518,7 @@ html[data-keyboard] .modal.modal-editor {
   box-shadow: 0 0 0 1px var(--brand);
 }
 
-/* The overage question, pinned under the row so the cards stay put
-   while it is answered. */
+/* The overage question, pinned under the row. */
 .plans-panel-foot {
   border-top: 1px solid var(--line);
   padding: 14px 16px;
@@ -8413,9 +7528,7 @@ html[data-keyboard] .modal.modal-editor {
   background: var(--panel-raised);
 }
 
-/* The plan as a headline. The name is the one fact everyone opens the
-   Billing tab for. The team's monthly total and the per-user rate sit
-   under it as two labeled figures, not a sentence beside the name. */
+/* The plan as a headline, with the monthly total and per-user rate under it. */
 .plan-head {
   display: flex;
   flex-direction: column;
@@ -8450,8 +7563,7 @@ html[data-keyboard] .modal.modal-editor {
   font-weight: 620;
 }
 
-/* Comparison cards are a quarter of the panel. Stack the two prices
-   so "$4158 a month" does not wrap under a cramped Per user column. */
+/* Stack the two prices so "$4158 a month" does not wrap. */
 .plan-option .plan-facts {
   grid-template-columns: 1fr;
   gap: 8px;
@@ -8463,17 +7575,8 @@ html[data-keyboard] .modal.modal-editor {
 }
 
 /*
- * Agent hours on Billing. The allowance used to be a sentence under
- * the plan name, so "how much is left" and "who spent it" had to be
- * parsed out of prose. The meter, the three facts, and the per-person
- * rows are the same numbers, at a glance.
- *
- * The fill uses the reserved status hues only when they mean a state:
- * gold at three quarters (the same line the usage email already
- * sends), coral when new agents have actually stopped. A paying
- * overage is gold too: they chose to continue, they have not hit a
- * wall. The track is a divider, not a control, so the brand accent
- * stays off it.
+ * Agent hours. Gold at three quarters (the usage email's line) and in a
+ * paying overage; coral when new agents have stopped.
  */
 .hours-usage {
   display: flex;
@@ -8633,18 +7736,8 @@ a.hours-person-name:hover {
   }
 }
 
-/*
- * The MCP add form. The choice of who connects is the decision that
- * matters, so it reads as prose radio rows (the billing overage idiom)
- * rather than a select whose options do not fit their consequences.
- * Everything technical (slug, transport, header) sits behind a native
- * disclosure so the default path is name, URL, choice, done.
- */
-/*
- * Category pills. Same treatment as the accent options, which are the
- * console's existing "pick one of these" control, so this introduces a
- * filter rather than a new visual idea.
- */
+/* The MCP add form: prose radio rows; technical fields behind a disclosure. */
+/* Category pills, in the same treatment as the accent options. */
 .pill-row {
   display: flex;
   flex-wrap: wrap;
@@ -8671,9 +7764,7 @@ a.hours-person-name:hover {
 
 .mcp-choices {
   border: 0;
-  /* Padding sits under the legend, margin above it: the group needs
-     room from the fields it follows without reopening the gap between
-     the label and its own options. */
+  /* Padding under the legend, margin above it. */
   padding: 2px 0 0;
   margin: 14px 0 0;
   min-width: 0;
@@ -8718,11 +7809,7 @@ a.hours-person-name:hover {
   margin-bottom: 8px;
 }
 
-/*
- * A service mark beside a catalog entry. Logos make a list of
- * connections scannable; a monogram keeps the row aligned when a
- * service publishes no icon, so the column never goes ragged.
- */
+/* A service mark beside a catalog entry; a monogram when there is no icon. */
 .mcp-entry-head {
   display: flex;
   align-items: center;
@@ -8751,23 +7838,9 @@ a.hours-person-name:hover {
   border: 1px solid var(--line);
 }
 
-/*
- * Swarms.
- *
- * A second board of the same project, in the same vocabulary as the
- * first. Nothing here introduces a colour, a radius, or a type size
- * that the console did not already have: the five status hues carry
- * every state, the brand carries completion, 6px is a control and 8px
- * is a card, and the mono label over a sans body is the same pairing
- * the drawer and the settings cards use.
- *
- * The one new shape is the ring, and it is new only in that it is
- * drawn: it is the brand hue on the --line track every meter in this
- * console already sits on.
- */
+/* Swarms: the console's existing tokens. The one new shape is the ring. */
 
-/* A two segment control: one question, both answers visible. Sized
-   to the 52px topbar, so it sits on the picker's line. */
+/* A two segment control, sized to the 52px topbar. */
 .seg {
   display: inline-flex;
   align-items: center;
@@ -8819,14 +7892,7 @@ a.hours-person-name:hover {
   color: var(--text-faint);
 }
 
-/*
- * The completion ring, at every size it appears.
- *
- * Track and arc are the same two values the hours meter uses, so a
- * ring and a bar in this console read as the same instrument at two
- * shapes. Full turns green, because a finished thing is the one state
- * that has its own reserved colour.
- */
+/* The completion ring. Track and arc match the hours meter; full turns green. */
 .ring {
   position: relative;
   display: inline-flex;
@@ -8886,7 +7952,6 @@ a.hours-person-name:hover {
   background: var(--succeeded);
 }
 
-/* Swarm navigation stays compact while the diagram gets the page. */
 .swarm-board {
   display: flex;
   flex-direction: column;
@@ -8998,7 +8063,6 @@ a.hours-person-name:hover {
   visibility: visible;
 }
 
-/* The page: header, then the plan. */
 .swarm-page {
   display: flex;
   flex-direction: column;
@@ -9015,13 +8079,7 @@ a.hours-person-name:hover {
   color: var(--text);
 }
 
-/*
- * Three figures, never one.
- *
- * Laid out as a row of three rather than a sentence, so the
- * separation is structural: there is no arrangement of this list that
- * reads as a total.
- */
+/* Three figures as a row of three, so nothing reads as a total. */
 .swarm-tiers {
   display: flex;
   flex-direction: column;
@@ -9063,8 +8121,7 @@ a.hours-person-name:hover {
   color: var(--text);
 }
 
-/* One track, three fills. The segments sit side by side rather than
-   stacking into a single length nobody could name. */
+/* One track, three fills, side by side. */
 .swarm-cap-track {
   display: flex;
   width: 100%;
@@ -9086,7 +8143,6 @@ a.hours-person-name:hover {
   background: var(--line-bright);
 }
 
-/* The planner's question, with the answer in the same block. */
 .swarm-question {
   display: flex;
   align-items: flex-start;
@@ -9115,14 +8171,7 @@ a.hours-person-name:hover {
   min-width: 0;
 }
 
-/*
- * The merge queue, under the plan.
- *
- * A list rather than a table: every row is one branch and the columns
- * would be three, two of which are usually empty. The rows keep the
- * board's own status dot, so "landing" here and "working" on the tree
- * read as the same kind of fact.
- */
+/* The merge queue: a list, one branch per row, with the board's status dot. */
 .swarm-queue {
   /* The same side inset as the diagram, so the two boxes share a width. */
   margin: 20px 36px 24px;
@@ -9319,11 +8368,7 @@ a.hours-person-name:hover {
   color: var(--succeeded);
 }
 
-/*
- * What git said. Wrapped rather than scrolled sideways, because the
- * part that answers the question is the file name at the end of the
- * line, and pre-wrap is what keeps its own line breaks.
- */
+/* What git said, wrapped: the answer is the file name at the end of the line. */
 .swarm-queue-error {
   margin: 0;
   padding: 0 14px 10px;
@@ -9511,8 +8556,7 @@ a.hours-person-name:hover {
   stroke-width: 1.5;
 }
 
-/* An edge into work that is happening reads brighter, so the frontier
-   is findable in a tree too large to read node by node. */
+/* An edge into running work reads brighter, so the frontier is findable. */
 .swarm-edge[data-live] {
   stroke: color-mix(in srgb, var(--running) 60%, var(--line-bright));
 }
@@ -9537,27 +8581,20 @@ a.hours-person-name:hover {
   padding: 12px 13px;
   background: var(--panel-raised);
   border: 1px solid var(--line);
-  /* One step softer than the controls inside it, the same as a card
-     on the pipeline board. */
+  /* One step softer than the controls inside it, like a pipeline card. */
   border-radius: 8px;
   color: var(--text);
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
 
-/*
- * Attention, painted over the status rather than instead of it.
- *
- * The status line still says what the node is doing; the outline says
- * somebody should look.
- */
+/* Attention is painted over the status, not instead of it. */
 .swarm-node[data-attention] .swarm-node-face {
   border-color: var(--gated);
   background: color-mix(in srgb, var(--gated) 7%, var(--panel-raised));
 }
 
-/* A running agent keeps the pipeline card's halo. The warning remains
-   on its yellow label instead of masking that motion. */
+/* A running agent keeps the pipeline card's halo; the warning stays on its label. */
 .swarm-node[data-agent-active] {
   z-index: 2;
 }
@@ -9636,15 +8673,7 @@ a.hours-person-name:hover {
   text-overflow: ellipsis;
 }
 
-/*
- * A follow up, in both views.
- *
- * The tint says "this subtree is work a reopen asked for", and it
- * reaches every node under the follow up because the model carries the
- * follow up down the tree. The instruction itself is printed once, on
- * the node the reopen made: twenty copies of one sentence is not a
- * label, it is noise.
- */
+/* A follow up's tint reaches every node under it, in both views. */
 .swarm-node[data-follow-up] {
   border-style: dashed;
 }
@@ -9687,7 +8716,6 @@ a.hours-person-name:hover {
   cursor: pointer;
 }
 
-/* The outline: the same nodes, as rows. */
 .swarm-outline {
   flex: 1;
   min-height: 0;
@@ -9774,7 +8802,6 @@ a.hours-person-name:hover {
   color: var(--gated);
 }
 
-/* Reopening a finished swarm. */
 .swarm-reopen {
   display: flex;
   flex-direction: column;
@@ -9898,7 +8925,6 @@ a.hours-person-name:hover {
   font-family: var(--mono);
 }
 
-/* One node's history, with run attempts and notes on a single timeline. */
 .swarm-events {
   list-style: none;
   margin: 0;
@@ -9994,7 +9020,6 @@ a.hours-person-name:hover {
   font-size: 10px;
 }
 
-/* The node drawer's own composer, under the transcript it belongs to. */
 .swarm-composer {
   display: flex;
   flex-direction: column;
@@ -10015,7 +9040,6 @@ a.hours-person-name:hover {
   color: var(--text-dim);
 }
 
-/* The creation dialog. */
 .swarm-new {
   display: flex;
   flex-direction: column;
@@ -10057,12 +9081,7 @@ a.hours-person-name:hover {
   color: var(--text);
 }
 
-/*
- * Narrow screens. The header stacks, the actions keep their row, and
- * the outline drops the columns that are the first to stop fitting.
- * The tree itself is left scrollable rather than reflowed: a plan is
- * a shape, and a shape that rearranges at 700px is a different plan.
- */
+/* Narrow screens. The tree stays scrollable; it is never reflowed. */
 @media (max-width: 720px) {
 
   .swarm-viewbar {
@@ -10074,9 +9093,7 @@ a.hours-person-name:hover {
     padding-inline: 12px;
   }
 
-  /* The bar goes, the percentage stays, and attention stays: a
-     yellow leaf has to survive a narrow screen as surely as it
-     survives the switch from Tree to Outline. */
+  /* The bar goes; the percentage and attention stay. */
   .swarm-row {
     grid-template-columns: minmax(90px, 1fr) 42px 90px 110px 66px;
   }
@@ -10086,16 +9103,7 @@ a.hours-person-name:hover {
   }
 }
 
-/*
- * Cards that were split into parts.
- *
- * A card that spawned others wears one chip in its existing meta row,
- * and a card that spawned none wears nothing new: a board of teams
- * that never split anything is byte for byte the board they had.
- *
- * The tone is the group's worst news first, which is what makes the
- * chip worth glancing at rather than merely counting.
- */
+/* A card that was split wears one chip, toned by the group's worst news. */
 .chip-parts {
   font-family: var(--sans);
   font-size: 10px;
@@ -10117,15 +9125,7 @@ a.hours-person-name:hover {
   border-color: color-mix(in srgb, var(--succeeded) 55%, var(--line-bright));
 }
 
-/*
- * Selecting a card in a group rings the rest of it, wherever the parts
- * sit, and dims everything else. This is the only thing the board does
- * about a group: no arrow is ever drawn between lanes, because the
- * lanes are the pipeline and a second graph over them reads as noise.
- *
- * Opacity rather than a filter, so a running card's halo dims with it
- * instead of surviving on top of a faded card.
- */
+/* Selecting a grouped card dims the rest. Opacity, so a halo dims too. */
 .board[data-grouped] .card:not([data-related]) {
   opacity: 0.42;
   transition: opacity 160ms ease;
@@ -10147,10 +9147,7 @@ a.hours-person-name:hover {
   }
 }
 
-/*
- * One row per related card in the drawer: the parts of a split, or the
- * one card a part came from. A button, because it opens that card.
- */
+/* One row per related card in the drawer; a button, because it opens the card. */
 .related-row {
   display: flex;
   align-items: center;
@@ -10187,15 +9184,7 @@ a.hours-person-name:hover {
   color: var(--text-dim);
 }
 
-/*
- * The related-cards view: the card a split started from, with an arrow
- * to every part.
- *
- * Cards are absolutely positioned from a layout computed in JavaScript,
- * and the arrows are drawn from the same numbers, so the two can never
- * disagree. Every segment is horizontal or vertical by construction:
- * the path data has no command that could draw a diagonal.
- */
+/* Related cards: positions and arrows come from one layout computed in JS. */
 .related-scroll {
   overflow: auto;
   padding: 4px;
@@ -10360,8 +9349,7 @@ a.hours-person-name:hover {
   .card { animation: none; }
 }
 
-/* Focused work puts conversation between the queue and the original
-   560px detail panel. Smaller screens keep chat inside the drawer. */
+/* Focused work puts conversation between the queue and the 560px detail panel. */
 .board-workspace { display: contents; }
 .conversation-placement, .feature-conversation {
   display: flex;
@@ -10426,14 +9414,7 @@ a.hours-person-name:hover {
 .review-chat .composer-dock { margin-top: auto; }
 .review-chat .composer-hint { margin-bottom: 0; }
 
-/*
- * The fourth tier, which is the one the budget does not count.
- *
- * Drawn hollow rather than in another hue: the console has five
- * reserved colours and a swarm introduces no sixth, and an outline
- * against the same brand family says "counted differently" without
- * saying "worse".
- */
+/* The fourth tier, which the budget does not count: hollow, not a sixth hue. */
 .swarm-cap-fill[data-tier="notional"] {
   background: repeating-linear-gradient(
     135deg,
@@ -10442,14 +9423,7 @@ a.hours-person-name:hover {
   );
 }
 
-/*
- * Where the money went, by role.
- *
- * One row per role, four bars in each, drawn to one scale so the
- * planner and the workers can be compared by eye. No stacking: a
- * stacked bar is a total, and the whole point is that these four
- * figures are not one.
- */
+/* Spend by role: four bars per row on one scale, never stacked into a total. */
 .swarm-costs {
   display: flex;
   flex-direction: column;
@@ -10605,7 +9579,6 @@ a.hours-person-name:hover {
   margin-top: 10px;
 }
 
-/* A measured dollar cell on the Analytics tables. */
 .spend-tier-cell {
   font-family: var(--mono);
   font-size: 12px;
@@ -10613,11 +9586,8 @@ a.hours-person-name:hover {
   white-space: nowrap;
 }
 
-/* Swarm workspace: one brief, one action area, then the plan. */
 .swarm-page {
-  /* The containing block for its absolutely positioned text (the merge
-     queue's screen reader labels), which would otherwise escape this
-     scroller and make the whole window scroll past the bottom bar. */
+  /* Containing block for its absolutely positioned screen reader labels. */
   position: relative;
   background: var(--bg);
   overflow-x: hidden;
@@ -11083,7 +10053,6 @@ a.hours-person-name:hover {
 .swarm-output-task-title { color: var(--text-dim); font-size: 12px; margin: 2px 0 0; }
 .swarm-worker-output-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .swarm-worker-output-head .swarm-output-link { flex: none; }
-/* The card conversation's composer dock, at the foot of the drawer. */
 .swarm-planner-compose { padding: 10px 24px 6px; border-top: 1px solid var(--line); background: var(--panel); }
 .swarm-planner-compose .working-row { margin-top: 0; }
 .swarm-planner-compose .composer { margin-top: 6px; }
@@ -11241,8 +10210,7 @@ a.hours-person-name:hover {
   line-height: 1.4;
 }
 
-/* Onboarding walkthrough: the steps as a row of five tiles above the
-   step that is open, folding to three, then two, on narrower screens. */
+/* Onboarding steps: five tiles, folding to three, then two. */
 .onboarding-steps {
   list-style: none;
   margin: 4px 0 0;
@@ -11301,9 +10269,7 @@ a.hours-person-name:hover {
 .onboarding-step-defaults { background: var(--line-bright); border-color: var(--line-bright); color: var(--text); }
 .onboarding-badge-defaults { border-color: var(--line-bright); color: var(--text-dim); }
 
-/* The first run intro: the empty state on black, in the dark palette
-   whatever theme is set, fading in with a choice to skip or start.
-   Below the modal backdrop (40) so the walkthrough opens on top. */
+/* The first run intro, always dark. Below the modal backdrop (40). */
 .onboarding-intro {
   --bg: #0e0d0b;
   --panel: #161411;
@@ -11349,9 +10315,7 @@ a.hours-person-name:hover {
   .onboarding-intro-hero { animation: none; opacity: 1; }
 }
 
-/* A repository in the New project dialog: path and Browse on one row,
-   its base branch under them. Framed with a heading once there are
-   several, so each one's fields read as a unit. */
+/* A repository in the New project dialog: path and Browse, then its base branch. */
 .repo-entry { display: grid; gap: 8px; }
 .repo-entry + .repo-entry { margin-top: 10px; }
 .repo-entry-framed {
@@ -11368,8 +10332,7 @@ a.hours-person-name:hover {
 .repo-entry-branch { font-family: var(--mono); font-size: 12px; }
 .repo-entry-remove { padding: 2px 8px; min-height: 0; font-size: 12px; }
 
-/* The agent's questions sit just above the composer, where the person
-   is already looking, and read as a form rather than a chat line. */
+/* The agent's questions, just above the composer, as a form. */
 .question-card {
   display: flex;
   flex-direction: column;
@@ -11592,18 +10555,9 @@ a.hours-person-name:hover {
 .personal-account { margin-top: 20px; }
 .personal-account .settings-title { margin-bottom: 6px; }
 
-/* ================================================================== *
- * Swarms, redesigned: the composer that starts one, the swarm page's
- * top section (title row, figures, goal, artifacts, pull request), and
- * the artifact drawer from the left. Every colour is a token, so the
- * light and navy themes follow without a rule of their own.
- * ================================================================== */
+/* Swarms, redesigned: the composer, the page's top section, the artifact drawer. */
 
-/*
- * The breakpoint's one home. SwarmBoard reads this to draw only the
- * outline on a phone, so the CSS and the component cannot disagree
- * about which widths are a phone.
- */
+/* The breakpoint's one home: SwarmBoard reads it to draw only the outline. */
 .swarm-board {
   --swarm-phone: 0;
 }
@@ -11644,9 +10598,7 @@ a.hours-person-name:hover {
   text-decoration: none;
 }
 
-/* ------------------------------------------------------------------ *
- * The composer.
- * ------------------------------------------------------------------ */
+/* The composer. */
 
 .swarm-composer-screen {
   flex: 1;
@@ -11829,8 +10781,7 @@ a.hours-person-name:hover {
   user-select: all;
 }
 
-/* The goal's length note is always in the document, for the field's
-   description; the block takes no room while it has nothing to say. */
+/* The length note is always in the document; empty, it takes no room. */
 .swarm-composer-notes[data-empty] {
   display: none;
 }
@@ -11995,7 +10946,6 @@ a.hours-person-name:hover {
   }
 }
 
-/* The agent picker, and the other menus on the toolbar. */
 .swarm-agent-menu {
   width: 340px;
   max-width: calc(100vw - 24px);
@@ -12140,7 +11090,6 @@ a.hours-person-name:hover {
   max-height: 300px;
 }
 
-/* The Defaults popover, under the composer's toolbar. */
 .swarm-defaults {
   position: absolute;
   top: calc(100% + 6px);
@@ -12270,7 +11219,6 @@ a.hours-person-name:hover {
   color: var(--text-dim);
 }
 
-/* The settings dialog's fields, fitted to the popover's rhythm. */
 .swarm-defaults .swarm-settings-fields {
   gap: 14px;
 }
@@ -12389,7 +11337,6 @@ a.hours-person-name:hover {
   white-space: nowrap;
 }
 
-/* Recent swarms, under the composer. */
 .swarm-recent {
   display: flex;
   flex-direction: column;
@@ -12494,9 +11441,7 @@ a.hours-person-name:hover {
   white-space: nowrap;
 }
 
-/* ------------------------------------------------------------------ *
- * The swarm page's top section.
- * ------------------------------------------------------------------ */
+/* The swarm page's top section. */
 
 .swarm-top {
   display: flex;
@@ -12541,7 +11486,6 @@ a.hours-person-name:hover {
   letter-spacing: -0.02em;
 }
 
-/* The status, as a tinted badge in its reserved hue. */
 .swarm-badge {
   --swarm-tone: var(--idle);
   flex: none;
@@ -12660,7 +11604,6 @@ a.hours-person-name:hover {
   color: var(--text-dim);
 }
 
-/* The figures: one strip, cells divided by hairlines. */
 .swarm-stats {
   display: grid;
   grid-auto-flow: column;
@@ -12781,7 +11724,6 @@ a.hours-person-name:hover {
   outline-offset: -2px;
 }
 
-/* A card: the goal, the artifacts, the pull request. */
 .swarm-brief,
 .swarm-card {
   min-width: 0;
@@ -12839,7 +11781,6 @@ a.hours-person-name:hover {
   color: var(--text);
 }
 
-/* The plan's sources, as small mono pills under the goal. */
 .swarm-sources {
   display: flex;
   flex-wrap: wrap;
@@ -12886,7 +11827,6 @@ a.swarm-source:hover {
   font-size: 11px;
 }
 
-/* The artifacts, as rows. */
 .swarm-art-list {
   margin: 0;
   padding: 0;
@@ -12970,7 +11910,6 @@ a.swarm-source:hover {
   color: var(--text-faint);
 }
 
-/* The pull request card. */
 .swarm-pr-card > :last-child {
   border-bottom: 0;
 }
@@ -13133,9 +12072,7 @@ a.swarm-pr-name:hover {
   background: var(--bg);
 }
 
-/* ------------------------------------------------------------------ *
- * The diagram beside the details rail.
- * ------------------------------------------------------------------ */
+/* The diagram beside the details rail. */
 
 .swarm-body {
   display: grid;
@@ -13203,7 +12140,6 @@ a.swarm-pr-name:hover {
   margin-top: 0;
 }
 
-/* The rail: the goal, the artifacts and the pull request, stacked. */
 .swarm-rail {
   display: flex;
   flex-direction: column;
@@ -13305,7 +12241,6 @@ a.swarm-pr-name:hover {
   font-size: 10px;
 }
 
-/* The rail's cards are compact. */
 .swarm-rail .swarm-card-head {
   min-height: 38px;
   padding: 9px 14px;
@@ -13385,9 +12320,7 @@ a.swarm-pr-name:hover {
   }
 }
 
-/* ------------------------------------------------------------------ *
- * The artifact drawer, from the left.
- * ------------------------------------------------------------------ */
+/* The artifact drawer, from the left. */
 
 @keyframes slide-in-left {
   from {
@@ -13707,9 +12640,7 @@ a.swarm-pr-name:hover {
   font-size: 11px;
 }
 
-/* ------------------------------------------------------------------ *
- * Phones: one column, list view only, every row truncating.
- * ------------------------------------------------------------------ */
+/* Phones: one column, list view only, every row truncating. */
 
 @media (max-width: 820px) {
   .swarm-top {
@@ -13722,7 +12653,6 @@ a.swarm-pr-name:hover {
     --swarm-phone: 1;
   }
 
-  /* The composer. */
   .swarm-composer-screen {
     align-items: stretch;
     padding: 28px 16px 24px;
@@ -13917,7 +12847,6 @@ a.swarm-pr-name:hover {
     color: var(--text-faint);
   }
 
-  /* The swarm page. */
   .swarm-top {
     gap: 16px;
     padding: 20px 16px 8px;
@@ -14093,8 +13022,7 @@ a.swarm-pr-name:hover {
     display: none;
   }
 
-  /* One column: the outline first, the rail's cards under it. The rail
-     never hides on a phone, so its Hide button and the strip are gone. */
+  /* One column: the outline, then the rail's cards. The rail never hides here. */
   .swarm-body,
   .swarm-body[data-rail="closed"] {
     grid-template-columns: minmax(0, 1fr);
@@ -14115,11 +13043,7 @@ a.swarm-pr-name:hover {
     min-height: 0;
   }
 
-  /*
-   * And each of its rows is two lines: the title across the width, and
-   * under it the figures the wide row puts in columns. Nothing wraps;
-   * a long title or attention note ends in an ellipsis.
-   */
+  /* Each row is two lines: the title, then its figures. Nothing wraps. */
   .swarm-outline {
     min-height: 0;
   }
@@ -14242,10 +13166,7 @@ a.swarm-pr-name:hover {
   }
 }
 
-/*
- * The agent composer as the board's new card, over the darkened board,
- * and as the Sessions tab's new session, where a card's drawer would be.
- */
+/* The agent composer as the board's new card and the Sessions tab's new session. */
 .new-card-backdrop {
   align-items: flex-start;
   padding-top: 12vh;

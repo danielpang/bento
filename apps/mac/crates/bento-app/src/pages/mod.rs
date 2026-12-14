@@ -1,6 +1,6 @@
-//! The pages beside the board. Each lives in its own module with the same surface (`PageState`,
-//! `Msg`, `apply`, `enter`, `leave`, `view`, `inspector`, `toolbar`, `on_key`, `poll`, `SCENES`);
-//! this file only routes to the one showing.
+//! The pages beside the board. Each module has the same surface (`PageState`,
+//! `Msg`, `apply`, `enter`, `leave`, `view`, `inspector`, `toolbar`,
+//! `on_key`, `poll`, `SCENES`). This file only routes to the one showing.
 
 pub mod analytics;
 pub mod artifacts;
@@ -68,7 +68,6 @@ pub fn apply(s: &mut State, m: data::Msg) {
     }
 }
 
-/// The main pane of a page; the board is drawn by `screens`.
 pub fn view(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     match s.screen {
         Screen::Board => rune::el(),

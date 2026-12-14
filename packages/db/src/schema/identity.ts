@@ -1,14 +1,9 @@
 import { bigint, boolean, index, integer, pgSchema, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /**
- * better-auth tables live in a dedicated "identity" schema so they never
- * collide with Supabase's reserved auth schemas when users point Bento at
- * a Supabase Postgres. The adapter needs no special configuration for
- * this: schema qualification travels with the Drizzle table object.
- *
- * Property names must match better-auth's field names exactly (camelCase);
- * the SQL column names are ours to choose. Regenerate with
- * `npx auth@latest generate` after upgrading better-auth.
+ * better-auth tables, in an "identity" schema to avoid Supabase's reserved
+ * auth schemas. Property names must match better-auth's (camelCase).
+ * Regenerate with `npx auth@latest generate` after upgrading.
  */
 export const identity = pgSchema("identity");
 
@@ -18,30 +13,16 @@ export const user = identity.table("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
-  /**
-   * Whether the console opens the onboarding walkthrough for this
-   * person. Skipping or finishing it turns this off; Settings, Account
-   * turns it back on. Ours, not better-auth's: the adapter never writes
-   * it, so the column default is what a new account starts with.
-   */
+  /** Opens the onboarding walkthrough. Not better-auth's: the column default applies. */
   onboardingWalkthrough: boolean("onboarding_walkthrough").notNull().default(true),
-  /**
-   * Whether the board's two mascots come out on a quiet board for this
-   * person. Dismissing them on the board turns this off; Settings,
-   * Account turns it back on. Ours, like the walkthrough flag.
-   */
+  /** Shows the board mascots on a quiet board. Not better-auth's. */
   boardMascots: boolean("board_mascots").notNull().default(true),
   /**
-   * Whether this person turned beta features on, in Settings, Account
-   * on a hosted server. It counts only in a team whose owner or admin
-   * allowed beta (organization.beta_features_allowed); local Bento
-   * ignores it and reads its startup flag. `hasBetaFeatures` reads it.
+   * The person's beta switch (hosted). Counts only where the team allowed it.
+   * Read through `hasBetaFeatures`.
    */
   betaFeatures: boolean("beta_features").notNull().default(false),
-  /**
-   * When this person asked to join the hosted Swarms waitlist, so the
-   * console says they are on it and the waitlist inbox hears once.
-   */
+  /** When this person joined the Swarms waitlist. Claimed once, mailed once. */
   swarmWaitlistRequestedAt: timestamp("swarm_waitlist_requested_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -102,12 +83,8 @@ export const verification = identity.table(
 );
 
 /**
- * Device authorization codes (RFC 8628), used by the TUI login.
- *
- * userId stays nullable on purpose: the plugin queries for unclaimed
- * rows with `userId is null`, and only fills it in once a signed in
- * browser session claims the code. pollingInterval is stored in
- * milliseconds even though the /device/code response reports seconds.
+ * RFC 8628 device codes for the TUI login. userId is nullable: unclaimed rows
+ * are found by `userId is null`. pollingInterval is in milliseconds.
  */
 export const deviceCode = identity.table(
   "device_code",
@@ -129,22 +106,14 @@ export const deviceCode = identity.table(
   ],
 );
 
-/**
- * Organizations, members, and invitations, required by better-auth's
- * organization plugin. Projects belong to an organization, so a team
- * shares one board rather than each person keeping their own.
- */
+/** Organizations, members and invitations for better-auth's organization plugin. */
 export const organization = identity.table("organization", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   logo: text("logo"),
   metadata: text("metadata"),
-  /**
-   * Whether members may turn on beta features for this team's work.
-   * An owner or admin's choice, in Team settings; each member still
-   * turns beta on for themselves. Ours, not better-auth's.
-   */
+  /** Whether members may turn beta on for this team's work. Not better-auth's. */
   betaFeaturesAllowed: boolean("beta_features_allowed").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -187,14 +156,7 @@ export const invitation = identity.table(
   (t) => [index("invitation_organization_id_idx").on(t.organizationId), index("invitation_email_idx").on(t.email)],
 );
 
-/**
- * Rate limit counters, kept in Postgres rather than in memory.
- *
- * Memory would mean per instance limits, so a brute force spread across
- * a load balancer would get one budget per machine. The table is
- * better-auth's own shape: a key it composes, a count, and when the
- * window last moved.
- */
+/** Rate limit counters in Postgres, so instances share one budget. */
 export const rateLimit = identity.table("rate_limit", {
   id: text("id").primaryKey(),
   key: text("key").notNull(),

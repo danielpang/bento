@@ -3,19 +3,11 @@ import { SPEND_TIERS } from "../swarm/layout.js";
 import type { SpendTier, SwarmSpend, SwarmTask } from "../swarm/types.js";
 
 /**
- * What this swarm is costing, by role and by how well each figure is
- * known.
- *
- * The header already carries the totals. This is the panel a person
- * opens when the total is not the question: where the money went, and
- * how much of the number is real.
- *
- * Nothing here adds reported prices, token priced estimates, and
- * subscription list prices into one misleading total. Silent runs have
- * no dollar amount.
+ * What this swarm is costing, by role and by how well each figure is known.
+ * Reported prices, token priced estimates and subscription list prices are
+ * never added into one total. Silent runs have no dollar amount.
  */
 
-/** The roles a swarm's money goes to, in the order they are printed. */
 const ROLES = ["planner", "worker", "resolver"] as const;
 export type SpendRole = (typeof ROLES)[number];
 
@@ -25,18 +17,10 @@ export interface RoleSpend {
 }
 
 /**
- * What each role cost, from the tree and the swarm's own totals.
- *
- * A leaf's charges are its worker's, and what is left over once every
- * node is counted is what the planner and the merge queue's resolvers
- * spent: those runs hang off no node at all, which is exactly why the
- * swarm's totals are the authority and the tree is not.
- *
- * The remainder goes to the planner rather than being split between
- * the planner and resolvers, because nothing on the wire says which of
- * the two it was, and a split nobody can source is a number that looks
- * more precise than it is. A resolver's own charge lands on the leaf
- * it was resolving, which is where a person looks for it.
+ * What each role cost. A leaf's charges are its worker's; what the swarm's
+ * totals hold beyond the nodes is the planner's and resolvers', and goes to
+ * the planner, because nothing on the wire tells them apart. A resolver's own
+ * charge lands on the leaf it resolved.
  */
 export function spendByRole(total: SwarmSpend, tasks: SwarmTask[]): RoleSpend[] {
   const worker = tasks.reduce<SwarmSpend>(
@@ -60,7 +44,6 @@ export function spendByRole(total: SwarmSpend, tasks: SwarmTask[]): RoleSpend[] 
   ];
 }
 
-/** What a role is called, in the sentence a person would use. */
 function roleWords(role: SpendRole): string {
   if (role === "planner") return "Planning";
   if (role === "worker") return "Working the tasks";
@@ -86,15 +69,7 @@ function tierOf(spend: SwarmSpend, tier: SpendTier): number {
   return spend.notionalUsd;
 }
 
-/**
- * The spend of a swarm over time, as one line.
- *
- * A sparkline rather than a chart, because the only question it
- * answers is whether spend is flat, climbing steadily, or has just
- * gone vertical, and that is a shape rather than a set of readings.
- * Built from the nodes that have finished, in the order they finished,
- * which is the closest thing to a clock the plan carries.
- */
+/** Cumulative spend over the finished nodes, in the order they finished. */
 export function spendOverTime(tasks: SwarmTask[]): number[] {
   const finished = tasks
     .filter((task) => task.endedAt !== null && task.nodeType === "leaf")
@@ -103,12 +78,8 @@ export function spendOverTime(tasks: SwarmTask[]): number[] {
   let running = 0;
   for (const task of finished) {
     /*
-     * What the cap counts, and only that.
-     *
-     * A cumulative line has to accumulate something, so the one figure
-     * it may accumulate is the one that means something on its own:
-     * reported prices and estimates from reported tokens. The
-     * subscription list price and legacy synthetic cost are excluded.
+     * Only what the cap counts: reported prices and estimates from reported
+     * tokens. Subscription list price and legacy synthetic cost are excluded.
      */
     running += cappedUsd(task.cost);
     points.push(running);
@@ -165,12 +136,8 @@ export function SwarmCostPanel({
 
       {points.length > 1 && <SpendSparkline points={points} />}
 
-      {/*
-       * The two things a total cannot say for itself.
-       *
-     * A swarm spending a subscription has no marginal charge, so its
-     * cap warns instead of stopping it.
-       */}
+      {/* A swarm spending a subscription has no marginal charge, so its cap
+          warns instead of stopping it. */}
       {cap.notional && (
         <p className="swarm-cost-note" role="note">
           Some of these runs used your own signed in agent, so their cost is a list price your
@@ -182,14 +149,6 @@ export function SwarmCostPanel({
   );
 }
 
-/**
- * The shape of the spend so far.
- *
- * Drawn as a path with no axes and no labels, because it is not a
- * chart: the figures are printed in full above it, and the only thing
- * this adds is whether the line is flat, climbing, or has just turned
- * upwards.
- */
 export function SpendSparkline({ points }: { points: number[] }) {
   const width = 220;
   const height = 28;
@@ -205,9 +164,8 @@ export function SpendSparkline({ points }: { points: number[] }) {
       width={width}
       height={height}
       role="img"
-      // Says which figure it is reading out. A bare "ending at $6.00"
-      // is the one thing a total may never be here: a number with no
-      // word saying how well it is known.
+      // The label names which figure it reads out: the spend the budget
+      // counts.
       aria-label={`Spend the budget counts, over time, ending at ${formatUsd(points[points.length - 1] ?? 0)}`}
     >
       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
@@ -215,7 +173,6 @@ export function SpendSparkline({ points }: { points: number[] }) {
   );
 }
 
-/** The header's own line: every tier, apart, with the cap beside them. */
 export function SwarmSpendLine({ spend }: { spend: SwarmSpend }) {
   return (
     <ul className="swarm-tiers swarm-tiers-inline">

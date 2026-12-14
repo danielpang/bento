@@ -25,8 +25,8 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
     }
 }
 
-/// The copper key for a dialog's or a form's confirming button, so every primary action in the
-/// app looks the same: `enabled` false draws it disabled.
+/// The copper key for a dialog's or form's confirming button. `enabled` false
+/// draws it disabled.
 pub fn primary(name: &str, t: &Tokens, enabled: bool, on_press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     key(name, metal::KEY, t, enabled.then_some(on_press))
 }
@@ -58,8 +58,8 @@ pub fn status(st: Status, t: &Tokens) -> El {
         .child(label(st.word(), 11.0, 450.0, t.dim))
 }
 
-/// Said beside a session's card, whose agent works with the card in the backlog: it is in no
-/// stage, which a running card in the backlog would otherwise leave a person to guess.
+/// Said beside a session's card, whose agent works while the card sits in the
+/// backlog, in no stage.
 pub const NO_STAGE: &str = "No stage";
 
 pub fn no_stage_chip(t: &Tokens) -> El {

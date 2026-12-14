@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { displayHighlights } from "./components/billing-plan.js";
 
-/**
- * The cloud module still ships the old bullets. The console is what
- * people read, so these are the lines as they arrive today and the
- * lines the plans panel should show instead.
- */
+/** The cloud module's old bullets, and what the plans panel shows instead. */
 const FROM_CLOUD: Record<string, string[]> = {
   free: [
     "Up to 3 members",

@@ -63,10 +63,8 @@ test("every proxied provider has its own segment and an https upstream", () => {
   for (const provider of proxied) {
     assert.match(provider.proxy!.upstream, /^https:\/\//);
     assert.equal(modelProviderForSegment(provider.proxy!.segment)?.key, provider.key);
-    // The allowlist and the proxy name the same host.
     assert.ok(provider.hosts.some((host) => provider.proxy!.upstream.startsWith(host)), provider.key);
   }
-  // Logins, Cursor and Ollama are not the proxy's.
   for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "OLLAMA_API_KEY"]) {
     assert.equal(MODEL_PROVIDERS.find((provider) => provider.key === key)?.proxy, undefined, key);
   }

@@ -30,11 +30,7 @@ test("local driver reports missing binary as exit 127", async () => {
   assert.equal(result.exitCode, 127);
 });
 
-/**
- * The server tells a run limit from any other death by the driver's
- * timeout line in the stream. A local process killed without one read
- * as "stopped before reporting a result".
- */
+/** The server recognizes a run limit by the driver's timeout line in the stream. */
 test("local driver names a timeout in the stream it kills", async () => {
   const driver = new LocalProcessDriver();
   const handle = await driver.provision({

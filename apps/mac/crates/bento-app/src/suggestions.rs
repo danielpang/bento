@@ -1,6 +1,5 @@
-//! The examples an empty message box shows, a different one every two seconds, so the
-//! placeholder shows the range of what can be asked rather than one sentence read once and
-//! never again. The web console's composer cycles through the same lists
+//! The examples an empty message box cycles through. The web console's
+//! composer uses the same lists
 //! (`apps/web/src/components/composer-suggestions.ts`).
 
 use std::time::Duration;
@@ -9,7 +8,6 @@ use rune::Tx;
 
 use crate::state::{Screen, State};
 
-/// Seconds each example stays.
 pub const PERIOD: f64 = 2.0;
 
 /// Questions for a session: the code read and explained, nothing changed.
@@ -32,13 +30,12 @@ pub const CARD: &[&str] = &[
     "Show new teams a setup checklist until every step is done.",
 ];
 
-/// The example `list` shows now.
 pub fn pick(list: &'static [&'static str], s: &State) -> &'static str {
     list[s.suggestion % list.len()]
 }
 
-/// Whether an empty composer is on screen, so its example is showing. Nothing ticks
-/// otherwise: a typed message hides the placeholder, and the app sleeps.
+/// Whether an empty composer is on screen. Nothing ticks otherwise, and the
+/// app sleeps.
 fn showing(s: &State) -> bool {
     match s.screen {
         Screen::Board => s.new_card.as_ref().is_some_and(|f| f.message.text.is_empty()),
@@ -47,16 +44,16 @@ fn showing(s: &State) -> bool {
     }
 }
 
-/// Moves to the next example on every two second step of the frame clock, and wakes for the
-/// next step while one is showing.
+/// Moves to the next example every PERIOD seconds, and wakes for the next
+/// step while one is showing.
 pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let Some((changed, wait)) = advance(s, t) else { return false };
     tx.wake_after(Duration::from_secs_f64(wait.max(0.05)));
     changed
 }
 
-/// The step at `t`: whether the example changed, and the seconds until the next one. None
-/// while no empty composer is on screen.
+/// The step at `t`: whether the example changed, and the seconds until the
+/// next one. None while no empty composer shows.
 fn advance(s: &mut State, t: f64) -> Option<(bool, f64)> {
     if !showing(s) {
         return None;

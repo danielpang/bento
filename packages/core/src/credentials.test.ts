@@ -17,8 +17,6 @@ test("dsh is a registered agent CLI", () => {
 });
 
 test("every agent CLI has model guidance", () => {
-  // A tool with no guidance leaves the model field unexplained, and the
-  // formats genuinely differ between tools.
   for (const cli of ["claude-code", "codex", "cursor", "opencode", "pi", "pool", "dsh", "antigravity", "muse", "fx", "fake"]) {
     const guidance = modelGuidanceFor(cli);
     assert.ok(guidance, `${cli} has no model guidance`);
@@ -58,11 +56,7 @@ test("the provider agnostic tools show how to reach OpenRouter and Vercel AI Gat
   );
 });
 
-/**
- * The spend caveat names tools, so it has to be derived rather than
- * written down: a sentence claiming Codex runs are counted would be
- * worse than no sentence at all.
- */
+/** The spend note is derived from the catalog, never written down. */
 test("the spend note names exactly the tools that report a cost", () => {
   const note = spendCoverageNote();
   assert.match(note, /Only Claude Code and pi report/);
@@ -70,8 +64,6 @@ test("the spend note names exactly the tools that report a cost", () => {
     note,
     /Codex CLI, Cursor CLI, opencode, Poolside \(pool\), DeepSeek Harness, Antigravity CLI, Muse Code and fx report none/,
   );
-  // The commoner reason a figure is missing, and the one the tool list
-  // alone would misattribute.
   assert.match(note, /fails before finishing reports nothing/);
   assert.match(note, /floor rather than a full total/);
   // The fake agent reports a cost but is a test fixture, not a choice.
@@ -93,20 +85,12 @@ test("the spend page's two lists match the coverage sentence", () => {
   ]);
 });
 
-/**
- * pool takes its model as an environment variable rather than a flag,
- * so the guidance's default is the string that ends up in
- * POOLSIDE_STANDALONE_MODEL. It carries the vendor prefix, which is
- * what Poolside's inference API accepts.
- */
+/** pool takes its model in POOLSIDE_STANDALONE_MODEL, vendor prefix included. */
 test("pool's guidance names the prefixed id and its own installer", () => {
   const guidance = modelGuidanceFor("pool")!;
   assert.equal(guidance.defaultModel, "poolside/laguna-s-2.1");
   assert.equal(guidance.binary, "pool");
   assert.match(guidance.installCommand, /downloads\.poolside\.ai/);
-  // The one place in the product that tells someone the OpenRouter
-  // route to the same weights exists, because this is where they are
-  // choosing.
   assert.match(guidance.format, /OpenRouter/);
 });
 
@@ -140,11 +124,7 @@ test("dsh guidance uses bare DeepSeek ids and the pinned installer", () => {
   assert.equal(MODEL_GUIDANCE.at(-1)?.cli, "fake");
 });
 
-/**
- * Antigravity slugs name the model tier and its reasoning effort
- * together, which is not what the Gemini API calls a model, so a
- * provider-prefixed string is refused the way dsh's is.
- */
+/** Antigravity takes only its own slugs: a provider prefix is refused, as on dsh. */
 test("antigravity guidance uses Antigravity's own slugs and its installer", () => {
   const guidance = modelGuidanceFor("antigravity")!;
   assert.equal(guidance.defaultModel, "gemini-3.1-pro-high");
@@ -197,17 +177,9 @@ test("the Gemini key and Antigravity's base URL are storable", () => {
 });
 
 /**
- * The catalog is the list; two deployment surfaces repeat it by hand.
- *
- * A credential the catalog can store but a deployment cannot supply is
- * a key nobody can use: local mode reads the process environment, and
- * the Compose stack only forwards what its `environment:` block names.
- * Poolside shipped missing from both, and was noticed only because
- * DeepSeek was added next to it. Nothing was checking.
- *
- * Base URLs are excluded on purpose: they point a tool somewhere else
- * from the console, rather than being keys an operator seeds a
- * deployment with.
+ * A storable key must be suppliable in local mode (process environment) and
+ * Compose (its `environment:` block). Base URLs are excluded: they are set
+ * from the console.
  */
 test("every storable key can be supplied through a deployment's environment", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");

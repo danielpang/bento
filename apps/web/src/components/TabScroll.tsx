@@ -6,13 +6,7 @@ import {
   type RefObject,
 } from "react";
 
-/**
- * Which edges of a tab strip have more labels past them.
- *
- * The row scrolls instead of wrapping, so a clipped name is easy to
- * read as a truncated label. These edges drive a fade and a chevron so
- * the strip reads as a scroller rather than as a cut-off.
- */
+/** Which edges of a tab strip have more labels past them. */
 function useScrollEdges(wrap: RefObject<HTMLDivElement | null>) {
   const [edges, setEdges] = useState({ start: false, end: false });
 
@@ -33,8 +27,7 @@ function useScrollEdges(wrap: RefObject<HTMLDivElement | null>) {
     const resize = new ResizeObserver(update);
     resize.observe(row);
     for (const child of row.children) resize.observe(child);
-    // Tabs appear after mount (Billing, once the plan endpoint answers),
-    // which changes scrollWidth without resizing the row itself.
+    // Tabs added after mount change scrollWidth without a resize.
     const mutate = new MutationObserver(() => {
       update();
       for (const child of row.children) resize.observe(child);
@@ -75,15 +68,7 @@ function revealTab(row: HTMLElement, active?: string) {
   row.scrollTo({ left: Math.max(0, target), behavior: "auto" });
 }
 
-/**
- * Fade and chevron on a `.tab-row` that overflows, so a phone-sized
- * strip reads as a scroller rather than as the whole set.
- *
- * The live tab is scrolled into the row when it would otherwise sit
- * past the fold (a deep link to Account, a newly selected label under
- * the fade). The chevrons themselves advance the row, because a cue
- * that looks tappable and then ignores the tap reads as broken.
- */
+/** Fade and chevron on an overflowing `.tab-row`; the live tab is kept in view. */
 export function TabScroll({
   children,
   active,
@@ -100,9 +85,7 @@ export function TabScroll({
     if (!row || active === undefined) return;
     const run = () => revealTab(row, active);
     run();
-    // Billing (and Account) can join the strip after mount, once the
-    // plan endpoint answers. Reveal again when that happens, not only
-    // when the active id changes.
+    // Tabs can join after mount (Billing, Account); reveal again then.
     const id = requestAnimationFrame(run);
     const mutate = new MutationObserver(run);
     mutate.observe(row, { childList: true });

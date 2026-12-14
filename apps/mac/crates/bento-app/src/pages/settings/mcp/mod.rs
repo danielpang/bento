@@ -1,6 +1,6 @@
-//! The MCP section of Settings: the outside tool servers agents can call during a run, as the
-//! console's `McpPanel` shows them in local mode. Your own servers with their credentials, and
-//! a catalog from the public MCP registry with a by URL form beside it. Keys are write-only.
+//! The MCP section of Settings, as the console's `McpPanel` in local mode:
+//! your own servers, and a catalog from the public MCP registry with a by URL
+//! form. Keys are write-only.
 
 mod fixtures;
 mod form;
@@ -44,7 +44,6 @@ pub struct Confirm {
     pub action: Pending,
 }
 
-/// A browser sign in in progress, and the thread asking whether it has finished.
 pub struct Waiting {
     pub id: String,
     pub name: String,
@@ -237,8 +236,8 @@ fn load_catalog(s: &mut State) {
     });
 }
 
-/// The sign in address comes from the MCP server, so only a web page is opened: https, or
-/// http on this machine.
+/// The sign in address comes from the MCP server, so only a web page is
+/// opened: https, or http on this machine.
 fn safe_sign_in(url: &str) -> bool {
     let url = url.trim();
     let lower = url.to_ascii_lowercase();
@@ -254,9 +253,9 @@ fn safe_sign_in(url: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
-/// The host a browser reaches for a sign in address, read the way a browser reads it: tabs and
-/// newlines dropped, the authority ending at a slash, backslash, `?` or `#`, and any user part
-/// before the last `@` left out.
+/// The host a browser would reach for a sign in address: tabs and newlines
+/// dropped, the authority ending at a slash, backslash, `?` or `#`, and any
+/// user part before the last `@` left out.
 fn sign_in_host(url: &str) -> Option<String> {
     let url: String = url.trim().chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
     let (_, rest) = url.split_once("://")?;
@@ -277,15 +276,15 @@ fn open_sign_in(s: &mut State, tx: &mut Tx, url: &str) {
     }
 }
 
-/// Opens a sign in page the last message asked for.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(url) = page(s).open.take() else { return false };
     open_sign_in(s, tx, &url);
     true
 }
 
-/// Asks until the server holds a credential for this server, the attempt lapses, or it is
-/// cancelled. The browser comes back to the server, not to this app, so nothing else says so.
+/// Asks until the server holds a credential, the attempt lapses, or it is
+/// cancelled. The browser returns to the server, not this app, so polling is
+/// the only signal.
 fn wait_for_sign_in(c: &Client, id: &str, stop: &AtomicBool) -> Result<End, String> {
     let until = Instant::now() + SIGN_IN_TTL;
     loop {
@@ -325,8 +324,8 @@ fn connected(x: &McpServer) -> bool {
     }
 }
 
-/// What a row says under its address, for a key server only: a sign in server's Connect or
-/// Disconnect button already says whether it is connected.
+/// What a key server's row says under its address. A sign in server's button
+/// already says whether it is connected.
 fn status_line(x: &McpServer) -> Option<String> {
     let on = connected(x);
     match x.auth_type.as_str() {

@@ -1,7 +1,6 @@
 /**
- * Whether a person may run swarms here, or is shown the waitlist. Local
- * Bento is always "open"; hosted Bento waitlists people its flag has not
- * let in, and says "unavailable" when the flag could not be read, which
- * is never treated as allowed or as a no.
+ * Local Bento is always "open". Hosted answers "waitlist" off its flag, and
+ * "unavailable" when the flag cannot be read, which is neither a yes nor a
+ * no.
  */
 export type SwarmAccessState = "open" | "waitlist" | "unavailable";

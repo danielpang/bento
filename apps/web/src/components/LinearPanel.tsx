@@ -11,13 +11,7 @@ import { SecretField } from "./SecretField.js";
 import { SettingsCardSkeleton } from "./Skeleton.js";
 import { useToast } from "./Toasts.js";
 
-/**
- * The Linear tab: connect a workspace, decide which teams feed which
- * projects, and pull issues in by hand when the automatic paths do not
- * apply. Load failure stays distinct from "not connected" for the same
- * reason the credentials cards keep them apart: a failed fetch rendered
- * as disconnected invites pasting a key that is already there.
- */
+/** A load failure stays distinct from "not connected". */
 export function LinearPanel({ client }: { client: BentoClient }) {
   const toast = useToast();
   const [status, setStatus] = useState<LinearConnection | null>(null);
@@ -36,7 +30,6 @@ export function LinearPanel({ client }: { client: BentoClient }) {
     try {
       setProjects(await client.listProjects());
     } catch {
-      // The mapping selects simply stay empty.
     }
   }, [client]);
 
@@ -416,20 +409,12 @@ function ImportCard({ client, projects }: { client: BentoClient; projects: Proje
   );
 }
 
-/** Why an already linked row will not check, at length. */
 const ALREADY_IN_BENTO = "This issue is already a card in Bento, so it cannot be imported again.";
 
 /**
- * One issue in the import list.
- *
- * An issue Bento already has cannot be selected, and a checkbox that
- * refuses with no reason beside it reads as broken, so the row says why
- * twice: a chip for anyone scanning the list, and hover text for the
- * longer version. The chip sits inside the label, so it is part of the
- * checkbox's name rather than decoration a screen reader skips.
- *
- * The link is unique per organization, not per project, so the chip
- * claims Bento has the issue and not that this project does.
+ * One issue in the import list. An issue Bento already has cannot be
+ * selected, and says why in a chip inside the label and in hover text. The
+ * link is unique per organization, not per project.
  */
 export function ImportIssueRow({
   issue,

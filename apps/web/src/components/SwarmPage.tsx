@@ -21,16 +21,7 @@ import { copyText } from "../clipboard.js";
 import { browserStorage, readRailOpen, rememberRailOpen, type StorageLike, type SwarmView } from "../swarm/view-state.js";
 import { DropdownMark } from "./DropdownMark.js";
 
-/**
- * The page's clock: every second while something is running, and
- * every thirty seconds otherwise.
- *
- * Never frozen, because the page is not keyed by swarm and the ages
- * on it ("Finished 2h ago", the duration, when each artifact was
- * written) are read against this. Set once at mount, a finished swarm
- * left open said "just now" for as long as the tab lived, and one
- * switched to from a live swarm kept the live swarm's clock.
- */
+/** The page's clock: 1s while something runs, 30s otherwise. Never frozen. */
 function useNow(live: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -41,21 +32,7 @@ function useNow(live: boolean): number {
   return now;
 }
 
-/**
- * The out of compute banner, or nothing.
- *
- * Local mode has one user, no organization and no plan, so there is
- * no wall for it to hit and no owner to ask: the banner would be
- * describing something that is not there. Its own component so the
- * absence is a thing a test can hold, rather than a condition buried
- * in a header.
- *
- * Shown when this swarm is actually stopped on the plan, rather than
- * on every swarm page a hosted team opens. The same banner the board
- * already uses, in the place a person is looking when their swarm
- * stops moving: it is the one message that says who can fix it, which
- * on a team is usually not the person watching.
- */
+/** The out of compute banner; nothing in local mode or unless stopped on the plan. */
 export function ComputeBanner({
   surfaces,
   pausedReason,
@@ -74,48 +51,23 @@ export interface SwarmActions {
   onRetryPlanner?: () => void;
   onStop: () => void;
   onReleaseBranch?: () => void;
-  /** Retries one task's failed merge queue entry, from the queue's own row. */
   onRetryLanding?: (taskId: string) => void;
-  /**
-   * Opens the swarm's pull requests, in the shape a person chooses: one
-   * for the swarm, or one per task, stacked. Offered once anything has
-   * landed, not only once the swarm is done, so the work can be on
-   * GitHub before its sandbox is gone.
-   */
+  /** Opens pull requests: one for the swarm, or one per task, stacked. */
   onPublish?: (mode: "combined" | "stacked") => void;
   /** A page of the merge queue's older rows, or the rows a search matches. */
   onLoadLandings?: (input: { query?: string; offset: number }) => Promise<LandingPage>;
-  /**
-   * Opens the reopen dialog for a swarm that has finished.
-   *
-   * Not a resume. Resuming asks a swarm to carry on with the plan it
-   * has; this adds something to a plan that finished, on the same
-   * branch, so the pull requests it already opened are updated rather
-   * than joined by a second set.
-   */
+  /** Opens the reopen dialog: more work on the same branch. Not a resume. */
   onReopen: () => void;
-  /** Opens the confirmation for permanently deleting this swarm. */
   onDelete: () => void;
   /** Puts a finished swarm in the archived menu and releases its machine. */
   onArchive: () => void;
-  /** Returns an archived swarm to the strip without changing its work. */
   onRestore: () => void;
   onWorkers: (workers: number) => void;
-  /** Opens the swarm's settings: its agents, ceilings, final check and instructions. */
   onSettings: () => void;
   onAnswer: (questionId: string, text: string) => void;
 }
 
-/**
- * What the plan was built from, under the goal.
- *
- * Nothing at all for the ordinary swarm, whose planner read the goal
- * and the code. A swarm handed files or pages lists them as small
- * pills: a person reading the tree wants to know which file it came
- * from, and each is one click from opening (a page at its address,
- * a file from the content route). Whether they were the plan or
- * material to plan from is said once, on the goal card's header.
- */
+/** The files or pages the plan was built from, as pills. Nothing otherwise. */
 export function SwarmPlanBrief({
   sources,
 }: {
@@ -147,13 +99,7 @@ export function SwarmPlanBrief({
   );
 }
 
-/**
- * The goal as one line, for the folded brief.
- *
- * The first line that says anything, cut at a word so the fold reads
- * as a sentence trailing off rather than a word chopped in half. The
- * whole goal is a hover away and one click away.
- */
+/** The goal's first meaningful line, cut at a word, for the folded brief. */
 export function goalExcerpt(goal: string, max = 120): string {
   const line = goal.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? "";
   if (line.length <= max) return line;
@@ -162,20 +108,13 @@ export function goalExcerpt(goal: string, max = 120): string {
   return `${(atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd()}\u2026`;
 }
 
-/** What a source is, as the list labels it. */
 export function planSourceLabel(source: Pick<SwarmPlanSource, "kind" | "media">): string {
   if (source.media === "pdf") return "PDF";
   if (source.media === "image") return "Image";
   return source.kind === "file" ? "File" : "Website";
 }
 
-/**
- * How big a source is, in the unit a person reads it by.
- *
- * A text file has no size worth printing: a character count does not
- * say whether the plan is the right one. A PDF or an image is a
- * download, so its size is in bytes.
- */
+/** A source's size: none for text, bytes for a PDF or an image. */
 export function planSourceSize(source: Pick<SwarmPlanSource, "media" | "size" | "hasText" | "byteSize">): string | null {
   if (source.media === "text") return null;
   const bytes = formatBytes(source.byteSize ?? 0);
@@ -183,19 +122,7 @@ export function planSourceSize(source: Pick<SwarmPlanSource, "media" | "size" | 
   return source.hasText ? bytes : `${bytes}, no text (a scan)`;
 }
 
-/**
- * One swarm's page: the title row, the figures, the goal, what it made
- * and its pull request, and the plan under them.
- *
- * The title row names the swarm, its state and its next action. The
- * figures are one strip, so spend, workers and time are read in one
- * glance rather than hunted for. The goal card folds; the figures and
- * the sentence about what the swarm waits on never do.
- *
- * Tree and Outline are two renderings of one model. The toggle
- * changes the shape of the page and nothing else: same selection,
- * same numbers, same yellow.
- */
+/** One swarm's page. The goal folds; the figures and the next step never do. */
 export function SwarmPage({
   detail,
   model,
@@ -216,7 +143,6 @@ export function SwarmPage({
   agents = [],
 }: {
   detail: SwarmDetail;
-  /** The agents the swarm can name, so the figures say who plans and who works. */
   agents?: SwarmAgent[];
   /** The publish this person started here: the mode still running, or what it opened. */
   publish?: { inFlight: "combined" | "stacked" | null; outcome: SwarmPublishOutcome | null } | null;
@@ -232,17 +158,12 @@ export function SwarmPage({
   busy?: boolean;
   /** What the swarm produced for people to read, newest first. */
   artifacts?: SwarmArtifact[];
-  /** Opens one in the viewer every other artifact in Bento opens in. */
   onOpenArtifact?: (artifact: SwarmArtifact) => void;
   onOpenPlannerOutput?: () => void;
   /** Where the rail's fold is remembered. The browser's own unless a test says otherwise. */
   railStorage?: StorageLike | null;
 }) {
-  /*
-   * The details rail hides so the diagram gets the whole width. The
-   * choice is this browser's, remembered across swarms, and never in
-   * the address: whoever follows a link sees the goal.
-   */
+  /* Hiding the rail is per browser, across swarms, and never in the address. */
   const storage = railStorage === undefined ? browserStorage() : railStorage;
   const [railOpen, setRailOpen] = useState(() => readRailOpen(storage));
   const setRail = (open: boolean) => {
@@ -278,7 +199,6 @@ export function SwarmPage({
   );
   const waitingForPlan = swarm.status === "planning" && !planReady;
   const plannerAtCapacity = waitingForPlan && detail.plannerRun?.status === "failed" && isSandboxCapacityError(detail.plannerRun.error);
-  /** The one sentence about what this swarm waits on a person for, shown whether or not the brief is open. */
   const nextStep = plannerAtCapacity
     ? "Your swarm is saved. Retry the planner in a few minutes to start building the plan."
     : waitingForPlan
@@ -307,13 +227,7 @@ export function SwarmPage({
           : swarm.status === "running" || swarm.status === "waiting"
             ? { label: "Pause work", onClick: actions.onPause }
             : null;
-  /*
-   * Why a swarm that says it is at work is not moving. "waiting" is the
-   * server's blocked: something in the tree wants a person. A running
-   * swarm with nothing running and nothing landing says what it is
-   * waiting on, when the tree shows it; without this the header showed
-   * only Pause and Stop over a swarm that was doing nothing.
-   */
+  /* Why a "working" swarm is not moving. "waiting" is the server's blocked. */
   const stillWords = swarm.status === "waiting"
     ? "This swarm is waiting for you. Open the highlighted tasks in the diagram to see what each one needs."
     : idleWords(detail);
@@ -339,9 +253,7 @@ export function SwarmPage({
             <div className="swarm-title-meta">
               <span className="swarm-title-when">{whenWords(swarm, now)}</span>
               {swarm.branchName && <BranchName name={swarm.branchName} />}
-              {/* That this is not the first pass, said on the title row.
-                  The tree says which subtree each follow up is; this
-                  says there were any. */}
+              {/* Says on the title row that this is not the first pass. */}
               {swarm.reopenCount > 0 && (
                 <span title="This swarm was reopened, so part of its tree is follow up work on the same branch.">
                   {swarm.reopenCount === 1 ? "Reopened once" : `Reopened ${swarm.reopenCount} times`}
@@ -383,15 +295,7 @@ export function SwarmPage({
           </div>
         </header>
 
-        {/*
-         * Why this swarm is not starting anything, in a sentence.
-         *
-         * Four different things leave a swarm sitting still, and the
-         * status word is the same for two of them. What a person needs
-         * is which one and what it takes to move it, so the page says
-         * it under the title rather than leaving them to guess from a
-         * greyed out button.
-         */}
+        {/* Why this swarm is not starting anything, and what it takes to move it. */}
         {stopped && (
           <p className="swarm-paused" role="status">
             {stopped}
@@ -402,12 +306,7 @@ export function SwarmPage({
             {stillWords}
           </p>
         )}
-        {/*
-         * What the fold must never hide: the one sentence that says
-         * what this swarm is waiting on a person for. It sits under the
-         * title, outside the goal card, because the fold is remembered
-         * for every swarm and the next swarm's trouble is not this one's.
-         */}
+        {/* Outside the goal card, so the fold never hides it. */}
         {showNextStep && <p className="swarm-next-step" role="status">{nextStep}</p>}
 
         {swarm.question && (
@@ -436,12 +335,7 @@ export function SwarmPage({
 
       </div>
 
-      {/*
-       * The diagram and the rail. The tree is what the page is for, so
-       * it is on screen at first paint with the goal, the artifacts and
-       * the pull request beside it, and the rail hides to give it the
-       * whole width. On a phone the rail's cards stack under the tree.
-       */}
+      {/* The diagram and the rail. On a phone the rail's cards stack under the tree. */}
       <div className="swarm-body" data-rail={railOpen ? "open" : "closed"}>
         <div className="swarm-main">
           {plannerAtCapacity ? (
@@ -589,14 +483,9 @@ function planNote(planMode: SwarmDetail["swarm"]["planMode"], sources: SwarmPlan
   return sources.length > 0 ? "Read before planning" : null;
 }
 
-/** The three cards on the rail, as the collapsed strip names them. */
 type RailCard = "goal" | "artifacts" | "pull-request";
 
-/**
- * The line beside "Task tree": how far along, and whether anything
- * waits on a person. The longer sentence about what is waiting stays
- * under the title; this is the glance.
- */
+/** The glance beside "Task tree": progress, and whether anything needs a person. */
 export function treeWords(model: SwarmModel, status: SwarmDetail["swarm"]["status"], stillWords: string | null): string {
   const done = `${model.root.doneLeaves} of ${model.root.totalLeaves} tasks done`;
   if (status === "waiting") return `${done} · waiting on you`;
@@ -605,7 +494,6 @@ export function treeWords(model: SwarmModel, status: SwarmDetail["swarm"]["statu
   return done;
 }
 
-/** What the collapsed strip's pull request button is called. */
 function pullRequestWords(detail: SwarmDetail): string {
   const prs = detail.pullRequests;
   if (prs.length === 1) return `Pull request #${prs[0]!.number}`;
@@ -622,7 +510,6 @@ function whenWords(swarm: SwarmDetail["swarm"], now: number): string {
   return `Created ${formatAge(swarm.createdAt, now)}`;
 }
 
-/** The swarm's branch in mono, with a button that copies it. */
 function BranchName({ name }: { name: string }) {
   const [copied, setCopied] = useCopied();
   return (
@@ -642,7 +529,6 @@ function BranchName({ name }: { name: string }) {
   );
 }
 
-/** Copies text, and says so for a moment. */
 function useCopied(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -658,15 +544,7 @@ function useCopied(): [boolean, (text: string) => void] {
   ];
 }
 
-/**
- * The swarm's figures, as one strip.
- *
- * Tasks, agent time, spend, workers, how long it has run, and who is
- * on it. Spend is drawn only when there is something to say about it:
- * a figure the agents reported, or a budget to hold it against.
- * Nothing here folds with the goal, because these are what a person
- * checks on every visit.
- */
+/** The figures strip. Spend shows only with a reported figure or a budget. */
 function SwarmStats({
   detail,
   model,
@@ -749,16 +627,7 @@ function SwarmStats({
   );
 }
 
-/**
- * Whether to offer pull requests, and in what words.
- *
- * Offered as soon as one task is committed to the swarm's branch, so a
- * person can get the work onto GitHub before the sandbox holding it is
- * reaped. A combined pull request follows the swarm's branch by itself,
- * so once it is open there is nothing more to offer; a stack covers the
- * tasks landed when it was opened, so tasks landed since are offered as
- * an addition to it.
- */
+/** The pull request offer, from the first landed task; a stack offers later ones. */
 function PublishOutcome({ outcome }: { outcome: SwarmPublishOutcome }) {
   return (
     <div className="swarm-pr-outcome" role="status">
@@ -812,10 +681,7 @@ export function publishOffer(detail: SwarmDetail): { words: string; stackOnly: b
   };
 }
 
-/**
- * Whether the pull request card has anything to say: a pull request,
- * a stack, what a publish just did, or an offer to open one.
- */
+/** Whether the pull request card has anything to say. */
 function pullRequestCardShown(
   detail: SwarmDetail,
   publish: { inFlight: "combined" | "stacked" | null; outcome: SwarmPublishOutcome | null } | null,
@@ -839,22 +705,8 @@ export function repoLabel(repoUrl: string): string {
 }
 
 /**
- * The swarm's pull request, or the offer to open one.
- *
- * One card whatever state it is in, so the place a person looks for
- * the pull request is the same before it exists and after. Its rows
- * are only what the console actually has: the repository and number,
- * the swarm's branch, and the head commit the server recorded. Checks,
- * reviews and line counts would be rows here too, and are not drawn
- * because the swarm detail carries none of them; they can be added
- * when the API does.
- *
- * A pull request is a link only when its row carried an address the
- * console would follow. `client.ts` nulls anything that is not http or
- * https, because an href is the one place a string the agents' side of
- * the world wrote could run as the console. Drawn as text instead,
- * with the reason in the tooltip, so a pull request that exists is
- * still visible.
+ * The pull request card. A row links only when `client.ts` kept its url (http
+ * or https); an agent-written href could run as the console.
  */
 function SwarmPullRequestCard({
   detail,
@@ -1001,21 +853,8 @@ function SwarmPullRequestCard({
 }
 
 /**
- * What the swarm produced for people to read, as a list on the rail:
- * the file's name, and one line saying what it is, how big, where it
- * came from and when.
- *
- * On a document swarm the assembled file is the deliverable, so it is
- * named as such and sits first: it is what the swarm was for, and a
- * person opening the page after it finished is looking for it rather
- * than for the tree.
- *
- * Nothing here renders an artifact. Opening one hands it to the drawer,
- * which renders through the same canvas a card's artifacts use: that is
- * where the rule lives that keeps agent bytes off this origin, markdown
- * through react-markdown with raw HTML off, HTML only inside a
- * sandboxed iframe, everything else offered as a download. A second
- * renderer here would be a second place for that to be got wrong.
+ * The artifacts list. Nothing here renders one: the drawer does, which keeps
+ * agent bytes off this origin.
  */
 export function SwarmArtifacts({
   artifacts,
@@ -1067,22 +906,12 @@ export function SwarmArtifacts({
   );
 }
 
-/**
- * The assembled document, found by what it is rather than by where it
- * sits in the list. It was written last on a swarm's first pass, so
- * newest first happened to put it at the top; a swarm reopened and
- * worked again puts its workers' files above it, and the table would
- * then caption one of those as the combined document.
- */
+/** The assembled document, found by kind: a reopened swarm lists files above it. */
 function leadDocument(artifacts: SwarmArtifact[]): SwarmArtifact | undefined {
   return artifacts.find((artifact) => artifact.stageSlug === "document");
 }
 
-/**
- * The artifacts in the order the page lists them, which is also the
- * order the drawer steps through: a document swarm's assembled file
- * first, then the rest as the route sent them, newest first.
- */
+/** Display and drawer order: the assembled document first, then newest first. */
 export function orderArtifacts(artifacts: SwarmArtifact[], deliverable: SwarmDetail["swarm"]["deliverable"]): SwarmArtifact[] {
   const lead = deliverable === "document" ? leadDocument(artifacts) : undefined;
   return lead ? [lead, ...artifacts.filter((artifact) => artifact.id !== lead.id)] : artifacts;
@@ -1094,16 +923,7 @@ function ArtifactMark({ kind }: { kind: SwarmArtifact["kind"] }) {
   return <FileMark />;
 }
 
-/**
- * How many workers this swarm may run at once, one more or one fewer.
- *
- * A stepper rather than a field: the number is small, bounded by
- * MAX_SWARM_WORKERS, and changed by one far more often than it is
- * typed. The figure itself is printed beside it by whoever draws it,
- * with what is already working, because raising the ceiling while six
- * workers are busy is a different decision from raising it while none
- * are.
- */
+/** Steps the swarm's worker ceiling by one, bounded by MAX_SWARM_WORKERS. */
 export function WorkerStepper({
   workers,
   active,
@@ -1216,14 +1036,7 @@ function TickMark() {
   );
 }
 
-/**
- * The planner asking something.
- *
- * A banner with the reply in it, rather than a notification that
- * sends you somewhere else: the question is the only thing standing
- * between this swarm and its next task, and the answer is usually a
- * sentence.
- */
+/** The planner's question, with the reply in the banner. */
 function PlannerQuestionBanner({
   question,
   busy,
@@ -1272,12 +1085,7 @@ function graceDate(updatedAt: string): string {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/**
- * The per-task pull requests of a swarm published as a stack, in the
- * order the tasks were laid out. Each task records its own, per
- * repository; the address goes through the same check every other
- * link here does.
- */
+/** A stacked swarm's per-task pull requests, in task order, each url checked. */
 export function stackedPullRequests(
   tasks: SwarmDetail["tasks"],
 ): { key: string; taskId: string; title: string; repoUrl: string; number: number; url: string | null }[] {

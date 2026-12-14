@@ -6,14 +6,10 @@ import { SettingsCardSkeleton } from "./Skeleton.js";
 import { useToast } from "./Toasts.js";
 
 /**
- * Inbound MCP connections: tokens outside agents present to Bento's own
- * MCP server to create cards and follow their progress. The section is
- * the mirror of the rest of the MCP tab, which is Bento consuming other
- * people's servers.
- *
- * The one design rule worth stating: the raw token exists in exactly
- * one render, the dialog after a create. Rows only ever show the masked
- * tail, because the server only keeps the hash.
+ * Inbound MCP connections: tokens outside agents present to Bento's own MCP
+ * server. The raw token exists in exactly one render, the dialog after a
+ * create; rows show only the masked tail, because the server keeps only the
+ * hash.
  */
 export function McpConnectionsSection({ client }: { client: BentoClient }) {
   const toast = useToast();
@@ -47,8 +43,8 @@ export function McpConnectionsSection({ client }: { client: BentoClient }) {
     }
   }
 
-  // 404 means the flag is off for this account or the server predates
-  // the feature; either way the section has nothing to say.
+  // 404 means the flag is off for this account or the server predates the
+  // feature, so nothing is shown.
   if (loadFailed || status === null) {
     return loadFailed ? null : <SettingsCardSkeleton rows={1} />;
   }
@@ -258,7 +254,6 @@ function AddConnectionCard({
   );
 }
 
-/** The one render the raw token ever gets. */
 function TokenDialog({
   created,
   endpoint,

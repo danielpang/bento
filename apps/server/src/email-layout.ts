@@ -1,25 +1,8 @@
 /**
- * The shared look of every Bento email.
- *
- * Mail clients are not browsers. There is no stylesheet, no cascade
- * worth relying on, and Outlook still renders through Word. So the
- * layout is tables with inline styles, which is the only thing that
- * survives everywhere.
- *
- * Two constraints shaped the rest of it:
- *
- * 1. No remote images. The mark is built from table cells, so it draws
- *    with images blocked (the default in most clients) and on a
- *    self-hosted install that has no public URL to serve a logo from.
- *    Outlook drops the rounded corners and shows squares, which still
- *    reads as the mark.
- * 2. No web fonts. Geist never loads in mail, so the stack starts at
- *    the system UI font rather than pretending otherwise.
- *
- * Colors are the light theme tokens from the console (apps/web/src/
- * styles.css), so an email looks like the product it came from. Light
- * only, and declared as such: a client that inverts an already dark
- * design tends to produce something neither theme intended.
+ * The shared layout of every Bento email: tables with inline styles, which
+ * survive every mail client. No remote images (the mark is table cells) and
+ * no web fonts. Colors are the console's light theme tokens
+ * (apps/web/src/styles.css), declared light only.
  */
 
 const SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
@@ -52,11 +35,8 @@ export function escapeHtml(value: string): string {
 }
 
 /**
- * Builds a fragment with every interpolated value escaped.
- *
- * Escaping is the default here rather than something each caller has
- * to remember, which is how an organization named after a script tag
- * stops being a way to write markup into someone else's inbox.
+ * Builds a fragment with every interpolated value escaped, so a name cannot
+ * inject markup.
  */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): string {
   return strings.reduce((out, part, i) => {
@@ -71,7 +51,6 @@ export interface EmailLink {
 }
 
 export interface EmailLayoutInput {
-  /** Base URL of the console, without a trailing slash. */
   appUrl: string;
   /** The line clients show beside the subject in the inbox list. */
   preheader: string;
@@ -88,13 +67,7 @@ export interface EmailLayoutInput {
   footerNote: string;
 }
 
-/**
- * One link back, and only one.
- *
- * An invitation reaches people who have never signed in, so anything
- * deeper than the front door is a link to a sign in form for an
- * account they do not have yet.
- */
+/** One link, to the front door: an invitation reaches people with no account yet. */
 export function footerLinks(appUrl: string): EmailLink[] {
   return [{ label: "Open Bento", url: appUrl }];
 }
@@ -133,10 +106,8 @@ export function renderEmail(input: EmailLayoutInput): string {
 }
 
 /**
- * Hidden text clients show after the subject in the inbox list.
- *
- * Without it they pull the first words of the body, so every account
- * email in a list would start with the same sentence.
+ * Hidden text clients show after the subject. Without it they show the first
+ * words of the body.
  */
 function preheader(text: string): string {
   return (
@@ -148,11 +119,7 @@ function preheader(text: string): string {
   );
 }
 
-/**
- * Centred the way the button and the footer are: the align attribute
- * for the clients that ignore margin:auto on a table, the margin for
- * the ones that ignore the attribute.
- */
+/** Centred with both the align attribute and margin, because clients each ignore one. */
 function header(): string {
   return [
     `<tr><td align="center" style="background:${HEADER};padding:20px 32px;text-align:center;">`,
@@ -165,8 +132,8 @@ function header(): string {
 }
 
 /**
- * The bento mark, drawn as table cells: a plate holding four
- * compartments. Same geometry as assets/brand/logo.svg, scaled to 40px.
+ * The bento mark as table cells. Same geometry as assets/brand/logo.svg,
+ * scaled to 40px.
  */
 function mark(): string {
   const cell = (w: number, h: number, color: string) =>
@@ -210,13 +177,7 @@ function body(input: EmailLayoutInput): string {
   return parts.join("\n");
 }
 
-/**
- * Verbatim text from a person, in a panel of its own.
- *
- * Line breaks are the only formatting kept: whoever typed it used them
- * to separate steps, and a report reflowed into one block is harder to
- * act on than the one that was written.
- */
+/** Verbatim text from a person, in its own panel. Only line breaks are kept. */
 function quote(text: string): string {
   const lines = escapeHtml(text).split("\n").join("<br>");
   return [
@@ -226,15 +187,13 @@ function quote(text: string): string {
   ].join("\n");
 }
 
-/** An anchor in the body copy, styled like the rest of the email. */
 export function anchor(url: string, label: string): string {
   return `<a href="${escapeHtml(url)}" style="color:${BRAND};text-decoration:underline;">${escapeHtml(label)}</a>`;
 }
 
 /**
- * Centred, and centred with the align attribute as well as the margin:
- * Outlook ignores `margin:auto` on a table, so the attribute is what
- * actually does the work there.
+ * Centred with the align attribute as well as the margin: Outlook ignores
+ * `margin:auto` on a table.
  */
 function button(action: EmailLink): string {
   return [
@@ -246,11 +205,8 @@ function button(action: EmailLink): string {
 }
 
 /**
- * The same destination as the button, in full.
- *
- * Some clients strip the button, some people would rather read where a
- * link goes before they follow it, and both cases end with a person
- * copying the address by hand.
+ * The button's destination in full, for clients that strip the button and
+ * people who copy the address.
  */
 function fallbackLink(url: string): string {
   return [
@@ -271,7 +227,6 @@ function footer(links: EmailLink[], note: string): string {
     )
     .join(`<span style="color:#c9c3b6;"> &nbsp;&middot;&nbsp; </span>`);
 
-  // align as well as text-align: the attribute is what older clients read.
   return [
     '<tr><td align="center" style="padding:20px 8px 0;text-align:center;">',
     `<p style="margin:0 0 8px;font-family:${SANS};font-size:13px;line-height:1.5;color:${TEXT_FAINT};text-align:center;">${rendered}</p>`,
@@ -287,10 +242,7 @@ export interface EmailTextInput {
   appUrl: string;
 }
 
-/**
- * The plain text half, which carries everything that matters on its
- * own: a client that refuses HTML still has to produce a working link.
- */
+/** The plain text half must carry a working link by itself. */
 export function renderText(input: EmailTextInput): string {
   const footer = footerLinks(input.appUrl).map((link) => `${link.label}: ${link.url}`);
   return [...input.lines, "", input.footerNote, "", ...footer].join("\n");

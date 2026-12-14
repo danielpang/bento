@@ -7,8 +7,8 @@ import { useMouseTarget } from "../mouse.js";
 import { MouseActions, MouseButton } from "./MouseControls.js";
 import { type ClipboardContent } from "../clipboard.js";
 
-// Keep tabs in the draft, but render one visible cell instead of letting the
-// terminal advance its cursor outside Ink's layout and break mouse targets.
+// Tabs stay in the draft but render as one cell, so the terminal cursor does
+// not leave Ink's layout and break mouse targets.
 const displayTabs = (text: string) => text.replace(/\t/g, "⇥");
 
 /** Map display cells back to code-point offsets, including wide glyphs and combining marks. */
@@ -121,8 +121,8 @@ export function TextInput({
   const clipboardBusy = useRef(0);
   if (latest.current !== value) {
     latest.current = value;
-    // A different controlled value opens a new draft or wizard field.
-    // Local edits already updated latest, so their cursor stays intact.
+    // A different controlled value is a new draft, so the cursor goes to its
+    // end. Local edits already updated latest and keep their cursor.
     position.current = Array.from(value).length;
     setCursor(position.current);
   }

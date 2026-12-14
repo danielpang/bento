@@ -29,15 +29,12 @@ import {
   driversForSwarmProvision,
 } from "./sandbox-driver.js";
 
-/**
- * Registry resolution. Constructors do not open a socket: DockerDriver
- * only builds a client, and SpriteDriver only stores the token.
- */
+/** Registry resolution. Constructors open no socket. */
 function driversFor(overrides: NodeJS.ProcessEnv) {
   return createDrivers(loadEnv(overrides));
 }
 
-/** A project with no setting, or one that names the default, never asks the flag. */
+/** A project with no setting, or one naming the default. */
 function projectDriver(drivers: ReturnType<typeof driversFor>, sandboxProvider: string | null = null) {
   return driverForProject(
     { drivers, env: { BENTO_MODE: "local" } } as AppContext,
@@ -128,7 +125,6 @@ test("auto is the sprite with Modal behind it on a sprite deployment, and the co
     ({ drivers, env: { BENTO_MODE: "local" } }) as AppContext;
   const auto = { sandboxProvider: "auto", ownerId: "owner" };
 
-  // The hosted shape: the default is the sprite, Modal is built too.
   const hosted = driversFor({
     BENTO_SANDBOX_DRIVER: "sprite",
     SPRITES_TOKEN: "test-token",
@@ -143,17 +139,15 @@ test("auto is the sprite with Modal behind it on a sprite deployment, and the co
   assert.equal(onHosted.selection, "auto");
   assert.equal(await driverForProject(ctxFor(hosted), auto, null), hosted.default);
 
-  // A sprite deployment with no Modal credentials: the sprite, with
-  // nothing behind it.
   const spriteOnly = driversFor({ BENTO_SANDBOX_DRIVER: "sprite", SPRITES_TOKEN: "test-token" });
   const onSpriteOnly = await driversForProject(ctxFor(spriteOnly), auto, null);
   assert.equal(onSpriteOnly.driver, spriteOnly.default);
   assert.deepEqual(onSpriteOnly.fallbacks, []);
   assert.equal(onSpriteOnly.selection, "auto");
 
-  // A docker or local-process deployment keeps its configured driver
-  // even when it holds the tokens: auto never moves a new project
-  // onto a paid machine the operator did not pick.
+  // A docker or local-process deployment keeps its driver even with the
+  // tokens set: auto never moves a project onto a paid machine the operator
+  // did not pick.
   for (const defaultDriver of ["docker", "local-process"] as const) {
     const local = driversFor({
       BENTO_SANDBOX_DRIVER: defaultDriver,
@@ -172,7 +166,6 @@ test("auto is the sprite with Modal behind it on a sprite deployment, and the co
   assert.deepEqual(autoDrivers(neither), []);
   assert.equal((await driversForProject(ctxFor(neither), auto, null)).selection, "default");
 
-  // A named provider and the default carry no fallback.
   const named = await driversForProject(ctxFor(hosted), { sandboxProvider: "modal", ownerId: "owner" }, null);
   assert.equal(named.driver, hosted.get("modal"));
   assert.deepEqual(named.fallbacks, []);
@@ -302,7 +295,6 @@ test("a pinned provider is honored for everyone, and a hibernated modal row stil
     } as AppContext;
 
     const featureId = randomUUID();
-    // A row an operator pinned by hand is honored.
     const [project] = await db
       .insert(projects)
       .values({ ownerId, name: "Pinned to Modal", sandboxProvider: "modal" })
@@ -313,9 +305,8 @@ test("a pinned provider is honored for everyone, and a hibernated modal row stil
     assert.equal(pinned.selection, "project");
     assert.deepEqual(pinned.fallbacks, []);
 
-    // A project inserted without a provider starts on auto. On this
-    // docker deployment that is docker, whatever tokens are set, and
-    // the flag is never asked.
+    // A project inserted without a provider starts on auto, which on this
+    // docker deployment is docker.
     const [fresh] = await db.insert(projects).values({ ownerId, name: "Fresh project" }).returning();
     assert.equal(fresh?.sandboxProvider, "auto");
     const onAuto = await driversForProject(ctx, fresh!, null);
@@ -346,7 +337,6 @@ test("a pinned provider is honored for everyone, and a hibernated modal row stil
     const resolved = await driverForProvision(db, ctx, featureId, null);
     assert.equal(resolved, drivers.get("modal"));
     assert.equal(resolved.provider, "modal");
-    // An existing machine is kept as is, with nothing to fall back to.
     const existing = await driversForProvision(db, ctx, featureId, null);
     assert.equal(existing.selection, "existing");
     assert.deepEqual(existing.fallbacks, []);
@@ -457,7 +447,6 @@ test("a worker whose swarm is on a sprite falls back to Modal on auto, and the s
   const db = createDb(pool);
   try {
     const ownerId = await ensureLocalUser(db);
-    // A hosted deployment: sprites by default, Modal behind them.
     const drivers = driversFor({
       BENTO_SANDBOX_DRIVER: "sprite",
       SPRITES_TOKEN: "test-token",
@@ -493,33 +482,25 @@ test("a worker whose swarm is on a sprite falls back to Modal on auto, and the s
       return { ...swarm!, sandboxId: row!.id };
     };
 
-    /**
-     * Every worker of one swarm died at its sprite's checkout on
-     * October 8th, and each was failed and handed to the planner. A
-     * card on the same project would have gone to Modal. The worker
-     * follows its swarm's provider first and carries the rest of the
-     * "auto" order behind it.
-     */
+    /** A worker follows its swarm's provider first, then the rest of the "auto" order. */
     const auto = await seed("auto", "auto-swarm");
     const worker = await driversForSwarmProvision(db, ctx, auto, { id: "11111111-1111-1111-1111-111111111111" }, ownerId);
     assert.equal(worker.driver, sprite, "the swarm's provider first, so a swarm stays together while Fly answers");
     assert.deepEqual(worker.fallbacks, [modal], "and Modal behind it, the way a card gets it");
     assert.equal(worker.selection, "existing");
 
-    // The swarm's own machine holds the swarm's branch, which exists
-    // nowhere else: it is never moved to another provider.
+    // The swarm's own machine holds the only copy of the swarm's branch and
+    // never moves provider.
     const own = await driversForSwarmProvision(db, ctx, auto, null, ownerId);
     assert.equal(own.driver, sprite);
     assert.deepEqual(own.fallbacks, []);
 
-    // A project that pinned its provider gets that provider or a failed
-    // run, for a worker as for a card.
+    // A pinned project gets that provider or a failed run.
     const pinned = await seed("sprite", "pinned-swarm");
     const pinnedWorker = await driversForSwarmProvision(db, ctx, pinned, { id: "22222222-2222-2222-2222-222222222222" }, ownerId);
     assert.equal(pinnedWorker.driver, sprite);
     assert.deepEqual(pinnedWorker.fallbacks, []);
 
-    // A worker that already has a machine keeps it, whatever the project says.
     const [workerRow] = await db
       .insert(sandboxes)
       .values({

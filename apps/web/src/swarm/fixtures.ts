@@ -10,17 +10,8 @@ import type {
 } from "./types.js";
 
 /**
- * Swarms that do not exist yet.
- *
- * The routes are not built. Everything the console renders comes
- * through `client.ts`, and this is what answers it today: a project's
- * strip, four swarms with real trees, and enough mutation to drive
- * the whole console by hand. When the endpoints land, `client.ts`
- * points at them and this file is the only thing that goes.
- *
- * Written as a function of `now` rather than of the clock, so a test
- * asking for the same instant gets the same tree, while the browser
- * gets a swarm whose workers have plausibly been going for a while.
+ * Fixture swarms that answer `client.ts` until the routes exist. A function
+ * of `now`, so a test gets the same tree.
  */
 
 const MINUTE = 60 * 1000;
@@ -50,7 +41,6 @@ interface TaskSeed {
   report?: string;
   flags?: Record<string, unknown>;
   branchName?: string;
-  /** Set on the node a reopen made, and on nothing else. */
   followUpInstruction?: string;
 }
 
@@ -69,8 +59,6 @@ function task(seed: TaskSeed, position: number, now: number): SwarmTask {
     weight: seed.weight ?? 1,
     assignedRunId:
       seed.status === "working" || seed.status === "assigned" ? `run-${seed.id}` : null,
-    // The swarm's own worker, which is every leaf until somebody
-    // reassigns one from the drawer.
     agentProfileId: null,
     branchName: seed.branchName ?? (seed.nodeType === "leaf" ? `bento/${seed.id}` : null),
     cost: seed.cost ?? spend(),
@@ -253,13 +241,7 @@ const API_SEEDS: TaskSeed[] = [
   },
 ];
 
-/**
- * A tree of any size, for the sizes a screenshot never covers.
- *
- * Two hundred nodes is a real plan for a migration, and it is the
- * size the layout has to hold a frame at. Deterministic, so a
- * performance test and the browser see the same tree.
- */
+/** A deterministic tree of any size, for performance tests. */
 export function generateSwarmTasks(count: number, opts: { branching?: number; doneEvery?: number } = {}): SwarmTask[] {
   const branching = opts.branching ?? 4;
   const doneEvery = opts.doneEvery ?? 3;
@@ -328,7 +310,6 @@ function swarmShell(overrides: Partial<Swarm> & Pick<Swarm, "id" | "name" | "sta
   };
 }
 
-/** The seeded swarms, newest last, as the strip orders them. */
 export function seedSwarms(projectId: string, now: number): SwarmDetail[] {
   const checkoutTasks = tasksFrom(CHECKOUT_SEEDS, now);
   const apiTasks = tasksFrom(API_SEEDS, now);
@@ -501,7 +482,6 @@ export function summarise(detail: SwarmDetail, completion: number): SwarmSummary
   };
 }
 
-/** How a fixture swarm is run: the defaults, on the fixture agents. */
 export const DEFAULT_SETTINGS: SwarmSettings = {
   plannerProfileId: "agent-planner",
   workerProfileId: "agent-worker",
@@ -512,7 +492,6 @@ export const DEFAULT_SETTINGS: SwarmSettings = {
   workerInstructions: null,
 };
 
-/** A swarm as it exists the moment it is created: a goal, and nothing planned yet. */
 export function draftSwarm(input: NewSwarmInput, now: number): SwarmDetail {
   const id = `sw-${Math.random().toString(36).slice(2, 8)}`;
   return {

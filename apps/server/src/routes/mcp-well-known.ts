@@ -3,10 +3,8 @@ import type { AppContext } from "../context.js";
 import { canonicalResource, requestOrigin } from "../mcp/oauth-as.js";
 
 /**
- * RFC 9728 protected-resource metadata and RFC 8414 authorization
- * server metadata. MCP hosts fetch these after a 401 on /mcp, before
- * they know who the user is, so they sit outside actor and tenant
- * middleware.
+ * RFC 9728 and RFC 8414 metadata. MCP hosts fetch these after a 401, before
+ * any user is known, so they sit outside actor and tenant middleware.
  */
 export function mcpWellKnownRoutes(ctx: AppContext) {
   const routes = new Hono();

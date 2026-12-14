@@ -1,37 +1,22 @@
 import { DEFAULT_STAGES } from "@bento/core";
 
 /**
- * How many stage lanes a project's board had when it last loaded here,
- * so the loading skeleton can draw that many instead of a guess.
- *
- * Per browser and best effort: the count is only ever a placeholder's
- * shape, the real board replaces it wholesale, and a wrong count costs
- * a layout shift, never wrong data. A project this browser has not
- * seen (new, or opened from another device) gets the seeded pipeline's
- * length, which is exact for a project that was just created.
+ * A project's stage lane count at its last load here, for the skeleton. Per
+ * browser and best effort: a wrong count costs only a layout shift.
  */
 const key = (projectId: string) => `bento:board-stages:${projectId}`;
 
-/**
- * The most columns a board skeleton draws, backlog and done included:
- * the default board's five. A placeholder only needs to fill the page
- * while it loads, so a project with more stages than fit here loads as
- * the default shape, and only a shorter pipeline draws fewer columns.
- */
+/** The most columns a skeleton draws, backlog and done included. */
 export const MAX_SKELETON_LANES = 5;
 
 /** Backlog and done frame every board; the rest are stage lanes. */
 export const MAX_SKELETON_STAGES = MAX_SKELETON_LANES - 2;
 
-/** What a project draws when its count is unknown or too long to draw. */
 export function defaultSkeletonStages(): number {
   return Math.min(DEFAULT_STAGES.length, MAX_SKELETON_STAGES);
 }
 
-/**
- * The stage lanes to draw for a count: the count itself when it fits,
- * the default shape when it does not or is not a count at all.
- */
+/** The count when it fits, otherwise the default shape. */
 export function skeletonStageCount(count: number): number {
   return Number.isInteger(count) && count >= 0 && count <= MAX_SKELETON_STAGES ? count : defaultSkeletonStages();
 }
@@ -59,18 +44,13 @@ export function rememberedStageCount(projectId: string | null, browser: StorageW
 
 export function rememberStageCount(projectId: string, count: number, browser: StorageWindow | null = browserOrNull()): void {
   if (!browser || !Number.isInteger(count) || count < 0) return;
-  // The real count, not the drawn one, so the cap can move without
-  // every stored value having been written under the old one.
+  // The real count, not the drawn one, so the cap can change without
+  // rewriting stored values.
   const stored = Math.min(count, MAX_STORED);
   try { browser.localStorage.setItem(key(projectId), String(stored)); } catch { /* Best effort. */ }
 }
 
-/**
- * The board's pipeline, with its stage count remembered on the way
- * through. Every load of a board goes through here, so the next
- * skeleton for this project is the right width; a failed load
- * remembers nothing.
- */
+/** Loads the board's pipeline and remembers its stage count. */
 export async function loadBoardPipeline<P extends { stages: readonly unknown[] }>(
   client: { getPipeline(projectId: string): Promise<P> },
   projectId: string,
@@ -81,11 +61,7 @@ export async function loadBoardPipeline<P extends { stages: readonly unknown[] }
   return pipeline;
 }
 
-/**
- * A pipeline file import, with the imported stage count remembered.
- * The Settings page imports without the board refreshing behind it,
- * so without this the next board load would draw the old width once.
- */
+/** Imports a pipeline file and remembers its stage count. */
 export async function importBoardPipeline<R extends { stages: number }>(
   client: { importPipeline(projectId: string, yaml: string): Promise<R> },
   projectId: string,

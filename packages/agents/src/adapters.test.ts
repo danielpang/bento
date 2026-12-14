@@ -63,14 +63,8 @@ test("codex resume puts the thread id in the command", () => {
 });
 
 /**
- * Codex 0.153 reads neither variable Bento stores. With OPENAI_API_KEY
- * set it sent api.openai.com no Authorization header, and with
- * OPENAI_BASE_URL set it still called api.openai.com. The key has to
- * arrive as CODEX_API_KEY. OpenRouter is a custom model_provider, not
- * a base URL on the reserved openai id: when OpenRouter is the
- * selected provider (a slash slug on Codex), the adapter passes
- * `-c model_provider=openrouter`, and the OpenRouter key is what that
- * provider reads.
+ * Codex 0.153 reads the key only as CODEX_API_KEY. OpenRouter is a custom
+ * model_provider, not a base URL on the reserved openai id.
  */
 test("codex OpenRouter slugs select the OpenRouter provider and keep the key out of argv", () => {
   const input = {
@@ -276,13 +270,8 @@ test("opencode surfaces an error line as failure", () => {
 });
 
 /**
- * opencode emits step_start before every agent loop step (each tool
- * call and the final answer), all carrying the same session id. The
- * adapter maps each to an init event, and init renders as
- * "[session started]" in the transcript, so without runAgent's
- * dedupe a 2-tool run opened the transcript with three of them.
- * claude-code, codex, cursor, and pi each emit their init line once,
- * so collapsing to the first is safe for every adapter.
+ * opencode emits step_start (an init) before every loop step; runAgent keeps
+ * the first.
  */
 test("runAgent keeps only the first init across opencode step_starts", async () => {
   async function* steps(): AsyncIterable<{ kind: "stdout" | "exit"; data?: string; exitCode?: number }> {
@@ -412,9 +401,7 @@ test("dsh failures retain stderr details", async () => {
 });
 
 /**
- * pi emits its session as NDJSON under --mode json. These lines follow
- * the documented shapes: a session header, then agent, message, and tool
- * events.
+ * Shapes from pi's docs:
  * https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/json.md
  */
 test("pi builds a headless json-mode command", () => {
@@ -432,7 +419,6 @@ test("pi builds a headless json-mode command", () => {
     "anthropic/claude-sonnet-5",
     "Add a dark theme",
   ]);
-  // pi is provider agnostic, so it demands no particular credential.
   assert.deepEqual(piAdapter.requiredEnv, []);
 });
 
@@ -474,7 +460,6 @@ test("pi parses its session header, messages, and tools", () => {
   assert.equal(header?.type, "init");
   assert.equal(header && "sessionId" in header ? header.sessionId : undefined, "0f8c1d2e-aaaa");
 
-  // Assistant content is a list of blocks; only text blocks are prose.
   const message = piAdapter.parseEvent(
     JSON.stringify({
       type: "message_end",
@@ -497,7 +482,6 @@ test("pi parses its session header, messages, and tools", () => {
   const ended = piAdapter.parseEvent('{"type":"tool_execution_end","toolCallId":"1","toolName":"edit","isError":false}');
   assert.equal(ended?.type === "tool" ? ended.phase : null, "end");
 
-  // Token deltas would be one row per token, so they are dropped.
   assert.equal(piAdapter.parseEvent('{"type":"message_update","assistantMessageEvent":{"type":"text_delta"}}'), null);
   assert.equal(piAdapter.parseEvent("not json"), null);
 });
@@ -537,7 +521,6 @@ test("pi reports a failed run and keeps the session id for resuming", () => {
 });
 
 test("pi exiting without a result is a failure, not a silent success", () => {
-  // Happens when a credential or model is rejected before the loop runs.
   const outcome = piAdapter.extractOutcome([], 1);
   assert.equal(outcome.ok, false);
   assert.match(outcome.error ?? "", /stopped before reporting a result/);
@@ -554,8 +537,7 @@ test("pi recognizes streaming fragments of text and thinking", () => {
   );
   assert.deepEqual(thinking, { channel: "thinking", text: "hmm" });
 
-  // Tool argument fragments are half a JSON object; tool events cover
-  // them. Consumed as empty chatter rather than left for the tail.
+  // Tool argument fragments are consumed as empty chatter.
   assert.deepEqual(
     piAdapter.parseDelta?.(
       '{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":1,"delta":"{\\"pa"}}',
@@ -566,11 +548,7 @@ test("pi recognizes streaming fragments of text and thinking", () => {
   assert.equal(piAdapter.parseDelta?.("not json"), null);
 });
 
-/**
- * Fragments are display only: they reach onDelta and nothing else. In
- * particular they must not land in the stray output tail, where they
- * used to bury a failing run's actual reason under token JSON.
- */
+/** Fragments reach onDelta only, never the stray output tail. */
 test("streamed fragments reach onDelta and stay out of the transcript and the failure tail", async () => {
   const lines = [
     '{"type":"session","version":3,"id":"sess-1"}',
@@ -602,11 +580,7 @@ test("streamed fragments reach onDelta and stay out of the transcript and the fa
   assert.doesNotMatch(outcome.error ?? "", /message_update/, "token JSON stays out of the tail");
 });
 
-/**
- * A key an adapter reads but the catalog cannot store is unreachable in
- * multi mode: the adapter would ask for it and no one could supply it.
- * That is how Gemini support was declared by pi and storable by nobody.
- */
+/** A key an adapter reads but the catalog cannot store is unreachable in multi mode. */
 test("every credential an adapter can use is storable", () => {
   const storable = new Set(AGENT_CREDENTIALS.map((c) => c.name));
   const sampleModels = ["gpt-5-codex", "openai/gpt-5-mini", "openrouter/auto", "anthropic/claude-sonnet-5"];
@@ -618,22 +592,15 @@ test("every credential an adapter can use is storable", () => {
       ...sampleModels.flatMap((model) => adapter.requiredEnvFor?.(model) ?? []),
     ]);
     for (const name of names) {
-      // Poolside's enterprise endpoint is a local environment override.
-      // Hosted v1 always targets Platform and deliberately offers no
-      // organization setting for a custom endpoint.
+      // Poolside's endpoint override is local only. Hosted always targets
+      // Platform.
       if (cli === "pool" && name === "POOLSIDE_STANDALONE_BASE_URL") continue;
       assert.ok(storable.has(name), `${cli} uses ${name}, which no one can store`);
     }
   }
 });
 
-/**
- * A CLI that dies before its event stream starts leaves the reason on
- * stderr, and a bare "stopped before reporting a result" with the reason thrown
- * away is what a person actually sees. The tail rides on the error.
- * Found live: claude refuses --dangerously-skip-permissions as root,
- * said so on stderr, and every containerised run failed unexplained.
- */
+/** A CLI that dies before its event stream leaves the reason on stderr. */
 test("a run that dies without events carries its stderr in the error", async () => {
   const adapter = getAdapter("claude-code");
   async function* dies(): AsyncIterable<{ kind: "stdout" | "stderr" | "exit"; data?: string; exitCode?: number }> {
@@ -661,12 +628,7 @@ test("an agent that explained itself in a result keeps its own error", async () 
   assert.doesNotMatch(outcome.error ?? "", /warning noise/, "stderr must not bury the agent's own answer");
 });
 
-/**
- * A result event that carried no error text explained nothing. Seen
- * live: claude-code's error_during_execution results have no `result`
- * field, so runs failed as "no reason reported" while the reason sat
- * on stderr.
- */
+/** claude-code's error_during_execution results have no `result` field. */
 test("a reasonless error result still carries the stderr tail", async () => {
   const adapter = getAdapter("claude-code");
   async function* reasonless(): AsyncIterable<{ kind: "stdout" | "stderr" | "exit"; data?: string; exitCode?: number }> {
@@ -695,13 +657,8 @@ test("provider agnostic tools require the key their model implies", () => {
 });
 
 /**
- * Every pool assertion below is written against output captured from
- * pool 1.0.16 itself, run against Poolside-hosted inference and against
- * a local OpenAI-compatible endpoint. The docs describe a `thought`
- * event as the agent's message text; the CLI actually says
- * `assistantMessage` for what the reader is told and keeps `thought`
- * for the turn's thinking, which is why the mapping below looks
- * different from the documented list.
+ * Captured from pool 1.0.16: `assistantMessage` is the message text and
+ * `thought` the thinking, unlike the docs.
  */
 test("pool builds a headless exec command", () => {
   const argv = poolAdapter.buildCommand({
@@ -725,7 +682,6 @@ test("pool builds a headless exec command", () => {
   // argv[0] stays the binary: the "not installed" failure and the
   // spawn-failure check both read it.
   assert.equal(argv[0], "pool");
-  // No --model flag exists, so nothing may claim to pass one.
   assert.ok(!argv.includes("--model"));
 });
 
@@ -773,12 +729,8 @@ test("pool parses the records its json mode actually prints", () => {
   assert.ok(said?.type === "message" && said.role === "assistant");
   const call = events[1];
   assert.ok(call?.type === "tool" && call.name === "shell" && call.phase === "start");
-  // The result record names no tool, so nothing pretends to know which
-  // call it closes.
   const done = events[2];
   assert.ok(done?.type === "tool" && done.phase === "end");
-  // Thinking is the agent's, not the reader's, so it is not the
-  // agent's voice in the transcript.
   const thought = events[3];
   assert.ok(thought?.type === "message" && thought.role === "system");
   assert.equal(poolAdapter.extractOutcome(events, 0).ok, true);
@@ -788,9 +740,8 @@ test("pool parses the records its json mode actually prints", () => {
 });
 
 test("pool's reasoning records are consumed rather than streamed", () => {
-  // They arrive whole and the thought record repeats them, so there is
-  // nothing to forward. Consumed anyway, so a failing run's tail holds
-  // the reason instead of a page of reasoning JSON.
+  // They arrive whole and the thought record repeats them: consumed, not
+  // forwarded.
   assert.deepEqual(poolAdapter.parseDelta!(`{"reasoning":"The user wants a listing.","type":"reasoning"}`), {
     channel: "thinking",
     text: "",
@@ -800,7 +751,6 @@ test("pool's reasoning records are consumed rather than streamed", () => {
 });
 
 test("pool's fatal record is a failure with the endpoint's own words", () => {
-  // Captured verbatim: a revoked Poolside Platform key.
   const events = parseAll(poolAdapter, [
     `{"error":"403 Forbidden: please check the api-key you provided: encountered unexpected error"}`,
   ]);
@@ -823,12 +773,7 @@ test("pool wants no browser login in a sandbox", () => {
   assert.match(event.error ?? "", /browser login, which a sandbox cannot do/);
 });
 
-/**
- * pool documents its exit codes and honours them: 0 done, 4 the agent
- * saying it could not do the task, anything else unexpected. So unlike
- * Cursor the code is authoritative, and unlike opencode there is no
- * terminal event to prefer over it.
- */
+/** pool's exit codes are authoritative: 0 done, 4 the agent gave up. */
 test("pool's exit code decides, and 4 is the agent giving up rather than a crash", () => {
   assert.equal(poolAdapter.extractOutcome([], 0).ok, true);
   const gaveUp = poolAdapter.extractOutcome([], 4);
@@ -839,11 +784,6 @@ test("pool's exit code decides, and 4 is the agent giving up rather than a crash
   assert.match(died.error ?? "", /stopped before reporting a result/);
 });
 
-/**
- * Antigravity's stream is an envelope: every line names its `event` and
- * carries the payload under a key of the same name. The lifecycle here
- * is the one a run produces, in order.
- */
 test("antigravity parses a headless conversation", () => {
   const lines = [
     `{"event":"init","conversation_id":"c3b66b04","init":{"cwd":"/workspace","model":"gemini-3.1-pro-high","permission_mode":"always-proceed","tools":["run_command"]}}`,
@@ -872,11 +812,7 @@ test("antigravity parses a headless conversation", () => {
   assert.equal(outcome.numTurns, 2);
 });
 
-/**
- * A response streams as fragments of one step and lands once. Without
- * the delta path they would each become a transcript message, and the
- * card would read the answer out four times.
- */
+/** A response streams as fragments of one step and lands once. */
 test("antigravity streams a response as deltas and keeps one message", () => {
   const active = `{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Rebasing "}}`;
   assert.deepEqual(antigravityAdapter.parseDelta?.(active), { channel: "text", text: "Rebasing " });
@@ -886,7 +822,6 @@ test("antigravity streams a response as deltas and keeps one message", () => {
   assert.equal(antigravityAdapter.parseDelta?.(done), null, "the finished text is the message, not a delta");
   assert.deepEqual(antigravityAdapter.parseEvent(done)?.type, "message");
 
-  // A tool step is never mistaken for typing.
   const tool = `{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_info":{"name":"edit_file"}}}`;
   assert.equal(antigravityAdapter.parseDelta?.(tool), null);
 });
@@ -899,14 +834,10 @@ test("antigravity reports a failed result with its own reason", () => {
   const outcome = antigravityAdapter.extractOutcome(events, 1);
   assert.equal(outcome.ok, false);
   assert.equal(outcome.error, "model quota exhausted");
-  // Kept even on a failure: it is the conversation a retry resumes.
   assert.equal(outcome.sessionId, "c9");
 });
 
-/**
- * agy exits 42 on a bad argument and 53 on the turn limit, and neither
- * necessarily contradicts the terminal event. The exit code decides.
- */
+/** agy exits 42 on a bad argument and 53 on the turn limit. */
 test("antigravity trusts a non-zero exit over a successful result", () => {
   const events = parseAll(antigravityAdapter, [
     `{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done"}}`,
@@ -947,11 +878,6 @@ test("antigravity writes its MCP servers where agy reads them", () => {
   assert.deepEqual(JSON.parse(antigravityAdapter.mcp!.renderConfig([])[0]!.content), { mcpServers: {} });
 });
 
-/**
- * Muse Code's stream is an envelope: every line names its `payload_type`
- * and carries the body under `payload`. The lifecycle here is the one
- * a run produces, captured from `muse exec --json --yolo --provider echo`.
- */
 function museLine(
   payloadType: string,
   payload: Record<string, unknown> = {},
@@ -1077,11 +1003,7 @@ test("muse writes its MCP servers where the CLI reads them", () => {
 
 const OLLAMA = { OLLAMA_API_KEY: "ollama-secret", OLLAMA_BASE_URL: "http://gpu-box:11434/v1" };
 
-/**
- * An Anthropic key or a Claude subscription token forwarded to an Ollama
- * run would be sent to whatever server OLLAMA_BASE_URL names, so an
- * ollama/ model is given Ollama's credentials and no shared login.
- */
+/** Otherwise an Anthropic key would go to whatever OLLAMA_BASE_URL names. */
 test("an Ollama run is given Ollama's credentials and no shared login", () => {
   for (const adapter of [claudeCodeAdapter, dshAdapter]) {
     const names = credentialNamesFor(adapter, "ollama/glm-5.1");
@@ -1091,7 +1013,6 @@ test("an Ollama run is given Ollama's credentials and no shared login", () => {
       alternatives: [],
       ollama: "always",
     });
-    // With nothing saved it is still Ollama's, and the run stops naming the key.
     assert.equal(runsOnOllama(names, {}), true);
   }
   assert.deepEqual(credentialNamesFor(claudeCodeAdapter, "claude-sonnet-5"), {
@@ -1103,9 +1024,8 @@ test("an Ollama run is given Ollama's credentials and no shared login", () => {
 });
 
 /**
- * "ollama" is also a provider opencode's own config can define. Bento's
- * Ollama takes the model over only once Ollama credentials are saved;
- * until then the run is opencode's, with opencode's credentials.
+ * opencode's own config can define "ollama"; Bento's takes over only once
+ * Ollama credentials are saved.
  */
 test("opencode keeps its own ollama provider until Ollama credentials are saved", () => {
   const names = credentialNamesFor(opencodeAdapter, "ollama/qwen3:8b");
@@ -1277,10 +1197,7 @@ test("writeFileCommand preserves an existing parent directory's permissions", as
   }
 });
 
-/**
- * pi reaches no Ollama of Bento's, so an ollama/ model there is pi's own
- * provider (from its models.json) and keeps pi's credentials and login.
- */
+/** pi reaches no Ollama of Bento's, so ollama/ there is pi's own provider. */
 test("an ollama/ model on a tool Bento does not point at Ollama keeps that tool's credentials", () => {
   const names = credentialNamesFor(piAdapter, "ollama/gpt-oss:20b");
   assert.equal(names.ollama, "never");
@@ -1289,11 +1206,7 @@ test("an ollama/ model on a tool Bento does not point at Ollama keeps that tool'
   assert.ok(!names.optional.includes("OLLAMA_API_KEY"));
 });
 
-/**
- * Captured from `fx ask --json --full-access` on fx 0.0.9: one compact
- * object on stdout, even when the request fails before a model is
- * chosen. Progress and the human-readable reason stay on stderr.
- */
+/** Captured from `fx ask --json --full-access` on fx 0.0.9. */
 function fxAsk(fields: Record<string, unknown>): string {
   return JSON.stringify({
     output: "",
@@ -1426,11 +1339,8 @@ test("a reattached stream keeps its output cursor and prior result", async () =>
 });
 
 /**
- * The model proxy's wiring, adapter by adapter. A proxied multi mode
- * run's credentials hold the run token under each key's name and the
- * proxy's address in each provider's base URL variable; these pin what
- * each tool builds from them. The paths are the ones each real CLI was
- * seen calling (model-proxy-cli.e2e.test.ts drives them end to end).
+ * The model proxy's wiring per adapter. Paths are the ones each real CLI was
+ * seen calling (model-proxy-cli.e2e.test.ts).
  */
 const PROXY = "https://bento.example/api/model-proxy";
 
@@ -1451,9 +1361,7 @@ test("the adapters that can send their keys through the model proxy say which", 
     ]);
   }
   assert.equal(piAdapter.modelProxy?.homeFile, true, "pi's addresses travel in a file in its home");
-  // Login tokens are never proxied, and these have no base URL to point.
   for (const adapter of [cursorAdapter, fxAdapter, museAdapter, fakeAdapter]) assert.equal(adapter.modelProxy, undefined, adapter.cli);
-  // A key the adapter proxies is one it forwards at all.
   for (const adapter of [claudeCodeAdapter, codexAdapter, dshAdapter, antigravityAdapter, poolAdapter, piAdapter, opencodeAdapter]) {
     const forwarded = new Set([...adapter.requiredEnv, ...(adapter.optionalEnv ?? []), ...(adapter.requiredEnvFor?.("openrouter/x") ?? []), ...(adapter.requiredEnvFor?.("vercel/x") ?? [])]);
     for (const key of adapter.modelProxy!.keys) assert.ok(forwarded.has(key), `${adapter.cli} forwards ${key}`);

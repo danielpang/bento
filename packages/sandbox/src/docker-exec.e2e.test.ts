@@ -203,8 +203,8 @@ wait
         assert.ok(!line || line.trim().split(/\s+/)[1]!.startsWith("Z"), `process still running: ${line}`);
       });
       await t.test("a durable run ends at its timeout when Docker stops answering", async () => {
-        // Every connection open now goes silent and every new request goes
-        // unanswered: what a frozen VM looks like from the server.
+        // A frozen VM: open connections go silent and new requests go
+        // unanswered.
         const proxy = await dockerProxy(socketPath);
         try {
           const silent = new DockerDriver(new Docker({ socketPath: proxy.path }), "none");
@@ -225,8 +225,8 @@ wait
         }
       });
       await t.test("a durable run ends when its container stops under a connection that never closes", async () => {
-        // The VM restart: the old exec connection stays open and silent,
-        // while Docker itself answers again and says the container exited.
+        // A VM restart: the old exec connection stays silent while Docker
+        // answers again.
         const proxy = await dockerProxy(socketPath);
         try {
           const watched = new DockerDriver(new Docker({ socketPath: proxy.path }), "none", { livenessMs: 300 });
@@ -256,9 +256,8 @@ wait
 );
 
 /**
- * A Unix socket in front of Docker. `freeze("all")` holds every
- * connection silent and leaves new ones unanswered; `freeze("open")`
- * does that only to the connections already open.
+ * `freeze("all")` silences every connection; `freeze("open")` only those
+ * already open.
  */
 async function dockerProxy(target: string) {
   const at = path.join(tmpdir(), `bento-dp-${randomUUID().slice(0, 8)}.sock`);
@@ -304,7 +303,6 @@ async function dockerProxy(target: string) {
   };
 }
 
-/** Reads an exec until it ends or `ms` passes, whichever is first. */
 async function runWithin(chunks: AsyncIterable<ExecChunk>, ms: number, onChunk: (chunk: ExecChunk) => void) {
   const seen: ExecChunk[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;

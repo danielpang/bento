@@ -6,17 +6,7 @@ import { BrandLockup } from "./BrandLockup.js";
 
 const ContactDialog = lazy(() => import("./ContactDialog.js").then((m) => ({ default: m.ContactDialog })));
 
-/**
- * What has shipped, as a page.
- *
- * A document rather than an app screen: one column, dates down the
- * left, releases newest first, and nothing that needs a session to
- * read. Signed out visitors reach it too, which is why nothing here
- * fetches.
- *
- * Every release heading has an address, because the thing people
- * actually do with a changelog is point at one line of it in an issue.
- */
+/** Signed out visitors reach this page too, so nothing here fetches. */
 export function ChangelogPage({ client }: { client: BentoClient }) {
   const [contactOpen, setContactOpen] = useState(false);
   useHashScroll();
@@ -55,16 +45,9 @@ export function ChangelogPage({ client }: { client: BentoClient }) {
 function Release({ entry }: { entry: ChangelogEntry }) {
   return (
     <article className="release" id={entry.id}>
-      {/*
-        The date rail. Its own column on a wide screen and sticky, so a
-        long release keeps saying when it shipped while you read it; a
-        line above the heading on a narrow one, where a 120px column
-        would take a third of the width to hold eight characters.
-
-        A <time> with a machine-readable datetime beside a rendering in
-        the reader's own locale, rather than picking a side between
-        08/07 and 07/08.
-      */}
+      {/* The date rail: a sticky column on a wide screen, a line above the
+          heading on a narrow one. A <time> with a machine-readable datetime,
+          rendered in the reader's locale. */}
       <div className="release-rail">
         <time className="release-date" dateTime={entry.date}>
           {formatDate(entry.date)}
@@ -92,18 +75,7 @@ function Release({ entry }: { entry: ChangelogEntry }) {
   );
 }
 
-/**
- * The link on a heading.
- *
- * A real anchor, so the browser's own affordances work on it, and one
- * that also puts the absolute address on the clipboard: what somebody
- * wants after clicking this is the link in a message, not the page
- * scrolled to a place they were already looking at.
- *
- * The clipboard can refuse (an insecure origin, a denied permission),
- * and the navigation still happens, so a refusal costs nothing and is
- * not worth an error. The label only changes when the copy succeeded.
- */
+/** A real anchor that also copies its address. A clipboard refusal is ignored. */
 function AnchorLink({ id, label }: { id: string; label: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -132,28 +104,17 @@ function AnchorLink({ id, label }: { id: string; label: string }) {
 }
 
 /**
- * Bring the addressed release into view.
- *
- * The browser does this itself for a document it was handed whole, but
- * this page is rendered after the navigation: at the moment the engine
- * looks for the fragment there is a bare <div id="root"> and nothing
- * to find, so /changelog#board-navigation landed at the top and looked
- * like a broken link.
- *
- * The listener stays for the same reason in reverse: an in-page anchor
- * click only changes the hash, so once the element exists the browser
- * handles it, but arriving at a hash that names nothing (a renamed id
- * in an old issue) should leave the reader at the top of the page
- * rather than somewhere arbitrary, which is what happens by default.
+ * Brings the addressed release into view. The page renders after navigation,
+ * so the browser finds no fragment target by itself. A hash that names
+ * nothing leaves the reader at the top.
  */
 function useHashScroll() {
   useEffect(() => {
     const go = () => {
       const id = window.location.hash.slice(1);
       if (!id) return;
-      // getElementById rather than a selector: the hash is whatever was
-      // in the address bar, and an id carrying a quote or a bracket is
-      // a selector that throws rather than a link that finds nothing.
+      // getElementById, not a selector: the hash is user input, and a quote
+      // or bracket would make a selector throw.
       document.getElementById(id)?.scrollIntoView({ behavior: "auto", block: "start" });
     };
     go();
@@ -162,11 +123,7 @@ function useHashScroll() {
   }, []);
 }
 
-/**
- * The reader's locale, with a fallback to the ISO string. A date this
- * page cannot parse is still a date, and printing "Invalid Date" over
- * a release would be worse than printing 2026-08-07.
- */
+/** Falls back to the ISO string when the date cannot be parsed. */
 function formatDate(iso: string): string {
   const at = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(at.getTime())) return iso;

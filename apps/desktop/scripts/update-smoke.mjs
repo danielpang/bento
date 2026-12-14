@@ -8,9 +8,8 @@ import { _electron } from "playwright";
 import { closeElectron } from "./close-electron.mjs";
 import { teardownSmoke } from "./teardown-smoke.mjs";
 
-// Real Electron networking, GitHub provider, architecture selection, disk cache,
-// and SHA-512 verification against an isolated loopback release service. It never
-// asks Squirrel to install or changes the user's profile or installed Bento.
+// Real Electron updater against an isolated loopback release service. Never
+// asks Squirrel to install or touches the user's profile or installed Bento.
 const root = path.resolve(import.meta.dirname, "..");
 const temporary = await mkdtemp(path.join(os.tmpdir(), "bento-update-smoke-"));
 let version = "1.2.3";

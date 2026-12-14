@@ -66,8 +66,7 @@ test("the html template escapes every value it interpolates", () => {
 test("a url with query parameters stays intact in the button href", () => {
   const message = verificationMessage({
     email: "new@example.com",
-    // Two parameters, so the ampersand has to be escaped as an entity
-    // rather than dropped or left to split the attribute.
+    // Two parameters, so the ampersand must be escaped as an entity.
     url: "https://bento.example.com/api/auth/verify-email?token=abc&callbackURL=/",
     expiresInHours: 24,
     appUrl: APP_URL,
@@ -97,11 +96,9 @@ test("every email carries the header, the footer links, and the reason it arrive
   for (const message of messages) {
     const body = message.html ?? "";
     assert.match(body, /^<!doctype html>/, `${message.subject} is a whole document`);
-    // The wordmark, beside the mark drawn from table cells.
     assert.match(body, />bento</, `${message.subject} carries the header`);
     assert.match(body, /background:#0e0d0b/, `${message.subject} has the brand header band`);
     assert.match(body, new RegExp(`href="${APP_URL}"`), `${message.subject} links back to the console`);
-    // Both halves say why the mail arrived, not only the html one.
     assert.match(body, /You are receiving this because/, `${message.subject} says why it arrived`);
     assert.match(message.text, /You are receiving this because/, `${message.subject} text says why it arrived`);
     assert.match(message.text, /Open Bento: https:\/\//, `${message.subject} text has footer links`);
@@ -111,8 +108,8 @@ test("every email carries the header, the footer links, and the reason it arrive
 test("the footer carries one link back, centred", () => {
   const body = invitation().html ?? "";
   assert.match(body, /<td align="center"[^>]*>\s*<p[^>]*text-align:center;">.*Open Bento/s);
-  // An invitation reaches people who have never signed in, so anything
-  // deeper than the front door would only hand them a sign in form.
+  // An invitation reaches people who have never signed in, so it links only
+  // to the front door.
   assert.doesNotMatch(body, /Account settings|What changed/);
 });
 
@@ -125,21 +122,20 @@ test("the mark and the wordmark are centred in the header band", () => {
 test("the heading is centred and the body copy is not", () => {
   const body = invitation().html ?? "";
   assert.match(body, /<h1 [^>]*text-align:center;">Alice invited you to Acme Robotics<\/h1>/);
-  // Paragraphs stay left: centred prose is harder to read once it
-  // wraps, and these wrap.
+  // Paragraphs stay left aligned.
   assert.doesNotMatch(body, /<p style="margin:0 0 14px;[^"]*text-align:center/);
 });
 
 test("the action button is centred, by attribute as well as by margin", () => {
   const body = invitation().html ?? "";
-  // Outlook ignores margin:auto on a table, so the align attribute is
-  // what centres it there. Both, or it is centred in half the clients.
+  // Outlook ignores margin:auto on a table, so the align attribute is needed
+  // too.
   assert.match(body, /<table role="presentation" align="center"[^>]*margin:22px auto 0;"/);
 });
 
 test("no email depends on a remote image", () => {
-  // Images are blocked by default in most clients, and a self-hosted
-  // install has no public address to serve a logo from.
+  // No images: most clients block them, and a self-hosted install has no
+  // public address for a logo.
   const body = invitation().html ?? "";
   assert.doesNotMatch(body, /<img/);
 });
@@ -155,8 +151,8 @@ test("the contact email keeps the line breaks the reporter typed", () => {
   });
   assert.match(message.html ?? "", /First line<br>Second line/);
   assert.match(message.text, /First line\nSecond line/);
-  // The mail comes from the server's own address, so replying has to
-  // be possible from the body.
+  // The mail comes from the server's own address, so the body must carry a
+  // way to reply.
   assert.match(message.html ?? "", /mailto:priya@acme\.example/);
 });
 
@@ -209,12 +205,10 @@ test("a notice arrives in the same envelope as the rest of the mail", () => {
   const body = message.html ?? "";
 
   assert.match(body, /Three quarters of your agent hours are used/);
-  // The same header band and the same button as an invitation.
   assert.match(body, />bento</);
   assert.match(body, /href="https:\/\/bento\.example\.com\/settings\?tab=billing"/);
   assert.match(body, /See your usage/);
 
-  // And the plain text half says the same thing, with the link.
   assert.match(message.text, /Your team has used 19 of 25 agent hours/);
   assert.match(message.text, /is not a surprise\./);
   assert.match(message.text, /https:\/\/bento\.example\.com\/settings\?tab=billing/);
@@ -227,8 +221,7 @@ test("a notice separates its paragraphs in both halves", () => {
 });
 
 test("a notice carries copy, not markup", () => {
-  // The cloud module is on the other side of a duck typed seam, and
-  // what it sends is escaped here rather than trusted there.
+  // What the cloud module sends is escaped here, not trusted there.
   const message = notice(["<script>alert(1)</script>"]);
   assert.doesNotMatch(message.html ?? "", /<script>/);
   assert.match(message.html ?? "", /&lt;script&gt;/);

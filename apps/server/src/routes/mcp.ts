@@ -25,20 +25,14 @@ import {
 } from "../mcp/oauth.js";
 
 /**
- * Org-defined MCP servers, the registry every agent harness draws from.
- *
- * Definitions are admin-managed. Credentials are write-only and
- * encrypted at rest: no route returns plaintext, runs are handed a
- * gateway URL plus a run-scoped token instead of anything real, and the
- * gateway attaches the stored credential server side.
+ * Org-defined MCP servers, admin-managed. Credentials are write-only and
+ * encrypted at rest: no route returns plaintext, and runs get a gateway URL
+ * and a run-scoped token while the gateway attaches the credential.
  */
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/**
- * Headers the gateway itself speaks, or that shape the upstream
- * request. An API key must not be able to ride in one of these.
- */
+/** Headers the gateway speaks or that shape the upstream request: never an API key. */
 const RESERVED_API_KEY_HEADERS = new Set([
   "host",
   "connection",
@@ -126,9 +120,8 @@ export function mcpRoutes(ctx: AppContext) {
       );
 
     const me = actor(c);
-    // A member sees the team's servers and their own personal ones;
-    // admins additionally see every member's personal servers, named,
-    // because governance over what agents can reach is theirs.
+    // A member sees the team's servers and their own personal ones. Admins
+    // also see every member's personal servers, named.
     const visible = servers.filter(
       (server) => !server.userId || server.userId === me || access.canManage,
     );
@@ -158,9 +151,9 @@ export function mcpRoutes(ctx: AppContext) {
         apiKeyHeader: server.apiKeyHeader,
         oauthClientConfigured: Boolean(server.clientId),
         orgCredential:
-          // A stored credential is connected. Access-token expiry is
-          // the gateway's problem (it refreshes); the console must not
-          // ask the member to sign in again until they disconnect.
+          // A stored credential is connected. Access-token expiry is the
+          // gateway's to refresh, so the console does not ask for another
+          // sign in.
           perUser || personal ? null : org && { connected: true, hint: org.hint, expiresAt: org.expiresAt },
         userCredential:
           personal && mineServer
@@ -178,13 +171,8 @@ export function mcpRoutes(ctx: AppContext) {
   });
 
   /**
-   * The browsable catalog: what a team can connect, before anyone has
-   * to know a URL. Public registry data, so it needs a signed-in caller
-   * and nothing more, but it does mark which entries this organization
-   * already has so the list reads as a state rather than a menu.
-   *
-   * A registry that will not load answers reachable:false with an empty
-   * list; the console then offers the custom URL form on its own.
+   * What a team can connect, with what this organization already has marked.
+   * A registry that will not load answers reachable:false and an empty list.
    */
   routes.get("/catalog", async (c) => {
     const access = await requireAccess(ctx, c);
@@ -196,9 +184,8 @@ export function mcpRoutes(ctx: AppContext) {
       search,
     });
 
-    // Browsing leads with the curated set; a search is answered with
-    // what was asked for, in the registry's own order. The curated set
-    // needs no registry, so it still leads when the registry is down.
+    // Browsing leads with the curated set, which needs no registry. A search
+    // is answered in the registry's own order.
     let entries = found;
     if (!search.trim()) {
       const featured = featuredEntries();
@@ -206,8 +193,8 @@ export function mcpRoutes(ctx: AppContext) {
       entries = [...featured, ...found.filter((entry) => !pinned.has(entry.name))];
     }
 
-    // Mark what is already here, by URL: the same server added by hand
-    // and picked from the catalog is one server, not two.
+    // Marks what is already here by URL, so a server added by hand and one
+    // picked from the catalog are one server.
     const existing = await db(c, ctx)
       .select({ url: mcpServers.url, userId: mcpServers.userId })
       .from(mcpServers)
@@ -217,8 +204,8 @@ export function mcpRoutes(ctx: AppContext) {
       existing.filter((row) => !row.userId || row.userId === me).map((row) => normalizeUrl(row.url)),
     );
 
-    // Only hosts the catalog actually offered may be fetched for an
-    // icon, so the icon route cannot be pointed anywhere.
+    // Only hosts the catalog offered may be fetched for an icon, so the icon
+    // route cannot be pointed anywhere.
     allowIconHosts(entries.map((entry) => entry.iconHost));
 
     return c.json({
@@ -234,20 +221,15 @@ export function mcpRoutes(ctx: AppContext) {
   });
 
   /**
-   * A service's own icon, fetched and cached by the server so the
-   * console never calls a vendor's domain itself. Only hosts the
-   * catalog has offered are fetchable, and anything that is not a small
-   * image answers 404, which the console renders as a monogram.
+   * A service's icon, fetched and cached here so the console never calls a
+   * vendor's domain. Only catalog hosts, and only a small image, else 404.
    */
   routes.get("/catalog/icon/:host", async (c) => {
     const access = await requireAccess(ctx, c);
     if (!access.ok) return c.json({ error: "not found" }, 404);
     const host = decodeURIComponent(c.req.param("host") ?? "").toLowerCase();
-    // The allow list is filled by a catalog read, which happens in
-    // whichever process served it. Another process (or one restarted
-    // since) has an empty list, so fill it from the cached catalog
-    // before refusing, rather than 404ing an icon that is legitimately
-    // on offer.
+    // The allow list is filled by a catalog read in whichever process served
+    // it, so it is filled from the cached catalog here before refusing.
     if (!isIconHostAllowed(host)) {
       const { entries } = await fetchCatalog(safeFetchPolicy(ctx.env), {
         registryUrl: ctx.env.BENTO_MCP_REGISTRY_URL,
@@ -258,11 +240,10 @@ export function mcpRoutes(ctx: AppContext) {
     const icon = await fetchServiceIcon(host, safeFetchPolicy(ctx.env));
     if (!icon) return c.json({ error: "not found" }, 404);
     c.header("content-type", icon.contentType);
-    // Immutable enough: a favicon changing is not worth a revalidation
-    // on every settings visit.
+    // A favicon changing is not worth a revalidation on every settings visit.
     c.header("cache-control", "private, max-age=86400");
-    // Agent-adjacent bytes from a third party: never let them be
-    // interpreted as anything but an image on our origin.
+    // Third-party bytes: never interpreted as anything but an image on this
+    // origin.
     c.header("content-security-policy", "sandbox; default-src 'none'");
     c.header("x-content-type-options", "nosniff");
     return c.body(icon.body as unknown as ArrayBuffer);
@@ -272,15 +253,13 @@ export function mcpRoutes(ctx: AppContext) {
     const access = await requireAccess(ctx, c);
     if (!access.ok) return c.json({ error: "not found" }, 404);
     const body = c.req.valid("json");
-    // A team server is org infrastructure and stays admin gated. A
-    // personal server is the member's own: any member may add one, it
-    // reaches only runs they start, and only their own credential ever
-    // rides through the gateway for it.
+    // A team server is admin gated. A personal server is the member's own: it
+    // reaches only their runs, with only their credential.
     if (!body.personal && !access.canManage) {
       return c.json({ error: "organization admin required" }, 403);
     }
-    // Adding from the catalog says nothing about auth, because the
-    // server itself knows. Ask it rather than making somebody guess.
+    // Adding from the catalog names no auth type, so the server itself is
+    // asked.
     const authType = body.authType ?? (await detectAuthType(body.url, body.transport, safeFetchPolicy(ctx.env)));
     try {
       const [row] = await db(c, ctx)
@@ -324,8 +303,8 @@ export function mcpRoutes(ctx: AppContext) {
     if (right === "team" && !access.canManage) {
       return c.json({ error: "organization admin required" }, 403);
     }
-    // An admin can switch another member's personal server off (or back
-    // on), which is governance; its shape stays the owner's to edit.
+    // An admin can switch another member's personal server off or on. Its
+    // shape stays the owner's to edit.
     if (right === "admin") {
       const touched = Object.entries(body).filter(([, v]) => v !== undefined).map(([k]) => k);
       if (touched.some((key) => key !== "enabled")) {
@@ -333,10 +312,9 @@ export function mcpRoutes(ctx: AppContext) {
       }
     }
 
-    // Repointing a server must not carry its credentials along: the
-    // gateway attaches secrets to whatever URL the row holds, so a
-    // changed origin, auth type, or scope would hand every stored token
-    // to the new destination. Wipe and make people reconnect.
+    // Repointing must not carry credentials along: the gateway attaches
+    // secrets to whatever URL the row holds. A changed origin, auth type or
+    // scope wipes them.
     const originChanged = body.url !== undefined && origin(body.url) !== origin(server.url);
     const authChanged = body.authType !== undefined && body.authType !== server.authType;
     const scopeChanged = body.credentialScope !== undefined && body.credentialScope !== server.credentialScope;
@@ -365,8 +343,8 @@ export function mcpRoutes(ctx: AppContext) {
       update.issuer = null;
       update.resource = null;
       update.metadataDiscoveredAt = null;
-      // A dynamically registered client belongs to the old endpoints; a
-      // manually entered one is the admin's to keep or change.
+      // A dynamically registered client belongs to the old endpoints. A
+      // manually entered one is the admin's to keep.
       if (server.clientRegistration === "dynamic" && body.clientId === undefined) {
         update.clientId = null;
         update.encryptedClientSecret = null;
@@ -376,9 +354,9 @@ export function mcpRoutes(ctx: AppContext) {
     }
 
     await db(c, ctx).update(mcpServers).set(update).where(eq(mcpServers.id, server.id));
-    // Turning a team server on, or pointing it somewhere new, puts its
-    // endpoint on a locked team's list. Turning it off leaves the entry
-    // for a person to remove: it may have been on the list before.
+    // Turning a team server on, or repointing it, puts its endpoint on a
+    // locked team's list. Turning it off leaves the entry for a person to
+    // remove.
     const enabledNow = body.enabled ?? server.enabled;
     if (!server.userId && server.organizationId && enabledNow && (body.enabled === true || body.url !== undefined)) {
       await allowMcpHosts(db(c, ctx), server.organizationId, [body.url ?? server.url]);
@@ -393,8 +371,8 @@ export function mcpRoutes(ctx: AppContext) {
     if (!server) return c.json({ error: "not found" }, 404);
     const right = personalRight(server, actor(c), access.canManage);
     if (right === "none") return c.json({ error: "not found" }, 404);
-    // A personal server can be removed by its owner or, as governance,
-    // by an admin; a team server stays admin only.
+    // A personal server can be removed by its owner or an admin. A team
+    // server is admin only.
     if (right === "team" && !access.canManage) {
       return c.json({ error: "organization admin required" }, 403);
     }
@@ -415,8 +393,8 @@ export function mcpRoutes(ctx: AppContext) {
       if (right === "team" && !access.canManage) {
         return c.json({ error: "organization admin required" }, 403);
       }
-      // A personal server's key is the owner's own; not even an admin
-      // stores one on their behalf.
+      // A personal server's key is the owner's own: not even an admin stores
+      // one for them.
       if (right === "admin") {
         return c.json({ error: "only the owner can store a key for a personal server" }, 403);
       }
@@ -425,8 +403,8 @@ export function mcpRoutes(ctx: AppContext) {
       }
       const { value } = c.req.valid("json");
 
-      // Validate before storing, the Linear precedent: a key the
-      // upstream refuses should never be saved as "connected".
+      // Validate before storing: a key the upstream refuses is never saved as
+      // "connected".
       const ping = await pingMcpServer(
         { url: server.url, transport: server.transport, apiKeyHeader: server.apiKeyHeader },
         value,
@@ -434,8 +412,8 @@ export function mcpRoutes(ctx: AppContext) {
       );
       if (!ping.ok) return c.json({ error: ping.error }, 400);
 
-      // A team server's key is the org row (user_id null); a personal
-      // server's key belongs to its owner.
+      // A team server's key is the org row (user_id null). A personal
+      // server's belongs to its owner.
       const credentialUserId = server.userId ? actor(c) : null;
       const values = {
         serverId: server.id,
@@ -451,9 +429,9 @@ export function mcpRoutes(ctx: AppContext) {
         kind: values.kind,
         updatedAt: new Date(),
       };
-      // The org credential row has a null user_id, so its upsert must
-      // target the partial index, not the composite one: PostgreSQL
-      // treats nulls as distinct in a composite unique index.
+      // The org credential row has a null user_id, so its upsert targets the
+      // partial index: PostgreSQL treats nulls as distinct in a composite
+      // unique index.
       if (credentialUserId) {
         await db(c, ctx)
           .insert(mcpCredentials)
@@ -498,12 +476,9 @@ export function mcpRoutes(ctx: AppContext) {
   });
 
   /**
-   * Begins an OAuth connection. An org-scoped server is an admin action;
-   * a per-user server any member connects for themselves. Discovers and
-   * caches the authorization server, registers a client if the server
-   * offers dynamic registration, and returns the authorization URL plus
-   * the host it points at (so the UI can show where it is sending
-   * someone before it redirects).
+   * Begins an OAuth connection: admins for an org-scoped server, any member
+   * for a per-user one. Discovers the authorization server, registers a
+   * client when it can, and returns the authorization URL and its host.
    */
   routes.post("/:id/connect", async (c) => {
     const access = await requireAccess(ctx, c);
@@ -511,8 +486,7 @@ export function mcpRoutes(ctx: AppContext) {
     const server = await serverFor(ctx, c, access.organizationId, c.req.param("id"));
     if (!server) return c.json({ error: "not found" }, 404);
     if (server.authType !== "oauth") return c.json({ error: "this server does not use OAuth" }, 400);
-    // A personal server: only its owner ever connects it. Everyone else,
-    // admin or not, sees a 404 or is refused.
+    // Only its owner ever connects a personal server.
     if (server.userId) {
       const right = personalRight(server, actor(c), access.canManage);
       if (right === "none") return c.json({ error: "not found" }, 404);
@@ -530,7 +504,6 @@ export function mcpRoutes(ctx: AppContext) {
     const policy = safeFetchPolicy(ctx.env);
     const redirectUri = callbackUrl(ctx, server.id);
 
-    // Discover the endpoints if they are not cached yet.
     let authorizationEndpoint = server.authorizationEndpoint;
     let tokenEndpoint = server.tokenEndpoint;
     let issuer = server.issuer;
@@ -563,8 +536,8 @@ export function mcpRoutes(ctx: AppContext) {
       }
     }
 
-    // Register a client if there is no manually entered one and the
-    // authorization server offers dynamic registration.
+    // Register a client when none was entered by hand and dynamic
+    // registration is offered.
     let clientId = server.clientId;
     if (!clientId) {
       if (!registrationEndpoint) {
@@ -620,11 +593,9 @@ export function mcpRoutes(ctx: AppContext) {
   });
 
   /**
-   * The OAuth redirect target, one path per server. The server id in the
-   * path must match the id the state was minted for, so a code issued by
-   * one server's authorization server can never be redeemed through
-   * another's callback: that, with the per-server redirect_uri each
-   * server registers, is the mix-up defense.
+   * The OAuth redirect target, one path per server. The path's id must match
+   * the id the state was minted for, so one server's code cannot be redeemed
+   * through another's callback (the mix-up defense).
    */
   routes.get("/callback/:serverId", async (c) => {
     const secret = stateSecret(ctx);
@@ -654,14 +625,13 @@ export function mcpRoutes(ctx: AppContext) {
     if (!server || server.authType !== "oauth" || !server.tokenEndpoint || !server.clientId) {
       return outcome(c, "invalid");
     }
-    // A personal server's connection lands only on its owner, whatever
-    // the state claims: the row's user id is the authority.
+    // A personal server's connection lands only on its owner, whatever the
+    // state claims.
     if (server.userId && server.userId !== actor(c)) return outcome(c, "denied");
 
-    // RFC 9207: an issuer on the response must match the one we
-    // discovered, and when the authorization server advertised that it
-    // returns one, a response that omits it is refused. The per-server
-    // callback path and redirect_uri pin the exchange on top of this.
+    // RFC 9207: a returned issuer must match the discovered one, and its
+    // absence is refused when the authorization server advertised that it
+    // returns one.
     const iss = c.req.query("iss");
     if (iss) {
       if (server.issuer && iss !== server.issuer) return outcome(c, "invalid");
@@ -698,9 +668,8 @@ export function mcpRoutes(ctx: AppContext) {
       );
     } catch (err) {
       if (err instanceof OAuthError) {
-        // The message carries the provider's own error code and no
-        // secret, and without it a failed connect is undiagnosable:
-        // the console can only say the sign in did not complete.
+        // The message carries the provider's own error code and no secret.
+        // Without it a failed connect cannot be diagnosed.
         console.warn(
           `[mcp] token exchange failed for ${server.name} at ${new URL(server.tokenEndpoint).host}: ${err.message}`,
         );
@@ -722,8 +691,8 @@ export function mcpRoutes(ctx: AppContext) {
       tokenEndpointOrigin: new URL(server.tokenEndpoint).origin,
       hint: "",
     };
-    // Null user id is distinct in the composite index, so an org
-    // credential targets the partial index (secrets.ts pattern).
+    // A null user id is distinct in the composite index, so an org credential
+    // targets the partial index (secrets.ts pattern).
     if (userId) {
       await db(c, ctx)
         .insert(mcpCredentials)
@@ -742,14 +711,13 @@ export function mcpRoutes(ctx: AppContext) {
     return outcome(c, "connected");
   });
 
-  /** A member removes their own connection to a per-user server. */
   routes.delete("/:id/user-credential", async (c) => {
     const access = await requireAccess(ctx, c);
     if (!access.ok) return c.json({ error: "not found" }, 404);
     const server = await serverFor(ctx, c, access.organizationId, c.req.param("id"));
     if (!server) return c.json({ error: "not found" }, 404);
-    // Another member's personal server does not exist as far as this
-    // caller can tell; a 200 here would say otherwise.
+    // Another member's personal server must read as not existing: 404, not
+    // 200.
     if (personalRight(server, actor(c), access.canManage) === "none") {
       return c.json({ error: "not found" }, 404);
     }
@@ -763,11 +731,9 @@ export function mcpRoutes(ctx: AppContext) {
 }
 
 /**
- * What the caller may do with a server, given who owns it. A team
- * server (no user id) answers "team" and the route applies its own
- * admin gate; a personal server answers owner, admin (governance:
- * disable and delete only), or none, and none must read as 404 so a
- * member cannot learn what personal servers their teammates run.
+ * What the caller may do with a server: "team" (the route applies its admin
+ * gate), owner, admin (disable and delete only), or none, which must read as
+ * 404.
  */
 function personalRight(
   server: { userId: string | null },
@@ -780,7 +746,6 @@ function personalRight(
   return "none";
 }
 
-/** The columns an upsert replaces when a credential is reconnected. */
 function refreshableSet(values: {
   encryptedSecret: string;
   encryptedRefreshToken: string | null;

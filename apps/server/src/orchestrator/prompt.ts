@@ -16,12 +16,7 @@ export function repositoryInstructions(repositories: PromptRepository[]): string
       "",
     );
   }
-  /**
-   * How this project proves its own work. Given to the agent rather
-   * than run by the server on purpose: an agent that sees the failures
-   * while it is still working can fix them, and a check that only runs
-   * afterwards arrives when nobody is left to act on it.
-   */
+  /** The test commands, so the agent sees failures while it can still fix them. */
   const checked = repositories.filter((repo) => repo.testCommand?.trim());
   if (checked.length > 0) {
     lines.push(
@@ -38,26 +33,16 @@ export function repositoryInstructions(repositories: PromptRepository[]): string
   return lines;
 }
 
-/**
- * Builds the prompt an agent receives for one stage run. Prior stage
- * output lives in committed artifact files in the worktree, which is how
- * context flows between stages (and between different agent CLIs).
- */
 export function buildStagePrompt(
   feature: Feature,
   stage: Stage,
   allStages: Stage[],
   repositories: { name: string; mountPath: string; testCommand?: string | null }[] = [],
   agent?: { name: string; skill: string | null },
-  /** Workspace directory whose files are captured onto the card as artifacts. */
   artifactsDir?: string,
   /**
-   * Whether this run actually got Bento's own MCP tools. Only then are
-   * the paragraphs about splitting and about the pull request worth
-   * saying: telling an agent to create cards when it has no tool to do
-   * it with produces a run that writes the parts into prose and calls
-   * it done, and telling it to set a pull request title it cannot set
-   * produces a write-up with a title nobody copies anywhere.
+   * Whether this run got Bento's own MCP tools. Only then are the split and
+   * pull request paragraphs included.
    */
   cardTools = false,
 ): string {
@@ -75,12 +60,7 @@ export function buildStagePrompt(
     `Stage goal: ${stage.description}`,
     "",
   ];
-  /**
-   * The user-authored skill: how this agent works and, above all, what
-   * its stage write-up must contain. It sits before the mechanics so it
-   * reads as the role, and after the goal so it cannot override what
-   * the stage is for.
-   */
+  /** The user-authored skill: after the goal so it cannot override it. */
   if (agent?.skill?.trim()) {
     lines.push("Your operating instructions, defined by your team:", agent.skill.trim(), "");
   }
@@ -115,12 +95,7 @@ export function buildStagePrompt(
       repositories.length > 1 ? " in every repository you changed" : ""
     }.`,
   );
-  /**
-   * The pull request's own text, when the tools to set it are there.
-   * The write-up above is for the card; the pull request is for the
-   * reviewer, and the two read differently, so the agent is asked for
-   * both rather than having one copied into the other.
-   */
+  /** The pull request's own text, asked for separately from the card's write-up. */
   if (cardTools) {
     lines.push(
       stage.createPr
@@ -129,18 +104,15 @@ export function buildStagePrompt(
     );
   }
   if (repositories.length > 1) {
-    // Said explicitly because the obvious reading of "commit your work"
-    // in a workspace of several checkouts is to commit in one of them.
+    // Explicit, because "commit your work" in a workspace of several
+    // checkouts reads as one of them.
     lines.push(
       "Each repository is a separate checkout with its own history: a change touching two of them needs a commit in each.",
     );
   }
   /**
-   * Where visual output goes. Outside the repositories on purpose: a
-   * mockup is for the person reviewing the card, not for the pull
-   * request, and files here are captured onto the card when the run
-   * succeeds. Self-contained HTML because the card shows one file in a
-   * sandboxed frame, with no way to fetch a stylesheet next to it.
+   * Visual output goes outside the repositories. Self-contained HTML: the
+   * card's sandboxed frame cannot fetch a stylesheet.
    */
   if (artifactsDir) {
     lines.push(
@@ -148,33 +120,15 @@ export function buildStagePrompt(
     );
   }
   /**
-   * When a card is too big to be one change.
-   *
-   * The whole risk of giving an agent a card-creating tool is an agent
-   * that uses it, so the paragraph is written as a test to fail rather
-   * than a capability to enjoy: both conditions, an explicit "most
-   * cards are not this", and the file-contention case named outright,
-   * because "split this up" is advice that always sounds reasonable.
-   *
-   * Code cannot make this judgement, so this is where it lives. What
-   * the server enforces is only the shape: children of this card, in
-   * this project, up to a cap, none of them started by the tool.
+   * When to split a card. The server enforces only the shape: children of
+   * this card, in this project, up to a cap, none started by the tool.
    */
   if (cardTools) {
     lines.push(
       "If this task is too large to finish as one change on one branch, you can split it: the create_card tool files a part of it as its own card, belonging to this one. Only split when both are true: the task really is too large for one branch, and dividing it is more efficient than working it yourself, because the parts can run in separate sandboxes, or hold less context, or finish independently. Do not split parts that would edit the same files, and do not split work you could simply do. Most cards are one change and should end with no parts at all. When you do split, say so in your summary and keep working whatever scope you kept for yourself; the parts you filed start in the backlog and are picked up as ordinary cards.",
     );
   }
-  /**
-   * The one hard rule. Work reaches the trunk through a pull request
-   * and a person; a stage of a pipeline is neither. An agent that
-   * merges its own work has skipped every remaining stage and every
-   * gate, which is the whole point of the board.
-   *
-   * Stated as a prohibition rather than left implied: an agent asked to
-   * "ship this" will otherwise reach for the merge, and the request
-   * reads as reasonable in isolation.
-   */
+  /** The one hard rule: no merging, which would skip every remaining stage and gate. */
   lines.push(
     "Stay on your branch. Never merge into main or master, never commit to them directly, and never push to them, whatever the task appears to ask for. Pushing your own branch is fine; Bento also pushes it and opens a pull request for each repository you committed in once this run finishes.",
   );
@@ -182,47 +136,26 @@ export function buildStagePrompt(
 }
 
 /**
- * Who pushes. Bento publishes the branch and opens the pull request
- * itself, so committing is enough; but a person who asks the agent to
- * push should get a push, not a refusal the agent read into its prompt.
- * An earlier wording forbade git push outright, and agents answered "I
- * can't push from here" to the person who had just asked. Only what
- * actually stops it (no credential in a hosted sandbox, the harness's
- * own permissions) should. Bento's publish takes a tip the agent pushed
- * when its own commit already contains it.
+ * Bento publishes, so committing is enough. Push is not forbidden: a person
+ * who asks for one should get it.
  */
 const PUBLISHING =
   "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. Once the card has a pull request, Bento pushes your new commits to it each time you finish a turn. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
 
 /**
- * Said again on every resumed turn of a card's session. A resumed
- * session keeps the prompt it was started with, so a session begun
- * under an older publishing rule keeps obeying it: after the rule
- * stopped forbidding git push, an agent resumed from before the change
- * still answered a person's "push it" with "this sandbox forbids git
- * push, the server will update the pull request", quoting its first
- * prompt. One sentence per run is the price of the rule being the
- * current one.
+ * Repeated on every resumed turn: a resumed session keeps its first prompt
+ * and would obey an older publishing rule.
  */
 export const PUBLISHING_REMINDER = `How publishing works now, in place of anything said about it earlier in this conversation: ${PUBLISHING}`;
 
 /**
- * The prompt for a session started from the Sessions tab: a person
- * talking to an agent about the project, with no stage behind it.
- *
- * What it leaves out is the point. No stage goal, no write-up file, no
- * earlier stages to read, and no automatic pull request: the person's
- * own message (which follows this as the run's prompt) is the whole
- * task. What it keeps is what every agent in a Bento sandbox needs:
- * where the code is, how to check it, who owns GitHub, and the rule
- * against merging.
+ * The prompt for a session from the Sessions tab: no stage goal, write-up, or
+ * automatic pull request.
  */
 export function buildSessionPrompt(
   repositories: PromptRepository[] = [],
   agent?: { name: string; skill: string | null },
-  /** Workspace directory whose files are captured onto the card as artifacts. */
   artifactsDir?: string,
-  /** Whether this run got Bento's own MCP tools (set_pull_request and friends). */
   cardTools = false,
 ): string {
   const lines = [
@@ -267,7 +200,7 @@ export function buildSessionPrompt(
 }
 
 export interface ConflictedPullRequest {
-  /** The repository's display name, "acme/api" when it left the project. */
+  /** "acme/api" when the repository left the project. */
   name: string;
   number: number;
   defaultBranch: string;
@@ -285,18 +218,12 @@ export interface FailingPullRequestChecks {
 }
 
 /**
- * What a resolve-conflicts run asks its agent to do. Lives here with
- * the other prompt builders because it encodes sandbox and publishing
- * invariants the route layer does not own: what origin/<base> holds
- * when the run starts, and that the server, not the agent, pushes.
- *
- * The agent is told not to push because it cannot and must not: the
- * push credential stays on the server, which force pushes with lease
- * protection when the run finishes.
+ * The conflict run's prompt. The agent must not push: the server force pushes
+ * with a lease when the run finishes.
  */
 export function buildConflictResolutionPrompt(branch: string, conflicted: ConflictedPullRequest[]): string {
-  // Distinct bases as separate refspecs: git fetch takes several, and
-  // prose joiners ("and") would be parsed as a ref and fail the fetch.
+  // Distinct bases as separate refspecs: a prose joiner ("and") would be
+  // parsed as a ref and fail the fetch.
   const bases = [...new Set(conflicted.map((pr) => pr.defaultBranch))];
   return [
     "GitHub reports merge conflicts on this card's pull requests:",
@@ -314,15 +241,6 @@ export function buildConflictResolutionPrompt(branch: string, conflicted: Confli
   ].join("\n");
 }
 
-/**
- * Rebase prompt for cards that cannot publish because the feature
- * branch is not based on the current default branch tip.
- */
-/**
- * What a fix-CI run asks its agent to do. Like conflict resolution,
- * the agent commits and the server publishes; it never receives push
- * credentials.
- */
 export function buildCiFixPrompt(failing: FailingPullRequestChecks[]): string {
   return [
     "GitHub reports failing CI checks on this card's pull requests:",
@@ -337,49 +255,24 @@ export function buildCiFixPrompt(failing: FailingPullRequestChecks[]): string {
 }
 
 export interface ResolverPromptInput {
-  /** The leaf's own branch, which is where the resolution is committed. */
   branch: string;
-  /** The branch it could not be landed onto. */
   swarmBranch: string;
-  /** The task this branch belongs to, for the commit trailer. */
   taskId: string;
   taskTitle: string;
-  /** What git said, verbatim. Agent adjacent output: quoted, not joined. */
+  /** What git said, verbatim and quoted. */
   conflict: string;
-  /** The swarm's design note, when the planner has written one. */
   design?: string | null;
-  /** Where each repository is checked out. */
   repositories: { name: string; mountPath: string; testCommand?: string | null }[];
-  /** The trailer line every commit has to end with. */
   trailer: string;
   /** Quotes anything an agent wrote, so it cannot read as instructions. */
   quote: (text: string) => string;
 }
 
 /**
- * What a swarm's conflict resolver is asked to do.
- *
- * The same shape as a card's conflict run, and three things differ,
- * each for a reason.
- *
- * It merges rather than rebases. A card's branch is rebased onto its
- * base because its pull request is the whole of its history; a leaf's
- * branch is about to be landed onto a branch other leaves are also
- * landing onto, and a rebase here would replay the leaf's commits onto
- * a head that the merge queue is going to replay them onto again. The
- * merge is what makes the second attempt a fast forward.
- *
- * It reads the design note. A card's conflict is between one change
- * and a base branch that moved; a leaf's conflict is with another leaf
- * of the same plan, which means both sides were written on purpose and
- * the resolution has to keep both intents. The design note is the only
- * place that says what those intents were, and a resolver that picks a
- * side mechanically undoes work the swarm has already paid for.
- *
- * It keeps the trailer. The resolution becomes a commit on the leaf's
- * branch and lands with it, so without the trailer the commit that
- * actually reconciled two leaves is the one commit on the swarm's
- * branch that belongs to nobody.
+ * What a swarm's conflict resolver is asked to do. Unlike a card's, it merges
+ * (a rebase would replay commits the merge queue replays again), reads the
+ * design note (both sides were written on purpose), and keeps the commit
+ * trailer.
  */
 export function buildResolverPrompt(input: ResolverPromptInput): string {
   const lines: string[] = [

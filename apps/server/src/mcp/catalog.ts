@@ -1,50 +1,23 @@
 import { safeFetch, SafeFetchRefused, type SafeFetchPolicy } from "./safe-fetch.js";
 
 /**
- * The public catalog of MCP servers people can connect, read from the
- * official registry at registry.modelcontextprotocol.io.
- *
- * Browsing comes before typing: most teams want Notion or Sentry, not a
- * URL they have to go and look up, so the console lists what is
- * available and a custom URL is the fallback. Bento only speaks remote
- * MCP, so entries without a remote (stdio packages that run as a
- * command) are dropped rather than offered and then refused at connect
- * time.
- *
- * Fetched server side, never from the browser: it keeps the request
- * inside safeFetch's egress policy, avoids a cross-origin call from the
- * console, and lets one cache serve every tenant. The catalog is public
- * data, identical for everyone, so a process-wide cache is correct.
+ * The public MCP server catalog from registry.modelcontextprotocol.io, remote
+ * servers only. Fetched server side, inside safeFetch's egress policy, with
+ * one process-wide cache: the data is the same for every tenant.
  */
 
 export const DEFAULT_REGISTRY_URL = "https://registry.modelcontextprotocol.io";
 
-/** The registry is public and slow moving; a few minutes is plenty. */
+/** The registry is public and slow moving. */
 const CACHE_TTL_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
 /** One page is a browsable list, not a database dump. */
 const PAGE_LIMIT = 100;
 
 /**
- * The servers worth seeing first, in the order they are shown.
- *
- * Curated, because the registry carries no popularity signal of any
- * kind: no installs, no stars, no ratings. Ranking by namespace instead
- * would be worse than nothing, since a domain namespace only proves
- * control of that name. `com.trycloudflare.*` is anyone with a tunnel
- * and `app.vercel.*` is anyone with a deployment, so a "verified"
- * ordering would promote strangers as though they were the vendor.
- *
- * Held in full rather than as names to look up. Resolving these cost a
- * registry request each, and the public registry is slow and uneven
- * under that pattern: a cold browse took ten seconds against a warm
- * five milliseconds, and one bad moment returned nothing at all. A
- * server's name, URL and transport change about as often as a vendor
- * renames itself, so keeping them here trades a rare stale row for a
- * page that always opens instantly and works when the registry is down.
- *
- * Each was checked to exist in the registry with a remote. To refresh,
- * search the registry for the name and copy the current values.
+ * The servers shown first, in order. Curated and held in full, because the
+ * registry has no popularity signal and is slow. To refresh, copy current
+ * values from the registry.
  */
 interface FeaturedServer {
   name: string;
@@ -233,12 +206,7 @@ const FEATURED: FeaturedServer[] = [
   },
 ];
 
-/**
- * Categories, also curated: the registry has no taxonomy, and guessing
- * one from description text misfiles constantly, because descriptions
- * are vendor marketing copy. An unmapped server has no category and
- * appears only under "All", which is honest about what is known.
- */
+/** Curated categories (the registry has none). Unmapped servers show under "All". */
 export const CATALOG_CATEGORIES = [
   "Analytics",
   "Dev tools",
@@ -277,18 +245,15 @@ const CATEGORY_BY_NAME: Record<string, CatalogCategory> = {
 };
 
 export interface CatalogEntry {
-  /** Reverse-DNS registry name, stable across versions. */
   name: string;
-  /** Human title, falling back to the registry name. */
   title: string;
   description: string;
   url: string;
   transport: "http" | "sse";
   /** The namespace that published it, so nobody mistakes a wrapper for the vendor. */
   publisher: string;
-  /** Host the icon is fetched from, proxied so the console calls nobody. */
+  /** Host the icon is fetched from, proxied so the console calls no third party. */
   iconHost: string;
-  /** On the curated list, so it leads the browse view. */
   featured: boolean;
   /** Curated category, or null when this server is not mapped. */
   category: CatalogCategory | null;
@@ -306,15 +271,11 @@ interface RegistryServer {
   remotes?: RegistryRemote[];
 }
 
-/**
- * Tails that name no vendor. Registry names are mostly "<vendor>/mcp",
- * so these fall back to the namespace for both the title and the slug.
- */
+/** Tails that name no vendor ("<vendor>/mcp"), so the namespace is used instead. */
 const GENERIC_TAILS = new Set(["mcp", "server", "mcp-server", "mcpserver", "api", "remote"]);
 
 const cache = new Map<string, { at: number; entries: CatalogEntry[] }>();
 
-/** Test seam: drops the cache so a fixture registry is read again. */
 export function clearCatalogCache(): void {
   cache.clear();
 }
@@ -324,11 +285,7 @@ export interface CatalogOptions {
   search?: string | undefined;
 }
 
-/**
- * Lists connectable servers, newest version of each. Answers an empty
- * list rather than throwing when the registry is unreachable: a catalog
- * that will not load must not stop somebody adding a URL by hand.
- */
+/** Lists connectable servers, newest versions. Empty when the registry is unreachable. */
 export async function fetchCatalog(
   policy: SafeFetchPolicy,
   opts: CatalogOptions = {},
@@ -342,8 +299,7 @@ export async function fetchCatalog(
 
   const url = new URL(`${base}/v0/servers`);
   url.searchParams.set("limit", String(PAGE_LIMIT));
-  // Every published version is its own row, so ask for the current ones
-  // or one server appears three times.
+  // Every published version is its own row, so ask only for the current ones.
   url.searchParams.set("version", "latest");
   if (search) url.searchParams.set("search", search);
 
@@ -375,12 +331,7 @@ export async function fetchCatalog(
   return { entries, reachable: true };
 }
 
-/**
- * The featured servers, built from the table above with no network at
- * all. This used to resolve each name against the registry, which put
- * twenty-two upstream requests on the browse view's cold path and made
- * the section only as reliable as the registry was that minute.
- */
+/** The featured servers, built from the table above with no network. */
 export function featuredEntries(): CatalogEntry[] {
   return FEATURED.map((entry) => ({
     name: entry.name,
@@ -395,7 +346,6 @@ export function featuredEntries(): CatalogEntry[] {
   }));
 }
 
-/** Registry rows to the shape the console shows, remotes only. */
 export function toEntries(rows: { server?: RegistryServer }[]): CatalogEntry[] {
   const byName = new Map<string, CatalogEntry>();
   for (const row of rows) {
@@ -421,10 +371,7 @@ export function toEntries(rows: { server?: RegistryServer }[]): CatalogEntry[] {
   return [...byName.values()];
 }
 
-/**
- * The remote Bento can talk to. Streamable HTTP is preferred: it is
- * what the gateway proxies best and what most servers now publish.
- */
+/** The remote Bento can talk to. Streamable HTTP is preferred. */
 function pickRemote(remotes: RegistryRemote[]): { url: string; transport: "http" | "sse" } | null {
   const usable = remotes
     .map((r) => {
@@ -437,11 +384,7 @@ function pickRemote(remotes: RegistryRemote[]): { url: string; transport: "http"
   return usable.find((r) => r.transport === "http") ?? usable[0] ?? null;
 }
 
-/**
- * A name worth reading. Most registry entries carry no title, and the
- * raw reverse-DNS name ("com.notion/mcp") is not something to put in a
- * list, so the vendor is recovered from the name and capitalised.
- */
+/** A readable title, recovered from the reverse-DNS name when none is set. */
 export function displayTitle(name: string, title?: string): string {
   const given = title?.trim();
   if (given) return given;
@@ -451,8 +394,7 @@ export function displayTitle(name: string, title?: string): string {
   const word =
     GENERIC_TAILS.has(tail.toLowerCase()) || !tail ? vendorLabel(namespace) ?? name : stripTld(tail);
   const parts = word.split(/[-_.]/).filter(Boolean);
-  // "vercel-mcp" is Vercel and "close-mcp" is Close: the suffix says
-  // what it is, which every row here already is.
+  // "vercel-mcp" is Vercel and "close-mcp" is Close.
   while (parts.length > 1 && GENERIC_TAILS.has(parts[parts.length - 1]!.toLowerCase())) {
     parts.pop();
   }
@@ -467,16 +409,8 @@ function hostOf(url: string): string {
   }
 }
 
-/**
- * The publishing namespace, shown so an official server reads
- * differently from somebody's wrapper of it. Registry names are
- * reverse-DNS, so the part before the first slash is the publisher.
- */
-/**
- * The vendor label in a reverse-DNS namespace, skipping generic tails.
- * `com.cloudflare.mcp` is Cloudflare, not "Mcp": taking the last label
- * blindly titled two different featured servers "Mcp".
- */
+/** The publishing namespace, to tell an official server from a wrapper. */
+/** The vendor label of a namespace: `com.cloudflare.mcp` is Cloudflare, not "Mcp". */
 function vendorLabel(namespace: string): string | null {
   const labels = namespace.split(".").filter(Boolean);
   while (labels.length > 1 && GENERIC_TAILS.has(labels[labels.length - 1]!.toLowerCase())) {
@@ -485,7 +419,6 @@ function vendorLabel(namespace: string): string | null {
   return labels.pop() ?? null;
 }
 
-/** `monday.com` is Monday; the suffix is address, not name. */
 function stripTld(tail: string): string {
   return tail.replace(/\.(com|io|ai|dev|app|sh|co|net|org)$/i, "");
 }
@@ -495,10 +428,7 @@ function publisherOf(name: string): string {
   return namespace.startsWith("io.github.") ? namespace.slice("io.github.".length) : namespace;
 }
 
-/**
- * The tool name agents see, from the same vendor rule as the title so
- * Notion, Linear, and Sentry do not all want the slug "mcp".
- */
+/** The tool name agents see, by the title's vendor rule, so not all are "mcp". */
 export function slugFor(entry: { name: string; title?: string }): string {
   const [namespace = "", tail = ""] = splitName(entry.name);
   const candidates = [

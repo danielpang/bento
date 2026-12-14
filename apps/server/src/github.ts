@@ -5,13 +5,10 @@ import type { GitHubAppClient } from "@bento/github";
 import type { AppContext } from "./context.js";
 
 /**
- * Resolves the server-owned GitHub client for one tenant.
- *
- * `db` is the connection the lookups run on. HTTP routes pass their
- * request's `db(c, ctx)`: in multi mode that is the tenant transaction,
- * which already holds a pooled connection, and a nested `ctx.db` read
- * from inside it would check out a second one per request, halving the
- * pool. Workers outside a request omit it and use the owner pool.
+ * Resolves the server-owned GitHub client for one tenant. HTTP routes pass
+ * their request's `db(c, ctx)`, because a nested `ctx.db` read inside the
+ * tenant transaction would check out a second pooled connection. Workers omit
+ * it.
  */
 export async function githubForOrganization(
   ctx: AppContext,
@@ -28,13 +25,9 @@ export async function githubForOrganization(
 }
 
 /**
- * The GitHub connection for reading gates and publishing branches: the
- * organization's App installation when there is one, otherwise a stored
- * GITHUB_TOKEN. The token path is what makes Create a pull request work
- * for self-hosters and local mode, where no App exists to install. The
- * token is a server credential exactly like the App key: it answers
- * pushes on the trusted host and is never part of an agent's
- * environment.
+ * The GitHub connection for gates and publishing: the organization's App
+ * installation, otherwise a stored GITHUB_TOKEN. The token is a server
+ * credential and never part of an agent's environment.
  */
 export async function githubConnectionFor(
   ctx: AppContext,
@@ -58,21 +51,18 @@ export async function githubConnectionFor(
     try {
       return new GitHubTokenClient(ctx.secretBox.decrypt(row.ciphertext));
     } catch {
-      // Encrypted under a rotated key: fall through to the environment,
-      // and let publishing report that no connection is configured.
+      // Encrypted under a rotated key: fall through to the environment.
     }
   }
 
-  // Local mode trusts its own environment the way agent keys do. Multi
-  // mode does not: the operator's token must never publish a tenant's
-  // branches.
+  // Local mode trusts its own environment. Multi mode does not: the
+  // operator's token must never publish a tenant's branches.
   if (ctx.env.BENTO_MODE !== "multi" && ctx.env.GITHUB_TOKEN) {
     return new GitHubTokenClient(ctx.env.GITHUB_TOKEN);
   }
   return undefined;
 }
 
-/** What a swarm starting from an existing branch is told about it. */
 export interface BranchReview {
   repository: string;
   prNumber: number;
@@ -84,35 +74,14 @@ export interface BranchReview {
   threads: ReviewThread[];
 }
 
-/**
- * How many threads one branch contributes to a prompt.
- *
- * A pull request that has been argued over for a month can carry
- * hundreds, and a planner's opening prompt is not the place to find
- * that out. Twenty is what a person scrolling the Files tab would read
- * before they started skimming.
- */
+/** How many review threads one branch contributes to a prompt. */
 const THREADS_PER_REPOSITORY = 20;
 
 /**
- * Reads what is already being asked about a branch, in every
- * repository the project spans.
- *
- * This is the whole of "start from an existing branch and pick up its
- * review": a swarm that continues somebody's feature branch has a
- * pull request open on it, that pull request has comments nobody has
- * addressed, and the planner deciding what to do next needs them in
- * front of it rather than a note saying they exist.
- *
- * Read through the server's own GitHub connection, which is the only
- * kind there is: the credential stays here, and what reaches the
- * sandbox is the text. An agent never holds a token that could read
- * this itself.
- *
- * Failures are swallowed per repository and the swarm starts anyway.
- * A planner that was not told about the review is worse than one that
- * was, and a swarm that refuses to start because GitHub was slow is
- * worse than both. The branch is still the branch either way.
+ * Reads the unresolved review threads on a branch, in every repository of the
+ * project, for a swarm that starts from an existing branch. Read through the
+ * server's GitHub connection, so only the text reaches the sandbox. Failures
+ * are swallowed per repository and the swarm starts anyway.
  */
 export async function reviewForBranch(
   ctx: AppContext,
@@ -154,11 +123,8 @@ export async function reviewForBranch(
 }
 
 /**
- * The owner and repository a stored url names, or null.
- *
- * Parsed as an identity and nothing else, the way publish.ts parses
- * one: the url on the row is where the pull request is, not a server
- * this code will be pointed at.
+ * The owner and repository a stored url names, or null. Parsed as an identity
+ * only, never as a server to call.
  */
 function parseOwnerRepo(repoUrl: string): { owner: string; repo: string } | null {
   const match = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(repoUrl.trim());

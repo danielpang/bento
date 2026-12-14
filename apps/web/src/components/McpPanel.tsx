@@ -10,22 +10,10 @@ import { startIntegration, useDesktopIntegrationRevision } from "../desktop.js";
 import { DesktopIntegrationNote } from "./DesktopIntegrationNote.js";
 
 /**
- * The MCP tab: the organization defines its MCP servers once, and every
- * agent Bento runs gets them. Keys are stored encrypted and never shown
- * again; agents themselves only ever see a run-scoped gateway token.
- *
- * Two audiences read this page, so it is split by what each has to do.
- * "Your connections" is the member's card: the per-member servers, each
- * with a connect button, because that is the one action a non-admin
- * ever takes here. "Team servers" is the registry itself, where a scope
- * chip on every row says whether the whole team shares one credential
- * or each member signs in; whether a server is per team or per member
- * was the thing people could not tell at a glance.
- *
- * Local mode shows only the first of those. There is one user and no
- * team there, so a registry described as shared with teammates reads as
- * a second, mysterious kind of server rather than as a distinction that
- * means anything.
+ * The MCP tab: the organization defines its MCP servers once and every agent
+ * run gets them. Keys are stored encrypted and never shown again; agents see
+ * only a run-scoped gateway token. "Your connections" is the member's own
+ * servers; "Team servers" is the registry. Local mode shows only the first.
  */
 export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" | "multi" }) {
   const revision = useDesktopIntegrationRevision();
@@ -33,7 +21,6 @@ export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" 
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  // The by-URL forms are opened from triggers that live in other cards.
   const [customOpen, setCustomOpen] = useState(false);
   const [teamCustomOpen, setTeamCustomOpen] = useState(false);
 
@@ -77,13 +64,12 @@ export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" 
   }
   if (!status) return <SettingsCardSkeleton rows={2} />;
 
-  // Your side: the servers whose credential is yours to manage. Your own
-  // personal servers, plus per-member team servers you sign in to.
+  // The servers whose credential is the viewer's to manage: personal servers,
+  // plus per-member team servers.
   const yours = status.servers.filter(
     (s) => (s.personal && s.mine) || (!s.personal && s.userCredential !== null),
   );
-  // The team registry, and (for admins) teammates' personal servers,
-  // which are governance rather than something to connect.
+  // The team registry and, for admins, teammates' personal servers.
   const teamServers = status.servers.filter((s) => !s.personal);
   const othersPersonal = status.servers.filter((s) => s.personal && !s.mine);
 
@@ -186,8 +172,7 @@ export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" 
           onOpenChange={setTeamCustomOpen}
         />
       )}
-      {/* The other direction: Bento as the MCP server outside agents
-          connect to. Beta while the surface settles. */}
+      {/* Bento as the MCP server outside agents connect to. Beta. */}
       <BetaOnly>
         <McpConnectionsSection client={client} />
       </BetaOnly>
@@ -195,7 +180,6 @@ export function McpPanel({ client, mode }: { client: BentoClient; mode: "local" 
   );
 }
 
-/** Starts an OAuth connect and leaves for the provider's page. */
 async function connectTo(
   client: BentoClient,
   act: (fn: () => Promise<unknown>) => Promise<void>,
@@ -206,12 +190,7 @@ async function connectTo(
   });
 }
 
-/**
- * A saved server's icon, from the same allow-listed route the catalog
- * uses. A server added by URL rather than from the catalog is not on
- * that list, so the request 404s and the monogram takes over, which is
- * the same fallback a catalog entry without an icon gets.
- */
+/** A server added by URL 404s on the icon route and gets the monogram. */
 function iconUrlFor(url: string): string | null {
   try {
     return `/api/mcp/catalog/icon/${encodeURIComponent(new URL(url).hostname.toLowerCase())}`;
@@ -220,12 +199,7 @@ function iconUrlFor(url: string): string | null {
   }
 }
 
-/**
- * Connection health in the colour the rest of the console uses: green
- * when a run would get this server, red when it is on but waiting for
- * the one person who can connect it. A server switched off is grey
- * rather than red, because nothing is wrong with it.
- */
+/** Green: a run would get it. Red: on but unconnected. Grey: switched off. */
 function connectionDot(args: {
   enabled: boolean;
   authType: "none" | "api_key" | "oauth";
@@ -238,17 +212,15 @@ function connectionDot(args: {
   return undefined;
 }
 
-/** The scope in one glance: who a server's credential belongs to. */
 function ScopeChip({ server }: { server: McpServerStatus }) {
   const label = server.personal ? "personal" : server.credentialScope === "user" ? "each member" : "team";
   return <span className="chip chip-soft">{label}</span>;
 }
 
 /**
- * One server row, in the voice of the section it sits in. "mine" is the
- * caller's own to connect and manage; "team" is a shared server admins
- * manage; "governance" is a teammate's personal server an admin can
- * only turn off or remove, never see the credentials of.
+ * One server row. "mine" is the caller's to connect and manage, "team" is a
+ * shared server admins manage, "governance" is a teammate's personal server
+ * an admin can only turn off or remove.
  */
 function McpServerCard({
   server,
@@ -271,16 +243,10 @@ function McpServerCard({
   const [keyDraft, setKeyDraft] = useState("");
 
   const perMember = server.authType === "oauth" && server.credentialScope === "user";
-  // Whether I hold the credential controls for this row.
   const iConnect = mode === "mine";
   const cred = server.personal ? server.userCredential : perMember ? server.userCredential : server.orgCredential;
   const connected = Boolean(cred?.connected);
-  /**
-   * Red only where this viewer has something to do on this row. A team
-   * card for a per-member server is telling you where the sign in lives,
-   * not reporting a fault: it turns red in Your servers, where the
-   * member can act, and stays quiet here.
-   */
+  /** Red only where this viewer has something to do on this row. */
   const needsMe =
     !connected &&
     server.authType !== "none" &&
@@ -292,7 +258,6 @@ function McpServerCard({
     if (mode === "governance") return `Personal server${server.ownerName ? ` from ${server.ownerName}` : ""}.`;
     if (server.authType === "none") return "No sign in needed.";
     if (mode === "team" && !iConnect) {
-      // A team server, seen by someone who does not hold its credential.
       if (perMember) return "Each member signs in, under Existing connections above.";
       if (server.authType === "api_key")
         return server.orgCredential ? `Key stored for the team: ${server.orgCredential.hint}` : "No key stored yet.";
@@ -300,7 +265,6 @@ function McpServerCard({
         ? "Connected once for the whole team."
         : "Not connected yet. An owner or admin signs in for the team.";
     }
-    // My own to connect (a personal server, or a per-member team server).
     if (server.authType === "api_key")
       return connected ? `Your key is stored: ${hint}` : "No key stored, so your runs do not get this server.";
     return connected ? null : "Not connected";
@@ -340,11 +304,8 @@ function McpServerCard({
           />
         )}
       </div>
-      {/* Connecting is the viewer's own action. Once signed in, the
-          stored refresh token keeps the connection alive; Disconnect
-          is the only way to drop it without removing the server.
-          Enable/disable and remove belong to the owner of a personal
-          server or an admin of a team or teammate's. */}
+      {/* Connecting is the viewer's own action. Enable, disable and remove
+          belong to a personal server's owner or an admin. */}
       {(iConnect || canManage) && (
         <div className="actions">
           {iConnect && server.authType === "oauth" && !connected && (
@@ -403,12 +364,6 @@ function McpServerCard({
   );
 }
 
-/**
- * How a new server authenticates, in the words of the choice a person
- * is actually making. Each maps onto authType and credentialScope; the
- * spelling of those two columns is not something to make people learn.
- */
-/** One "who connects" option, shared by the team and personal sets. */
 interface ConnectChoice {
   id: string;
   label: string;
@@ -418,8 +373,7 @@ interface ConnectChoice {
 }
 
 const CONNECT_CHOICES: ConnectChoice[] = [
-  // Each member first: it is the default, and the common shape for the
-  // SaaS connectors people reach for (Notion, Linear, Drive).
+  // Each member first: it is the default.
   {
     id: "oauth_user",
     label: "Each member signs in",
@@ -450,15 +404,9 @@ const CONNECT_CHOICES: ConnectChoice[] = [
   },
 ];
 
-/**
- * Mirrors CATALOG_CATEGORIES on the server. Held here as an order, not
- * as truth: a pill only appears when the list in hand has an entry in
- * that category, so a name that disappears server side simply stops
- * being offered.
- */
+/** Mirrors the server's CATALOG_CATEGORIES, as display order only. */
 const CATEGORIES = ["Analytics", "Dev tools", "Data", "Design", "Docs", "Project", "Payments"];
 
-/** The choices for a personal server: always the member's own credential. */
 const PERSONAL_CHOICES: ConnectChoice[] = [
   {
     id: "oauth_user",
@@ -484,12 +432,9 @@ const PERSONAL_CHOICES: ConnectChoice[] = [
 ];
 
 /**
- * The browsable list of connections, from the public MCP registry.
- *
- * This leads the page: picking Notion from a list is the job, and
- * typing a URL is the fallback for a server no registry carries. An
- * entry fills in everything mechanical (name, URL, transport, tool
- * name), so the only decision left is who connects.
+ * The browsable list of connections, from the public MCP registry. An entry
+ * fills in name, URL, transport and tool name, so the only decision left is
+ * who connects.
  */
 function ConnectionCatalog({
   client,
@@ -503,7 +448,6 @@ function ConnectionCatalog({
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<void>;
   onAddCustom: () => void;
-  /** True while the by-URL form has taken the card over. */
   customOpen: boolean;
   customForm: ReactNode;
 }) {
@@ -564,10 +508,7 @@ function ConnectionCatalog({
             </button>
           </>
         )}
-        {/* The answer to a search that found nothing, offered where the
-            search happens rather than in a card further down. It takes
-            the card over, because browsing and typing a URL are two
-            answers to the same question and only one is in play. */}
+        {/* Offered when a search finds nothing: the by-URL form takes the card over. */}
         <button
           className="btn btn-ghost"
           type="button"
@@ -595,9 +536,7 @@ function ConnectionCatalog({
           >
             All
           </button>
-          {/* Only categories something in this list actually has: a pill
-              that filters to nothing is a dead end, and a search can
-              return entries from any of them or none. */}
+          {/* Only categories something in this list has. */}
           {CATEGORIES.filter((name) => (entries ?? []).some((entry) => entry.category === name)).map(
             (name) => (
               <button
@@ -644,13 +583,13 @@ function ConnectionCatalog({
             <button
               className={entry.added ? "btn btn-primary icon-button" : "btn btn-primary"}
               disabled={busy || entry.added}
-              // An icon alone names nothing, and this one replaces the
-              // only label the button had.
+              // The icon replaces the button's only label, so it gets a
+              // title.
               {...(entry.added ? { title: `${entry.title} added`, "aria-label": `${entry.title} added` } : {})}
               onClick={() =>
                 void act(async () => {
-                  // No questions: a catalog server is yours, and Bento
-                  // asks the server itself how it authenticates.
+                  // A catalog server is the member's own, and Bento asks the
+                  // server how it authenticates.
                   await client.createMcpServer({
                     name: entry.title.slice(0, 120),
                     slug: entry.slug,
@@ -684,12 +623,6 @@ function ConnectionCatalog({
   );
 }
 
-/**
- * The service's own mark, served from Bento's origin, falling back to a
- * monogram. A list of logos is scannable in a way a list of reverse-DNS
- * names is not, and the fallback keeps the row aligned when a service
- * publishes no icon.
- */
 function ServiceMark({ iconUrl, title }: { iconUrl: string | null; title: string }) {
   const [failed, setFailed] = useState(false);
   const letter = (title.trim()[0] ?? "?").toUpperCase();
@@ -727,7 +660,6 @@ function AddServerCard({
   personal?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Rendered inside another card, so it brings no section of its own. */
   bare?: boolean;
 }) {
   const choices = personal ? PERSONAL_CHOICES : CONNECT_CHOICES;
@@ -750,9 +682,7 @@ function AddServerCard({
   const picked = choices.find((c) => c.id === choice) ?? choices[0]!;
   const ready = name.trim() && slug.trim() && url.trim();
 
-  // The trigger belongs where the choice is made, next to the search
-  // that failed to find the server. The parent owns it, so this is only
-  // the form.
+  // The parent owns the trigger, so this is only the form.
   if (!open) return null;
 
   const Wrapper = bare ? "div" : "section";

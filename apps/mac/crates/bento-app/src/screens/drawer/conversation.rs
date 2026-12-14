@@ -1,5 +1,5 @@
-//! The drawer's conversation: every run with its tool calls open to read, the lines above a long
-//! run's tail on request, a sign of life while the agent works, and a way back to the newest line.
+//! The drawer's conversation: every run with its tool calls, earlier lines on
+//! request, and a way back to the newest line.
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::{IconButtonVariant, Kit, Markdown};
@@ -78,8 +78,8 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
     c
 }
 
-/// A run of consecutive tool calls: a line that opens to the calls, each opening to its input
-/// and output.
+/// A run of consecutive tool calls: a line that opens to the calls, each
+/// opening to its input and output.
 fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) -> El {
     let open = s.review.open.contains(key);
     let active = running && calls.iter().any(|c| !c.done);

@@ -21,15 +21,7 @@ import {
   spendOf,
 } from "./ledger.js";
 
-/**
- * The arithmetic, on its own.
- *
- * Every figure a swarm prints and every refusal it makes comes out of
- * resolveCharge, so this is where the four tiers are actually decided.
- * No database and no catalog: what is worth pinning is which tier a
- * given set of facts lands in and what the figure is, and both are a
- * function of the arguments.
- */
+/** resolveCharge alone: which of the four tiers, and the figure. */
 
 const NO_AUTH_SHARING = { sharedAgentAuth: false };
 
@@ -44,9 +36,7 @@ test("a tool that printed a price is measured, at the figure it printed", () => 
 });
 
 test("a free run that was actually measured is measured, not assumed", () => {
-  // Zero is a figure. A tool that printed 0.00 has told us something,
-  // and filing it as assumed would charge the swarm for a run the tool
-  // says was free.
+  // Zero is a reported figure, not an absent one.
   const charge = resolveCharge({ reported: { costUsd: 0 }, ...NO_AUTH_SHARING })!;
   assert.equal(charge.tier, "measured");
   assert.equal(charge.usd, 0);
@@ -78,11 +68,7 @@ test("a tool that printed nothing has no dollar charge", () => {
   assert.equal(resolveCharge({ reported: {}, sharedAgentAuth: false }), null);
 });
 
-/**
- * The tier that exists so a cap cannot stop a swarm that is costing
- * nothing. Whatever produced the figure, a subscription had already
- * paid for the work.
- */
+/** A subscription already paid: a cap cannot stop a swarm that costs nothing. */
 test("a run on a borrowed login with reported usage is notional", () => {
   const printed = resolveCharge({ reported: { costUsd: 2 }, sharedAgentAuth: true })!;
   assert.equal(printed.tier, "notional");
@@ -108,9 +94,7 @@ test("counts that are not counts are not multiplied", () => {
   assert.equal(charge, null);
 });
 
-/* ---------------------------------------------------------------- *
- * What the budget counts, and what it refuses.
- * ---------------------------------------------------------------- */
+/* What the budget counts, and what it refuses. */
 
 const spent = (measured: string, estimated = "0", assumed = "0", notional = "0") => ({
   budgetUsd: "10",
@@ -128,10 +112,7 @@ test("only reported and token priced spend count against the cap", () => {
   assert.match(refusal, /Raise the budget/, "and the sentence says what to do about it");
 });
 
-/**
- * The tier the cap does not count, which is the whole of local mode's
- * spend when it lends its runs a logged in subscription.
- */
+/** The tier the cap does not count: local runs on a logged in subscription. */
 test("notional spend never closes a budget", () => {
   assert.equal(budgetRefusal(spent("0", "0", "0", "999")), null);
 });
@@ -178,11 +159,7 @@ test("the planner is warned when what is left is less than one more run", () => 
   assert.equal(budgetIsLow(spent("10.00"), 0.5), false, "spent is not low, it is gone: that is the refusal's job");
 });
 
-/* ---------------------------------------------------------------- *
- * What a silent run is charged, which is the one part of the ledger
- * that has to read rows: the figure comes from what this swarm's own
- * agents have been costing.
- * ---------------------------------------------------------------- */
+/* What a silent run is charged, from this swarm's own measured runs. */
 
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_ledger_test";
@@ -236,7 +213,6 @@ async function makeSwarm(overrides: Partial<typeof swarms.$inferInsert> = {}) {
   return swarm!;
 }
 
-/** A finished run in this swarm, at a figure and a tier. */
 async function chargedRun(swarmId: string, costUsd: string, costTier: "measured" | "estimated" | "assumed") {
   await db.insert(agentRuns).values({
     type: "swarm",
@@ -255,28 +231,18 @@ test("a swarm with no priced runs has no observed cost average", async () => {
   assert.equal(await observedAverageRunCost(db, swarm), 0);
 });
 
-/**
- * The case the tier exists for: a swarm that has measured some of its
- * runs knows what its own agents cost, and that beats a constant.
- */
+/** A swarm's own measured runs beat a constant. */
 test("observed run average excludes legacy assumed charges", async () => {
   const swarm = await makeSwarm();
   await chargedRun(swarm.id, "1.00", "measured");
   await chargedRun(swarm.id, "2.00", "estimated");
-  // An assumed run is left out of the average on purpose: averaging
-  // guesses back into the next guess is a figure that drifts on its
-  // own, further from the measurements with every silent run.
+  // Assumed runs stay out of the average, or guesses feed the next guess.
   await chargedRun(swarm.id, "9.00", "assumed");
 
   assert.equal(await observedAverageRunCost(db, swarm), 1.5);
 });
 
-/**
- * One run's charge, added to the two rows that carry it.
- *
- * The node gets what its own work cost; the swarm gets everything,
- * including the charges that hang off no node at all.
- */
+/** The node gets its own cost. The swarm gets everything, nodeless charges too. */
 test("a charge lands on its node and on its swarm, in the tier it was resolved at", async () => {
   const swarm = await makeSwarm();
   const [task] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "Leaf" }).returning();

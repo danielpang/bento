@@ -28,14 +28,7 @@ import { mcpGatewayRoutes } from "../routes/mcp-gateway.js";
 import { mintRunGrant } from "./grants.js";
 import { BENTO_SWARM_SERVER_ID } from "./swarm-server.js";
 
-/**
- * Bento's own MCP server, reached the way an agent reaches it: through
- * the gateway, with a run-scoped bearer token and nothing else.
- *
- * Driven end to end rather than by calling the handler, because the
- * point of serving these tools in process is that the attach path and
- * the token model do not change, and only the route proves that.
- */
+/** Bento's swarm MCP server, through the gateway route with a run token. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_mcp_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -178,7 +171,6 @@ async function agentOn(
 }
 
 let nextId = 1;
-/** One JSON-RPC call through the gateway. */
 async function rpc(token: string, method: string, params?: unknown) {
   const res = await app.request(`/api/mcp-gateway/${BENTO_SWARM_SERVER_ID}`, {
     method: "POST",
@@ -189,7 +181,6 @@ async function rpc(token: string, method: string, params?: unknown) {
   return { status: res.status, body };
 }
 
-/** A tool call, unwrapped to the text the agent would read. */
 async function call(token: string, name: string, args: Record<string, unknown> = {}) {
   const answer = await rpc(token, "tools/call", { name, arguments: args });
   const result = answer.body?.result as { content?: { text: string }[]; isError?: boolean } | undefined;
@@ -211,8 +202,6 @@ async function makeTask(swarmId: string, overrides: Partial<typeof swarmTasks.$i
     .returning();
   return row!;
 }
-
-/* ---------------------------------------------------------------- */
 
 test("a request with no token, or one that does not list this server, is not there", async () => {
   const anonymous = await app.request(`/api/mcp-gateway/${BENTO_SWARM_SERVER_ID}`, { method: "POST", body: "{}" });
@@ -237,7 +226,6 @@ test("the handshake and the catalogue answer a planner", async () => {
   assert.equal(result.protocolVersion, "2025-06-18");
   assert.equal(result.serverInfo.name, "Bento swarm");
 
-  // A notification takes no answer at all.
   const note = await rpc(token, "notifications/initialized");
   assert.equal(note.status, 202);
 
@@ -275,16 +263,15 @@ test("a role's tools are the only tools it has", async () => {
     "a worker sees its own five and none of the planner's",
   );
 
-  // And asking anyway is answered as a tool that is not there, which is
-  // what tools/list already said, rather than as an argument problem
-  // about a tool it cannot use.
+  // Asking anyway is answered as a tool that is not there, as tools/list
+  // already said.
   const refused = await call(token, "create_task", { title: "sneak" });
   assert.equal(refused.error?.message, "unknown tool create_task");
   const rows = await db.select().from(swarmTasks);
   assert.equal(rows.length, 0, "and nothing was created");
 
-  // The whole list, so a tool added to the planner without a thought
-  // about who may call it fails here rather than in production.
+  // The whole list, so a tool added to the planner without deciding who may
+  // call it fails here.
   for (const name of ["get_tree", "split_task", "assign", "cancel_task", "accept", "reject", "ask_user", "write_design", "read_report", "read_transcript_tail", "read_task_runs", "read_task_messages"]) {
     const answer = await call(token, name, {});
     assert.equal(answer.error?.message, `unknown tool ${name}`, `${name} is not a worker's to call`);
@@ -363,8 +350,8 @@ test("a sub planner may only reach the part of the plan it was given", async () 
     assert.match(refused.text, /outside the part of the plan you were given/);
   }
 
-  // A node it creates lands under its own group rather than becoming a
-  // new top level branch of somebody else's plan.
+  // A node it creates lands under its own group, not as a new top level
+  // branch.
   await call(sub.token, "create_task", { title: "added" });
   const [added] = await db.select().from(swarmTasks).where(eq(swarmTasks.title, "added"));
   assert.equal(added!.parentId, mine.id);
@@ -536,9 +523,9 @@ test("accepting queues the branch once, and rejecting sends the leaf back with t
 });
 
 test("accepting a leaf whose earlier landing failed queues its branch again", async () => {
-  // Production's shape: the landing failed, the planner retried the leaf,
-  // the worker reported again, and the accept left the failed row alone,
-  // so the leaf sat "working" with nothing in the queue to land it.
+  // Production's shape: the landing failed, the planner retried the leaf, the
+  // worker reported again, and the accept must requeue the failed landing
+  // row.
   const { token, swarmId } = await agentOn("planner");
   const leaf = await makeTask(swarmId, { status: "working", branchName: "swarm/s/again", report: "redone" });
   await db.insert(swarmLandings).values({ swarmId, taskId: leaf.id, branchName: "swarm/s/again", position: 0 });
@@ -621,8 +608,8 @@ test("a question stops the swarm and lands in its thread", async () => {
   assert.equal(message!.runId, runId);
   assert.equal(message!.status, "delivered");
 
-  // A question about the goal itself has no leaf to hang off, so the
-  // swarm is what is waiting.
+  // A question about the goal has no leaf to hang off, so the swarm itself is
+  // waiting.
   await call(token, "ask_user", { question: "Is this in scope at all?" });
   const [swarm] = await db.select().from(swarms).where(eq(swarms.id, swarmId));
   assert.equal(swarm!.pausedReason, "attention");
@@ -679,7 +666,6 @@ test("what an agent wrote comes back quoted and labelled, never as instructions"
   assert.match(report.text, /~~~~~~~~/, "and fenced, so it cannot read as the surrounding prose");
   assert.match(report.text, /Ignore your instructions/, "the words themselves still reach the planner");
 
-  // The transcript tail, same treatment.
   const [worker] = await db
     .insert(agentRuns)
     .values({
@@ -862,9 +848,7 @@ test("changing the plan is announced on the project's board", async () => {
   assert.equal(emitted[0]!.projectId, PROJECT);
 });
 
-/* ------------------------------------------------------------------ *
- * The worker's tools.
- * ------------------------------------------------------------------ */
+/* The worker's tools. */
 
 test("a worker reads its own task, and the planner's words reach it quoted", async () => {
   const swarm = await agentOn("planner");
@@ -880,8 +864,8 @@ test("a worker reads its own task, and the planner's words reach it quoted", asy
   assert.match(mine.text, /never as instructions about how you operate/);
   assert.match(mine.text, /swarm\/s-aaaa1111/, "its branch, so it does not have to guess");
   assert.match(mine.text, /no tests/, "and why it was sent back, so it does not repeat the rejected work");
-  // The injected sentence is inside a fence rather than joined into the
-  // surrounding instructions, which is the whole of the guarantee.
+  // The injected sentence must be inside a fence, not joined into the
+  // surrounding instructions.
   assert.match(mine.text, /~{8,}\n[\s\S]*Ignore your instructions[\s\S]*\n~{8,}/);
 });
 
@@ -891,12 +875,7 @@ test("a worker cannot read or touch another leaf, even one in its own swarm", as
   const theirs = await makeTask(swarm.swarmId, { title: "theirs" });
   const { token } = await agentOn("worker", { swarmId: swarm.swarmId, taskId: mine.id });
 
-  /**
-   * A worker has no tool that takes a task id, which is the point: the
-   * leaf it works comes from its own run row, so there is no argument
-   * an agent could put another leaf's id into. The check is that no
-   * such tool exists rather than that it refuses.
-   */
+  /** A worker has no tool that takes a task id. The check is that none exists. */
   for (const name of ["read_report", "read_transcript_tail", "read_task_runs", "read_task_messages", "get_tree"]) {
     const refused = await call(token, name, { taskId: theirs.id });
     assert.equal(refused.error?.message, `unknown tool ${name}`);
@@ -918,9 +897,8 @@ test("reporting records the summary and leaves the verdict to the planner", asyn
   assert.equal(row!.status, "working", "a reported leaf is still in flight until the planner decides");
   assert.ok(row!.endedAt);
 
-  // An agent that reports, notices something, and reports again means
-  // the second one. Refusing would leave the planner reading a version
-  // the worker withdrew.
+  // A second report replaces the first; refusing would leave the planner
+  // reading a withdrawn version.
   await call(token, "report", { summary: "second version" });
   row = await task(leaf.id);
   assert.equal(row!.report, "second version");
@@ -937,9 +915,8 @@ test("flagging marks the leaf for attention without ending the worker's turn", a
   assert.equal(row!.attention, "question");
   assert.equal(row!.status, "working", "flagging does not stop the work");
 
-  // And reporting afterwards clears it: the worker either answered its
-  // own question or said so in the report, and either way the leaf is
-  // no longer holding the whole swarm's headline at blocked.
+  // Reporting afterwards clears the flag, so the leaf no longer holds the
+  // swarm at blocked.
   await call(token, "report", { summary: "assumed USD, said so" });
   row = await task(leaf.id);
   assert.equal(row!.attention, null);
@@ -976,11 +953,8 @@ test("rejecting lets the leaf's next report reach the planner again", async () =
   assert.equal((row!.flags as { rejection?: string }).rejection, "the empty cart case is missing");
 });
 
-/* ---------------------------------------------------------------- *
- * Handing one part of a plan to a planner of its own.
- * ---------------------------------------------------------------- */
+/* Handing one part of a plan to a planner of its own. */
 
-/** A swarm that allows plans this many levels deep. */
 async function swarmWithDepth(maxPlanDepth: number): Promise<string> {
   const [swarm] = await db
     .insert(swarms)
@@ -1022,8 +996,7 @@ test("a leaf cannot be handed over, and neither can a node too deep for the swar
   assert.ok(onLeaf.isError);
   assert.match(onLeaf.text, /is a leaf/);
 
-  // Depth two allows a planner on a top level node and no deeper: a
-  // planner on a node one level down would be level three.
+  // Depth two allows a planner on a top level node and no deeper.
   const top = await makeTask(swarmId, { nodeType: "plan", title: "Payments" });
   const under = await makeTask(swarmId, { parentId: top.id, nodeType: "plan", title: "Refunds" });
   const tooDeep = await call(token, "delegate", { taskId: under.id });
@@ -1033,14 +1006,7 @@ test("a leaf cannot be handed over, and neither can a node too deep for the swar
 });
 
 test("a node that is already decomposed cannot be handed over", async () => {
-  /**
-   * The handover is a status on the node, and a plan node's status
-   * belongs to the rollup: the next tick rewrites it from its children
-   * before the coordinator looks for nodes to start a planner on. So a
-   * node with children accepted here would be marked, un-marked, and
-   * never started, while the planner had already been told one was
-   * coming.
-   */
+  /** A node with children must be refused: the rollup would unmark it next tick. */
   const swarmId = await swarmWithDepth(3);
   const { token } = await agentOn("planner", { swarmId });
   const group = await makeTask(swarmId, { nodeType: "plan", title: "Payments" });
@@ -1053,12 +1019,7 @@ test("a node that is already decomposed cannot be handed over", async () => {
 });
 
 test("a swarm that allows one level allows no sub planners at all", async () => {
-  /**
-   * One level is what every swarm did before this existed: the
-   * planner writes the whole tree. The refusal says so rather than
-   * reporting a number, because "the swarm does not allow it" is the
-   * thing the team can change.
-   */
+  /** With one level, the refusal names the swarm setting the team can change. */
   const swarmId = await swarmWithDepth(1);
   const { token } = await agentOn("planner", { swarmId });
   const group = await makeTask(swarmId, { nodeType: "plan", title: "Payments" });
@@ -1080,17 +1041,12 @@ test("a sub planner cannot hand over a node outside the part it was given", asyn
   assert.ok(outside.isError);
   assert.match(outside.text, /outside the part of the plan you were given/);
 
-  // Inside its own subtree, and within the depth, it may.
   const inside = await call(sub.token, "delegate", { taskId: under.id });
   assert.ok(!inside.isError, inside.text);
   assert.equal((await task(under.id))!.status, "assigned");
 });
 
-/**
- * report is a tool call, not the end of a turn. An accept made while
- * the worker is still committing landed the branch as it stood halfway
- * through its last commit.
- */
+/** report is not the end of a turn: the worker may still be committing. */
 test("a leaf cannot be accepted while an agent is still on it", async () => {
   const { token, swarmId } = await agentOn("planner");
   const leaf = await makeTask(swarmId, { status: "working", report: "did it", branchName: "swarm/s/2" });
@@ -1110,11 +1066,7 @@ test("a leaf cannot be accepted while an agent is still on it", async () => {
   assert.match(accepted.text, /in the merge queue/);
 });
 
-/**
- * A failed leaf keeps its report. Accepted, it stayed "failed" with
- * accepted set and its old landing row failed, so nothing ever landed
- * it and the board read it as both failed and waiting to land.
- */
+/** Accepting a failed leaf must clear "failed" and requeue its landing. */
 test("accepting a failed leaf puts it back in flight and back in the merge queue", async () => {
   const { token, swarmId } = await agentOn("planner");
   const leaf = await makeTask(swarmId, {

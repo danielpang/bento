@@ -23,25 +23,13 @@ import { getActiveOrganizationMembership } from "../access.js";
 import { hoursByFeature } from "../hours-by-feature.js";
 
 /**
- * The organization's policy and the caller's pending invitations.
- * Creating organizations, inviting, changing roles, and removing members
- * stay on better-auth's own endpoints under /api/auth/organization/*:
- * reimplementing them would mean reimplementing their invitation tokens
- * and role rules, and the two copies would drift.
- *
- * Access note: these are better-auth's tables in the identity schema,
- * and the row-level security migration covers the application tables
- * only. There is no second layer catching a missed filter here, so
- * every query below is scoped by hand to the caller's own membership.
+ * The organization's policy and the caller's invitations. These are
+ * better-auth's identity tables, which row-level security does not cover, so
+ * every query is scoped by hand to the caller's membership.
  */
 export function teamRoutes(ctx: AppContext) {
   return new Hono()
-    /**
-     * The organization's own policy. Read by any member, changed only
-     * by an owner or admin: locking agents down is a security decision
-     * for whoever answers for the team, and turning it back off is the
-     * same decision in reverse.
-     */
+    /** The organization's policy. Any member reads; only an owner or admin writes. */
     .get("/policy", async (c) => {
       const membership = await getActiveOrganizationMembership(ctx, c);
       if (!membership) return c.json({ error: "not found" }, 404);
@@ -53,14 +41,12 @@ export function teamRoutes(ctx: AppContext) {
       return c.json({
         restrictNetwork: row?.restrictNetwork === true,
         allowedHosts: row?.allowedHosts ?? [],
-        // Only Modal takes a per run allowlist. A Docker deployment
-        // locks through the operator's network, which a list typed
-        // here would not change, so the field is not offered there.
+        // Only Modal takes a per run allowlist, so the field is offered only
+        // when Modal may run the sandbox.
         customHosts: allCandidates(candidateDrivers(ctx.drivers, "auto")).some((d) => d.provider === "modal"),
         canEdit: membership.role === "owner" || membership.role === "admin",
-        // Whether every driver a sandbox in this organization would
-        // run on can honour a restricted network, so the control can
-        // say why it would refuse rather than failing at run time.
+        // Whether every driver this organization would run on can honour a
+        // restricted network.
         supported: (await restrictedNetworkRefusal(ctx, db(c, ctx), membership.organizationId)) === null,
       });
     })
@@ -100,8 +86,8 @@ export function teamRoutes(ctx: AppContext) {
           set: { ...set, updatedAt: new Date() },
         })
         .returning({ restrictNetwork: organizationPolicies.restrictNetwork, allowedHosts: organizationPolicies.allowedHosts });
-      // Locking puts the team's MCP endpoints on the list, where the
-      // person who locked it sees them and can take any of them off.
+      // Locking puts the team's MCP hosts on the list, where they are visible
+      // and removable.
       if (body.restrictNetwork) {
         await allowMcpHosts(db(c, ctx), membership.organizationId);
         const [locked] = await db(c, ctx)
@@ -113,11 +99,7 @@ export function teamRoutes(ctx: AppContext) {
       return c.json({ restrictNetwork: row?.restrictNetwork === true, allowedHosts: row?.allowedHosts ?? [] });
       },
     )
-    /**
-     * Whether members may turn on beta features for this team's work.
-     * Read by any member, changed only by an owner or admin, like the
-     * policy above. Each member still turns beta on for themselves.
-     */
+    /** Whether members may turn on beta here. Only an owner or admin changes it. */
     .get("/beta", async (c) => {
       const membership = await getActiveOrganizationMembership(ctx, c);
       if (!membership) return c.json({ error: "not found" }, 404);
@@ -145,18 +127,8 @@ export function teamRoutes(ctx: AppContext) {
       return c.json({ allowed });
     })
     /**
-     * Agent hours this team spent, by card, in the billing month.
-     *
-     * Billing's meter is a team total; this is the ranking that says
-     * which cards made it. Hours are summed per feature from the
-     * period start the plan already uses (the org's billing
-     * anniversary, not the first of the calendar month). A run that
-     * straddles the boundary only counts the overlap.
-     *
-     * Scoped to the active organization, so a foreign tenant asking
-     * for another team's period sees 404, not an empty list of
-     * somebody else's cards. `from` and `to` are required: defaulting
-     * them to all time would rank cards nobody billed this month.
+     * Agent hours by card in a billing period. A run that straddles the
+     * boundary counts only the overlap. `from` and `to` are required.
      */
     .get("/hours", async (c) => {
       const membership = await getActiveOrganizationMembership(ctx, c);
@@ -194,21 +166,9 @@ export function teamRoutes(ctx: AppContext) {
       return c.json({ features: hoursByFeature(runs, from, to, now) });
     })
     /**
-     * The caller's own pending invitations, by the address on their
-     * account. This is what offers a fresh sign-up their invitation
-     * instead of a blank "name your team" form.
-     *
-     * Exists because better-auth's list-user-invitations refuses any
-     * session whose email is unverified, and a no-SMTP install never
-     * verifies anyone, so the console could not see invitations on the
-     * deployments that most need the fallback. On a deployment that
-     * does verify, every session is verified by construction (sign in
-     * is refused until the address is confirmed), so answering here
-     * discloses nothing extra.
-     *
-     * Only invitations the accept endpoint would actually take: pending
-     * and unexpired, oldest first. Offering one that accept would then
-     * refuse walled people off from creating a team at all.
+     * The caller's pending invitations. Exists because better-auth's own
+     * listing refuses an unverified session, and a no-SMTP install never
+     * verifies. Only ones accept would take.
      */
     .get("/invitations", async (c) => {
       if (ctx.env.BENTO_MODE !== "multi") return c.json([]);
@@ -216,9 +176,9 @@ export function teamRoutes(ctx: AppContext) {
       const handle = db(c, ctx);
       const [me] = await handle.select({ email: user.email }).from(user).where(eq(user.id, userId)).limit(1);
       if (!me) return c.json([]);
-      // Scoped by hand to the caller's own address, like everything in
-      // this file. Plain equality: better-auth lowercases both sides
-      // on write, and re-folding case would abandon the email index.
+      // Scoped by hand to the caller's address. Plain equality: better-auth
+      // lowercases on write, and folding case here would skip the email
+      // index.
       const rows = await handle
         .select({ id: invitation.id, organizationName: organization.name })
         .from(invitation)
@@ -235,20 +195,12 @@ export function teamRoutes(ctx: AppContext) {
     });
 }
 
-/**
- * `co.uk`, `github.io`: a suffix anyone can register under, private
- * ones included, so `*.github.io` is as broad as `*.com`.
- */
+/** A suffix anyone can register under, private ones (`github.io`) included. */
 function isPublicSuffix(name: string): boolean {
   return getPublicSuffix(name, { allowPrivateDomains: true }) === name;
 }
 
-/**
- * What this deployment would need before a lock could be honored.
- * A hosted deployment runs sprites, which cannot lock, and reaches
- * Modal through "auto"; a docker deployment never uses Modal and
- * locks through its own restricted network.
- */
+/** What this deployment would need before it could honor a lock. */
 function deploymentLockError(ctx: AppContext): string {
   const remedy =
     ctx.drivers.default.provider === "sprite"
@@ -260,21 +212,8 @@ const PROJECT_LOCK_ERROR =
   "This team has a project pinned to a sandbox provider that cannot lock its network, so the lock cannot be turned on. Ask your Bento operator to put the project back on automatic provider selection.";
 
 /**
- * Why this organization cannot turn a restricted network on, or null
- * when every machine it would make from here on can lock its network.
- *
- * What a new card would provision with, and each project's stored
- * provider. The lock applies to new cards: a card that already has a
- * machine keeps it, and a machine that cannot lock keeps the network
- * it was made with (the executor says so in that card's transcript),
- * so live sandbox rows are not consulted here. A project's setting
- * means what candidateDrivers says it means, the same answer the run
- * executor gets: "auto" is honored when one driver in its order can
- * lock the network, since the others are never asked. That is what
- * makes a locked team on a sprite deployment a Modal team: the
- * sprite cannot lock, so every new card of theirs goes straight to
- * Modal, and the lock is offered as long as Modal is there to take
- * them. A team with no lock keeps the ordinary auto order.
+ * Why this organization cannot lock its network, or null. Reads what a new
+ * card would provision with (candidateDrivers), not live sandbox rows.
  */
 async function restrictedNetworkRefusal(ctx: AppContext, handle: Db, organizationId: string): Promise<string | null> {
   const newProject = allCandidates(candidateDrivers(ctx.drivers, "auto"));

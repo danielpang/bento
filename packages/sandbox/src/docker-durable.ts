@@ -1,9 +1,8 @@
 /**
- * A Docker exec socket cannot be attached a second time. Keep the agent in
- * a detached exec and write its output into the sandbox before forwarding
- * it to the server. A replacement server reads the same record from its
- * last persisted cursor. The private Node bundled with the sandbox image
- * is used so the repository's own runtime and PATH are untouched.
+ * A Docker exec socket cannot be attached twice, so the agent runs detached
+ * and writes its output into the sandbox for a replacement server to read
+ * from its cursor. The image's private Node leaves the repository's runtime
+ * and PATH alone.
  */
 export const SANDBOX_NODE = "/opt/bento/node/bin/node";
 export const DURABLE_DIR = "/tmp/bento-execs";
@@ -135,8 +134,8 @@ const poll = setInterval(() => {
 
 /**
  * Prints the key of the newest durable run of a command whose runner is
- * alive. The spec in the runner's command line must name the record, so
- * a pid reused after a container restart is never taken for it.
+ * alive. The runner's command line must name the record, so a reused pid is
+ * never taken for it.
  */
 export const LIVE_DURABLE_FINDER = String.raw`
 const fs = require('node:fs');

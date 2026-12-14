@@ -65,11 +65,6 @@ test("a card face prints a figure only when one was reported", () => {
   assert.equal(formatCardSpend(row("full", 0.4)), "$0.40");
 });
 
-/**
- * The window picker is the page's one control over everything under
- * it: the month is the default, every preset is offered, and Custom
- * is a choice rather than a preset.
- */
 test("the page opens on the last month and offers every window", () => {
   const html = renderToStaticMarkup(
     createElement(AnalyticsPage, {
@@ -169,10 +164,7 @@ const analytics: ProjectAnalytics = {
   bySwarm: [],
 };
 
-/**
- * The tiles and the stage rows read from the one answer, so the page
- * cannot disagree with itself about the window.
- */
+/** The tiles and the stage rows read from one answer. */
 test("the figures render as tiles against the window before, with the stages under them", () => {
   const tiles = renderToStaticMarkup(createElement(Tiles, { totals, previous: analytics.previous, days: 30 }));
   assert.match(tiles, /Cards completed.*>12<.*\u25B2 4 vs previous 30 days/s);
@@ -199,11 +191,7 @@ test("the figures render as tiles against the window before, with the stages und
   assert.match(stages, /Done.*width:75%.*>12<.*12 cards now/s);
 });
 
-/**
- * A phone has no room for "Stage moves" in the series picker or for
- * the stage moves column, so it shows "Moves" and drops the column.
- * The button keeps its full name for a screen reader.
- */
+/** The button keeps its full name for a screen reader. */
 test("a phone gets the short series label, and the button keeps its full name", () => {
   assert.equal(SERIES.find((s) => s.key === "stageMoves")?.short, "Moves");
   const html = renderToStaticMarkup(createElement(SeriesPicker, { series: "completed", onChange: () => {} }));
@@ -211,14 +199,9 @@ test("a phone gets the short series label, and the button keeps its full name", 
   assert.match(html, /aria-pressed="true"[^>]*>Completed</, "a label with no short form is just the label");
 });
 
-/** One swarm with money on it, and no cards at all. */
 const swarmRow = { swarmId: "sw-1", title: "Rewrite checkout", status: "done", runs: 21, runsWithoutCost: 0, costUsd: 40 };
 
-/**
- * The link off a swarm row has to open that swarm. The console reads
- * which board to show from `board`, and reads nothing at all from
- * `mode`.
- */
+/** The console reads which board to show from `board`, and nothing from `mode`. */
 test("a swarm row links to the swarm board, by the parameter the console reads", () => {
   const html = renderToStaticMarkup(createElement(SwarmTable, { rows: [swarmRow] }));
   assert.match(html, /href="\/\?board=swarms&amp;swarm=sw-1"/);

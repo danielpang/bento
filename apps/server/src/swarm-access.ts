@@ -5,14 +5,9 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { AppContext } from "./context.js";
 import { actor } from "./middleware/actor.js";
 
-/**
- * The PostHog flag that lets a person run swarms on Bento's own
- * sandboxes. Its release condition matches the person property `email`,
- * so a person is let in by adding their email to the flag.
- */
+/** The PostHog flag for hosted swarms. It matches the person property `email`. */
 export const HOSTED_SWARMS_FLAG = "hosted-swarms";
 
-/** The person properties the flag is evaluated with. */
 export interface SwarmFlagPerson {
   email: string;
 }
@@ -23,7 +18,6 @@ const FAILURE_TTL_MS = 10_000;
 const FLAG_TIMEOUT_MS = 3_000;
 const MAX_CACHED = 10_000;
 
-/** A per-process cache whose entries expire and whose size is capped. */
 class ExpiringCache<V> {
   private entries = new Map<string, { value: V; expires: number }>();
 
@@ -57,17 +51,9 @@ export function forgetSwarmAccess(): void {
 }
 
 /**
- * Whether this person may run swarms, or is shown the waitlist.
- *
- * Local Bento runs swarms on the person's own machine, so it is always
- * open. A hosted server asks PostHog, because every swarm there runs on
- * sandboxes Bento pays for. A server with no PostHog key is somebody's
- * own install on their own sandboxes, and is open too. A flag PostHog
- * could not answer in time is "unavailable": refused, but not read as
- * the person being on the waitlist.
- *
- * Answers are cached per person; a failure only briefly, so the next
- * request asks again.
+ * Whether this person may run swarms. Local Bento and a server with no
+ * PostHog key are open. An unanswered flag is "unavailable": refused, never
+ * read as the waitlist.
  */
 export async function swarmAccessFor(ctx: AppContext, userId: string): Promise<SwarmAccessState> {
   if (ctx.env.BENTO_MODE !== "multi") return "open";
@@ -98,7 +84,6 @@ export async function swarmAccessFor(ctx: AppContext, userId: string): Promise<S
 
 const REQUEST_KEY = "swarmAccess";
 
-/** This request's answer: the one `warmSwarmAccess` stored, or asked now. */
 export async function requestSwarmAccess(ctx: AppContext, c: Context): Promise<SwarmAccessState> {
   const stored = c.get(REQUEST_KEY) as SwarmAccessState | undefined;
   if (stored) return stored;
@@ -108,10 +93,8 @@ export async function requestSwarmAccess(ctx: AppContext, c: Context): Promise<S
 }
 
 /**
- * Asks before the tenant transaction opens and keeps the answer on the
- * request, so the PostHog round trip of a route that starts agents
- * (requireSwarmCompute) never holds a pooled connection. Every such
- * route is a write under /api/swarms; reads never ask.
+ * Asks before the tenant transaction opens, so the PostHog round trip never
+ * holds a pooled connection.
  */
 export function warmSwarmAccess(ctx: AppContext): MiddlewareHandler {
   return async (c, next) => {

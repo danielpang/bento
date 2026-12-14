@@ -1,6 +1,6 @@
-//! Supervises the local server: `node sidecar.mjs`, JSON lines on stdout, stopped by closing
-//! its stdin. The sidecar also stops on its own when this process dies (its stdin pipe closes,
-//! and it watches its parent), so a crash or a kill leaves nothing running.
+//! Supervises the local server: `node sidecar.mjs`, JSON lines on stdout,
+//! stopped by closing its stdin. The sidecar also stops when this process
+//! dies, so a crash leaves nothing running.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -71,10 +71,10 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
-    /// Starts it and reads its stdout on a thread, handing each event to `on_event`.
-    /// `env` is set over the inherited environment, with the login shell's PATH and the port
-    /// the server had last time. Waits first for an earlier server that is still stopping, since
-    /// two on one data folder fight over its Postgres.
+    /// Starts it and hands each stdout event to `on_event` from a thread.
+    /// `env` goes over the inherited environment. Waits first for an earlier
+    /// server still stopping, since two on one data folder fight over its
+    /// Postgres.
     pub fn start(launch: &Launch, env: &[(String, String)], mut on_event: impl FnMut(Event) + Send + 'static) -> Result<Sidecar, String> {
         wait_for_stops(Duration::from_secs(25));
         let mut cmd = Command::new(&launch.node);
@@ -87,8 +87,8 @@ impl Sidecar {
         }
         cmd.envs(env.iter().map(|(k, v)| (k, v)));
         cmd.env("BENTO_DATA_DIR", crate::data::data_dir());
-        // A stable port keeps the pages the app opened (GitHub, MCP and OAuth callbacks) working
-        // across launches. The sidecar falls back to a free port when this one is taken.
+        // A stable port keeps GitHub, MCP and OAuth callbacks working across
+        // launches. The sidecar falls back to a free port when it is taken.
         let port_file = crate::data::data_dir().join("mac-app").join("port");
         let chosen = env.iter().any(|(k, _)| k == PORT_VAR) || std::env::var_os(PORT_VAR).is_some_and(|v| !v.is_empty());
         let remember = (!chosen).then(|| port_file.clone());
@@ -189,8 +189,8 @@ fn wait_for_stops(limit: Duration) {
     let _ = STOPPING.1.wait_timeout_while(count, limit, |n| *n > 0);
 }
 
-/// The bundled node's folder goes last, so scripts that run `node` (npm installed agent CLIs)
-/// still find one on a Mac without it.
+/// The bundled node's folder goes last, so scripts that run `node` still find
+/// one on a Mac without it.
 fn with_node_dir(path: &str, node: &Path) -> String {
     match node.parent().filter(|d| node.is_absolute() && !path.split(':').any(|p| Path::new(p) == *d)) {
         Some(dir) => format!("{path}:{}", dir.display()),

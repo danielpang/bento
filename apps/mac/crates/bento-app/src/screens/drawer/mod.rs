@@ -1,6 +1,6 @@
-//! What the card drawer shows for review, beside its actions: the conversation, the card's diff,
-//! its artifacts, and its details. Each tab's data loads when the card's detail does, so it is
-//! fresh after every run, move and approval.
+//! The card drawer's review tabs: conversation, diff, artifacts and details.
+//! Each tab's data loads when the card's detail does, so it is fresh after
+//! every run, move and approval.
 
 mod artifacts;
 pub(crate) mod changes;
@@ -41,8 +41,9 @@ pub enum Tab {
 
 const TABS: [(Tab, &str); 4] = [(Tab::Conversation, "Conversation"), (Tab::Changes, "Changes"), (Tab::Artifacts, "Artifacts"), (Tab::Details, "Details")];
 
-/// A finished run in the conversation, by its place there, with the lines paged in above its
-/// tail. The run is folded whole, so a result paged in meets the call it answers.
+/// A finished run in the conversation, with the lines paged in above its
+/// tail. The run is folded whole, so a paged in result meets the call it
+/// answers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunPage {
     pub run: String,
@@ -51,7 +52,6 @@ pub struct RunPage {
     pub earlier: u64,
     pub events: Vec<AgentEvent>,
     pub entries: Vec<Entry>,
-    /// Lines were paged in above the tail.
     pub paged: bool,
     pub loading: bool,
 }
@@ -72,13 +72,10 @@ pub struct Review {
     pub changes: Load<FeatureChanges>,
     pub diff: DiffState,
     pub artifacts: Load<Vec<RunArtifact>>,
-    /// More than the first few artifacts are listed.
     pub all_artifacts: bool,
-    /// The artifact read in place.
     pub reading: Option<String>,
     pub body: Option<(String, Load<Body>)>,
     images: Option<ImageCache>,
-    /// Tokens the finished runs reported.
     pub tokens: u64,
     pub pages: Vec<RunPage>,
     /// Tool groups and calls shown open, by their keys.
@@ -269,7 +266,6 @@ pub fn toggle(s: &mut State, key: &str) {
     }
 }
 
-/// Pages in the lines above the `index`th finished run's tail.
 pub fn load_earlier(s: &mut State, index: usize) {
     let feature = s.review.feature.clone();
     let Some(page) = s.review.pages.get_mut(index) else { return };
@@ -322,7 +318,6 @@ fn settle_jump(s: &mut State, tx: &mut Tx) {
     r.scrolled_up = up;
 }
 
-/// The tab row, under the drawer's head.
 pub fn tabs(s: &State, card: &str, t: &Tokens) -> El {
     let running = s.card(card).and_then(|c| c.run_status).is_some_and(bento_client::RunStatus::is_active);
     let current = s.review.of(card).map_or(Tab::Conversation, |r| r.tab);
@@ -348,7 +343,6 @@ pub fn tabs(s: &State, card: &str, t: &Tokens) -> El {
     bar
 }
 
-/// The open tab's body.
 pub fn body(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let tab = s.review.of(card).map_or(Tab::Conversation, |r| r.tab);
     match tab {

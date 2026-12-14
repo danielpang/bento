@@ -1,8 +1,4 @@
-/**
- * The console's keyboard shortcuts, as Settings lists them. The board's
- * handler in App.tsx answers these keys; a key added there belongs
- * here too, or nobody will find it.
- */
+/** The shortcuts Settings lists. Keep in step with the board's handler in App.tsx. */
 
 export interface Shortcut {
   /** Alternatives, each a list of keys pressed together. "Mod" is ⌘ on a Mac and Ctrl elsewhere. */
@@ -65,10 +61,7 @@ export function isMac(): boolean {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 }
 
-/**
- * Whether a key landed in something that takes typing, where a bare
- * letter is a letter and never a shortcut.
- */
+/** Whether a key landed where typing goes; a bare letter there is no shortcut. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) return false;
   return target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null;

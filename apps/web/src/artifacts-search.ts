@@ -42,7 +42,6 @@ export function searchArtifactCards(cards: ProjectArtifactCard[], query: string)
   return results;
 }
 
-/** Artifacts whose file name contains the query. */
 export function filterArtifactFiles<T extends { path: string }>(artifacts: T[], query: string): T[] {
   const needle = normalizeQuery(query);
   if (!needle) return artifacts;

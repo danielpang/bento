@@ -1,4 +1,3 @@
-/** Parses `/artifacts` and `/artifacts/:featureId` for routing and tests. */
 export function parseArtifactsRoute(path: string): { cardId: string } | { grid: true } | null {
   if (path === "/artifacts") return { grid: true };
   const match = path.match(/^\/artifacts\/([0-9a-f-]{36})$/);

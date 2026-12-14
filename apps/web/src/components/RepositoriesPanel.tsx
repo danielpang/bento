@@ -15,14 +15,7 @@ import type {
   Repository,
 } from "@bento/api-client";
 
-/**
- * The checkouts a project spans, with its own door in the topbar.
- *
- * This used to live at the top of the Pipeline drawer, where nobody
- * thought to look for it: repositories are a property of the project,
- * not of the stages, and a person wanting to add one scans the topbar
- * for the word. Now the word is there.
- */
+/** The checkouts a project spans, opened from the topbar. */
 export function RepositoriesPanel({
   client,
   projectId,
@@ -42,15 +35,10 @@ export function RepositoriesPanel({
   const [github, setGitHub] = useState<GitHubConnection | null>(null);
   const [githubChecked, setGitHubChecked] = useState(false);
   const [available, setAvailable] = useState<GitHubRepository[]>([]);
-  /** Installations of the App this user could adopt for the organization. */
   const [adoptable, setAdoptable] = useState<GitHubInstallationOption[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState("");
   const [removing, setRemoving] = useState<Repository | null>(null);
-  /**
-   * Whether the GitHub check itself failed, which is not the same as
-   * GitHub being unconfigured. Collapsing the two offered a local path
-   * field on a hosted install, where no such path can ever resolve.
-   */
+  /** The GitHub check failed, which is not the same as unconfigured. */
   const [githubUnknown, setGitHubUnknown] = useState(false);
 
   useEffect(() => {
@@ -73,27 +61,22 @@ export function RepositoriesPanel({
       setGitHub(status);
       setGitHubUnknown(false);
       setAvailable(status.connected ? await client.listGitHubRepositories() : []);
-      // An installation a GitHub owner approved from a request exists
-      // on GitHub with no callback ever reaching us. Offer it for
-      // adoption; an empty list costs one quiet request. Skipped
-      // without a GitHub account attached, because the answer is then
-      // empty by definition: it is that account's installations we ask
-      // for.
+      // An installation approved from a request exists on GitHub with no
+      // callback reaching Bento, so it is offered for adoption. Skipped
+      // without a GitHub account attached, whose installations are what is
+      // asked for.
       if (status.configured && !status.connected && status.canManage && status.identityLinked) {
         setAdoptable(await client.listGitHubInstallations().catch(() => []));
       } else {
         setAdoptable([]);
       }
     }).catch(() => {
-      // Only a real failure lands here now that every mode answers the
-      // status route; before this, "no GitHub App" and "the check did
-      // not run" were the same silence.
+      // Only a real failure lands here: every mode answers the status route.
       setGitHub(null);
       setGitHubUnknown(true);
     }).finally(() => setGitHubChecked(true));
   }, [client, busy, revision]);
 
-  /** Resolves with what `fn` returned, or undefined when it failed and was toasted. */
   async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
     setBusy(true);
     try {
@@ -135,14 +118,11 @@ export function RepositoriesPanel({
               repos.map((repo, i) => (
               <div key={repo.id} className="repo-card">
                 <div className="repo-card-head">
-                  {/* Order is meaningful: the first repository is the
-                      main one, so it is numbered rather than left to be
-                      inferred from position on the page. */}
+                  {/* The first repository is the main one, so the rows are numbered. */}
                   <span className="lane-ord">{String(i + 1).padStart(2, "0")}</span>
                   <span className="repo-card-name">{repo.name}</span>
-                  {/* Not "main": beside a base branch field, that read as
-                      the branch name even on a repository whose trunk is
-                      master. */}
+                  {/* "primary", not "main", which beside a base branch field
+                      reads as a branch name. */}
                   {i === 0 && <span className="chip chip-soft">primary</span>}
                   <button
                     className="btn btn-ghost"
@@ -216,7 +196,6 @@ export function RepositoriesPanel({
                           name: selected.name,
                           localPath: selected.fullName,
                           repoUrl: selected.url,
-                          // Blank leaves it to the server, which asks GitHub.
                           ...(newBranch.trim() ? { defaultBranch: newBranch.trim() } : {}),
                         });
                         setSelectedRepoId("");
@@ -231,18 +210,16 @@ export function RepositoriesPanel({
                 <div className="actions">
                   <p className="muted">Connect GitHub and choose which repositories Bento may read and write.</p>
                   {github.canManage && (!github.identityLinked ? (
-                    /* First things first. Installing binds an
-                       installation to this organization, and Bento only
-                       does that for someone GitHub already shows it to,
-                       so an account made with an email and a password
-                       has a GitHub account to attach before the install
-                       button means anything. */
+                    /*
+                     * Bento binds an installation only for someone GitHub
+                     * shows it to, so an account with no GitHub identity
+                     * attaches one first.
+                     */
                     <ConnectGitHubAccount status={github} returnTo="/" />
                   ) : (
                     <>
                       {/* An approved request first: the App is already
-                          installed on GitHub and only needs adopting,
-                          which one click finishes. */}
+                          installed on GitHub and only needs adopting. */}
                       {adoptable.map((option) => (
                         <button
                           key={option.installationId}
@@ -308,8 +285,8 @@ export function RepositoriesPanel({
           </section>
         )}
 
-        {/* Removing a checkout changes what every future card works in,
-            which is too much to hang on one stray click. */}
+        {/* Removing a checkout changes what every future card works in, so it
+            is confirmed. */}
         {removing && projectId && (
           <ConfirmDialog
             title={`Remove ${removing.name}?`}
@@ -327,11 +304,7 @@ export function RepositoriesPanel({
   );
 }
 
-/**
- * The base branch for a repository being added. Blank lets the server
- * read the default from the checkout or from GitHub, which is right
- * for nearly everyone, so the field says what blank will mean.
- */
+/** Blank lets the server read the default from the checkout or GitHub. */
 function BaseBranchInput({
   value,
   onChange,
@@ -354,14 +327,7 @@ function BaseBranchInput({
   );
 }
 
-/**
- * The base branch and the two commands, editable in place.
- *
- * Kept beside the checkout they belong to rather than in project
- * settings: which toolchain a repository needs is a fact about that
- * repository, and a project spanning three of them needs three
- * different answers.
- */
+/** The base branch and the two commands, editable in place, per repository. */
 function RepositoryCommands({
   repo,
   busy,
@@ -378,8 +344,8 @@ function RepositoryCommands({
   const [branch, setBranch] = useState(repo.defaultBranch);
   const [setup, setSetup] = useState(repo.setupCommand ?? "");
   const [test, setTest] = useState(repo.testCommand ?? "");
-  // Saved values win when the server sends fresh ones, unless something
-  // is being typed here: reloading mid-edit would discard it.
+  // Saved values win when the server sends fresh ones, unless something is
+  // being typed here.
   const branchDirty = branch.trim() !== repo.defaultBranch;
   const dirty = branchDirty || setup !== (repo.setupCommand ?? "") || test !== (repo.testCommand ?? "");
 
@@ -431,9 +397,8 @@ function RepositoryCommands({
               testCommand: test.trim() || null,
               ...(branchDirty ? { defaultBranch: branch.trim() } : {}),
             });
-            // What the server stored, not what was typed: a cleared
-            // branch comes back as the default it resolved to, which
-            // may be the very name that was there before.
+            // What the server stored, not what was typed: a cleared branch
+            // comes back as the default it resolved to.
             if (saved) {
               setBranch(saved.defaultBranch);
               setSetup(saved.setupCommand ?? "");

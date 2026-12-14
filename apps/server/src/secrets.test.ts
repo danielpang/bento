@@ -13,8 +13,7 @@ test("a secret round trips and its ciphertext never contains the value", () => {
 
 test("the same value encrypts differently each time", () => {
   const box = new SecretBox("a".repeat(32));
-  // A fresh IV per encryption, so equal keys are not detectable by
-  // comparing stored ciphertexts.
+  // A fresh IV per encryption.
   assert.notEqual(box.encrypt("same"), box.encrypt("same"));
 });
 
@@ -37,13 +36,12 @@ test("a short encryption key is refused rather than silently weakening", () => {
 
 test("the mask reveals only a short tail", () => {
   assert.equal(maskSecret("sk-ant-abcdefghijkl"), "••••••••ijkl");
-  // Nothing at all for values too short to hide a tail in.
   assert.equal(maskSecret("abc"), "••••••••");
 });
 
 test("local mode derives a usable key from any data directory", async () => {
-  // Regression: concatenating a short data directory produced a key
-  // under the minimum length, so `bento` refused to start at all.
+  // Regression: concatenating a short data directory produced a key under the
+  // minimum length.
   const { createHash } = await import("node:crypto");
   for (const dataDir of ["/a", "~/.bento", "/very/long/path/to/a/data/directory/somewhere"]) {
     const derived = createHash("sha256").update(`bento-local:${dataDir}`).digest("hex");
@@ -57,21 +55,16 @@ test("agent logins are never shared in multi mode", async () => {
   const { getAdapter } = await import("@bento/agents");
   const adapter = getAdapter("claude-code");
 
-  // Even asked for explicitly, an operator's login must not reach a
-  // tenant's sandbox: it is a paid account an agent could read.
+  // Even asked for explicitly, an operator's login must not reach a tenant's
+  // sandbox.
   const multi = { env: { BENTO_MODE: "multi", BENTO_SHARE_AGENT_AUTH: true } } as never;
   assert.deepEqual(await agentAuthMounts(multi, adapter), []);
 
-  // And off unless asked for, even locally.
   const localOff = { env: { BENTO_MODE: "local", BENTO_SHARE_AGENT_AUTH: false } } as never;
   assert.deepEqual(await agentAuthMounts(localOff, adapter), []);
 });
 
-/**
- * Sharing is a stored setting, not only a launch flag, so a setup
- * screen can turn it on and the very next run honours it. A flag that
- * needed a relaunch would look like it had worked and quietly not have.
- */
+/** Sharing is a stored setting, so the next run honours it without a relaunch. */
 test("sharing agent logins is a stored setting the next run honours", async () => {
   const { agentAuthMounts } = await import("./orchestrator/agent-auth.js");
   const { readSettings, writeSettings, shouldShareAgentAuth } = await import("./settings.js");
@@ -85,7 +78,6 @@ test("sharing agent logins is a stored setting the next run honours", async () =
   const local = { env: { BENTO_MODE: "local", BENTO_DATA_DIR: dataDir } } as never;
 
   try {
-    // Never configured is off, and an absent file is not an error.
     assert.equal((await readSettings(local)).shareAgentAuth, false);
     assert.equal(await shouldShareAgentAuth(local), false);
     assert.deepEqual(await agentAuthMounts(local, adapter), []);
@@ -93,12 +85,10 @@ test("sharing agent logins is a stored setting the next run honours", async () =
     await writeSettings(local, { shareAgentAuth: true });
     assert.equal(await shouldShareAgentAuth(local), true, "the stored setting decides with no env var");
 
-    // An explicit environment variable still wins, so the launch flag
-    // stays an override and CI stays predictable.
+    // An explicit environment variable still wins.
     const pinnedOff = { env: { ...local.env, BENTO_SHARE_AGENT_AUTH: false } } as never;
     assert.equal(await shouldShareAgentAuth(pinnedOff), false);
 
-    // And multi mode ignores the setting however it was stored.
     const multi = { env: { ...local.env, BENTO_MODE: "multi" } } as never;
     assert.equal(await shouldShareAgentAuth(multi), false);
     assert.deepEqual(await agentAuthMounts(multi, adapter), []);
@@ -113,12 +103,7 @@ test("git identity is not taken from the host in multi mode", async () => {
   assert.deepEqual(await gitIdentityEnv(multi), {});
 });
 
-/**
- * `.env.example` ships optional keys with nothing after the `=`, and
- * anything that forwards an environment passes those on as empty
- * strings. Read literally, an empty key is not "no key", and local mode
- * refused to start because it saw one too short to use.
- */
+/** `.env.example` ships empty optional keys, which must read as absent. */
 test("an environment variable set to empty reads as absent", async () => {
   const { loadEnv } = await import("./env.js");
   const env = loadEnv({
@@ -131,7 +116,6 @@ test("an environment variable set to empty reads as absent", async () => {
   assert.equal(env.BENTO_SECRET_KEY, undefined, "an empty key must not count as one");
   assert.equal(env.BETTER_AUTH_SECRET, undefined);
 
-  // And a real value still arrives intact.
   const set = loadEnv({
     BENTO_MODE: "local",
     DATABASE_URL: "postgres://postgres:postgres@localhost:5439/app",

@@ -10,13 +10,7 @@ import { PREVIEW_TOOLS } from "./ui.js";
 import { YamlFileActions, downloadYaml, pipelineImportSummary } from "./YamlFileActions.js";
 import { importBoardPipeline } from "../board-shape.js";
 
-/**
- * The pipeline as a list of stage cards, each edited in its own modal.
- * Six full editors stacked in one scroll were hard to tell apart and
- * harder to reason about; a card summarizes, the modal decides. The
- * checkouts the pipeline works in have their own panel, because they
- * belong to the project rather than to any stage.
- */
+/** The pipeline as a list of stage cards, each edited in its own modal. */
 export function StageConfig({
   client,
   projectId,
@@ -28,11 +22,9 @@ export function StageConfig({
   onChanged,
 }: {
   client: BentoClient;
-  /** Needed for the pipeline file, which belongs to the project. */
   projectId: string | null;
   pipelineId: string | null;
   stages: Stage[];
-  /** Only for counting occupants, which is what makes removal safe to explain. */
   features: Feature[];
   profiles: AgentProfile[];
   onClose: () => void;
@@ -41,10 +33,8 @@ export function StageConfig({
   const toast = useToast();
   const panel = useDismissable<HTMLElement>(onClose);
   const [busy, setBusy] = useState(false);
-  /** The stage being edited, "new" for one being created, or null. */
   const [editing, setEditing] = useState<Stage | "new" | null>(null);
   const [removing, setRemoving] = useState<Stage | null>(null);
-  /** Whether a pull request could actually be opened from here today. */
   const [canPublish, setCanPublish] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -54,24 +44,17 @@ export function StageConfig({
       .catch(() => setCanPublish(null));
   }, [client]);
 
-  /**
-   * The order being shown, which during a drag is the one being
-   * proposed rather than the one the server holds. Kept in step with
-   * the prop, so another client's change still lands here.
-   */
+  /** During a drag this is the proposed order; otherwise it follows the prop. */
   const [order, setOrder] = useState<Stage[]>(stages);
   const [dragging, setDragging] = useState<string | null>(null);
-  /** The order to go back to if the card is dropped nowhere. */
   const baseline = useRef<Stage[]>(stages);
-  /** Whether a drop landed, so dragend knows to revert rather than keep. */
   const dropped = useRef(false);
   useEffect(() => {
-    // Not while dragging: replacing the list mid-gesture would pull the
-    // card out from under the cursor.
+    // Not while dragging: replacing the list mid-gesture would pull the card
+    // from under the cursor.
     if (!dragging) setOrder(stages);
   }, [stages, dragging]);
 
-  /** Applies a new order optimistically, and puts it back if it fails. */
   async function move(from: number, to: number) {
     if (to < 0 || to >= order.length || from === to || !pipelineId) return;
     const next = [...order];
@@ -84,11 +67,7 @@ export function StageConfig({
     if (!ok) setOrder(previous);
   }
 
-  /**
-   * The list rearranges as the card passes over it, so the gap the
-   * stage will fall into is the gap it is already sitting in. A line
-   * between two cards said where it would land; this shows it.
-   */
+  /** The list rearranges as the card passes, previewing the drop. */
   function previewAt(index: number) {
     setOrder((current) => {
       const from = current.findIndex((stage) => stage.id === dragging);
@@ -101,7 +80,6 @@ export function StageConfig({
     });
   }
 
-  /** Keeps what the preview showed, or puts it back if nothing changed. */
   async function commitDrag() {
     dropped.current = true;
     setDragging(null);
@@ -112,14 +90,12 @@ export function StageConfig({
     if (!ok) setOrder(before);
   }
 
-  /** What the last import did, so it is not a button that seems inert. */
   const [imported, setImported] = useState("");
 
   async function exportFile() {
     await act(async () => {
       if (!projectId) return;
-      // Downloaded rather than shown: the point of the file is to live
-      // somewhere else, in a repository or another install.
+      // Downloaded rather than shown.
       downloadYaml("bento-pipeline.yaml", await client.exportPipeline(projectId));
     });
   }
@@ -152,9 +128,7 @@ export function StageConfig({
       <header className="drawer-head">
         <div className="drawer-title-row">
           <h2 className="drawer-title">Pipeline</h2>
-          {/* Same reasoning as the Agents panel: the way to add one
-              belongs where it can be seen, not below every stage card
-              and a file section. */}
+          {/* In the header so it does not sit below every stage card. */}
           <button
             className="btn btn-primary"
             disabled={busy || !pipelineId}
@@ -185,8 +159,8 @@ export function StageConfig({
               data-dragging={dragging === stage.id || undefined}
               onDragOver={(e) => {
                 if (!dragging) return;
-                // Without this the drop is refused and the card springs
-                // back, which reads as the feature not working.
+                // Without preventDefault the drop is refused and the card
+                // springs back.
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
                 previewAt(index);
@@ -196,15 +170,10 @@ export function StageConfig({
                 void commitDrag();
               }}
             >
-              {/*
-                Grip, summary, and actions sit as three columns of one
-                row so Edit and Remove centre on the card rather than
-                riding the title line while the agent and exit rule
-                drop below them. The handle is still the only draggable
-                part: a card that drags from anywhere makes selecting
-                its text impossible, and it is focusable so the order
-                can be changed without a mouse.
-              */}
+              {/* Grip, summary and actions are three columns of one row. The
+                  handle is the only draggable part, so the card's text stays
+                  selectable, and it is focusable so the order can be changed
+                  by keyboard. */}
               <button
                 type="button"
                 className="drag-handle"
@@ -216,12 +185,7 @@ export function StageConfig({
                   e.dataTransfer.effectAllowed = "move";
                   // Firefox starts no drag at all without payload.
                   e.dataTransfer.setData("text/plain", stage.id);
-                  /**
-                   * The whole stage travels with the cursor, held at
-                   * the point on the grip where it was picked up.
-                   * Without this the browser drags a picture of the
-                   * grip alone, so nothing appears to move.
-                   */
+                  /** Makes the whole card the drag image, not just the grip. */
                   const card = e.currentTarget.closest(".stage-card");
                   if (card instanceof HTMLElement) {
                     const box = card.getBoundingClientRect();
@@ -229,15 +193,14 @@ export function StageConfig({
                   }
                   baseline.current = order;
                   dropped.current = false;
-                  // After the browser has taken its snapshot, or the
-                  // card that follows the cursor is the faded one.
+                  // After the browser has taken its snapshot, or the drag
+                  // image is the faded card.
                   const id = stage.id;
                   setTimeout(() => setDragging(id), 0);
                 }}
                 onDragEnd={() => {
                   setDragging(null);
-                  // Released over nothing: the preview was a proposal,
-                  // not a change, so it goes back.
+                  // Released over nothing: the preview goes back.
                   if (!dropped.current) setOrder(baseline.current);
                 }}
                 onKeyDown={(e) => {
@@ -293,9 +256,8 @@ export function StageConfig({
         })}
         </section>
 
-        {/* A pipeline is weeks of tuning, and until now it lived in one
-            database. As a file it can go beside the code it describes,
-            into another project, or into review with everything else. */}
+        {/* The pipeline as a file, to keep beside the code, move to another
+            project, or review. */}
         <section className="section settings-card">
           <h3 className="settings-title">Pipeline file</h3>
           <p className="muted">
@@ -311,10 +273,8 @@ export function StageConfig({
           />
         </section>
 
-        {/* The count comes from the board rather than from the server's
-            refusal: "cards must be moved first" as a warning is advice,
-            while "2 cards are in it" is the answer to whether this will
-            work at all. */}
+        {/* The count comes from the board, so the dialog says how many cards
+            are in the stage. */}
         {removing && (
           <ConfirmDialog
             title={`Remove ${removing.name}?`}
@@ -370,7 +330,6 @@ export function StageConfig({
   );
 }
 
-/** Six dots: the one shape people already read as "drag me". */
 function GripMark() {
   return (
     <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true">
@@ -392,10 +351,7 @@ interface StageDraft {
   createPr: boolean;
 }
 
-/**
- * One stage's parameters in one dialog, saved together. Edits are a
- * draft until Save, so half-typed criteria never hit the server.
- */
+/** One stage's parameters in one dialog. Edits are a draft until Save. */
 function StageEditor({
   stage,
   profiles,
@@ -407,7 +363,6 @@ function StageEditor({
   stage: Stage | null;
   profiles: AgentProfile[];
   busy: boolean;
-  /** Null while unknown; false means the setting cannot take effect yet. */
   canPublish: boolean | null;
   onClose: () => void;
   onSave: (draft: StageDraft) => void;
@@ -417,8 +372,7 @@ function StageEditor({
     agentId: stage?.defaultAgentProfileId ?? null,
     gateType: (stage?.gateType as "manual" | "auto") ?? "manual",
     criteria: Array.isArray(stage?.gateCriteria) ? (stage.gateCriteria as GateCriterion[]) : [],
-    // A new stage starts on, the same as the server's default, so the
-    // dialog shows what saving it will do.
+    // A new stage starts on, the same as the server's default.
     createPr: stage?.createPr ?? true,
   }));
   const assigned = profiles.find((p) => p.id === draft.agentId);
@@ -541,8 +495,8 @@ function CriteriaEditor({
 
   function describe(criterion: GateCriterion): string {
     if (criterion.type === "command") {
-      // The timeout is part of the deal and used to be invisible, so a
-      // command killed at ten minutes looked like a command that failed.
+      // The timeout is shown, so a command killed at the limit does not read
+      // as a failure.
       const minutes = Math.round(criterion.timeoutSec / 60);
       return `${criterionName("command")}: ${criterion.cmd} (gives up after ${minutes} minute${minutes === 1 ? "" : "s"})`;
     }
@@ -631,9 +585,7 @@ function CriteriaEditor({
           onChange={(e) => setCommand(e.target.value)}
           aria-label="Command to run"
         />
-        {/* Disabled while empty: the placeholder used to become a real
-            requirement, so a stray click added a "pnpm test" gate
-            nobody typed and everybody later had to explain. */}
+        {/* Disabled while empty, so the placeholder never becomes a real requirement. */}
         <button
           className="btn"
           disabled={busy || !command.trim()}

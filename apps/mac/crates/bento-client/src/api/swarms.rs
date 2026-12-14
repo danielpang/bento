@@ -1,8 +1,6 @@
-//! Swarms endpoints: `impl Client` methods and their types.
-//!
-//! A swarm is a goal a planner agent splits into a tree of tasks; workers take the leaves,
-//! and finished branches merge one at a time through a merge queue onto the swarm's branch.
-//! The detail route sends the tree flat, each node naming its parent.
+//! Swarms: a goal a planner splits into a tree of tasks, whose finished
+//! branches merge one at a time onto the swarm's branch. The detail route
+//! sends the tree flat, each node naming its parent.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -30,8 +28,8 @@ fn optional_money<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option
     })
 }
 
-/// The swarm row, as the server stores it. `status` is the table's word ("blocked",
-/// "cancelled", ...), not the console's; the app translates.
+/// The swarm row. `status` is the table's word ("blocked", "cancelled", ...),
+/// not the console's.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Swarm {
@@ -88,7 +86,6 @@ pub struct SwarmCounts {
     pub attention: u32,
 }
 
-/// A row of the list: the swarm and its task counts. No tree.
 #[derive(Debug, Clone, Deserialize)]
 pub struct SwarmRow {
     #[serde(flatten)]
@@ -97,8 +94,8 @@ pub struct SwarmRow {
     pub counts: SwarmCounts,
 }
 
-/// One node of the plan. Everything an agent wrote here (title, description, report,
-/// flags) is untrusted text.
+/// One node of the plan. Everything an agent wrote here (title, description,
+/// report, flags) is untrusted text.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmTask {
@@ -198,7 +195,6 @@ pub struct PlannerRun {
     pub ended_at: Option<String>,
 }
 
-/// One branch on the merge queue.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Landing {
@@ -241,8 +237,8 @@ pub struct SwarmPullRequest {
     pub url: Option<String>,
 }
 
-/// How a swarm's work goes to GitHub: one pull request of the swarm's branch, or one per landed
-/// task, each against the task landed before it.
+/// One pull request of the swarm's branch, or one per landed task, each
+/// against the task landed before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PublishMode {
@@ -259,7 +255,6 @@ pub struct SwarmOpenedPullRequest {
     pub url: Option<String>,
 }
 
-/// The pull requests one publish opened, and the repositories it could not.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmPublishOutcome {
@@ -272,7 +267,6 @@ pub struct SwarmPublishOutcome {
     pub behind: bool,
 }
 
-/// One swarm with its plan, its runs and its merge queue.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmDetail {
@@ -339,8 +333,8 @@ pub struct TaskCommit {
     pub repository: Option<String>,
 }
 
-/// What the drawer asks for when a node is opened: its history, its worker attempts and
-/// the commits made for it.
+/// What the drawer asks for when a node opens: its history, worker attempts
+/// and commits.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TaskDetail {
     #[serde(default)]
@@ -358,8 +352,8 @@ pub struct MessageReceipt {
     pub live: bool,
 }
 
-/// What a new swarm is made from. Absent agents are the install's own Swarm Planner and
-/// Swarm Worker.
+/// What a new swarm is made from. Absent agents are the install's own Swarm
+/// Planner and Swarm Worker.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSwarm {
@@ -428,7 +422,6 @@ impl Client {
         self.get(&format!("/api/swarms/{}", encode(swarm_id)))
     }
 
-    /// One node's history, worker attempts and commits.
     pub fn swarm_task(&self, swarm_id: &str, task_id: &str) -> Result<TaskDetail> {
         self.get(&format!("/api/swarms/{}/tasks/{}", encode(swarm_id), encode(task_id)))
     }
@@ -451,13 +444,12 @@ impl Client {
         self.swarm_action(swarm_id, "pause")
     }
 
-    /// Stops the swarm for good, agents included.
     pub fn cancel_swarm(&self, swarm_id: &str) -> Result<()> {
         self.swarm_action(swarm_id, "cancel")
     }
 
-    /// Opens the swarm's pull requests. The server does the work in the request, and a publish
-    /// cut off midway is finished by the next one.
+    /// Opens the swarm's pull requests. The server works in the request, and
+    /// a publish cut off midway is finished by the next one.
     pub fn publish_swarm(&self, swarm_id: &str, mode: PublishMode) -> Result<SwarmPublishOutcome> {
         self.post(&format!("/api/swarms/{}/publish", encode(swarm_id)), Some(&serde_json::json!({ "mode": mode })))
     }
@@ -484,8 +476,8 @@ impl Client {
         self.task_action(swarm_id, task_id, "done", None)
     }
 
-    /// `fresh` starts the task over in a new sandbox from the swarm's branch ("Retry task");
-    /// otherwise it continues in the same sandbox on the same branch.
+    /// `fresh` starts the task over in a new sandbox from the swarm's branch
+    /// ("Retry task"). Otherwise it continues in the same sandbox and branch.
     pub fn retry_swarm_task(&self, swarm_id: &str, task_id: &str, fresh: bool) -> Result<()> {
         let body = if fresh { serde_json::json!({ "fresh": true }) } else { serde_json::json!({}) };
         self.task_action(swarm_id, task_id, "retry", Some(&body))
@@ -495,7 +487,6 @@ impl Client {
         self.task_action(swarm_id, task_id, "landing/retry", None)
     }
 
-    /// Withdraws the task and everything under it.
     pub fn cancel_swarm_task(&self, swarm_id: &str, task_id: &str) -> Result<()> {
         self.task_action(swarm_id, task_id, "cancel", None)
     }
@@ -512,7 +503,6 @@ impl Client {
         self.post(&format!("/api/swarms/{}/messages", encode(swarm_id)), Some(&Body { text, task_id }))
     }
 
-    /// Follows one swarm on its own thread until the handle is dropped.
     pub fn stream_swarm(&self, swarm_id: &str, on_update: impl FnMut(SwarmUpdate) + Send + 'static) -> Result<StreamHandle> {
         let consumer = SwarmConsumer { path: format!("/api/swarms/{}/events", encode(swarm_id)), on_update: Box::new(on_update) };
         stream::spawn(self, consumer, "bento-swarm-stream")

@@ -43,7 +43,6 @@ async function sh(script: string, cwd: string): Promise<Ran> {
   }
 }
 
-/** Runs the steps the way a driver does, one at a time, stopping at the first that fails. */
 async function runSteps(steps: CheckoutStep[], cwd: string): Promise<{ ran: Ran[]; failed?: { step: CheckoutStep; ran: Ran } }> {
   const ran: Ran[] = [];
   for (const step of steps) {
@@ -130,12 +129,8 @@ test("a step that did not exit is the machine's, whatever came before it", () =>
 });
 
 /**
- * A card whose machine was released after it sat idle is made again on
- * the branch Bento pushed for it. The seed is the base branch, as for
- * every hosted card; the start bundle is the card's own branch read
- * back from GitHub (`branch ^base`), and the run's branch is that same
- * branch, so the new checkout must land on its saved head, not on a
- * fresh branch cut from the base.
+ * The start bundle is the card's own branch read back from GitHub, so the
+ * checkout must land on its saved head, not a fresh branch cut from the base.
  */
 test("a card's saved branch comes back as the run's own branch on a new seeded machine", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bento-checkout-restore-"));

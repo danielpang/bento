@@ -22,8 +22,8 @@ pub fn board(s: &State, t: &Tokens) -> El {
     let n = s.lanes.len() as f32;
     let content = n * LANE_W + (n - 1.0).max(0.0) * LANE_GAP + 2.0 * BOARD_PAD;
     let overflows = s.board_w > 0.0 && content > s.board_w + 0.5;
-    // Lanes past the edge fade out rather than end in a hard cut; the last lane gets room to
-    // scroll clear of the fade.
+    // Lanes past the edge fade out. The last lane gets room to scroll clear
+    // of the fade.
     let pad_right = if overflows { BOARD_PAD + EDGE_FADE } else { BOARD_PAD };
     let lanes = s
         .lanes
@@ -58,8 +58,7 @@ fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
 fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let id = c.id.clone();
     let selected = s.selected.as_deref() == Some(&c.id);
-    // Running and gated cards say so with metal, a failed one with its pill; a finished one's
-    // border agrees. VoiceOver hears the state with the title.
+    // Running and gated cards say so with metal, a failed one with its pill.
     let edge = match c.status {
         Status::Failed => t.failed.mix(t.panel, 0.45),
         Status::Succeeded => t.succeeded.mix(t.panel, 0.45),
@@ -86,8 +85,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         Status::Gated => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
         _ => {}
     }
-    // The title and a status in words. The agent's latest line used to sit under the title,
-    // which was noise on a board read at a glance: the drawer is where to read what it said.
+    // The title and a status in words. What the agent said is in the drawer.
     card = card.child(label(c.title.clone(), 13.0, 500.0, t.text).wrap());
     let mut foot = row().w_full().gap(8.0).center_y();
     let pill_status = if asks { Status::Gated } else { c.status };
@@ -115,8 +113,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     card.child(foot)
 }
 
-/// The status a card says in words: whether its agent is running, waiting on a person (an
-/// answer, or a review before the card moves on), failed or done, or has not started.
+/// The card's status in words.
 pub fn pill_word(st: Status, has_run: bool, asks: bool) -> &'static str {
     match st {
         _ if asks => "Waiting for input",
@@ -129,8 +126,7 @@ pub fn pill_word(st: Status, has_run: bool, asks: bool) -> &'static str {
     }
 }
 
-/// What VoiceOver reads for a card: its title and its state, which the board shows by colour
-/// and metal as much as by words.
+/// What VoiceOver reads for a card: its title and its state.
 pub fn spoken(c: &Card, asks: bool) -> String {
     let state = match c.status {
         _ if asks => "waiting for your answer",
@@ -157,7 +153,6 @@ fn pill(word: &str, st: Status, t: &Tokens) -> El {
         .child(label(word.to_owned(), 11.0, 450.0, t.dim))
 }
 
-/// The card's pull request: a link when its address is known.
 fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {
     let chip = label(format!("PR #{number}"), 11.0, 500.0, t.dim).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("pr-chip");
     match url {

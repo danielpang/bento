@@ -6,7 +6,7 @@ import { BentoClient, type Feature, type Project } from "@bento/api-client";
 import { Workbench, type WorkbenchPage } from "./Workbench.js";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
-// Ink's first render waits for Yoga and effects. Do not send keys before it is ready.
+// Ink's first render waits for Yoga and effects, so wait before sending keys.
 async function ready(ui: ReturnType<typeof render>, expected: RegExp = /\S/) {
   const deadline = Date.now() + 5000;
   while (!expected.test(ui.lastFrame() ?? "") || /^(Loading|Working)…$/.test((ui.lastFrame() ?? "").trim())) {

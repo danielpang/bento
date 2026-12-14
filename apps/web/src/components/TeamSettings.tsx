@@ -21,28 +21,18 @@ interface Invitation {
   status: string;
 }
 
-/**
- * Whether a member holds the owner role.
- *
- * Roles arrive as a comma separated string, so this parses the way the
- * server does rather than comparing the whole field: a member who is
- * "owner,admin" is an owner, and `role === "owner"` would miss them.
- */
+/** Whether a member is an owner. Roles are comma separated ("owner,admin"). */
 function isOwner(member: Member): boolean {
   return member.role.split(",").map((r) => r.trim()).includes("owner");
 }
 
-/** What each role may do, since the bare word does not say. */
 const ROLES = [
   { id: "member", label: "Member", help: "Uses the boards: runs agents, approves cards." },
   { id: "admin", label: "Admin", help: "Everything a member can do, plus invites and credentials." },
   { id: "owner", label: "Owner", help: "Full control, including removing members and the organization itself." },
 ] as const;
 
-/**
- * Organizations and who is in them. A team shares one board, so this is
- * where you create the team, invite people, and change what they can do.
- */
+/** Organizations and their members: create a team, invite people, change roles. */
 export function TeamSettings({ client }: { client: BentoClient }) {
   const toast = useToast();
   const { data: organizations, isPending: orgsPending } = useListOrganizations();
@@ -54,26 +44,14 @@ export function TeamSettings({ client }: { client: BentoClient }) {
   const [newOrgName, setNewOrgName] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  /**
-   * Whether the member list failed to load, which is not the same as an
-   * organization of one. "Just you so far" on a failed fetch is a claim
-   * about the team rather than about the request.
-   */
+  /** Whether the member list failed to load, which is not an organization of one. */
   const [membersFailed, setMembersFailed] = useState(false);
 
-  /**
-   * Everyone holding the owner role. An organization must keep one, so
-   * the last of them cannot be removed and the row says so rather than
-   * offering a button the server will refuse.
-   */
+  /** Everyone holding the owner role; the last one cannot be removed. */
   const owners = (members ?? []).filter(isOwner);
   const [removingMember, setRemovingMember] = useState<Member | null>(null);
   const [promoting, setPromoting] = useState<{ member: Member; role: string } | null>(null);
-  /**
-   * The pending invitation, held while the cost of the seat is
-   * confirmed. Null on a deployment without billing, where the invite
-   * goes straight out: there is nothing to warn anybody about.
-   */
+  /** The invitation awaiting seat-cost confirmation. Null without billing. */
   const [confirmingInvite, setConfirmingInvite] = useState<string | null>(null);
 
   const activeId = active?.id ?? null;
@@ -97,12 +75,7 @@ export function TeamSettings({ client }: { client: BentoClient }) {
     void loadMembers().catch(() => setMembersFailed(true));
   }, [activeId]);
 
-  /**
-   * Sends the invitation, whether or not a confirmation preceded it.
-   * The organization is checked here rather than trusted from the
-   * caller: this used to sit inside a block that had already proved
-   * there was one.
-   */
+  /** Sends the invitation; checks the organization itself. */
   function sendInvite(email: string) {
     const organizationId = activeId;
     if (!organizationId) return;
@@ -134,7 +107,6 @@ export function TeamSettings({ client }: { client: BentoClient }) {
       await loadMembers().catch(() => setMembersFailed(true));
       after?.();
     } catch (err) {
-      // A thrown await here used to leave the whole panel disabled.
       toast.fail(err);
     } finally {
       setBusy(false);
@@ -145,21 +117,12 @@ export function TeamSettings({ client }: { client: BentoClient }) {
     <>
         <section className="section settings-card">
           <h3 className="settings-title">Organization</h3>
-          {/*
-            Said plainly because the control below is not a preference.
-            Everything a board is made of belongs to one organization, so
-            the picker swaps the whole workspace: a person who reads it
-            as "which name appears at the top" switches and finds an
-            empty board with none of their agents or keys.
-          */}
+          {/* The picker swaps the whole workspace: board, agents and keys. */}
           <p className="muted">
             Boards, cards, agents, members, and stored credentials all belong to an organization.
             Switching changes which of them you see.
           </p>
-          {/* Errors and confirmations sit inside the card that caused
-              them. At the top of a scrolling drawer, a key saved at the
-              bottom reported success off screen, and a refusal looked
-              exactly like a success. */}
+          {/* Errors and confirmations sit inside the card that caused them. */}
           {notice && <p className="muted">{notice}</p>}
           {orgsPending ? (
             <ListRowsSkeleton rows={2} />
@@ -204,9 +167,8 @@ export function TeamSettings({ client }: { client: BentoClient }) {
               onClick={() =>
                 act(async () => {
                   const name = newOrgName.trim();
-                  // Slugs are unique across the whole instance, so a
-                  // common name can collide with another team's. Retry
-                  // with a suffix rather than making the user rename.
+                  // Slugs are unique across the instance, so retry a
+                  // collision with a suffix.
                   let created = await authClient.organization.create({ name, slug: slugify(name) });
                   if (created.error) {
                     created = await authClient.organization.create({
@@ -252,9 +214,8 @@ export function TeamSettings({ client }: { client: BentoClient }) {
                     aria-label={`Role for ${m.user.name || m.user.email}`}
                     onChange={(e) => {
                       const role = e.target.value;
-                      // Owner is the one role that can remove everyone
-                      // else, so granting it asks first. The rest apply
-                      // straight away, the way a role picker reads.
+                      // Granting owner asks first: it can remove everyone
+                      // else.
                       if (role === "owner") return setPromoting({ member: m, role });
                       void act(
                         () =>
@@ -273,13 +234,8 @@ export function TeamSettings({ client }: { client: BentoClient }) {
                       </option>
                     ))}
                   </select>
-                  {/*
-                    An organization has to keep an owner, and the server
-                    refuses to remove the last one. Offering the button
-                    anyway would promise "they lose access immediately"
-                    for something that can only end in an error, so the
-                    row says why instead.
-                  */}
+                  {/* The server refuses to remove the last owner, so the row
+                      says why. */}
                   <span className="member-action">
                     {isOwner(m) && owners.length <= 1 ? (
                       <span className="muted" title="An organization must keep an owner. Make someone else an owner first.">
@@ -299,8 +255,7 @@ export function TeamSettings({ client }: { client: BentoClient }) {
               ))}
               <p className="muted">{ROLES.map((role) => `${role.label}: ${role.help}`).join(" ")}</p>
 
-              {/* Inviting lives with the roster it grows: as its own
-                  card further down, the two read as unrelated. */}
+              {/* Inviting lives with the roster it grows. */}
               <h4 className="field-heading">Invite a teammate</h4>
               <div className="actions">
                 <input
@@ -329,10 +284,7 @@ export function TeamSettings({ client }: { client: BentoClient }) {
                   onClick={() => {
                     const email = inviteEmail.trim();
                     if (!email) return;
-                    // A seat that costs money gets confirmed first. On
-                    // Free, or on a deployment with no billing at all,
-                    // there is nothing to confirm and the extra click
-                    // would just be in the way.
+                    // A seat that costs money is confirmed first.
                     if (inviteCost) return setConfirmingInvite(email);
                     void sendInvite(email);
                   }}
@@ -370,14 +322,8 @@ export function TeamSettings({ client }: { client: BentoClient }) {
             <NetworkPolicyCard client={client} />
             <TeamBetaCard client={client} />
 
-            {/*
-              Agent credentials belong to the organization, not the
-              server: without them the operator's own key would end up
-              inside every tenant's sandbox. They are entered under
-              Agents, which is the one door for them in every mode; a
-              second copy here drifted from that one and showed neither
-              which providers were set nor what was missing.
-            */}
+            {/* Agent credentials belong to the organization and are entered
+                under Agents. */}
             <section className="section settings-card">
               <h3 className="settings-title">Agent credentials</h3>
               <p className="muted">
@@ -448,18 +394,9 @@ export function TeamSettings({ client }: { client: BentoClient }) {
 }
 
 /**
- * Whether this team's agents may reach the internet, and which sites
- * they still may when they cannot.
- *
- * Opt in, and fail closed: an agent can read anything its sandbox can,
- * so a team handling sensitive code may want its runs to have no route
- * out at all. The deployment has to provide that network, and the
- * control says so rather than offering a switch that quietly does
- * nothing. The allowlist is offered only where the lock runs on Modal,
- * the one sandbox that takes a list per run. The server puts each team
- * MCP server's endpoint on the list when the lock goes on or the server
- * is enabled, and the card says so: what the field shows is what a run
- * may reach, and removing an endpoint here removes it from every run.
+ * The team's network lock and its allowlist. Opt in, fail closed. The
+ * allowlist is offered only where the lock runs on Modal; removing an MCP
+ * endpoint here removes it from every run.
  */
 function NetworkPolicyCard({ client }: { client: BentoClient }) {
   const toast = useToast();
@@ -561,12 +498,7 @@ function NetworkPolicyCard({ client }: { client: BentoClient }) {
   );
 }
 
-/**
- * Whether this team's members may turn on beta features. Allowing it
- * turns nothing on by itself: each member still chooses in Settings,
- * Account. The console's own answer is fetched again after a change,
- * since the person changing it is a member too.
- */
+/** Whether members may turn on beta features; each still opts in under Account. */
 function TeamBetaCard({ client }: { client: BentoClient }) {
   const toast = useToast();
   const setBetaTesters = useSetBetaTesters();

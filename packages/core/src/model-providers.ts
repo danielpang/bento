@@ -1,26 +1,16 @@
 /**
- * The model APIs an agent's keys are for: where each key goes when the
- * organization has not set a base URL, how Bento's model proxy reaches
- * it instead, and which of its endpoints the proxy will call.
- *
- * One table for every reader. A restricted Modal sandbox allowlists
- * these hosts or it does not start (the server's modal-hosts.ts), the
- * model proxy takes its upstreams and endpoints from here, and the
- * adapters that route a provider through a base URL of their own
- * (opencode, pi) key their provider ids off these entries, so none of
- * them can disagree about where a provider lives or what it is called.
+ * The model APIs an agent's keys are for. One table for the Modal allowlist
+ * (modal-hosts.ts), the model proxy's upstreams and endpoints, and adapter
+ * provider ids.
  */
 
 /** How the real key travels to the provider once the proxy swaps it in. */
 export type ModelProxyAuth = "x-api-key" | "bearer" | "x-goog-api-key";
 
 /**
- * One endpoint the proxy will call for a provider: a method, and a path
- * as the client sends it after `/api/model-proxy/<segment>`. `{id}`
- * stands for one path segment naming a model (letters, digits, dots,
- * dashes, underscores, @), never a dot segment or anything encoded.
- * WEBSOCKET is an upgrade request, which the proxy answers with 426
- * so the client falls back to HTTP (Codex opens each turn with one).
+ * An endpoint the proxy will call: method and path after
+ * `/api/model-proxy/<segment>`. `{id}` is one model segment, never dotted or
+ * encoded. A WEBSOCKET upgrade gets 426 so the client falls back to HTTP.
  */
 export interface ModelEndpoint {
   method: "GET" | "POST" | "WEBSOCKET";
@@ -30,37 +20,24 @@ export interface ModelEndpoint {
 export interface ModelProxyRoute {
   /** The path segment: `/api/model-proxy/<segment>/...`. */
   segment: string;
-  /**
-   * The variable the sandbox is given the proxy's address in, which
-   * the adapter reads (or the CLI itself does) as that provider's base
-   * URL.
-   */
+  /** The variable that carries the proxy's address, read as the provider's base URL. */
   baseUrlEnv: string;
   /**
-   * Where the proxy sends a request when the organization saved no base
-   * URL. In the shape the base URL variable has for that provider, so
-   * an organization's saved value takes its place exactly: OpenAI's
-   * includes /v1 because OPENAI_BASE_URL does, Anthropic's does not
-   * because ANTHROPIC_BASE_URL does not. A provider with no saved base
-   * URL of its own (OpenRouter, Vercel AI Gateway) is the bare origin,
-   * and each adapter adds the path its client expects.
+   * The default upstream, shaped like that provider's base URL variable
+   * (OpenAI's has /v1, Anthropic's does not). With no such variable it is the
+   * bare origin.
    */
   upstream: string;
   auth: ModelProxyAuth;
   /**
-   * The inference endpoints the proxy calls with the organization's key:
-   * completions, token counting and model listings, as the CLIs were
-   * seen to send them. Anything else (files, fine tuning, batches,
-   * account and admin APIs) is refused, because the token would
-   * otherwise spend the key on the provider's whole API. A CLI that
-   * starts calling a new endpoint is refused and reported to error
-   * tracking, which is how this list learns about it.
+   * Inference endpoints the CLIs were seen to send. Anything else (files,
+   * fine tuning, admin) is refused and reported, so a token cannot spend the
+   * key on the whole API.
    */
   endpoints: readonly ModelEndpoint[];
 }
 
 export interface ModelProvider {
-  /** The stored secret holding the key. */
   key: string;
   /** The stored secret that points the key elsewhere, when the provider has one. */
   baseUrlKey?: string;
@@ -111,14 +88,12 @@ export const MODEL_PROVIDERS: readonly ModelProvider[] = [
       baseUrlEnv: "ANTHROPIC_BASE_URL",
       upstream: "https://api.anthropic.com",
       auth: "x-api-key",
-      // Claude Code, pi and opencode all send /v1/messages (Claude Code
-      // with ?beta=true, which the query carries).
+      // Claude Code adds ?beta=true, carried in the query.
       endpoints: [...anthropicMessages(""), get("/v1/models"), get("/v1/models/{id}")],
     },
   },
   { key: "ANTHROPIC_AUTH_TOKEN", baseUrlKey: "ANTHROPIC_BASE_URL", hosts: ["https://api.anthropic.com"] },
-  // A subscription login, valid only at Anthropic's own API: not a key
-  // the organization pays for per token, and not something to proxy.
+  // A subscription login, valid only at Anthropic's own API. Not proxied.
   { key: "CLAUDE_CODE_OAUTH_TOKEN", baseUrlKey: "ANTHROPIC_BASE_URL", hosts: ["https://api.anthropic.com"] },
   {
     key: "OPENAI_API_KEY",
@@ -129,9 +104,8 @@ export const MODEL_PROVIDERS: readonly ModelProvider[] = [
       baseUrlEnv: "OPENAI_BASE_URL",
       upstream: "https://api.openai.com/v1",
       auth: "bearer",
-      // Codex asks for a WebSocket on /responses first, then posts there;
-      // its remote compaction posts to /responses/compact. pi and
-      // opencode post to /responses.
+      // Codex tries a WebSocket on /responses, then posts there and to
+      // /responses/compact.
       endpoints: [
         websocket("/responses"),
         post("/responses"),
@@ -240,12 +214,10 @@ export const MODEL_PROXY_PATH = "/api/model-proxy";
 
 export type ProxiedModelProvider = ModelProvider & { proxy: ModelProxyRoute };
 
-/** The provider a key belongs to. */
 export function modelProviderForKey(key: string): ModelProvider | undefined {
   return MODEL_PROVIDERS.find((provider) => provider.key === key);
 }
 
-/** The proxied provider a path segment names, or undefined. */
 export function modelProviderForSegment(segment: string): ProxiedModelProvider | undefined {
   return MODEL_PROVIDERS.find((provider): provider is ProxiedModelProvider => provider.proxy?.segment === segment);
 }
@@ -268,10 +240,8 @@ function endpointPattern(endpoint: ModelEndpoint): RegExp {
 }
 
 /**
- * Whether the proxy calls this endpoint for this provider. `path` is
- * the request's path after the provider segment, exactly as the client
- * sent it (still percent encoded, no query); `method` is the request's,
- * or WEBSOCKET for an upgrade.
+ * `path` is what follows the provider segment, as sent (percent encoded, no
+ * query). `method` is WEBSOCKET for an upgrade.
  */
 export function modelEndpointAllowed(route: ModelProxyRoute, method: string, path: string): boolean {
   const asked = method.toUpperCase();

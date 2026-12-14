@@ -5,37 +5,16 @@ import { organizationPolicies } from "@bento/db";
 import type { AppContext } from "./context.js";
 
 /**
- * Machine settings that outlive a launch.
- *
- * `BENTO_SHARE_AGENT_AUTH` started as a launch flag, which is fine when
- * you type `bento --share-agent-auth` but not when you turn it on from
- * a setup screen: the server is already running, so nothing would
- * change until the next launch, and the person would reasonably think
- * it had. Stored here, the setting is read per run instead.
- *
- * Local mode only, deliberately. In multi mode there is no such thing
- * as "the machine's own logins" worth sharing: the operator's logins
- * must never reach a tenant's sandbox, so nothing here is ever
- * consulted there.
- *
- * An explicit environment variable pins the setting. The CLI flag
- * instead saves an initial choice that can still be edited in Settings.
+ * Machine settings, read per run. Local mode only: an operator's logins must
+ * never reach a tenant's sandbox. An explicit environment variable pins the
+ * setting.
  */
 export interface MachineSettings {
-  /** Share this machine's agent logins with sandboxes. */
   shareAgentAuth: boolean;
-  /**
-   * Who agent commits are attributed to. A container has no global git
-   * config to read, so without these the sandbox image's own identity
-   * is used and the work arrives as "Bento Agent". Empty means unset.
-   */
+  /** Who agent commits are attributed to. Empty means unset. */
   gitAuthorName: string;
   gitAuthorEmail: string;
-  /**
-   * Whether Bento's own stage write-ups ride along into pull requests.
-   * Local mode's half of the setting; multi mode keeps it per
-   * organization, in organization_policies.
-   */
+  /** Whether stage write-ups go into pull requests (local mode's setting). */
   includeStageNotesInPr: boolean;
 }
 
@@ -58,7 +37,6 @@ export async function readSettings(ctx: SettingsContext): Promise<MachineSetting
       includeStageNotesInPr: parsed.includeStageNotesInPr === true,
     };
   } catch {
-    // Absent or unreadable means never configured, which is the default.
     return { ...DEFAULTS };
   }
 }
@@ -76,25 +54,14 @@ export async function applyInitialAgentAuthSharing(ctx: SettingsContext, sharing
   ctx.env.BENTO_SHARE_AGENT_AUTH = undefined;
 }
 
-/**
- * Whether to share this machine's agent logins with a sandbox.
- *
- * Multi mode is always false. Otherwise an explicit environment
- * variable wins, and the stored setting decides when there is none.
- */
+/** Never in multi mode. Otherwise the environment variable wins, then the setting. */
 export async function shouldShareAgentAuth(ctx: AppContext): Promise<boolean> {
   if (ctx.env.BENTO_MODE === "multi") return false;
   if (ctx.env.BENTO_SHARE_AGENT_AUTH !== undefined) return ctx.env.BENTO_SHARE_AGENT_AUTH;
   return (await readSettings(ctx)).shareAgentAuth;
 }
 
-/**
- * Whether a pull request carries Bento's own stage write-ups.
- *
- * One question, two homes, because the thing it belongs to differs by
- * mode: a shared server settles it per organization, and a local
- * install has no organization to settle it on. Both default to no.
- */
+/** Per organization on a shared server, a machine setting locally. */
 export async function shouldIncludeStageNotes(
   ctx: AppContext,
   organizationId: string | null,

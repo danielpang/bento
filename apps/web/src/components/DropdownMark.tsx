@@ -1,14 +1,7 @@
 /**
- * The mark on every control that opens a list to choose from.
- *
- * A pair of chevrons, one up and one down, rather than a single arrow
- * pointing down: the control opens a list in place and the current
- * value sits in the middle of it, and the console used four different
- * down arrows (a filled triangle, a rotated border, two stroked
- * chevrons) for what is one kind of control.
- *
- * Native selects draw the same two paths as a background image in
- * styles.css, so the geometry here and there has to change together.
+ * The up and down chevrons on every control that opens a list. Native selects
+ * draw the same two paths as a background image in styles.css, so both must
+ * change together.
  */
 export function DropdownMark() {
   return (

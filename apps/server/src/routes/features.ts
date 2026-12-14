@@ -74,18 +74,11 @@ const createFeature = z.object({
   projectId: z.string().uuid(),
   title: z.string().min(1),
   description: z.string().default(""),
-  /**
-   * The card this one was split out of. Optional and rare: it is how a
-   * person, the TUI, or the agent-facing MCP tool files one part of a
-   * task that was judged too large for a single branch.
-   */
+  /** The card this one was split out of. */
   parentId: z.string().uuid().optional(),
 });
 
-/**
- * The card's own log, with the person who moved it when a person did.
- * The join is here so every history reader names them the same way.
- */
+/** The card's log with who moved it, joined here so every reader agrees. */
 function featureHistory(c: Parameters<typeof db>[0], ctx: AppContext, featureId: string) {
   return db(c, ctx)
     .select({
@@ -99,14 +92,7 @@ function featureHistory(c: Parameters<typeof db>[0], ctx: AppContext, featureId:
     .orderBy(asc(featureEvents.at));
 }
 
-/**
- * Attaches the first pull request's URL to each card.
- *
- * `features.pr_number` alone gave clients an identifier with no route
- * to the thing it names, so the only clickable link lived in a run's
- * transcript and disappeared with it. The number keeps mirroring the
- * first repository's; this is that same row's address.
- */
+/** Attaches to each card the URL of the row `features.pr_number` mirrors. */
 async function withPullRequestUrls<T extends { id: string; prNumber: number | null }>(
   c: Parameters<typeof db>[0],
   ctx: AppContext,
@@ -120,16 +106,9 @@ async function withPullRequestUrls<T extends { id: string; prNumber: number | nu
     .where(inArray(featurePullRequests.featureId, wanted))
     .orderBy(asc(featurePullRequests.createdAt));
   /**
-   * Matched on the number the card mirrors, not on the oldest row. A
-   * card keeps a row per branch it has published from, so "the first
-   * one" is the pull request of a branch it may have left behind, and
-   * the link under a card has to be the link to the number beside it.
-   *
-   * First match wins, and the oldest row is still the fallback. Pull
-   * request numbers are per repository, so a card spanning two can
-   * hold two rows numbered the same and only the earlier one is the
-   * mirrored repository's; and a number that matches no row at all
-   * (linked by hand) kept its link before this and keeps it now.
+   * Matched on the number the card mirrors: a card keeps a row per branch it
+   * published from. First match wins (numbers are per repository), and the
+   * oldest row is the fallback for a number linked by hand.
    */
   const byNumber = new Map<string, string>();
   const oldest = new Map<string, string>();
@@ -147,11 +126,7 @@ function repoNameFromUrl(repoUrl: string): string {
   return repoUrl.replace(/\.git$/, "").split("/").slice(-2).join("/") || repoUrl;
 }
 
-/**
- * What every door without a GitHub connection says, once. Two routes
- * refusing with two drifting copies of these instructions is how one of
- * them ends up pointing at a Settings panel that moved.
- */
+/** What every door without a GitHub connection says, kept in one place. */
 const GITHUB_NOT_CONNECTED =
   "no GitHub connection is configured. Save a GitHub token under Settings, GitHub, or install the GitHub App, then try again.";
 
@@ -161,11 +136,9 @@ interface PullRequestMergeRow {
   url: string;
   defaultBranch: string;
   /**
-   * "conflicted" is the only state that asks for anything; it also
-   * implies the pull request is still open, because a closed or merged
-   * one answers "unknown". "unknown" covers everything that cannot be
-   * read: no GitHub connection, a non-GitHub remote, GitHub still
-   * computing mergeability, or the API refusing the read.
+   * "conflicted" implies the pull request is still open. "unknown" is
+   * anything unreadable: no GitHub connection, a non-GitHub remote,
+   * mergeability still computing, a refused read.
    */
   state: "clean" | "conflicted" | "unknown";
 }
@@ -174,29 +147,17 @@ interface PullRequestCheckRow {
   name: string;
   number: number;
   url: string;
-  /**
-   * "failed" when GitHub reports at least one failing check on the pull
-   * request head. "pending" when checks are still running. "passed" when
-   * every check succeeded or none are configured. "unknown" covers every
-   * unreadable case, same as merge-status.
-   */
+  /** "passed" also when no checks are configured. "unknown" is anything unreadable. */
   state: "passed" | "pending" | "failed" | "unknown";
 }
 
 /**
- * A slow GitHub answer must not hold this request open indefinitely:
- * in multi mode the whole handler runs inside the tenant transaction,
- * so every second spent waiting is a pooled connection doing nothing.
- * Past the bound the state is "unknown", which the caller already
- * treats as "ask again later".
+ * In multi mode a slow GitHub answer holds a pooled connection inside the
+ * tenant transaction. Past this bound the state is "unknown".
  */
 const MERGE_STATE_TIMEOUT_MS = 8000;
 
-/**
- * Asks GitHub where each pull request stands against its base. One
- * failing read does not spoil the others: a card spanning several
- * repositories still learns about the conflicts GitHub could report.
- */
+/** One failing read does not spoil the others. */
 async function readMergeStates(
   connection: (GitHubClient & GitHubPublisher) | undefined,
   rows: FeaturePullRequestTarget[],
@@ -226,20 +187,11 @@ async function readMergeStates(
 interface PullRequestStateRow {
   number: number;
   url: string;
-  /**
-   * "merged" only when GitHub says the branch landed. "closed" is a
-   * pull request someone closed without merging, whose work never
-   * shipped, so the two are never shown as the same thing. "unknown"
-   * covers every unreadable case, same as merge-status.
-   */
+  /** "closed" means closed without merging. "unknown" is anything unreadable. */
   state: "merged" | "open" | "closed" | "unknown";
 }
 
-/**
- * Asks GitHub how each pull request ended. One failing read does not
- * spoil the others, and a card with no GitHub connection still lists
- * what it opened, marked unknown.
- */
+/** One failing read does not spoil the others. */
 async function readPullRequestStates(
   connection: (GitHubClient & GitHubPublisher) | undefined,
   rows: FeaturePullRequestRecord[],
@@ -261,10 +213,7 @@ async function readPullRequestStates(
   );
 }
 
-/**
- * Asks GitHub how CI checks on each pull request head are doing. One
- * failing read does not spoil the others.
- */
+/** One failing read does not spoil the others. */
 async function readCheckStates(
   connection: (GitHubClient & GitHubPublisher) | undefined,
   rows: FeaturePullRequestTarget[],
@@ -306,11 +255,8 @@ async function boundedRead<T>(work: Promise<T>): Promise<T> {
 }
 
 /**
- * Carries a failed sandbox destroy out of the delete's transaction.
- *
- * Thrown rather than returned because the transaction has to roll back
- * with it: a card whose row is gone while its machine keeps running is
- * a billed sandbox no query in this product can find again.
+ * Thrown so the delete rolls back: a deleted card with a running machine is a
+ * billed sandbox nothing can find.
  */
 class SandboxDestroyFailed extends Error {
   /** A missing driver will fail the same way on every retry. */
@@ -322,11 +268,7 @@ class SandboxDestroyFailed extends Error {
   }
 }
 
-/**
- * How many of a finished run's last events the conversation route
- * returns per run. Enough for a whole ordinary run; a long one shows
- * its tail and offers the rest on demand.
- */
+/** Events returned per finished run by the conversation route: the tail. */
 export const CONVERSATION_EVENTS_PER_RUN = 200;
 
 export function featureRoutes(ctx: AppContext) {
@@ -347,10 +289,9 @@ export function featureRoutes(ctx: AppContext) {
         .where(eq(pipelines.projectId, body.projectId));
       if (!pipeline) return c.json({ error: "project has no pipeline" }, 400);
       /**
-       * The parent has to be one the caller can already see, in this
-       * same project, and not at the bottom of a chain of splits. The
-       * access check comes first and answers the same 404 a bad id
-       * would, so naming another tenant's card teaches nothing.
+       * The parent must be visible to the caller, in this project, and not
+       * deep in a chain of splits. The access check comes first, with the
+       * usual 404.
        */
       if (body.parentId) {
         const parent = await getAccessibleFeature(ctx, c, body.parentId);
@@ -372,12 +313,8 @@ export function featureRoutes(ctx: AppContext) {
         })
         .returning();
       if (!feature) return c.json({ error: "something went wrong saving the card; try again" }, 500);
-      // Mirror the card into Linear when the workspace wants that.
-      // Queued, so a slow or failing Linear API never keeps the card
-      // from reaching the board, and queued after the commit, so the
-      // worker cannot look for this card before it exists. The metric
-      // waits for the commit for the same reason: an event counted for
-      // a card whose transaction rolled back is a card that never was.
+      // Mirror the card into Linear. Queued so a slow Linear never blocks the
+      // card, and after the commit (like the metric) so the card exists.
       const createdBy = actor(c);
       deferAfterCommit(c, async () => {
         ctx.analytics?.capture({
@@ -393,42 +330,22 @@ export function featureRoutes(ctx: AppContext) {
     .get("/:id", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      // Newest first: the run someone opens this card for is almost
-      // always the latest one, so it must not hide below a scroll.
       const runs = await db(c, ctx)
         .select()
         .from(agentRuns)
         .where(eq(agentRuns.featureId, feature.id))
         .orderBy(desc(agentRuns.queuedAt));
       const [withUrl] = await withPullRequestUrls(c, ctx, [feature]);
-      /**
-       * All of them, not just the first. A card spanning a frontend and
-       * a backend has a pull request in each and is only finished when
-       * both are, so the drawer has to be able to list them; the
-       * feature's own prUrl is the first one, which is what the board's
-       * single link uses.
-       */
+      /** All of them: a card spanning repositories has a pull request in each. */
       const pullRequests = await featurePullRequestTargets(db(c, ctx), feature);
-      /**
-       * And everything it opened before those, because a card that
-       * merges a branch and is asked for more opens another pull
-       * request on a new branch: what it has shipped is the list, and
-       * a card that showed only its live one looked like it had never
-       * shipped anything. Rows only, so opening a card still costs no
-       * GitHub round trip; whether each one merged comes from
-       * /pull-request-status.
-       */
+      /** And those on earlier branches. /pull-request-status says which merged. */
       const history = await featurePullRequestHistory(db(c, ctx), feature);
-      // Which runs are the next message of a conversation and not the
-      // start of one, so every console draws them the same way.
       const continued = continuedRunIds([...runs].reverse());
       return c.json({
         ...(withUrl ?? feature),
         runs: (await runsForCaller(ctx, c, runs)).map((run) => ({ ...run, continues: continued.has(run.id) })),
         pullRequests: pullRequests.map((pr) => ({
-          // A repository removed from the project leaves its pull
-          // request behind, so the name falls back to the address it
-          // was opened against rather than reading as unnamed.
+          // A removed repository's pull request is named by its address.
           name: pr.name ?? repoNameFromUrl(pr.repoUrl),
           number: pr.number,
           url: pr.url,
@@ -443,21 +360,9 @@ export function featureRoutes(ctx: AppContext) {
       });
     })
     /**
-     * Removes the card and everything Bento holds about it: its runs
-     * and their transcripts, its history, its gate checks, and the
-     * sandbox it was worked in. Recorded spend goes with the runs, so
-     * the project's total drops; the confirmation names the figure
-     * before anybody clicks it.
-     *
-     * What survives is the user's: the branch in every source
-     * repository, and any pull request opened from it. Bento stops
-     * tracking those, it does not close them.
-     *
-     * A card that spawned others is refused instead. The foreign key
-     * has no cascade on purpose: the parts of a split are ordinary
-     * cards with their own branches and pull requests, and one click
-     * on the card they came from must not take all of them. Delete or
-     * finish the children first.
+     * Removes the card with its runs, transcripts, history, gate checks and
+     * sandbox. The branch and pull requests survive untracked. A card that
+     * spawned others is refused: the foreign key deliberately has no cascade.
      */
     .delete("/:id", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -467,13 +372,7 @@ export function featureRoutes(ctx: AppContext) {
       await releaseHeldRuns(ctx, feature.id);
       const outcome = await db(c, ctx)
         .transaction(async (tx) => {
-          /**
-           * The same row lock startRunIfIdle takes, which is the whole
-           * concurrency story: a delete and a run start on one card
-           * serialize here, and whoever loses sees what the winner
-           * did. No row means another tab deleted it while this
-           * request was resolving access.
-           */
+          /** The row lock startRunIfIdle takes, so a delete and a run start serialize. */
           const [locked] = await tx
             .select({ id: features.id })
             .from(features)
@@ -481,10 +380,8 @@ export function featureRoutes(ctx: AppContext) {
             .for("update");
           if (!locked) return "gone" as const;
 
-          // After the lock, so a part filed in the same instant is
-          // counted rather than surfacing a foreign key violation as
-          // a 500. The console disables the button from the same fact;
-          // this is the door, not the hint.
+          // After the lock, so a part filed this instant is counted, not a
+          // 500.
           const children = await childCount(tx, feature.id);
           if (children > 0) return { refused: parentDeleteRefusal(children) };
 
@@ -493,19 +390,14 @@ export function featureRoutes(ctx: AppContext) {
             .from(agentRuns)
             .where(and(eq(agentRuns.featureId, feature.id), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
             .limit(1);
-          // Queued counts as working, which also means no run.execute
-          // job can name a run this delete is about to remove.
+          // Queued counts as working, so no job can name a run this delete
+          // removes.
           if (active) return "busy" as const;
 
           /**
-           * The machines go before the rows, and a failure here fails
-           * the request. A destroyed machine with its card still on
-           * the board is a retry; the other order leaves a metered
-           * sandbox nothing in the product can still name.
-           *
-           * Read whole, destroyed ones included: their rows have to go
-           * too, or the delete leaves exactly the pointerless row that
-           * is supposed to mean "a machine is adrift".
+           * The machines go before the rows, and a failure fails the request:
+           * the other order leaves a metered sandbox nothing can name.
+           * Destroyed rows are read too, so they go as well.
            */
           const owned = await tx.select().from(sandboxes).where(eq(sandboxes.featureId, feature.id));
           for (const sandbox of owned.filter((s) => s.status !== "destroyed")) {
@@ -529,34 +421,19 @@ export function featureRoutes(ctx: AppContext) {
             }
           }
 
-          // Local mode works the card in a worktree beside each
-          // repository. Removing one leaves the branch it had checked
-          // out exactly where it is, which is the promise this feature
-          // makes; anything uncommitted in it goes, same as the
-          // sandbox being thrown away. The workspace directory itself
-          // goes too: leftover node_modules are not a worktree and
-          // would otherwise sit around after the card is gone.
+          // Local mode: removing the worktree leaves the branch where it is.
+          // Uncommitted work goes, and so does the workspace directory.
           const repos = await tx.select().from(repositories).where(eq(repositories.projectId, feature.projectId));
           await ctx.worktrees.removeWorkspace(repos, feature.id);
 
-          // Runs (and their transcripts), gate checks, history and
-          // pull request links all cascade from this row.
+          // Runs, gate checks, history and pull request links cascade from
+          // this row.
           await tx.delete(features).where(eq(features.id, feature.id));
           /**
-           * The sandbox rows go last, and by id.
-           *
-           * Last because agent_runs.sandbox_id is "no action": deleting
-           * a sandbox while a run still points at it is a foreign key
-           * violation, and every card with a sandbox has such a run.
-           * By id because the delete above has already set their
-           * feature_id to null, so "where feature_id = ..." would now
-           * match nothing and leave them behind.
-           *
-           * Explicitly rather than by cascade, because that "set null"
-           * is deliberate: a row deleted outside Bento should leave a
-           * pointerless row as evidence of a machine still running.
-           * Here the machines are confirmed gone first, so the count
-           * this feature is measured by stays at zero.
+           * The sandbox rows go last and by id: agent_runs.sandbox_id is "no
+           * action", and the delete above set their feature_id to null. That
+           * "set null" normally leaves evidence of a machine adrift; here the
+           * machines are confirmed gone.
            */
           if (owned.length > 0) {
             await tx.delete(sandboxes).where(
@@ -580,9 +457,8 @@ export function featureRoutes(ctx: AppContext) {
           502,
         );
       }
-      // Answering 404 rather than success to a repeat, for the reason
-      // the profiles delete already writes down: success would say the
-      // same thing to "deleted it already" and to "that is not yours".
+      // A repeat is 404: success would not tell "already deleted" from "not
+      // yours".
       if (outcome === "gone") return c.json({ error: "not found" }, 404);
       if (outcome === "busy") return c.json({ error: CARD_BUSY_DELETE }, 409);
       if (typeof outcome === "object" && "refused" in outcome) {
@@ -596,13 +472,7 @@ export function featureRoutes(ctx: AppContext) {
       });
       return c.json({ ok: true });
     })
-    /**
-     * The card's whole conversation: every finished run's events, in
-     * order, with the agent that spoke them. The live run is excluded
-     * on purpose; clients stream it and append, so nothing is said
-     * twice. This is what lets the log read as one continuing exchange
-     * instead of resetting with every follow-up run.
-     */
+    /** Every finished run's events in order. The live run is streamed instead. */
     .get("/:id/conversation", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -612,12 +482,9 @@ export function featureRoutes(ctx: AppContext) {
         .from(agentRuns)
         .where(eq(agentRuns.featureId, feature.id))
         .orderBy(asc(agentRuns.queuedAt));
-      // The last 30 finished runs bound the payload; a card with sixty
-      // historical runs does not need them all to read as a conversation.
+      // The last 30 finished runs bound the payload.
       const finishedRuns = runRows.filter((r) => terminal.includes(r.status)).slice(-30);
-      // Looked up by the runs' own profiles rather than by who is
-      // asking: in a shared organization a colleague's agent used to
-      // render as "agent" because only the caller's profiles resolved.
+      // By the runs' own profiles, so a colleague's agent is named.
       const profileIds = [...new Set(finishedRuns.map((r) => r.agentProfileId))];
       const profileRows = profileIds.length
         ? await db(c, ctx)
@@ -627,14 +494,7 @@ export function featureRoutes(ctx: AppContext) {
         : [];
       const names = new Map(profileRows.map((p) => [p.id, p.name]));
 
-      /**
-       * The tail of each run, not the whole of it. A long run's
-       * transcript is thousands of rows, most of them tool output, and
-       * thirty of those at once is what made a card slow to open. The
-       * block says how many earlier lines exist and where its first
-       * one sits, and the runs route serves the rest a page at a time
-       * when somebody asks for them (GET /api/runs/:id/events/before).
-       */
+      /** The tail of each run. GET /api/runs/:id/events/before pages the rest. */
       // Decided over every run, not only the finished ones shown: the
       // run a block continues may be older than the thirty kept here.
       const continued = continuedRunIds(runRows);
@@ -660,12 +520,7 @@ export function featureRoutes(ctx: AppContext) {
           agentName: names.get(run.agentProfileId) ?? "agent",
           queuedAt: run.queuedAt,
           status: run.status,
-          /**
-           * A run that continues the one above it reads as more of the
-           * same exchange: clients leave its header out, and its boot
-           * steps are left out here, where every client gets the same
-           * answer.
-           */
+          /** A continuing run's boot steps are left out here, so every client agrees. */
           continues: continued.has(run.id),
           events: continued.has(run.id)
             ? withoutBootSteps(tail.map(recordedRunEvent), true)
@@ -674,8 +529,7 @@ export function featureRoutes(ctx: AppContext) {
           earlier,
         });
       }
-      // Messages waiting for an agent, so a reload does not make a
-      // parked message look like it never existed.
+      // Messages still waiting for an agent, so a reload shows them.
       const pending = await db(c, ctx)
         .select()
         .from(featureMessages)
@@ -687,13 +541,8 @@ export function featureRoutes(ctx: AppContext) {
       });
     })
     /**
-     * A message to the card's agent, whatever the agent is doing.
-     *
-     * Idle: the message resumes the latest session immediately, so the
-     * agent answers with its context intact. Working: a headless CLI
-     * run cannot hear mid-flight, so the message waits on the feature
-     * and is delivered as a resume the moment the run ends. The caller
-     * learns which happened.
+     * A message to the card's agent. Idle: it resumes the latest session now.
+     * Working: it waits and is delivered as a resume when the run ends.
      */
     .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({ text: z.string().max(20000), attachments: messageAttachments.optional() })), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -717,8 +566,7 @@ export function featureRoutes(ctx: AppContext) {
       const latest = asPipelineRun(newest);
       const working =
         latest.status === "queued" || latest.status === "starting" || latest.status === "running";
-      // A live run already has a workspace. An idle card would start a
-      // new one, which cannot happen until the project has a checkout.
+      // An idle card would start a new workspace, which needs a checkout.
       if (!working && !(await projectHasRepositories(db(c, ctx), feature.projectId))) {
         return c.json({ error: NO_REPOSITORIES }, 409);
       }
@@ -743,21 +591,14 @@ export function featureRoutes(ctx: AppContext) {
       }
 
       /**
-       * Durable before anything else: the row is the message's
-       * identity, and whatever the delivery attempt below does (a live
-       * write, a run creation, a crash between the two), the message
-       * now exists somewhere the lifecycle and the boot sweep can find
-       * it. The old single queued_prompt column was a slot, not a
-       * queue, and messages could vanish after their sender was told
-       * "queued".
+       * Durable first: whatever delivery does, the lifecycle and boot sweep
+       * find the row.
        */
       const messageId = await enqueueMessage(db(c, ctx), feature.id, text, actor(c));
 
       if (latest.status === "queued" || latest.status === "starting" || latest.status === "running") {
-        // A live session hears the message now; the tool decides
-        // whether that steers the current work (pi) or queues behind
-        // the current turn (Claude Code). No live session: the message
-        // stays parked until the run ends.
+        // A live session hears it now, steering (pi) or queued behind the
+        // turn (Claude Code). With none, it stays parked until the run ends.
         const liveSession = ctx.liveInputs.get(latest.id);
         if (liveSession && (await liveSession.deliver(text))) {
           await db(c, ctx)
@@ -767,13 +608,10 @@ export function featureRoutes(ctx: AppContext) {
           return c.json({ queued: false as const, live: true as const, delivery: liveSession.delivery });
         }
         /*
-         * The run may be live on another server, whose stdin this
-         * process cannot see. The row is committed first, then that
-         * server is told to claim it (run-ownership.ts), and the row
-         * is watched for about a second for its answer: sent means the
-         * holder wrote it into the agent, and the response says live.
-         * A run with no live session anywhere leaves it parked until
-         * the run ends, as before, and the response says queued.
+         * The run may be live on another server: the row is committed, that
+         * server is told to claim it (run-ownership.ts), and the row is
+         * watched for about a second. Sent means live; otherwise it stays
+         * parked and the answer is queued.
          */
         respondAfterCommit(c, async () => {
           const sent = await nudgeAndAwaitSent(ctx, latest.id, async () => {
@@ -791,15 +629,9 @@ export function featureRoutes(ctx: AppContext) {
         return c.json({ queued: true as const });
       }
       /**
-       * The conversation a follow-up continues is the card's own work,
-       * never a judge's. Judge runs are ordinary rows on the feature,
-       * so "the newest run" was sometimes the reviewer, and the user's
-       * message came back answered by the judge inside the judging
-       * session. The newest run that is not a judge run is the one
-       * whose agent, stage, and session the message belongs to, unless
-       * the card has moved: send-back puts it on a different stage,
-       * and that stage's pipeline agent takes over rather than the
-       * one that just ran.
+       * A follow-up continues the card's own work, never a judge's: the
+       * newest non-judge run names the agent, stage and session, unless the
+       * card has moved stage, whose pipeline agent then takes over.
        */
       const conversation = await latestConversationRun(db(c, ctx), feature.id);
       const resumeFrom = await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest);
@@ -821,37 +653,31 @@ export function featureRoutes(ctx: AppContext) {
         prompt: claimed.map((m) => m.text).join("\n"),
         cliSessionId: resumeFrom.cliSessionId,
         executor: resumeFrom.executor,
-        // The person sending the message owns the hours the resumed
-        // run spends, not whoever started the conversation.
+        // The person sending the message owns the hours the resumed run
+        // spends.
         startedBy: actor(c),
       }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
-      // A run started in the gap between the read and the insert; the
-      // messages wait for it like any other mid-run message.
+      // A run started meanwhile: the messages wait for it like any other.
       if (run === "busy") {
         await requeueMessages(db(c, ctx), claimed.map((m) => m.id));
         return c.json({ queued: true as const });
       }
-      // Deleted in the gap: there is no card left to park a message on.
       if (run === "gone") return c.json({ error: "not found" }, 404);
       if ("outOfCompute" in run) {
-        // Out of compute: held rather than thrown away. Queued is the
-        // honest answer, and the stranded sweep delivers it once the
-        // plan allows work again, which is what sending it meant.
+        // Out of compute: requeued for the stranded sweep to deliver later.
         await requeueMessages(db(c, ctx), claimed.map((m) => m.id));
         return c.json({ queued: true as const });
       }
-      // The run's prompt now carries them, so they are delivered rather
-      // than in flight: a run that fails is resumed, not redelivered.
+      // The run's prompt carries them, so they are delivered: a run that
+      // fails is resumed, not redelivered.
       await markMessagesDelivered(db(c, ctx), claimed.map((m) => m.id), run.id);
       if (resumeFrom.executor === "server") await enqueueRun(ctx, run.id);
       return c.json({ queued: false as const, run }, 201);
     })
     /**
-     * Everything the card's agents have produced: per repository, the
-     * changed files, the diff against the branch point, and the stage
-     * write-ups committed under docs/bento/. Read from the feature
-     * branch in each source repository, so it survives the sandbox and
-     * the worktree both being gone.
+     * What the card's agents produced, per repository: changed files, the
+     * diff, and docs/bento/ write-ups. Read from the feature branch in each
+     * source repository, so it outlives the sandbox and the worktree.
      */
     .get("/:id/changes", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -859,12 +685,7 @@ export function featureRoutes(ctx: AppContext) {
       const repos = await collectFeatureChanges(ctx, feature.projectId, feature.branchName);
       return c.json({ branch: feature.branchName, repositories: repos });
     })
-    /**
-     * The card's artifacts, newest first: stage write-ups, mockups,
-     * screenshots, captured per run so earlier stages' output survives
-     * later rewrites. Metadata only; the console fetches one artifact's
-     * body from /api/artifacts/:id/content when somebody opens it.
-     */
+    /** Artifact metadata, newest first. Bodies: /api/artifacts/:id/content. */
     .get("/:id/artifacts", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -887,33 +708,19 @@ export function featureRoutes(ctx: AppContext) {
       return c.json(rows);
     })
     /**
-     * The group this card belongs to: the card a split started from,
-     * and every card that split produced.
-     *
-     * One endpoint for both ends of the relationship. Opened from a
-     * child it resolves upward first, so the parent and the child
-     * answer with the same group and the view reads the same from
-     * either. The rows come from the database rather than from the
-     * caller's board, which is what keeps a finished part, or one that
-     * has been moved to another lane, in the picture.
-     *
-     * Null for a card that is neither a parent nor a child, which is
-     * most cards: the console draws nothing rather than an empty view.
+     * The card a split started from and every card it produced. A child
+     * resolves upward first, so both ends answer alike. Null for a card in no
+     * group.
      */
     .get("/:id/related", async (c) => {
-      // Unfinished product, so a non-tester must not learn the route
-      // exists. The access check still runs after it: the flag is not
-      // an authorization boundary.
+      // Unfinished product, so a non-tester gets 404. The access check still
+      // runs after it: the flag is not an authorization boundary.
       if (!(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       return c.json(await relatedGroup(db(c, ctx), feature));
     })
-    /**
-     * Moves the card forward unconditionally: the user is the gate.
-     * From backlog it enters the first stage. Use /approve instead when
-     * the stage has automated criteria that should also be satisfied.
-     */
+    /** Advances unconditionally: the user is the gate. /approve honors criteria. */
     .post("/:id/advance", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -930,28 +737,15 @@ export function featureRoutes(ctx: AppContext) {
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
-    /**
-     * Sends the card back one stage, for work that needs redoing. From
-     * the first stage it returns to the backlog.
-     */
     .post("/:id/back", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       if (feature.status === "cancelled") return c.json({ error: "feature is cancelled" }, 409);
 
       /**
-       * From done, back means reopen: the card returns to the stage it
-       * finished in, not the one before it, because "done" is one step
-       * past the last stage rather than a stage of its own.
-       *
-       * Without this a finished card was frozen: every move refused,
-       * so one mis-click on the final approve was permanent. Reopening
-       * starts nothing by itself; the reopened stage waits for a person
-       * the way any freshly entered stage does.
-       *
-       * Asked before the backlog refusal below, because a card marked
-       * done straight from the backlog has no stage either and is
-       * exactly the card that must not be frozen.
+       * From done, back means reopen into the stage it finished in. Asked
+       * before the backlog refusal, because a card finished from the backlog
+       * has no stage.
        */
       if (feature.status === "done") {
         const refused = await activationRefusal(ctx, feature);
@@ -969,33 +763,22 @@ export function featureRoutes(ctx: AppContext) {
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
-    /**
-     * Marks the card done from wherever it is, skipping the stages it
-     * has not been through. This is what dropping a card on the board's
-     * Done lane calls.
-     *
-     * Its own route rather than a target of /move, because done is a
-     * status and not a stage: /move puts a card in a lane the pipeline
-     * defines, and there is no stage id to name here.
-     */
+    /** Done from anywhere. Not a /move target: done is a status with no stage id. */
     .post("/:id/finish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       if (feature.status === "done") return c.json({ error: "feature is already done" }, 409);
       if (feature.status === "cancelled") return c.json({ error: "feature is cancelled; reopen it first" }, 409);
-      // No activation check: a card going to done stops being live, and
-      // the plan counts live cards.
+      // No activation check: a done card is not live, and the plan counts
+      // live cards.
       const result = await finishFeature(ctx, feature.id, actor(c));
       if (!result) return c.json({ error: "the card moved while you were looking at it" }, 409);
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
     /**
-     * Puts the card in any stage of its pipeline, or the backlog. This
-     * is what dragging a card between lanes calls: forward behaves like
-     * advance, backward like send-back (the previous agent stops, the
-     * destination waits for a conversation), and neither records an
-     * approval, because rearranging the board is not a verdict.
+     * Any stage or the backlog (a drag between lanes). Forward acts like
+     * advance, backward like send-back, and neither records an approval.
      */
     .post(
       "/:id/move",
@@ -1017,13 +800,7 @@ export function featureRoutes(ctx: AppContext) {
         return c.json(updated);
       },
     )
-    /**
-     * Approves a manual stage, which advances the card.
-     *
-     * A manual stage is a person's decision and consults no criteria,
-     * so this moves the card rather than feeding a later evaluation.
-     * Automatic stages advance on their own and never reach here.
-     */
+    /** Approves a manual stage, advancing the card without consulting criteria. */
     .post("/:id/approve", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1032,10 +809,8 @@ export function featureRoutes(ctx: AppContext) {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
 
-      // A manual stage is a person's decision, so approving IS the
-      // advance rather than an input to a later evaluation. The
-      // approval is still recorded, because the history should say who
-      // decided and when.
+      // The approval is still recorded, so the history says who decided and
+      // when.
       await recordManualApproval(ctx, feature.id, feature.currentStageId);
       const result = await advanceFeature(ctx, feature.id, "manual", actor(c), feature.currentStageId);
       if (!result) return c.json({ error: "this project has no stages yet; add them under Pipeline first" }, 400);
@@ -1044,11 +819,6 @@ export function featureRoutes(ctx: AppContext) {
       const checks = await db(c, ctx).select().from(gateChecks).where(eq(gateChecks.featureId, feature.id));
       return c.json({ feature: updated, gateChecks: checks });
     })
-    /**
-     * The other half of a manual gate: this is not right yet, so the
-     * card goes back to where the fixing happens, and to the backlog
-     * from the first stage.
-     */
     .post("/:id/reject", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1065,7 +835,6 @@ export function featureRoutes(ctx: AppContext) {
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
-    /** Current gate status for the card, one row per criterion. */
     .get("/:id/gate", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1081,8 +850,7 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/recheck", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      // Refused out loud: the evaluator would quietly skip these, and a
-      // button that 200s while doing nothing teaches distrust.
+      // Refused out loud: the evaluator would quietly skip these.
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
@@ -1094,20 +862,10 @@ export function featureRoutes(ctx: AppContext) {
       return c.json(updated);
     })
     /**
-     * Pushes the card's branch and opens its pull requests, on demand.
-     *
-     * The same publishing the per stage "Create a pull request" setting
-     * does automatically, behind a button: whatever stage the card is
-     * in, whatever the stage settings say, publish what is committed
-     * right now. The server pushes, never the agent, for the same
-     * reason as always: a push credential must not enter a sandbox.
-     *
-     * Where the commits are read from depends on the driver. A local
-     * card's work is in the host's worktrees; a hosted card's work is
-     * inside its sandbox, which the server cannot mount, so the driver
-     * exports it as bundles, the same handoff a finished run uses.
-     * Either way the organization's GitHub App installation answers the
-     * push when there is one, before any saved token is consulted.
+     * Publishes the card's branch and pull requests on demand. The server
+     * pushes, never the agent: a push credential must not enter a sandbox. A
+     * host driver reads worktrees and a clone driver exports bundles. The
+     * GitHub App installation is tried before a saved token.
      */
     .post("/:id/publish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -1127,15 +885,14 @@ export function featureRoutes(ctx: AppContext) {
       if (selected.length === 0) {
         return c.json({ error: "the project has no repositories, so there is nothing to publish" }, 409);
       }
-      // Repositories added by path before their remote was read still
-      // have no URL. Reading it here means an older project publishes
-      // rather than refusing for a link its checkout has always had.
+      // Repositories added by path before their remote was read have no URL,
+      // so it is read here.
       const repoRows =
         ctx.env.BENTO_MODE === "multi" ? selected : await linkGitHubRemotes(db(c, ctx), selected);
       const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
 
-      // The row picks the driver. A clone driver exports bundles from
-      // the sandbox; a host driver reads the worktrees it mounted.
+      // The row picks the driver: a clone driver exports bundles, a host
+      // driver reads its worktrees.
       const [sandbox] = await db(c, ctx)
         .select()
         .from(sandboxes)
@@ -1151,9 +908,8 @@ export function featureRoutes(ctx: AppContext) {
       const exportRepository = publishDriver.exportRepository?.bind(publishDriver);
       let publishable: PublishableRepository[];
       if (exportRepository) {
-        // The card's sandbox holds the checkouts. It outlives the run
-        // that made it, so the latest row that was not destroyed is the
-        // one to read; a card with none has never run anywhere.
+        // The sandbox outlives the run that made it, so the latest row not
+        // destroyed is the one to read. A card with none has never run.
         if (!sandbox) {
           return c.json({ error: "this card has no sandbox yet; run an agent on it first, then publish" }, 409);
         }
@@ -1174,9 +930,8 @@ export function featureRoutes(ctx: AppContext) {
           };
         });
       } else {
-        // Ensured rather than assumed: worktrees are cleaned up over
-        // time, and a fresh one at the branch still answers correctly
-        // (no commits beyond the base means nothing to publish).
+        // Ensured, not assumed: worktrees are cleaned up over time, and a
+        // fresh one at the branch still answers correctly.
         const prepared = await ctx.worktrees.ensureAll(
           repoRows.map((r) => ({ name: r.name, localPath: r.localPath, defaultBranch: r.defaultBranch })),
           feature.id,
@@ -1224,8 +979,8 @@ export function featureRoutes(ctx: AppContext) {
         failures.filter((f) => recovery.draftPublished.some((p) => p.name === f.name)).map((f) => f.name),
       );
       const allPublished = [...published, ...recovery.draftPublished];
-      // The same as a run's publish: whatever an agent asked the pull
-      // request to say, and no publish has applied yet, lands now.
+      // As in a run's publish: what an agent asked the pull request to say,
+      // and no publish applied yet, lands now.
       if (allPublished.length > 0) {
         await applyPendingPullRequestUpdates(ctx.db, publisher, {
           featureId: feature.id,
@@ -1258,12 +1013,7 @@ export function featureRoutes(ctx: AppContext) {
       }
       return c.json({ published: allPublished, failures: remainingFailures, rebaseRun: rebaseRun ?? null });
     })
-    /**
-     * Where each of the card's pull requests stands against its base:
-     * clean, conflicted, or unknown. Its own request rather than part of
-     * the card detail, because answering it costs a GitHub round trip
-     * per pull request and most card opens do not need it to render.
-     */
+    /** Its own request: it costs a GitHub round trip per pull request. */
     .get("/:id/merge-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1273,18 +1023,10 @@ export function featureRoutes(ctx: AppContext) {
       if (rows.length === 0) return c.json([]);
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
       const states = await readMergeStates(connection, rows);
-      // The base branch is the resolve route's business, not the
-      // drawer's; dropped by rest-destructuring so a field added to the
-      // row later travels without anyone remembering this projection.
+      // defaultBranch is the resolve route's business and is dropped here.
       return c.json(states.map(({ defaultBranch, ...pr }) => pr));
     })
-    /**
-     * How each pull request the card has ever opened ended: merged,
-     * open, closed without merging, or unknown. Its own request for
-     * the same reason as merge-status, and asked of every row rather
-     * than the live ones, because the history is the part of the card
-     * that needs saying which is which.
-     */
+    /** How every pull request the card ever opened ended, not only the live ones. */
     .get("/:id/pull-request-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1293,11 +1035,6 @@ export function featureRoutes(ctx: AppContext) {
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
       return c.json(await readPullRequestStates(connection, rows));
     })
-    /**
-     * How CI checks on each pull request head are doing: passed,
-     * pending, failed, or unknown. Separate from merge-status because
-     * most card opens do not need a GitHub round trip to render.
-     */
     .get("/:id/check-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1309,12 +1046,7 @@ export function featureRoutes(ctx: AppContext) {
       const states = await readCheckStates(connection, rows);
       return c.json(states);
     })
-    /**
-     * Starts a run that fixes failing CI checks GitHub is reporting.
-     *
-     * Checks are re-read here rather than trusted from the button, so a
-     * stale drawer cannot start a fix run nothing needs.
-     */
+    /** Checks are re-read here, so a stale drawer cannot start a run nothing needs. */
     .post("/:id/fix-ci-tests", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
@@ -1365,20 +1097,10 @@ export function featureRoutes(ctx: AppContext) {
       return c.json(result.run, 201);
     })
     /**
-     * Starts a run that rebases the card's branch onto the latest base
-     * branch and resolves the merge conflicts GitHub is reporting.
-     *
-     * The stage's agent does the resolving, in the card's own
-     * conversation: it is the agent that made the changes, so it is the
-     * one that knows their intent when both sides touched a line. The
-     * agent only rebases and commits; the push is the server's, through
-     * the same force-with-lease publishing every stage uses, which is
-     * why the run carries the "rebase" kind: run-executor republishes
-     * on it even when the stage itself is not set to create pull
-     * requests.
-     *
-     * Conflicts are re-read from GitHub here rather than trusted from
-     * the button, so a stale drawer cannot start a rebase nothing needs.
+     * Starts a run in which the stage's agent rebases onto the latest base
+     * and resolves conflicts. The agent only commits: the server pushes with
+     * force-with-lease, which the "rebase" kind makes run-executor do
+     * whatever the stage's setting. Conflicts are re-read from GitHub here.
      */
     .post("/:id/resolve-conflicts", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -1400,9 +1122,8 @@ export function featureRoutes(ctx: AppContext) {
       const states = await readMergeStates(connection, rows);
       const conflicted = states.filter((pr) => pr.state === "conflicted");
       if (conflicted.length === 0) {
-        // "unknown" is not "clean": GitHub may still be computing, or
-        // the read may have failed, and claiming it reported no
-        // conflicts would put words in its mouth.
+        // "unknown" is not "clean": GitHub may still be computing, or the
+        // read failed.
         return c.json(
           {
             error: states.some((pr) => pr.state === "unknown")
@@ -1429,7 +1150,6 @@ export function featureRoutes(ctx: AppContext) {
       }
       return c.json(result.run, 201);
     })
-    /** Links a pull request so PR based gate criteria can evaluate. */
     .post("/:id/link-pr", zValidator("json", z.object({ prNumber: z.number().int().positive() })), async (c) => {
       if (!(await getAccessibleFeature(ctx, c, c.req.param("id")))) return c.json({ error: "not found" }, 404);
       const [updated] = await db(c, ctx)
@@ -1441,7 +1161,6 @@ export function featureRoutes(ctx: AppContext) {
       await ctx.boss.send("gate.evaluate", { featureId: updated.id });
       return c.json(updated);
     })
-    /** Full history: stage moves and status changes, oldest first. */
     .get("/:id/history", async (c) => {
       if (!(await getAccessibleFeature(ctx, c, c.req.param("id")))) return c.json({ error: "not found" }, 404);
       const rows = await featureHistory(c, ctx, c.req.param("id"));

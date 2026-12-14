@@ -1,11 +1,6 @@
 import type { AnalyticsBucketUnit, AnalyticsQuery, AnalyticsRange, AnalyticsTotals, ProjectAnalytics } from "@bento/api-client";
 
-/**
- * The preset windows the Analytics page offers, in the order the
- * picker shows them. `window` is the phrase a sentence uses: "the last
- * 30 days", not "1m". The month is the default; anything longer is a
- * custom window, two dates of the person's choosing.
- */
+/** The preset windows, in picker order. `window` is the phrase a sentence uses. */
 export const ANALYTICS_WINDOWS: { range: AnalyticsRange; label: string; window: string }[] = [
   { range: "3d", label: "3D", window: "3 days" },
   { range: "1w", label: "1W", window: "7 days" },
@@ -15,11 +10,7 @@ export const ANALYTICS_WINDOWS: { range: AnalyticsRange; label: string; window: 
 
 export const DEFAULT_RANGE: AnalyticsRange = "1m";
 
-/**
- * What the page is looking at, as the picker holds it. A custom window
- * is kept as the two date strings the inputs hold, so a half typed
- * date is state without being a request.
- */
+/** The picker's state; a custom window holds the two raw date strings. */
 export type WindowChoice = { kind: "preset"; range: AnalyticsRange } | { kind: "custom"; from: string; to: string };
 
 /** The request a choice makes, or null while a custom window is not yet a valid one. */
@@ -34,17 +25,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The server's ceiling, so the page refuses what the route would refuse. */
 export const MAX_CUSTOM_DAYS = 1096;
 
-/**
- * Why a custom window cannot be asked for yet, in the words the page
- * shows beside the inputs, or null when it can. Empty fields are not a
- * problem to announce: the person has not finished.
- */
-/**
- * A date as midnight UTC, or null when it is not a real day. The same
- * round trip the server does: Date.parse reads Feb 30 as Mar 2, and a
- * window the page accepted that the route then refuses would show as
- * a failure toast instead of the line beside the fields.
- */
+/** Why a custom window is not valid yet, or null. Empty fields say nothing. */
+/** Midnight UTC, or null for an unreal day (Date.parse reads Feb 30 as Mar 2). */
 function utcDay(value: string): number | null {
   const ms = Date.parse(`${value}T00:00:00.000Z`);
   if (Number.isNaN(ms)) return null;
@@ -80,12 +62,7 @@ function daysPhrase(days: number): string {
   return days === 1 ? "day" : `${days} days`;
 }
 
-/**
- * The line beside the picker: which days the figures cover and what
- * the deltas compare against. The picker already says which preset is
- * on, so this names only the dates. Both ends are formatted in UTC,
- * because the window's boundaries are.
- */
+/** The line beside the picker: the days covered, in UTC like the window. */
 export function describeWindow(window: ProjectAnalytics["window"]): string {
   const from = new Date(window.from);
   // The window is half open, so the last day it covers is the day
@@ -95,14 +72,7 @@ export function describeWindow(window: ProjectAnalytics["window"]): string {
   return `${span}, compared with the ${daysPhrase(windowDays(window))} before`;
 }
 
-/**
- * The line under a tile's figure: the change against the previous
- * window of the same length. `short` drops the length, for a phone,
- * where the line beside the picker already says it. `tone` says which
- * way it went; the page colors only a rise in completions, because a
- * drop in cards created is not a failure and a rise in failed runs is
- * not progress.
- */
+/** The change against the previous window. `short` drops its length. */
 export function describeDelta(
   current: number,
   previous: number,
@@ -113,7 +83,6 @@ export function describeDelta(
   return { text: `${lead} ${daysPhrase(days)}`, short: lead, tone: diff === 0 ? "flat" : diff > 0 ? "good" : "bad" };
 }
 
-/** The chart's series, one at a time: what the picker above it offers. */
 export type Series = "completed" | "created" | "stageMoves" | "runs";
 
 /** `short` is what a phone shows when the label does not fit; the button's name stays `label`. */
@@ -138,11 +107,7 @@ export function seriesTotal(totals: AnalyticsTotals, series: Series): number {
   }
 }
 
-/**
- * The y-axis ceiling: the smallest clean number at or above the tallest
- * bar. Even below ten so the midpoint gridline is a whole number, then
- * tens, then fifties.
- */
+/** The y-axis ceiling: even below ten (whole midpoint), then tens, then fifties. */
 export function chartScale(max: number): number {
   if (max <= 1) return 1;
   if (max <= 10) return 2 * Math.ceil(max / 2);
@@ -150,11 +115,7 @@ export function chartScale(max: number): number {
   return 50 * Math.ceil(max / 50);
 }
 
-/**
- * Buckets open on UTC boundaries, so their labels are formatted in UTC:
- * a bar that covers Aug 12 must not be labeled Aug 11 for a viewer west
- * of Greenwich.
- */
+/** Buckets open on UTC boundaries, so their labels are formatted in UTC. */
 export function bucketLabel(startIso: string, unit: AnalyticsBucketUnit): string {
   const start = new Date(startIso);
   switch (unit) {
@@ -199,11 +160,7 @@ export function bucketPhrase(unit: AnalyticsBucketUnit): string {
   }
 }
 
-/**
- * Which buckets get an x-axis label. Every slot labeled is unreadable
- * at thirty bars, so about four evenly spaced labels anchor the axis
- * and the tooltip names the rest.
- */
+/** Which buckets get an x-axis label: about four, evenly spaced. */
 export function axisIndices(count: number, want = 4): number[] {
   if (count <= want) return Array.from({ length: count }, (_, i) => i);
   const step = Math.ceil(count / want);
@@ -213,8 +170,7 @@ export function axisIndices(count: number, want = 4): number[] {
 }
 
 function utcFormat(date: Date, options: Intl.DateTimeFormatOptions): string {
-  // Newer ICU puts a narrow no-break space before AM and PM, which
-  // renders as a tofu box in some monospace stacks. A plain space is
-  // wanted everywhere this string appears.
+  // Newer ICU puts a narrow no-break space before AM and PM, which renders as
+  // tofu in some monospace stacks.
   return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(date).replace(/ /g, " ");
 }

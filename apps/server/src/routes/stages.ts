@@ -24,29 +24,18 @@ function stageSlug(name: string): string {
   );
 }
 
-/**
- * Stage configuration is where the user answers the two core questions:
- * which agent runs this step, and what must be true before the card
- * moves on.
- */
 const updateStage = z.object({
   name: z.string().min(1).optional(),
   description: z.string().optional(),
-  /** The agent profile that runs automatically when a card enters this stage. */
   defaultAgentProfileId: z.string().uuid().nullable().optional(),
   gateType: gateType.optional(),
   gateCriteria: gateCriteria.optional(),
-  /** Push the branch and open the pull request when a run here succeeds. */
   createPr: z.boolean().optional(),
 });
 
 export function stageRoutes(ctx: AppContext) {
   return new Hono()
-    /**
-     * Appends a stage to a pipeline. New stages start manual with no
-     * agent: nothing should run or advance on its own before the user
-     * has said what the stage is for.
-     */
+    /** Appends a stage to a pipeline. New stages start manual with no agent. */
     .post("/", zValidator("json", createStage), async (c) => {
       const body = c.req.valid("json");
       const [pipeline] = await db(c, ctx).select().from(pipelines).where(eq(pipelines.id, body.pipelineId)).limit(1);
@@ -80,19 +69,7 @@ export function stageRoutes(ctx: AppContext) {
       if (!created) return c.json({ error: "something went wrong saving the stage; try again" }, 500);
       return c.json(created, 201);
     })
-    /**
-     * Reorders a pipeline's stages.
-     *
-     * The whole order arrives at once rather than one stage's new
-     * position: positions have to stay unique and contiguous, and a
-     * client sending "this one is now third" leaves the server guessing
-     * what happened to the one that was third. Sending the sequence
-     * makes the request the answer.
-     *
-     * Cards keep the stage they are in. What changes is what comes next
-     * for them, which is the point of reordering and not something to
-     * protect anyone from.
-     */
+    /** Reorders a pipeline. The whole order arrives at once, so positions stay unique. */
     .post(
       "/reorder",
       zValidator("json", z.object({ pipelineId: z.string().uuid(), stageIds: z.array(z.string().uuid()).min(1) })),
@@ -106,8 +83,8 @@ export function stageRoutes(ctx: AppContext) {
           .select({ id: stages.id })
           .from(stages)
           .where(eq(stages.pipelineId, pipelineId));
-        // Every stage, exactly once. A partial list would leave the
-        // stages it omitted holding positions this one is handing out.
+        // Every stage, exactly once: a partial list would hand out positions
+        // the omitted stages still hold.
         const known = new Set(current.map((row) => row.id));
         const wanted = new Set(stageIds);
         if (wanted.size !== stageIds.length || wanted.size !== known.size || stageIds.some((id) => !known.has(id))) {
@@ -122,12 +99,7 @@ export function stageRoutes(ctx: AppContext) {
         return c.json({ stageIds });
       },
     )
-    /**
-     * Removes a stage. Refused while any card is in it: silently
-     * relocating live work is how boards lose things. History that
-     * references the stage keeps its id; renderers already show
-     * "a removed stage" for those.
-     */
+    /** Removes a stage. Refused while any card is in it. */
     .delete("/:id", async (c) => {
       const found = await getAccessibleStage(ctx, c, c.req.param("id"));
       if (!found) return c.json({ error: "not found" }, 404);
@@ -147,9 +119,8 @@ export function stageRoutes(ctx: AppContext) {
       return c.json(found.stage);
     })
     /**
-     * gateCriteria can carry a command the server executes in this
-     * project's sandbox, so editing a stage requires project access
-     * exactly like running an agent does.
+     * gateCriteria can carry a command the server executes in the project's
+     * sandbox, so editing a stage requires project access.
      */
     .patch("/:id", zValidator("json", updateStage), async (c) => {
       const found = await getAccessibleStage(ctx, c, c.req.param("id"));
@@ -165,9 +136,8 @@ export function stageRoutes(ctx: AppContext) {
           return c.json({ error: "agent profile not found" }, 404);
         }
       }
-      // A judge inside the criteria is an agent reference like the
-      // default profile is, and crossing a tenant with one would let a
-      // foreign profile run in this organization's sandbox.
+      // A judge in the criteria is an agent reference: a foreign profile must
+      // not run in this organization's sandbox.
       for (const criterion of body.gateCriteria ?? []) {
         if (criterion.type !== "agent_judge") continue;
         const [judge] = await db(c, ctx)

@@ -29,16 +29,8 @@ import { publishFinishedSwarm, publishSwarmCompletion, refreshSwarmPullRequests,
 import { swarmWorkspaceKey } from "./sandbox.js";
 
 /**
- * A finished swarm, published.
- *
- * Against a bare repository on disk rather than against GitHub, which
- * is how `publish.test.ts` proves the card path and the only way any of
- * this runs outside a deployment that has a GitHub connection. What is
- * being asserted is everything between "the root is done" and "there is
- * a row with a pull request on it": that the swarm's branch really
- * reaches a remote, that the commit the row records is the commit that
- * arrived, that the body says what a reviewer needs, and that running
- * the whole thing twice leaves one pull request rather than two.
+ * A finished swarm, published against a bare repository on disk, as
+ * `publish.test.ts` does.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_complete_test";
@@ -67,7 +59,6 @@ let dataDir: string;
 let repoPath: string;
 let remotePath: string;
 
-/** What the fake GitHub was asked to open, so the body can be read. */
 let opened: { owner: string; repo: string; head: string; base: string; title: string; body: string; draft?: boolean }[];
 const updated: { prNumber: number; body?: string }[] = [];
 const readied: number[] = [];
@@ -86,8 +77,8 @@ const publisher = {
     draft?: boolean;
   }) {
     opened.push(input);
-    // The same number every time, which is what GitHub answers for a
-    // pull request that is already open on this branch.
+    // The same number every time, as GitHub answers for a pull request
+    // already open on the branch.
     return { prNumber: 7, url: `https://github.com/${input.owner}/${input.repo}/pull/7` };
   },
   async getPullRequest() {
@@ -127,8 +118,8 @@ before(async () => {
 
   dataDir = await mkdtemp(path.join(tmpdir(), "bento-complete-e2e-"));
 
-  // A bare repository standing in for GitHub, and a checkout of it
-  // that is the project's repository on this host.
+  // A bare repository standing in for GitHub, and a checkout of it as the
+  // project's repository on this host.
   remotePath = path.join(dataDir, "remote.git");
   await exec("git", ["init", "--quiet", "--bare", "-b", "main", remotePath]);
   repoPath = path.join(dataDir, "source");
@@ -155,8 +146,7 @@ before(async () => {
     bus,
     userId: "u1",
     worktrees: new WorktreeManager(dataDir),
-    // Checkouts on this host, which is what the worktree half of the
-    // publish reads. Nothing here execs.
+    // Host checkouts, which the worktree half of the publish reads.
     drivers: singleDriver({ provider: "docker", workspace: "host" } as unknown as SandboxDriver),
     boss: {
       send: async () => "job",
@@ -182,14 +172,7 @@ beforeEach(async () => {
   readied.length = 0;
 });
 
-/**
- * A swarm whose merge queue has already run: a branch with a leaf's
- * work on it, a tree, and a landing row saying the leaf landed.
- *
- * Built through the same WorktreeManager and workspace key the
- * executor uses, so the checkout the publish reads is the one a real
- * swarm would have written to.
- */
+/** A swarm whose merge queue has already run, built with the executor's workspace key. */
 async function finishedSwarm(slug: string, options: { design?: string } = {}) {
   const [swarm] = await db
     .insert(swarms)
@@ -233,7 +216,6 @@ async function finishedSwarm(slug: string, options: { design?: string } = {}) {
     position: 0,
   });
 
-  // The work itself, on the swarm's branch, as the merge queue leaves it.
   await writeFile(path.join(tree, "totals.ts"), "export const total = 1;\n");
   await git(tree, ["add", "."]);
   await git(tree, ["commit", "--quiet", "-m", "Line item totals"]);
@@ -270,8 +252,6 @@ async function finishedSwarm(slug: string, options: { design?: string } = {}) {
 const prRows = async (swarmId: string) =>
   db.select().from(swarmPullRequests).where(eq(swarmPullRequests.swarmId, swarmId));
 
-/* ---------------------------------------------------------------- */
-
 test("a finished swarm pushes its branch and records the pull request it opened", async () => {
   const fx = await finishedSwarm("clean", { design: "## Approach\nOne module per payment path." });
 
@@ -282,7 +262,6 @@ test("a finished swarm pushes its branch and records the pull request it opened"
   assert.equal(result.published.length, 1);
   assert.equal(result.published[0]!.prNumber, 7);
 
-  // The branch really arrived, at the commit the swarm's checkout is on.
   const head = await git(fx.tree, ["rev-parse", "HEAD"]);
   const pushed = await git(remotePath, ["rev-parse", `refs/heads/swarm/clean`]);
   assert.equal(pushed, head, "what the remote has is what the swarm's branch had");
@@ -292,7 +271,6 @@ test("a finished swarm pushes its branch and records the pull request it opened"
     "and the work is in it",
   );
 
-  // And the row, read back out of Postgres rather than off the result.
   const rows = await prRows(fx.swarm.id);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.number, 7);
@@ -300,7 +278,6 @@ test("a finished swarm pushes its branch and records the pull request it opened"
   assert.equal(rows[0]!.repoUrl, "https://github.com/acme/app");
   assert.equal(rows[0]!.headSha, head, "the head is the lease the next publish holds");
 
-  // The body a reviewer opens, which is the whole of what they get.
   const body = opened[0]!.body;
   assert.equal(opened[0]!.head, "swarm/clean");
   assert.equal(opened[0]!.base, "main");
@@ -318,10 +295,8 @@ test("a finished swarm pushes its branch and records the pull request it opened"
 
 test("publishing the same finished swarm twice leaves one pull request", async () => {
   /**
-   * Which is what a redelivered pg-boss job is, and what a second
-   * machine picking the job up does. The row is an upsert keyed by
-   * swarm and repository, and GitHub answers the second open with the
-   * pull request it already has.
+   * A redelivered job: the row is an upsert, and the second open returns the
+   * same pull request.
    */
   const fx = await finishedSwarm("twice");
   await publishSwarmCompletion(ctx, fx.swarm, publisher, { remoteUrl: () => remotePath });
@@ -358,15 +333,10 @@ test("a push whose pull request GitHub refused is Bento's own on the retry", asy
 });
 
 test("a swarm somebody pushed to since is refused rather than forced over", async () => {
-  /**
-   * The lease, which is the reason the head is recorded at all. A
-   * person who pushed a review fix onto the swarm's branch must not
-   * have it deleted by a republish.
-   */
+  /** A person's commit on the swarm's branch must survive a republish. */
   const fx = await finishedSwarm("leased");
   await publishSwarmCompletion(ctx, fx.swarm, publisher, { remoteUrl: () => remotePath });
 
-  // Somebody else's commit, straight onto the branch on the remote.
   const theirs = path.join(dataDir, "theirs");
   await exec("git", ["clone", "--quiet", "--branch", "swarm/leased", remotePath, theirs]);
   await writeFile(path.join(theirs, "review.txt"), "one more thing\n");
@@ -375,7 +345,6 @@ test("a swarm somebody pushed to since is refused rather than forced over", asyn
   await git(theirs, ["push", "--quiet", "origin", "swarm/leased"]);
   const theirHead = await git(theirs, ["rev-parse", "HEAD"]);
 
-  // A new commit on the swarm's side, so there is something to push.
   await writeFile(path.join(fx.tree, "more.ts"), "export const more = 2;\n");
   await git(fx.tree, ["add", "."]);
   await git(fx.tree, ["commit", "--quiet", "-m", "more"]);

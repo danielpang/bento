@@ -14,9 +14,7 @@ interface ClaudeContentBlock {
   name?: string;
   input?: unknown;
   content?: unknown;
-  /** On tool_use blocks: the call's id, which its tool_result names. */
   id?: string;
-  /** On tool_result blocks: the tool_use this answers. */
   tool_use_id?: string;
 }
 
@@ -27,20 +25,11 @@ interface ClaudeLine {
   model?: string;
   is_error?: boolean;
   result?: string;
-  /**
-   * On error results: the actual reasons. A failed resume, for one,
-   * arrives as errors: ["No conversation found with session ID: ..."]
-   * with no `result` field at all.
-   */
+  /** On error results: the reasons, when `result` is absent (a failed resume). */
   errors?: unknown[];
   total_cost_usd?: number;
   num_turns?: number;
   message?: { role?: string; content?: ClaudeContentBlock[] };
-  /**
-   * On stream_event lines: the raw Anthropic streaming event. Note the
-   * asymmetry, from the API itself: text_delta carries `text`,
-   * thinking_delta carries `thinking`.
-   */
   event?: {
     type?: string;
     delta?: { type?: string; text?: string; thinking?: string };
@@ -48,46 +37,35 @@ interface ClaudeLine {
 }
 
 /**
- * Runs Claude Code headlessly with stream-json output.
- * Permission checks are skipped because the sandbox is the security
- * boundary; never run this command outside a sandbox.
+ * Claude Code headless with stream-json. Permission checks are skipped: never
+ * run this command outside a sandbox.
  */
 export const claudeCodeAdapter: AgentAdapter = {
   cli: "claude-code",
   requiredEnv: ["ANTHROPIC_API_KEY"],
   optionalEnv: ["ANTHROPIC_BASE_URL"],
-  // A subscription login token works in place of an API key. It is how
-  // a server that cannot reach this machine's keychain (a container,
-  // another host) still runs on the subscription: claude setup-token
-  // mints one, and it travels as an env var or a stored secret.
+  // A subscription token (claude setup-token) works in place of an API key.
   authAlternatives: ["CLAUDE_CODE_OAUTH_TOKEN"],
   configPaths: [".claude", ".claude.json"],
   /**
-   * Claude Code reads ANTHROPIC_BASE_URL itself, appends /v1/messages
-   * (and its other paths) to it, and sends ANTHROPIC_API_KEY as
-   * x-api-key, so the proxy's address and token in those two variables
-   * are the whole of the wiring. A login token is not a key and is
-   * never proxied.
+   * ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY (sent as x-api-key) are the
+   * whole wiring. A login token is never proxied.
    */
   modelProxy: { keys: ["ANTHROPIC_API_KEY"] },
 
   /**
-   * An ollama/ model runs against Ollama's Anthropic compatible API.
-   * Every Anthropic credential is overwritten rather than left out,
-   * because the local process driver inherits the server's environment,
-   * where an unset ANTHROPIC_API_KEY would be the operator's own key,
-   * sent to whatever server OLLAMA_BASE_URL names. All four model slots
-   * name the one model, or Claude Code's background calls (session
-   * titles, subagents) ask Ollama for a Claude model it does not have.
+   * For ollama/ models every Anthropic credential is overwritten, not
+   * omitted: the local process driver inherits the server's environment. All
+   * four model slots name the one model, since Ollama has no Claude models
+   * for background calls.
    */
   env(input: BuildCommandInput): Record<string, string> {
     if (!isOllamaModel(input.model)) return {};
     const model = ollamaModelId(input.model);
     return {
       ANTHROPIC_BASE_URL: ollamaServerUrl(input.credentials?.OLLAMA_BASE_URL),
-      // Sent as a bearer token, which is what Ollama Cloud checks. A
-      // server that asks for no key ignores the placeholder, the value
-      // Ollama's own Claude Code instructions use.
+      // Ollama Cloud checks this bearer; a keyless server ignores the
+      // placeholder.
       ANTHROPIC_AUTH_TOKEN: input.credentials?.OLLAMA_API_KEY || "ollama",
       ANTHROPIC_API_KEY: "",
       CLAUDE_CODE_OAUTH_TOKEN: "",
@@ -99,10 +77,9 @@ export const claudeCodeAdapter: AgentAdapter = {
   },
 
   /**
-   * Servers arrive as an explicit config file outside the workspace, so
-   * an agent cannot commit its own gateway token, plus --strict-mcp-config
-   * so a .mcp.json a repository carries cannot add servers the
-   * organization never approved.
+   * The config file sits outside the workspace so the gateway token cannot be
+   * committed, and --strict-mcp-config keeps a repository's .mcp.json from
+   * adding servers.
    */
   mcp: {
     renderConfig(servers) {
@@ -120,21 +97,15 @@ export const claudeCodeAdapter: AgentAdapter = {
     return ["claude", "-p", input.prompt, ...sharedFlags(input)];
   },
 
-  /**
-   * The live session: stdin stays open and each JSON line is a user
-   * turn. Messages sent while a turn runs queue behind it; Claude Code
-   * has no mid-turn steering primitive on this protocol.
-   */
+  /** Each stdin JSON line is a user turn. Messages sent mid turn queue behind it. */
   live: {
     delivery: "queue",
     interrupts: true,
     buildCommand(input: BuildCommandInput): string[] {
-      // No positional prompt: with stream-json input, the opening
-      // prompt arrives as the first stdin message like any other.
+      // No positional prompt: it arrives as the first stdin message.
       const argv = ["claude", "-p", "--input-format", "stream-json", ...sharedFlags(input)];
-      // Questions come back over stdio as can_use_tool requests; without
-      // this the CLI disables AskUserQuestion for the session. Only where
-      // a person can answer (see claude-code-live.ts).
+      // Without this the CLI disables AskUserQuestion. See
+      // claude-code-live.ts.
       if (input.askUser) argv.push("--permission-prompt-tool", "stdio");
       return argv;
     },
@@ -142,12 +113,9 @@ export const claudeCodeAdapter: AgentAdapter = {
   },
 
   /**
-   * stream_event lines are the raw Anthropic streaming events, present
-   * because sharedFlags passes --include-partial-messages. Only the
-   * text and thinking fragments carry anything a viewer wants; the
-   * rest (message_start, content_block boundaries, signature_delta)
-   * is consumed as empty fragments so it stays out of the failure
-   * tail. Shapes verified against claude 2.1.221's actual output.
+   * Raw Anthropic streaming events (--include-partial-messages). Text and
+   * thinking are forwarded; the rest is consumed to stay out of the failure
+   * tail.
    */
   parseDelta(line: string): Pick<AgentDelta, "channel" | "text"> | null {
     const trimmed = line.trim();
@@ -158,12 +126,7 @@ export const claudeCodeAdapter: AgentAdapter = {
     } catch {
       return null;
     }
-    /**
-     * A tool running past thirty seconds gets a tool_progress heartbeat
-     * every thirty seconds after that. They carry no words, and falling
-     * through to the stderr tail, they buried a timed out run's reason
-     * under a page of heartbeat JSON.
-     */
+    /** Wordless heartbeats every thirty seconds of a long tool call. Consumed. */
     if (parsed.type === "tool_progress") return { channel: "text", text: "" };
     if (parsed.type !== "stream_event") return null;
     const delta = parsed.event?.delta;
@@ -175,22 +138,16 @@ export const claudeCodeAdapter: AgentAdapter = {
   },
 
   /**
-   * Claude Code writes every session to
-   * ~/.claude/projects/<slugified cwd>/<sessionId>.jsonl, one JSON
-   * entry per message chunk. Assistant entries embed the API message
-   * (message.id, message.content), and the same message.id rides the
-   * stream-json "assistant" lines this adapter persists, so the
-   * delivered/missed diff matches on ids rather than text. Verified
-   * against claude 2.x session files: the slug replaces every
-   * character outside [A-Za-z0-9] with a dash, sidechain entries are
-   * subagent chatter, and one API message can span several entries
-   * that share its id.
+   * Sessions live at ~/.claude/projects/<slugified cwd>/<sessionId>.jsonl.
+   * The slug dashes every character outside [A-Za-z0-9], sidechain entries
+   * are subagents, and entries of one API message share the message.id the
+   * stream also carries.
    */
   sessionRecovery: {
     readLogCommand(sessionId: string, cwd: string): string[] {
       const slug = cwd.replace(/[^A-Za-z0-9]/g, "-");
-      // The slug and the orchestrator-validated session id are both
-      // shell-safe by construction; $HOME resolves inside the sandbox.
+      // The slug and validated session id are shell-safe; $HOME resolves in
+      // the sandbox.
       return ["sh", "-c", `cat "$HOME/.claude/projects/${slug}/${sessionId}.jsonl"`];
     },
 
@@ -226,8 +183,6 @@ export const claudeCodeAdapter: AgentAdapter = {
       }
       return order.map((id) => {
         const text = texts.get(id)!;
-        // The stream-json line shape, so persistedIds and rendering
-        // treat a recovered message like a delivered one.
         return {
           text,
           raw: {
@@ -240,13 +195,9 @@ export const claudeCodeAdapter: AgentAdapter = {
     },
 
     /**
-     * Assistant text is keyed by the API message id, the same id the
-     * session file carries, so a recovered message and a streamed one
-     * agree. Tool events are keyed by the tool call's id, in their own
-     * namespaces: one message can carry text and a tool_use, so the
-     * message id alone would make the second look like the first, and
-     * a tool_result names the tool_use it answers, so its id must not
-     * collide with the call's.
+     * Text is keyed by the API message id, as in the session file. Tool
+     * events use their own namespaces (`tool_use:<id>`, `tool_result:<id>`)
+     * so they cannot collide with the text or each other.
      */
     persistedIds(event: AgentEvent): string[] {
       const raw = event.raw as { message?: { id?: unknown; content?: ClaudeContentBlock[] } } | undefined;
@@ -316,12 +267,8 @@ export const claudeCodeAdapter: AgentAdapter = {
       if (parsed.total_cost_usd !== undefined) ev.costUsd = parsed.total_cost_usd;
       if (parsed.num_turns !== undefined) ev.numTurns = parsed.num_turns;
       /**
-       * Error results do not always carry text in `result`: subtypes
-       * like error_during_execution put the reasons in `errors`
-       * instead, and error_max_turns can arrive with neither. Checked
-       * in that order, with the subtype as the last resort so a
-       * reasonless failure never renders as "no reason reported";
-       * runAgent appends the stderr tail when only the subtype spoke.
+       * The reason may be in `result`, in `errors`, or absent: checked in
+       * that order, then the subtype.
        */
       if (parsed.is_error) {
         const listed = (parsed.errors ?? [])
@@ -352,15 +299,11 @@ export const claudeCodeAdapter: AgentAdapter = {
   },
 };
 
-/** The flags every claude invocation shares, live or one-shot. */
 function sharedFlags(input: BuildCommandInput): string[] {
   const flags = [
     "--output-format",
     "stream-json",
     "--verbose",
-    // Streams the message being composed so viewers can watch the
-    // typing. Sandboxes install the current CLI, so the flag is safe
-    // to assume; it has shipped since well before 2.x.
     "--include-partial-messages",
     "--dangerously-skip-permissions",
     "--model",

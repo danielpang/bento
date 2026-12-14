@@ -7,19 +7,7 @@ import { formatElapsed } from "../swarm/time.js";
 import type { SwarmPlannerRun } from "../swarm/types.js";
 import { SwarmPlannerStep } from "./SwarmPlannerStep.js";
 
-/**
- * The same plan, as a list.
- *
- * Tree order, indented by depth, one row each. Every figure comes
- * from the same model the tree drew, through `outlineRows`, so the
- * two views cannot disagree about a completion, a status, a cost, or
- * whether something is yellow: switching view changes the shape of
- * the page and nothing else.
- *
- * A folded subtree is still listed here. A list indents rather than
- * hides, and somebody who switched to the outline did so to see
- * everything at once.
- */
+/** The plan as a list, from the tree's model (`outlineRows`). Folds are still listed. */
 export function SwarmOutline({
   model,
   selectedId,
@@ -77,9 +65,7 @@ export function SwarmOutline({
                 data-selected={row.id === selectedId ? "" : undefined}
                 data-agent-active={row.agentActive ? "" : undefined}
                 data-attention={attention ? "" : undefined}
-                /* The same mark the tree puts on a follow up, so
-                   switching view changes the shape of the page and
-                   nothing about what it says. */
+                /* The same mark the tree puts on a follow up. */
                 data-follow-up={row.followUp ? "" : undefined}
                 aria-pressed={row.id === selectedId}
                 onClick={() => onSelect(row.id)}
@@ -88,8 +74,7 @@ export function SwarmOutline({
                   {row.depth > 0 && <span className="swarm-row-arrow" aria-hidden="true">↳</span>}
                   {row.title}
                   {row.parentRelation === "depends_on" && <span className="swarm-row-dependency">after parent</span>}
-                  {/* On the node the reopen made, in its own words,
-                      and not repeated down the subtree. */}
+                  {/* Only on the node the reopen made, not down the subtree. */}
                   {row.followUp?.rootId === row.id && (
                     <span className="swarm-row-followup" title={row.followUp.instruction}>
                       {row.followUp.instruction}

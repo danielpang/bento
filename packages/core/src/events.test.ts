@@ -6,10 +6,6 @@ const step = (text: string): AgentEvent => ({ type: "message", role: "system", t
 const note = (text: string): AgentEvent => ({ type: "message", role: "system", text });
 const texts = (events: AgentEvent[]) => events.map((event) => (event.type === "message" ? event.text : event.type));
 
-/**
- * A boot writes a line per step, and a console that drew each one spent
- * five rows saying what one row can: where the boot is now.
- */
 test("a run of progress lines is drawn as its latest line", () => {
   const boot = [step("Starting sandbox."), step("Installing tools."), step("Preparing repositories."), step("Starting agent.")];
   assert.deepEqual(texts(foldProgress(boot.slice(0, 1))), ["Starting sandbox."]);
@@ -17,12 +13,7 @@ test("a run of progress lines is drawn as its latest line", () => {
   assert.deepEqual(texts(foldProgress(boot)), ["Starting agent."]);
 });
 
-/**
- * Something said between two steps is why the earlier step still
- * matters: "Starting sandbox." and then a retry is a boot that had
- * trouble starting, and folding the step away would leave the retry
- * with nothing to refer to.
- */
+/** A line between two steps (a retry, a warning) keeps the earlier step on screen. */
 test("a line that is not a step keeps the step before it", () => {
   const events = [
     step("Starting sandbox."),

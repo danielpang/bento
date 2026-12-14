@@ -36,10 +36,7 @@ test("a pipeline survives the round trip", () => {
   assert.deepEqual((parsed as { data: typeof sample }).data, sample);
 });
 
-/**
- * A skill is a paragraph. Quoted or folded it comes back as one long
- * line, which defeats the point of having a file at all.
- */
+/** A skill is a paragraph: not quoted, not folded into one long line. */
 test("skills are written as readable blocks", () => {
   const text = writePipelineFile(sample);
   assert.match(text, /skill: \|/, "the skill should be a literal block");
@@ -79,7 +76,6 @@ test("an empty file says so", () => {
   assert.match((parsed as { error: string }).error, /empty/);
 });
 
-/** The minimum somebody would hand write: names, slugs, nothing else. */
 test("the optional parts default rather than being required", () => {
   const parsed = parsePipelineFile("pipeline:\n  stages:\n    - name: Build\n      slug: build\n");
   assert.ok(!("error" in parsed));

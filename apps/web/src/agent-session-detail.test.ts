@@ -17,7 +17,6 @@ import { sandboxProviderWords } from "./sandbox-provider.js";
 const client = {} as unknown as BentoClient;
 const originalStorage = (globalThis as { localStorage?: Storage }).localStorage;
 
-/** A minimal, spec-compliant Storage that never remembers anything. */
 function storageWithout(): Storage {
   return {
     getItem: () => null,

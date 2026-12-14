@@ -35,7 +35,6 @@ import { createCloudPool } from "./cloud-pool.js";
 import { createDiskSpaceMonitor } from "./disk-space.js";
 
 export interface StartOptions {
-  /** Overrides applied on top of the process environment. */
   env?: Partial<Record<keyof NodeJS.ProcessEnv, string>>;
   /** Apply pending migrations before serving. Embedded callers want this. */
   migrate?: boolean;
@@ -48,9 +47,8 @@ export interface StartOptions {
 }
 
 /**
- * How long after the sign up hook fires before its capture reads the
- * row back. The hook runs inside better-auth's transaction; by this
- * long after it, the sign up has committed or rolled back either way.
+ * Delay before the sign up capture reads the row back, to let better-auth's
+ * transaction settle.
  */
 const SIGNUP_CONFIRM_DELAY_MS = 1000;
 
@@ -62,40 +60,28 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
-/**
- * Boots the full stack: database, queue, orchestrator, and HTTP API.
- *
- * Exported so the TUI can run everything in one process (`bento` with no
- * server flag) using exactly the same code path as a self-hosted or
- * hosted deployment. Port 0 asks the OS for a free port, which is what
- * the embedded case wants.
- */
+/** Boots the full stack. Exported so the TUI can run it in one process. */
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const reservedAddress = options.listener?.address();
   if (options.listener && (!reservedAddress || typeof reservedAddress === "string")) {
     throw new Error("The embedded HTTP listener must already be listening on a TCP port.");
   }
-  // Kept for the cloud module, whose own variables (Stripe, the sales
-  // inbox) are deliberately unknown to this schema.
+  // Kept for the cloud module, whose variables this schema does not know.
   const rawEnv = { ...process.env, ...options.env } as NodeJS.ProcessEnv;
   const env = loadEnv(rawEnv);
   await applyInitialAgentAuthSharing({ env }, options.initialShareAgentAuth);
 
-  // Migrations hold a session advisory lock, which a transaction mode
-  // pooler cannot carry; the direct URL when there is one.
+  // Migrations hold a session advisory lock, which a transaction mode pooler
+  // cannot carry, so the direct URL is used when set.
   if (options.migrate) await runMigrations(env.BENTO_DIRECT_DATABASE_URL ?? env.DATABASE_URL);
 
-  // Before anything logs: the export wraps console, so the earlier it
-  // starts the more of the boot story PostHog gets to keep.
+  // Before anything logs: the export wraps console.
   const logExport = startLogExport(env);
   const analytics = createAnalytics(env);
 
   /**
-   * Everything below can throw: pg-boss on an unreachable database,
-   * the multi mode key check, a taken port. The lines above installed
-   * process-global state (a wrapped console, exception listeners), and
-   * the embedded TUI catches a failed boot and keeps running, so a
-   * throw must take those installs back out on its way up.
+   * A throw below must undo the process-global installs above (wrapped
+   * console, exception listeners): the embedded TUI survives a failed boot.
    */
   let cloudPool: ReturnType<typeof createPool> | undefined;
   try {
@@ -104,20 +90,18 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     const pool = createPool(env.DATABASE_URL, { max: poolMax });
     const db = createDb(pool);
 
-    // pg-boss 10 would otherwise `new pg.Pool(config)` with only a
-    // connection string, which is how Timekeeper.onCron reused a
-    // Neon-dropped socket and surfaced `read ETIMEDOUT`. This pool
-    // is the same factory as `pool` above. pg-boss will not close it.
+    // pg-boss would otherwise `new pg.Pool(config)` from a bare connection
+    // string, without createPool's protection against sockets Neon dropped.
+    // pg-boss will not close this pool.
     const bossPool = createPool(env.DATABASE_URL, {
-      // Polling does not need one connection per worker. Enough that a
-      // burst of completions is not queued behind the default 10.
+      // Polling does not need a connection per worker, only enough for a
+      // burst of completions.
       max: Math.min(poolMax, Math.max(10, Math.ceil(slots / 2))),
     });
     const boss = new PgBoss({
       db: pgBossDatabase(bossPool),
       schema: "pgboss",
-      // Idle workers poll slowly so an idle database can be idle; see
-      // orchestrator/queue.ts for why, and for the run workers' own pace.
+      // Idle workers poll slowly on purpose; see orchestrator/queue.ts.
       pollingIntervalSeconds: QUEUE_POLL_SECONDS,
     });
     boss.on("error", (err) => {
@@ -126,26 +110,16 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     });
     await boss.start();
 
-    // Local mode has a single implicit user; multi mode uses better-auth.
     const userId = env.BENTO_MODE === "multi" ? "" : await ensureLocalUser(db);
     const mailer = createMailer(env);
-    /**
-     * Filled in by the cloud module below, if one loads. Auth is built
-     * first because the loader needs it to answer "who is asking", so the
-     * hook travels as a holder rather than as a value.
-     */
+    /** A holder: auth is built before the cloud module that fills it. */
     const authHooks: AuthHooks = {};
     if (analytics) {
       const posthog = analytics;
       authHooks.onUserSignedUp = (u) => {
         /**
-         * better-auth's adapter runs its hooks inside the sign up's own
-         * transaction, so the row this announces may still roll back (an
-         * account insert failing later in the same sign up). The capture
-         * writes real PII onto a person profile, which must not exist for
-         * an account that never did: wait out the commit, then read the
-         * row back on a pooled connection and count only what is really
-         * there.
+         * The hook runs inside the sign up's transaction, which may roll
+         * back. The capture writes PII, so read the row back first.
          */
         setTimeout(() => {
           void db
@@ -160,8 +134,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
                 userId: u.id,
                 properties: { $set: { email: u.email, name: u.name } },
               });
-              // Counted here, on a row that exists: the after hook
-              // cannot tell a hosted duplicate from a real sign up.
+              // Counted on a row that exists: the after hook cannot tell a
+              // hosted duplicate from a real sign up.
               reportAuthEvent(posthog, {
                 flow: "sign up",
                 outcome: "succeeded",
@@ -182,11 +156,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     if (env.BENTO_MODE === "multi" && !env.BENTO_SECRET_KEY) {
       throw new Error("BENTO_SECRET_KEY is required in multi mode. Generate one with: openssl rand -hex 32");
     }
-    // Local mode has one trusted user and no tenant boundary, so a key
-    // derived from the install is enough to keep credentials off disk in
-    // plaintext. Hashed rather than concatenated: a short data directory
-    // would otherwise produce a key below the minimum length and stop the
-    // server from starting at all.
+    // Local mode has one trusted user, so a key derived from the install is
+    // enough. Hashed rather than concatenated: a short data directory would
+    // produce a key below the minimum length.
     const secretBox = new SecretBox(
       env.BENTO_SECRET_KEY ?? createHash("sha256").update(`bento-local:${env.BENTO_DATA_DIR}`).digest("hex"),
     );
@@ -197,11 +169,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         "No artifact bucket is configured, so agents' binary artifacts (screenshots, HTML previews) are not kept. Run `fly storage create`, or set BENTO_ARTIFACTS_BUCKET, _ENDPOINT, _ACCESS_KEY_ID, and _SECRET_ACCESS_KEY.",
       );
     }
-    // Beside the artifact warning and at the same level, because it is
-    // the same kind of news: an optional service a hosted deployment
-    // probably wanted is off. Local installs and the TUI stay quiet;
-    // measuring a laptop was never the point, and a leftover key must
-    // not start sending.
+    // Warn a hosted deployment that analytics is off. Local installs and the
+    // TUI stay quiet and never send.
     if (env.BENTO_MODE === "multi" && !posthogApiKey(env) && !options.quiet) {
       console.warn(
         "POSTHOG_API_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This warning stops appearing once POSTHOG_API_KEY is configured.",
@@ -238,8 +207,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     if (analytics) ctx.analytics = analytics;
 
     await registerJobs(ctx);
-    // The daily job is the one that keeps the list current. This one
-    // covers a deploy that would otherwise wait until 06:17 UTC.
+    // Covers a deploy that would otherwise wait for the daily job.
     void refreshModelCatalog(ctx).then((result) => {
       if (!result.ok) console.warn(`model catalog refresh skipped: ${result.reason}`);
     }).catch((err: unknown) => {
@@ -248,17 +216,14 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     });
 
     /**
-     * Replicates bus events across server processes, so a viewer whose
-     * SSE stream landed on one machine sees a run executing on another.
-     * The load callback runs as the server, not a tenant: access was
-     * already checked when the receiving stream subscribed, exactly as
-     * it is for locally emitted events.
+     * Replicates bus events across processes. The load callback runs as the
+     * server: access was checked when the stream subscribed.
      */
     const pgBus = await attachPgBus({
       bus: ctx.bus,
       pool,
-      // LISTEN is session state, so the dedicated connection takes the
-      // direct URL when DATABASE_URL is a pooler's.
+      // LISTEN is session state, so the dedicated connection takes the direct
+      // URL when DATABASE_URL is a pooler's.
       connectionString: env.BENTO_DIRECT_DATABASE_URL ?? env.DATABASE_URL,
       loadRunEvent: async (runId, seq) => {
         const [row] = await db
@@ -270,18 +235,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       },
     });
 
-    /**
-     * The deployment extension, when one is configured. Everything about
-     * plans and billing lives in that module, not here: this loader hands
-     * it the database, the mailer, and a way to answer "who is asking",
-     * and takes back routes plus the entitlement checks. An open source
-     * install never sets the variable and never runs any of this.
-     */
+    /** The optional deployment extension, which owns plans and billing. */
     let cloudRoutes: import("hono").Hono | undefined;
-    // Multi mode only, by construction: a local or self-hosted single
-    // user install must never grow plans, limits, or billing routes,
-    // even with the variable set. Everything the module adds hangs off
-    // organizations, and local mode has none.
+    // Multi mode only: a local or single user install must never grow plans,
+    // limits, or billing routes, even with the variable set.
     if (env.BENTO_CLOUD_MODULE && env.BENTO_MODE !== "multi") {
       console.warn("BENTO_CLOUD_MODULE is set but this is not multi mode; ignoring it.");
     }
@@ -307,26 +264,19 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         throw new Error(`BENTO_CLOUD_MODULE ${name} does not export registerCloud`);
       }
       /*
-       * Not the app pool. Entitlement checks run while a request
-       * already holds a tenant-transaction client, and a second
-       * checkout from that same pool deadlocks it. See createCloudPool.
+       * Not the app pool: a second checkout inside a tenant transaction
+       * deadlocks it. See createCloudPool.
        */
       cloudPool = createCloudPool(env.DATABASE_URL);
       const registered = await mod.registerCloud({
         db: createDb(cloudPool),
         mailer,
-        /**
-         * Mail in Bento's own envelope. The module supplies copy and
-         * this wraps it in the layout every other email uses, so a
-         * usage warning from the hosted plan does not arrive as a
-         * plain text message from a product whose other mail is not.
-         */
+        /** Wraps the module's copy in Bento's email layout. */
         notify: (message) =>
           mailer.send(noticeMessage({ ...message, appUrl: env.BETTER_AUTH_URL.replace(/\/$/, "") })),
         appUrl: env.BETTER_AUTH_URL,
         rawEnv,
-        // Session and membership stay this server's job: the module gets
-        // an answer, not access to the auth internals.
+        // The module gets an answer, not access to the auth internals.
         identify: async (headers) => {
           if (!auth) return null;
           const session = await auth.api.getSession({ headers });
@@ -347,15 +297,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     }
 
     const app = createApp(ctx, { ...(cloudRoutes ? { cloudRoutes } : {}) });
-    // Local mode binds loopback only; multi mode (hosted or self-hosted)
-    // binds all interfaces.
-    /**
-     * Local mode binds loopback so a single user's server is not exposed
-     * to the network. In a container that is loopback INSIDE the
-     * container, which no published port can reach, so the address is
-     * settable. Publishing it as 127.0.0.1:4400:4400 keeps the same
-     * property one layer out: reachable from that machine, nowhere else.
-     */
+    /** Local mode binds loopback. BENTO_HOST overrides it for a container. */
     const hostname = env.BENTO_HOST ?? (env.BENTO_MODE === "local" ? "127.0.0.1" : "0.0.0.0");
 
     const server = options.listener && reservedAddress && typeof reservedAddress !== "string"
@@ -386,39 +328,28 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       sandboxDriver: env.BENTO_SANDBOX_DRIVER,
       async stop() {
         /**
-         * First, before anything closes: run loops survive every await
-         * below, and the replacement process may already be reattaching
-         * to their runs. From here they consume their streams silently
-         * and write nothing, so the successor is the transcript's only
-         * writer.
+         * First: from here run loops write nothing, so the successor is the
+         * only writer.
          */
         ctx.draining = true;
         /**
-         * Let go of every run this process was driving and say so on
-         * the bus, first: a live server adopts them now rather than
-         * when their lease would have run out, and this write has to
-         * land inside Fly's kill timeout, ahead of the HTTP close and
-         * the queue stop that follow.
+         * Release owned runs so a live server adopts them now. Must land
+         * inside Fly's kill timeout, ahead of the closes below.
          */
         await releaseOwnedRuns(ctx).catch((err: unknown) => {
           console.warn("could not release this server's runs on shutdown:", err);
         });
         await new Promise<void>((resolve) => {
           /**
-           * Stop accepting, then sever what is still open. An SSE stream
-           * never ends on its own, so a close that waits for connections
-           * to drain waits forever, and a deploy that gives up on it
-           * becomes a hard kill with no goodbye. Severed viewers
-           * reconnect and replay from their last seen event; severed
-           * agent runs are what the next boot's reattach is for.
+           * Stop accepting, then sever what is open: an SSE stream never
+           * ends, so a drain would wait forever.
            */
           server.handle.close(() => resolve());
           (server.handle as { closeAllConnections?: () => void }).closeAllConnections?.();
         });
         await boss.stop({ close: true, timeout: 2000 }).catch(() => {});
         await pgBus.stop().catch(() => {});
-        // Flush before the pool closes: capture is fire and forget, so
-        // whatever queued in the last seconds is only on this machine.
+        // Flush before the pool closes: capture is fire and forget.
         await analytics?.shutdown().catch(() => {});
         await logExport?.stop().catch(() => {});
         await bossPool.end().catch(() => {});
@@ -435,11 +366,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   }
 }
 
-/**
- * The boot line prints where logs go, and an operator may have put
- * basic auth in the endpoint URL. The exporter gets the URL intact;
- * the log gets it without the secret.
- */
+/** Strips basic auth from the endpoint URL before it is logged. */
 function withoutUserinfo(url: string): string {
   try {
     const parsed = new URL(url);

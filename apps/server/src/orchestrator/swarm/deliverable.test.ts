@@ -3,15 +3,8 @@ import assert from "node:assert/strict";
 import { assembleDocument, documentPathFor, shiftHeadings } from "./deliverable.js";
 
 /**
- * Assembling a document swarm's sections into one file.
- *
- * Two things are worth pinning here and neither needs a database. The
- * outline of the assembled document has to be the outline of the plan,
- * because that is the whole claim the feature makes: a person who
- * approved the tree has approved the document's shape. And a section's
- * own headings have to end up underneath the heading the plan gave it,
- * because a leaf writes its section as a document in its own right and
- * every one of them opens with an h1.
+ * The assembled outline must be the plan's, and a section's own headings
+ * (each opens with an h1) must nest under the heading the plan gave it.
  */
 
 test("the document's outline is the plan's outline", () => {
@@ -46,11 +39,7 @@ test("the document's outline is the plan's outline", () => {
 });
 
 test("a section that was never written says so rather than vanishing", () => {
-  /**
-   * A document that quietly leaves out the section its plan promised
-   * is a document that disagrees with the tree it was made from, and
-   * the gap is exactly what a person reviewing it needs to see.
-   */
+  /** A section the plan promised and nobody wrote shows as a gap. */
   const document = assembleDocument({
     title: "A document",
     goal: "",
@@ -73,11 +62,7 @@ test("a section's own headings are moved under the one the plan gave it", () => 
 });
 
 test("a hash inside a fenced block is a comment, not a heading", () => {
-  /**
-   * A section explaining how to run something puts shell in a fence,
-   * and shell comments start with a hash. Rewriting one would change a
-   * command somebody is meant to copy.
-   */
+  /** Hash lines inside a code fence are shell comments, not headings. */
   const shifted = shiftHeadings("# Title\n\n```sh\n# install it first\npnpm install\n```", 1);
   assert.match(shifted, /^## Title/);
   assert.match(shifted, /\n# install it first\n/, "the comment is untouched");
