@@ -144,6 +144,7 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
         let project = projects.iter().find(|x| x.id == m.project_id).map_or("a removed project", |x| x.name.as_str());
         let mut r = row()
             .key(format!("linear-mapping-{}", m.id))
+            .hover_group()
             .w_full()
             .px(10.0)
             .py(4.0)
@@ -160,7 +161,8 @@ fn mappings(s: &State, st: &LinearStatus, projects: &[Project], t: &Tokens, k: &
                     .disabled(p.busy)
                     .on_press(move |s: &mut State| remove_mapping(s, id.clone()))
                     .build(k)
-                    .key(format!("linear-mapping-remove-{}", m.id)),
+                    .key(format!("linear-mapping-remove-{}", m.id))
+                    .group_opacity(0.45, 1.0),
             );
         }
         c = c.child(r);
@@ -237,6 +239,7 @@ fn import_card(s: &State, projects: &[Project], t: &Tokens, k: &Kit, layer: &mut
                 .child(col().grow(1.0).shrink().child(project))
                 .child(
                     Button::new(if count > 0 { format!("Import ({count})") } else { "Import".to_owned() })
+                        .rolling("linear-import-label")
                         .variant(ButtonVariant::Neutral)
                         .disabled(!ready)
                         .on_press(import)
@@ -288,7 +291,7 @@ fn disconnect_dialog(p: &Page, k: &Kit, layer: &mut Vec<El>) {
         .child(Button::new("Disconnect").variant(ButtonVariant::Danger).disabled(busy).on_press(disconnect).build(k).key("linear-disconnect-ok"));
     Dialog::new("linear-disconnect-dialog", "Disconnect Linear?")
         .description("Team mappings and issue links are removed. Imported cards stay on the board, but they stop following their Linear issues and Linear stops hearing about their progress.")
-        .width(440.0)
+        .width(crate::theme::dialog::CONFIRM)
         .fit()
         .open(true)
         .close_disabled(busy)

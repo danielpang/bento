@@ -212,7 +212,7 @@ pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let runs = detail.map_or(&[][..], |d| &d.runs[..]);
     let cost = spend(runs).unwrap_or_else(|| "Not reported".into());
     let tokens = if r.tokens == 0 { "Not reported".to_owned() } else { token_count(r.tokens) };
-    let fact = |name: &str, value: String| row().w_full().gap(12.0).child(label(name.to_owned(), 12.0, 400.0, t.faint).w(56.0)).child(label(value, 12.5, 400.0, t.text).wrap().grow(1.0).shrink());
+    let fact = |name: &str, value: String| row().w_full().gap(12.0).child(label(name.to_owned(), 12.0, 400.0, t.faint).w(56.0)).child(crate::screens::parts::rolling(format!("spend-{name}"), value, rune::TextStyle::new(12.5, 400.0), t.text, t));
     c = c.child(col().key("spend").w_full().gap(6.0).child(fact("Cost", cost)).child(fact("Tokens", tokens)));
     if !runs.is_empty() {
         let now = now_unix();

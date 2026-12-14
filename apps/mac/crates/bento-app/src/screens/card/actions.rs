@@ -219,7 +219,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let busy = s.busy;
-    let dialog = |key: &str, title: String| KitDialog::new(key.to_owned(), title).width(440.0).fit().open(true).close_disabled(busy).on_close(close);
+    let dialog = |key: &str, title: String| KitDialog::new(key.to_owned(), title).width(crate::theme::dialog::CONFIRM).fit().open(true).close_disabled(busy).on_close(close);
     match d {
         Dialog::Reject(reason) => {
             let submit = |s: &mut State, _: &mut Tx| reject(s);

@@ -504,6 +504,7 @@ fn server_row(s: &State, x: &McpServer, t: &Tokens, k: &Kit) -> El {
     let (id, enabled) = (x.id.clone(), x.enabled);
     actions = actions.child(
         Button::new(if x.enabled { "Disable" } else { "Enable" })
+            .rolling(format!("mcp-toggle-label-{}", x.id))
             .variant(ButtonVariant::Neutral)
             .disabled(busy)
             .on_press(move |s: &mut State| set_enabled(s, id.clone(), !enabled))
@@ -731,7 +732,7 @@ fn confirm(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(Button::new(c.label).variant(ButtonVariant::Danger).disabled(busy).on_press(go).build(k).key("mcp-confirm-ok"));
     Dialog::new("mcp-confirm", c.title.clone())
         .description(c.description)
-        .width(440.0)
+        .width(crate::theme::dialog::CONFIRM)
         .fit()
         .open(true)
         .close_disabled(busy)

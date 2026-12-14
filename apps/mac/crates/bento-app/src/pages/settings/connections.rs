@@ -515,6 +515,7 @@ fn machine(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
         )
         .child(
             Button::new(if m.share_agent_auth { "Stop sharing" } else { "Share" })
+                .rolling("machine-share-label")
                 .variant(ButtonVariant::Neutral)
                 .disabled(busy || m.pinned_by_env)
                 .on_press_tx(toggle)

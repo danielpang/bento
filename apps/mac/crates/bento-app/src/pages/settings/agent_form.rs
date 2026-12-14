@@ -470,7 +470,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .key("agent-save"),
         );
     Dialog::new("agent-editor", f.title.clone())
-        .width(560.0)
+        .width(crate::theme::dialog::FORM)
         .fit()
         .open(true)
         .close_disabled(busy)

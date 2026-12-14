@@ -181,6 +181,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(mono(f.workers.to_string(), 12.5, t.text).key("workers"))
         .child(step("+", 1, f.workers < MAX_WORKERS).key("more-workers"));
     let limits = Button::new(if f.limits { "Hide options" } else { "Options" })
+        .rolling("new-swarm-limits-label")
         .variant(ButtonVariant::Ghost)
         .disabled(f.busy)
         .on_press(|s: &mut State| form(s).limits = !form(s).limits)
