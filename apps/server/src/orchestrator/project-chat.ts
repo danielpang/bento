@@ -35,7 +35,8 @@ type Run = typeof agentRuns.$inferSelect;
 
 /** Coordinator turns with no word from a person before reports wait for one. */
 export const MAX_UNATTENDED_TURNS = 20;
-export const MAX_THREADS_LIMIT = 12;
+export const MAX_THREADS_LIMIT = 20;
+export const DEFAULT_MAX_THREADS = 10;
 const REPORT_MAX_CHARS = 2000;
 export const THREAD_TITLE_MAX = 120;
 export const THREAD_BRIEF_MAX = 20000;
@@ -212,15 +213,17 @@ export async function startThread(
   if (!project) return { ok: false, reason: "this project no longer exists" };
   if (!(await projectHasRepositories(db, project.id))) return { ok: false, reason: NO_REPOSITORIES };
 
-  const [working] = await db
-    .select({ threads: sql<number>`count(distinct ${features.id})::int` })
+  const active = await db
+    .select({ featureId: features.id, runId: agentRuns.id })
     .from(features)
     .innerJoin(agentRuns, eq(agentRuns.featureId, features.id))
     .where(and(eq(features.coordinatorId, coordinator.id), inArray(agentRuns.status, [...ACTIVE_RUN_STATUSES])));
-  if ((working?.threads ?? 0) >= coordinator.maxThreads) {
+  // A thread held open between turns is not working.
+  const working = new Set(active.filter((row) => ctx.bus.runTurn(row.runId) !== "waiting").map((row) => row.featureId));
+  if (working.size >= coordinator.maxThreads) {
     return {
       ok: false,
-      reason: `${coordinator.maxThreads} threads are already running, which is this project's limit. Wait for one to finish, or stop one, then start this again.`,
+      reason: `${coordinator.maxThreads} threads are already working, which is this project's limit. Wait for one to finish its turn, or stop one, then start this again.`,
     };
   }
 
@@ -243,45 +246,52 @@ export async function startThread(
   if (!pipeline || !firstStage) return { ok: false, reason: "this project's pipeline has no stage, so no session can start" };
 
   const featureId = crypto.randomUUID();
-  const [feature] = await db
-    .insert(features)
-    .values({
-      id: featureId,
-      projectId: project.id,
-      pipelineId: pipeline.id,
-      title: input.title,
-      description: input.brief,
-      standalone: true,
-      coordinatorId: coordinator.id,
-      branchName: defaultFeatureBranch({ id: featureId, title: input.title }),
+  const afterCommit: (() => void)[] = [];
+  // One transaction, so a thread never exists without its run.
+  const made = await db
+    .transaction(async (tx) => {
+      const [feature] = await tx
+        .insert(features)
+        .values({
+          id: featureId,
+          projectId: project.id,
+          pipelineId: pipeline.id,
+          title: input.title,
+          description: input.brief,
+          standalone: true,
+          coordinatorId: coordinator.id,
+          branchName: defaultFeatureBranch({ id: featureId, title: input.title }),
+        })
+        .returning();
+      if (!feature) throw new ThreadRefused("the thread could not be saved; try once more");
+      const run = await startRunIfIdle(
+        tx,
+        {
+          type: "pipeline" as const,
+          featureId: feature.id,
+          stageId: firstStage.id,
+          agentProfileId: profile.id,
+          prompt: threadPrompt(input.brief, coordinator.instructions),
+          cliSessionId: null,
+          executor,
+          startedBy: callerRun.startedBy,
+        },
+        ctx.entitlements,
+        ctx.analytics,
+        (task) => afterCommit.push(task),
+        ctx.env.BENTO_MODE,
+      );
+      if (run === "busy" || run === "gone") throw new ThreadRefused("the thread could not be started; try once more");
+      if ("outOfCompute" in run) throw new ThreadRefused(run.outOfCompute);
+      return { feature, run };
     })
-    .returning();
-  if (!feature) return { ok: false, reason: "the thread could not be saved; try once more" };
-
-  const run = await startRunIfIdle(
-    db,
-    {
-      type: "pipeline" as const,
-      featureId: feature.id,
-      stageId: firstStage.id,
-      agentProfileId: profile.id,
-      prompt: threadPrompt(input.brief, coordinator.instructions),
-      cliSessionId: null,
-      executor,
-      startedBy: callerRun.startedBy,
-    },
-    ctx.entitlements,
-    ctx.analytics,
-    undefined,
-    ctx.env.BENTO_MODE,
-  );
-  if (run === "busy" || run === "gone" || "outOfCompute" in run) {
-    await db.delete(features).where(eq(features.id, feature.id));
-    return {
-      ok: false,
-      reason: run !== "busy" && run !== "gone" ? run.outOfCompute : "the thread could not be started; try once more",
-    };
-  }
+    .catch((err) => {
+      if (err instanceof ThreadRefused) return err;
+      throw err;
+    });
+  if (made instanceof ThreadRefused) return { ok: false, reason: made.message };
+  const { feature, run } = made;
+  for (const task of afterCommit) task();
   ctx.analytics?.capture({
     event: "feature card created",
     userId: callerRun.startedBy,
@@ -292,6 +302,9 @@ export async function startThread(
   if (executor === "server") await enqueueRun(ctx, run.id);
   return { ok: true, feature, run, agent: `${profile.name} (${profile.cli}, ${profile.model})` };
 }
+
+/** Rolls the thread's transaction back with words for the coordinator. */
+class ThreadRefused extends Error {}
 
 function threadPrompt(brief: string, instructions: string | null): string {
   const parts = [brief.trim()];
@@ -436,6 +449,20 @@ async function personDroveLatestTurn(db: Db, featureId: string): Promise<boolean
   return latest?.source === "person";
 }
 
+/** A thread whose newest turn, failure or question is past what its coordinator was told. */
+const HAS_NEWS = sql`(
+  exists (select 1 from run_events e join agent_runs r on r.id = e.run_id
+           where r.feature_id = ${features.id} and r.role <> 'judge' and e.type = 'result'
+             and e.id > coalesce((${features.coordinatorTold}->>'eventId')::bigint, 0))
+  or exists (select 1 from agent_runs r
+              where r.id = (select l.id from agent_runs l where l.feature_id = ${features.id} and l.role <> 'judge'
+                             order by l.queued_at desc limit 1)
+                and (
+                  (r.status = 'failed' and r.id::text is distinct from ${features.coordinatorTold}->>'runId')
+                  or exists (select 1 from run_questions q where q.run_id = r.id and q.status = 'pending'
+                              and q.id::text is distinct from ${features.coordinatorTold}->>'questionId')))
+)`;
+
 /**
  * Tells one coordinator what its threads have to report, as one message. The
  * latch is taken with a compare on the old value, so two ticks cannot both
@@ -446,7 +473,7 @@ export async function tellCoordinator(ctx: AppContext, coordinatorId: string): P
   const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.id, coordinatorId)).limit(1);
   if (!coordinator?.featureId) return;
   if (coordinator.unattendedTurns >= MAX_UNATTENDED_TURNS) return;
-  const threads = await ctx.db.select().from(features).where(eq(features.coordinatorId, coordinator.id));
+  const threads = await ctx.db.select().from(features).where(and(eq(features.coordinatorId, coordinator.id), HAS_NEWS));
   const reports: Untold[] = [];
   for (const thread of threads) {
     const report = await untoldReport(ctx.db, thread);
@@ -557,6 +584,11 @@ export async function coordinatorSessionFull(db: Db, featureId: string, limit: n
   return (await coordinatorSessionTokens(db, featureId, row.since)) >= ceiling;
 }
 
+/** The run that opens a coordinator session marks where its size is counted from. */
+export async function coordinatorSessionStarted(db: Db, featureId: string, run: Pick<Run, "queuedAt">): Promise<void> {
+  await db.update(projectCoordinators).set({ sessionSince: run.queuedAt }).where(eq(projectCoordinators.featureId, featureId));
+}
+
 /**
  * The agent and session a coordinator's next run uses. A changed coordinator
  * agent, or a session past the rollover ceiling, starts a fresh session; the
@@ -570,7 +602,7 @@ export async function coordinatorFollowUp<T extends { agentProfileId: string; cl
 ): Promise<T> {
   if (!isCoordinatorCard(feature)) return source;
   const [row] = await db
-    .select({ id: projectCoordinators.id, profileId: projectCoordinators.coordinatorProfileId })
+    .select({ profileId: projectCoordinators.coordinatorProfileId })
     .from(projectCoordinators)
     .where(eq(projectCoordinators.featureId, feature.id))
     .limit(1);
@@ -578,6 +610,5 @@ export async function coordinatorFollowUp<T extends { agentProfileId: string; cl
   const changed = row.profileId !== null && row.profileId !== source.agentProfileId;
   const full = !changed && source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
   if (!changed && !full) return source;
-  await db.update(projectCoordinators).set({ sessionSince: new Date() }).where(eq(projectCoordinators.id, row.id));
   return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: null };
 }

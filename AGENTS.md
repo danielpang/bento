@@ -870,7 +870,16 @@ harness has a shell. So a coordinator's run gets `BENTO_PROJECT_URL`
 and `BENTO_PROJECT_AUTH` (the second is not named TOKEN or KEY, which
 Codex drops from its shell) and its prompt gives the curl command for
 each of `start_thread`, `list_threads`, `read_thread`,
-`message_thread` and `stop_thread` (`routes/project-tools.ts`). The
+`message_thread` and `stop_thread` (`routes/project-tools.ts`). A thread to these commands is
+what `listThreads` lists (a session card in no stage), so a session a
+person moved onto the board is out of the coordinator's reach. The
+project's limit (`max_threads`, 10 unless the chat's settings say
+otherwise) counts threads that are working: one held open between turns
+is not, and `stop_thread` on such a thread releases it rather than
+claiming a stop. A local sandbox that is not the host is asked whether it
+can reach the server before the prompt offers the commands
+(`probeModelProxy`, the same address), and a run that cannot is told it
+has none. The
 bearer is the run's grant, so it dies with the run, and the route
 serves only a grant whose run is on a coordinator card, for that
 card's project. Every other caller gets the same 404; a request it
@@ -902,7 +911,9 @@ session's `run_events` at four characters a token, since
 `project_coordinators.session_since`). Past
 `COORDINATOR_ROLLOVER_TOKENS` (`BENTO_COORDINATOR_ROLLOVER_TOKENS`
 overrides, 0 turns it off) `coordinatorFollowUp` hands the next run no
-session, and the executor gives the fresh one what a cold follow-up
+session (and records nothing: the executor stamps `session_since` when
+a run actually opens a session, so a start that was refused rolls over
+again), and the executor gives the fresh one what a cold follow-up
 gets: the coordinator's prompt, the last `COORDINATOR_CARRY_CHARS` of
 the chat, and the open threads. A held coordinator is let go at the
 end of the turn that filled it (`holdFor`), because a message into a

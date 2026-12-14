@@ -58,7 +58,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     let side = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
-        None => threads(chat, p.peek.as_ref(), t, k),
+        None => threads(chat, p.peek.as_ref(), p.closed_open, t, k),
     };
     row()
         .key("project")
@@ -69,16 +69,15 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
 }
 
 /// The order a person reads the list in: what waits on them first.
-const GROUPS: [(ThreadState, &str); 6] = [
+const GROUPS: [(ThreadState, &str); 5] = [
     (ThreadState::NeedsYou, "Needs you"),
     (ThreadState::Working, "Working"),
     (ThreadState::ReviewReady, "Ready for review"),
     (ThreadState::Waiting, "Waiting for a message"),
     (ThreadState::Idle, "Idle"),
-    (ThreadState::Done, "Done"),
 ];
 
-fn threads(chat: &ProjectChat, peek: Option<&Peek>, t: &Tokens, k: &Kit) -> El {
+fn threads(chat: &ProjectChat, peek: Option<&Peek>, closed_open: bool, t: &Tokens, k: &Kit) -> El {
     let now = now_unix();
     let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0);
     list = list.child(
@@ -120,6 +119,34 @@ fn threads(chat: &ProjectChat, peek: Option<&Peek>, t: &Tokens, k: &Kit) -> El {
         );
         for thread in rows {
             list = list.child(thread_row(thread, peek.filter(|p| p.thread == thread.id), now, t, k));
+        }
+    }
+    let closed: Vec<&ChatThread> = chat.threads.iter().filter(|x| x.state == ThreadState::Done).collect();
+    if !closed.is_empty() {
+        list = list.child(
+            row()
+                .key("project-closed")
+                .w_full()
+                .mt(14.0)
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .gap(6.0)
+                .center_y()
+                .role("button")
+                .label(format!("Closed threads, {}", closed.len()))
+                .help(if closed_open { "Hide closed threads" } else { "Show closed threads" })
+                .focusable(true)
+                .pressable(t)
+                .hover_fill(t.text.alpha(0.04))
+                .on_press(|s: &mut State| s.chat.closed_open ^= true)
+                .child(icons::chevron(closed_open, 10.0, t.faint))
+                .child(label(format!("Closed · {}", closed.len()), 11.0, 500.0, t.faint)),
+        );
+        if closed_open {
+            for thread in closed {
+                list = list.child(thread_row(thread, peek.filter(|p| p.thread == thread.id), now, t, k));
+            }
         }
     }
     col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(list)

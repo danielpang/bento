@@ -242,7 +242,7 @@ export const projectCoordinators = pgTable(
     threadProfileId: uuid("thread_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
     /** Standing rules for the coordinator and every thread's brief. Read fresh on each run. */
     instructions: text("instructions"),
-    maxThreads: integer("max_threads").notNull().default(3),
+    maxThreads: integer("max_threads").notNull().default(10),
     /** Coordinator turns since a person last wrote. Past the ceiling, reports wait for the person. */
     unattendedTurns: integer("unattended_turns").notNull().default(0),
     /** When the coordinator's current agent session began. Null: with its first run. */

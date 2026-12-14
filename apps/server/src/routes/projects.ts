@@ -720,6 +720,7 @@ export function projectRoutes(ctx: AppContext) {
 
       const pipelineOnly = and(
         eq(features.projectId, projectId),
+        NOT_COORDINATOR,
         eq(runArtifacts.type, "pipeline"),
       );
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { agentRuns, features, projectCoordinators, runEvents } from "@bento/db";
 import type { AppContext } from "../context.js";
@@ -13,6 +13,7 @@ import {
   startThread,
   type ThreadSummary,
 } from "../orchestrator/project-chat.js";
+import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { requestRunAbort, requestRunInterrupt } from "../orchestrator/run-ownership.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 
@@ -30,6 +31,8 @@ const buckets = new TokenBuckets({ capacity: 30, refillPerMs: 3 / 1000 });
 const MAX_MESSAGE = 20000;
 const READ_DEFAULT = 12;
 const READ_MAX = 40;
+/** A curl is waiting on the answer. */
+const HELD_THREAD_RELEASE_MS = 5_000;
 
 type Run = typeof agentRuns.$inferSelect;
 type Coordinator = typeof projectCoordinators.$inferSelect;
@@ -70,6 +73,8 @@ export function projectToolRoutes(ctx: AppContext) {
           eq(features.projectId, coordinator.projectId),
           eq(features.kind, "card"),
           eq(features.standalone, true),
+          // As listThreads: a session moved into a stage is a board card.
+          isNull(features.currentStageId),
           sql`${features.id}::text like ${`${id}%`}`,
         ),
       )
@@ -166,11 +171,21 @@ export function projectToolRoutes(ctx: AppContext) {
           .from(agentRuns)
           .where(and(eq(agentRuns.featureId, thread.id), inArray(agentRuns.status, [...ACTIVE_RUN_STATUSES])));
         if (active.length === 0) return say("That thread has no agent working, so nothing was stopped.");
-        for (const row of active) {
-          if (row.liveSession && row.role === "stage") requestRunInterrupt(ctx, row.id);
-          else requestRunAbort(ctx, row.id);
+        const kept = "Its work so far is kept on its branch.";
+        const released = await releaseHeldRuns(ctx, thread.id, { waitMs: HELD_THREAD_RELEASE_MS });
+        if (released !== "working") {
+          const letGo = released === "idle" ? "Its agent was let go" : "Its agent is being let go";
+          return say(`Thread ${thread.id} had finished its turn and was waiting, so it did not count as working. ${letGo}. ${kept}`);
         }
-        return say(`Asked thread ${thread.id} to stop. Its work so far is kept on its branch.`);
+        let waiting = false;
+        for (const row of active) {
+          const outcome = row.liveSession && row.role === "stage" ? requestRunInterrupt(ctx, row.id) : "closed";
+          if (outcome === "waiting") waiting = true;
+          // An agent that cannot be interrupted is ended.
+          else if (outcome === "closed") requestRunAbort(ctx, row.id);
+        }
+        if (waiting) await releaseHeldRuns(ctx, thread.id, { waitMs: HELD_THREAD_RELEASE_MS });
+        return say(`Asked thread ${thread.id} to stop. ${kept}`);
       }
       default:
         return say("Unknown command. The commands are start_thread, list_threads, read_thread, message_thread and stop_thread.");

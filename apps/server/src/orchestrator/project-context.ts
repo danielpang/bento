@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { asc, eq } from "drizzle-orm";
 import { projectCoordinators, projectFiles, type Db } from "@bento/db";
-import { sandboxFileExists, writeSandboxFiles, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
+import { collectExec, sandboxFileExists, writeSandboxFiles, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 
 /**
@@ -77,7 +77,8 @@ export const PROJECT_FILES_NOT_COPIED = "The project's reference files could not
 /**
  * Copies the project's files into the workspace and answers where they are,
  * or null when there are none or they could not be copied. A marker named
- * for the set skips the copy when the workspace already holds it.
+ * for the set skips the copy when the workspace already holds it. A changed
+ * set replaces the folder, so a file the person removed is not left behind.
  */
 export async function placeProjectFiles(
   ctx: Pick<AppContext, "artifacts">,
@@ -85,11 +86,15 @@ export async function placeProjectFiles(
   handle: SandboxHandle,
   files: FileRow[],
 ): Promise<string | null> {
-  if (files.length === 0) return null;
   const directory = path.posix.join(handle.workdir, FILES_DIR);
+  if (files.length === 0) {
+    await clear(driver, handle, directory).catch((err) => console.warn("could not remove a project's old reference files:", err));
+    return null;
+  }
   const marker = `.set-${createHash("sha256").update(files.map((f) => `${f.id}:${f.name}`).join("|")).digest("hex").slice(0, 16)}`;
   if (await sandboxFileExists(driver, handle, path.posix.join(directory, marker))) return directory;
   if (!ctx.artifacts) throw new Error("no file storage is configured");
+  await clear(driver, handle, directory);
   for (const file of files) {
     const data = await ctx.artifacts.get(file.storageKey);
     if (!data) throw new Error(`${file.name} is missing from file storage`);
@@ -97,4 +102,9 @@ export async function placeProjectFiles(
   }
   await writeSandboxFiles(driver, handle, directory, [{ name: marker, data: "eA==" }], { overwrite: true });
   return directory;
+}
+
+async function clear(driver: SandboxDriver, handle: SandboxHandle, directory: string): Promise<void> {
+  const result = await collectExec(driver.exec(handle, ["rm", "-rf", "--", directory], { cwd: handle.workdir, timeoutMs: 30_000 }));
+  if (result.exitCode !== 0) throw new Error(`the old reference files could not be removed: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
 }

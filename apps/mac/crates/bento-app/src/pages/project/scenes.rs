@@ -39,12 +39,13 @@ fn chat(started: bool) -> ProjectChat {
             thread("t4", "Fix the double redirect after login", "review_ready", "codex", 3600, Some(418), None, false),
             thread("t5", "Where does the login flow live?", "idle", "claude-code", 7200, None, None, true),
             thread("t6", "Rename stage gate copy", "done", "codex", 90_000, Some(411), None, false),
+            thread("t7", "Add the webhook signing secret", "done", "codex", 180_000, Some(402), None, false),
         ])
     } else {
         json!([])
     };
     serde_json::from_value(json!({
-        "featureId": started.then_some("coordinator"), "maxThreads": 3, "waitingForPerson": false,
+        "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
         "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
         "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
             {"title": "https://stripe.com/docs/webhooks", "url": "https://stripe.com/docs/webhooks"}]) } else { json!([]) },
@@ -114,6 +115,10 @@ pub const SCENES: &[Scene] = &[
         if let Some(c) = s.chat.chat.as_mut() {
             c.waiting_for_person = true;
         }
+    }),
+    ("project/closed", |s| {
+        base(s, true);
+        s.chat.closed_open = true;
     }),
     ("project/thread", |s| {
         base(s, true);

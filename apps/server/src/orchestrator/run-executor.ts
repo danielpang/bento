@@ -97,9 +97,9 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, coordinatorSessionFull, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFull, coordinatorSessionStarted, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -120,7 +120,7 @@ import { drivesRuns, runSlots } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
-import { proxyModelCredentials } from "./model-proxy-env.js";
+import { probeModelProxy, proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
 import { SWARM_DESIGN_PATH } from "./swarm/design-document.js";
 import { loadPlanSources, PLAN_SOURCE_DIR, writePlanSourceFiles, type PlanSource } from "./swarm/plan-sources.js";
@@ -593,7 +593,17 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
 
   // A coordinator's thread commands authenticate with the run's grant, which
   // a run with no proxied key and no MCP server would otherwise never mint.
-  const toolsBase = subject.kind === "pipeline" && isCoordinatorCard(subject.feature) ? resolveGatewayBase(ctx, driver) : null;
+  let toolsBase = subject.kind === "pipeline" && isCoordinatorCard(subject.feature) ? resolveGatewayBase(ctx, driver) : null;
+  // A local server binds loopback, which not every Docker forwards to. The
+  // proxy's readiness route is this server at the same address.
+  if (toolsBase && ctx.env.BENTO_MODE === "local" && driver.provider !== "local-process") {
+    const probe = await probeModelProxy(driver, handle, toolsBase);
+    if (!probe.ok) {
+      console.warn(`run ${runId}: the sandbox could not reach the project's thread commands (${probe.detail})`);
+      await saySystem(PROJECT_TOOLS_UNREACHABLE_NOTE);
+      toolsBase = null;
+    }
+  }
   if (toolsBase && !grantToken) {
     try {
       grantToken = await mintRunGrant(ctx, {
@@ -1738,6 +1748,9 @@ async function buildRunCommand(
     subject.kind === "pipeline" && run.prompt && run.role === "stage" && !resume
       ? await compactedConversation(ctx.db, subject.feature.id, run.id, coordinator ? COORDINATOR_CARRY_CHARS : undefined)
       : "";
+  if (coordinator && subject.kind === "pipeline" && !run.cliSessionId && input.sendInitialPrompt) {
+    await coordinatorSessionStarted(ctx.db, subject.feature.id, run);
+  }
   if (coordinator && compacted && input.sendInitialPrompt) {
     await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: COORDINATOR_FRESH_SESSION_NOTE });
   }
@@ -1921,7 +1934,7 @@ async function coordinatorPrompt(
     repositories: mounted,
     instructions: coordinator?.instructions ?? null,
     threadAgent: threadAgent?.name ?? null,
-    maxThreads: coordinator?.maxThreads ?? 3,
+    maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
     toolsReachable,
   });
 }

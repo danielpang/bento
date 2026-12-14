@@ -11,6 +11,7 @@ import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import {
+  DEFAULT_MAX_THREADS,
   MAX_THREADS_LIMIT,
   MAX_UNATTENDED_TURNS,
   bareProfileFor,
@@ -103,7 +104,7 @@ export function projectChatRoutes(ctx: AppContext) {
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
       instructions: coordinator?.instructions ?? null,
-      maxThreads: coordinator?.maxThreads ?? 3,
+      maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
       /** Reports are held until the person writes again. */
       waitingForPerson: (coordinator?.unattendedTurns ?? 0) >= MAX_UNATTENDED_TURNS,
       run: run ?? null,

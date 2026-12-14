@@ -16,7 +16,7 @@ pub use scenes::SCENES;
 pub use view::{thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
-pub const THREADS_AT_ONCE: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
 pub const SAME_AGENT: &str = "Same as the coordinator";
 
 /// One agent choice in the settings: a harness and a model.
@@ -114,6 +114,8 @@ pub struct PageState {
     dirty: bool,
     pub form: Option<Form>,
     pub peek: Option<Peek>,
+    /// Closed threads are listed, not only counted.
+    pub closed_open: bool,
     /// The question of the first thread that is asking.
     pub asked: crate::screens::card::Questions,
     board_seen: u64,
