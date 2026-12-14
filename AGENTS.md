@@ -844,6 +844,57 @@ leaf is assigned or being worked. And the planner's drawer, which
 already drew its runs as one transcript, leaves the boot steps out of
 every run after the first.
 
+## A project's coordinator is a card of its own kind, and its tools are shell commands
+
+Projects mode (beta) gives a project one long conversation with a
+coordinator agent that hands work to threads. Nothing about it is a new
+kind of run. The coordinator is a session card with `features.kind =
+'coordinator'`, and its runs are ordinary `role: "stage"` runs, so the
+live session, the hold, resume, steering, Stop and billing are the
+card's, unchanged. A thread is a plain session card (`standalone`, no
+stage) with `coordinator_id` set when the coordinator started it. The
+state is `project_coordinators`, one row per project, and everything
+else lives in `orchestrator/project-chat.ts`.
+
+Three rules came out of building it.
+
+The coordinator's card is nobody's card. Every list of a project's
+cards filters it out with `NOT_COORDINATOR` (the board, the plain
+board, Sessions, the MCP endpoint's list and search), and a new list
+has to as well. It is found only through its `project_coordinators`
+row.
+
+The tools are HTTP, not MCP. `prepareRunMcp` attaches nothing on the
+local process driver, which is the Mac app's default, and every
+harness has a shell. So a coordinator's run gets `BENTO_PROJECT_URL`
+and `BENTO_PROJECT_AUTH` (the second is not named TOKEN or KEY, which
+Codex drops from its shell) and its prompt gives the curl command for
+each of `start_thread`, `list_threads`, `read_thread`,
+`message_thread` and `stop_thread` (`routes/project-tools.ts`). The
+bearer is the run's grant, so it dies with the run, and the route
+serves only a grant whose run is on a coordinator card, for that
+card's project. Every other caller gets the same 404; a request it
+understands and refuses answers 200 with words the agent can act on.
+The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
+`project-chat.e2e.test.ts` serves the app on a socket for it.
+
+The coordinator is told, and never polls. A thread's turn ending
+(its live conversation's `onWaiting`), its run ending (`finishRun`)
+and a question it asked each call `threadChanged`, and
+`tellCoordinator` folds every untold thread into one message on the
+coordinator's card (`feature_messages.source = 'thread'`), which
+`sendToCard` delivers like a person's: into the live session when one
+is held, as a resumed run when not. What was told is latched per
+thread in `features.coordinator_told` (the event, run or question it
+covered) with a compare and set, so two wakes never report one ending
+twice, and `tellAllCoordinators` on `runner.reap` catches an ending
+whose event was lost. A coordinator that has been woken
+`MAX_UNATTENDED_TURNS` times since a person last wrote is not woken
+again until one does (`personWroteToCoordinator`), so two agents
+cannot spend a night answering each other. A report is data: the
+prompt says so, and `read_thread` labels a thread's output the same
+way.
+
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
 A run on a live adapter (Claude Code, pi) reads its prompt from stdin
