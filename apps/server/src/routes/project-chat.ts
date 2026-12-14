@@ -14,10 +14,14 @@ import {
   DEFAULT_MAX_THREADS,
   MAX_THREADS_LIMIT,
   MAX_UNATTENDED_TURNS,
+  PROJECT_MEMORY_MAX,
+  THREAD_AGENTS_MAX,
   bareProfileFor,
   coordinatorOf,
   ensureCoordinator,
   listThreads,
+  projectUsage,
+  threadAgents,
 } from "../orchestrator/project-chat.js";
 import {
   PROJECT_FILES_MAX,
@@ -42,6 +46,9 @@ const settings = z.object({
   instructions: z.string().max(8000).nullable().optional(),
   maxThreads: z.number().int().min(1).max(MAX_THREADS_LIMIT).optional(),
   goal: z.string().max(PROJECT_GOAL_MAX).nullable().optional(),
+  memory: z.string().max(PROJECT_MEMORY_MAX).nullable().optional(),
+  /** Agents the coordinator may pick for a thread, besides the default. */
+  threadAgents: z.array(agentChoice).max(THREAD_AGENTS_MAX).optional(),
   links: z
     .array(
       z.object({
@@ -103,6 +110,12 @@ export function projectChatRoutes(ctx: AppContext) {
       featureId: coordinator?.featureId ?? null,
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
+      /** Other agents the coordinator may start a thread on. The default is not listed. */
+      threadAgents: coordinator
+        ? (await threadAgents(tx, coordinator)).filter((a) => coordinator.threadProfileIds.includes(a.id)).map(({ name, cli, model }) => ({ name, cli, model }))
+        : [],
+      memory: coordinator?.memory ?? null,
+      usage: await projectUsage(tx, projectId),
       instructions: coordinator?.instructions ?? null,
       maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
       /** Reports are held until the person writes again. */
@@ -125,7 +138,7 @@ export function projectChatRoutes(ctx: AppContext) {
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
-      for (const choice of [body.coordinator, body.thread]) {
+      for (const choice of [body.coordinator, body.thread, ...(body.threadAgents ?? [])]) {
         if (!choice) continue;
         const pairing = checkAgentPairing(choice.cli, choice.model);
         if (pairing.status === "impossible") return c.json({ error: pairing.detail }, 400);
@@ -141,6 +154,8 @@ export function projectChatRoutes(ctx: AppContext) {
           ...(body.instructions !== undefined ? { instructions: body.instructions?.trim() || null } : {}),
           ...(body.maxThreads !== undefined ? { maxThreads: body.maxThreads } : {}),
           ...(body.goal !== undefined ? { goal: body.goal?.trim() || null } : {}),
+          ...(body.memory !== undefined ? { memory: body.memory?.trim() || null } : {}),
+          ...(body.threadAgents !== undefined ? { threadProfileIds: [...new Set(await Promise.all(body.threadAgents.map(profile)))] } : {}),
           ...(body.links !== undefined ? { links: body.links.map((l) => ({ title: l.title || l.url, url: l.url })) } : {}),
           updatedAt: new Date(),
         })

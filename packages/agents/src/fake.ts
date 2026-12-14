@@ -60,6 +60,8 @@ export const fakeAdapter: AgentAdapter = {
             `(curl -sS -m 20 -X POST "$BENTO_PROJECT_URL/start_thread" -H "Authorization: $BENTO_PROJECT_AUTH" --data-urlencode "title=Fake thread" --data-urlencode "brief=Do the fake work" > ../spawn-reply.txt 2>&1 || true)`,
           ]
         : []),
+      // The prompt as the agent got it, for a test to read.
+      `(printf '%s' '${input.prompt.replace(/'/g, "'\\''")}' > ../fake-prompt.txt 2>/dev/null || true)`,
       "echo fake-artifact > .bento-fake-output",
       "git add -A >/dev/null 2>&1 || true",
       'git -c user.email=fake@bento.dev -c user.name=fake commit -qm "fake agent commit" >/dev/null 2>&1 || true',

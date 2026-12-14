@@ -17,8 +17,9 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
-import { COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, startThread } from "./orchestrator/project-chat.js";
+import { COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
+import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
@@ -118,6 +119,12 @@ async function project(name: string): Promise<string> {
   const res = await post("/api/projects", { name, localPath: repoDir });
   assert.equal(res.status, 201, await res.clone().text());
   return ((await res.json()) as { id: string }).id;
+}
+
+/** The whole prompt the fake agent was last started with on a card. */
+async function lastPrompt(featureId: string): Promise<string> {
+  const [sandbox] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, featureId));
+  return (await readFile(path.join(sandbox!.workdir, "fake-prompt.txt"), "utf8")).trim();
 }
 
 interface ChatView {
@@ -378,6 +385,128 @@ test("the thread limit counts working threads, and the commands reach only threa
   } finally {
     await setStatus(one.run.id, "succeeded");
     await setStatus(first.run.id, "succeeded");
+  }
+});
+
+test("the coordinator keeps a memory, picks an allowed agent, and writes a summary before its session is replaced", { timeout: 120_000 }, async () => {
+  const projectId = await project("Memory");
+  const saved = await post(
+    `/api/projects/${projectId}/chat`,
+    {
+      coordinator: { cli: "fake", model: "fake-coordinator" },
+      thread: { cli: "fake", model: "fake-thread" },
+      threadAgents: [{ cli: "fake", model: "fake-small" }],
+      memory: "- The person wants small pull requests.",
+    },
+    "PATCH",
+  );
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  await runEnded(first.run.id);
+  const firstPrompt = await lastPrompt(first.featureId);
+  assert.match(firstPrompt, /The project's memory, kept by you and the person:\n- The person wants small pull requests\./);
+  assert.match(firstPrompt, /agent=NAME.*fake\/fake-small/);
+
+  await ctx.db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, first.run.id));
+  const token = await mintRunGrant(ctx, { runId: first.run.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
+  const call = async (tool: string, form: Record<string, string> = {}) =>
+    (await (await fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams(form) })).text()).trim();
+  type View = ChatView & {
+    memory: string | null;
+    threadAgents: { cli: string; model: string }[];
+    usage: { costUsd: number | null; runs: number; agentSeconds: number };
+    threads: (ChatView["threads"][number] & { costUsd: number | null; agent: { model: string } | null })[];
+  };
+  try {
+    assert.match(await call("remember", { note: "Rate limits live in\nlimits.ts." }), /Remembered/);
+    assert.equal(await call("read_memory"), "- The person wants small pull requests.\n- Rate limits live in limits.ts.");
+    assert.match(await call("remember", { note: "x".repeat(1001) }), /Nothing was remembered/);
+    assert.match(await call("write_memory", { text: "- Only this." }), /rewritten/);
+    assert.equal(await call("read_memory"), "- Only this.");
+    const threadPrompt = projectContextPrompt(await projectContext(ctx.db, projectId), null, true);
+    assert.match(threadPrompt, /Notes the project's coordinator and the person keep about this project:\n- Only this\./);
+    assert.equal(projectContextPrompt(await projectContext(ctx.db, projectId), null), "", "the coordinator's own prompt carries the memory");
+
+    assert.match(await call("start_thread", { title: "Big", brief: "Do it.", agent: "fake/fake-huge" }), /not an agent this project allows.*fake\/fake-thread, fake\/fake-small/);
+    assert.match(await call("start_thread", { title: "Small", brief: "Do it.", agent: "fake/fake-small" }), /Started thread/);
+    assert.match(await call("start_thread", { title: "Usual", brief: "Do it." }), /Started thread/);
+    const view = await until("both threads to finish", async () => {
+      const v = (await chat(projectId)) as View;
+      return v.threads.length === 2 && v.threads.every((t) => t.costUsd !== null) ? v : null;
+    });
+    assert.deepEqual(
+      view.threads.map((t) => [t.title, t.agent?.model, t.costUsd]).sort(),
+      [["Small", "fake-small", 0.01], ["Usual", "fake-thread", 0.01]],
+    );
+    assert.deepEqual(view.threadAgents.map((a) => a.model), ["fake-small"]);
+    assert.equal(view.memory, "- Only this.");
+    assert.ok(view.usage.runs >= 3);
+    assert.ok(Math.abs((view.usage.costUsd ?? 0) - 0.01 * view.usage.runs) < 0.02, JSON.stringify(view.usage));
+
+    // The summary: owed until this session writes one, and stale once a later session starts.
+    const owed = async () => summaryOwed((await coordinatorOf(ctx.db, projectId))!);
+    assert.equal(await owed(), true);
+    assert.match(await call("write_summary", { text: "" }), /Nothing was saved/);
+    assert.match(await call("write_summary", { text: "The person is shipping the API." }), /Saved/);
+    assert.equal(await owed(), false);
+    await ctx.db.update(projectCoordinators).set({ sessionSince: new Date(Date.now() + 60_000) }).where(eq(projectCoordinators.projectId, projectId));
+    assert.equal(await owed(), true);
+  } finally {
+    await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, first.run.id));
+  }
+
+  const prompt = buildCoordinatorPrompt({
+    projectName: "Memory",
+    repositories: [],
+    instructions: null,
+    threadAgent: null,
+    otherAgents: [],
+    memory: null,
+    summary: "The person is shipping the API.",
+    maxThreads: 10,
+    toolsReachable: true,
+  });
+  assert.match(prompt, /The summary it wrote for you:\nThe person is shipping the API\./);
+});
+
+test("a coordinator close to its ceiling is asked for a summary, once", { timeout: 120_000 }, async () => {
+  const projectId = await project("Summary");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
+  const { featureId, run } = (await started.json()) as { featureId: string; run: { id: string } };
+  await runEnded(run.id);
+  const tokens = (await import("./orchestrator/project-chat.js")).coordinatorSessionTokens;
+  const fillTo = async (share: number) => {
+    const [row] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+    ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = Math.ceil((await tokens(ctx.db, featureId, row!.sessionSince)) / share);
+  };
+
+  const say = async (text: string) => {
+    const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
+    assert.equal((await post(`/api/features/${featureId}/message`, { text })).status, 201);
+    const next = await until("the follow-up run", async () => {
+      const rows = await ctx.db.select({ id: agentRuns.id, cliSessionId: agentRuns.cliSessionId }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
+      return rows.find((r) => !before.some((b) => b.id === r.id));
+    });
+    await runEnded(next.id);
+    return lastPrompt(featureId);
+  };
+
+  try {
+    await fillTo(0.85);
+    const heard = await say("More.");
+    assert.match(heard, /write_summary/);
+    assert.match(heard, /will soon replace it/);
+    await ctx.db.update(projectCoordinators).set({ summary: "Carried.", summaryAt: new Date() }).where(eq(projectCoordinators.projectId, projectId));
+    await fillTo(0.85);
+    assert.doesNotMatch(await say("Again."), /write_summary/, "a session that wrote its summary is not asked twice");
+    ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = 1;
+    const fresh = await say("And now?");
+    assert.match(fresh, /The summary it wrote for you:\nCarried\./);
+  } finally {
+    delete ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS;
   }
 });
 
