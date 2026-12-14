@@ -9,7 +9,7 @@ use super::{Review, read};
 use crate::icons;
 use crate::pages::artifacts::{Load, base_name, note, open_button, preview, short_id};
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 /// How many the tab lists before asking, as the console's drawer does.
 const PREVIEW: usize = 6;
@@ -46,7 +46,7 @@ fn artifact_row(a: &RunArtifact, t: &Tokens) -> El {
         .hover_fill(t.raised)
         .role("button")
         .label(base_name(&a.path).to_owned())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| read(s, &id))
         .child(row().w(KIND_W).h(20.0).radius(10.0).center().border(1.0, t.line).child(label(kind_words(&a.kind), 10.5, 500.0, t.dim)))
         .child(label(base_name(&a.path).to_owned(), 12.5, 450.0, t.text).truncate().grow(1.0).shrink())

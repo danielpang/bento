@@ -10,7 +10,7 @@ use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
 use crate::screens::inspector::{entry, headed, user};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 /// A call's input or output past this is cut, so one huge file read cannot stall a frame.
 const SHOWN: usize = 16 * 1024;
@@ -48,9 +48,9 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
         .hover_fill(t.raised)
         .role("button")
         .label(call.summary.clone())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| toggle(s, &k))
-        .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
+        .child(crate::icons::chevron(open, 11.0, t.faint))
         .child(mono(call.summary.clone(), 11.5, t.dim).truncate().grow(1.0).shrink());
     let head = if word.is_empty() { head } else { head.child(label(word, 11.0, 450.0, if call.failed { t.failed } else { t.faint })) };
     let mut c = col().w_full().child(head);
@@ -93,10 +93,10 @@ fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) ->
         .center_y()
         .role("button")
         .label(if active { "Tool calling…" } else { "Tool calls" })
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| toggle(s, &k))
-        .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
-        .child(label(if active { "Tool calling…" } else { "Tool calls" }, 11.5, 500.0, t.dim))
+        .child(crate::icons::chevron(open, 11.0, t.faint))
+        .child(if active { crate::screens::parts::live_label("Tool calling…", 11.5, 500.0, t) } else { label("Tool calls", 11.5, 500.0, t.dim) })
         .child(label(n.to_string(), 11.5, 400.0, t.faint));
     if failed > 0 {
         head = head.child(label(format!("{failed} failed"), 11.5, 500.0, t.failed));
@@ -157,7 +157,7 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
 fn working(agent: &str, started: bool, t: &Tokens) -> El {
     let name = if agent.is_empty() { "The agent" } else { agent };
     let words = if started { format!("{name} is working") } else { format!("{name} is getting started…") };
-    row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(label(words, 12.0, 400.0, t.faint))
+    row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(crate::screens::parts::live_label(words, 12.0, 400.0, t))
 }
 
 pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {

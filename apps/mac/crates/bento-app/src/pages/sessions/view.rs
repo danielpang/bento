@@ -3,16 +3,16 @@ use rune::{Cx, El, Key, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
 use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea};
 
-use super::{Compose, HARNESSES, List, Open, Pane, StopDoes, ago, feature_word, initials, now_unix, run_words, token_count};
+use super::{Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
 use crate::icons;
 use crate::data;
-use crate::metal::{self, orb, ring};
+use crate::metal::{self, orb};
 use crate::model::LaneKind;
 use crate::pages;
 use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const LIST_W: f32 = 320.0;
 const READING_W: f32 = 720.0;
@@ -138,7 +138,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(dot(dot_color(run.status, t)))
+        .child(if run.status.is_active() { orb(metal::CHROME, 1.0, 9.0) } else { dot(dot_color(run.status, t)) })
         .child(label(format!("{who} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
         .child(spacer())
         .child(label(tail, 11.5, 400.0, t.faint).help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
@@ -152,17 +152,13 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .center_y()
         .role("button")
         .label(r.title.clone())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| super::open_session(s, &id))
         .child(avatar(cli, &agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
     // A plain fill, so the open conversation reads as selected even among
     // rows ringed by working agents.
     item = if selected { item.fill(t.text.alpha(0.10)) } else { item.hover_fill(t.text.alpha(0.04)) };
-    // Chrome flows round a conversation whose agent is working, as round a running card.
-    if run.status.is_active() {
-        item = item.child(ring(metal::CHROME, 2.0, 1.0, 8.0));
-    }
     item
 }
 
@@ -188,16 +184,15 @@ fn chip(o: &Open, t: &Tokens) -> El {
         _ if o.run_active() => t.running,
         _ => o.latest_run().map_or(t.idle, |r| dot_color(r.status, t)),
     };
-    row()
-        .key("session-status")
-        .h(20.0)
-        .px(8.0)
-        .gap(6.0)
-        .radius(5.0)
-        .center_y()
-        .border(1.0, t.line)
-        .child(dot(color))
-        .child(label(feature_word(d.feature.status), 11.0, 450.0, t.dim))
+    let word = match d.feature.status {
+        FeatureStatus::Gated => "Waiting for input",
+        FeatureStatus::Done => "Done",
+        FeatureStatus::Cancelled => "Cancelled",
+        _ if o.run_active() => "Running",
+        FeatureStatus::Backlog => "Not started",
+        _ => "Idle",
+    };
+    crate::screens::parts::pill(word, color, t).key("session-status")
 }
 
 /// Which coding agent this conversation runs. The model is the inspector's to say.
@@ -459,8 +454,7 @@ fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mu
         card = card.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("compose-error"));
     }
     card = card.child(tools);
-    let hint = if c.busy { "Starting the agent…" } else { "⌘↩ to send" };
-    let under = row().w_full().gap(8.0).center_y().child(spacer()).child(label(hint, 11.5, 400.0, t.faint));
+    let under = row().w_full().gap(8.0).center_y().child(spacer()).child(crate::screens::parts::send_hint(c.busy.then_some("Starting the agent…"), t));
     let column = col()
         .w_full()
         .max_w(640.0)
@@ -505,6 +499,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
     let head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer()).child(open_card);
     let field = |name: &str, value: El| row().w_full().gap(12.0).items_start().child(label(name.to_owned(), 12.0, 400.0, t.faint).w(72.0)).child(value.grow(1.0).shrink());
     let text = |v: String| label(v, 12.5, 400.0, t.text).wrap();
+    let figure = |key: &str, v: String| crate::screens::parts::rolling(key, v, rune::TextStyle::new(12.5, 400.0), t.text, t);
     let mut facts = col().key("session-facts").w_full().gap(10.0);
     facts = facts.child(field("Stage", text(stage)));
     if let Some((name, model)) = agent {
@@ -514,9 +509,9 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         facts = facts.child(field("Branch", mono(branch.clone(), 11.5, t.dim).wrap().selectable(true)));
     }
     facts = facts
-        .child(field("Runs", text(runs.len().to_string())))
-        .child(field("Cost", text(cost)))
-        .child(field("Tokens", text(tokens)));
+        .child(field("Runs", figure("session-runs", runs.len().to_string())))
+        .child(field("Cost", figure("session-cost", cost)))
+        .child(field("Tokens", figure("session-tokens", tokens)));
     let mut files = col().key("session-files").w_full().gap(2.0).child(label("Files changed", 11.0, 500.0, t.faint).pb(4.0));
     match &o.changes {
         None => files = files.child(note("Loading the changes.", t)),

@@ -5,9 +5,9 @@ use rune::{El, col, row, spacer};
 use crate::data;
 use crate::metal::{self, ring};
 use crate::model::{Card, Lane, LaneKind, Status};
-use crate::screens::parts::{key, no_stage_chip, status_color};
+use crate::screens::parts::{key, no_stage_chip, pill, status_color};
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const LANE_W: f32 = 248.0;
 const LANE_GAP: f32 = 12.0;
@@ -75,7 +75,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .border(1.0, edge)
         .role("button")
         .label(spoken(c, s.card.asks(c)))
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
     let asks = s.card.asks(c);
@@ -89,7 +89,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     card = card.child(label(c.title.clone(), 13.0, 500.0, t.text).wrap());
     let mut foot = row().w_full().gap(8.0).center_y();
     let pill_status = if asks { Status::Gated } else { c.status };
-    foot = foot.child(pill(pill_word(c.status, c.run_status.is_some(), asks), pill_status, t));
+    foot = foot.child(pill(pill_word(c.status, c.run_status.is_some(), asks), status_color(pill_status, t), t));
     // A session's agent works with its card in the backlog; the chip says that is on purpose.
     if c.stageless {
         foot = foot.child(no_stage_chip(t));
@@ -140,23 +140,10 @@ pub fn spoken(c: &Card, asks: bool) -> String {
     if c.stageless { format!("{}, {state}, no stage", c.title) } else { format!("{}, {state}", c.title) }
 }
 
-fn pill(word: &str, st: Status, t: &Tokens) -> El {
-    row()
-        .key("status-pill")
-        .h(20.0)
-        .px(8.0)
-        .gap(6.0)
-        .radius(10.0)
-        .center_y()
-        .border(1.0, t.line)
-        .child(rune::el().size(7.0, 7.0).radius(3.5).fill(status_color(st, t)))
-        .child(label(word.to_owned(), 11.0, 450.0, t.dim))
-}
-
 fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {
     let chip = label(format!("PR #{number}"), 11.0, 500.0, t.dim).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("pr-chip");
     match url {
-        Some(url) => chip.role("link").label(format!("PR #{number}")).focusable(true).on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        Some(url) => chip.role("link").label(format!("PR #{number}")).focusable(true).touch(t).on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 s.toast(e.to_string());
             }

@@ -10,9 +10,9 @@ use crate::metal::orb;
 use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
-use crate::screens::parts::{metal_of, no_stage_chip, status};
+use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
@@ -21,7 +21,12 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let (material, flow) = metal_of(c.status);
     // A stageless session's chip already says where it is, so no lane line.
     let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
-    let mut place = row().gap(8.0).center_y().child(status(c.status, t));
+    let asks = s.card.asks(c);
+    let mut place = row().gap(8.0).center_y().child(pill(
+        crate::screens::board::pill_word(c.status, c.run_status.is_some(), asks),
+        status_color(if asks { crate::model::Status::Gated } else { c.status }, t),
+        t,
+    ));
     if c.stageless {
         place = place.child(no_stage_chip(t));
     }
@@ -68,17 +73,9 @@ pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
         Entry::User(text) => user(text, &format!("user-{n}"), t, k),
         Entry::Agent(text) => Markdown::new(text.clone()).build(k).key(format!("agent-{n}")).w_full(),
         Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().key(format!("system-{n}")),
-        Entry::Tools(calls) => row()
-            .key(format!("tools-{n}"))
-            .gap(6.0)
-            .child(el_dot(t))
-            .child(mono(tools_line(calls), 11.5, t.faint).wrap().shrink()),
+        Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t).key(format!("tools-{n}")),
         Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key(format!("failed-{n}")),
     }
-}
-
-fn el_dot(t: &Tokens) -> El {
-    rune::el().size(5.0, 5.0).radius(2.5).fill(t.idle).mt(5.0)
 }
 
 pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {

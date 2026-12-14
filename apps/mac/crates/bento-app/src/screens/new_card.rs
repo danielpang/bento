@@ -180,8 +180,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(e) = &form.error {
         column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-card-error"));
     }
-    let hint = if form.busy { "Adding the card…" } else { "⌘↩ to send" };
-    column = column.child(row().w_full().justify_end().child(label(hint, 11.5, 400.0, t.faint)));
+    column = column.child(row().w_full().justify_end().child(crate::screens::parts::send_hint(form.busy.then_some("Adding the card…"), t)));
     screen("new-card", column)
 }
 

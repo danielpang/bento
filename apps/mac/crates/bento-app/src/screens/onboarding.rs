@@ -14,7 +14,7 @@ use crate::metal;
 use crate::pages::{self, Scene, settings};
 use crate::screens::parts::key;
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, Touch};
 
 /// Where the walkthrough can be brought back from, said whenever it is put away.
 pub const REENABLE_NOTE: &str = "You can bring this walkthrough back any time from Settings, Account.";
@@ -459,7 +459,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             .center_y()
             .role("tab")
             .label(spoken)
-            .focusable(true)
+            .focusable(true).touch(t)
             .on_press(move |s: &mut State| s.onboarding.step = step)
             .child(mark)
             .child(label(entry.title, 13.0, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }).truncate().shrink());

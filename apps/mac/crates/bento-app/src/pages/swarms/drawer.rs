@@ -2,7 +2,7 @@
 //! or the planner, as the console's node drawer.
 
 use bento_client::{RunStatus, SwarmDetail, SwarmTask};
-use rune::{El, ScrollSpec, Tx, col, el, row, spacer};
+use rune::{El, ScrollSpec, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Markdown, TextArea};
 use serde_json::Value;
 
@@ -93,11 +93,7 @@ fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
             .child(Markdown::new(text.clone()).build(k).w_full()),
         Entry::Agent(text) => Markdown::new(text.clone()).build(k).key(format!("agent-{n}")).w_full(),
         Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().key(format!("system-{n}")),
-        Entry::Tools(names) => row()
-            .key(format!("tools-{n}"))
-            .gap(6.0)
-            .child(el().size(5.0, 5.0).radius(2.5).fill(t.idle).mt(5.0))
-            .child(mono(tools_line(names), 11.5, t.faint).wrap().shrink()),
+        Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t).key(format!("tools-{n}")),
         Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key(format!("failed-{n}")),
     }
 }

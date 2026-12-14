@@ -11,7 +11,7 @@ use crate::metal::{self, orb};
 use crate::model::{Card, Lane, Status};
 use crate::screens::parts::section;
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, Touch};
 
 pub const NAV: [(Screen, &str, &Icon); 5] = [
     (Screen::Board, "Board", &icons::BOARD),
@@ -30,7 +30,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     sb = sb.header(
         SidebarRow::new(current)
             .height(34.0)
-            .detail(if s.picking_project { "▴" } else { "▾" })
+            .trailing(icons::chevron(true, 11.0, t.faint).rotate(if s.picking_project { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }))
             .on_select(|s: &mut State, _: &mut Tx| s.picking_project = !s.picking_project)
             .build(k)
             .key("project"),
@@ -91,7 +91,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     sb.footer(
         SidebarRow::new("Settings")
             .icon(&icons::SETTINGS)
-            .detail("⌘,")
+            .trailing(crate::screens::parts::keycaps(crate::shortcuts::SETTINGS, t))
             .height(32.0)
             .selected(s.screen == Screen::Settings)
             .on_select(|s: &mut State, _: &mut Tx| pages::show(s, Screen::Settings))
@@ -142,7 +142,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
             .role("button")
             .label(card.title.clone())
             .help(card.title.clone())
-            .focusable(true)
+            .focusable(true).touch(t)
             .on_press(move |s: &mut State| {
                 pages::show(s, Screen::Board);
                 data::select_card(s, &id);
@@ -166,7 +166,7 @@ fn rail_item(glyph: &'static Icon, name: &str, selected: bool, t: &Tokens, go: i
         .label(name.to_owned())
         .help(name.to_owned())
         .focus_selected(selected)
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(go)
         .child(icon(glyph, 16.0).color(if selected { t.text } else { t.dim }));
     if selected {
@@ -186,7 +186,7 @@ fn live(card: &Card, detail: &str, material: u32, flow: f32, s: &State, t: &Toke
         .radius(7.0)
         .role("button")
         .label(card.title.clone())
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| {
             pages::show(s, Screen::Board);
             data::select_card(s, &id);

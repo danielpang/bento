@@ -15,7 +15,7 @@ use crate::data;
 use crate::metal;
 use crate::pages::{self, Scene};
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const LIST_W: f32 = 300.0;
 /// Below this main pane width the list and the reader take turns.
@@ -552,9 +552,9 @@ fn card_row(s: &State, card: &ProjectArtifactCard, matched: &[&str], q: &str, no
         .hover_fill(t.panel)
         .role("button")
         .label(card.title.clone())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| toggle(s, &id))
-        .child(label(if open { "▾" } else { "▸" }, 11.0, 400.0, t.faint).w(10.0).mt(2.0))
+        .child(crate::icons::chevron(open, 11.0, t.faint).mt(3.0))
         .child(
             col()
                 .grow(1.0)
@@ -622,7 +622,7 @@ fn file_row(s: &State, card: &ProjectArtifactCard, a: &RunArtifact, t: &Tokens) 
         .center_y()
         .role("button")
         .label(base_name(&a.path).to_owned())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| select(s, &feature, &id, true))
         .child(ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 40.0))
         .child(

@@ -21,7 +21,7 @@ use crate::icons;
 use crate::data;
 use crate::pages::Scene;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const REGISTRY: &str = "https://registry.modelcontextprotocol.io/";
 
@@ -616,7 +616,7 @@ fn pill(key: String, name: &str, on: bool, t: &Tokens) -> El {
         .border(1.0, if on { t.dim } else { t.line })
         .role("button")
         .label(name.to_owned())
-        .focusable(true)
+        .focusable(true).touch(t)
         .child(label(name.to_owned(), 12.0, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }));
     if on { c.fill(t.raised) } else { c }
 }

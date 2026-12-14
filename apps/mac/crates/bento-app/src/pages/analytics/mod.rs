@@ -13,7 +13,7 @@ use rune_kit::{Kit, TextInput};
 use crate::data;
 use crate::pages::{self, Scene};
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, Touch};
 use format::{Series, SpendSort, Tone, WindowChoice};
 
 pub struct PageState {
@@ -203,7 +203,7 @@ fn segment(text: &str, on: bool, t: &Tokens) -> El {
         .radius(5.0)
         .center()
         .role("button")
-        .focusable(true)
+        .focusable(true).touch(t)
         .fill(if on { t.brand.alpha(0.16) } else { Color::TRANSPARENT })
         .child(label(text.to_owned(), 11.5, 600.0, if on { t.text } else { t.dim }))
 }
@@ -489,7 +489,7 @@ fn table_row(key: String, t: &Tokens) -> El {
 fn sort_header(text: &str, active: bool, descending: bool, t: &Tokens, on: fn(&mut State)) -> El {
     let mut r = row().gap(6.0).center_y().role("button").focusable(true).on_press(on).child(header_cell(text, t));
     if active {
-        r = r.child(label(if descending { "▼" } else { "▲" }, 8.0, 400.0, t.dim));
+        r = r.child(crate::icons::chevron(descending, 9.0, t.dim).key("sort").rotate(if descending { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 }));
     }
     r
 }

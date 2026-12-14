@@ -8,7 +8,7 @@ use rune_kit::diff::{self, DiffState, DiffView};
 
 use crate::pages::artifacts::Load;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 pub fn has_diff(c: &FeatureChanges) -> bool {
     c.repositories.iter().any(|r| !r.diff.trim().is_empty())
@@ -64,7 +64,7 @@ pub fn files(c: &FeatureChanges, t: &Tokens, pick: fn(&mut State, &str, &mut Tx)
                 .center_y()
                 .role("button")
                 .label(shown.clone())
-                .focusable(true)
+                .focusable(true).touch(t)
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| pick(s, &path, tx))
                 .child(mono(shown, 11.5, t.dim).truncate().grow(1.0).shrink())
                 .child(mono(format!("+{}", file.additions), 11.5, t.succeeded))
