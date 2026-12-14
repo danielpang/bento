@@ -336,11 +336,12 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
       "printf '%s' '{\"providers\":{\"bento-test\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"https://models.example.test/v1\",\"auth\":{\"type\":\"bearer\",\"env\":\"BENTO_CUSTOM_PROVIDER_API_KEY\"}}},\"models\":{\"bento-test\":\"chat-a\"}}' > \"$tmp/.fx/settings.json\"; " +
       "HOME=\"$tmp\" FX_PROVIDER=bento-test FX_MODEL=chat-a BENTO_CUSTOM_PROVIDER_API_KEY=sk-test fx doctor --json; status=$?; rm -rf \"$tmp\"; exit $status",
     );
-    assert.equal(configured.exitCode, 0, configured.stderr);
+    const report = `fx doctor exited ${configured.exitCode}\nstdout: ${configured.out}\nstderr: ${configured.stderr}`;
+    assert.equal(configured.exitCode, 0, report);
     const result = JSON.parse(configured.out) as { model_source?: string; auth?: string; fail_count?: number };
-    assert.equal(result.model_source, "bento-test");
-    assert.equal(result.auth, "configured provider");
-    assert.equal(result.fail_count, 0);
+    assert.equal(result.model_source, "bento-test", report);
+    assert.equal(result.auth, "configured provider", report);
+    assert.equal(result.fail_count, 0, report);
   });
 
   /**
