@@ -1558,7 +1558,7 @@ export const sandboxUsageLeases = pgTable("sandbox_usage_leases", {
 export const agentAccounts = pgTable("agent_accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-  provider: text("provider", { enum: ["anthropic", "openai-codex"] }).notNull(),
+  provider: text("provider", { enum: ["anthropic", "openai-codex", "opencode"] }).notNull(),
   ciphertext: text("ciphertext").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   reconnectRequired: boolean("reconnect_required").notNull().default(false),
@@ -1568,7 +1568,7 @@ export const agentAccounts = pgTable("agent_accounts", {
 /** Login state is encrypted and scoped to the initiating user, across replicas. */
 export const agentAccountLogins = pgTable("agent_account_logins", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-  provider: text("provider", { enum: ["anthropic", "openai-codex"] }).notNull(),
+  provider: text("provider", { enum: ["anthropic", "openai-codex", "opencode"] }).notNull(),
   id: uuid("id").primaryKey().defaultRandom(),
   ciphertext: text("ciphertext").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

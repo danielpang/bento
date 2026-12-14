@@ -8,6 +8,7 @@ export const PROVIDER_TABS = [
   { id: "poolside", label: "Poolside", keys: ["POOLSIDE_API_KEY"] },
   { id: "deepseek", label: "DeepSeek", keys: ["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"] },
   { id: "meta", label: "Meta", keys: ["META_API_KEY"] },
+  { id: "opencode-go", label: "OpenCode Go", keys: ["OPENCODE_API_KEY"] },
   { id: "ollama", label: "Ollama", keys: ["OLLAMA_API_KEY", "OLLAMA_BASE_URL"] },
   { id: "vercel", label: "Vercel AI Gateway", keys: ["AI_GATEWAY_API_KEY"] },
 ] as const;

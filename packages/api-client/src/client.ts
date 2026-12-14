@@ -1325,22 +1325,22 @@ export class BentoClient {
   }
 
   listAgentAccounts() {
-    return this.request<{ accounts: { id: string; provider: "anthropic" | "openai-codex"; reconnectRequired: boolean; updatedAt: string }[] }>("/api/agent-accounts");
+    return this.request<{ accounts: { id: string; provider: "anthropic" | "openai-codex" | "opencode"; reconnectRequired: boolean; updatedAt: string }[] }>("/api/agent-accounts");
   }
 
-  connectAgentAccount(provider: "anthropic" | "openai-codex") {
+  connectAgentAccount(provider: "anthropic" | "openai-codex" | "opencode") {
     return this.request<{ id: string; url: string; userCode: string | null; interval: number; expiresAt: string }>(`/api/agent-accounts/${provider}/login`, { method: "POST", body: "{}" });
   }
 
-  completeAgentAccount(provider: "anthropic" | "openai-codex", id: string, code?: string) {
+  completeAgentAccount(provider: "anthropic" | "openai-codex" | "opencode", id: string, code?: string) {
     return this.request<{ status: "pending" | "connected" }>(`/api/agent-accounts/${provider}/complete`, { method: "POST", body: JSON.stringify({ id, code }) });
   }
 
-  cancelAgentAccountLogin(provider: "anthropic" | "openai-codex", id: string) {
+  cancelAgentAccountLogin(provider: "anthropic" | "openai-codex" | "opencode", id: string) {
     return this.request<{ ok: boolean }>(`/api/agent-accounts/${provider}/login/${id}`, { method: "DELETE" });
   }
 
-  disconnectAgentAccount(provider: "anthropic" | "openai-codex") {
+  disconnectAgentAccount(provider: "anthropic" | "openai-codex" | "opencode") {
     return this.request<{ ok: boolean }>(`/api/agent-accounts/${provider}`, { method: "DELETE" });
   }
 

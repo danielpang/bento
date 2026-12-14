@@ -6,11 +6,21 @@ import type { ResolvedGrant } from "../mcp/grants.js";
 import { AccountLoginError, refreshLogin, type AccountProvider, type AccountTokens } from "./oauth.js";
 
 export const personalMarker = (id: string) => `personal-account:${id}`;
-export const personalKey = (provider: AccountProvider) => provider === "anthropic" ? "BENTO_PERSONAL_ANTHROPIC" : "BENTO_PERSONAL_CODEX";
-export const personalSegment = (provider: AccountProvider) => provider === "anthropic" ? "subscription-anthropic" : "subscription-codex";
+const PERSONAL: Record<AccountProvider, { key: string; segment: string }> = {
+  anthropic: { key: "BENTO_PERSONAL_ANTHROPIC", segment: "subscription-anthropic" },
+  "openai-codex": { key: "BENTO_PERSONAL_CODEX", segment: "subscription-codex" },
+  opencode: { key: "BENTO_PERSONAL_OPENCODE", segment: "subscription-opencode" },
+};
+export const personalKey = (provider: AccountProvider) => PERSONAL[provider].key;
+export const personalSegment = (provider: AccountProvider) => PERSONAL[provider].segment;
+/** The account a personal proxy key spends, or null for any other key. */
+export function accountProviderForKey(key: string): AccountProvider | null {
+  return (Object.keys(PERSONAL) as AccountProvider[]).find((provider) => PERSONAL[provider].key === key) ?? null;
+}
 export function personalProvider(cli: string, model: string): AccountProvider | null {
   if (cli === "claude-code" && !model.includes("/")) return "anthropic";
   if (cli === "codex" && !model.includes("/")) return "openai-codex";
+  if (cli === "opencode" && model.startsWith("opencode-go/")) return "opencode";
   if (cli === "pi" && model.startsWith("anthropic/")) return "anthropic";
   if (cli === "pi" && (model.startsWith("openai-codex/") || model.startsWith("openai/"))) return "openai-codex";
   return null;
@@ -27,6 +37,8 @@ export async function personalEndpointRedirected(
   mode: "local" | "multi",
   ids: PersonalCredentialIds = {},
 ): Promise<boolean> {
+  // Go has no base URL setting to point elsewhere.
+  if (provider === "opencode") return false;
   const name = provider === "anthropic" ? "ANTHROPIC_BASE_URL" : "OPENAI_BASE_URL";
   if (Object.hasOwn(ids, name)) return Boolean(ids[name]);
   const [stored] = await db.select({ id: secrets.id }).from(secrets).where(and(

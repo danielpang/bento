@@ -64,6 +64,12 @@ export const AGENT_CREDENTIALS: readonly AgentCredential[] = [
     secret: true,
   },
   {
+    name: "OPENCODE_API_KEY",
+    label: "OpenCode Go",
+    help: "Used by opencode when a model starts with opencode-go/, so runs spend your OpenCode Go plan. Create a personal API key in the OpenCode Console, in the workspace that has Go. Go covers only the person who subscribes, so keep it personal rather than sharing it with your team. You can also connect your OpenCode account under Personal subscriptions instead of saving a key.",
+    secret: true,
+  },
+  {
     name: "META_API_KEY",
     label: "Meta (Muse Code)",
     help: "Used by Muse Code, whichever Muse Spark model it runs. Create one in the Meta AI developer console. Muse Code signs in with a browser everywhere else and can only run headlessly against this key.",

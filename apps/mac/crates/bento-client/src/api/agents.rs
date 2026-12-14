@@ -159,7 +159,7 @@ impl Client {
         self.get("/api/agent-accounts")
     }
 
-    /// `provider` is "anthropic" or "openai-codex".
+    /// `provider` is "anthropic", "openai-codex" or "opencode".
     pub fn connect_agent_account(&self, provider: &str) -> Result<AccountLogin> {
         self.call("POST", &format!("/api/agent-accounts/{}/login", encode(provider)), Some("{}".into()))
     }

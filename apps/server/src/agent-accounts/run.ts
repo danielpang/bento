@@ -13,6 +13,7 @@ import type { AccountProvider } from "./oauth.js";
  */
 export function subscriptionRunToken(token: string, provider: AccountProvider) {
   if (provider === "anthropic") return `sk-ant-oat01-bento-${token}`;
+  if (provider === "opencode") return token;
   const claim = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "bento-run" } })).toString("base64url");
   return `${token}.${claim}.bento`;
 }
@@ -41,6 +42,10 @@ export async function proxyPersonalAccount(ctx: AppContext, input: {
     if (input.driver.provider === "local-process") env.PI_CODING_AGENT_DIR = env.BENTO_PI_HOME;
     env.BENTO_PERSONAL_BASE_URL = url;
     env.BENTO_PERSONAL_RUN_TOKEN = token;
+  } else if (input.account.provider === "opencode") {
+    // The opencode adapter points its opencode-go provider at this address.
+    env.OPENCODE_API_KEY = token;
+    env.OPENCODE_GO_BASE_URL = url;
   } else if (input.account.provider === "anthropic") {
     env.CLAUDE_CODE_OAUTH_TOKEN = token;
     env.ANTHROPIC_API_KEY = "";

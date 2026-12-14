@@ -37,7 +37,14 @@ const OPENCODE_PROVIDERS: Readonly<Record<string, { id: string; suffix?: string 
   AI_GATEWAY_API_KEY: { id: "vercel", suffix: "/v3/ai" },
   GEMINI_API_KEY: { id: "google", suffix: "/v1beta" },
   DEEPSEEK_API_KEY: { id: "deepseek" },
+  // One base URL for every Go model, whatever its API: the proxy routes by path.
+  OPENCODE_API_KEY: { id: "opencode-go", suffix: "/v1" },
 };
+
+/** An OpenCode Console key, read by opencode's opencode-go provider. */
+function opencodeKeyFor(model: string): string[] {
+  return model.startsWith("opencode-go/") ? ["OPENCODE_API_KEY"] : providerKeyFor(model);
+}
 
 function opencodeBaseUrls(credentials: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -65,7 +72,7 @@ export const opencodeAdapter: AgentAdapter = {
   cli: "opencode",
   // Provider agnostic: the model string decides which stored key is used.
   requiredEnv: [],
-  requiredEnvFor: providerKeyFor,
+  requiredEnvFor: opencodeKeyFor,
   optionalEnv: [
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
@@ -73,6 +80,7 @@ export const opencodeAdapter: AgentAdapter = {
     "AI_GATEWAY_API_KEY",
     "GEMINI_API_KEY",
     "DEEPSEEK_API_KEY",
+    "OPENCODE_API_KEY",
   ],
   configPaths: [".config/opencode", ".local/share/opencode"],
   /**
