@@ -23,6 +23,7 @@ import {
   runArtifacts,
   runQuestions,
   runMigrations,
+  secrets,
   sandboxes,
   swarmPlanSources,
   swarmTasks,
@@ -3091,6 +3092,45 @@ test("the onboarding walkthrough is on for a new account until it is skipped", a
   });
   assert.equal((await read()).walkthrough, true, "one person's choice does not reach another's");
   assert.equal((await app.request("/api/account/onboarding")).status, 401);
+});
+
+test("an account that is already set up never sees the walkthrough, unless it asks for it", async () => {
+  const signup = await jsonPost("/api/auth/sign-up/email", {
+    email: "onboarding-setup@bento.test",
+    password: "correct-horse-battery",
+    name: "Set Up",
+  });
+  const token = signup.headers.get("set-auth-token")!;
+  const auth = { authorization: `Bearer ${token}` };
+  const read = async () =>
+    ((await (await app.request("/api/account/onboarding", { headers: auth })).json()) as { walkthrough: boolean })
+      .walkthrough;
+  const team = (await (await jsonPost("/api/auth/organization/create", { name: "Set Up", slug: "onboarding-setup" }, token)).json()) as { id: string };
+  await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
+  const project = (await (await jsonPost("/api/projects", { name: "Set up", localPath: "/tmp" }, token)).json()) as { id: string };
+  assert.ok(project.id);
+
+  assert.equal(await read(), true, "a project and agents without GitHub is not set up yet");
+
+  await ctx.db.insert(secrets).values({
+    ownerId: (await ctx.db.select({ id: user.id }).from(user).where(eq(user.email, "onboarding-setup@bento.test")))[0]!.id,
+    organizationId: team.id,
+    name: "GITHUB_TOKEN",
+    ciphertext: ctx.secretBox.encrypt("ghp_test"),
+  });
+  assert.equal(await read(), false, "a repository, GitHub, agents and a pipeline turn it off");
+  const [row] = await ctx.db
+    .select({ walkthrough: user.onboardingWalkthrough })
+    .from(user)
+    .where(eq(user.email, "onboarding-setup@bento.test"));
+  assert.equal(row!.walkthrough, false, "and it is remembered");
+
+  await app.request("/api/account/onboarding", {
+    method: "PATCH",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ walkthrough: true }),
+  });
+  assert.equal(await read(), true, "turning it back on in Settings wins over the account being set up");
 });
 
 test("the board mascots are on for everyone until dismissed", async () => {

@@ -15,6 +15,8 @@ export const user = identity.table("user", {
   image: text("image"),
   /** Opens the onboarding walkthrough. Not better-auth's: the column default applies. */
   onboardingWalkthrough: boolean("onboarding_walkthrough").notNull().default(true),
+  /** When the person last switched the walkthrough. Null lets a set up account turn it off. */
+  onboardingDecidedAt: timestamp("onboarding_decided_at", { withTimezone: true }),
   /** Shows the board mascots on a quiet board. Not better-auth's. */
   boardMascots: boolean("board_mascots").notNull().default(true),
   /**
