@@ -12,7 +12,7 @@ use crate::pages;
 use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const LIST_W: f32 = 320.0;
 const READING_W: f32 = 720.0;
@@ -152,7 +152,7 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .center_y()
         .role("button")
         .label(r.title.clone())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| super::open_session(s, &id))
         .child(avatar(cli, &agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));

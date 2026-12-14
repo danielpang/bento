@@ -21,7 +21,7 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 use crate::data;
 use crate::pages::Scene;
 use crate::state::{Screen, State};
-use crate::theme::{self, Tokens, label};
+use crate::theme::{self, Tokens, label, Touch};
 
 pub const TITLE: &str = "Settings";
 
@@ -470,7 +470,7 @@ fn nav_row(key: String, name: &str, on: bool, detail: Option<&str>, t: &Tokens) 
         .center_y()
         .role("tab")
         .label(name.to_owned())
-        .focusable(true)
+        .focusable(true).touch(t)
         .child(label(name.to_owned(), 13.0, if on { 550.0 } else { 450.0 }, if on { t.text } else { t.dim }).truncate().shrink())
         .child(spacer());
     if let Some(d) = detail {
@@ -551,7 +551,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
                 .border(if on { 2.0 } else { 1.0 }, if on { t.brand } else { t.line })
                 .role("radio")
                 .label(name.to_owned())
-                .focusable(true)
+                .focusable(true).touch(t)
                 .on_press(move |s: &mut State| choose_theme(s, theme))
                 .child(preview(theme))
                 .child(row().w_full().px(2.0).child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text))),

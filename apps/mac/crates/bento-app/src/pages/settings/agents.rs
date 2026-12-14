@@ -13,7 +13,7 @@ use super::{Confirm, Load, Msg, Pending, heading, note, panel, state_line, title
 use crate::icons;
 use crate::data;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 /// One tab per provider, as the console's `PROVIDER_TABS`: the first key lights the tab.
 pub const PROVIDERS: [(&str, &[&str]); 10] = [
@@ -272,7 +272,7 @@ pub(super) fn keys(s: &State, t: &Tokens, k: &Kit) -> El {
             .border(1.0, if on { t.dim } else { t.line })
             .role("tab")
             .label(name.to_string())
-            .focusable(true)
+            .focusable(true).touch(t)
             .on_press(move |s: &mut State| s.settings.agents.provider = i)
             .child(el().size(6.0, 6.0).radius(3.0).fill(if set { t.succeeded } else { t.idle }))
             .child(label(name.to_string(), 12.0, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }));

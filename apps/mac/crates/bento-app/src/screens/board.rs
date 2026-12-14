@@ -7,7 +7,7 @@ use crate::metal::{self, ring};
 use crate::model::{Card, Lane, LaneKind, Status};
 use crate::screens::parts::{key, no_stage_chip, status_color};
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 const LANE_W: f32 = 248.0;
 const LANE_GAP: f32 = 12.0;
@@ -75,7 +75,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .border(1.0, edge)
         .role("button")
         .label(spoken(c, s.card.asks(c)))
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
     let asks = s.card.asks(c);
@@ -156,7 +156,7 @@ fn pill(word: &str, st: Status, t: &Tokens) -> El {
 fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {
     let chip = label(format!("PR #{number}"), 11.0, 500.0, t.dim).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("pr-chip");
     match url {
-        Some(url) => chip.role("link").label(format!("PR #{number}")).focusable(true).on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        Some(url) => chip.role("link").label(format!("PR #{number}")).focusable(true).touch(t).on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
             if let Err(e) = tx.open_url(&url) {
                 s.toast(e.to_string());
             }

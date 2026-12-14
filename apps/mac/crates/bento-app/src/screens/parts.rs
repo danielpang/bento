@@ -19,7 +19,7 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
         .child(face(material, 0.0, 9.0))
         .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
     match on_press {
-        Some(f) => k.focusable(true).on_press_tx(f),
+        Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
         None => k.opacity(0.45).disabled(true),
     }

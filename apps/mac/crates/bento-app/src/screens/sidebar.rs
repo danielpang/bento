@@ -11,7 +11,7 @@ use crate::metal::{self, orb};
 use crate::model::{Card, Lane, Status};
 use crate::screens::parts::section;
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, Touch};
 
 pub const NAV: [(Screen, &str, &Icon); 5] = [
     (Screen::Board, "Board", &icons::BOARD),
@@ -142,7 +142,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
             .role("button")
             .label(card.title.clone())
             .help(card.title.clone())
-            .focusable(true)
+            .focusable(true).touch(t)
             .on_press(move |s: &mut State| {
                 pages::show(s, Screen::Board);
                 data::select_card(s, &id);
@@ -166,7 +166,7 @@ fn rail_item(glyph: &'static Icon, name: &str, selected: bool, t: &Tokens, go: i
         .label(name.to_owned())
         .help(name.to_owned())
         .focus_selected(selected)
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(go)
         .child(icon(glyph, 16.0).color(if selected { t.text } else { t.dim }));
     if selected {
@@ -186,7 +186,7 @@ fn live(card: &Card, detail: &str, material: u32, flow: f32, s: &State, t: &Toke
         .radius(7.0)
         .role("button")
         .label(card.title.clone())
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| {
             pages::show(s, Screen::Board);
             data::select_card(s, &id);

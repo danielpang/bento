@@ -24,6 +24,7 @@ pub struct Tokens {
     pub gated: Color,
     pub idle: Color,
     pub on_brand: Color,
+    pub focus: Color,
 }
 
 pub fn tokens(dark: bool) -> Tokens {
@@ -43,6 +44,7 @@ pub fn tokens(dark: bool) -> Tokens {
             gated: c(0xf2c40d),
             idle: c(0x6d675c),
             on_brand: c(0x1c0e04),
+            focus: c(0x4da3ff),
         }
     } else {
         Tokens {
@@ -60,6 +62,7 @@ pub fn tokens(dark: bool) -> Tokens {
             gated: c(0x806000),
             idle: c(0x746d5f),
             on_brand: c(0x1c0e04),
+            focus: c(0x0f62d6),
         }
     }
 }
@@ -80,4 +83,22 @@ pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
 
 pub fn mono(s: impl Into<String>, size: f32, color: Color) -> El {
     text(s).font(TextStyle::new(size, 450.0).mono()).color(color)
+}
+
+/// Pointer feedback for a clickable element the kit did not build.
+pub trait Touch {
+    /// A hover and a pressed wash over the element's own fill.
+    fn touch(self, t: &Tokens) -> Self;
+    /// The pressed wash alone, for an element with its own hover fill.
+    fn pressable(self, t: &Tokens) -> Self;
+}
+
+impl Touch for El {
+    fn touch(self, t: &Tokens) -> Self {
+        self.hover(t.text.alpha(0.07)).pressable(t)
+    }
+
+    fn pressable(self, t: &Tokens) -> Self {
+        self.press(t.text.alpha(0.13))
+    }
 }

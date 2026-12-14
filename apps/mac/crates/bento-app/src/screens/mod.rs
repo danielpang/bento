@@ -26,6 +26,7 @@ use crate::theme::{self, Tokens};
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = theme::tokens(pages::settings::dark(s, cx.system_dark()));
     let k = theme::kit(&t);
+    cx.focus_ring(2.0, 2.0, t.focus);
     let mut layer = Vec::new();
     let base = match &s.phase {
         Phase::Booting(message) => boot::starting(message, &t, &k),

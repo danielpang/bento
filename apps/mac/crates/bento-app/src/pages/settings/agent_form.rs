@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, Combobox, ComboboxOption, ComboboxState, D
 use super::{Load, Msg, note, toggle_select};
 use crate::data;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 /// `MODEL_GUIDANCE` from `@bento/core`, the fake agent left out: (cli, label, default model, format).
 pub const TOOLS: [(&str, &str, &str, &str); 11] = [
@@ -373,7 +373,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .border(1.0, if on { t.dim } else { t.line })
                 .role("radio")
                 .label(name.to_owned())
-                .focusable(true)
+                .focusable(true).touch(t)
                 .child(label(name.to_owned(), 12.0, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }));
             if on { c.fill(t.raised) } else { c }
         };

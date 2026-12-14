@@ -13,7 +13,7 @@ use rune_kit::{Kit, TextInput};
 use crate::data;
 use crate::pages::{self, Scene};
 use crate::state::{Screen, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, Touch};
 use format::{Series, SpendSort, Tone, WindowChoice};
 
 pub struct PageState {
@@ -203,7 +203,7 @@ fn segment(text: &str, on: bool, t: &Tokens) -> El {
         .radius(5.0)
         .center()
         .role("button")
-        .focusable(true)
+        .focusable(true).touch(t)
         .fill(if on { t.brand.alpha(0.16) } else { Color::TRANSPARENT })
         .child(label(text.to_owned(), 11.5, 600.0, if on { t.text } else { t.dim }))
 }

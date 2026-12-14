@@ -10,7 +10,7 @@ use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
 use crate::screens::inspector::{entry, headed, user};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 /// A call's input or output past this is cut, so one huge file read cannot stall a frame.
 const SHOWN: usize = 16 * 1024;
@@ -48,7 +48,7 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
         .hover_fill(t.raised)
         .role("button")
         .label(call.summary.clone())
-        .focusable(true)
+        .focusable(true).pressable(t)
         .on_press(move |s: &mut State| toggle(s, &k))
         .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
         .child(mono(call.summary.clone(), 11.5, t.dim).truncate().grow(1.0).shrink());
@@ -93,7 +93,7 @@ fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) ->
         .center_y()
         .role("button")
         .label(if active { "Tool calling…" } else { "Tool calls" })
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| toggle(s, &k))
         .child(label(if open { "▾" } else { "▸" }, 10.0, 400.0, t.faint).w(10.0))
         .child(label(if active { "Tool calling…" } else { "Tool calls" }, 11.5, 500.0, t.dim))

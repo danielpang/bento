@@ -8,7 +8,7 @@ use crate::icons;
 use crate::metal::{self, face, orb, ring};
 use crate::model::Status;
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, Touch};
 
 pub fn status_color(st: Status, t: &Tokens) -> rune::color::Color {
     match st {
@@ -48,7 +48,7 @@ pub fn key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx)
         .child(face(metal::KEY, 0.0, 9.0))
         .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
     match on_press {
-        Some(f) => k.focusable(true).on_press_tx(f),
+        Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
         None => k.opacity(0.45),
     }
 }
@@ -176,7 +176,7 @@ fn list_row(r: &SwarmRow, t: &Tokens) -> El {
         .border(1.0, t.line)
         .role("button")
         .label(sw.title.clone())
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| super::open_swarm(s, &id));
     if let Some(r) = swarm_ring(status, 10.0) {
         card = card.child(r);
@@ -512,7 +512,7 @@ fn planner_card(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
         .border(1.0, if selected { t.dim } else { t.line })
         .role("button")
         .label("Planner agent")
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(|s: &mut State| super::select(s, Some(Selection::Planner)));
     if running {
         card = card.child(ring(metal::CHROME, 2.0, 1.0, 12.0));
@@ -558,7 +558,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
         .border(1.0, if selected { t.dim } else { t.line })
         .role("button")
         .label(task.title.clone())
-        .focusable(true)
+        .focusable(true).touch(t)
         .on_press(move |s: &mut State| super::select(s, Some(Selection::Task(id.clone()))));
     if active {
         r = r.child(ring(metal::CHROME, 2.0, 1.0, 8.0));
