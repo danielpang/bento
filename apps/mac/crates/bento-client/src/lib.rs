@@ -11,7 +11,7 @@ mod stream;
 mod types;
 
 pub use api::{
-    account::*, agents::*, analytics::*, artifacts::*, card::*, config::*, github::*, linear::*, mcp::*, providers::*, requirements::*, review::*, sessions::*, settings::*, swarms::*,
+    account::*, agents::*, analytics::*, artifacts::*, card::*, config::*, github::*, linear::*, mcp::*, project_chat::*, providers::*, requirements::*, review::*, sessions::*, settings::*, swarms::*,
 };
 pub use client::Client;
 pub use error::{Error, Result};

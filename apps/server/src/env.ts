@@ -58,6 +58,8 @@ const envSchema = z.object({
    * liveIdleSeconds in @bento/core, never directly.
    */
   BENTO_LIVE_IDLE_SEC: z.coerce.number().int().min(0).optional(),
+  /** Estimated tokens a project coordinator's session may hold before it starts a fresh one. 0 never does. */
+  BENTO_COORDINATOR_ROLLOVER_TOKENS: z.coerce.number().int().min(0).optional(),
   /**
    * Seconds a swarm planner stays open after a turn while a leaf is assigned
    * or being worked. 0 closes it. Unset, plannerHoldSeconds decides.

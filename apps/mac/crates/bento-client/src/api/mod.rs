@@ -11,6 +11,7 @@ pub mod config;
 pub mod github;
 pub mod linear;
 pub mod mcp;
+pub mod project_chat;
 pub mod providers;
 pub mod requirements;
 pub mod review;

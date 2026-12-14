@@ -78,7 +78,22 @@ pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
     }
 }
 
+/// How the server opens what a project's threads report to its coordinator (`tellCoordinator`).
+const THREAD_REPORT: &str = "Report from Bento about your threads. No person wrote this.";
+
 pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
+    // No person wrote a report, so it is not drawn as one of their messages.
+    if let Some(report) = text.strip_prefix(THREAD_REPORT) {
+        return col()
+            .key(key)
+            .w_full()
+            .padding(10.0)
+            .gap(6.0)
+            .radius(8.0)
+            .border(1.0, t.line)
+            .child(label("From your threads", 11.0, 500.0, t.faint))
+            .child(Markdown::new(report.trim().to_owned()).build(k).w_full().opacity(0.8));
+    }
     col().key(key).w_full().padding(10.0).radius(8.0).fill(t.raised).child(Markdown::new(text.to_owned()).build(k).w_full())
 }
 

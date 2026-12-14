@@ -844,6 +844,99 @@ leaf is assigned or being worked. And the planner's drawer, which
 already drew its runs as one transcript, leaves the boot steps out of
 every run after the first.
 
+## A project's coordinator is a card of its own kind, and its tools are shell commands
+
+Projects mode (beta) gives a project one long conversation with a
+coordinator agent that hands work to threads. Nothing about it is a new
+kind of run. The coordinator is a session card with `features.kind =
+'coordinator'`, and its runs are ordinary `role: "stage"` runs, so the
+live session, the hold, resume, steering, Stop and billing are the
+card's, unchanged. A thread is a plain session card (`standalone`, no
+stage) with `coordinator_id` set when the coordinator started it. The
+state is `project_coordinators`, one row per project, and everything
+else lives in `orchestrator/project-chat.ts`.
+
+Three rules came out of building it.
+
+The coordinator's card is nobody's card. Every list of a project's
+cards filters it out with `NOT_COORDINATOR` (the board, the plain
+board, Sessions, the MCP endpoint's list and search), and a new list
+has to as well. It is found only through its `project_coordinators`
+row.
+
+The tools are HTTP, not MCP. `prepareRunMcp` attaches nothing on the
+local process driver, which is the Mac app's default, and every
+harness has a shell. So a coordinator's run gets `BENTO_PROJECT_URL`
+and `BENTO_PROJECT_AUTH` (the second is not named TOKEN or KEY, which
+Codex drops from its shell) and its prompt gives the curl command for
+each of `start_thread`, `list_threads`, `read_thread`,
+`message_thread` and `stop_thread` (`routes/project-tools.ts`). A thread to these commands is
+what `listThreads` lists (a session card in no stage), so a session a
+person moved onto the board is out of the coordinator's reach. The
+project's limit (`max_threads`, 10 unless the chat's settings say
+otherwise) counts threads that are working: one held open between turns
+is not, and `stop_thread` on such a thread releases it rather than
+claiming a stop. A local sandbox that is not the host is asked whether it
+can reach the server before the prompt offers the commands
+(`probeModelProxy`, the same address), and a run that cannot is told it
+has none. The
+bearer is the run's grant, so it dies with the run, and the route
+serves only a grant whose run is on a coordinator card, for that
+card's project. Every other caller gets the same 404; a request it
+understands and refuses answers 200 with words the agent can act on.
+The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
+`project-chat.e2e.test.ts` serves the app on a socket for it.
+
+The coordinator is told, and never polls. A thread's turn ending
+(its live conversation's `onWaiting`), its run ending (`finishRun`)
+and a question it asked each call `threadChanged`, and
+`tellCoordinator` folds every untold thread into one message on the
+coordinator's card (`feature_messages.source = 'thread'`), which
+`sendToCard` delivers like a person's: into the live session when one
+is held, as a resumed run when not. What was told is latched per
+thread in `features.coordinator_told` (the event, run or question it
+covered) with a compare and set, so two wakes never report one ending
+twice, and `tellAllCoordinators` on `runner.reap` catches an ending
+whose event was lost. A coordinator that has been woken
+`MAX_UNATTENDED_TURNS` times since a person last wrote is not woken
+again until one does (`personWroteToCoordinator`), so two agents
+cannot spend a night answering each other. A report is data: the
+prompt says so, and `read_thread` labels a thread's output the same
+way.
+
+The chat outlives its agent session. No harness reports its context
+size the same way, and several report none, so Bento estimates the
+session from its own transcript (`coordinatorSessionTokens`: the
+session's `run_events` at four characters a token, since
+`project_coordinators.session_since`). Past
+`COORDINATOR_ROLLOVER_TOKENS` (`BENTO_COORDINATOR_ROLLOVER_TOKENS`
+overrides, 0 turns it off) `coordinatorFollowUp` hands the next run no
+session (and records nothing: the executor stamps `session_since` when
+a run actually opens a session, so a start that was refused rolls over
+again), and the executor gives the fresh one what a cold follow-up
+gets: the coordinator's prompt, the last `COORDINATOR_CARRY_CHARS` of
+the chat, and the open threads. A held coordinator is let go at the
+end of the turn that filled it (`holdFor`), because a message into a
+held session starts no run and so would never roll over. The
+transcript says so in one line (`COORDINATOR_FRESH_SESSION_NOTE`).
+What is carried is the tail of the chat, not a summary the agent
+wrote.
+
+A project carries what its agents work toward and read: a goal and
+links on `project_coordinators`, and files in `project_files` (bytes in
+the artifact store, the row the authority). `orchestrator/project-context.ts`
+is the one place that turns them into a prompt block and copies the
+files into a workspace, beside the checkouts in `.bento-project` and
+never inside one, so an agent cannot commit them. The coordinator gets
+the block on every message, a thread when its session starts. A copy
+that fails says so in the transcript and the run goes on without the
+files. A link is fetched by the agent itself, so a page behind a sign
+in does not load, and a locked team's allowed hosts apply.
+
+The consoles act on a thread with the card's own routes (message,
+interrupt, cancel, answer a question), since a thread is a card. The
+chat route only says which thread is `asking` and on which run.
+
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
 A run on a live adapter (Claude Code, pi) reads its prompt from stdin

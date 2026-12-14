@@ -27,6 +27,8 @@ import { linearRoutes } from "./routes/linear.js";
 import { slackRoutes } from "./routes/slack.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { mcpGatewayRoutes } from "./routes/mcp-gateway.js";
+import { projectChatRoutes } from "./routes/project-chat.js";
+import { projectToolRoutes } from "./routes/project-tools.js";
 import { modelProxyRoutes } from "./routes/model-proxy.js";
 import { mcpConnectionRoutes } from "./routes/mcp-connections.js";
 import { mcpEndpointRoutes } from "./routes/mcp-endpoint.js";
@@ -248,6 +250,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // Authenticated by a run-scoped grant token. Outside the tenant middleware,
   // with no database connection held across proxied streams.
   app.route("/api/mcp-gateway", mcpGatewayRoutes(ctx));
+  // The same grant token, for a project coordinator's thread commands.
+  app.route("/api/project-tools", projectToolRoutes(ctx));
 
   // Same grant token. Outside actor and tenant middleware, with no database
   // connection held while a completion streams.
@@ -293,6 +297,7 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     .use("*", warmSwarmAccess(ctx))
     .use("*", tenantMiddleware(ctx))
     .route("/projects", projectRoutes(ctx))
+    .route("/projects", projectChatRoutes(ctx))
     .route("/board", boardEventRoutes(ctx))
     .route("/features", featureRoutes(ctx))
     .route("/artifacts", artifactRoutes(ctx))

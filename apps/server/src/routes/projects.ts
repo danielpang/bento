@@ -37,6 +37,7 @@ import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
+import { NOT_COORDINATOR, bareProfileFor } from "../orchestrator/project-chat.js";
 import { defaultFeatureBranch } from "../orchestrator/gate-evaluator.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
 import { duplicateRepositoryLocation, sameRepositoryLocation } from "../repository-identity.js";
@@ -574,7 +575,7 @@ export function projectRoutes(ctx: AppContext) {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
 
-      const conversationRuns = and(eq(features.projectId, projectId), ne(agentRuns.role, "judge"));
+      const conversationRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
       const [totals, latest] = await Promise.all([
         db(c, ctx)
           .select({
@@ -657,40 +658,12 @@ export function projectRoutes(ctx: AppContext) {
         .limit(1);
       if (!firstStage) return c.json({ error: "Add a stage to this project's pipeline before starting a session." }, 400);
 
-      const sameTenant = project.organizationId === null
-        ? isNull(agentProfiles.organizationId)
-        : eq(agentProfiles.organizationId, project.organizationId);
-      const [existing] = await tx
-        .select({ id: agentProfiles.id })
-        .from(agentProfiles)
-        .where(
-          and(
-            sameTenant,
-            eq(agentProfiles.cli, body.cli),
-            eq(agentProfiles.model, body.model),
-            isNull(agentProfiles.skill),
-            sql`${agentProfiles.extraArgs} = '[]'::jsonb`,
-            sql`${agentProfiles.envRefs} = '[]'::jsonb`,
-          ),
-        )
-        .orderBy(asc(agentProfiles.createdAt))
-        .limit(1);
-      let profileId = existing?.id;
-      if (!profileId) {
-        const label = modelGuidanceFor(body.cli)?.label ?? body.cli;
-        const [created] = await tx
-          .insert(agentProfiles)
-          .values({
-            ownerId: actor(c),
-            organizationId: project.organizationId,
-            name: `${label} (${body.model})`,
-            cli: body.cli,
-            model: body.model,
-          })
-          .returning({ id: agentProfiles.id });
-        profileId = created?.id;
-      }
-      if (!profileId) return c.json({ error: "something went wrong saving the agent; try again" }, 500);
+      const profileId = await bareProfileFor(tx, {
+        organizationId: project.organizationId,
+        ownerId: actor(c),
+        cli: body.cli,
+        model: body.model,
+      });
 
       const featureId = crypto.randomUUID();
       const title = body.title || sessionTitle(body.prompt);
@@ -747,6 +720,7 @@ export function projectRoutes(ctx: AppContext) {
 
       const pipelineOnly = and(
         eq(features.projectId, projectId),
+        NOT_COORDINATOR,
         eq(runArtifacts.type, "pipeline"),
       );
 
@@ -910,7 +884,7 @@ export function projectRoutes(ctx: AppContext) {
         .from(stages)
         .where(eq(stages.pipelineId, pipeline.id))
         .orderBy(stages.position);
-      const featureRows = await db(c, ctx).select().from(features).where(eq(features.projectId, projectId));
+      const featureRows = await db(c, ctx).select().from(features).where(and(eq(features.projectId, projectId), NOT_COORDINATOR));
       const runRows = await db(c, ctx)
         .select()
         .from(agentRuns)

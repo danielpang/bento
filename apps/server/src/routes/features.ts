@@ -1,6 +1,7 @@
 import { recordedRunEvent } from "../events.js";
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToCoordinator, tellCoordinator } from "../orchestrator/project-chat.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { messageAttachments, writeMessageAttachments } from "../message-attachments.js";
@@ -277,7 +278,7 @@ export function featureRoutes(ctx: AppContext) {
       const projectId = c.req.query("projectId");
       if (!projectId) return c.json({ error: "projectId is required" }, 400);
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const rows = await db(c, ctx).select().from(features).where(eq(features.projectId, projectId));
+      const rows = await db(c, ctx).select().from(features).where(and(eq(features.projectId, projectId), NOT_COORDINATOR));
       return c.json(await withPullRequestUrls(c, ctx, rows));
     })
     .post("/", zValidator("json", createFeature), async (c) => {
@@ -595,6 +596,11 @@ export function featureRoutes(ctx: AppContext) {
        * find the row.
        */
       const messageId = await enqueueMessage(db(c, ctx), feature.id, text, actor(c));
+      // Reports held past the unattended ceiling go out now that a person is here.
+      if (isCoordinatorCard(feature)) {
+        const coordinatorId = await personWroteToCoordinator(ctx, db(c, ctx), feature.id);
+        if (coordinatorId) deferAfterCommit(c, () => tellCoordinator(ctx, coordinatorId).catch(() => {}));
+      }
 
       if (latest.status === "queued" || latest.status === "starting" || latest.status === "running") {
         // A live session hears it now, steering (pi) or queued behind the
@@ -634,7 +640,7 @@ export function featureRoutes(ctx: AppContext) {
        * card has moved stage, whose pipeline agent then takes over.
        */
       const conversation = await latestConversationRun(db(c, ctx), feature.id);
-      const resumeFrom = await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest);
+      const resumeFrom = await coordinatorFollowUp(db(c, ctx), feature, await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest), ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
       // Only this person's messages may spend this person's connection.
       // Legacy local messages have no author, but local mode has one user.
       const claimed = await claimQueuedMessages(db(c, ctx), feature.id, {

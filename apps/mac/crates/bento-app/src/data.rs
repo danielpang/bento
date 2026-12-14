@@ -27,6 +27,7 @@ pub enum Msg {
     Created(Result<Feature, String>),
     Acted { feature: String, result: Result<(), String> },
     Sessions(sessions::Msg),
+    Project(crate::pages::project::Msg),
     Artifacts(artifacts::Msg),
     Swarms(swarms::Msg),
     Analytics(analytics::Msg),
@@ -35,6 +36,12 @@ pub enum Msg {
     Review(crate::screens::drawer::Msg),
     Onboarding(crate::screens::onboarding::Msg),
     Restarted(u64),
+}
+
+impl From<crate::pages::project::Msg> for Msg {
+    fn from(m: crate::pages::project::Msg) -> Msg {
+        Msg::Project(m)
+    }
 }
 
 impl From<sessions::Msg> for Msg {
@@ -290,6 +297,8 @@ fn connected(s: &mut State, url: &str) {
                     crate::pages::settings::Msg::AgentModels(cli, listed)
                 });
             }
+            // The sidebar lists the Project page only with beta features on.
+            s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
     }
@@ -537,7 +546,10 @@ fn apply(s: &mut State, m: Msg) {
                     c.note = text;
                 }
             }
-            BoardUpdate::Event(_) | BoardUpdate::Reconnected => refetch_board(s),
+            BoardUpdate::Event(_) | BoardUpdate::Reconnected => {
+                s.board_tick += 1;
+                refetch_board(s);
+            }
             BoardUpdate::Ended(e) => s.toast(err(e)),
         },
         Msg::Detail { feature, .. } if s.selected.as_deref() != Some(&feature) => {}
@@ -640,7 +652,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
-        m @ (Msg::Sessions(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
+        m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }
 }
 

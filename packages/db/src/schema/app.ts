@@ -201,11 +201,77 @@ export const features = pgTable(
    * alone.
    */
   standalone: boolean("standalone").notNull().default(false),
+  /**
+   * "coordinator" is a project's chat: a session that is never a card, so it
+   * stays off the board, Sessions and analytics. Ask `isCoordinatorCard`.
+   */
+  kind: text("kind", { enum: ["card", "coordinator"] }).notNull().default("card"),
+  /** The project chat that started this session, which hears how its turns end. */
+  coordinatorId: uuid("coordinator_id").references((): AnyPgColumn => projectCoordinators.id, { onDelete: "set null" }),
+  /** What its coordinator already heard: the newest turn, failed run and question reported. */
+  coordinatorTold: jsonb("coordinator_told")
+    .$type<{ eventId?: number; runId?: string; questionId?: string }>()
+    .notNull()
+    .default({}),
   ...timestamps,
   },
   // Postgres does not index FK columns. Boards read by project, groups by
   // parent.
   (t) => [index("features_project_idx").on(t.projectId), index("features_parent_idx").on(t.parentId)],
+);
+
+/**
+ * A project's chat: one coordinator agent that starts threads (session cards
+ * with `coordinatorId`) and hears how they end. A row exists once the chat
+ * was opened.
+ */
+export const projectCoordinators = pgTable(
+  "project_coordinators",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** For row-level security. Null in local mode. Set on insert, never changed. */
+    organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
+    /** The chat's own card (`kind = 'coordinator'`). Null until the first message. */
+    featureId: uuid("feature_id").references((): AnyPgColumn => features.id, { onDelete: "set null" }),
+    /** The agent that runs the chat. Null: nobody has chosen yet. */
+    coordinatorProfileId: uuid("coordinator_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
+    /** The agent every new thread runs on. Null: the coordinator's. */
+    threadProfileId: uuid("thread_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
+    /** Standing rules for the coordinator and every thread's brief. Read fresh on each run. */
+    instructions: text("instructions"),
+    maxThreads: integer("max_threads").notNull().default(10),
+    /** Coordinator turns since a person last wrote. Past the ceiling, reports wait for the person. */
+    unattendedTurns: integer("unattended_turns").notNull().default(0),
+    /** When the coordinator's current agent session began. Null: with its first run. */
+    sessionSince: timestamp("session_since", { withTimezone: true }),
+    /** What the project is for, told to the coordinator and every thread. */
+    goal: text("goal"),
+    links: jsonb("links").$type<{ title: string; url: string }[]>().notNull().default([]),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],
+);
+
+/** A reference file a person gave the project. Bytes are in the artifact store; this row is the authority. */
+export const projectFiles = pgTable(
+  "project_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** For row-level security. Null in local mode. Set on insert, never changed. */
+    organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    mime: text("mime").notNull().default("application/octet-stream"),
+    sizeBytes: integer("size_bytes").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("project_files_name_idx").on(t.projectId, t.name)],
 );
 
 /** One pull request per repository a feature changed. */
@@ -500,6 +566,9 @@ export const featureMessages = pgTable(
     text: text("text").notNull(),
     /** Author. A run this starts uses only the author's own MCP connections. */
     userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    /** "thread": Bento's report of a thread to its coordinator, not a person's words. */
+    source: text("source", { enum: ["person", "thread"] }).notNull().default("person"),
+    sourceFeatureId: uuid("source_feature_id").references(() => features.id, { onDelete: "set null" }),
     status: text("status", { enum: ["queued", "sent", "delivered"] })
       .notNull()
       .default("queued"),

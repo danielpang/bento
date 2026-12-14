@@ -5,7 +5,8 @@ import { lastResultEvent, type AgentAdapter, type BuildCommandInput } from "./ad
  * Test adapter: Claude-style NDJSON from a shell one-liner, plus a real
  * commit. Prompt keywords: FAIL, SLOW (linger), VERDICT (judge reply,
  * INCOMPLETE with JUDGE_INCOMPLETE), ARTIFACT (drop artifact files),
- * DEADSESSION (a resume fails like a lost claude-code conversation).
+ * DEADSESSION (a resume fails like a lost claude-code conversation),
+ * SPAWN_THREAD (a project coordinator starts one thread with its command).
  */
 export const fakeAdapter: AgentAdapter = {
   cli: "fake",
@@ -52,6 +53,11 @@ export const fakeAdapter: AgentAdapter = {
             "mkdir -p ../artifacts",
             `printf '# Fake plan\\n\\nWritten by the fake agent.' > ../artifacts/fake-plan.md`,
             "printf 'not-really-a-png' > ../artifacts/fake-shot.png",
+          ]
+        : []),
+      ...(input.prompt.includes("SPAWN_THREAD")
+        ? [
+            `(curl -sS -m 20 -X POST "$BENTO_PROJECT_URL/start_thread" -H "Authorization: $BENTO_PROJECT_AUTH" --data-urlencode "title=Fake thread" --data-urlencode "brief=Do the fake work" > ../spawn-reply.txt 2>&1 || true)`,
           ]
         : []),
       "echo fake-artifact > .bento-fake-output",

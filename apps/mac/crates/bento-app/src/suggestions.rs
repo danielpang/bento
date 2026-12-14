@@ -39,7 +39,7 @@ pub fn pick(list: &'static [&'static str], s: &State) -> &'static str {
 fn showing(s: &State) -> bool {
     match s.screen {
         Screen::Board => s.new_card.as_ref().is_some_and(|f| f.message.text.is_empty()),
-        Screen::Sessions => s.sessions.compose.as_ref().is_some_and(|c| c.prompt.text.is_empty()),
+        Screen::Sessions | Screen::Project => crate::pages::sessions::showing(s).compose.as_ref().is_some_and(|c| c.prompt.text.is_empty()),
         _ => false,
     }
 }

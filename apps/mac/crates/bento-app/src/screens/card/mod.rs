@@ -391,6 +391,22 @@ pub fn session_questions(q: &Questions, agent: &str, t: &Tokens, k: &Kit) -> Opt
     questions::panel(q, Place::Sessions, agent, t, k)
 }
 
+/// A thread's open question, on the Project page.
+pub fn thread_questions(q: &Questions, agent: &str, t: &Tokens, k: &Kit) -> Option<El> {
+    questions::panel(q, Place::Threads, agent, t, k)
+}
+
+/// The Project page follows the first thread that is asking; None follows nothing.
+pub fn follow_thread(s: &mut State, asking: Option<(&str, &str)>) {
+    match asking {
+        Some((feature, run)) => questions::follow(s, Place::Threads, feature, Some(run)),
+        None => {
+            let old = std::mem::take(&mut s.chat.asked);
+            s.card.asking.retain(|f| f != &old.feature);
+        }
+    }
+}
+
 /// The Sessions page follows its open conversation's newest run.
 pub fn follow_session(s: &mut State, feature: &str, run: Option<&str>) {
     questions::follow(s, Place::Sessions, feature, run);

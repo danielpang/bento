@@ -1,0 +1,154 @@
+//! Headless fixture scenes. Nothing here reaches a server.
+
+use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
+use serde_json::json;
+
+use super::Form;
+use crate::data;
+use crate::pages::Scene;
+use crate::pages::sessions::{Compose, Open};
+use crate::state::{Block, Screen, State, Transcript};
+
+fn chat(started: bool) -> ProjectChat {
+    let at = |ago: i64| {
+        let t = crate::pages::sessions::now_unix() - ago;
+        let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+        // Civil from days (Howard Hinnant).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
+    };
+    let agent = |cli: &str, model: &str| json!({"name": cli, "cli": cli, "model": model});
+    let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
+        json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
+            "asking": state == "needs_you", "runId": format!("run-{id}"),
+            "agent": agent(cli, "m"), "lastActivityAt": at(ago)})
+    };
+    let threads = if started {
+        json!([
+            thread("t1", "Rate limit the public API", "needs_you", "codex", 240, None, Some("Should the limit apply per key or per team?"), false),
+            thread("t2", "Retry failed webhook deliveries", "working", "codex", 30, None, None, false),
+            thread("t3", "Paginate the projects list", "working", "codex", 90, None, None, false),
+            thread("t4", "Fix the double redirect after login", "review_ready", "codex", 3600, Some(418), None, false),
+            thread("t5", "Where does the login flow live?", "idle", "claude-code", 7200, None, None, true),
+            thread("t6", "Rename stage gate copy", "done", "codex", 90_000, Some(411), None, false),
+            thread("t7", "Add the webhook signing secret", "done", "codex", 180_000, Some(402), None, false),
+        ])
+    } else {
+        json!([])
+    };
+    serde_json::from_value(json!({
+        "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
+        "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
+        "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
+            {"title": "https://stripe.com/docs/webhooks", "url": "https://stripe.com/docs/webhooks"}]) } else { json!([]) },
+        "files": if started { json!([{"id": "f1", "name": "partner-api-spec.pdf", "sizeBytes": 1_843_200}, {"id": "f2", "name": "rate-limit-sketch.png", "sizeBytes": 412_000}]) } else { json!([]) },
+        "coordinatorAgent": agent("claude-code", "claude-fable-5-2"), "threadAgent": started.then(|| agent("codex", "gpt-5-codex")),
+        "instructions": "Keep threads small. Every thread runs the tests before it opens a pull request.",
+        "run": started.then(|| json!({"id": "run-c", "status": "running"})), "threads": threads
+    }))
+    .unwrap()
+}
+
+fn conversation(s: &mut State) {
+    let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
+    let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
+    let detail: FeatureDetail = serde_json::from_value(json!({
+        "id": "coordinator", "projectId": "bento", "title": "Project chat", "status": "backlog", "standalone": true,
+        "runs": [{"id": "run-c", "featureId": "coordinator", "agentProfileId": "lead", "status": "running", "liveSession": true, "role": "stage"}]
+    }))
+    .unwrap();
+    let profiles: Vec<AgentProfile> = serde_json::from_value(json!([{"id": "lead", "name": "Claude Code (claude-fable-5-2)", "cli": "claude-code", "model": "claude-fable-5-2"}])).unwrap();
+    let entries = data::entries(&[
+        msg(MessageRole::User, "The public API needs a rate limit, failed webhooks should retry, and the projects list is slow past a few hundred rows."),
+        tool("Grep"),
+        tool("Read"),
+        tool("Bash"),
+        tool("Bash"),
+        tool("Bash"),
+        msg(MessageRole::Assistant, "Those are three separate changes, so I started a thread for each:\n\n- **Rate limit the public API**\n- **Retry failed webhook deliveries**\n- **Paginate the projects list**\n\nI will tell you when one finishes or needs you."),
+        msg(MessageRole::User, "Report from Bento about your threads. No person wrote this.\n\nThread \"Rate limit the public API\" (t1) is waiting on a question only a person can answer: Should the limit apply per key or per team?"),
+        msg(MessageRole::Assistant, "The rate limit thread needs you: it asks whether the limit applies **per key or per team**. The code has both ids on every request, so either works. The other two are still working."),
+    ]);
+    let mut o = Open::new("coordinator");
+    o.detail = Some(detail);
+    o.profiles = profiles;
+    o.transcript = Transcript {
+        feature: "coordinator".into(),
+        blocks: vec![Block { agent: "Claude Code (claude-fable-5-2)".into(), status: RunStatus::Running, continues: false, entries }],
+        ..Transcript::default()
+    };
+    o.turn.from_events = false;
+    s.chat.page.open = Some(o);
+}
+
+fn base(s: &mut State, started: bool) {
+    crate::fixtures::board(s);
+    s.settings.beta = true;
+    s.screen = Screen::Project;
+    s.chat.project = s.project.clone();
+    s.chat.page.project = s.project.clone();
+    s.chat.chat = Some(chat(started));
+    if started {
+        conversation(s);
+    } else {
+        s.chat.page.compose = Some(Compose::new(Some(("claude-code", "claude-fable-5-2"))));
+    }
+}
+
+pub const SCENES: &[Scene] = &[
+    ("project", |s| base(s, true)),
+    ("project/empty", |s| base(s, false)),
+    ("project/settings", |s| {
+        base(s, true);
+        s.chat.form = s.chat.chat.as_ref().map(Form::new);
+    }),
+    ("project/held", |s| {
+        base(s, true);
+        if let Some(c) = s.chat.chat.as_mut() {
+            c.waiting_for_person = true;
+        }
+    }),
+    ("project/closed", |s| {
+        base(s, true);
+        s.chat.closed_open = true;
+    }),
+    ("project/thread", |s| {
+        base(s, true);
+        super::peek(s, "t2");
+        super::peek_mut(s).reply = rune::TextEdit::new("Use exponential backoff, capped at an hour.");
+    }),
+    ("project/question", |s| {
+        base(s, true);
+        let q = serde_json::from_value(json!({"id": "q1", "runId": "run-t1", "questions": [{
+            "question": "Should the limit apply per key or per team?", "header": "Rate limit",
+            "options": [{"label": "Per key", "description": "Each API key gets its own budget."},
+                        {"label": "Per team", "description": "Every key of a team shares one budget."}]}]}))
+        .unwrap();
+        s.chat.asked.feature = "t1".into();
+        s.chat.asked.run = Some("run-t1".into());
+        s.chat.asked.list = vec![crate::screens::card::questions::Asked::new(q)];
+    }),
+    ("project/beta-off", |s| {
+        base(s, false);
+        s.chat.hidden = true;
+    }),
+    ("project/loading", |s| {
+        base(s, false);
+        s.chat.chat = None;
+        s.chat.page.compose = None;
+    }),
+    ("project/error", |s| {
+        base(s, false);
+        s.chat.chat = None;
+        s.chat.page.compose = None;
+        s.chat.error = Some("connect ECONNREFUSED 127.0.0.1:4400".into());
+    }),
+];

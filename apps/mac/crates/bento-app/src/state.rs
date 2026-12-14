@@ -4,11 +4,13 @@ use rune_kit::shell::PaneState;
 
 use crate::data::Conn;
 use crate::model::{Card, Entry, Lane};
-use crate::pages::{analytics, artifacts, sessions, settings, swarms};
+use crate::pages::{analytics, artifacts, project, sessions, settings, swarms};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Board,
+    /// The project's chat with its coordinator.
+    Project,
     Sessions,
     Artifacts,
     Swarms,
@@ -139,6 +141,9 @@ pub struct State {
     pub suggestion: usize,
     pub conn: Conn,
     pub sessions: sessions::PageState,
+    pub chat: project::PageState,
+    /// Counts the board stream's events, for a page that follows what the board does not show.
+    pub board_tick: u64,
     pub artifacts: artifacts::PageState,
     pub swarms: swarms::PageState,
     pub analytics: analytics::PageState,
@@ -152,7 +157,7 @@ pub struct State {
 impl State {
     /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
     pub fn inspector_mut(&mut self) -> &mut PaneState {
-        if self.screen == Screen::Sessions { &mut self.session_inspector } else { &mut self.inspector }
+        if matches!(self.screen, Screen::Sessions | Screen::Project) { &mut self.session_inspector } else { &mut self.inspector }
     }
 
     /// Below this width the sidebar shows as its rail and the side pane at
@@ -210,6 +215,8 @@ impl State {
             suggestion: 0,
             conn: Conn::default(),
             sessions: Default::default(),
+            chat: Default::default(),
+            board_tick: 0,
             artifacts: Default::default(),
             swarms: Default::default(),
             analytics: Default::default(),

@@ -18,11 +18,11 @@ const LIST_W: f32 = 320.0;
 const READING_W: f32 = 720.0;
 
 fn open_mut(s: &mut State) -> &mut Open {
-    s.sessions.open.as_mut().expect("a session is open")
+    super::page!(s).open.as_mut().expect("a session is open")
 }
 
 fn compose_mut(s: &mut State) -> &mut Compose {
-    s.sessions.compose.as_mut().expect("the composer is open")
+    super::page!(s).compose.as_mut().expect("the composer is open")
 }
 
 fn centered(key: &str, body: El) -> El {
@@ -40,7 +40,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
     let alone = p.alone();
     let pane = match (&p.compose, &p.open) {
-        (Some(c), _) => Some(composer(s, c, alone, t, k, layer)),
+        (Some(c), _) => Some(composer(s, c, alone, "What should the agent do?", t, k, layer)),
         (None, Some(o)) => Some(session(s, o, t, k)),
         _ => None,
     };
@@ -220,8 +220,13 @@ fn agent_chip(cli: &str, t: &Tokens) -> El {
         .child(label(harness_name(cli), 11.0, 450.0, t.dim))
 }
 
-fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
-    let title = o.detail.as_ref().map_or("Conversation".to_owned(), |d| d.feature.title.clone());
+pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
+    // The project's chat is named for its project, and is never closed.
+    let chat = s.screen == Screen::Project;
+    let title = match s.project_name().filter(|_| chat) {
+        Some(name) => name.to_owned(),
+        None => o.detail.as_ref().map_or("Conversation".to_owned(), |d| d.feature.title.clone()),
+    };
     let (material, flow) = metal_for(o);
     let mut head = row()
         .key("session-head")
@@ -252,14 +257,16 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
             .key("session-pane");
         head = head.child(toggle);
     }
-    head = head.child(close_button(k));
+    if !chat {
+        head = head.child(close_button(k));
+    }
     let body = if o.deleted {
         centered(
             "session-gone",
             col()
                 .gap(6.0)
                 .items_center()
-                .child(label("This card was deleted.", 14.0, 600.0, t.text)),
+                .child(label(if chat { "This chat was deleted." } else { "This card was deleted." }, 14.0, 600.0, t.text)),
         )
     } else if let (Some(e), None) = (&o.error, &o.detail) {
         let feature = o.feature.clone();
@@ -277,7 +284,7 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
                 .child(again.build(k).key("session-retry")),
         )
     } else if o.pane == Pane::Changes && o.has_diff() {
-        DiffView::new(|s: &State| &s.sessions.diff, |s: &mut State| &mut s.sessions.diff)
+        DiffView::new(|s: &State| &super::showing(s).diff, |s: &mut State| &mut super::page!(s).diff)
             .key("session-diff")
             .scroll_bar(true)
             .build(s, k)
@@ -291,6 +298,9 @@ fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let mut pane = col().key("session").w_full().h_full().child(head).child(body);
     if o.detail.is_some() && !o.deleted && o.pane == Pane::Conversation {
         let agent = o.latest_agent().map_or("The agent".to_owned(), |a| a.name.clone());
+        if let Some(q) = crate::pages::project::thread_questions(s, t, k).filter(|_| chat) {
+            pane = pane.child(col().key("thread-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
+        }
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
@@ -398,11 +408,12 @@ pub fn not_installed(tool: &str) -> String {
     format!("{tool} is not installed where Bento runs agents, so it cannot start. Install it, or pick another harness:")
 }
 
-fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let start = |s: &mut State, _: &mut Tx| super::start(s);
     let prompt = TextArea::new(&c.prompt)
         .label("Message")
-        .placeholder(crate::suggestions::pick(crate::suggestions::SESSION, s))
+        // The project chat takes work to hand out; a session takes a question.
+        .placeholder(crate::suggestions::pick(if s.screen == Screen::Project { crate::suggestions::CARD } else { crate::suggestions::SESSION }, s))
         .width(None)
         .auto_grow(4, 12)
         .disabled(c.busy)
@@ -448,7 +459,7 @@ fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mu
         .child(spacer());
     if !alone {
         tools = tools.child(
-            icons::button(&icons::CLOSE, "Cancel").disabled(c.busy).on_press(|s: &mut State| s.sessions.compose = None).build(k).key("compose-cancel"),
+            icons::button(&icons::CLOSE, "Cancel").disabled(c.busy).on_press(|s: &mut State| super::page!(s).compose = None).build(k).key("compose-cancel"),
         );
     }
     let missing = crate::pages::settings::agent_form::missing_tool_note(s, c.cli, "compose", not_installed, t, k);
@@ -466,7 +477,7 @@ fn composer(s: &State, c: &Compose, alone: bool, t: &Tokens, k: &Kit, layer: &mu
         .w_full()
         .max_w(640.0)
         .gap(14.0)
-        .child(label("What should the agent do?", 20.0, 600.0, t.text))
+        .child(label(heading.to_owned(), 20.0, 600.0, t.text))
         .child(card)
         .child(under);
     col().key("compose").w_full().h_full().center().padding(24.0).child(column)
@@ -579,7 +590,7 @@ fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<E
 }
 
 fn show_file(s: &mut State, path: &str, tx: &mut Tx) {
-    let p = &mut s.sessions;
+    let p = &mut super::page!(s);
     if let Some(o) = p.open.as_mut().filter(|o| o.has_diff()) {
         o.pane = Pane::Changes;
         if let Some(i) = p.diff.file_index(path) {
