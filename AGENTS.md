@@ -1614,6 +1614,17 @@ No em dashes or en dashes in user-facing text, and no hyphen-as-pause.
 Use separate sentences, commas, colons, or parentheses. This applies to
 UI strings, error messages, and documentation.
 
+## Code comments
+
+Write a comment only when it is necessary: a reason the code cannot
+show, a workaround, a safety or ordering constraint. Do not restate
+what the code does, and do not narrate history or the incident that
+led to a change (that belongs in the commit message or this file).
+
+Keep a necessary comment concise: usually one or two lines, stating
+the constraint and why. When you touch code, remove or shorten nearby
+comments that no longer meet this bar.
+
 ## Cursor Cloud specific instructions
 
 The development workflow is the "from source, with hot reload" path in
