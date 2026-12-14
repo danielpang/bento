@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn threads_on_the_coordinators_agent_send_null() {
-        let body = serde_json::to_value(ChatSettings { coordinator: AgentChoice { cli: "codex".into(), model: "m".into() }, thread: None, instructions: None, max_threads: 3 }).unwrap();
-        assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3}));
+        let body = serde_json::to_value(ChatSettings { coordinator: AgentChoice { cli: "codex".into(), model: "m".into() }, thread: None, instructions: None, max_threads: 3, goal: None, links: vec![] }).unwrap();
+        assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": []}));
     }
 }
