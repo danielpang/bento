@@ -334,16 +334,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     const configured = await shell(
       "tmp=$(mktemp -d); mkdir -p \"$tmp/.fx\"; " +
       "printf '%s' '{\"providers\":{\"bento-test\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"https://models.example.test/v1\",\"auth\":{\"type\":\"bearer\",\"env\":\"BENTO_CUSTOM_PROVIDER_API_KEY\"}}},\"models\":{\"bento-test\":\"chat-a\"}}' > \"$tmp/.fx/settings.json\"; " +
-      "HOME=\"$tmp\" FX_PROVIDER=bento-test FX_MODEL=chat-a BENTO_CUSTOM_PROVIDER_API_KEY=sk-test fx doctor config --json; status=$?; rm -rf \"$tmp\"; exit $status",
+      "HOME=\"$tmp\" FX_PROVIDER=bento-test FX_MODEL=chat-a BENTO_CUSTOM_PROVIDER_API_KEY=sk-test fx doctor config auth --json; status=$?; rm -rf \"$tmp\"; exit $status",
     );
-    const report = `fx doctor config exited ${configured.exitCode}\nstdout: ${configured.out}\nstderr: ${configured.stderr}`;
-    console.log(report);
-    const probe = await shell(
-      "tmp=$(mktemp -d); mkdir -p \"$tmp/.fx\"; " +
-      "printf '%s' '{\"providers\":{\"bento-test\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"https://models.example.test/v1\",\"auth\":{\"type\":\"bearer\",\"env\":\"BENTO_CUSTOM_PROVIDER_API_KEY\"}}},\"models\":{\"bento-test\":\"chat-a\"}}' > \"$tmp/.fx/settings.json\"; " +
-      "fx --version; fx doctor --help; HOME=\"$tmp\" FX_PROVIDER=bento-test FX_MODEL=chat-a BENTO_CUSTOM_PROVIDER_API_KEY=sk-test fx doctor auth --json; echo \"auth exit $?\"; rm -rf \"$tmp\"",
-    );
-    console.log(`probe: ${probe.out}\n${probe.stderr}`);
+    const report = `fx doctor exited ${configured.exitCode}\nstdout: ${configured.out}\nstderr: ${configured.stderr}`;
     assert.equal(configured.exitCode, 0, report);
     const result = JSON.parse(configured.out) as { model_source?: string; auth?: string; fail_count?: number };
     assert.equal(result.model_source, "bento-test", report);
