@@ -911,6 +911,17 @@ transcript says so in one line (`COORDINATOR_FRESH_SESSION_NOTE`).
 What is carried is the tail of the chat, not a summary the agent
 wrote.
 
+A project carries what its agents work toward and read: a goal and
+links on `project_coordinators`, and files in `project_files` (bytes in
+the artifact store, the row the authority). `orchestrator/project-context.ts`
+is the one place that turns them into a prompt block and copies the
+files into a workspace, beside the checkouts in `.bento-project` and
+never inside one, so an agent cannot commit them. The coordinator gets
+the block on every message, a thread when its session starts. A copy
+that fails says so in the transcript and the run goes on without the
+files. A link is fetched by the agent itself, so a page behind a sign
+in does not load, and a locked team's allowed hosts apply.
+
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question), since a thread is a card. The
 chat route only says which thread is `asking` and on which run.

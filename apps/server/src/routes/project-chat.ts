@@ -1,9 +1,10 @@
 import { zValidator } from "@hono/zod-validator";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { agentCli, checkAgentPairing } from "@bento/core";
-import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projects, stages } from "@bento/db";
+import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projects, stages } from "@bento/db";
 import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
 import { getBetaTester } from "../feature-flags.js";
@@ -17,6 +18,15 @@ import {
   ensureCoordinator,
   listThreads,
 } from "../orchestrator/project-chat.js";
+import {
+  PROJECT_FILES_MAX,
+  PROJECT_FILE_MAX_BYTES,
+  PROJECT_GOAL_MAX,
+  PROJECT_LINKS_MAX,
+  projectContext,
+  projectFileKey,
+  projectFileName,
+} from "../orchestrator/project-context.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { driverForProject } from "../orchestrator/sandbox-driver.js";
 import { NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
@@ -30,6 +40,27 @@ const settings = z.object({
   thread: agentChoice.nullable().optional(),
   instructions: z.string().max(8000).nullable().optional(),
   maxThreads: z.number().int().min(1).max(MAX_THREADS_LIMIT).optional(),
+  goal: z.string().max(PROJECT_GOAL_MAX).nullable().optional(),
+  links: z
+    .array(
+      z.object({
+        title: z.string().trim().max(120).default(""),
+        url: z.string().trim().max(2000).url().refine((url) => /^https?:\/\//i.test(url), "A link starts with http:// or https://"),
+      }),
+    )
+    .max(PROJECT_LINKS_MAX)
+    .optional(),
+});
+
+const upload = z.object({
+  name: z.string().trim().min(1).max(180),
+  mime: z.string().max(100).default("application/octet-stream"),
+  data: z
+    .string()
+    .min(1)
+    .max(Math.ceil(PROJECT_FILE_MAX_BYTES / 3) * 4)
+    .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+    .refine((data) => data.length % 4 === 0 && Buffer.byteLength(data, "base64") <= PROJECT_FILE_MAX_BYTES, "A file is at most 5 MB"),
 });
 
 const start = z.object({
@@ -63,7 +94,11 @@ export function projectChatRoutes(ctx: AppContext) {
           .orderBy(desc(agentRuns.queuedAt))
           .limit(1)
       : [];
+    const context = await projectContext(tx, projectId);
     return {
+      goal: context.goal,
+      links: context.links,
+      files: context.files.map((f) => ({ id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes })),
       featureId: coordinator?.featureId ?? null,
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
@@ -104,9 +139,51 @@ export function projectChatRoutes(ctx: AppContext) {
           ...(body.thread !== undefined ? { threadProfileId: body.thread ? await profile(body.thread) : null } : {}),
           ...(body.instructions !== undefined ? { instructions: body.instructions?.trim() || null } : {}),
           ...(body.maxThreads !== undefined ? { maxThreads: body.maxThreads } : {}),
+          ...(body.goal !== undefined ? { goal: body.goal?.trim() || null } : {}),
+          ...(body.links !== undefined ? { links: body.links.map((l) => ({ title: l.title || l.url, url: l.url })) } : {}),
           updatedAt: new Date(),
         })
         .where(eq(projectCoordinators.id, coordinator.id));
+      return c.json(await view(tx, projectId));
+    })
+    /** A reference file for the project's agents. A file of the same name is replaced. */
+    .post("/:id/chat/files", bodyLimit({ maxSize: 8 * 1024 * 1024 }), zValidator("json", upload), async (c) => {
+      const projectId = c.req.param("id");
+      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      const body = c.req.valid("json");
+      const tx = db(c, ctx);
+      const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+      if (!project) return c.json({ error: "not found" }, 404);
+      if (!ctx.artifacts) return c.json({ error: "This server has no file storage configured." }, 409);
+      const name = projectFileName(body.name);
+      const existing = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, projectId));
+      const replaced = existing.find((f) => f.name === name);
+      if (!replaced && existing.length >= PROJECT_FILES_MAX) {
+        return c.json({ error: `A project holds at most ${PROJECT_FILES_MAX} files. Remove one first.` }, 409);
+      }
+      const data = Buffer.from(body.data, "base64");
+      const id = crypto.randomUUID();
+      const storageKey = projectFileKey(project.organizationId, projectId, id);
+      await ctx.artifacts.put(storageKey, data, body.mime);
+      if (replaced) await tx.delete(projectFiles).where(eq(projectFiles.id, replaced.id));
+      await tx.insert(projectFiles).values({ id, projectId, name, mime: body.mime, sizeBytes: data.byteLength, storageKey });
+      if (replaced) {
+        const artifacts = ctx.artifacts;
+        deferAfterCommit(c, () => artifacts.remove([replaced.storageKey]).catch(() => {}));
+      }
+      return c.json(await view(tx, projectId), 201);
+    })
+    .delete("/:id/chat/files/:fileId", async (c) => {
+      const projectId = c.req.param("id");
+      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      const tx = db(c, ctx);
+      const [removed] = await tx
+        .delete(projectFiles)
+        .where(and(eq(projectFiles.projectId, projectId), eq(projectFiles.id, c.req.param("fileId"))))
+        .returning({ storageKey: projectFiles.storageKey });
+      if (!removed) return c.json({ error: "not found" }, 404);
+      const artifacts = ctx.artifacts;
+      if (artifacts) deferAfterCommit(c, () => artifacts.remove([removed.storageKey]).catch(() => {}));
       return c.json(await view(tx, projectId));
     })
     /**

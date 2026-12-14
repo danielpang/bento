@@ -45,6 +45,10 @@ fn chat(started: bool) -> ProjectChat {
     };
     serde_json::from_value(json!({
         "featureId": started.then_some("coordinator"), "maxThreads": 3, "waitingForPerson": false,
+        "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
+        "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
+            {"title": "https://stripe.com/docs/webhooks", "url": "https://stripe.com/docs/webhooks"}]) } else { json!([]) },
+        "files": if started { json!([{"id": "f1", "name": "partner-api-spec.pdf", "sizeBytes": 1_843_200}, {"id": "f2", "name": "rate-limit-sketch.png", "sizeBytes": 412_000}]) } else { json!([]) },
         "coordinatorAgent": agent("claude-code", "claude-fable-5-2"), "threadAgent": started.then(|| agent("codex", "gpt-5-codex")),
         "instructions": "Keep threads small. Every thread runs the tests before it opens a pull request.",
         "run": started.then(|| json!({"id": "run-c", "status": "running"})), "threads": threads

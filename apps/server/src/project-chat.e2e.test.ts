@@ -1,13 +1,13 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, features, projectCoordinators, runEvents, runMigrations } from "@bento/db";
+import { agentRuns, createDb, createPool, featureMessages, features, projectCoordinators, runEvents, runMigrations, sandboxes } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
@@ -17,6 +17,7 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { COORDINATOR_FRESH_SESSION_NOTE } from "./orchestrator/project-chat.js";
+import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
@@ -245,6 +246,49 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
   const [rolled] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
   assert.ok(rolled?.sessionSince, "the new session's start is recorded");
   assert.equal(await say("Thanks."), false, "the fresh session is resumed until it fills");
+});
+
+test("a project's goal, links and files reach its coordinator's workspace and prompt", { timeout: 120_000 }, async () => {
+  const projectId = await project("Context");
+  const saved = await post(
+    `/api/projects/${projectId}/chat`,
+    {
+      coordinator: { cli: "fake", model: "fake-coordinator" },
+      goal: "Ship the public API by March.",
+      links: [{ title: "Spec", url: "https://example.com/spec" }, { url: "https://example.com/bare" }],
+    },
+    "PATCH",
+  );
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const bad = await post(`/api/projects/${projectId}/chat`, { links: [{ url: "file:///etc/passwd" }] }, "PATCH");
+  assert.equal(bad.status, 400);
+
+  const body = Buffer.from("rate limits: 100 a minute\n").toString("base64");
+  const up = await post(`/api/projects/${projectId}/chat/files`, { name: "../notes on limits.txt", mime: "text/plain", data: body });
+  assert.equal(up.status, 201, await up.clone().text());
+  const again = await post(`/api/projects/${projectId}/chat/files`, { name: "notes on limits.txt", mime: "text/plain", data: body });
+  assert.equal(again.status, 201);
+  const view = (await again.json()) as { goal: string; links: { title: string; url: string }[]; files: { id: string; name: string; sizeBytes: number }[] };
+  assert.equal(view.goal, "Ship the public API by March.");
+  assert.deepEqual(view.links, [{ title: "Spec", url: "https://example.com/spec" }, { title: "https://example.com/bare", url: "https://example.com/bare" }]);
+  assert.deepEqual(view.files.map((f) => [f.name, f.sizeBytes]), [["notes_on_limits.txt", 26]], "a same named upload replaces the file");
+
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "What is the limit?" });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await runEnded(first.run.id), "succeeded");
+  const [sandbox] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, first.featureId));
+  assert.ok(sandbox);
+  assert.equal(await readFile(path.join(sandbox.workdir, ".bento-project", "notes_on_limits.txt"), "utf8"), "rate limits: 100 a minute\n");
+
+  const prompt = projectContextPrompt(await projectContext(ctx.db, projectId), "/w/.bento-project");
+  assert.match(prompt, /goal, written by the person:\nShip the public API by March\./);
+  assert.match(prompt, /- Spec: https:\/\/example\.com\/spec\n- https:\/\/example\.com\/bare/);
+  assert.match(prompt, /in \/w\/\.bento-project\..*\n- notes_on_limits\.txt \(text\/plain, 1 KB\)/);
+
+  const gone = await app.request(`/api/projects/${projectId}/chat/files/${view.files[0]!.id}`, { method: "DELETE" });
+  assert.equal(gone.status, 200);
+  assert.deepEqual(((await gone.json()) as { files: unknown[] }).files, []);
 });
 
 test("the thread commands serve only a coordinator's run", { timeout: 120_000 }, async () => {

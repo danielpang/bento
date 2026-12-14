@@ -5,8 +5,8 @@
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatSettings, ProjectChat};
-use rune::{Key, KeyEvent, TextEdit, Tx};
+use bento_client::{AgentChoice, ChatLink, ChatSettings, PROJECT_FILE_MAX_BYTES, ProjectChat};
+use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
 use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
@@ -51,6 +51,12 @@ impl Pick {
 }
 
 pub struct Form {
+    pub goal: TextEdit,
+    pub links: Vec<ChatLink>,
+    /// The link being typed.
+    pub link: TextEdit,
+    /// Files are saved as they are added or removed, apart from the rest.
+    pub files_busy: bool,
     pub coordinator: Pick,
     /// None: threads run on the coordinator's agent.
     pub thread: Option<Pick>,
@@ -66,6 +72,10 @@ impl Form {
     pub(crate) fn new(chat: &ProjectChat) -> Form {
         let agent = |a: &Option<bento_client::ChatAgent>| a.as_ref().map(|a| Pick::new(Some(&a.cli), Some(&a.model)));
         Form {
+            goal: TextEdit::new(chat.goal.as_deref().unwrap_or("")),
+            links: chat.links.clone(),
+            link: TextEdit::new(""),
+            files_busy: false,
             coordinator: agent(&chat.coordinator_agent).unwrap_or_else(|| Pick::new(None, None)),
             thread: agent(&chat.thread_agent),
             thread_open: false,
@@ -112,6 +122,7 @@ pub struct PageState {
 pub enum Msg {
     Loaded { project: String, result: Result<ProjectChat, bento_client::Error> },
     Saved { project: String, result: Result<ProjectChat, String> },
+    Files { project: String, result: Result<ProjectChat, String> },
     Told { thread: String, result: Result<(), String> },
     Stopped { thread: String, result: Result<(), String> },
 }
@@ -234,8 +245,110 @@ pub fn pick_thread(s: &mut State, label: &str) {
     pick.pick(label);
 }
 
+/// A link as typed, with https:// assumed. None when it is not an address.
+pub fn link_from(text: &str) -> Option<ChatLink> {
+    let text = text.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let url = if text.starts_with("http://") || text.starts_with("https://") { text.to_owned() } else { format!("https://{text}") };
+    let host = url.split_once("://")?.1.split('/').next()?;
+    (host.contains('.') || host.starts_with("localhost")).then(|| ChatLink { title: String::new(), url })
+}
+
+pub fn add_link(s: &mut State) {
+    let f = form_mut(s);
+    match link_from(&f.link.text) {
+        Some(link) if f.links.iter().any(|l| l.url == link.url) => f.link = TextEdit::new(""),
+        Some(link) => {
+            f.links.push(link);
+            f.link = TextEdit::new("");
+            f.error = None;
+        }
+        None if f.link.text.trim().is_empty() => {}
+        None => f.error = Some("That is not a link. Paste an address like https://example.com/spec.".to_owned()),
+    }
+}
+
+pub fn remove_link(s: &mut State, url: &str) {
+    form_mut(s).links.retain(|l| l.url != url);
+}
+
+fn mime_of(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("md" | "markdown") => "text/markdown",
+        Some("txt" | "log") => "text/plain",
+        Some("json") => "application/json",
+        Some("csv") => "text/csv",
+        Some("html" | "htm") => "text/html",
+        _ => "application/octet-stream",
+    }
+}
+
+pub fn choose_files(s: &mut State, tx: &mut Tx) {
+    if s.chat.form.as_ref().is_none_or(|f| f.files_busy) {
+        return;
+    }
+    let options = FileDialogOptions { title: "Add files to this project".into(), ..Default::default() };
+    tx.open_files(options, |s: &mut State, result, _| match result {
+        Ok(Some(paths)) => upload(s, paths),
+        Ok(None) => {}
+        Err(e) => s.toast(e.to_string()),
+    });
+}
+
+/// Uploads one after another, and stops at the first that fails.
+pub fn upload(s: &mut State, paths: Vec<std::path::PathBuf>) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(f) = s.chat.form.as_mut().filter(|f| !f.files_busy) else { return };
+    f.files_busy = true;
+    f.error = None;
+    if !s.conn.spawn(move |c| {
+        let mut last = Err("No file was chosen.".to_owned());
+        for path in paths {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            last = std::fs::read(&path)
+                .map_err(|e| format!("Could not read {name}: {e}"))
+                .and_then(|bytes| if bytes.len() > PROJECT_FILE_MAX_BYTES { Err(format!("{name} is larger than 5 MB.")) } else { Ok(bytes) })
+                .and_then(|bytes| c.upload_project_file(&project, &name, mime_of(&path), &bytes).map_err(err));
+            if last.is_err() {
+                break;
+            }
+        }
+        Msg::Files { result: last, project }
+    }) && let Some(f) = s.chat.form.as_mut()
+    {
+        f.files_busy = false;
+    }
+}
+
+pub fn remove_file(s: &mut State, id: &str) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(f) = s.chat.form.as_mut().filter(|f| !f.files_busy) else { return };
+    f.files_busy = true;
+    f.error = None;
+    let id = id.to_owned();
+    if !s.conn.spawn(move |c| Msg::Files { result: c.delete_project_file(&project, &id).map_err(err), project })
+        && let Some(f) = s.chat.form.as_mut()
+    {
+        f.files_busy = false;
+    }
+}
+
 pub fn save(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
+    if s.chat.form.as_ref().is_some_and(|f| !f.link.text.trim().is_empty()) {
+        add_link(s);
+        if form_mut(s).error.is_some() {
+            return;
+        }
+    }
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
     let settings = ChatSettings {
@@ -243,6 +356,8 @@ pub fn save(s: &mut State) {
         thread: f.thread.as_ref().map(Pick::choice),
         instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
         max_threads: f.max_threads,
+        goal: Some(f.goal.text.trim().to_owned()).filter(|g| !g.is_empty()),
+        links: f.links.clone(),
     };
     f.busy = true;
     f.error = None;
@@ -261,6 +376,21 @@ fn first_message(chat: &ProjectChat) -> Compose {
 pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
+        Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Files { result, .. } => {
+            if let Some(f) = s.chat.form.as_mut() {
+                f.files_busy = false;
+            }
+            match (result, s.chat.chat.as_mut()) {
+                (Ok(fresh), Some(chat)) => chat.files = fresh.files,
+                (Err(e), _) => match s.chat.form.as_mut() {
+                    Some(f) => f.error = Some(e),
+                    None => s.toast(e),
+                },
+                _ => {}
+            }
+            refresh(s);
+        }
         Msg::Told { thread, result } | Msg::Stopped { thread, result } => {
             if let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == thread) {
                 p.busy = false;
@@ -384,6 +514,13 @@ mod tests {
         // An agent this app does not offer falls back to the first harness and its model.
         let f = Form::new(&chat(json!({"maxThreads": 3, "coordinatorAgent": {"name": "n", "cli": "fake", "model": "fake-1"}})));
         assert_eq!((f.coordinator.cli, f.coordinator.model.text.as_str()), (HARNESSES[0].0, HARNESSES[0].2));
+    }
+
+    #[test]
+    fn a_typed_link_gets_a_scheme_and_must_be_an_address() {
+        assert_eq!(link_from(" example.com/spec ").unwrap().url, "https://example.com/spec");
+        assert_eq!(link_from("http://localhost:3000/docs").unwrap().url, "http://localhost:3000/docs");
+        assert!(link_from("the spec").is_none() && link_from("spec").is_none() && link_from("").is_none());
     }
 
     #[test]

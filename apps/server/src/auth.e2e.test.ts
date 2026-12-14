@@ -985,6 +985,8 @@ test("every entity route refuses a foreign tenant", async () => {
     ],
     ["GET", `/api/projects/${project.id}/chat`],
     ["PATCH", `/api/projects/${project.id}/chat`, { body: JSON.stringify({ maxThreads: 9 }) }],
+    ["POST", `/api/projects/${project.id}/chat/files`, { body: JSON.stringify({ name: "injected.txt", mime: "text/plain", data: "aGk=" }) }],
+    ["DELETE", `/api/projects/${project.id}/chat/files/00000000-0000-4000-8000-000000000000`],
     ["POST", `/api/projects/${project.id}/chat/start`, { body: JSON.stringify({ cli: "fake", model: "fake-1", prompt: "Injected" }) }],
     ["GET", `/api/projects/${project.id}/artifacts`],
     ["GET", `/api/projects/${project.id}/usage`],

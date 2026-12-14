@@ -98,6 +98,7 @@ import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, coordinatorSessionFull, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
@@ -1765,7 +1766,13 @@ async function buildRunCommand(
     coordinator && run.prompt && subject.kind === "pipeline" && (resume || compacted)
       ? await coordinatorStanding(ctx, subject.feature.projectId, projectTools, resume)
       : "";
-  const prompt = [standing, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
+  // The coordinator hears the project's context on every message, a thread when its session starts.
+  const inProject = subject.kind === "pipeline" && run.role === "stage" && (coordinator || Boolean(subject.feature.coordinatorId));
+  const context =
+    inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
+      ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id)
+      : "";
+  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // Gateway flags follow the profile's args so a profile cannot shadow them.
@@ -1917,6 +1924,16 @@ async function coordinatorPrompt(
     maxThreads: coordinator?.maxThreads ?? 3,
     toolsReachable,
   });
+}
+
+async function projectContextFor(ctx: AppContext, driver: SandboxDriver, handle: SandboxHandle, projectId: string, runId: string): Promise<string> {
+  const context = await projectContext(ctx.db, projectId);
+  const filesDir = await placeProjectFiles(ctx, driver, handle, context.files).catch(async (err) => {
+    console.warn(`could not copy project ${projectId}'s files into run ${runId}'s workspace:`, err);
+    await appendRunEvent(ctx, runId, { type: "message", role: "system", text: PROJECT_FILES_NOT_COPIED });
+    return null;
+  });
+  return projectContextPrompt(context, filesDir);
 }
 
 async function coordinatorStanding(ctx: AppContext, projectId: string, toolsReachable: boolean, resume: boolean): Promise<string> {

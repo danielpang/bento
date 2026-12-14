@@ -18,6 +18,7 @@ const TENANT_TABLES = [
   "stages",
   "features",
   "project_coordinators",
+  "project_files",
   "feature_events",
   "feature_messages",
   "feature_pull_requests",

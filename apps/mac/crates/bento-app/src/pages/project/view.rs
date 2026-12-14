@@ -1,6 +1,6 @@
-use bento_client::{ChatThread, ProjectChat, ThreadState};
+use bento_client::{ChatFile, ChatLink, ChatThread, ProjectChat, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit, Select, TextArea};
+use rune_kit::{Button, ButtonVariant, Kit, Select, TextArea, TextInput};
 
 use super::{Form, Peek, Pick, SAME_AGENT, THREADS_AT_ONCE, form_mut};
 use crate::icons;
@@ -91,6 +91,9 @@ fn threads(chat: &ProjectChat, peek: Option<&Peek>, t: &Tokens, k: &Kit) -> El {
             .child(spacer())
             .child(label(format!("up to {} at once", chat.max_threads), 11.5, 400.0, t.faint)),
     );
+    if let Some(c) = context(chat, t) {
+        list = list.child(c);
+    }
     if chat.waiting_for_person {
         list = list.child(
             col()
@@ -120,6 +123,29 @@ fn threads(chat: &ProjectChat, peek: Option<&Peek>, t: &Tokens, k: &Kit) -> El {
         }
     }
     col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(list)
+}
+
+/// What the project's agents were given: the goal, and how much reference material.
+fn context(chat: &ProjectChat, t: &Tokens) -> Option<El> {
+    let count = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let refs: Vec<String> = [count(chat.files.len(), "file"), count(chat.links.len(), "link")].into_iter().flatten().collect();
+    if chat.goal.is_none() && refs.is_empty() {
+        return None;
+    }
+    let mut c = col().key("project-context").w_full().my(6.0).padding(10.0).radius(8.0).gap(4.0).fill(t.panel).border(1.0, t.line);
+    c = c.child(label("Goal", 11.0, 500.0, t.faint));
+    c = c.child(match &chat.goal {
+        Some(goal) => label(goal.clone(), 12.5, 400.0, t.text).wrap().max_lines(4),
+        None => note("No goal yet. Add one in the chat's settings.", t),
+    });
+    if !refs.is_empty() {
+        c = c.child(label(refs.join(" · "), 11.5, 400.0, t.dim));
+    }
+    Some(c)
 }
 
 fn mark(state: ThreadState, t: &Tokens) -> El {
@@ -273,6 +299,54 @@ fn agent(
     col().w_full().gap(6.0).child(select).child(picker)
 }
 
+fn size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1_048_576.0) } else { format!("{} KB", bytes.div_ceil(1024).max(1)) }
+}
+
+/// One link or file of the settings, with its remove button.
+fn item(key: String, text: String, detail: Option<String>, remove: El, t: &Tokens) -> El {
+    let mut r = row().key(key).w_full().gap(8.0).center_y().child(label(text, 12.5, 450.0, t.text).truncate().grow(1.0).shrink().min_w(0.0));
+    if let Some(d) = detail {
+        r = r.child(label(d, 11.5, 400.0, t.faint));
+    }
+    r.child(remove)
+}
+
+fn links(f: &Form, t: &Tokens, k: &Kit) -> El {
+    let add = |s: &mut State, _: &mut Tx| super::add_link(s);
+    let mut c = col().w_full().gap(6.0);
+    for ChatLink { title, url } in &f.links {
+        let u = url.clone();
+        let remove = icons::button(&icons::CLOSE, "Remove this link").disabled(f.busy).on_press(move |s: &mut State| super::remove_link(s, &u)).build(k);
+        let shown = if title.is_empty() || title == url { url.trim_start_matches("https://").trim_start_matches("http://").to_owned() } else { title.clone() };
+        c = c.child(item(format!("chat-link-{url}"), shown, None, remove, t));
+    }
+    let input = TextInput::new(&f.link)
+        .label("Add a link")
+        .placeholder("Paste a link and press Return")
+        .width(None)
+        .disabled(f.busy)
+        .on_edit(|s: &mut State| &mut form_mut(s).link)
+        .on_submit(add)
+        .build(k)
+        .key("chat-link");
+    c.child(input)
+}
+
+fn files(f: &Form, files: &[ChatFile], t: &Tokens, k: &Kit) -> El {
+    let mut c = col().w_full().gap(6.0);
+    for file in files {
+        let id = file.id.clone();
+        let remove = icons::button(&icons::CLOSE, "Remove this file").disabled(f.files_busy).on_press(move |s: &mut State| super::remove_file(s, &id)).build(k);
+        c = c.child(item(format!("chat-file-{}", file.id), file.name.clone(), Some(size(file.size_bytes)), remove, t));
+    }
+    let add = Button::new(if f.files_busy { "Working…" } else { "Add files" })
+        .variant(ButtonVariant::Neutral)
+        .disabled(f.files_busy)
+        .on_press_tx(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx));
+    c.child(row().w_full().child(add.build(k).key("chat-add-files")))
+}
+
 fn thread_pick(s: &mut State) -> &mut Pick {
     form_mut(s).thread.as_mut().expect("threads have an agent of their own")
 }
@@ -338,6 +412,15 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         .on_edit(|s: &mut State| &mut form_mut(s).instructions)
         .build(k)
         .key("chat-instructions");
+    let goal = TextArea::new(&f.goal)
+        .label("Goal")
+        .placeholder("What this project is for, and what done looks like.")
+        .width(None)
+        .auto_grow(3, 8)
+        .disabled(f.busy)
+        .on_edit(|s: &mut State| &mut form_mut(s).goal)
+        .build(k)
+        .key("chat-goal");
     let save = Button::new(if f.busy { "Saving…" } else { "Save" }).variant(ButtonVariant::Neutral).disabled(!f.ready()).on_press(super::save);
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(f.busy).on_press(super::toggle_form);
     // A started chat keeps its session, so a new agent cannot read what was said.
@@ -352,6 +435,9 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         .padding(16.0)
         .gap(18.0)
         .child(label("Chat settings", 13.0, 600.0, t.text))
+        .child(field("Goal", "The coordinator and every thread it starts are told this.", goal, t))
+        .child(field("Links", "Pages for the agents to open when a task calls for them. A page behind a sign in will not load.", links(f, t, k), t))
+        .child(field("Files", "PDFs, images and notes copied into each agent's workspace. Up to 5 MB each, saved as you add them.", files(f, &chat.files, t, k), t))
         .child(field("Coordinator", coordinator_help, coordinator, t))
         .child(field("Threads", "The agent each new thread runs on.", threads, t))
         .child(field("Threads at once", "A thread past this number waits until another finishes.", at_once, t))

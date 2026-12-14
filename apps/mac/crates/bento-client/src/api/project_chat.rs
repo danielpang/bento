@@ -56,10 +56,38 @@ pub struct ChatRun {
     pub status: crate::types::RunStatus,
 }
 
+/// A link a person gave the project as reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatLink {
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
+}
+
+/// A reference file a person gave the project.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
+/// The server's limit on one project file.
+pub const PROJECT_FILE_MAX_BYTES: usize = 5 * 1024 * 1024;
+
 /// `GET /api/projects/:id/chat`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectChat {
+    /// What the project is for, told to the coordinator and every thread.
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub links: Vec<ChatLink>,
+    #[serde(default)]
+    pub files: Vec<ChatFile>,
     /// The coordinator's conversation; None until the first message.
     #[serde(default)]
     pub feature_id: Option<String>,
@@ -95,6 +123,8 @@ pub struct ChatSettings {
     pub thread: Option<AgentChoice>,
     pub instructions: Option<String>,
     pub max_threads: u32,
+    pub goal: Option<String>,
+    pub links: Vec<ChatLink>,
 }
 
 /// The body of `POST /api/projects/:id/chat/start`.
@@ -114,15 +144,50 @@ impl Client {
         self.call("PATCH", &format!("/api/projects/{}/chat", encode(project_id)), Some(Self::json(settings)?))
     }
 
+    /// Adds a reference file to the project; one of the same name is replaced.
+    pub fn upload_project_file(&self, project_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<ProjectChat> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            name: &'a str,
+            mime: &'a str,
+            data: String,
+        }
+        self.post(&format!("/api/projects/{}/chat/files", encode(project_id)), Some(&Body { name, mime, data: base64(bytes) }))
+    }
+
+    pub fn delete_project_file(&self, project_id: &str, file_id: &str) -> Result<ProjectChat> {
+        self.call("DELETE", &format!("/api/projects/{}/chat/files/{}", encode(project_id), encode(file_id)), None)
+    }
+
     /// The chat's first message, which makes the coordinator's conversation.
     pub fn start_project_chat(&self, project_id: &str, input: &NewChat) -> Result<StartedSession> {
         self.post(&format!("/api/projects/{}/chat/start", encode(project_id)), Some(input))
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= chunk.len() { TABLE[(n >> shift & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_pads_every_length() {
+        let cases: [(&[u8], &str); 5] = [(b"", ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v"), (b"foob", "Zm9vYg==")];
+        for (bytes, text) in cases {
+            assert_eq!(base64(bytes), text);
+        }
+    }
 
     #[test]
     fn a_chat_decodes_before_and_after_its_first_message() {

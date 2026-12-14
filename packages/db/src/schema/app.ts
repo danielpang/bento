@@ -247,9 +247,31 @@ export const projectCoordinators = pgTable(
     unattendedTurns: integer("unattended_turns").notNull().default(0),
     /** When the coordinator's current agent session began. Null: with its first run. */
     sessionSince: timestamp("session_since", { withTimezone: true }),
+    /** What the project is for, told to the coordinator and every thread. */
+    goal: text("goal"),
+    links: jsonb("links").$type<{ title: string; url: string }[]>().notNull().default([]),
     ...timestamps,
   },
   (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],
+);
+
+/** A reference file a person gave the project. Bytes are in the artifact store; this row is the authority. */
+export const projectFiles = pgTable(
+  "project_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** For row-level security. Null in local mode. Set on insert, never changed. */
+    organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    mime: text("mime").notNull().default("application/octet-stream"),
+    sizeBytes: integer("size_bytes").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("project_files_name_idx").on(t.projectId, t.name)],
 );
 
 /** One pull request per repository a feature changed. */
