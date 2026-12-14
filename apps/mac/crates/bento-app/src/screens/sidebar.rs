@@ -30,7 +30,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     sb = sb.header(
         SidebarRow::new(current)
             .height(34.0)
-            .detail(if s.picking_project { "▴" } else { "▾" })
+            .trailing(icons::chevron(true, 11.0, t.faint).rotate(if s.picking_project { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }))
             .on_select(|s: &mut State, _: &mut Tx| s.picking_project = !s.picking_project)
             .build(k)
             .key("project"),
@@ -91,7 +91,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     sb.footer(
         SidebarRow::new("Settings")
             .icon(&icons::SETTINGS)
-            .detail("⌘,")
+            .trailing(crate::screens::parts::keycaps(crate::shortcuts::SETTINGS, t))
             .height(32.0)
             .selected(s.screen == Screen::Settings)
             .on_select(|s: &mut State, _: &mut Tx| pages::show(s, Screen::Settings))

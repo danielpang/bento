@@ -34,6 +34,16 @@ glyph!(CHAT, "bento-chat", r#"<path d="M3 4.2C3 3.5 3.5 3 4.2 3H11.8C12.5 3 13 3
 glyph!(GIT, "bento-git", r#"<circle cx="5" cy="3.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="5" cy="12.25" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="11" cy="5.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.25V10.75M11 7.25C11 9.5 8 9.5 5.6 10.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/>"#);
 glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 
+glyph!(CHEVRON, "bento-chevron", r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(AGENT, "bento-agent", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 5V2.5M6.2 8.8V9.4M9.8 8.8V9.4"/></g>"#);
+glyph!(FOLDER, "bento-folder", r#"<path d="M2 4.5C2 3.9 2.4 3.5 3 3.5H6.2L7.7 5H13C13.6 5 14 5.4 14 6V11.5C14 12.1 13.6 12.5 13 12.5H3C2.4 12.5 2 12.1 2 11.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"#);
+glyph!(TICKET, "bento-ticket", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="8" cy="8" r="5.5"/><path d="M5.6 8.2L7.3 9.9L10.5 6.4"/></g>"#);
+glyph!(PLUG, "bento-plug", r#"<path d="M6 2.5V5.5M10 2.5V5.5M4.5 5.5H11.5V8C11.5 9.9 9.9 11.5 8 11.5C6.1 11.5 4.5 9.9 4.5 8ZM8 11.5V14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(SLIDERS, "bento-sliders", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><path d="M2.5 5H8M11.5 5H13.5M2.5 11H4.5M8 11H13.5"/><circle cx="9.75" cy="5" r="1.75"/><circle cx="6.25" cy="11" r="1.75"/></g>"#);
+glyph!(LAPTOP, "bento-laptop", r#"<path d="M3.5 4C3.5 3.4 3.9 3 4.5 3H11.5C12.1 3 12.5 3.4 12.5 4V10H3.5ZM1.5 12.5H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(PALETTE, "bento-palette", r#"<g stroke="currentColor" stroke-width="1.5" fill="none"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5V13.5" /><path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor"/></g>"#);
+glyph!(KEYBOARD, "bento-keyboard", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7H4.6M8 7H8.1M11.5 7H11.6M5.5 9.5H10.5"/></g>"#);
+glyph!(PERSON, "bento-person", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5C3.4 11.1 5.5 9.8 8 9.8C10.5 9.8 12.6 11.1 13 13.5"/></g>"#);
 glyph!(BOARD, "bento-board", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="2" width="5" height="12" rx="1"/><rect x="9" y="2" width="5" height="7" rx="1"/></g>"#);
 glyph!(SESSIONS, "bento-sessions", r#"<path d="M2 3H14V11H7L4 14V11H2Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(ARTIFACTS, "bento-artifacts", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 2H9L12 5V14H4Z"/><path d="M9 2V5H12"/></g>"#);
@@ -59,6 +69,15 @@ pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
         None => k.opacity(0.45).disabled(true),
     }
+}
+
+/// A disclosure arrow: it points right when shut and turns down as it opens.
+pub fn chevron(open: bool, size: f32, color: rune::color::Color) -> El {
+    icon(&CHEVRON, size)
+        .key("chevron")
+        .color(color)
+        .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+        .rotate_motion(rune::Spring::new(0.2, 0.0))
 }
 
 pub fn send(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {

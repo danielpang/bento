@@ -212,6 +212,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                         .key(format!("agent-{}", profile.id))
                         .w_full()
                         .py(4.0)
+                        .hover_group()
                         .gap(10.0)
                         .center_y()
                         .child(
@@ -227,14 +228,16 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                                 .disabled(busy)
                                 .on_press_tx(edit)
                                 .build(k)
-                                .key(format!("agent-edit-{}", profile.id)),
+                                .key(format!("agent-edit-{}", profile.id))
+                                .group_opacity(0.45, 1.0),
                         )
                         .child(
                             icons::button(&icons::REMOVE, "Remove")
                                 .disabled(busy)
                                 .on_press_tx(remove)
                                 .build(k)
-                                .key(format!("agent-remove-{}", profile.id)),
+                                .key(format!("agent-remove-{}", profile.id))
+                                .group_opacity(0.45, 1.0),
                         ),
                 );
             }

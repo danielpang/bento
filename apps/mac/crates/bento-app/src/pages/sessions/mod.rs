@@ -7,7 +7,7 @@ mod view;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bento_client::{
-    AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, FeatureStatus, InterruptResult, MessageResult, MessageRole, NewSession,
+    AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, InterruptResult, MessageResult, MessageRole, NewSession,
     ProjectSession, Published, RunStatus, RunUpdate, StartedSession,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
@@ -740,17 +740,6 @@ pub fn run_words(status: RunStatus) -> &'static str {
         RunStatus::Failed => "failed",
         RunStatus::Cancelled => "stopped",
         RunStatus::Unknown => "",
-    }
-}
-
-pub fn feature_word(status: FeatureStatus) -> &'static str {
-    match status {
-        FeatureStatus::Done => "completed",
-        FeatureStatus::Gated => "pending approval",
-        FeatureStatus::Backlog => "backlog",
-        FeatureStatus::Active => "active",
-        FeatureStatus::Cancelled => "cancelled",
-        FeatureStatus::Unknown => "",
     }
 }
 

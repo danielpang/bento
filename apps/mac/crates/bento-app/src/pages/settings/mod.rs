@@ -19,6 +19,7 @@ use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 
 use crate::data;
+use crate::icons;
 use crate::pages::Scene;
 use crate::state::{Screen, State};
 use crate::theme::{self, Tokens, label, Touch};
@@ -459,23 +460,36 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         .child(col().key("settings-scroll").grow(1.0).shrink().min_w(0.0).h_full().scroll(ScrollSpec::default()).child(content))
 }
 
-fn nav_row(key: String, name: &str, on: bool, detail: Option<&str>, t: &Tokens) -> El {
-    let mut r = row()
+fn nav_icon(section: Section) -> &'static rune::Icon {
+    match section {
+        Section::Agents => &icons::AGENT,
+        Section::Projects => &icons::FOLDER,
+        Section::Github => &icons::GIT,
+        Section::Linear => &icons::TICKET,
+        Section::Mcp => &icons::PLUG,
+        Section::Config => &icons::SLIDERS,
+        Section::Providers => &icons::SWARMS,
+        Section::Local => &icons::LAPTOP,
+        Section::Appearance => &icons::PALETTE,
+        Section::Shortcuts => &icons::KEYBOARD,
+        Section::Account => &icons::PERSON,
+    }
+}
+
+fn nav_row(key: String, name: &str, glyph: &'static rune::Icon, on: bool, t: &Tokens) -> El {
+    let r = row()
         .key(key)
         .w_full()
-        .h(30.0)
+        .h(32.0)
         .px(10.0)
-        .gap(8.0)
+        .gap(10.0)
         .radius(7.0)
         .center_y()
         .role("tab")
         .label(name.to_owned())
         .focusable(true).touch(t)
-        .child(label(name.to_owned(), 13.0, if on { 550.0 } else { 450.0 }, if on { t.text } else { t.dim }).truncate().shrink())
-        .child(spacer());
-    if let Some(d) = detail {
-        r = r.child(label(d.to_owned(), 11.5, 400.0, t.faint));
-    }
+        .child(rune::icon(glyph, 16.0).color(if on { t.text } else { t.dim }))
+        .child(label(name.to_owned(), 13.0, 450.0, if on { t.text } else { t.dim }).truncate().shrink());
     if on { r.fill(t.raised) } else { r }
 }
 
@@ -486,7 +500,7 @@ fn nav(s: &State, t: &Tokens) -> El {
         if section == Section::Providers && !s.settings.beta {
             continue;
         }
-        n = n.child(nav_row(format!("settings-nav-{id}"), name, s.settings.section == section, None, t).on_press(move |s: &mut State| {
+        n = n.child(nav_row(format!("settings-nav-{id}"), name, nav_icon(section), s.settings.section == section, t).on_press(move |s: &mut State| {
             s.settings.section = section;
             s.settings.open_select = None;
         }));

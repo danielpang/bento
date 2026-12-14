@@ -359,7 +359,11 @@ fn stat(name: &str, value: String, sub: String, t: &Tokens) -> El {
         .gap(2.0)
         .min_w(96.0)
         .child(label(name.to_owned(), 11.0, 500.0, t.faint))
-        .child(if name == "Agents" { label(value, 13.0, 500.0, t.text).truncate() } else { mono(value, 13.0, t.text) })
+        .child(if name == "Agents" {
+            label(value, 13.0, 500.0, t.text).truncate()
+        } else {
+            crate::screens::parts::rolling(format!("stat-value-{name}"), value, rune::TextStyle::new(13.0, 450.0).mono(), t.text, t)
+        })
         .child(if sub.is_empty() { el() } else { label(sub, 11.0, 400.0, t.faint).truncate() })
 }
 
@@ -569,13 +573,13 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
     let plan = !task.is_leaf();
     if plan {
         let id = task.id.clone();
-        let arrow = if folded(task, &s.swarms.toggled) { "▸" } else { "▾" };
+        let shut = folded(task, &s.swarms.toggled);
         r = r.child(
             el().key("fold")
                 .size(16.0, 16.0)
                 .center()
                 .role("button")
-                .label(if arrow == "▸" { "Show tasks" } else { "Hide tasks" })
+                .label(if shut { "Show tasks" } else { "Hide tasks" })
                 .on_press(move |s: &mut State| {
                     let toggled = &mut s.swarms.toggled;
                     match toggled.iter().position(|x| *x == id) {
@@ -585,7 +589,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
                         None => toggled.push(id.clone()),
                     }
                 })
-                .child(label(arrow, 14.0, 500.0, t.dim)),
+                .child(crate::icons::chevron(!shut, 12.0, t.dim)),
         );
     }
     let mut title_line = row().gap(6.0).center_y();

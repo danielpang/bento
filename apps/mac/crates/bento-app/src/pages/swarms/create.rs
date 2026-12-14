@@ -227,8 +227,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     if let Some(e) = &f.error {
         column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-swarm-error"));
     }
-    let hint = if f.busy { "Creating the swarm…" } else { "⌘↩ to send" };
-    column = column.child(row().w_full().justify_end().child(label(hint, 11.5, 400.0, t.faint)));
+    column = column.child(row().w_full().justify_end().child(crate::screens::parts::send_hint(f.busy.then_some("Creating the swarm…"), t)));
     screen("new-swarm", column)
 }
 

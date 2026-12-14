@@ -489,7 +489,7 @@ fn table_row(key: String, t: &Tokens) -> El {
 fn sort_header(text: &str, active: bool, descending: bool, t: &Tokens, on: fn(&mut State)) -> El {
     let mut r = row().gap(6.0).center_y().role("button").focusable(true).on_press(on).child(header_cell(text, t));
     if active {
-        r = r.child(label(if descending { "▼" } else { "▲" }, 8.0, 400.0, t.dim));
+        r = r.child(crate::icons::chevron(descending, 9.0, t.dim).key("sort").rotate(if descending { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 }));
     }
     r
 }

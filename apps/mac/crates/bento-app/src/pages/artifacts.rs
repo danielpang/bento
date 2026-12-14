@@ -554,7 +554,7 @@ fn card_row(s: &State, card: &ProjectArtifactCard, matched: &[&str], q: &str, no
         .label(card.title.clone())
         .focusable(true).pressable(t)
         .on_press(move |s: &mut State| toggle(s, &id))
-        .child(label(if open { "▾" } else { "▸" }, 11.0, 400.0, t.faint).w(10.0).mt(2.0))
+        .child(crate::icons::chevron(open, 11.0, t.faint).mt(3.0))
         .child(
             col()
                 .grow(1.0)
