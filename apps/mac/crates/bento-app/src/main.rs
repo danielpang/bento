@@ -75,7 +75,23 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
     let suggested = suggestions::poll(s, t, tx);
+    badge(pages::project::waiting_on_person(s));
     changed || aged || paged || carded || updated || onboarded || suggested
+}
+
+/// Shows on the Dock how many threads wait on the person.
+fn badge(count: u32) {
+    DOCK.with_borrow_mut(|d| {
+        if let Some((window, shown)) = d.as_mut().filter(|(_, shown)| *shown != count) {
+            let said = if count == 1 { "1 thread needs you".to_owned() } else { format!("{count} threads need you") };
+            window.set_taskbar(rune::Taskbar::new().badge(count, said));
+            *shown = count;
+        }
+    });
+}
+
+thread_local! {
+    static DOCK: RefCell<Option<(rune::WindowHandle, u32)>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -244,6 +260,13 @@ fn main() {
         let handle = app.handle();
         i.listen(move || handle.open());
     }
+    let opener = std::sync::Mutex::new(app.handle());
+    rune_notify::on_click(move |click| {
+        let (Some(project), Some(thread)) = (click.get("project").map(str::to_owned), click.get("thread").map(str::to_owned)) else { return };
+        let handle = opener.lock().unwrap_or_else(|e| e.into_inner());
+        handle.open();
+        handle.update(move |s, _| pages::project::news::clicked(s, &project, &thread));
+    });
     let handle = app.handle();
     // Closing the window hides it and leaves the server and its agents
     // working. Quit stops the server.
@@ -253,7 +276,8 @@ fn main() {
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
         // The server starts after the first frame, so the window shows at once.
-        .on_ready(move |_| {
+        .on_ready(move |window| {
+            DOCK.set(Some((window.clone(), 0)));
             let waker = handle.clone();
             handle.update(move |s, _| {
                 data::start_once(s);

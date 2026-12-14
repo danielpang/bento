@@ -13,6 +13,7 @@ import type {
   GitHubPublisher,
   MergeStateSummary,
   OpenPullRequest,
+  MergeOutcome,
   PullRequestDetails,
   PullRequestInput,
   PullRequestRef,
@@ -25,6 +26,7 @@ import {
   createPullRequestCommentVia,
   getPullRequestVia,
   markPullRequestReadyVia,
+  mergePullRequestVia,
   pullRequestHasCommentVia,
   updatePullRequestVia,
 } from "./pr-sync.js";
@@ -74,6 +76,10 @@ export class GitHubTokenClient implements GitHubClient, GitHubPublisher {
 
   markPullRequestReady(ref: PullRequestRef): Promise<void> {
     return markPullRequestReadyVia(this.octokit, ref);
+  }
+
+  mergePullRequest(ref: PullRequestRef): Promise<MergeOutcome> {
+    return mergePullRequestVia(this.octokit, ref);
   }
 
   pullRequestHasComment(ref: PullRequestRef, marker: string): Promise<boolean> {

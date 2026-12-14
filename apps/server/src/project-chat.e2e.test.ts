@@ -441,6 +441,8 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
       [["Small", "fake-small", 0.01], ["Usual", "fake-thread", 0.01]],
     );
     assert.deepEqual(view.threadAgents.map((a) => a.model), ["fake-small"]);
+    const merge = await post(`/api/features/${view.threads[0]!.id}/merge`, {});
+    assert.equal(merge.status, 409, "a thread with no pull request has nothing to merge");
     assert.equal(view.memory, "- Only this.");
     assert.ok(view.usage.runs >= 3);
     assert.ok(Math.abs((view.usage.costUsd ?? 0) - 0.01 * view.usage.runs) < 0.02, JSON.stringify(view.usage));

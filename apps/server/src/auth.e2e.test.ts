@@ -1036,6 +1036,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["GET", `/api/features/${feature.id}/pull-request-status`],
     ["POST", `/api/features/${feature.id}/resolve-conflicts`],
     ["POST", `/api/features/${feature.id}/fix-ci-tests`],
+    ["POST", `/api/features/${feature.id}/merge`],
     ["GET", `/api/features/${feature.id}/transitions`],
     ["GET", `/api/features/${feature.id}/history`],
     ["GET", `/api/stages/${stageId}`],

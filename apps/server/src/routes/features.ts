@@ -53,6 +53,7 @@ import {
 } from "../orchestrator/messages.js";
 import { latestConversationRun, resolveFollowUpRun } from "../orchestrator/stage-agent.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
 import { publishFeatureBranches, type PublishableRepository } from "../orchestrator/publish.js";
@@ -1051,6 +1052,42 @@ export function featureRoutes(ctx: AppContext) {
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
       const states = await readCheckStates(connection, rows);
       return c.json(states);
+    })
+    /**
+     * Merges the card's open pull requests. A session whose pull requests all
+     * merged, with no agent working, is finished: its work has landed.
+     */
+    .post("/:id/merge", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      const rows = await featurePullRequestTargets(db(c, ctx), feature);
+      if (rows.length === 0) return c.json({ error: "This card has no open pull request." }, 409);
+      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const merge = connection?.mergePullRequest?.bind(connection);
+      if (!merge) return c.json({ error: "Connect GitHub to merge from Bento." }, 409);
+      const by = actor(c);
+      // GitHub is asked once the request's transaction has let its connection go.
+      respondAfterCommit(c, async () => {
+        const results = await Promise.all(
+          rows.map(async (row) => {
+            const parsed = parseRepoUrl(row.repoUrl);
+            const base = { number: row.number, url: row.url };
+            if (!parsed) return { ...base, merged: false, reason: "The repository's address is not a GitHub one." };
+            try {
+              return { ...base, ...(await merge({ owner: parsed.owner, repo: parsed.repo, prNumber: row.number })) };
+            } catch (err) {
+              return { ...base, merged: false, reason: err instanceof Error ? err.message : "GitHub could not be reached." };
+            }
+          }),
+        );
+        let finished = false;
+        if (results.every((r) => r.merged) && isSessionCard(feature) && !isCoordinatorCard(feature)) {
+          const agent = await releaseHeldRuns(ctx, feature.id);
+          finished = agent === "idle" && (await finishFeature(ctx, feature.id, by)) !== null;
+        }
+        return Response.json({ results, finished });
+      });
+      return c.json({ results: [], finished: false });
     })
     /** Checks are re-read here, so a stale drawer cannot start a run nothing needs. */
     .post("/:id/fix-ci-tests", async (c) => {

@@ -933,9 +933,34 @@ that fails says so in the transcript and the run goes on without the
 files. A link is fetched by the agent itself, so a page behind a sign
 in does not load, and a locked team's allowed hosts apply.
 
+The project remembers across sessions. `project_coordinators.memory`
+is notes the coordinator writes with `remember`, `read_memory` and
+`write_memory` and a person edits in the chat's settings; every new
+coordinator session and every new thread is given it. A console sends
+the memory only when the person edited it, because the coordinator
+writes the same column. And a session about to be replaced is asked
+for a summary first: past `COORDINATOR_SUMMARY_AT` (80% of the
+ceiling) a held coordinator is let go, the next run's preamble asks it
+to call `write_summary`, and the session that replaces it starts with
+that summary beside the chat's tail. The ask rides on a message that
+was coming anyway, so it costs no run. A summary older than the
+session it would describe is not used (`summaryOwed`, read before the
+new session's start is stamped).
+
+The coordinator may pick a thread's agent, within what a person
+allowed: `thread_profile_ids` lists the agents besides the default,
+the prompt names them as `cli/model`, and `start_thread` refuses any
+other name in words that list the allowed ones.
+
 The consoles act on a thread with the card's own routes (message,
-interrupt, cancel, answer a question), since a thread is a card. The
-chat route only says which thread is `asking` and on which run.
+interrupt, cancel, answer a question, merge), since a thread is a card.
+The chat route only says which thread is `asking` and on which run,
+and what the project and each thread have spent (`projectUsage`: a
+total is a floor when a tool printed no cost). `POST
+/api/features/:id/merge` merges the card's open pull requests with the
+first method the repository allows and, for a session with no agent
+working, finishes the card, since Bento does not otherwise close a card
+whose pull request merged.
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 

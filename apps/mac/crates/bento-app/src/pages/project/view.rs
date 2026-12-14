@@ -1,8 +1,8 @@
-use bento_client::{ChatFile, ChatLink, ChatThread, ProjectChat, ThreadState};
+use bento_client::{AgentChoice, ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit, Select, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, TextArea, TextInput};
 
-use super::{Form, Peek, Pick, SAME_AGENT, THREADS_AT_ONCE, form_mut};
+use super::{Form, OTHER_AGENTS_MAX, Peek, Pick, SAME_AGENT, THREADS_AT_ONCE, Work, form_mut};
 use crate::icons;
 use crate::metal::{self, orb};
 use crate::pages::sessions::view::{composer, harness_name, session};
@@ -56,16 +56,74 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         (None, Some(c)) => composer(s, c, true, "What are we working on?", t, k, layer),
         _ => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
     };
-    let side = match &p.form {
+    let side_body = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
         None => threads(chat, p.peek.as_ref(), p.closed_open, t, k),
     };
+    let mut side = col().key("project-side-column").w(SIDE_W).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
+    if p.drop_over || p.files_busy {
+        let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
+        side = side.child(banner("project-drop", note(text, t), t));
+    } else if let Some(link) = super::offered_link(s) {
+        let add = Button::new(if p.link_busy { "Adding…" } else { "Add to links" })
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .disabled(p.link_busy)
+            .help("Keep this link with the project, so the coordinator and every thread can open it")
+            .on_press(super::keep_link);
+        let body = col()
+            .w_full()
+            .gap(6.0)
+            .child(note("Your message is a link. Keep it with the project?", t))
+            .child(label(short(&link.url), 12.0, 450.0, t.text).truncate())
+            .child(row().w_full().child(add.build(k).key("project-keep-link")));
+        side = side.child(banner("project-link", body, t));
+    }
+    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full());
     row()
         .key("project")
         .w_full()
         .h_full()
+        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
+            s.chat.drop_over = false;
+            super::upload(s, paths.to_vec());
+        })
+        .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over)
         .child(col().key("project-chat").grow(1.0).shrink().min_w(0.0).h_full().child(main))
-        .child(side.w(SIDE_W).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line))
+        .child(side)
+}
+
+fn banner(key: &str, body: El, t: &Tokens) -> El {
+    el().key(key.to_owned()).w_full().px(8.0).pt(10.0).child(col().w_full().padding(10.0).radius(8.0).fill(t.panel).border(1.0, t.line).child(body))
+}
+
+fn short(url: &str) -> String {
+    url.trim_start_matches("https://").trim_start_matches("http://").to_owned()
+}
+
+fn money(usd: f64) -> String {
+    if usd >= 100.0 { format!("${usd:.0}") } else { format!("${usd:.2}") }
+}
+
+fn span(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m", seconds / 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+/// What the project has spent, for the panel's header. None before anything ran.
+pub(super) fn usage_line(u: &ChatUsage) -> Option<String> {
+    if u.agent_seconds == 0 && u.cost_usd.is_none() {
+        return None;
+    }
+    let time = format!("{} of agent time", span(u.agent_seconds));
+    Some(match u.cost_usd {
+        Some(usd) if u.runs_without_cost > 0 => format!("{} or more · {time}", money(usd)),
+        Some(usd) => format!("{} · {time}", money(usd)),
+        None => time,
+    })
 }
 
 /// The order a person reads the list in: what waits on them first.
@@ -90,6 +148,10 @@ fn threads(chat: &ProjectChat, peek: Option<&Peek>, closed_open: bool, t: &Token
             .child(spacer())
             .child(label(format!("up to {} at once", chat.max_threads), 11.5, 400.0, t.faint)),
     );
+    if let Some(line) = usage_line(&chat.usage) {
+        let help = if chat.usage.runs_without_cost > 0 { "Some agents report no cost, so the total is a floor." } else { "The coordinator and every thread, since the project began." };
+        list = list.child(el().key("project-usage").px(10.0).pb(4.0).help(help).child(label(line, 11.5, 400.0, t.dim)));
+    }
     if let Some(c) = context(chat, t) {
         list = list.child(c);
     }
@@ -204,6 +266,12 @@ fn thread_row(x: &ChatThread, peek: Option<&Peek>, now: i64, t: &Tokens, k: &Kit
     if !x.started_by_coordinator {
         facts.push("started by you".to_owned());
     }
+    if x.agent_seconds > 0 {
+        facts.push(span(x.agent_seconds));
+    }
+    if let Some(usd) = x.cost_usd.filter(|c| *c > 0.0) {
+        facts.push(money(usd));
+    }
     let mut head = col().w_full().gap(4.0).child(top);
     // What it needs: the question it asked, or how it failed.
     if let Some(detail) = x.detail.as_ref().filter(|_| x.state == ThreadState::NeedsYou) {
@@ -254,6 +322,29 @@ fn actions(x: &ChatThread, p: &Peek, t: &Tokens, k: &Kit) -> El {
         buttons = buttons.child(stop.build(k).key("thread-stop"));
     }
     let mut c = col().key("thread-actions").w_full().gap(8.0);
+    if let Some(w) = p.work.as_ref() {
+        if let Some(changed) = changed(w, t) {
+            c = c.child(changed);
+        }
+        for (n, (pr, checks, merge)) in w.open().enumerate() {
+            c = c.child(pull(n, pr.number, &pr.url, checks, merge, t, k));
+        }
+        for pr in w.ended.iter().filter(|pr| pr.state == "merged" || pr.state == "closed") {
+            let (word, color) = if pr.state == "merged" { ("Merged", t.succeeded) } else { ("Closed", t.faint) };
+            c = c.child(row().w_full().gap(8.0).center_y().child(label(format!("Pull request #{}", pr.number), 12.0, 500.0, t.text)).child(chip(word, color, t)));
+        }
+        if w.open().next().is_some() {
+            let ready = w.can_merge() && !p.merging;
+            let name = match (p.merging, p.confirm_merge) {
+                (true, _) => "Merging…",
+                (false, true) => "Press again to merge",
+                _ => "Merge",
+            };
+            let help = if w.can_merge() { "Merges this thread's pull request on GitHub and closes the thread" } else { "GitHub cannot merge this yet: it has conflicts" };
+            let merge = Button::new(name).variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(!ready).help(help).on_press(super::merge);
+            c = c.child(row().w_full().child(merge.build(k).key("thread-merge")));
+        }
+    }
     if !done {
         c = c.child(reply);
     }
@@ -261,6 +352,48 @@ fn actions(x: &ChatThread, p: &Peek, t: &Tokens, k: &Kit) -> El {
         c = c.child(label(e.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("thread-error"));
     }
     c.child(buttons)
+}
+
+fn chip(text: &str, color: rune::color::Color, t: &Tokens) -> El {
+    label(text.to_owned(), 11.0, 500.0, color).px(8.0).py(2.0).radius(9.0).border(1.0, t.line)
+}
+
+fn changed(w: &Work, t: &Tokens) -> Option<El> {
+    if w.files == 0 {
+        return None;
+    }
+    let files = if w.files == 1 { "1 file changed".to_owned() } else { format!("{} files changed", w.files) };
+    Some(
+        row()
+            .key("thread-changes")
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(label(files, 12.0, 450.0, t.text))
+            .child(label(format!("+{}", w.additions), 12.0, 500.0, t.succeeded))
+            .child(label(format!("-{}", w.deletions), 12.0, 500.0, t.failed)),
+    )
+}
+
+/// One open pull request: its number, what GitHub says of it, and the way to it.
+fn pull(n: usize, number: u64, url: &str, checks: Option<&str>, merge: Option<&str>, t: &Tokens, k: &Kit) -> El {
+    let url = url.to_owned();
+    let open = Button::new("Open on GitHub").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        if let Err(e) = tx.open_url(&url) {
+            s.toast(e.to_string());
+        }
+    });
+    let mut line = row().key(format!("thread-pull-{n}")).w_full().gap(6.0).center_y().flex_wrap().child(label(format!("Pull request #{number}"), 12.0, 500.0, t.text));
+    line = line.child(match checks {
+        Some("passed") => chip("Checks passed", t.succeeded, t),
+        Some("failed") => chip("Checks failing", t.failed, t),
+        Some(_) => chip("Checks running", t.running, t),
+        None => chip("Open", t.running, t),
+    });
+    if merge == Some("conflicted") {
+        line = line.child(chip("Conflicts", t.failed, t));
+    }
+    line.child(spacer()).child(open.build(k).key(format!("thread-pull-open-{n}")))
 }
 
 /// The question of a thread that waits on the person, answered without leaving the chat.
@@ -360,18 +493,50 @@ fn links(f: &Form, t: &Tokens, k: &Kit) -> El {
     c.child(input)
 }
 
-fn files(f: &Form, files: &[ChatFile], t: &Tokens, k: &Kit) -> El {
+fn files(busy: bool, files: &[ChatFile], t: &Tokens, k: &Kit) -> El {
     let mut c = col().w_full().gap(6.0);
     for file in files {
         let id = file.id.clone();
-        let remove = icons::button(&icons::CLOSE, "Remove this file").disabled(f.files_busy).on_press(move |s: &mut State| super::remove_file(s, &id)).build(k);
+        let remove = icons::button(&icons::CLOSE, "Remove this file").disabled(busy).on_press(move |s: &mut State| super::remove_file(s, &id)).build(k);
         c = c.child(item(format!("chat-file-{}", file.id), file.name.clone(), Some(size(file.size_bytes)), remove, t));
     }
-    let add = Button::new(if f.files_busy { "Working…" } else { "Add files" })
+    let add = Button::new(if busy { "Working…" } else { "Add files" })
         .variant(ButtonVariant::Neutral)
-        .disabled(f.files_busy)
+        .disabled(busy)
         .on_press_tx(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx));
     c.child(row().w_full().child(add.build(k).key("chat-add-files")))
+}
+
+fn other_pick(s: &mut State) -> &mut Pick {
+    form_mut(s).other.as_mut().expect("an agent is being added")
+}
+
+/// The agents the coordinator may pick for a thread besides the default, and the one being added.
+fn others(s: &State, f: &Form, harnesses: &[&str], t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    let mut c = col().w_full().gap(6.0);
+    for AgentChoice { cli, model } in &f.others {
+        let (a, b) = (cli.clone(), model.clone());
+        let remove = icons::button(&icons::CLOSE, "Remove this agent").disabled(f.busy).on_press(move |s: &mut State| super::remove_other(s, &a, &b)).build(k);
+        c = c.child(item(format!("chat-other-{cli}-{model}"), harness_name(cli).to_owned(), Some(model.clone()), remove, t));
+    }
+    if let Some(pick) = &f.other {
+        c = c.child(agent(
+            s,
+            "chat-other",
+            pick,
+            f.busy,
+            harnesses,
+            (|s| &mut other_pick(s).open, |s, v| other_pick(s).pick(v)),
+            (|s| &mut other_pick(s).models, |s, v| other_pick(s).model = TextEdit::new(v)),
+            k,
+            layer,
+        ));
+    }
+    if f.others.len() < OTHER_AGENTS_MAX {
+        let add = Button::new(if f.other.is_some() { "Add this agent" } else { "Add an agent" }).variant(ButtonVariant::Neutral).disabled(f.busy).on_press(super::add_other);
+        c = c.child(row().w_full().child(add.build(k).key("chat-other-add")));
+    }
+    c
 }
 
 fn thread_pick(s: &mut State) -> &mut Pick {
@@ -448,27 +613,56 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         .on_edit(|s: &mut State| &mut form_mut(s).goal)
         .build(k)
         .key("chat-goal");
+    let memory = TextArea::new(&f.memory)
+        .label("Memory")
+        .placeholder("Nothing noted yet. The coordinator adds decisions and conventions here as it learns them.")
+        .width(None)
+        .auto_grow(3, 10)
+        .disabled(f.busy)
+        .on_edit(|s: &mut State| &mut form_mut(s).memory)
+        .build(k)
+        .key("chat-memory");
     let save = Button::new(if f.busy { "Saving…" } else { "Save" }).variant(ButtonVariant::Neutral).disabled(!f.ready()).on_press(super::save);
-    let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(f.busy).on_press(super::toggle_form);
+    let cancel = Button::new(if f.brief { "Skip" } else { "Cancel" }).variant(ButtonVariant::Ghost).disabled(f.busy).on_press(super::toggle_form);
     // A started chat keeps its session, so a new agent cannot read what was said.
     let coordinator_help = if chat.feature_id.is_some() {
         "The agent you talk to. Changing it starts it fresh: it keeps the threads, and not what was said in the chat."
     } else {
         "The agent you talk to. It reads the code and hands work to threads."
     };
-    let mut form = col()
-        .key("project-settings")
-        .w_full()
-        .padding(16.0)
-        .gap(18.0)
-        .child(label("Chat settings", 13.0, 600.0, t.text))
+    let mut form = col().key("project-settings").w_full().padding(16.0).gap(18.0);
+    form = form.child(if f.brief {
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(label("Project brief", 13.0, 600.0, t.text))
+            .child(note("Tell the agents what this project is for before the first message. All of it is optional, and can be changed later in the chat's settings.", t))
+    } else {
+        label("Chat settings", 13.0, 600.0, t.text)
+    });
+    form = form
         .child(field("Goal", "The coordinator and every thread it starts are told this.", goal, t))
         .child(field("Links", "Pages for the agents to open when a task calls for them. A page behind a sign in will not load.", links(f, t, k), t))
-        .child(field("Files", "PDFs, images and notes copied into each agent's workspace. Up to 5 MB each, saved as you add them.", files(f, &chat.files, t, k), t))
-        .child(field("Coordinator", coordinator_help, coordinator, t))
-        .child(field("Threads", "The agent each new thread runs on.", threads, t))
-        .child(field("Threads at once", "A thread past this number waits until another finishes.", at_once, t))
-        .child(field("Instructions", "Standing rules the coordinator follows in every message.", instructions, t));
+        .child(field(
+            "Files",
+            "PDFs, images and notes copied into each agent's workspace. Up to 5 MB each, saved as you add them. You can also drop files anywhere on this page.",
+            files(s.chat.files_busy, &chat.files, t, k),
+            t,
+        ));
+    if !f.brief {
+        form = form
+            .child(field("Coordinator", coordinator_help, coordinator, t))
+            .child(field("Threads", "The agent each new thread runs on.", threads, t))
+            .child(field(
+                "Other thread agents",
+                "Agents the coordinator may pick instead, to match a thread to its task: a cheaper model for a small change, a stronger one for a hard one.",
+                others(s, f, &harnesses, t, k, layer),
+                t,
+            ))
+            .child(field("Threads at once", "A thread past this number waits until another finishes.", at_once, t))
+            .child(field("Instructions", "Standing rules the coordinator follows in every message.", instructions, t))
+            .child(field("Memory", "Notes the coordinator keeps for later sessions, given to every new thread too. Edit or clear them here.", memory, t));
+    }
     if let Some(e) = &f.error {
         form = form.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("chat-settings-error"));
     }

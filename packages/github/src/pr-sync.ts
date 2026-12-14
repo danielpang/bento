@@ -1,5 +1,5 @@
 import type { Octokit } from "@octokit/rest";
-import type { PullRequestDetails, PullRequestRef, PullRequestUpdateInput } from "./client.js";
+import type { MergeOutcome, PullRequestDetails, PullRequestRef, PullRequestUpdateInput } from "./client.js";
 
 /** A hidden marker naming what a comment is for, so a retry never reposts it. */
 export function pullRequestMarker(id: string): string {
@@ -51,6 +51,30 @@ export async function markPullRequestReadyVia(octokit: Octokit, ref: PullRequest
     "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }",
     { id: pr.data.node_id },
   );
+}
+
+/**
+ * Merges with the first method the repository allows, squash first. A draft
+ * is taken out of draft: the person asked for the merge.
+ */
+export async function mergePullRequestVia(octokit: Octokit, ref: PullRequestRef): Promise<MergeOutcome> {
+  const target = { owner: ref.owner, repo: ref.repo, pull_number: ref.prNumber };
+  const pr = await octokit.pulls.get(target);
+  if (pr.data.merged) return { merged: true };
+  if (pr.data.state !== "open") return { merged: false, reason: "The pull request is closed." };
+  if (pr.data.draft) await markPullRequestReadyVia(octokit, ref);
+  let reason = "GitHub refused the merge.";
+  for (const method of ["squash", "merge", "rebase"] as const) {
+    try {
+      await octokit.pulls.merge({ ...target, merge_method: method });
+      return { merged: true };
+    } catch (err) {
+      const refusal = err as { status?: number; message?: string };
+      reason = refusal.message?.trim() || reason;
+      if (refusal.status !== 405 || !/not allowed on this repository/i.test(reason)) break;
+    }
+  }
+  return { merged: false, reason };
 }
 
 export async function pullRequestHasCommentVia(
