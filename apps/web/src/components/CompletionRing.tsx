@@ -1,18 +1,9 @@
 import { clampFraction, formatCompletion, ringGeometry } from "../swarm/layout.js";
 
 /**
- * One number, drawn at four heights of the tree.
- *
- * The same completion appears on the swarm's tab, in the page header,
- * on every plan node, and inside every leaf, and it is the same
- * fraction rolled up from the same leaves each time. That repetition
- * is the point: a leaf finishing moves the ring it sits in, the ring
- * of the plan above it, and the ring on the tab, so the connection
- * between one worker's work and the whole swarm is something you see
- * rather than something the interface has to claim.
- *
- * The arc is geometry from `layout.ts`, so a percentage cannot round
- * one way here and another way beside it.
+ * The completion fraction rolled up from the leaves, drawn on the swarm's
+ * tab, the header, every plan node and every leaf. The arc is geometry from
+ * `layout.ts`, so every ring rounds the same way.
  */
 export function CompletionRing({
   fraction,
@@ -63,8 +54,7 @@ export function CompletionRing({
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={`${ring.dash} ${ring.gap}`}
-          // Starts at the top rather than at three o'clock, which is
-          // where a person reads a dial from.
+          // Starts at the top rather than at three o'clock.
           transform={`rotate(-90 ${ring.centre} ${ring.centre})`}
         />
       </svg>
@@ -73,13 +63,7 @@ export function CompletionRing({
   );
 }
 
-/**
- * The outline's bar: the same fraction as a length rather than an arc.
- *
- * A list of rows wants a length it can compare down a column, and a
- * ring in a 20px row would be a dot. It reads the same number from
- * the same model, which is what keeps the two views honest.
- */
+/** The outline's bar: the same fraction, from the same model, as a length. */
 export function CompletionBar({ fraction, title }: { fraction: number; title?: string }) {
   const value = clampFraction(fraction);
   return (

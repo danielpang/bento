@@ -10,12 +10,10 @@ import { fetchStartBundleCommand } from "./start-bundle.js";
 const exec = promisify(execFile);
 
 /**
- * Background maintenance off, for every git this test runs, including
- * the ones inside the checkout script. A recent git may start
- * `maintenance run --auto` detached after a fetch, and it was still
- * writing into objects/pack when the test removed its temp directory
- * (ENOTEMPTY on CI's git 2.55, never on 2.43). The sprite does not
- * care what git does after the script ends; this directory does.
+ * Background maintenance off for every git this test runs. A recent git may
+ * start `maintenance run --auto` detached after a fetch and still be writing
+ * into objects/pack when the temp directory is removed (ENOTEMPTY on CI's git
+ * 2.55).
  */
 const gitEnv = {
   ...process.env,
@@ -31,7 +29,10 @@ const gitEnv = {
   GIT_CONFIG_VALUE_1: "false",
 };
 
-/** The same backstop for a git that ignores the config: retry a directory something is still writing. */
+/**
+ * Backstop for a git that ignores the config: retry a directory something is
+ * still writing.
+ */
 const removeRoot = (root: string) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -50,8 +51,8 @@ async function sh(script: string, cwd: string): Promise<{ code: number; stdout: 
 }
 
 /**
- * The checkout a sprite actually runs, minus the remote rewrite.
- * The seed is the base branch. The start bundle is the swarm's head.
+ * The checkout a sprite runs, minus the remote rewrite. The seed is the base
+ * branch, the start bundle the swarm's head.
  */
 function prepareScript(dir: string, seed: string, start: string, swarmBranch: string, workerBranch: string): string {
   return [
@@ -71,12 +72,8 @@ function shellQuote(value: string): string {
 }
 
 /**
- * What production exports, and the fetch provisioning used to run.
- *
- * exportRepository writes `git bundle create HEAD ^base`. That bundle
- * lists HEAD and nothing else. The checkout asked for
- * refs/heads/<swarm branch>, which is the exit 128 in the server log:
- * "fatal: couldn't find remote ref refs/heads/swarm/agent-queue-re-write".
+ * exportRepository writes `git bundle create HEAD ^base`, which lists HEAD
+ * and nothing else. Fetching refs/heads/<swarm branch> from it is exit 128.
  */
 test("a HEAD start bundle has no branch ref, which is the exit 128", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bento-start-ref-"));
@@ -113,12 +110,9 @@ test("a HEAD start bundle has no branch ref, which is the exit 128", async () =>
 });
 
 /**
- * The same bundles, fetched the way provisioning does now.
- *
- * The first attempt in production cloned the seed and then died on
- * the fetch, so the retry found a checkout. Both shapes have to land
- * on the swarm's commit, and a second run must not trip over the
- * checkout the first one left.
+ * Both bundle shapes must land on the swarm's commit, on a fresh checkout, on
+ * a second run over the first one's checkout, and on a retry after a first
+ * attempt that cloned the seed and died on the fetch.
  */
 test("a worker checkout takes a HEAD bundle or a branch bundle, including on retry", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "bento-start-ok-"));
@@ -150,14 +144,11 @@ test("a worker checkout takes a HEAD bundle or a branch bundle, including on ret
       assert.equal((await git(fresh, ["rev-parse", "HEAD"])).trim(), swarm);
       assert.equal((await git(fresh, ["rev-parse", "--abbrev-ref", "HEAD"])).trim(), worker);
 
-      // A second provision of the same machine: the checkout is already
-      // there, including the swarm ref at the current head.
       const again = await sh(prepareScript(fresh, seed, start, "swarm/checkout", worker), root);
       assert.equal(again.code, 0, again.stderr);
       assert.equal((await git(fresh, ["rev-parse", "HEAD"])).trim(), swarm);
 
-      // What the failed first attempt left behind: the seed, cloned,
-      // and no swarm ref. The retry runs the same script.
+      // What a failed first attempt left: the seed cloned, and no swarm ref.
       const retried = path.join(root, `retry-${path.basename(start)}`);
       await git(root, ["clone", "--quiet", seed, retried]);
       const retry = await sh(prepareScript(retried, seed, start, "swarm/checkout", worker), root);

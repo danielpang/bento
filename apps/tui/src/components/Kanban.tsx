@@ -35,7 +35,7 @@ export function boardLanes(stages: Stage[], features: Feature[]): BoardLane[] {
   ];
 }
 
-/** A selected card follows stage changes. An empty column can hold focus without targeting another card. */
+/** A selected card follows stage changes. An empty column can hold focus. */
 export function kanbanSelection(lanes: BoardLane[], cardId: string | null, laneId: string | null) {
   const selectedLane = lanes.findIndex((lane) => lane.cards.some((card) => card.id === cardId));
   const rememberedLane = lanes.findIndex((lane) => lane.id === laneId);

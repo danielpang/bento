@@ -10,23 +10,13 @@ import { cursorLoginEnv } from "./cursor-auth.js";
 
 const run = promisify(execFile);
 
-/** Where a container's agent CLIs look for their config. */
-/** The Docker sandbox runs as root. */
+/** Where a container's agent CLIs find their config. The sandbox runs as root. */
 export const CONTAINER_HOME = "/root";
 
 /**
- * Shares the user's own agent logins with the sandbox, so a Claude,
- * Codex, or Cursor subscription they already pay for can drive a run
- * without a separate API key.
- *
- * Local mode only, and off unless asked for. These are long lived
- * credentials for a paid account, and an agent can read anything its
- * sandbox can, so a prompt injection in a repository would be enough to
- * take them. Mounted read only, which stops casual overwriting but is
- * not a confidentiality boundary.
- *
- * Returns nothing in multi mode regardless of the setting: the operator's
- * logins must never reach a tenant.
+ * Shares the user's own agent logins with the sandbox. Local mode only and
+ * opt in: an agent can read anything its sandbox can. Returns nothing in
+ * multi mode, where the operator's logins must never reach a tenant.
  */
 export async function agentAuthMounts(
   ctx: AppContext,
@@ -36,20 +26,20 @@ export async function agentAuthMounts(
   return localAgentAuthMounts(adapter);
 }
 
-/** Read login files from the machine running an agent. Callers choose whether sharing is enabled. */
+/** Reads login files on the agent's machine. Callers decide whether to share. */
 export async function localAgentAuthMounts(
   adapter: AgentAdapter,
 ): Promise<{ hostPath: string; containerPath: string; readOnly: boolean }[]> {
-  // Cursor writes project state, settings and MCP caches under ~/.cursor.
-  // Share its login through the environment, never a read-only home mount.
+  // Cursor writes state under ~/.cursor, so its login is shared through the
+  // environment, never a read-only home mount.
   if (adapter.cli === "cursor") return [];
 
   const home = homedir();
   const mounts: { hostPath: string; containerPath: string; readOnly: boolean }[] = [];
   for (const relative of adapter.configPaths ?? []) {
     const hostPath = path.join(home, relative);
-    // A path the user does not have is simply not shared; the agent
-    // falls back to an API key from the environment.
+    // A missing path is not shared; the agent falls back to an API key from
+    // the environment.
     try {
       await access(hostPath);
     } catch {
@@ -61,19 +51,9 @@ export async function localAgentAuthMounts(
 }
 
 /**
- * Login credentials that only exist outside the filesystem, delivered
- * as environment variables.
- *
- * On macOS, Claude Code keeps its OAuth credentials in the Keychain,
- * so mounting ~/.claude into a container shares configuration but no
- * login at all: the agent starts signed out and every run fails. The
- * token has to travel as an env var instead. Same sharing rules as the
- * mounts: local mode only, off unless asked for, and the same risk the
- * setting already warns about.
- *
- * An expired token is not sent. Claude Code cannot refresh it inside
- * the container (the refresh token stays here), so sending it would
- * trade "not logged in" for a misleading auth error.
+ * Logins delivered as environment variables, because on macOS Claude Code
+ * keeps them in the Keychain. Same sharing rules as the mounts. An expired
+ * token is not sent: it cannot be refreshed in the container.
  */
 export async function agentAuthEnv(ctx: AppContext, adapter: AgentAdapter): Promise<Record<string, string>> {
   if (!(await shouldShareAgentAuth(ctx))) return {};
@@ -135,24 +115,9 @@ export async function localAgentAuthEnv(adapter: AgentAdapter): Promise<Record<s
 }
 
 /**
- * The user's git identity, so agent commits are attributed to them
- * rather than to a placeholder. No files are shared, only the two
- * values.
- *
- * Three sources, in this order:
- *
- * 1. What was typed under Settings, GitHub. One place owns this, and it
- *    is the one the console can show and change. GIT_AUTHOR_NAME and
- *    GIT_AUTHOR_EMAIL used to outrank it, which left the field visibly
- *    inert and the real value somewhere the product could not edit.
- * 2. The host's global git config, which is why running from source has
- *    always just worked.
- *
- * Nothing set leaves the sandbox image's own placeholder in place, so
- * the commit arrives as Bento Agent <no-reply@usebento.ai>.
- *
- * Never in multi mode: the operator's identity is not a tenant's, and
- * an empty result leaves the sandbox image's own placeholder in place.
+ * The user's git identity for agent commits: Settings, GitHub first, then the
+ * host's global git config. Never in multi mode; empty leaves the image's
+ * placeholder.
  */
 export async function gitIdentityEnv(ctx: AppContext): Promise<Record<string, string>> {
   if (ctx.env.BENTO_MODE === "multi") return {};

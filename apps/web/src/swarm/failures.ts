@@ -1,5 +1,4 @@
 import { isSandboxCapacityError, SANDBOX_CAPACITY_TITLE } from "@bento/core";
-/** Short, actionable labels for failures whose raw logs belong in a drawer. */
 export function plannerFailure(error: string | null): { title: string; summary: string; beforeAgent: boolean } {
   if (isSandboxCapacityError(error)) return { title: SANDBOX_CAPACITY_TITLE, summary: "We’re adding more capacity. Please try again in a few minutes.", beforeAgent: true };
   if (error && /sandbox provisioning failed|repository path .* does not exist|fatal: not a git repository/i.test(error)) {
@@ -14,11 +13,7 @@ export function plannerFailure(error: string | null): { title: string; summary: 
 
 export const MERGE_QUEUE_FAILURE = "The merge queue could not merge this branch. See Worker logs for details.";
 
-/**
- * Why a merge queue landing failed, in a sentence, keyed by the code
- * the server records with it. The server's own words stay in the
- * drawer's technical details; this is what a person reads first.
- */
+/** Why a merge queue landing failed, keyed by the server's code. */
 export const LANDING_FAILURE_WORDS: Record<string, string> = {
   no_repositories: "This project has no repositories, so there is nothing to merge.",
   driver_unavailable: "This server has no sandbox driver for the machine holding this branch.",
@@ -34,7 +29,6 @@ export const LANDING_FAILURE_WORDS: Record<string, string> = {
   landing_error: "Git could not merge this branch.",
 };
 
-/** The sentence for a landing failure code, or null for one this console does not know. */
 export function landingFailureWords(code: unknown): string | null {
   return typeof code === "string" ? (LANDING_FAILURE_WORDS[code] ?? null) : null;
 }

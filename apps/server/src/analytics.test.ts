@@ -40,9 +40,8 @@ test("shutdown removes the exception listeners autocapture installed", async () 
   const analytics = createAnalytics(loadEnv(FAKE_ENV));
   assert.ok(analytics);
   await analytics.shutdown();
-  // Leaked listeners accumulate across the embedded TUI's restarts and
-  // this very suite, and each is another handler racing to exit the
-  // process on a crash.
+  // Leaked listeners accumulate across the embedded TUI's restarts, each
+  // another handler racing to exit the process on a crash.
   assert.equal(process.listeners("uncaughtException").length, exceptionsBefore);
   assert.equal(process.listeners("unhandledRejection").length, rejectionsBefore);
 });
@@ -53,9 +52,8 @@ test("shutdown returns promptly when PostHog is unreachable", async () => {
   analytics.capture({ event: "queued but never deliverable" });
   const began = Date.now();
   await analytics.shutdown();
-  // The process's shutdown deadline is ten seconds; the flush must
-  // give up well inside it rather than spending the SDK's default
-  // thirty on a host that is not answering.
+  // The flush must give up well inside the process's ten second shutdown
+  // deadline, not spend the SDK's default thirty.
   assert.ok(Date.now() - began < 8000, "shutdown must not wait out the SDK's 30s default");
 });
 

@@ -1,11 +1,6 @@
 import { createElement, type ReactNode } from "react";
 
-/**
- * Split text so https URLs become their own pieces. Trailing sentence
- * punctuation stays out of the href, because the status page advice
- * ends in a URL followed by nothing, but other errors can end in one
- * followed by a period.
- */
+/** Splits out https URLs; trailing sentence punctuation stays out of the href. */
 export function splitErrorLinks(text: string): { text: string; href?: string }[] {
   const parts: { text: string; href?: string }[] = [];
   const pattern = /https?:\/\/[^\s<>"'()]+/g;

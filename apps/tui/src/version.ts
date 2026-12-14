@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** A release reports its stamped tag; a source checkout reports its Git revision. */
+/** A release reports its stamped tag, a source checkout its Git revision. */
 export function cliVersion(moduleUrl = import.meta.url): string {
   const packageDirectory = path.resolve(fileURLToPath(new URL("../", moduleUrl)));
   const checkout = path.resolve(packageDirectory, "../..");

@@ -4,17 +4,9 @@ import { githubIssueUrl, ISSUES_URL } from "../github-issue.js";
 import { Modal } from "./Modal.js";
 
 /**
- * The contact form: an issue report or a feature request, mailed to
- * the operator through the server.
- *
- * A server with no contact address (the desktop app, most self-hosted
- * installs) has nowhere to mail it, so there the form opens a GitHub
- * issue with the message filled in. Nothing is sent from the machine;
- * the person reviews it on GitHub and submits it themselves.
- *
- * When reporting an issue, a GitHub link sits under the kind picker
- * rather than after the form, because the useful moment to check for
- * an existing issue is before writing the report, not after sending it.
+ * The contact form: an issue report or feature request, mailed to the
+ * operator through the server. A server with no contact address opens a
+ * prefilled GitHub issue instead, which the person submits themselves.
  */
 export function ContactDialog({
   client,
@@ -24,13 +16,7 @@ export function ContactDialog({
 }: {
   client: BentoClient;
   onClose: () => void;
-  /**
-   * Preselect issue or feature. The Agents "request a new coding
-   * agent or model" control opens this as a feature request so the
-   * user does not have to flip the radio first.
-   */
   initialKind?: "issue" | "feature";
-  /** Overrides the feature-request textarea hint when set. */
   featurePlaceholder?: string;
 }) {
   const [kind, setKind] = useState<"issue" | "feature">(initialKind);
@@ -39,9 +25,8 @@ export function ContactDialog({
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [issueUrl, setIssueUrl] = useState("");
-  // Unknown until health answers, and treated as mailable meanwhile: a
-  // server older than the field cannot say, and the refusal below
-  // still lands on GitHub.
+  // Unknown until health answers, and treated as mailable meanwhile: the
+  // refusal below still lands on GitHub.
   const [mailable, setMailable] = useState(true);
   const ready = message.trim().length > 0;
 
@@ -75,13 +60,12 @@ export function ContactDialog({
     setError("");
     try {
       await client.sendContact({ kind, message: message.trim() });
-      // Kept open so the confirmation is seen: a dialog that vanishes
-      // on submit leaves someone wondering whether anything was sent.
+      // Kept open so the confirmation is seen.
       setSent(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 503) {
-        // No contact address after all. The message is kept, so the
-        // next press takes it to GitHub instead of losing it.
+        // No contact address after all. The message is kept, so the next
+        // press takes it to GitHub.
         setMailable(false);
         setError("This server cannot send mail. Open it on GitHub instead, and your message will be filled in.");
         return;
@@ -191,8 +175,7 @@ export function ContactDialog({
             }
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
-              // Enter stays a newline; submit is the chord the rest of
-              // the console uses.
+              // Enter stays a newline; Cmd or Ctrl plus Enter submits.
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(e);
             }}
           />

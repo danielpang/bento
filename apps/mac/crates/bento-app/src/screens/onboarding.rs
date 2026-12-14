@@ -1,20 +1,9 @@
-//! The first run walkthrough, as the web console and the Electron app have it
-//! (`apps/web/src/components/OnboardingWalkthrough.tsx` and `OnboardingIntro.tsx`): a
-//! repository, GitHub, a model provider key, agents, and the pipeline, in the order a card
-//! needs them. Same steps, same words, same order.
-//!
-//! A guide rather than a form. Every step opens the Settings section that already does the job,
-//! so it cannot drift from it, and the sheet steps aside while that section shows and comes back
-//! on the same step when the board does. The provider key step is the exception, as on the
-//! web: it embeds the keys panel from Settings, Agents, because people set up agents without
-//! ever scrolling to it and then watched every run fail for want of a key.
-//!
-//! Shown while the person's `onboarding_walkthrough` flag is on. Skip and Finish turn it off on
-//! the server, so it stays away here and in every browser; Settings, Account turns it back on.
-//! Escape only puts it away until the app restarts.
-//!
-//! An account with no projects whose walkthrough is on first sees the intro in place of the
-//! empty board, once per Mac: start, or skip and use the defaults.
+//! The first run walkthrough, matching the console's
+//! `OnboardingWalkthrough.tsx` and `OnboardingIntro.tsx`. Each step opens the
+//! Settings section that does the job; the provider key step embeds the keys
+//! panel. Shown while the `onboarding_walkthrough` flag is on: Skip and
+//! Finish turn it off on the server, Escape hides it until restart. An
+//! account with no projects first sees the intro, once per Mac.
 
 use bento_client::{AgentProfile, Pipeline, ProjectRepository};
 use rune::{Align, El, ScrollSpec, Tx, col, el, row, spacer};
@@ -58,8 +47,8 @@ impl Step {
     }
 }
 
-/// The intro waits on a choice; once started it stays behind the sheet until that is put away
-/// or a step leaves the board, and from then on it has played.
+/// The intro waits on a choice. Once started it stays behind the sheet until
+/// that is put away or a step leaves the board, and then it has played.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Intro {
     #[default]
@@ -87,8 +76,8 @@ impl Done {
         }
     }
 
-    /// Agents and the pipeline arrive filled in with Bento's defaults, so they only count as the
-    /// person's own once they have looked.
+    /// Agents and the pipeline arrive with Bento's defaults, so they count as
+    /// done only once looked at.
     fn reviewed_or(ready: bool, reviewed: bool) -> Done {
         match (ready, reviewed) {
             (false, _) => Done::No,
@@ -102,9 +91,8 @@ impl Done {
     }
 }
 
-/// What the server says about this workspace, so each step can say whether it is done rather
-/// than asking somebody to check. None is unread, or a read that failed: a slow read never
-/// claims something is missing.
+/// What the server says about this workspace. None is unread or a failed
+/// read, which never claims something is missing.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     pub repos: Option<usize>,
@@ -118,8 +106,8 @@ pub struct Facts {
 
 #[derive(Default)]
 pub struct Onboarding {
-    /// The person's flag; None until the server answers, and a failed read leaves it None, so an
-    /// unwanted sheet never covers the board.
+    /// The person's flag. None until the server answers or when the read
+    /// failed, so an unwanted sheet never covers the board.
     pub flag: Option<bool>,
     /// Put away with Escape, until the app restarts.
     pub dismissed: bool,
@@ -128,22 +116,18 @@ pub struct Onboarding {
     pub reviewed_pipeline: bool,
     pub intro: Intro,
     pub facts: Facts,
-    /// Skip, Finish, or the Account switch is saving.
     pub busy: bool,
     /// Skip or Finish was pressed with the essentials missing, and the warning asks first.
     pub warning: bool,
     /// The sheet showed on the last poll, so it reads again each time it comes back.
     shown: bool,
-    /// The project the facts were read for.
     read_for: Option<String>,
 }
 
 pub enum Msg {
     Flag(Result<bool, String>),
     Facts { project: Option<String>, facts: Facts },
-    /// Skip or Finish saved the flag off.
     Closed(Result<(), String>),
-    /// The Account switch saved.
     Switched(Result<bool, String>),
 }
 
@@ -157,8 +141,8 @@ fn intro_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("onboarding-intro")
 }
 
-/// Asks the server whether the walkthrough is on. Called once the projects arrive, and again
-/// when Settings opens, so the Account switch shows the flag as it is.
+/// Asks the server whether the walkthrough is on. Asked again when Settings
+/// opens, so the Account switch is current.
 pub fn load_flag(s: &mut State) {
     s.conn.spawn(|c| Msg::Flag(c.onboarding().map(|o| o.walkthrough).map_err(data::err)));
 }
@@ -206,8 +190,8 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// Whether the sheet is up: the flag is on, nothing put it away, the board is showing with
-/// nothing of its own open over it, and the intro (when there is one) was started.
+/// Whether the sheet is up: the flag is on, nothing put it away, the board
+/// shows with nothing open over it, and any intro was started.
 pub fn visible(s: &State) -> bool {
     let o = &s.onboarding;
     o.flag == Some(true)
@@ -226,9 +210,9 @@ pub fn shows_intro(s: &State) -> bool {
     o.flag == Some(true) && !o.dismissed && s.projects.is_empty() && o.intro != Intro::Played
 }
 
-/// Reads the facts each time the sheet comes back (which includes returning from the Settings
-/// section a step opened, where the thing was just done) and when the open project changes;
-/// and marks the intro played once its walkthrough is put away or a step leaves the board.
+/// Reads the facts each time the sheet comes back and when the open project
+/// changes, and marks the intro played once its walkthrough is put away or a
+/// step leaves the board.
 pub fn poll(s: &mut State) -> bool {
     let up = visible(s);
     let mut changed = false;
@@ -277,9 +261,9 @@ fn intro_played(s: &mut State) {
     let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "played"));
 }
 
-/// What Bento cannot run a card without and is known to be missing: somewhere for agents to
-/// work, and something for them to run on (a provider key or a connected subscription). A fact
-/// still being read is not counted, so the warning never claims something is missing.
+/// What Bento cannot run a card without and is known to be missing: a place
+/// for agents to work, and a provider key or subscription. A fact still being
+/// read is not counted.
 pub fn missing(s: &State) -> Vec<&'static str> {
     let f = &s.onboarding.facts;
     let mut out = Vec::new();
@@ -304,7 +288,6 @@ fn request_close(s: &mut State) {
     }
 }
 
-/// The flag goes off on the server.
 fn close(s: &mut State) {
     s.onboarding.warning = false;
     if s.onboarding.busy {
@@ -327,7 +310,6 @@ fn open_settings(s: &mut State, section: settings::Section) {
     pages::show(s, Screen::Settings);
 }
 
-/// The Account switch.
 pub fn switch(s: &mut State, on: bool) {
     if s.onboarding.busy {
         return;
@@ -381,8 +363,8 @@ fn entries(s: &State) -> [Entry; 5] {
             } else {
                 "Agents work in a checkout of your code. Create a project and point it at the repository it builds. Every card on that board gets a branch of it."
             },
-            // This app makes a project from a folder, so a project already has its repository;
-            // a new one is the way to point Bento at another.
+            // A project here is made from a folder, so it already has its
+            // repository.
             action: if has_projects && repo_done != Done::No { None } else { Some(("New project", choose)) },
             hint: has_projects.then_some("Bento makes a project from a git repository on this Mac, and that folder is its repository."),
         },
@@ -433,8 +415,8 @@ fn entries(s: &State) -> [Entry; 5] {
     ]
 }
 
-/// The sheet, over the board. Laid out like a Mac setup assistant: the steps down the left,
-/// the chosen one on the right, Skip on the left of the buttons and Back and Next on the right.
+/// The sheet, over the board: steps down the left, the chosen one on the
+/// right.
 pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     if !visible(s) {
         return;
@@ -532,8 +514,8 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         _ => buttons.child(crate::screens::parts::primary(if busy { "Saving..." } else { "Finish" }, t, !(busy), crate::screens::parts::tx(request_close)).key("onboarding-finish")),
     };
 
-    // One height for every step, the tallest step's, so the sheet does not jump as the person
-    // moves through it; a step taller than that scrolls inside it.
+    // One height for every step, so the sheet does not jump. A taller step
+    // scrolls inside it.
     let body = col().key("onboarding-body-scroll").grow(1.0).shrink().min_w(0.0).h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body.w_full());
     let content = row()
         .key("onboarding")
@@ -564,8 +546,8 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
 /// The walkthrough's step area, tall enough for the model provider keys without scrolling.
 const STEP_H: f32 = 420.0;
 
-/// Asked before Skip or Finish puts the walkthrough away with the essentials missing: every
-/// card's run would fail, so the person hears it now rather than from the first failed run.
+/// Asked before Skip or Finish puts the walkthrough away with the essentials
+/// missing, since every run would fail.
 pub fn warning(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let o = &s.onboarding;
     if !o.warning || o.flag != Some(true) {
@@ -618,10 +600,9 @@ fn badge(text: &str, color: rune::color::Color, t: &Tokens) -> El {
         .child(label(text.to_owned(), 11.0, 500.0, t.dim))
 }
 
-/// The intro, in the empty board's place: the pipeline it will run, a line on what Bento does,
-/// and the choice. Skipping turns the walkthrough off and leaves the defaults to arrive with
-/// the first project, as Skip inside the walkthrough does. Starting opens the walkthrough over
-/// it, and the intro stays behind as its backdrop.
+/// The intro, in the empty board's place. Skipping turns the walkthrough off
+/// and leaves the defaults to arrive with the first project. Starting opens
+/// the walkthrough over it.
 pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
     let started = s.onboarding.intro == Intro::Started;
     let busy = s.onboarding.busy;

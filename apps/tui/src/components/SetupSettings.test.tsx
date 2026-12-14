@@ -434,7 +434,8 @@ test("stage editor owns prompts, gate mode and ordering, preserving concurrent a
     f.addStage();
     await choose(ui, "Move stage later", "Stage: Plan");
     assert.deepEqual(f.orders, [["build", "plan", "new"]]);
-    // The title also exists before the save finishes. Wait for the refreshed menu before Escape.
+    // The title exists before the save finishes, so wait for the refreshed
+    // menu.
     await ready(ui, "Move stage earlier");
     ui.stdin.write("\x1b");
     await ready(ui, "Import or export pipeline");

@@ -2,11 +2,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import type { BentoClient } from "@bento/api-client";
 import { SessionComposer, type RecentAgent } from "./SessionComposer.js";
 
-/**
- * The board's new card, as the agent composer over the darkened board:
- * a message, an optional title, and the choice of adding the card to the
- * backlog or starting an agent on it now.
- */
 export function NewCardComposer({
   client,
   projectId,

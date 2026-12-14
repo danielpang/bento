@@ -6,31 +6,17 @@ import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sand
 import type { AppContext } from "../context.js";
 
 /**
- * Pulls what an agent produced for people out of the sandbox when its
- * run succeeds, and keeps it as run_artifacts rows. Failed runs skip
- * capture on purpose: their sandboxes are often unusable (a missing
- * CLI, dead credentials), and half-finished files presented as the
- * stage's output would mislead the person reviewing the card.
- *
- * Two sources. The stage write-up at docs/bento/<slug>.md is committed
- * to git, but reading it back through git only works for branches that
- * reached the host; a sprite whose branch was never pushed kept its
- * write-up invisible. Reading it out of the sandbox here works the same
- * for every driver. The workspace-level artifacts/ directory is for
- * everything that does not belong in the repository: mockups,
- * screenshots, HTML previews, diagrams. The prompt names it.
- *
- * Everything goes through driver.exec and portable shell (find, wc,
- * base64), so sprites, docker, and the local driver need no per-driver
- * code. Capture failing must never fail the run: the work is already
- * done, and a note in the transcript beats a red card.
+ * Captures what a successful run produced for people into run_artifacts: the
+ * stage write-up at docs/bento/<slug>.md (read from the sandbox, so unpushed
+ * branches work) and the workspace artifacts/ directory. Uses only
+ * driver.exec and portable shell. A capture failure must never fail the run.
  */
 
-/** One oversized screencast must not become a surprise storage bill. */
+/** Per file cap, against a surprise storage bill. */
 export const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
-/** An agent that wrote 300 files did not write 300 things worth keeping. */
+/** Per run cap on captured files. */
 export const MAX_ARTIFACTS_PER_RUN = 20;
-/** Text this small stays in Postgres, where it is queryable and transactional. */
+/** Text up to this size stays inline in Postgres. */
 const INLINE_CAP_BYTES = 1024 * 1024;
 const EXEC_TIMEOUT_MS = 60_000;
 
@@ -44,10 +30,8 @@ interface Classified {
 }
 
 /**
- * By extension rather than by sniffing: the kind only picks a viewer,
- * and the viewer treats every artifact as untrusted whatever it is
- * called. SVG is deliberately "file", not "image": it can carry script,
- * so it is offered as a download rather than ever rendered.
+ * By extension: the kind only picks a viewer. SVG is "file", never "image":
+ * it can carry script, so it is downloaded, not rendered.
  */
 export function classifyArtifact(path: string): Classified {
   const ext = (/\.[A-Za-z0-9]+$/.exec(path)?.[0] ?? "").toLowerCase();
@@ -77,16 +61,12 @@ export function classifyArtifact(path: string): Classified {
   }
 }
 
-/**
- * Which rows an artifact belongs to: a card, or a swarm and the node of
- * its plan that produced it. Exactly one, the way run_artifacts states
- * it.
- */
+/** The artifact's owner: a card, or a swarm and its plan node. Exactly one. */
 export type ArtifactOwner =
   | { featureId: string }
   | { swarmId: string; swarmTaskId?: string | null };
 
-/** The store key for one artifact. Org-prefixed for lifecycle bookkeeping only. */
+/** The store key for one artifact. The org prefix is bookkeeping, not authority. */
 export function artifactStorageKey(
   organizationId: string | null,
   owner: ArtifactOwner,
@@ -103,7 +83,6 @@ function shellQuote(value: string): string {
 
 export interface CaptureArgs {
   runId: string;
-  /** The card, or the swarm and its node. See ArtifactOwner. */
   owner: ArtifactOwner;
   organizationId: string | null;
   stageSlug: string;
@@ -111,7 +90,6 @@ export interface CaptureArgs {
   driver: SandboxDriver;
   handle: SandboxHandle;
   repositories: { name: string; mountPath: string }[];
-  /** Writes a system line into the run transcript. */
   say: (text: string) => Promise<void>;
 }
 
@@ -119,8 +97,7 @@ export async function captureRunArtifacts(ctx: AppContext, args: CaptureArgs): P
   try {
     await capture(ctx, args);
   } catch (err) {
-    // The run's work is done and recorded; losing its attachments is
-    // worth a line, not a failure.
+    // Losing attachments is worth a log line, not a failed run.
     console.error(`artifact capture failed for run ${args.runId}:`, err);
     ctx.analytics?.captureException(err, null, args.organizationId, {
       run_id: args.runId,
@@ -137,12 +114,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   const sh = async (script: string) =>
     collectExec(args.driver.exec(args.handle, ["sh", "-c", script], { timeoutMs: EXEC_TIMEOUT_MS }));
 
-  /**
-   * Candidate files, write-ups first so the cap lands on extras rather
-   * than on the one file every stage is asked to produce. The display
-   * path names the repository only when there are several, matching how
-   * the rest of the console talks about a single-repo project.
-   */
+  /** Candidate files, write-ups first so the cap falls on extras. */
   const writeUp = stageArtifactPath(args.stageSlug);
   const candidates: { abs: string; display: string; fromArtifactDir: boolean }[] = args.repositories.map((repo) => ({
     abs: `${repo.mountPath}/${writeUp}`,
@@ -151,9 +123,9 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   }));
 
   const artifactDir = `${args.handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`;
-  // The routes reserve the directory's name, but a repository row
-  // created before they did could still check out here; nothing under
-  // a .git is ever an artifact, and capture deletes what it keeps.
+  // Nothing under a .git is ever an artifact: a repository row older than the
+  // reserved name could still check out here, and capture deletes what it
+  // keeps.
   const listing = await sh(
     `[ -d ${shellQuote(artifactDir)} ] || exit 0; find ${shellQuote(artifactDir)} -type f -not -path '*/.git/*' | sort`,
   );
@@ -161,8 +133,8 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
     ? listing.stdout.split("\n").map((line) => line.trim()).filter(Boolean)
     : [];
   for (const abs of listed) {
-    // A path with a newline in its name arrives here as two garbage
-    // lines; both fail the -f probe below and are skipped.
+    // A path containing a newline arrives as two garbage lines; both fail the
+    // -f probe and are skipped.
     candidates.push({
       abs,
       display: `${WORKSPACE_ARTIFACT_DIR}/${abs.slice(artifactDir.length + 1)}`,
@@ -182,13 +154,11 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   const captured: { abs: string }[] = [];
   for (const candidate of candidates) {
     /**
-     * Size first, bytes only when they fit: one exec answers both, with
-     * the size on the first line so an oversized file costs its length,
-     * not its content. Exit 3 tells "absent" apart from a real failure,
-     * because a missing write-up is normal and a broken exec is not.
+     * One exec answers size, then bytes only when they fit. Exit 3 means
+     * "absent", normal for a write-up.
      */
-    // base64 reads stdin, not an argument: BSD base64 (the local driver
-    // on a Mac) has no positional file form, and stdin works everywhere.
+    // base64 reads stdin: BSD base64 (the local driver on a Mac) has no
+    // positional file form.
     const probe = await sh(
       `f=${shellQuote(candidate.abs)}; [ -f "$f" ] || exit 3; wc -c < "$f"; ` +
         `if [ "$(wc -c < "$f")" -le ${MAX_ARTIFACT_BYTES} ]; then base64 < "$f"; fi`,
@@ -209,11 +179,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
     }
     const data = Buffer.from(probe.stdout.slice(newline + 1).replaceAll(/\s+/g, ""), "base64");
 
-    /**
-     * A judge or resume run on this stage reads back the same write-up;
-     * unchanged content is already on the card, and a second identical
-     * row would only push the real artifacts down the list.
-     */
+    /** An unchanged write-up read back by a judge or resume run is not stored again. */
     const [latest] = await ctx.db
       .select({ content: runArtifacts.content, size: runArtifacts.size })
       .from(runArtifacts)
@@ -226,9 +192,8 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
       latest.size === data.byteLength &&
       latest.content === data.toString("utf8")
     ) {
-      // Already on the card, so the file still leaves the artifacts
-      // directory below; leaving it meant re-reading it on every
-      // later run of this sandbox, forever.
+      // Already on the card, but the file still leaves the artifacts
+      // directory, or every later run would read it again.
       if (candidate.fromArtifactDir) captured.push({ abs: candidate.abs });
       continue;
     }
@@ -248,13 +213,12 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
       await ctx.artifacts.put(storageKey, data, classified.mime);
     }
 
-    // organization_id is left to the insert trigger, which derives it
-    // from the run the same way run_events rows get theirs.
+    // organization_id is left to the insert trigger, which derives it from
+    // the run.
     await ctx.db.insert(runArtifacts).values({
       id,
       runId: args.runId,
-      // Which board, said outright rather than left to be read off the
-      // ids below. The owner is the one thing here that knows.
+      // States which board the artifact belongs to.
       type: "featureId" in args.owner ? "pipeline" : "swarm",
       ...args.owner,
       stageSlug: args.stageSlug,
@@ -271,10 +235,8 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   }
 
   /**
-   * Captured files leave the artifacts directory, or the next stage's
-   * run on this sandbox would capture them again as its own. Write-ups
-   * stay where they are: they are committed, and later stages are told
-   * to read them.
+   * Captured files leave the artifacts directory so the next run does not
+   * capture them again. Committed write-ups stay.
    */
   if (captured.length > 0) {
     await sh(`rm -f ${captured.map((f) => shellQuote(f.abs)).join(" ")}`).catch(() => {});
@@ -289,15 +251,9 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
 }
 
 /**
- * "This card's artifacts", or "this leaf's", as a WHERE clause.
- *
- * A swarm is many agents producing files at once, and two leaves
- * producing the same file is normal rather than a repeat: a swarm-wide
- * filter made the second leaf's copy look like a duplicate of the
- * first's and threw it away, so the task that produced it had nothing
- * on it. The dedupe is therefore scoped to the task when the owner
- * names one, and to the swarm's own runs (the planner's, which name no
- * task) when it does not.
+ * The owner's artifacts as a WHERE clause. Dedupe is per task when the owner
+ * names one (two leaves may produce the same file), else over the swarm's
+ * task-less runs.
  */
 function ownerFilter(owner: ArtifactOwner) {
   if ("featureId" in owner) return eq(runArtifacts.featureId, owner.featureId);

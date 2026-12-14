@@ -121,8 +121,7 @@ before(async () => {
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
     BENTO_LIVE_IDLE_SEC: "0",
-    // Started with beta features on, as the desktop app does once the box
-    // is ticked; the tests that need them off turn them off.
+    // Beta features on. Tests that need them off turn them off.
     BENTO_BETA_FEATURES: "true",
   } as NodeJS.ProcessEnv);
 
@@ -158,7 +157,6 @@ after(async () => {
   await ctx.pool.end();
 });
 
-/** Turns beta features on or off for local Bento, the way its startup flag would. */
 async function setLocalBeta(enabled: boolean) {
   ctx.env.BENTO_BETA_FEATURES = enabled;
 }
@@ -182,7 +180,6 @@ async function waitForRun(runId: string, timeoutMs = 60_000): Promise<string> {
   throw new Error(`run ${runId} did not finish within ${timeoutMs}ms`);
 }
 
-/** Waits until the feature settles on one of the expected statuses. */
 async function waitForFeatureStatus(featureId: string, expected: string[], timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   let last: { status: string; currentStageId: string | null } | null = null;
@@ -196,11 +193,7 @@ async function waitForFeatureStatus(featureId: string, expected: string[], timeo
   throw new Error(`feature ${featureId} stayed ${last?.status} instead of ${expected.join("|")}`);
 }
 
-/**
- * Waits for the card to reach a specific stage. Status alone is not a
- * usable signal here: a card is already "active" on the stage it is
- * leaving, so waiting on status races the gate.
- */
+/** Status is no signal: a card is already "active" on the stage it is leaving. */
 async function waitForStage(featureId: string, stageId: string, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   let last: { status: string; currentStageId: string | null } | null = null;
@@ -214,16 +207,7 @@ async function waitForStage(featureId: string, stageId: string, timeoutMs = 60_0
   throw new Error(`feature ${featureId} stopped at stage ${last?.currentStageId} (status ${last?.status})`);
 }
 
-/**
- * The last transition on a card, once it reads as `expected`.
- *
- * The move and the history row commit together, so a card that has
- * already reached its next stage already has the transition that put
- * it there. This still waits because the evaluator is a background
- * job, and the test can get here before that job has run. Returns the
- * last trigger seen on timeout, so a real regression fails on the real
- * value rather than a throw.
- */
+/** Returns the last trigger seen on timeout, so a regression fails on the real value. */
 async function waitForLastTransition(featureId: string, expected: string, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   let last: string | undefined;
@@ -273,15 +257,7 @@ async function fakeProfile(name: string) {
   );
 }
 
-/**
- * Takes the seeded agents off a project's stages.
- *
- * A new project arrives with one on each, which is what a person wants
- * and what these tests must not have: they assign their own fake agent,
- * and a seeded claude-code agent would start a real run the moment a
- * card advanced. Called by every test that creates a project, so each
- * one still says out loud what it assigns.
- */
+/** Takes the seeded agents off a project's stages. Tests assign their own fake agent. */
 async function unassignStages(projectId: string): Promise<void> {
   const pipeline = await json<{ stages: { id: string }[] }>(
     await app.request(`/api/projects/${projectId}/pipeline`),
@@ -358,13 +334,7 @@ test("a saved GitHub token lets local mode publish", async () => {
   }
 });
 
-/**
- * A run with no credential fails before the agent starts, and the
- * reason has to reach a person: it lands in the transcript (the one
- * surface every client shows) and names a door that exists. The
- * sharing path itself needs a real login on the machine, so it is
- * verified live rather than here; this pins the gate and the message.
- */
+/** The sharing path needs a real login on the machine and is verified live. */
 test("a run without credentials says so in the transcript", { timeout: 90_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("No key");
   const feature = await createFeature(project.id, "Needs a key");
@@ -397,12 +367,6 @@ test("a run without credentials says so in the transcript", { timeout: 90_000 },
   assert.match(transcript, /system> No ANTHROPIC_API_KEY/, "the reason is in the transcript, not a column nobody renders");
 });
 
-/**
- * What a card's agents produced, read back from the feature branch:
- * the changed files, the diff, and the stage write-ups under
- * docs/bento/. Git is the source, so this works with the worktree and
- * sandbox both gone.
- */
 test("a card's committed changes and artifacts can be read back", async () => {
   const { project } = await setupProject("Changes read-back");
   const feature = await createFeature(project.id, "Readable changes");
@@ -410,7 +374,6 @@ test("a card's committed changes and artifacts can be read back", async () => {
   const { branchName } = await json<{ branchName: string }>(await app.request(`/api/features/${feature.id}`));
   assert.ok(branchName, "advancing assigns the branch");
 
-  // Play the agent: commit a code change and a stage write-up.
   await run("git", ["-C", repoDir, "checkout", "-qb", branchName]);
   await writeFile(path.join(repoDir, "sites.ts"), "export const sites = [];\n");
   await run("git", ["-C", repoDir, "add", "-A"]);
@@ -437,18 +400,8 @@ test("a card's committed changes and artifacts can be read back", async () => {
   assert.match(repo.artifacts[0]?.content ?? "", /Ship it/, "the write-up is readable in full");
 });
 
-/**
- * A feature branched from a checkout sitting on unmerged work must not
- * claim that work as its own: the diff base is the fork point, not the
- * default branch's merge-base.
- */
-/**
- * The whole artifact path against real parts: a run whose agent drops
- * files in the workspace artifacts directory, the capture that reads
- * them out through the driver, the store that keeps the binary one, and
- * the routes that hand them back with the headers that keep agent bytes
- * from ever acting as the console.
- */
+/** The diff base is the fork point, not the default branch's merge-base. */
+/** Real capture, store and routes, with headers that keep agent bytes inert. */
 test("a run's artifacts are captured, listed, and served safely", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Artifact capture");
   const feature = await createFeature(project.id, "Artifact card");
@@ -473,9 +426,6 @@ test("a run's artifacts are captured, listed, and served safely", { timeout: 90_
   assert.equal(plan.kind, "markdown");
   assert.equal(shot.kind, "image");
 
-  // Every row says which board it is on. The capture path writes for
-  // both, and a card's artifact that did not say so would be a swarm's
-  // by the only rule the reader had left.
   const boards = await ctx.db
     .select({ type: runArtifacts.type })
     .from(runArtifacts)
@@ -483,8 +433,6 @@ test("a run's artifacts are captured, listed, and served safely", { timeout: 90_
   assert.ok(boards.length >= 2);
   assert.ok(boards.every((row) => row.type === "pipeline"), "a card's artifacts are the pipeline's, said outright");
 
-  // The write-up came back inline, sandboxed and unsniffable: agent
-  // bytes served by the console must never be able to act as it.
   const planBody = await app.request(`/api/artifacts/${plan.id}/content`);
   assert.equal(planBody.status, 200);
   assert.equal(planBody.headers.get("content-type"), "text/markdown");
@@ -492,27 +440,19 @@ test("a run's artifacts are captured, listed, and served safely", { timeout: 90_
   assert.equal(planBody.headers.get("x-content-type-options"), "nosniff");
   assert.match(await planBody.text(), /Fake plan/);
 
-  // The image went through the artifact store and came back byte for byte.
   const shotBody = await app.request(`/api/artifacts/${shot.id}/content`);
   assert.equal(shotBody.status, 200);
   assert.equal(shotBody.headers.get("content-type"), "image/png");
   assert.equal(await shotBody.text(), "not-really-a-png");
 
-  // Captured files leave the workspace, or the next run on this sandbox
-  // would capture them again as its own.
+  // Captured files leave the workspace, or the next run would capture them
+  // again.
   const leftBehind = await readdir(path.join(ctx.worktrees.workspacePath(feature.id), "artifacts")).catch(
     () => [] as string[],
   );
   assert.deepEqual(leftBehind, [], "captured files are removed from the artifacts directory");
 });
 
-/**
- * A session from the Sessions tab: the person picks a harness and a
- * model and says something, and an agent answers without the card ever
- * entering a stage. Driven through the route and the real executor, so
- * the backlog card, the reused agent, and the quiet gate are what the
- * rows say rather than what a stub agreed to.
- */
 test("a session starts an agent without a stage and stays in the backlog", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Standalone session");
   const start = (prompt: string) =>
@@ -536,12 +476,10 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.match(card.description, /Just explain it\./);
   assert.ok(card.branchName, "the session has a branch of its own from the start");
 
-  // The gate is never asked: nothing moved the card.
   const transitions = await json<unknown[]>(await app.request(`/api/features/${first.featureId}/transitions`));
   assert.deepEqual(transitions, []);
 
-  // The agent is one of exactly that harness and model, and the same
-  // pair again reuses it rather than filling the agents list.
+  // The same harness and model pair reuses the agent profile.
   const [profile] = await ctx.db.select().from(agentProfiles).where(eq(agentProfiles.id, first.run.agentProfileId));
   assert.equal(profile?.cli, "fake");
   assert.equal(profile?.model, "fake-session-1");
@@ -552,7 +490,6 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.notEqual(second.featureId, first.featureId, "every session is its own conversation");
   assert.equal(await waitForRun(second.run.id), "succeeded");
 
-  // A follow-up continues the same session, still without a stage.
   const followUp = await app.request(`/api/features/${first.featureId}/message`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -573,7 +510,6 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
     new Set([first.featureId, second.featureId]),
   );
 
-  // A pairing the harness cannot run is refused before anything is made.
   const refused = await app.request(`/api/projects/${project.id}/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -688,8 +624,6 @@ test("a card's sandbox wait is measured from queueing, new first and reused afte
       }),
     );
 
-  // The card enters its first stage, and the agent is asked for. The
-  // card has no machine yet, so this run makes one.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   const before = readyEvents().length;
   const first = await startRun();
@@ -713,14 +647,11 @@ test("a card's sandbox wait is measured from queueing, new first and reused afte
   assert.ok(Number.isInteger(duration) && duration >= 0, `duration_ms is whole milliseconds, got ${duration}`);
   assert.ok(Number.isInteger(queueWait) && queueWait >= 0, `queue_wait_ms is whole milliseconds, got ${queueWait}`);
   assert.ok(Number.isInteger(provision) && provision >= 0, `provision_ms is whole milliseconds, got ${provision}`);
-  // The whole wait is the queue's share plus everything after the
-  // claim, and the driver's share is inside the latter. Every term is
-  // a database interval or a monotonic one, so this holds whatever
-  // the wall clock did meanwhile.
+  // Every term is a database or monotonic interval, so the wall clock cannot
+  // break this.
   assert.ok(queueWait <= duration, "the queue's share is inside the whole wait");
   assert.ok(provision <= duration - queueWait, "the driver's share is inside the time since the claim");
 
-  // The provision is tied to its run, and the run keeps its provider.
   const provisioned = analytics.events.filter(
     (e) => e.event === SANDBOX_PROVISIONED_EVENT && e.properties?.run_id === first.id,
   );
@@ -740,8 +671,6 @@ test("a card's sandbox wait is measured from queueing, new first and reused afte
     await app.request(`/api/features/${feature.id}`),
   );
   assert.equal(card.runs.find((r) => r.id === first.id)?.sandboxProvider, "local-process", "and so does the card");
-  // Anyone without beta features gets neither, the way the console
-  // shows it to them only.
   await setLocalBeta(false);
   try {
     const hiddenRun = await json<Record<string, unknown>>(await app.request(`/api/runs/${first.id}`));
@@ -755,9 +684,6 @@ test("a card's sandbox wait is measured from queueing, new first and reused afte
     await setLocalBeta(true);
   }
 
-  // The same card again. Its sandbox row is still there and the
-  // local driver has no machine to speak of, so the row answers:
-  // the workspace is reopened rather than made.
   const second = await startRun();
   assert.equal(await waitForRun(second.id), "succeeded");
   const secondEvents = readyEvents().slice(before + 1);
@@ -773,11 +699,7 @@ test("a run that auto moved from a sprite to Modal records Modal as its provider
   const profile = await fakeProfile("fallback-fake");
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
 
-  /*
-   * Fly cannot make a sprite, and "Modal" is the local driver under
-   * another name, so the agent still runs. Both share the host
-   * workspace shape, which is what lets the loop move between them.
-   */
+  /* Fly cannot make a sprite, and "Modal" is the local driver under another name. */
   const local = new LocalProcessDriver();
   const sprite = {
     provider: "sprite" as const,
@@ -831,14 +753,7 @@ test("a run that auto moved from a sprite to Modal records Modal as its provider
   }
 });
 
-/**
- * What a run waits for is its own agent, not its pipeline's. A sprite
- * installs every CLI it is asked for before the agent starts, so the
- * pipeline's whole set put the agents of later stages on the critical
- * path of the first. The pipeline's set still travels, as the set worth
- * baking into a Modal image, and the stage that runs another agent
- * names that one when its own run provisions.
- */
+/** The pipeline's set still travels, as the set to bake into a Modal image. */
 test("a run asks its sandbox for its own agent, and names the pipeline's only for the image", { timeout: 90_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Stage agent only");
   const feature = await createFeature(project.id, "One installer");
@@ -854,7 +769,7 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
   const fake = await fakeProfile("stage-only-fake");
   const claude = await profileFor("stage-only-claude", "claude-code");
   const codex = await profileFor("stage-only-codex", "codex");
-  // Later stages, so nothing starts by itself while the card sits in its first.
+  // Later stages, so nothing starts while the card sits in its first.
   const later = projectStages.slice(-2);
   await patchStage(later[0]!.id, { defaultAgentProfileId: claude.id });
   await patchStage(later[1]!.id, { defaultAgentProfileId: codex.id });
@@ -869,9 +784,8 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
     });
     return { ...(await local.provision(spec)), provider: "modal" as const };
   };
-  // "Modal" is the local driver under another name, as in the fallback
-  // test above: the image set is only worked out when Modal may make
-  // the machine, since nothing else reads it.
+  // "Modal" is the local driver. The image set exists only when Modal may be
+  // used.
   Object.defineProperty(recording, "provider", { value: "modal" });
   const before = analytics.events.length;
   const previousDrivers = ctx.drivers;
@@ -891,8 +805,6 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
       );
     const first = await start(fake.id);
     assert.equal(await waitForRun(first.id), "succeeded");
-    // The in-process agent needs no binary, and the two later stages'
-    // agents are not this run's to wait for.
     assert.deepEqual(asked[0], { agentBinaries: [], imageAgentBinaries: ["claude", "codex"] });
 
     const ready = analytics.events
@@ -902,8 +814,6 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
     assert.equal(typeof ready.properties?.prepare_ms, "number", "the wait is not broken down");
     assert.equal(typeof ready.properties?.setup_ms, "number");
 
-    // The boot's own lines are every one of them in the transcript,
-    // marked as steps so a console draws them as one line that changes.
     const recorded = await ctx.db
       .select({ payload: runEvents.payload })
       .from(runEvents)
@@ -914,8 +824,7 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
       .filter((event) => event.type === "message" && event.progress === true);
     assert.deepEqual(steps.map((event) => event.text), ["Starting agent.", "Agent started."]);
 
-    // A person runs the card with Codex. Whatever becomes of the run
-    // (this machine has no Codex), its provision named that one CLI.
+    // This machine has no Codex, but the provision still named that one CLI.
     const second = await start(codex.id);
     await waitForRun(second.id);
     assert.deepEqual(asked[1], { agentBinaries: ["codex"], imageAgentBinaries: ["claude", "codex"] });
@@ -923,8 +832,6 @@ test("a run asks its sandbox for its own agent, and names the pipeline's only fo
     ctx.drivers = previousDrivers;
   }
 
-  // A driver that bakes no image is not handed one to bake, and the
-  // run does not spend two queries working it out.
   const elsewhere = await createFeature(project.id, "No image to bake");
   await app.request(`/api/features/${elsewhere.id}/advance`, { method: "POST" });
   const plain = new LocalProcessDriver();
@@ -1043,7 +950,6 @@ test("changes exclude work inherited from the branch point", async () => {
     await run("git", ["-C", repoDir, "add", "-A"]);
     await run("git", ["-C", repoDir, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", message]);
   };
-  // Side work not on main, then the feature branches from its tip.
   await run("git", ["-C", repoDir, "checkout", "-qb", "side/unmerged"]);
   await writeFile(path.join(repoDir, "inherited.ts"), "export const inherited = true;\n");
   await commit("side work");
@@ -1059,11 +965,6 @@ test("changes exclude work inherited from the branch point", async () => {
   assert.deepEqual(paths, ["mine.ts"], "only the card's own commits count as its changes");
 });
 
-/**
- * Pipelines are editable structures: a stage can join at the end and
- * leave when empty. Occupied stages refuse deletion, because silently
- * relocating live cards is how boards lose things.
- */
 test("a project can be renamed, and removing it takes its board", async () => {
   const { project } = await setupProject("Working title");
   const feature = await createFeature(project.id, "Card that goes with it");
@@ -1085,8 +986,6 @@ test("a project can be renamed, and removing it takes its board", async () => {
   });
   assert.equal(blank.status, 400, "a name of only spaces is not a name");
 
-  // One field at a time: the panel flips the toggle without restating
-  // the name, and doing so must not blank it.
   const toggled = await json<{ name: string; autoStartPipeline: boolean }>(
     await app.request(`/api/projects/${project.id}`, {
       method: "PATCH",
@@ -1108,7 +1007,6 @@ test("a project can be renamed, and removing it takes its board", async () => {
     404,
     "the cards go with the project rather than outliving it",
   );
-  // Removing it twice must not read as though there were two of it.
   assert.equal((await app.request(`/api/projects/${project.id}`, { method: "DELETE" })).status, 404);
 });
 
@@ -1127,14 +1025,12 @@ test("stages can be added, and removed only when empty", async () => {
   assert.equal(created.position, initial.length, "the new stage joins at the end");
   assert.equal(created.gateType, "manual", "new stages wait for a person until told otherwise");
 
-  // A card in the first stage blocks that stage's removal.
   const feature = await createFeature(project.id, "Occupier");
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   const refused = await app.request(`/api/stages/${initial[0]!.id}`, { method: "DELETE" });
   assert.equal(refused.status, 409);
   assert.match(((await refused.json()) as { error: string }).error, /move them first/);
 
-  // The empty new stage removes cleanly.
   const removed = await app.request(`/api/stages/${created.id}`, { method: "DELETE" });
   assert.equal(removed.status, 200);
   const after = await json<{ stages: { id: string }[] }>(await app.request(`/api/projects/${project.id}/pipeline`));
@@ -1156,13 +1052,7 @@ test("patching a stage emits one stage_updated board event", async () => {
   assert.deepEqual(received[0], { type: "stage_updated", projectId: project.id, stageId: stage.id });
 });
 
-/**
- * The live path: an adapter that holds a stdin conversation hears a
- * message while it works, in the same run. The fake's LIVE mode reads
- * stdin lines and answers each with a turn, so this proves the driver
- * stdin channel, the executor's delivery handle, and the run staying
- * open across turns, without spending a token.
- */
+/** The fake's LIVE mode reads stdin lines and answers each with a turn. */
 test("a live session hears messages mid-run without a second run", { timeout: 120_000 }, async () => {
   const { project } = await setupProject("Live session");
   const feature = await createFeature(project.id, "Live card");
@@ -1177,7 +1067,6 @@ test("a live session hears messages mid-run without a second run", { timeout: 12
     }),
   );
 
-  // Genuinely running, so the live handle exists.
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const current = await json<{ status: string }>(await app.request(`/api/runs/${first.id}`));
@@ -1206,11 +1095,6 @@ test("a live session hears messages mid-run without a second run", { timeout: 12
   assert.equal(turns >= 2, true, "the second message produced a second turn in the same run");
 });
 
-/**
- * After a live turn finishes on a manual stage with nothing queued,
- * the process stays open for a short idle window so the next message
- * is the same conversation rather than a new run.
- */
 test("a live session stays open after a turn so a later message needs no second run", { timeout: 120_000 }, async () => {
   const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
   ctx.env.BENTO_LIVE_IDLE_SEC = 20;
@@ -1267,12 +1151,7 @@ test("a live session stays open after a turn so a later message needs no second 
   }
 });
 
-/**
- * Stop on a live agent that can be interrupted: the turn stops, the run
- * does not. With nobody writing, the run closes as stopped (never
- * failed, and the card stays where it is), and the next message
- * continues from that run's session in a new run.
- */
+/** With nobody writing, the run closes as stopped, never failed. */
 test("an interrupted live run that hears nothing is stopped, not failed, and the next message carries on", { timeout: 120_000 }, async () => {
   const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
   ctx.env.BENTO_LIVE_IDLE_SEC = 3;
@@ -1291,7 +1170,6 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
       }),
     );
 
-    // Working: the slow turn has said something and has not ended.
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       const current = await json<{ status: string }>(await app.request(`/api/runs/${first.id}`));
@@ -1301,7 +1179,6 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
       await new Promise((r) => setTimeout(r, 100));
     }
 
-    // What the console's Stop reads: the turn state on the run's stream.
     const stream = await app.request(`/api/runs/${first.id}/events`);
     const frames = sseFrames(stream.body!);
     const turns: string[] = [];
@@ -1315,7 +1192,6 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
     assert.equal(stopped.status, 200, await stopped.clone().text());
     assert.deepEqual(await stopped.json(), { interrupted: true, outcome: "sent" });
 
-    // Waiting for the person now: a second Stop has nothing to stop, and says so.
     const waitUntil = Date.now() + 30_000;
     while (!turns.includes("waiting")) {
       assert.ok(Date.now() < waitUntil, "the interrupted turn ended");
@@ -1356,20 +1232,13 @@ test("an interrupted live run that hears nothing is stopped, not failed, and the
   }
 });
 
-/**
- * Reads SSE frames off a streaming response, one at a time, through
- * the same parser the api-client ships. That is the point: the first
- * version of this helper hand-rolled its own parsing, so the wire
- * format looked covered while the parser real clients run stayed
- * untested.
- */
+/** Reads SSE frames through the parser the api-client ships. */
 function sseFrames(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = new SseParser();
   const pending: { event: string; data: string }[] = [];
   return {
-    /** The next complete frame, or null when the stream ends. */
     async next(): Promise<{ event: string; data: string } | null> {
       while (pending.length === 0) {
         const { value, done } = await reader.read();
@@ -1384,13 +1253,7 @@ function sseFrames(body: ReadableStream<Uint8Array>) {
   };
 }
 
-/**
- * The typing is visible but not durable: fragments of the message the
- * agent is composing reach an open viewer as run_delta frames, and the
- * finished message is the only copy that survives. A replay after the
- * run must carry events and no fragments, or refreshing the page would
- * change what the conversation says.
- */
+/** Fragments travel as run_delta frames and are never stored. */
 test("the message being typed streams live and is never persisted", { timeout: 120_000 }, async () => {
   const { project } = await setupProject("Delta streaming");
   const feature = await createFeature(project.id, "Typing card");
@@ -1405,8 +1268,8 @@ test("the message being typed streams live and is never persisted", { timeout: 1
     }),
   );
 
-  // Subscribed before the worker picks the run up, so the first turn's
-  // fragments are broadcast while someone is listening.
+  // Subscribed before the worker picks the run up, to hear the first
+  // fragments.
   const live = await app.request(`/api/runs/${run.id}/events?since=0`);
   assert.ok(live.body, "the events endpoint streams");
   const frames = sseFrames(live.body!);
@@ -1431,7 +1294,6 @@ test("the message being typed streams live and is never persisted", { timeout: 1
     "the fragment reached the open stream",
   );
 
-  // The same endpoint after the run: replayed events, no fragments.
   const replay = await app.request(`/api/runs/${run.id}/events?since=0`);
   const replayFrames = sseFrames(replay.body!);
   let sawMessage = false;
@@ -1449,12 +1311,7 @@ test("the message being typed streams live and is never persisted", { timeout: 1
   assert.ok(sawMessage, "the finished message is the durable copy");
 });
 
-/**
- * Talking to a working agent queues: a headless run cannot hear
- * mid-flight, so the message waits on the card and becomes a resume
- * run, in the same session, the moment the run ends. Two messages
- * during one run arrive as one combined delivery.
- */
+/** A headless run cannot hear mid-flight. Two messages arrive as one delivery. */
 test("a message sent mid-run is queued and delivered when the run ends", { timeout: 120_000 }, async () => {
   const { project } = await setupProject("Queued messages");
   const feature = await createFeature(project.id, "Chatty card");
@@ -1477,7 +1334,6 @@ test("a message sent mid-run is queued and delivered when the run ends", { timeo
       body: JSON.stringify({ text }),
     });
 
-  // Genuinely running before we talk over it.
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const current = await json<{ status: string }>(await app.request(`/api/runs/${first.id}`));
@@ -1492,7 +1348,6 @@ test("a message sent mid-run is queued and delivered when the run ends", { timeo
 
   await waitForRun(first.id, 90_000);
 
-  // Delivery is part of the run ending, so the follow-up appears at once.
   let follow: { id: string; prompt: string; cliSessionId: string | null } | undefined;
   const followDeadline = Date.now() + 20_000;
   while (Date.now() < followDeadline && !follow) {
@@ -1510,7 +1365,6 @@ test("a message sent mid-run is queued and delivered when the run ends", { timeo
   const transcript = await (await app.request(`/api/runs/${follow.id}/transcript`)).text();
   assert.match(transcript, /you> first thought/, "the conversation shows the user's line");
 
-  // The stitched view: both runs, in order, with who spoke them.
   const conversation = await json<{ blocks: { agentName: string; events: { type: string; role?: string; text?: string }[] }[] }>(
     await app.request(`/api/features/${feature.id}/conversation`),
   );
@@ -1523,13 +1377,7 @@ test("a message sent mid-run is queued and delivered when the run ends", { timeo
   );
 });
 
-/**
- * A resume against a conversation the sandbox no longer holds fails
- * instantly, and before the executor learned to recover, the dead
- * session id was re-persisted and every retry resumed it again: one
- * card failed the same way three times in a row. Now the id is wiped
- * and a fresh run with the same prompt starts by itself.
- */
+/** The dead session id must be wiped, or every retry resumes it again. */
 test("a resume against a lost conversation restarts fresh instead of failing forever", { timeout: 120_000 }, async () => {
   const { project } = await setupProject("Dead session");
   const feature = await createFeature(project.id, "Amnesiac card");
@@ -1545,8 +1393,6 @@ test("a resume against a lost conversation restarts fresh instead of failing for
   );
   assert.equal(await waitForRun(first.id, 90_000), "succeeded");
 
-  // A message on the idle card becomes a resume run in the recorded
-  // session, which the fake then reports as gone.
   await app.request(`/api/features/${feature.id}/message`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1561,7 +1407,6 @@ test("a resume against a lost conversation restarts fresh instead of failing for
     error: string | null;
     startedBy: string | null;
   }
-  // The failed resume and its fresh replacement, which must succeed.
   let failed: RunRow | undefined;
   let retried: RunRow | undefined;
   const deadline = Date.now() + 60_000;
@@ -1585,12 +1430,8 @@ test("a resume against a lost conversation restarts fresh instead of failing for
 });
 
 /**
- * Transcript writes survive concurrent writers. During a restart the
- * dying process's loop and the new process's reattached loop briefly
- * drive the same run, and with in-memory seq counters their first
- * collision on the (run_id, seq) unique index killed a loop and dropped
- * an agent message. Seq is now allocated in the database with a retry,
- * so every message lands exactly once, whoever writes it.
+ * Seq is allocated in the database with a retry: two loops can write during a
+ * restart.
  */
 test("concurrent transcript appends all land, with contiguous seqs", async () => {
   const { project, stages: projectStages } = await setupProject("Concurrent transcript");
@@ -1658,13 +1499,7 @@ test("transcript timestamps agree across live events, pages and SSE replay", asy
   assert.deepEqual(replayed, live, "reopening the chat preserves the same chronological positions");
 });
 
-/**
- * The transcript hole a restart leaves. A detached agent keeps
- * working, and what it says while nobody listens survives only in the
- * CLI's own session record inside the sandbox. Resuming the session
- * reads that record back and appends what the transcript never got,
- * exactly once, however many times the card is resumed after.
- */
+/** What a detached agent said survives only in the CLI's session record. */
 test("resuming a session recovers the messages the agent sent while detached", async () => {
   const { project, stages: projectStages } = await setupProject("Session recovery");
   const feature = await createFeature(project.id, "Went dark");
@@ -1686,8 +1521,8 @@ test("resuming a session recovers the messages the agent sent while detached", a
       .returning();
     return run!;
   };
-  // The run that went dark: it delivered one message, then the restart
-  // detached it and the agent said two more things into the void.
+  // One message delivered, then two more said after the restart detached the
+  // run.
   const interrupted = await plant("failed");
   await appendRunEvent(ctx, interrupted.id, {
     type: "message",
@@ -1695,7 +1530,6 @@ test("resuming a session recovers the messages the agent sent while detached", a
     text: "Reading the code now.",
     raw: { type: "text", part: { id: "prt_1", messageID: "msg_1", type: "text", text: "Reading the code now." } },
   });
-  // The resume the user's ping started.
   const resumed = await plant("running");
 
   const workdir = await mkdtemp(path.join(tmpdir(), "bento-recovery-"));
@@ -1720,9 +1554,7 @@ test("resuming a session recovers the messages the agent sent while detached", a
       ],
     }),
   );
-  // The real opencode parser and diff over a record read out of the
-  // "sandbox" by the real driver; only the CLI invocation is replaced,
-  // because the test machine cannot assume an opencode install.
+  // The real opencode parser and driver. Only the CLI invocation is replaced.
   const adapter = {
     ...opencodeAdapter,
     sessionRecovery: {
@@ -1765,23 +1597,15 @@ test("resuming a session recovers the messages the agent sent while detached", a
     "only the undelivered messages arrive, in conversation order",
   );
 
-  // Recovery is idempotent: the recovered rows carry the same native
-  // ids delivered ones do, so running it again finds nothing missing.
+  // Recovery is idempotent: recovered rows carry the same native ids.
   await recoverMissedMessages(ctx, recoverArgs);
   assert.equal((await transcript()).length, 3, "a second recovery adds nothing");
 
-  // A session id the CLI never minted (an agent-controlled string with
-  // shell metacharacters) recovers nothing rather than reaching a shell.
+  // A session id with shell metacharacters never reaches a shell.
   await recoverMissedMessages(ctx, { ...recoverArgs, sessionId: 'ses"; rm -rf /tmp/x; "' });
   assert.equal((await transcript()).length, 3);
 });
 
-/**
- * Terminal states are written once. Two paths racing a run's ending
- * (a draining process's loop and its successor, or cancel against a
- * natural finish) used to both write, and the loser overwrote the
- * winner's status.
- */
 test("a run already ended cannot be cancelled over its terminal state", async () => {
   const { project, stages: projectStages } = await setupProject("Terminal CAS");
   const feature = await createFeature(project.id, "Finished card");
@@ -1805,21 +1629,12 @@ test("a run already ended cannot be cancelled over its terminal state", async ()
   assert.equal(after!.status, "succeeded", "the finished status survived the late cancel");
 });
 
-/**
- * The stream's replay cursor. Every frame carries its seq as the SSE
- * id, and EventSource sends the last one it saw as Last-Event-ID when
- * it reconnects on its own. Honouring that header is what keeps a
- * deploy or a network drop from replaying every already-shown message
- * (the old behavior, which doubled the transcript) or losing the ones
- * fired while the socket was down.
- */
+/** Each frame's SSE id is its seq, which EventSource returns as Last-Event-ID. */
 test("the run stream resumes from Last-Event-ID instead of replaying everything", async () => {
   const { project, stages: projectStages } = await setupProject("Stream resume");
   const feature = await createFeature(project.id, "Watched run");
   const profile = await fakeProfile("stream-fake");
 
-  // Written directly: what is on trial is the stream's cursor, not
-  // the agent.
   const [run] = await ctx.db
     .insert(agentRuns)
     .values({
@@ -1855,14 +1670,7 @@ test("the run stream resumes from Last-Event-ID instead of replaying everything"
   assert.deepEqual(await replay("?since=4", { "Last-Event-ID": "2" }), [5], "the cursor only moves forward");
 });
 
-/**
- * What a deploy does to runs, and what boot does about it. The dead
- * process held every server-executed run's stream, but the rows kept
- * saying "running": the card sat busy forever, its gate never
- * evaluated, its transcript cut off mid-sentence. Recovery closes
- * those, requeues the ones that never started, and delivers a message
- * parked during the outage once the card is free.
- */
+/** Boot closes runs the dead process held and requeues the ones that never started. */
 test(
   "a restart closes interrupted runs, requeues waiting ones, and delivers parked messages",
   { timeout: 120_000 },
@@ -1883,7 +1691,6 @@ test(
           prompt: "half finished work",
           status,
           executor,
-          // A running run's agent was exec'd; a starting one's was not.
           ...(status === "running" ? { agentStartedAt: new Date() } : {}),
         })
         .returning();
@@ -1892,8 +1699,7 @@ test(
     const working = await plant("running", "server");
     const starting = await plant("starting", "server");
     const waiting = await plant("queued", "server");
-    // On its own card: an active run anywhere on the feature would
-    // (rightly) keep the parked message parked.
+    // On its own card: an active run would keep the parked message parked.
     const runnerCard = await createFeature(project.id, "Runner card");
     const [onARunner] = await ctx.db
       .insert(agentRuns)
@@ -1908,7 +1714,6 @@ test(
       })
       .returning();
 
-    // A reply that arrived while the deploy was happening.
     await ctx.db.insert(featureMessages).values({ featureId: feature.id, text: "is anyone there" });
 
     const closed: string[] = [];
@@ -1943,9 +1748,8 @@ test(
     );
     assert.equal((await readRun(onARunner.id)).status, "running", "a runner's run outlives the server and is left alone");
 
-    // The waiting run went back on the queue (its job died with the
-    // old process) and this test's own workers pick it up. Its finish
-    // delivers the parked reply into a run of the same conversation.
+    // Requeued, and its finish delivers the parked reply into the same
+    // conversation.
     assert.equal(await waitForRun(waiting.id), "succeeded", "a run that never started is queued afresh");
 
     let resume: { id: string; prompt: string } | undefined;
@@ -1964,12 +1768,6 @@ test(
   },
 );
 
-/**
- * The other half of restart recovery: a run whose sandbox still holds
- * the working agent is followed, not failed. Boot attaches to the
- * surviving session, the transcript continues past where it stopped,
- * and the run ends the way it would have without the deploy.
- */
 test("a restart reattaches to a run still working in its sandbox", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Reattach recovery");
   const feature = await createFeature(project.id, "Reattached card");
@@ -2001,9 +1799,7 @@ test("a restart reattaches to a run still working in its sandbox", { timeout: 60
       startedAt: new Date(Date.now() - 60_000),
     })
     .returning();
-  // The first life already wrote events; the resumed half must continue
-  // the counter, because (runId, seq) is unique and a restart at zero
-  // would throw on its first insert.
+  // The resumed half must continue the seq counter: (runId, seq) is unique.
   for (const seq of [1, 2]) {
     await ctx.db.insert(runEvents).values({
       runId: running!.id,
@@ -2045,8 +1841,8 @@ test("a restart reattaches to a run still working in its sandbox", { timeout: 60
     assert.doesNotMatch(transcript, /so the run ended here/, "no interrupted close on a run that survived");
     assert.equal(attached.length, 1, "recovery attached exactly once");
     assert.equal(attached[0]?.externalId, `bento-${feature.id}`, "the attach went to the run's own sandbox");
-    // The run predates the column, so it has no provider; the machine
-    // it was reattached to answers for it.
+    // The run predates the column, so the reattached machine names the
+    // provider.
     const [resumed] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, running!.id));
     assert.equal(resumed?.sandboxProvider, "sprite", "a reattached run without a provider records its machine's");
   } finally {
@@ -2054,16 +1850,7 @@ test("a restart reattaches to a run still working in its sandbox", { timeout: 60
   }
 });
 
-/**
- * Attaching is not enough: the agent kept talking between the old
- * process going quiet and the new one attaching, and none of it
- * reached the transcript. The reattach reads the CLI's session record
- * for that gap before it consumes the live stream, and anything the
- * sandbox replays of what the transcript already holds (the first
- * life's lines, the gap just recovered) is dropped by native id rather
- * than appended twice. The claude-code adapter is used for real; only
- * the sandbox is fake.
- */
+/** The claude-code adapter is real. Only the sandbox is fake. */
 test("a restart recovers what the agent said while no server was attached", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Reattach gap");
   const feature = await createFeature(project.id, "Card with a gap");
@@ -2103,8 +1890,6 @@ test("a restart recovers what the agent said while no server was attached", { ti
     })
     .returning();
 
-  // The first life: one message and one tool call reached the
-  // transcript before the deploy, in the shapes the live stream writes.
   const line = (entry: Record<string, unknown>) => `${JSON.stringify(entry)}\n`;
   const said = (id: string, text: string) => ({
     type: "assistant",
@@ -2125,8 +1910,6 @@ test("a restart recovers what the agent said while no server was attached", { ti
     await appendRunEvent(ctx, running!.id, claudeCodeAdapter.parseEvent(JSON.stringify(raw))!);
   }
 
-  // The session record as the sandbox holds it at attach: what was
-  // delivered, plus the message the agent sent into the void.
   const sessionRecord = [
     line({ ...said("msg_1", "Reading the code."), uuid: "u-1", sessionId: "sid-gap-1" }),
     line({ ...called("msg_2", "toolu_1"), uuid: "u-2", sessionId: "sid-gap-1" }),
@@ -2153,15 +1936,10 @@ test("a restart recovers what the agent said while no server was attached", { ti
     },
     async attach() {
       return (async function* () {
-        // What a sandbox that replays its history would send first:
-        // the session's start, the first life's lines and the gap's
-        // message, all of which the transcript now holds.
         yield { kind: "stdout" as const, data: line({ type: "system", subtype: "init", session_id: "sid-gap-1", model: "claude-opus-5" }) };
         yield { kind: "stdout" as const, data: line(said("msg_1", "Reading the code.")) };
         yield { kind: "stdout" as const, data: line(called("msg_2", "toolu_1")) };
         yield { kind: "stdout" as const, data: line(said("msg_3", "Tests pass, committing now.")) };
-        // Then what is genuinely new: the call's answer, which never
-        // reached the transcript, and the rest of the conversation.
         yield { kind: "stdout" as const, data: line(answered("toolu_1")) };
         yield { kind: "stdout" as const, data: line(said("msg_4", "Done, the branch is ready.")) };
         yield {
@@ -2182,12 +1960,10 @@ test("a restart recovers what the agent said while no server was attached", { ti
     ctx.drivers = previousDrivers;
   }
 
-  // Other execs follow the finish (artifact capture, the export); the
-  // record itself is read once, at attach.
+  // Other execs follow the finish. The record is read once, at attach.
   const recordReads = reads.filter((script) => /sid-gap-1\.jsonl/.test(script));
   assert.equal(recordReads.length, 1, "the session record is read once, at attach");
-  // The slug is the checkout the agent started in, under the sandbox's
-  // workdir, not the workdir itself: the record is keyed on the cwd.
+  // The record is keyed on the cwd: the checkout, not the workdir.
   assert.match(recordReads[0]!, /projects\/-workspace-[A-Za-z0-9-]+\/sid-gap-1\.jsonl/, "the record is looked up under the directory the agent ran in");
 
   const rows = (
@@ -2219,12 +1995,6 @@ test("a restart recovers what the agent said while no server was attached", { ti
   );
 });
 
-/**
- * Reattaching has honest limits: a sandbox that answers without the
- * session means the agent ended while nobody watched, and a run still
- * in "starting" may never have spawned its agent at all. Both keep the
- * interrupted close.
- */
 test("a restart closes runs the sandbox cannot give back", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Reattach limits");
   const profile = await fakeProfile("reattach-limits-fake");
@@ -2299,12 +2069,7 @@ test("a restart closes runs the sandbox cannot give back", { timeout: 60_000 }, 
   }
 });
 
-/**
- * A resumed live conversation is still the same conversation: the
- * opening prompt is not replayed (the agent heard it in its first
- * life), and a message sent after the restart reaches the reconnected
- * process's stdin instead of parking.
- */
+/** The opening prompt is not replayed after a restart. */
 test("a resumed live conversation hears new messages and never repeats the prompt", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Reattach live");
   const feature = await createFeature(project.id, "Live resumed card");
@@ -2329,7 +2094,6 @@ test("a resumed live conversation hears new messages and never repeats the promp
       featureId: feature.id,
       stageId: stage.id,
       agentProfileId: profile.id,
-      // LIVE selects the fake adapter's stdin conversation mode.
       prompt: "LIVE half finished work",
       status: "running",
       executor: "server",
@@ -2351,8 +2115,6 @@ test("a resumed live conversation hears new messages and never repeats the promp
     async attach(_handle: SandboxHandle, _argv: string[], opts?: { stdin?: AsyncIterable<string> }) {
       const stdin = opts?.stdin;
       return (async function* () {
-        // The reconnected agent waits for the conversation, exactly
-        // like a live process whose stdin pipe survived the deploy.
         if (stdin) {
           for await (const line of stdin) {
             heard.push(line.trim());
@@ -2372,8 +2134,8 @@ test("a resumed live conversation hears new messages and never repeats the promp
   ctx.drivers = singleDriver(fakeDriver as unknown as SandboxDriver);
   try {
     await recoverInterruptedRuns(ctx);
-    // The live session registers as part of the resume; a message sent
-    // before that would (correctly) park instead of going live.
+    // The live session registers during the resume. An earlier message would
+    // park.
     const deadline = Date.now() + 10_000;
     while (Date.now() < deadline && !ctx.liveInputs.has(running!.id)) {
       await new Promise((r) => setTimeout(r, 50));
@@ -2398,12 +2160,7 @@ test("a resumed live conversation hears new messages and never repeats the promp
   }
 });
 
-/**
- * The session id is the conversation's only key, and it used to reach
- * the run row only at the very end: a run that died without a result
- * event took the whole conversation with it. It is known the moment
- * the CLI announces itself, so that is when it is written.
- */
+/** The id is known when the CLI announces itself, so it is written then. */
 test("a run records its session id at init, not only at the end", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Early session id");
   const feature = await createFeature(project.id, "Session id card");
@@ -2417,7 +2174,6 @@ test("a run records its session id at init, not only at the end", { timeout: 60_
       featureId: feature.id,
       stageId: stage.id,
       agentProfileId: profile.id,
-      // SLOW keeps the run alive long enough to observe it mid-flight.
       prompt: "SLOW work",
       status: "queued",
       executor: "server",
@@ -2439,9 +2195,7 @@ test("a run records its session id at init, not only at the end", { timeout: 60_
     seen && !TERMINAL_STATUSES.includes(seen.status),
     "and it is there while the run is still working, when a crash could still lose it",
   );
-  // No need to sit out the slow run once the point is proven. Cancelled
-  // as someone who is not a beta tester, whose answer leaves out the
-  // provider the way every whole run row does for them.
+  // Cancelled without beta features, so the answer leaves out the provider.
   await setLocalBeta(false);
   try {
     const cancelled = await json<Record<string, unknown>>(
@@ -2455,12 +2209,6 @@ test("a run records its session id at init, not only at the end", { timeout: 60_
   await waitForRun(running!.id);
 });
 
-/**
- * Two messages sent in the same instant used to both read the same
- * queuedPrompt and the second write erased the first, with both
- * senders told "queued". The append now happens in SQL, so the race
- * has no window.
- */
 test("two messages racing into the parking slot both survive", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Message race");
   const feature = await createFeature(project.id, "Race card");
@@ -2505,12 +2253,6 @@ test("two messages racing into the parking slot both survive", { timeout: 60_000
   await waitForRun(running!.id);
 });
 
-/**
- * A follow-up continues the card's work, never the judging of it. The
- * newest run on a gated card is often the completion judge, and
- * inheriting its profile and session had the reviewer answering the
- * user inside the judging session.
- */
 test("a follow-up resumes the work agent's session, not the judge's", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Judge hijack");
   const feature = await createFeature(project.id, "Judged card");
@@ -2570,11 +2312,7 @@ test("a follow-up resumes the work agent's session, not the judge's", { timeout:
   await waitForRun(reply.run!.id);
 });
 
-/**
- * After a send-back the last work run is still the agent that just ran
- * (QA). A follow-up that inherited its profile and session kept talking
- * to QA on a card that now sat in Implementation.
- */
+/** After a send-back the last work run is the agent of the stage the card left. */
 test("a follow-up after a send-back talks to the current stage's agent", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Send-back follow-up");
   const feature = await createFeature(project.id, "Sent back card");
@@ -2614,13 +2352,6 @@ test("a follow-up after a send-back talks to the current stage's agent", { timeo
   await waitForRun(reply.run!.id);
 });
 
-/**
- * A message handed to a run that never confirmed a turn is not
- * delivered, whatever the transcript shows: the run's ending puts it
- * back and the next run carries it. This is the loss the old
- * queued_prompt slot could not see, a message acknowledged, written to
- * a live channel, and then gone with the process that never read it.
- */
 test("a message the agent never confirmed is redelivered to the next run", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Unread redelivery");
   const feature = await createFeature(project.id, "Unread card");
@@ -2639,13 +2370,11 @@ test("a message the agent never confirmed is redelivered to the next run", { tim
       executor: "server",
     })
     .returning();
-  // Sent to that run, never confirmed by a result event.
   const [message] = await ctx.db
     .insert(featureMessages)
     .values({ featureId: feature.id, text: "fix the header", status: "sent", runId: running!.id, sentAt: new Date() })
     .returning();
 
-  // The run ends without ever reaching a result: a cancel, here.
   await markCancelled(ctx, running!.id);
 
   let resume: { id: string; prompt: string } | undefined;
@@ -2665,26 +2394,14 @@ test("a message the agent never confirmed is redelivered to the next run", { tim
   assert.equal(after?.runId, resume.id, "and the message records which run answered");
 });
 
-/**
- * A message that became a run's prompt is finished, whatever becomes
- * of the run.
- *
- * Treating it as still in flight was an endless loop: a run that ends
- * without a result (no credentials, a sandbox that will not provision,
- * the run limit) requeued its own prompt, the terminal path handed it
- * straight to another run, and that one failed identically. A card
- * with a persistent failure spawned runs until somebody noticed. The
- * run row carries the prompt, so a failure is something to read and
- * resume, not a message to deliver again.
- */
+/** Requeueing a run's own prompt made a failing card spawn runs forever. */
 test("a run's own prompt is never handed to another run", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Prompt redelivery");
   const feature = await createFeature(project.id, "Looping card");
   const profile = await fakeProfile("loop-fake");
   const stage = projectStages[0]!;
 
-  // Executor "runner" so the delivered run stays queued for this test
-  // to end deliberately, rather than being executed out from under it.
+  // Executor "runner" so the delivered run stays queued for this test to end.
   const [previous] = await ctx.db
     .insert(agentRuns)
     .values({
@@ -2716,8 +2433,6 @@ test("a run's own prompt is never handed to another run", { timeout: 60_000 }, a
   assert.equal(afterDelivery?.status, "delivered", "handing a message to a run as its prompt delivers it");
   assert.equal(afterDelivery?.runId, first[0]!.id);
 
-  // The run ends without ever reaching a result, which is what every
-  // pre-agent failure looks like.
   await markCancelled(ctx, first[0]!.id);
 
   assert.equal(
@@ -2727,12 +2442,6 @@ test("a run's own prompt is never handed to another run", { timeout: 60_000 }, a
   );
 });
 
-/**
- * A parked message always has an owner. The old slot's only delivery
- * chance was a run's terminal path; a message that missed it (a race,
- * a crash) sat invisible forever. Boot now sweeps for stranded
- * messages and delivers them from the card's newest run.
- */
 test("boot recovery delivers a message stranded with no active run", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Stranded delivery");
   const feature = await createFeature(project.id, "Stranded card");
@@ -2766,12 +2475,7 @@ test("boot recovery delivers a message stranded with no active run", { timeout: 
   assert.equal(await waitForRun(resume.id), "succeeded");
 });
 
-/**
- * The skill is the user's lever on agent output: it rides into every
- * stage prompt the agent runs, which is how a team defines what the
- * stage write-up must contain. And the transcript speaks the agent's
- * name, because "assistant" is a wire role, not a colleague.
- */
+/** The skill rides into every stage prompt, and the transcript uses the agent's name. */
 test("an agent's skill shapes its prompt, and the log speaks its name", async () => {
   const { project } = await setupProject("Skilled");
   await ctx.db.execute(sql`update projects set executor = 'runner' where id = ${project.id}`);
@@ -2821,7 +2525,6 @@ test("an agent's skill shapes its prompt, and the log speaks its name", async ()
   assert.match(transcript, /Investigator> Reading the code\./, "the log speaks the agent's name");
   assert.doesNotMatch(transcript, /assistant>/, "the wire role never reaches a person");
 
-  // A skill can be cleared, and nothing else moves when it is.
   const cleared = await json<{ skill: string | null; model: string }>(
     await app.request(`/api/profiles/${profile.id}`, {
       method: "PATCH",
@@ -2832,16 +2535,10 @@ test("an agent's skill shapes its prompt, and the log speaks its name", async ()
   assert.equal(cleared.skill, null);
   assert.equal(cleared.model, "fake-1");
 
-  // Leave nothing claimed or queued for later tests.
   await post(`/api/runner/runs/${created.id}/complete`, { runnerId: "skill-laptop", ok: true });
 });
 
-/**
- * Runs a body with these process.env values in place, null meaning
- * absent, and restores what was there afterwards. The credential tests
- * below turn on what is *not* set as much as on what is, so inheriting
- * a developer's own `ANTHROPIC_API_KEY` would quietly invert a result.
- */
+/** Sets process.env values (null meaning absent) for the body, then restores them. */
 async function withEnv(values: Record<string, string | null>, body: () => Promise<void>) {
   const before = new Map(Object.keys(values).map((name) => [name, process.env[name]]));
   try {
@@ -2858,12 +2555,7 @@ async function withEnv(values: Record<string, string | null>, body: () => Promis
   }
 }
 
-/**
- * A subscription login token satisfies claude-code without an API key.
- * This is the path a containerized server relies on: it cannot reach
- * the machine's keychain, so the token from `claude setup-token`
- * arrives through the environment instead.
- */
+/** A containerized server gets the `claude setup-token` token from the environment. */
 test("a claude login token counts as a credential", async () => {
   await withEnv({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test", ANTHROPIC_API_KEY: null, ANTHROPIC_BASE_URL: null }, async () => {
     const { env, missing } = await resolveAgentEnv(ctx, null, claudeCodeAdapter);
@@ -2872,12 +2564,7 @@ test("a claude login token counts as a credential", async () => {
   });
 });
 
-/**
- * The two Anthropic credentials are alternatives, and Claude Code picks
- * the key when it is handed both, so a stale key beside a good token
- * failed the run with "Invalid API key" while every check here passed.
- * Only one of them may reach the sandbox.
- */
+/** Claude Code picks the API key when handed both, so only one may reach the sandbox. */
 test("a login token displaces the API key rather than joining it", async () => {
   await withEnv(
     { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test", ANTHROPIC_API_KEY: "sk-ant-api-stale", ANTHROPIC_BASE_URL: null },
@@ -2890,18 +2577,7 @@ test("a login token displaces the API key rather than joining it", async () => {
   );
 });
 
-/**
- * The path a person actually takes to run Antigravity: pick the tool,
- * pick a Gemini model, paste a Gemini key. Antigravity's own default
- * credential is a Google account, which no sandbox can sign in with,
- * so the key is the whole of its authentication here and a leg of this
- * chain that quietly broke would strand the tool with no way in.
- *
- * The key is saved the way the console saves it, so this covers the
- * storage and the decryption rather than a value handed straight to
- * the resolver, and the process environment is cleared first so the
- * value proves it came from what was pasted.
- */
+/** Saved the way the console saves it, with the process environment cleared. */
 test("a pasted Gemini key is what reaches an Antigravity run", async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/secrets", {
@@ -2922,11 +2598,6 @@ test("a pasted Gemini key is what reaches an Antigravity run", async () => {
   }
 });
 
-/**
- * And with nothing pasted, the run stops before a sandbox is spent,
- * naming the key rather than failing inside the CLI as an unreadable
- * sign-in error.
- */
 test("an Antigravity run with no Gemini key is missing it by name", async () => {
   await withEnv({ GEMINI_API_KEY: null }, async () => {
     const { missing } = await resolveAgentEnv(ctx, null, antigravityAdapter, "gemini-3.1-pro-high");
@@ -2934,12 +2605,7 @@ test("an Antigravity run with no Gemini key is missing it by name", async () => 
   });
 });
 
-/**
- * The path a person actually takes to run Muse Code: pick the tool,
- * pick a Muse Spark model, paste a Meta key. Muse Code's own default
- * credential is a browser sign-in, which no sandbox can do, so the
- * key is the whole of its authentication here.
- */
+/** Muse Code's default credential is a browser sign-in, impossible in a sandbox. */
 test("a pasted Meta key is what reaches a Muse Code run", async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/secrets", {
@@ -2967,12 +2633,7 @@ test("a Muse Code run with no Meta key is missing it by name", async () => {
   });
 });
 
-/**
- * The path a person actually takes to run fx: pick the tool, pick a
- * Gateway slug, paste an AI Gateway key. fx can also sign in with
- * Vercel, or with a Codex or Grok subscription, which no sandbox can
- * do, so the key is the whole of its authentication here.
- */
+/** fx's other sign-ins are impossible in a sandbox. */
 test("a pasted AI Gateway key is what reaches an fx run", async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/secrets", {
@@ -3000,12 +2661,7 @@ test("an fx run with no AI Gateway key is missing it by name", async () => {
   });
 });
 
-/**
- * The path a person actually takes to run Codex through OpenRouter:
- * pick Codex, pick an OpenRouter model, paste the OpenRouter key.
- * Codex no longer reads OPENAI_BASE_URL, so the key under OpenRouter
- * has to be enough on its own.
- */
+/** Codex no longer reads OPENAI_BASE_URL, so the OpenRouter key must be enough. */
 test("a pasted OpenRouter key is what reaches a Codex OpenRouter run", async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/secrets", {
@@ -3041,12 +2697,7 @@ test("a Codex OpenAI run still names the OpenAI key", async () => {
   });
 });
 
-/**
- * The exception, and the reason this is not a plain preference: a login
- * token is only valid at Anthropic's own API. Once a base URL points
- * the tool at OpenRouter or a gateway, the key is the only credential
- * that can work, so the token gives way instead.
- */
+/** A login token is only valid at Anthropic's own API. */
 test("a redirected endpoint reverses which Anthropic credential wins", async () => {
   await withEnv(
     {
@@ -3063,11 +2714,6 @@ test("a redirected endpoint reverses which Anthropic credential wins", async () 
   );
 });
 
-/**
- * With the endpoint redirected and only a token stored, the run stops
- * here naming the key. Starting it would spend a sandbox to arrive at
- * an authentication error that says nothing about what to add.
- */
 test("a redirected endpoint with only a token is missing the key", async () => {
   await withEnv(
     {
@@ -3082,12 +2728,7 @@ test("a redirected endpoint with only a token is missing the key", async () => {
   );
 });
 
-/**
- * Dragging a card between lanes. Forward keeps advance's meaning (the
- * stage's agent starts), backward keeps send-back's (verdicts are
- * discarded, the previous agent stops, the destination waits), and
- * neither records an approval.
- */
+/** Forward acts like advance, backward like send-back. Neither records an approval. */
 test("a card can be moved to any stage, and the move keeps its direction's meaning", { timeout: 120_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Dragging");
   const feature = await createFeature(project.id, "Drag me");
@@ -3099,14 +2740,12 @@ test("a card can be moved to any stage, and the move keeps its direction's meani
       body: JSON.stringify({ stageId }),
     });
 
-  // Forward from the backlog, skipping two stages: one move, one event.
   const third = projectStages[2]!;
   await patchStage(third.id, { defaultAgentProfileId: profile.id });
   const jumped = await json<{ currentStageId: string; status: string }>(await move(third.id));
   assert.equal(jumped.currentStageId, third.id);
   assert.equal(jumped.status, "active");
 
-  // Forward into an agent stage started that agent, like advance does.
   const ranAfter = await (async () => {
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
@@ -3121,7 +2760,6 @@ test("a card can be moved to any stage, and the move keeps its direction's meani
   })();
   assert.equal(ranAfter?.status, "succeeded", "a forward move starts the stage's agent");
 
-  // No approval was recorded: a drag is not a verdict.
   const history = await json<{ kind: string; trigger: string }[]>(
     await app.request(`/api/features/${feature.id}/history`),
   );
@@ -3130,8 +2768,8 @@ test("a card can be moved to any stage, and the move keeps its direction's meani
     "the move is in the history",
   );
 
-  // Backward two stages: verdicts of the stage being left are gone,
-  // and the destination agent does not start, even when one is assigned.
+  // Backward: the left stage's verdicts are gone and the destination does not
+  // start.
   const first = projectStages[0]!;
   await patchStage(first.id, { defaultAgentProfileId: profile.id });
   const idsBeforeBack = (
@@ -3149,19 +2787,13 @@ test("a card can be moved to any stage, and the move keeps its direction's meani
     "a backward move does not start the destination agent",
   );
 
-  // To the backlog, and a stage from another pipeline is refused.
   const toBacklog = await json<{ currentStageId: string | null }>(await move(null));
   assert.equal(toBacklog.currentStageId, null);
   const foreign = await move("00000000-0000-0000-0000-000000000000");
   assert.equal(foreign.status, 400, "a stage outside this pipeline is refused");
 });
 
-/**
- * Send-back used to leave the previous stage's agent in place: the card
- * moved, but the next run (and any follow-up) still belonged to QA.
- * The previous agent must stop; the destination does not start on its
- * own, because the person has not yet said why the card came back.
- */
+/** The destination waits for the person to say why the card came back. */
 test("sending a card back stops the current agent and starts nothing", { timeout: 60_000 }, async () => {
   const { project, stages } = await setupProject("Send-back stop");
   const reviewer = await fakeProfile("sendback-stop-review");
@@ -3202,11 +2834,6 @@ test("sending a card back stops the current agent and starts nothing", { timeout
   }
 });
 
-/**
- * An automatic destination whose previous visit already succeeded would
- * walk the card forward again the moment anything evaluated it. Send-back
- * must not start that stage's agent and must not ask the gate.
- */
 test("sending a card back onto an automatic stage does not bounce it forward", { timeout: 30_000 }, async () => {
   const { project, stages } = await setupProject("Send-back bounce");
   const reviewer = await fakeProfile("sendback-bounce-review");
@@ -3265,11 +2892,6 @@ test("sending a card back onto an automatic stage does not bounce it forward", {
   }
 });
 
-/**
- * A message parked on the previous stage's agent survives send-back and
- * is carried by the destination agent once the person starts that
- * conversation, not by an automatic follow-up of the stopped run.
- */
 test("parked messages survive send-back and reach the new agent", { timeout: 60_000 }, async () => {
   const { project, stages } = await setupProject("Send-back parked");
   const reviewer = await fakeProfile("sendback-parked-review");
@@ -3308,8 +2930,7 @@ test("parked messages survive send-back and reach the new agent", { timeout: 60_
   assert.equal(parked.length, 1);
   assert.equal(parked[0]?.status, "queued", "send-back leaves the parked message for the next conversation");
 
-  // The stopped run's terminal path must not auto-start the destination
-  // with that parked text: that would skip the person saying why.
+  // The stopped run's terminal path must not start the destination agent.
   await deliverQueuedMessage(ctx, live!.id);
   const afterDeliver = await json<{
     currentStageId: string;
@@ -3333,26 +2954,16 @@ test("parked messages survive send-back and reach the new agent", { timeout: 60_
   assert.equal(started?.cliSessionId, null, "a different agent starts a fresh session");
   assert.match(started?.prompt ?? "", /the tests fail on empty input/);
   assert.match(started?.prompt ?? "", /add a null check like the review asked/);
-  // Runner-executed so the prompt could be read without waiting on a
-  // worker. Cancel it so later tests that claim from the shared runner
-  // pool do not pick this run up.
+  // Runner-executed to read the prompt. Cancelled so later tests do not claim
+  // it.
   await markCancelled(ctx, started!.id);
 });
 
-/**
- * The right edge of the board. A card past the last stage is done, and
- * done used to be a trap: it kept the stage it finished in, so every
- * client offered the stage actions and every one of them refused, while
- * the run endpoints, which only checked "has a stage", would happily
- * start an agent on it. And there was no way back at all, so one
- * mis-click on the final approve was permanent.
- */
 test("a done card refuses new work and can be reopened", { timeout: 90_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Right edge");
   const feature = await createFeature(project.id, "Finish me");
   const profile = await fakeProfile("right-edge-fake");
 
-  // Walk it off the end of the pipeline.
   for (let i = 0; i <= projectStages.length; i++) {
     await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   }
@@ -3363,7 +2974,6 @@ test("a done card refuses new work and can be reopened", { timeout: 90_000 }, as
   const lastStage = projectStages[projectStages.length - 1]!;
   assert.equal(done.currentStageId, lastStage.id, "a done card keeps the stage it finished in");
 
-  // Nothing moves it except reopening, and nothing runs on it.
   for (const path of ["advance", "approve", "reject", "finish"]) {
     const res = await app.request(`/api/features/${feature.id}/${path}`, { method: "POST" });
     assert.equal(res.status, 409, `${path} must refuse a done card`);
@@ -3382,38 +2992,27 @@ test("a done card refuses new work and can be reopened", { timeout: 90_000 }, as
   assert.equal(started.status, 409, "an agent must not start on a done card");
   assert.match(((await started.json()) as { error: string }).error, /reopen it first/);
 
-  // Back is the way out: the card returns to the stage it finished in.
   const reopened = await json<{ status: string; currentStageId: string | null }>(
     await app.request(`/api/features/${feature.id}/back`, { method: "POST" }),
   );
   assert.equal(reopened.status, "active");
   assert.equal(reopened.currentStageId, lastStage.id, "reopening returns to the last stage, not before it");
 
-  // Reopening starts nothing on its own: whoever reopened it decides.
   const runs = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(runs.runs.length, 0, "no run starts just because a card was reopened");
 
-  // And the reopened card is an ordinary card again.
   const again = await app.request(`/api/features/${feature.id}/approve`, { method: "POST" });
   assert.equal(again.status, 200, "the reopened stage can be approved");
   const finished = await json<{ status: string }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(finished.status, "done");
 });
 
-/**
- * Finishing early, which is what dropping a card on the board's Done
- * lane does. Plenty of work does not want the rest of the pipeline: a
- * one-line copy fix needs no design review, and a card someone finished
- * by hand wants recording rather than running. The card keeps the stage
- * it was in, so this stays one kind of done rather than two.
- */
 test("a card can be marked done from any stage, and reopens into the one it left", { timeout: 90_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Early finish");
   const feature = await createFeature(project.id, "Finish early");
   const profile = await fakeProfile("early-finish-fake");
   const second = projectStages[1]!;
 
-  // Into the second stage, then done from there with four stages left.
   await app.request(`/api/features/${feature.id}/move`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -3425,9 +3024,7 @@ test("a card can be marked done from any stage, and reopens into the one it left
   assert.equal(done.status, "done");
   assert.equal(done.currentStageId, second.id, "the card keeps the stage it was finished from");
 
-  // Both halves are in the history: it left the stage, and its status
-  // changed. The stage's gate is asked when the card arrives there, and
-  // that evaluation has to leave a finished card alone.
+  // The gate evaluation on arrival must leave a finished card alone.
   await new Promise((r) => setTimeout(r, 1500));
   const settled = await json<{ status: string }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(settled.status, "done", "the stage's gate must not un-finish the card behind you");
@@ -3442,7 +3039,6 @@ test("a card can be marked done from any stage, and reopens into the one it left
     history.some((e) => e.kind === "status_changed" && e.toStatus === "done" && e.trigger === "manual"),
     "and the status change, so the history does not read as a trip to the backlog",
   );
-  // It is a done card in every other respect.
   const started = await app.request("/api/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -3452,19 +3048,12 @@ test("a card can be marked done from any stage, and reopens into the one it left
   const twice = await app.request(`/api/features/${feature.id}/finish`, { method: "POST" });
   assert.equal(twice.status, 409, "finishing it again is refused rather than logged twice");
 
-  // Reopening returns it to the stage it was finished from.
   const reopened = await json<{ status: string; currentStageId: string | null }>(
     await app.request(`/api/features/${feature.id}/back`, { method: "POST" }),
   );
   assert.equal(reopened.status, "active");
   assert.equal(reopened.currentStageId, second.id, "not the last stage, and not the one before it");
 
-  /**
-   * A card still in the backlog can be finished too, and it is the one
-   * with no stage to come back to. It reopens into the backlog rather
-   * than being frozen done, which is the trap reopening exists to
-   * prevent.
-   */
   const never = await createFeature(project.id, "Never started");
   const skipped = await json<{ status: string; currentStageId: string | null }>(
     await app.request(`/api/features/${never.id}/finish`, { method: "POST" }),
@@ -3479,7 +3068,6 @@ test("a card can be marked done from any stage, and reopens into the one it left
 });
 
 test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => {
-  // Project with default pipeline
   const project = await json<{ id: string }>(
     await app.request("/api/projects", {
       method: "POST",
@@ -3493,7 +3081,6 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
   );
   assert.equal(pipeline.stages.length, 3);
 
-  // Feature enters the first stage
   const feature = await json<{ id: string }>(
     await app.request("/api/features", {
       method: "POST",
@@ -3507,7 +3094,6 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
   assert.equal(advanced.status, "active");
   assert.equal(advanced.currentStageId, pipeline.stages[0]!.id);
 
-  // Fake agent profile + run
   const profile = await json<{ id: string }>(
     await app.request("/api/profiles", {
       method: "POST",
@@ -3524,7 +3110,6 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
   );
   assert.equal(created.status, "queued");
 
-  // Wait for the queue worker to finish the run
   let finished: { status: string; cliSessionId: string | null; costUsd: string | null } | null = null;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
@@ -3541,7 +3126,6 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
   assert.equal(finished.status, "succeeded");
   assert.equal(finished.cliSessionId, "fake-session-1");
 
-  // Transcript endpoint replays events in the plain line format
   const transcriptRes = await app.request(`/api/runs/${created.id}/transcript`);
   const transcript = await transcriptRes.text();
   const lines = transcript.split("\n");
@@ -3549,30 +3133,20 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
   assert.ok(lines.some((l) => l.includes("Working on it.")), `transcript missing message: ${transcript}`);
   assert.ok(lines.some((l) => l.startsWith("[done")), `transcript missing done marker: ${transcript}`);
 
-  // Incremental cursor returns nothing new
   const lastSeq = Number(lines[0]!.split("|")[1]);
   const incremental = await (await app.request(`/api/runs/${created.id}/transcript?since=${lastSeq}`)).text();
   assert.equal(incremental.split("\n").length, 1);
 
-  // The fake agent committed in the feature's worktree
   const repos = await json<{ name: string }[]>(await app.request(`/api/projects/${project.id}/repositories`));
   const worktree = ctx.worktrees.worktreePath(feature.id, repos[0]!.name);
   const log = await run("git", ["-C", worktree, "log", "--oneline"]);
   assert.match(log.stdout, /fake agent commit/);
 
-  // A manual stage waits for a person after the agent finishes. The
-  // evaluate job is queued, not inline, so reading the board now would
-  // race it: still active one moment, gated the next. Wait for the
-  // settled status. Left active, a card whose run succeeded looks done
-  // rather than like something that needs a person.
+  // The evaluate job is queued, so wait for "gated" instead of racing it.
   await waitForFeatureStatus(feature.id, ["gated"]);
 
-  // Board plain endpoint shows the feature with its run status
   const board = await (await app.request(`/api/projects/${project.id}/board/plain`)).text();
-  // Cost then the agent's latest line sit between the run id and the
-  // title; each is a dash when there is nothing to say. Output is a
-  // dash here because the run has already succeeded, and stale words
-  // on a settled card would read as though something were happening.
+  // Cost and output are dashes when empty. A succeeded run shows no output.
   assert.match(
     board,
     new RegExp(
@@ -3581,13 +3155,11 @@ test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => 
     board,
   );
 
-  // Manual gate approval advances the card to stage 2
   const next = await json<{ currentStageId: string }>(
     await app.request(`/api/features/${feature.id}/advance`, { method: "POST" }),
   );
   assert.equal(next.currentStageId, pipeline.stages[1]!.id);
 
-  // A failing run is reported as failed
   const failing = await json<{ id: string }>(
     await app.request("/api/runs", {
       method: "POST",
@@ -3617,7 +3189,6 @@ test("command gate auto-advances the card when it passes", { timeout: 90_000 }, 
   const feature = await createFeature(project.id, "Auto advance me");
   const profile = await fakeProfile("gate-fake-pass");
 
-  // Stage 1 advances automatically once a shell command succeeds.
   await patchStage(stages[0]!.id, {
     gateType: "auto",
     gateCriteria: [{ type: "command", cmd: "test -f .bento-fake-output", timeoutSec: 30 }],
@@ -3633,8 +3204,6 @@ test("command gate auto-advances the card when it passes", { timeout: 90_000 }, 
   );
   assert.equal(await waitForRun(run.id), "succeeded");
 
-  // The fake agent writes .bento-fake-output, so the gate passes and the
-  // card moves to stage 2 with no human involvement.
   const settled = await waitForStage(feature.id, stages[1]!.id);
   assert.equal(settled.status, "active");
 
@@ -3670,30 +3239,17 @@ test("failing command gate holds the card and recheck can clear it", { timeout: 
   assert.equal(gate.checks[0]?.status, "failed");
   assert.match(gate.checks[0]?.detail.message ?? "", /exited 1/);
 
-  // Relax the criterion, re-check, and the same card advances.
   await patchStage(stages[0]!.id, { gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }] });
   await app.request(`/api/features/${feature.id}/recheck`, { method: "POST" });
   const cleared = await waitForStage(feature.id, stages[1]!.id);
   assert.equal(cleared.status, "active");
 });
 
-/**
- * The two modes are different questions, not one being the other plus a
- * step: a manual stage is a person's decision and consults nothing
- * else. This used to be the opposite, with a stage able to demand both
- * an approval and green checks, and the two mechanisms could disagree
- * about who was in charge.
- *
- * A stage still carrying the older `manual` criterion is read as
- * manual, which is what keeps pipelines built before the mode existed
- * behaving exactly as they did.
- */
+/** A stage still carrying the older `manual` criterion is read as manual. */
 test("a manual stage decides on the person alone, whatever else is listed", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("Mixed gate");
   const feature = await createFeature(project.id, "Mixed criteria");
 
-  // A command that cannot pass, on a manual stage. It must not hold the
-  // card, because a manual stage does not consult it.
   await patchStage(stages[0]!.id, {
     gateType: "manual",
     gateCriteria: [{ type: "command", cmd: "false", timeoutSec: 30 }],
@@ -3711,8 +3267,7 @@ test("a manual stage decides on the person alone, whatever else is listed", { ti
     "approving a manual stage advances it, regardless of what its criteria say",
   );
 
-  // The legacy spelling: an automatic stage carrying a manual criterion
-  // is still a person's decision, so it waits.
+  // Legacy: an automatic stage with a manual criterion waits for a person.
   await patchStage(stages[1]!.id, { gateType: "auto", gateCriteria: [{ type: "manual" }] });
   await new Promise((r) => setTimeout(r, 2_000));
   const held = await json<{ currentStageId: string }>(await app.request(`/api/features/${feature.id}`));
@@ -3721,9 +3276,8 @@ test("a manual stage decides on the person alone, whatever else is listed", { ti
 
 
 /**
- * Chaining goes through two queued jobs (gate.evaluate, then the next
- * stage's run.execute), so it is the slowest path in the suite and needs
- * a longer window than a single run does.
+ * Chaining runs two queued jobs (gate.evaluate, run.execute), so allow a
+ * longer window.
  */
 test("each stage can run a different agent, and advancing chains the next run", { timeout: 180_000 }, async () => {
   const { project, stages } = await setupProject("Per stage agents");
@@ -3738,25 +3292,18 @@ test("each stage can run a different agent, and advancing chains the next run", 
   });
   await patchStage(stages[1]!.id, { defaultAgentProfileId: implementer.id });
 
-  // Entering stage 1 queues the designer on its own; starting it by
-  // hand as well would be the double start the busy guard refuses.
+  // Entering stage 1 queues the designer. A manual start would be refused as
+  // busy.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   const firstRun = await runByProfile(feature.id, designer.id);
   await waitForRun(firstRun.id);
   await waitForStage(feature.id, stages[1]!.id, 120_000);
 
-  // The gate passing queues the implementer automatically.
   const chained = await runByProfile(feature.id, implementer.id);
   assert.equal(chained.stageId, stages[1]!.id);
 });
 
-/**
- * A card is one conversation. A stage whose agent is the one that just
- * worked the card continues that agent's session, with the stage's own
- * instructions as the next message, and the console is told the run
- * carries on the one before it so it can draw it without a new header
- * and without the boot lines.
- */
+/** The run is marked as continuing, so the console draws no new header. */
 test("a stage on the same agent continues the card's session", { timeout: 180_000 }, async () => {
   const { project, stages } = await setupProject("Carried session");
   const feature = await createFeature(project.id, "Carried card");
@@ -3785,9 +3332,6 @@ test("a stage on the same agent continues the card's session", { timeout: 180_00
   assert.equal(second.cliSessionId, "fake-session-1", "it resumes the session the first stage left");
   assert.equal(await waitForRun(second.id), "succeeded");
 
-  // A message after that is the next line of the same conversation:
-  // the same session again, and marked so the console draws it without
-  // a run header or the boot lines.
   const reply = await json<{ run?: { id: string; cliSessionId: string | null } }>(
     await app.request(`/api/features/${feature.id}/message`, {
       method: "POST",
@@ -3817,12 +3361,7 @@ test("a stage on the same agent continues the card's session", { timeout: 180_00
   assert.equal(stageBlock?.events.some((e) => e.progress), true, "a stage's own run still shows how it started");
 });
 
-/**
- * A session is a conversation with nobody but the person, so its agent
- * waits for the next message whatever the pipeline's first stage says.
- * It used to borrow that stage's gate, and on a pipeline whose first
- * stage is automatic every message started a new run.
- */
+/** A session does not borrow the first stage's gate. */
 test("a session holds its agent open between messages, whatever the first stage's gate", { timeout: 120_000 }, async () => {
   const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
   ctx.env.BENTO_LIVE_IDLE_SEC = 20;
@@ -3854,12 +3393,6 @@ test("a session holds its agent open between messages, whatever the first stage'
   }
 });
 
-/**
- * An agent held open keeps its card busy, and the hold can be half an
- * hour. Approving the stage must not wait for that: the held agent has
- * finished its turn, so it is let go (succeeded, not stopped) and the
- * next stage's agent starts.
- */
 test("approving a stage lets go of the agent it was holding open", { timeout: 120_000 }, async () => {
   const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
   ctx.env.BENTO_LIVE_IDLE_SEC = 600;
@@ -3892,7 +3425,6 @@ test("approving a stage lets go of the agent it was holding open", { timeout: 12
   }
 });
 
-/** Polls until a live run has finished a turn and is still open. */
 async function waitForTurn(runId: string, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -3906,7 +3438,6 @@ async function waitForTurn(runId: string, timeoutMs = 30_000): Promise<void> {
   assert.fail("the run never finished a turn and waited");
 }
 
-/** Polls until the feature has a run by the given agent, however it was started. */
 async function runByProfile(featureId: string, profileId: string, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -3946,29 +3477,12 @@ test("a finished run can be resumed in the same CLI session", { timeout: 90_000 
   assert.equal(resumed.prompt, "also handle the empty case");
   assert.equal(await waitForRun(resumed.id), "succeeded");
 
-  // Newest first, so the run someone just started is never below a scroll.
   const { runs } = await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(runs.length, 2);
   assert.equal(runs[0]!.id, resumed.id, "the latest run leads the list");
 });
 
-/**
- * A phase runs an agent profile, and a profile pairs a coding agent
- * with a model. Not every pairing exists: Claude Code cannot run a GPT
- * model. Picking the tool first is what normally keeps the two in step,
- * but a model typed by hand and the API both skip that, so the pairing
- * is checked where it is stored.
- *
- * Refusing here is what keeps the failure cheap. Stored, the pairing
- * would be assigned to a phase and only fall over once a sandbox had
- * started and a run was already underway.
- */
-/**
- * Editing an agent, rather than deleting it and making another. The
- * difference is the id: stages point at an agent through it, so an
- * edit re-points every stage using that agent, and a replacement
- * leaves them all pointing at nothing.
- */
+/** A typed model and the API skip the picker, so the pairing is checked when stored. */
 test("an agent can be edited, and its stages follow it", { timeout: 60_000 }, async () => {
   const created = await json<{ id: string; name: string; model: string; extraArgs: string[] }>(
     await app.request("/api/profiles", {
@@ -3988,16 +3502,13 @@ test("an agent can be edited, and its stages follow it", { timeout: 60_000 }, as
       body: JSON.stringify(body),
     });
 
-  // A rename alone must not disturb the rest of the row. extraArgs has
-  // a default on create, and defaulting it here would empty it.
+  // A rename must not reset other fields, such as extraArgs to its default.
   const renamed = await json<{ name: string; model: string; extraArgs: string[] }>(await patch({ name: "After" }));
   assert.equal(renamed.name, "After");
   assert.equal(renamed.model, "claude-opus-5", "a rename must not move the model");
   assert.deepEqual(renamed.extraArgs, ["--verbose"], "a rename must not clear the flags");
 
-  // The pairing is checked against the merged row. Only the model is
-  // being sent, so a check reading the body alone would see no cli and
-  // wave this through.
+  // The pairing is checked against the merged row, not the body alone.
   const impossible = await patch({ model: "gpt-5-pro" });
   assert.equal(impossible.status, 400, "Claude Code still cannot run an OpenAI model");
   const stillThere = await json<{ model: string }>(await app.request(`/api/profiles`)).then((rows) =>
@@ -4005,15 +3516,12 @@ test("an agent can be edited, and its stages follow it", { timeout: 60_000 }, as
   );
   assert.equal(stillThere?.model, "claude-opus-5", "a refused edit must not be applied");
 
-  // Changing both at once is how a pairing legitimately moves.
   const moved = await json<{ cli: string; model: string }>(
     await patch({ cli: "opencode", model: "openai/gpt-5-pro" }),
   );
   assert.equal(moved.cli, "opencode");
   assert.equal(moved.model, "openai/gpt-5-pro");
 
-  // The stage still points at the same agent, which now runs something
-  // else. That is the whole reason to edit rather than replace.
   const pipeline = await json<{ stages: { id: string; defaultAgentProfileId: string | null }[] }>(
     await app.request(`/api/projects/${project.id}/pipeline`),
   );
@@ -4023,15 +3531,7 @@ test("an agent can be edited, and its stages follow it", { timeout: 60_000 }, as
   assert.equal((await patch({})).status, 400, "an empty patch is a mistake, not a no-op");
 });
 
-/**
- * The list is read by a person looking for one agent by name, so it is
- * ordered by name.
- *
- * Unordered, Postgres returns heap order, and an update rewrites the
- * row at the end of the table: editing an agent sent it to the bottom
- * of every list it appeared in, which reads as a "recently changed"
- * sort nobody asked for.
- */
+/** Unordered, an update moves the row to the end of the heap and of the list. */
 test("agents are listed alphabetically, and an edit does not move one", async () => {
   const post = (name: string) =>
     app.request("/api/profiles", {
@@ -4040,8 +3540,6 @@ test("agents are listed alphabetically, and an edit does not move one", async ()
       body: JSON.stringify({ name, cli: "claude-code", model: "claude-opus-5" }),
     });
 
-  // Created out of order, and mixed case: capitals sorting ahead of
-  // lowercase would split the list into two alphabets.
   const names = ["zz sorting Zebra", "zz sorting alpha", "zz sorting Middle"];
   const ids: Record<string, string> = {};
   for (const name of names) {
@@ -4080,17 +3578,14 @@ test("an impossible pairing of coding agent and model is refused", async () => {
   assert.equal(refused.status, 400, "Claude Code cannot run an OpenAI model");
   assert.match(((await refused.json()) as { error: string }).error, /cannot run OpenAI models/);
 
-  // Nothing was stored, so the phase cannot end up pointing at it.
   const listed = (await json<{ name: string }[]>(await app.request("/api/profiles"))).filter(
     (p) => p.name === "wrong",
   );
   assert.equal(listed.length, 0, "a refused pairing must not be stored");
 
-  // The pairing people actually run: Claude Code with an Opus model.
   const allowed = await post({ name: "opus on claude code", cli: "claude-code", model: "claude-opus-5" });
   assert.equal(allowed.status, 201, "Claude Code running Opus is the ordinary case");
 
-  // Provider naming tools reach far more, which is the point of them.
   const wide = await post({ name: "gpt on opencode", cli: "opencode", model: "openai/gpt-5-pro" });
   assert.equal(wide.status, 201, "opencode names its provider, so it reaches OpenAI");
 
@@ -4127,20 +3622,11 @@ test("an impossible pairing of coding agent and model is refused", async () => {
   const codexGateway = await post({ name: "codex gateway", cli: "codex", model: "vercel/openai/gpt-5.4" });
   assert.equal(codexGateway.status, 201, "Codex reaches Gateway with a vercel/ prefix");
 
-  // A model the catalog has not caught up with is allowed: the snapshot
-  // trails the tools, and refusing a brand new model would be worse.
+  // A model the catalog does not know yet is allowed.
   const unknown = await post({ name: "next week's model", cli: "claude-code", model: "claude-opus-9" });
   assert.equal(unknown.status, 201, "an unprovable pairing must not be refused");
 });
 
-/**
- * The point of an automatic stage: a card crosses the board on its own.
- *
- * This is the behaviour that was missing. A stage's mode was stored,
- * shown, and editable, but nothing read it, and a stage with no
- * criteria returned early rather than advancing, so a fully automatic
- * pipeline sat still while its agents ran and succeeded.
- */
 test("a card crosses an automatic pipeline with no human input", { timeout: 180_000 }, async () => {
   const { project, stages } = await setupProject("autopilot");
   const profile = await fakeProfile("autopilot agent");
@@ -4149,11 +3635,8 @@ test("a card crosses an automatic pipeline with no human input", { timeout: 180_
   }
 
   const feature = await createFeature(project.id, "walks by itself");
-  // The one human action: put it into the pipeline. Nothing after this.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
 
-  // It should reach the far end on its own, each stage running its
-  // agent and handing on when that agent finishes.
   await waitForFeatureStatus(feature.id, ["done"], 150_000);
 
   const events = await json<{ kind: string; trigger: string }[]>(
@@ -4166,10 +3649,6 @@ test("a card crosses an automatic pipeline with no human input", { timeout: 180_
   );
 });
 
-/**
- * A manual stage is a person's decision and consults no criteria, so
- * approving advances and rejecting sends the card back.
- */
 test("a manual stage waits for a person, then approve advances and reject goes back", { timeout: 120_000 }, async () => {
   const { project, stages } = await setupProject("manual gate");
   const first = stages[0]!;
@@ -4181,14 +3660,11 @@ test("a manual stage waits for a person, then approve advances and reject goes b
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   await waitForStage(feature.id, first.id);
 
-  // No agent, no criteria, and it must not wander off on its own.
   await new Promise((r) => setTimeout(r, 3_000));
   let now = await json<{ currentStageId: string }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(now.currentStageId, first.id, "a manual stage must not advance by itself");
 
-  // And it has to READ as waiting. Left active, a card whose agent has
-  // finished shows a succeeded run and looks done rather than like
-  // something that needs a person, which is what the board colours on.
+  // It must read as "gated", which is what the board colours on.
   const waiting = await waitForFeatureStatus(feature.id, ["gated"], 30_000);
   assert.equal(waiting.currentStageId, first.id);
   const gate = await json<{ checks: { detail: { message?: string } }[] }>(
@@ -4208,12 +3684,7 @@ test("a manual stage waits for a person, then approve advances and reject goes b
   assert.equal(now.currentStageId, first.id, "rejecting sends the card back a stage");
 });
 
-/**
- * An automatic stage with no agent can never finish, and nothing would
- * ask again: runs are what queue an evaluation, and the sweep only
- * revisits cards already marked gated. It has to say so rather than sit
- * there silently, which is what it used to do.
- */
+/** Nothing would evaluate the card again, so the hold must say why. */
 test("an automatic stage with no agent holds the card and says why", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("no agent");
   const first = stages[0]!;
@@ -4233,12 +3704,7 @@ test("an automatic stage with no agent holds the card and says why", { timeout: 
   );
 });
 
-/**
- * A manual stage whose agent has finished has two things to say, and
- * they are different facts: the work is done, and nobody has decided
- * yet. Said as one row it claimed the opposite of the first, reading as
- * though the run had not succeeded.
- */
+/** Two facts: the agent's work is done, and nobody has decided yet. */
 test("a finished manual stage says the agent completed and that approval is pending", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("says both");
   const profile = await fakeProfile("says-both-agent");
@@ -4263,13 +3729,7 @@ test("a finished manual stage says the agent completed and that approval is pend
   assert.match(approval.detail?.message ?? "", /Waiting for your approval/);
 });
 
-/**
- * Spend is reported, never enforced, and it has to be honest about its
- * own coverage. Bento prices nothing: it records what the CLI printed,
- * and Codex, Cursor, and opencode print nothing. A total that quietly
- * omitted those would read as a cheap project rather than an
- * unmeasured one.
- */
+/** Codex, Cursor and opencode print no cost, so the total must say what is unmeasured. */
 test("usage says how much of the spend it could not measure", { timeout: 120_000 }, async () => {
   const { project, stages } = await setupProject("spend");
   const profile = await fakeProfile("spend agent");
@@ -4287,7 +3747,6 @@ test("usage says how much of the spend it could not measure", { timeout: 120_000
     byFeature: { featureId: string; title: string; runs: number; costUsd: number | null; runsWithoutCost: number }[];
   }>(await app.request(`/api/projects/${project.id}/usage`));
   assert.ok(usage.totalRuns >= 1, "the run should be counted");
-  // The fake agent reports a cost, so this one is measured.
   assert.ok(usage.totalUsd > 0, "a reported cost should reach the total");
   assert.equal(typeof usage.runsWithoutCost, "number", "coverage is always stated, even when complete");
 
@@ -4300,20 +3759,14 @@ test("usage says how much of the spend it could not measure", { timeout: 120_000
   assert.equal(untouched.runs, 0);
   assert.equal(untouched.costUsd, null, "no runs is not the same as zero dollars");
 
-  // The board snapshot the console reads carries the same figure. A
-  // dash means nothing reported, which is not zero.
+  // The board carries the same figure. A dash means unreported, not zero.
   const board = await (await app.request(`/api/projects/${project.id}/board/plain`)).text();
   const line = board.split("\n").find((l) => l.startsWith(`feature|${feature.id}|`))!;
   const cost = line.split("|")[6]!;
   assert.match(cost, /^\d+\.\d\d$/, `expected a cost field on the board line, got ${cost}`);
 });
 
-/**
- * Spend is a bill of finished work. Judges are the gate talking to
- * itself, and a run that is still queued has not printed a figure.
- * Counting either made a fully measured card wear "$4.20+" and made
- * the project total disagree with Sessions.
- */
+/** Judge runs and runs still in flight are not spend. */
 test("usage ignores judge runs and in-flight runs", async () => {
   const { project, stages: projectStages } = await setupProject("spend-filter");
   const worker = await fakeProfile("spend-worker");
@@ -4380,12 +3833,7 @@ test("usage ignores judge runs and in-flight runs", async () => {
   assert.equal(untouched.costUsd, null);
 });
 
-/**
- * The completions chart counts a card once, at its latest completion,
- * and only while it is still done. A reopened card leaves the chart
- * the same way it leaves the Done lane, and a card finished twice is
- * one completion, not two.
- */
+/** A card counts once, at its latest completion, and only while still done. */
 test("completions count done cards once, at their latest completion", async () => {
   const { project } = await setupProject("completions");
   const now = Date.now();
@@ -4416,8 +3864,6 @@ test("completions count done cards once, at their latest completion", async () =
   for (const id of [doneNow.id, doneTwice.id, doneLongAgo.id]) {
     await ctx.db.update(features).set({ status: "done" }).where(eq(features.id, id));
   }
-  // Reopened after finishing: the done event stays in the log, but the
-  // card is active again and must not be counted.
   await ctx.db.update(features).set({ status: "active" }).where(eq(features.id, reopened.id));
 
   type Completions = {
@@ -4464,12 +3910,7 @@ test("completions count done cards once, at their latest completion", async () =
   assert.equal(bad.status, 400, "an unknown window is refused, not guessed at");
 });
 
-/**
- * The Analytics page reads one window for everything: the tiles, the
- * bars under them, the stage flow and the card table all count what
- * fell inside [from, to), so the bars sum to the tiles and a custom
- * window of two dates covers exactly those days.
- */
+/** Everything counts the window [from, to), so the bars sum to the tiles. */
 test("analytics figures cover one window, and the bars sum to the tiles", async () => {
   const { project, stages: projectStages } = await setupProject("analytics");
   const profile = await fakeProfile("analytics agent");
@@ -4510,7 +3951,6 @@ test("analytics figures cover one window, and the bars sum to the tiles", async 
   await ctx.db.insert(agentRuns).values([
     run(recent.id, "succeeded", hoursAgo(1), "1.5"),
     run(recent.id, "failed", hoursAgo(1), null),
-    // A judge's cost is nobody's spend, the rule the usage route keeps.
     run(recent.id, "succeeded", hoursAgo(1), "9", "judge"),
     run(moved.id, "succeeded", daysAgo(10), "2"),
     run(old.id, "succeeded", daysAgo(40), "4"),
@@ -4591,8 +4031,6 @@ test("analytics figures cover one window, and the bars sum to the tiles", async 
   assert.ok(days.buckets.length === 12 || days.buckets.length === 13, `${days.buckets.length} quarter day buckets`);
   assert.equal(sumOf(days, "runs"), days.totals.runs);
 
-  // A custom window of two dates, the last one included: the days
-  // around the old completion and nothing else.
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const custom = await json<Analytics>(
     await app.request(`/api/projects/${project.id}/analytics?from=${iso(daysAgo(45))}&to=${iso(daysAgo(35))}`),
@@ -4621,18 +4059,11 @@ test("webhooks are rejected without a valid signature", async () => {
     headers: { "content-type": "application/json", "x-github-event": "pull_request" },
     body: JSON.stringify({ action: "opened" }),
   });
-  // No webhook secret is configured in this test env, so the endpoint
-  // refuses rather than trusting an unsigned payload.
+  // No webhook secret is configured, so an unsigned payload is refused.
   assert.equal(res.status, 503);
 });
 
-/**
- * A project can span several repositories. Each gets its own worktree
- * inside one feature workspace, so an agent sees them side by side and a
- * cross-cutting change is still a single card.
- */
 test("a project can span several repositories", { timeout: 90_000 }, async () => {
-  // A second fixture repo alongside the first.
   const secondRepo = await mkdtemp(path.join(tmpdir(), "bento-fixture-two-"));
   await run("git", ["-C", secondRepo, "init", "-b", "main"]);
   await writeFile(path.join(secondRepo, "service.md"), "backend\n");
@@ -4676,10 +4107,7 @@ test("a project can span several repositories", { timeout: 90_000 }, async () =>
   );
   assert.equal(await waitForRun(started.id), "succeeded");
 
-  // Both repositories are checked out side by side in one workspace, on
-  // the same feature branch. With several repos the agent starts at the
-  // workspace root rather than inside any one of them, so it is the
-  // agent's job to choose which repositories to touch.
+  // With several repos the agent starts at the workspace root.
   const workspace = ctx.worktrees.workspacePath(feature.id);
   for (const name of ["web", "api"]) {
     const dir = path.join(workspace, name);
@@ -4699,13 +4127,7 @@ test("a project keeps at least one repository", { timeout: 60_000 }, async () =>
   assert.equal(res.status, 409, "removing the last repository is refused");
 });
 
-/**
- * The workspace has one directory that is not a checkout: artifacts/,
- * where agents put mockups and previews. A repository with that name
- * would collide with it, so a typed name is refused outright, and a
- * name derived from a path (or a GitHub repository actually called
- * artifacts) is suffixed the same way a duplicate is.
- */
+/** artifacts/ in the workspace is where agents put previews, not a checkout. */
 test("a repository cannot claim the artifacts directory", { timeout: 60_000 }, async () => {
   const { project } = await setupProject("Reserved name");
 
@@ -4716,8 +4138,6 @@ test("a repository cannot claim the artifacts directory", { timeout: 60_000 }, a
   });
   assert.equal(typed.status, 400, "a repository named artifacts should be refused");
 
-  // A checkout whose directory is named artifacts, the shape a GitHub
-  // repository called artifacts arrives in.
   const parent = await mkdtemp(path.join(tmpdir(), "bento-fixture-reserved-"));
   const dir = path.join(parent, "artifacts");
   await mkdir(dir);
@@ -4735,7 +4155,6 @@ test("a repository cannot claim the artifacts directory", { timeout: 60_000 }, a
   );
   assert.equal(derived.name, "artifacts-2", "a derived artifacts name should be suffixed, not claimed");
 
-  // And the same at project creation, where names settle in one batch.
   const created = await json<{ id: string }>(
     await app.request("/api/projects", {
       method: "POST",
@@ -4813,8 +4232,6 @@ test("publication transcript events arrive before a successful run is done", { t
     for (const pipeline of projectPipelines) {
       await ctx.db
         .update(stages)
-        // createPr because publishing is per stage opt in now, and this
-        // test is about the ordering of publication notes.
         .set({ organizationId: "publication-order-org", createPr: true })
         .where(eq(stages.pipelineId, pipeline.id));
     }
@@ -4879,11 +4296,8 @@ test("publication transcript events arrive before a successful run is done", { t
 });
 
 /**
- * The resolve-conflicts button end to end, minus GitHub itself: the
- * server re-reads merge state rather than trusting the button, starts
- * the card's own agent in the work conversation, marks the run
- * "rebase" so its finish republishes the branch, and refuses when
- * nothing conflicts or nothing has run.
+ * The server re-reads merge state and marks the run "rebase" so its finish
+ * republishes.
  */
 test("resolve-conflicts starts the work agent on a conflicted pull request", { timeout: 60_000 }, async () => {
   const source = await fixtureRepo("resolve-conflicts");
@@ -4915,9 +4329,7 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
       }),
     );
     await unassignStages(project.id);
-    // The same organization scaffolding the publication test builds:
-    // githubConnectionFor only consults the App for a feature that
-    // belongs to an organization with an installation.
+    // githubConnectionFor needs an organization with an installation.
     await ctx.db.insert(organization).values({
       id: "resolve-conflicts-org",
       name: "Resolve Conflicts",
@@ -4955,7 +4367,6 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
       .set({ organizationId: "resolve-conflicts-org" })
       .where(eq(agentProfiles.id, worker.id));
 
-    // Nothing published yet: there is no pull request to resolve.
     const early = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(early.status, 409);
 
@@ -4970,7 +4381,6 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
       url: "https://github.com/acme/resolve-conflicts/pull/41",
     });
 
-    // The drawer's question: which pull requests cannot merge.
     const status = await json<{ name: string; number: number; state: string }[]>(
       await app.request(`/api/features/${feature.id}/merge-status`),
     );
@@ -4978,13 +4388,10 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
     assert.equal(status[0]?.number, 41);
     assert.equal(status[0]?.state, "conflicted");
 
-    // A conflict with no conversation: there is no agent to hand it to.
     const noRun = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(noRun.status, 400);
 
-    // The card's work run, first on a runner: the server cannot push a
-    // branch it never sees, so the button refuses rather than burning a
-    // run whose resolution goes nowhere.
+    // On a runner the server cannot push the branch, so the button refuses.
     const pipeline = await json<{ stages: { id: string }[] }>(await app.request(`/api/projects/${project.id}/pipeline`));
     const [planted] = await ctx.db
       .insert(agentRuns)
@@ -5015,29 +4422,23 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
     assert.match(started.prompt, /git fetch origin main/, "the fetch step is a runnable command");
     assert.deepEqual(asked.at(-1), { owner: "acme", repo: "resolve-conflicts", prNumber: 41 });
 
-    // One card, one agent: the queued rebase run holds the lock.
     const busy = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(busy.status, 409);
     await app.request(`/api/runs/${started.id}/cancel`, { method: "POST" });
     await waitForRun(started.id);
 
-    // A stale drawer cannot start a rebase nothing needs: the server
-    // asks GitHub again, and a clean pull request refuses.
     mergeAnswer = "clean";
     const clean = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(clean.status, 409);
     assert.match(((await clean.json()) as { error: string }).error, /no merge conflicts/);
 
-    // "unknown" is not "clean": GitHub may still be computing, and the
-    // refusal must not put words in its mouth.
+    // "unknown" is not "clean": GitHub may still be computing.
     mergeAnswer = "unknown";
     const unknown = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(unknown.status, 409);
     assert.match(((await unknown.json()) as { error: string }).error, /not finished computing/);
 
-    // A pull request linked by hand writes only features.pr_number, and
-    // it must still be visible here: the fallback reads the project's
-    // repository with the mirrored number.
+    // A hand-linked pull request writes only features.pr_number.
     mergeAnswer = "conflicted";
     await ctx.db.delete(featurePullRequests).where(eq(featurePullRequests.featureId, feature.id));
     await ctx.db.update(features).set({ prNumber: 41 }).where(eq(features.id, feature.id));
@@ -5053,21 +4454,7 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
   }
 });
 
-/**
- * Publishing is the half of "the agent opens a pull request" that the
- * agent does not do. The agent commits inside the worktree; the server
- * pushes and opens the pull requests, because an agent can read
- * anything its sandbox can and a push credential in there is one prompt
- * injection from being exfiltrated.
- *
- * The push is real, against a bare repository on disk. Only the GitHub
- * API calls are faked, since those need a GitHub App installation.
- */
-/**
- * Create a pull request is a per stage choice, and choosing it without
- * a GitHub connection must say so where the person is looking: in the
- * run's transcript, naming what to configure.
- */
+/** The push is real, against a bare repository on disk. Only the GitHub API is faked. */
 test("a stage set to create a pull request says when no GitHub connection exists", { timeout: 90_000 }, async () => {
   const { project, stages: initial } = await setupProject("PR mode");
   const first = initial[0]!;
@@ -5101,7 +4488,6 @@ test("a stage set to create a pull request says when no GitHub connection exists
   );
   assert.match(transcript, /Settings, GitHub/, "and says where to fix it");
 
-  // A stage that never asked stays quiet: no note, no pull request talk.
   await patchStage(first.id, { createPr: false });
   const second = await json<{ id: string }>(
     await app.request("/api/runs", {
@@ -5115,13 +4501,7 @@ test("a stage set to create a pull request says when no GitHub connection exists
   assert.ok(!/pull request/.test(quiet), "an unset stage publishes nothing and says nothing");
 });
 
-/**
- * The agent_judge criterion: a second agent rules on the stage's work.
- * The judge is a real run on the same stage, so its reasoning lands in
- * the card's transcript; the fake agent answers VERDICT: INCOMPLETE
- * when its prompt carries JUDGE_INCOMPLETE, which the test plants
- * through the judge profile's skill.
- */
+/** The fake judge answers INCOMPLETE when its prompt carries JUDGE_INCOMPLETE. */
 test("a judge agent rules on the work before an automatic stage advances", { timeout: 180_000 }, async () => {
   const { project, stages: initial } = await setupProject("Judged pipeline");
   const first = initial[0]!;
@@ -5141,13 +4521,11 @@ test("a judge agent rules on the work before an automatic stage advances", { tim
     defaultAgentProfileId: worker.id,
     gateCriteria: [{ type: "agent_judge", agentProfileId: rejecter.id }],
   });
-  // Advancing starts the worker; its finish starts the judge; the
-  // judge's INCOMPLETE verdict holds the card where its reason shows.
+  // The worker's finish starts the judge, and INCOMPLETE holds the card.
   const feature = await createFeature(project.id, "Judge me");
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
 
-  // The card gates as soon as the judge STARTS ("reviewing the work"),
-  // so wait for the ruling itself rather than the gated status.
+  // The card gates as soon as the judge starts, so wait for the ruling.
   type Gate = { checks: { criterion: { type: string }; status: string; detail: { message?: string } }[] };
   let ruling: Gate["checks"][number] | undefined;
   const deadline = Date.now() + 120_000;
@@ -5161,8 +4539,6 @@ test("a judge agent rules on the work before an automatic stage advances", { tim
   assert.match(ruling?.detail.message ?? "", /incomplete/i);
   assert.match(ruling?.detail.message ?? "", /fake judge says no/i, "the judge's own reason reaches the card");
 
-  // A friendlier judge and a re-check: the new judge approves and the
-  // card advances on its own.
   await patchStage(first.id, {
     gateCriteria: [{ type: "agent_judge", agentProfileId: approver.id }],
   });
@@ -5171,36 +4547,24 @@ test("a judge agent rules on the work before an automatic stage advances", { tim
 });
 
 /**
- * The Create pull request button. The push mechanics are proven against
- * a real remote in "the server pushes each repository the agent
- * committed in"; this covers the route's guardrails, which are what a
- * local-mode user without a token meets first.
+ * The push itself is tested in "the server pushes each repository the agent
+ * committed in".
  */
 test("publishing on demand says what it needs before it can push", { timeout: 60_000 }, async () => {
   const { project } = await setupProject("Manual publish");
   const feature = await createFeature(project.id, "Publish me by hand");
 
-  // Still in the backlog: no branch exists to push.
   const noBranch = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
   assert.equal(noBranch.status, 409);
   assert.match(((await noBranch.json()) as { error: string }).error, /no branch yet/);
 
-  // On the board a branch exists, but this test env has no GitHub
-  // connection, and the refusal names the fix.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   const noGithub = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
   assert.equal(noGithub.status, 409);
   assert.match(((await noGithub.json()) as { error: string }).error, /Settings, GitHub/);
 });
 
-/**
- * The Create PR button on a hosted card. A sprite keeps its checkouts
- * inside the sandbox, where the server cannot mount them, so the route
- * exports the commits through the driver, the same handoff a finished
- * run uses, and pushes with the organization's App installation. The
- * push itself is proven against a real remote in "the server pushes
- * each repository the agent committed in".
- */
+/** A sprite's checkouts are exported through the driver, as a finished run's are. */
 test("publishing on demand exports the card's sandbox when the driver keeps no host worktrees", { timeout: 60_000 }, async () => {
   const checkout = await fixtureRepo("sandbox-publish");
   await run("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/acme/sandbox-publish.git"]);
@@ -5214,8 +4578,7 @@ test("publishing on demand exports the card's sandbox when the driver keeps no h
   await unassignStages(project.id);
   const [repo] = await json<{ name: string }[]>(await app.request(`/api/projects/${project.id}/repositories`));
 
-  // The connection a hosted organization actually has: an App
-  // installation, which githubConnectionFor answers before any token.
+  // An App installation, which githubConnectionFor answers before any token.
   await ctx.db.insert(organization).values({
     id: "sandbox-publish-org",
     name: "Sandbox Publish",
@@ -5248,7 +4611,6 @@ test("publishing on demand exports the card's sandbox when the driver keeps no h
     async exportRepository(handle: SandboxHandle, name: string, base: string) {
       if (exportError) throw exportError;
       exported.push(`${handle.externalId}:${handle.workdir}:${name}->${base}`);
-      // Nothing committed beyond the base, so nothing to publish.
       return null;
     },
   };
@@ -5269,7 +4631,6 @@ test("publishing on demand exports the card's sandbox when the driver keeps no h
     },
   } as unknown as NonNullable<AppContext["githubApp"]>;
   try {
-    // A card that never ran has no sandbox to read.
     const noSandbox = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
     assert.equal(noSandbox.status, 409);
     assert.match(((await noSandbox.json()) as { error: string }).error, /no sandbox yet/);
@@ -5287,8 +4648,6 @@ test("publishing on demand exports the card's sandbox when the driver keeps no h
     assert.deepEqual(await res.json(), { published: [], failures: [], rebaseRun: null });
     assert.deepEqual(exported, [`sprite-publish-test:/workspace:${repo!.name}->main`]);
 
-    // A sandbox that went away surfaces as a named failure, not a
-    // refusal to try.
     exportError = new Error("the sandbox is gone");
     const dead = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
     assert.equal(dead.status, 200);
@@ -5302,18 +4661,10 @@ test("publishing on demand exports the card's sandbox when the driver keeps no h
   }
 });
 
-/**
- * An agent used once could never be deleted, because its runs pointed
- * at it and the delete was refused. The runs go with it now: the board
- * should not fill with names nobody uses, and the cards themselves keep
- * their event log either way.
- */
 test("deleting an agent takes its runs with it", { timeout: 90_000 }, async () => {
   const { project, stages: pipelineStages } = await setupProject("Deletable agent");
   const feature = await createFeature(project.id, "Ran once");
   const profile = await fakeProfile("disposable");
-  // Advanced before the stage has an agent, so nothing auto-starts and
-  // this test owns the one run it is about to make.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   await patchStage(pipelineStages[0]!.id, { defaultAgentProfileId: profile.id });
   const run = await json<{ id: string }>(
@@ -5334,23 +4685,15 @@ test("deleting an agent takes its runs with it", { timeout: 90_000 }, async () =
   const events = await ctx.db.select().from(runEvents).where(eq(runEvents.runId, run.id));
   assert.equal(events.length, 0, "and so did its transcript");
 
-  // The stage it was assigned to is released rather than left pointing
-  // at something that no longer exists.
   const pipeline = await json<{ stages: { id: string; defaultAgentProfileId: string | null }[] }>(
     await app.request(`/api/projects/${project.id}/pipeline`),
   );
   assert.equal(pipeline.stages[0]?.defaultAgentProfileId, null);
 
-  // The card is still there, and still knows it moved.
   const history = await json<unknown[]>(await app.request(`/api/features/${feature.id}/history`));
   assert.ok(history.length > 0, "the card keeps its own history");
 });
 
-/**
- * A card was the one thing in Bento that could not be removed short of
- * deleting the organization, so the first card anybody makes, which the
- * README tells them to make, was permanent.
- */
 test("a card created by mistake can be deleted, and a repeat answers 404", async () => {
   const { project } = await setupProject("Deletable card");
   const feature = await createFeature(project.id, "Typo in the tilte");
@@ -5363,19 +4706,11 @@ test("a card created by mistake can be deleted, and a repeat answers 404", async
   assert.ok(!listed.some((f) => f.id === feature.id), "it is off the board, not filtered out of one view");
   assert.equal((await app.request(`/api/features/${feature.id}`)).status, 404);
 
-  // 404 rather than success on a repeat, for the reason the profiles
-  // delete already writes down: answering the same thing to "deleted it
-  // already" and to "that is not yours" is what keeps the route from
-  // confirming which ids exist.
+  // 404 on a repeat, so the route does not confirm which ids exist.
   const again = await app.request(`/api/features/${feature.id}`, { method: "DELETE" });
   assert.equal(again.status, 404);
 });
 
-/**
- * A sprite row on a server with no sprite driver cannot be deleted.
- * The card stays, and the answer does not ask for a retry that will
- * throw the same way.
- */
 test("deleting a card whose driver is not configured does not ask for a retry", async () => {
   const { project } = await setupProject("Delete missing driver");
   const feature = await createFeature(project.id, "Sprite leftover");
@@ -5396,11 +4731,7 @@ test("deleting a card whose driver is not configured does not ask for a retry", 
   assert.equal((await app.request(`/api/features/${feature.id}`)).status, 200, "the card stays");
 });
 
-/**
- * File transfer failures are 503 because the next attempt can work.
- * A missing driver will not, so the client gets the refusal it used
- * to stop on.
- */
+/** Transfer failures are 503 because a retry can work. A missing driver is not. */
 test("attaching a file is refused when this server has no driver for the sandbox", async () => {
   const { project, stages } = await setupProject("Attach missing driver");
   const feature = await createFeature(project.id, "Attach");
@@ -5437,9 +4768,8 @@ test("attaching a file is refused when this server has no driver for the sandbox
 });
 
 /**
- * Rows stored as docker are driven by local-process on this server, so
- * the 501 names that driver. A sprite row with no sprite driver is a
- * missing driver, not a driver that cannot restore.
+ * Rows stored as docker are driven by local-process here, so the 501 names
+ * that driver.
  */
 test("rollback names the driver that was asked, and a missing driver is not unsupported rollback", async () => {
   const { project, stages } = await setupProject("Rollback driver");
@@ -5522,19 +4852,10 @@ test("tools treats a non-uuid projectId as no project and does not error", async
   assert.deepEqual(await unknown.json(), plainBody, "an unknown project uses the default driver");
 });
 
-/**
- * The delete this feature exists for: a card that has actually run.
- *
- * Its sandbox is a machine somebody is billed for, so the row cannot go
- * without the machine going first, and the branch is the only copy of
- * the work, so the machine cannot take that with it.
- */
 test("deleting a worked card takes its runs, transcript and sandbox, and leaves the branch", { timeout: 90_000 }, async () => {
   const { project, stages: pipelineStages } = await setupProject("Deletable worked card");
   const feature = await createFeature(project.id, "Ran before it went");
   const profile = await fakeProfile("worked-then-deleted");
-  // Advanced before the stage has an agent, so nothing auto-starts and
-  // this test owns the one run it is about to make.
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   await patchStage(pipelineStages[0]!.id, { defaultAgentProfileId: profile.id });
   const started = await json<{ id: string }>(
@@ -5550,8 +4871,7 @@ test("deleting a worked card takes its runs, transcript and sandbox, and leaves 
   const [sandboxRow] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, feature.id));
   assert.ok(sandboxRow, "the run left a sandbox row, which is the thing the delete has to clean up");
 
-  // This route is the first caller of driver.destroy in the product, so
-  // the test watches the call rather than trusting the status code.
+  // Watches the driver.destroy call instead of trusting the status code.
   const destroyed: SandboxHandle[] = [];
   const realDestroy = ctx.drivers.default.destroy.bind(ctx.drivers.default);
   ctx.drivers.default.destroy = async (handle: SandboxHandle) => {
@@ -5579,32 +4899,25 @@ test("deleting a worked card takes its runs, transcript and sandbox, and leaves 
   );
   assert.equal((await ctx.db.select().from(featureEvents).where(eq(featureEvents.featureId, feature.id))).length, 0);
   assert.equal((await ctx.db.select().from(sandboxes).where(eq(sandboxes.id, sandboxRow!.id))).length, 0);
-  // The check the investigation proposed for a machine gone adrift: a
-  // sandbox row whose card is gone is one nothing in the product can
-  // name again, and it would still be billing.
+  // A sandbox row without its card could never be found and would keep
+  // billing.
   const orphans = await ctx.db
     .select()
     .from(sandboxes)
     .where(and(eq(sandboxes.projectId, project.id), isNull(sandboxes.featureId)));
   assert.equal(orphans.length, 0, "no sandbox row is left pointing at nothing");
 
-  // The promise the whole feature rests on: the work is the user's.
   const branches = await run("git", ["-C", repoDir, "branch", "--list", branchName]);
   assert.ok(branches.stdout.trim(), `the branch ${branchName} survives the card`);
 });
 
-/**
- * Refused rather than "cancel the agent and then delete": a delete that
- * also silently kills a running agent is a lot of consequence behind
- * one button.
- */
+/** Refused: a delete must not silently kill a running agent. */
 test("a card an agent is working cannot be deleted", async () => {
   const { project, stages: pipelineStages } = await setupProject("Busy card");
   const feature = await createFeature(project.id, "Being worked right now");
   const profile = await fakeProfile("still-going");
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  // A run row rather than a live agent: the refusal is about the row's
-  // status, and a real fake agent would finish while the test read it.
+  // A run row, not a live agent: the refusal reads the row's status.
   const [working] = await ctx.db
     .insert(agentRuns)
     .values({
@@ -5619,28 +4932,20 @@ test("a card an agent is working cannot be deleted", async () => {
 
   const refused = await app.request(`/api/features/${feature.id}`, { method: "DELETE" });
   assert.equal(refused.status, 409);
-  // Its own sentence, not CARD_BUSY: "wait for it to finish" is advice
-  // about starting a second run, and waiting does not delete a card.
+  // Its own sentence, not CARD_BUSY.
   assert.equal(((await refused.json()) as { error: string }).error, CARD_BUSY_DELETE);
   assert.equal((await app.request(`/api/features/${feature.id}`)).status, 200, "the card is where it was");
   assert.equal((await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, working!.id))).length, 1);
 
-  // Queued counts as working too, which is what keeps a run.execute job
-  // from ever naming a run a delete has removed.
+  // Queued counts as working, so run.execute never names a deleted run.
   await ctx.db.update(agentRuns).set({ status: "queued" }).where(eq(agentRuns.id, working!.id));
   assert.equal((await app.request(`/api/features/${feature.id}`, { method: "DELETE" })).status, 409);
 
-  // Finished, and the card goes.
   await ctx.db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.id, working!.id));
   assert.equal((await app.request(`/api/features/${feature.id}`, { method: "DELETE" })).status, 200);
 });
 
-/**
- * The ordering that makes this feature safe, from the failing side. A
- * destroyed machine with its card still on the board is a retry; a
- * deleted card with its machine still running is a billed sandbox no
- * query in the product can find.
- */
+/** A deleted card with a running machine would bill with nothing to find it. */
 test("a sandbox that will not die keeps its card", async () => {
   const { project } = await setupProject("Stubborn sandbox");
   const feature = await createFeature(project.id, "Has a machine that argues");
@@ -5673,11 +4978,7 @@ test("a sandbox that will not die keeps its card", async () => {
   assert.equal(rows.length, 1, "and the row still points at the machine, so a retry can find it");
 });
 
-/**
- * The other side of the race the delete opens. A start that blocks on
- * the delete's row lock wakes up to a card that is gone, and the runs
- * insert would die on its foreign key as an unhandled 500.
- */
+/** A start blocked on the delete's row lock wakes to a card that is gone. */
 test("starting a run on a card that was deleted answers gone, not a foreign key error", async () => {
   const { project, stages: pipelineStages } = await setupProject("Gone card");
   const feature = await createFeature(project.id, "Deleted mid start");
@@ -5693,7 +4994,6 @@ test("starting a run on a card that was deleted answers gone, not a foreign key 
   });
   assert.equal(outcome, "gone");
 
-  // And every door that starts a run says so rather than throwing.
   const created = await app.request("/api/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -5708,17 +5008,7 @@ test("starting a run on a card that was deleted answers gone, not a foreign key 
   assert.equal(message.status, 404);
 });
 
-/**
- * Sharing carries the login of the machine the SERVER runs on into each
- * sandbox, so a containerised server has nothing to offer however its
- * sandboxes run. The console reads this to hide the control rather than
- * show one that can only report failure.
- *
- * The route and this test share `runsInContainer`, so a host process
- * still has to stay visible and a container still has to stay hidden.
- * Hard-asserting true failed inside Docker (/.dockerenv) even though
- * the route was right.
- */
+/** Uses `runsInContainer`, as the route does, so this holds inside Docker too. */
 test("the settings route says whether a machine login can be shared", { timeout: 60_000 }, async () => {
   const settings = await json<{ canShareMachineLogin: boolean }>(await app.request("/api/settings"));
   assert.equal(typeof settings.canShareMachineLogin, "boolean", "the console gets an answer, not undefined");
@@ -5732,12 +5022,6 @@ test("the settings route says whether a machine login can be shared", { timeout:
   );
 });
 
-/**
- * The identity on agent commits had no home in the product: a server in
- * a container has no git config to read, so every commit arrived as the
- * sandbox image's placeholder and the only fix was an env var set
- * before boot.
- */
 test("the commit identity can be set from the settings route", { timeout: 60_000 }, async () => {
   const before = await json<{ gitIdentity: { name: string } | null }>(await app.request("/api/settings"));
   void before;
@@ -5755,15 +5039,12 @@ test("the commit identity can be set from the settings route", { timeout: 60_000
   assert.equal(after.gitAuthorName, "Ada Lovelace");
   assert.equal(after.gitAuthorEmail, "ada@example.com");
 
-  // What a commit would say, resolved through the same path a run uses.
   const identity = await gitIdentityEnv(ctx);
   assert.equal(identity.GIT_AUTHOR_NAME, "Ada Lovelace");
   assert.equal(identity.GIT_AUTHOR_EMAIL, "ada@example.com");
   assert.equal(identity.GIT_COMMITTER_NAME, "Ada Lovelace", "the committer is set too, not just the author");
 
-  // The setting is the only thing that sets this. The environment used
-  // to outrank it, which left the console showing a field that changed
-  // nothing while the real value lived somewhere it could not edit.
+  // The setting alone decides. The environment must not outrank it.
   process.env.GIT_AUTHOR_NAME = "CI Runner";
   process.env.GIT_AUTHOR_EMAIL = "ci@example.com";
   try {
@@ -5775,7 +5056,6 @@ test("the commit identity can be set from the settings route", { timeout: 60_000
     delete process.env.GIT_AUTHOR_EMAIL;
   }
 
-  // Blank clears it rather than storing an empty author.
   await app.request("/api/settings", {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -5785,17 +5065,11 @@ test("the commit identity can be set from the settings route", { timeout: 60_000
   assert.equal(cleared.gitAuthorName, "");
 });
 
-/**
- * Reordering is one request carrying the whole sequence, because
- * positions have to stay unique and contiguous: "this one is third now"
- * leaves the server guessing what happened to the one that was.
- */
+/** Reordering carries the whole sequence: positions stay unique and contiguous. */
 test("stages can be reordered, and a partial order is refused", { timeout: 60_000 }, async () => {
   const { project, stages: original } = await setupProject("Reordering");
   const pipeline = await json<{ id: string }>(await app.request(`/api/projects/${project.id}/pipeline`));
 
-  // Last to first, the move somebody makes when a review step turns out
-  // to belong at the start.
   const moved = [original.at(-1)!.id, ...original.slice(0, -1).map((s) => s.id)];
   const ok = await app.request("/api/stages/reorder", {
     method: "POST",
@@ -5810,8 +5084,6 @@ test("stages can be reordered, and a partial order is refused", { timeout: 60_00
   assert.deepEqual(after.stages.map((s) => s.id), moved, "the pipeline reads back in the new order");
   assert.deepEqual(after.stages.map((s) => s.position), moved.map((_, i) => i), "positions stay contiguous");
 
-  // A list missing a stage would leave that stage holding a position
-  // this request is handing to somebody else.
   const partial = await app.request("/api/stages/reorder", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -5825,18 +5097,13 @@ test("stages can be reordered, and a partial order is refused", { timeout: 60_00
   });
   assert.equal(repeated.status, 400, "the same stage twice is not an order");
 
-  // The refusals changed nothing.
   const unchanged = await json<{ stages: { id: string }[] }>(
     await app.request(`/api/projects/${project.id}/pipeline`),
   );
   assert.deepEqual(unchanged.stages.map((s) => s.id), moved);
 });
 
-/**
- * A pipeline is weeks of tuning. Exported and imported it moves to the
- * next project, or into the repository beside the code it describes,
- * instead of being clicked together again.
- */
+/** Export and import carry a pipeline to another project. */
 test("a pipeline exports to YAML and imports into another project", { timeout: 90_000 }, async () => {
   const source = await setupProject("Exporter");
   const agent = await fakeProfile("Pipeline Reviewer");
@@ -5844,7 +5111,6 @@ test("a pipeline exports to YAML and imports into another project", { timeout: 9
     defaultAgentProfileId: agent.id,
     gateType: "auto",
     gateCriteria: [{ type: "checks_pass" }],
-    // Off, against the seeded default, so the round trip has to carry it.
     createPr: false,
   });
   const [repo] = await json<{ id: string }[]>(
@@ -5862,8 +5128,6 @@ test("a pipeline exports to YAML and imports into another project", { timeout: 9
   assert.match(yaml, /agent: Pipeline Reviewer/);
   assert.match(yaml, /setup: npm ci/);
 
-  // Into a second project, whose repository happens to have the same
-  // name, so the commands land too.
   const target = await setupProject("Importer");
   const applied = await app.request(`/api/projects/${target.project.id}/pipeline/import`, {
     method: "POST",
@@ -5891,12 +5155,7 @@ test("a pipeline exports to YAML and imports into another project", { timeout: 9
   assert.equal(targetRepos[0]?.testCommand, "npm test");
 });
 
-/**
- * A hand written pipeline file that never mentions createPr must not
- * change a stage's choice when it is imported again. Omitted used to
- * mean off and now the column default is on, so a file kept beside the
- * code from before would otherwise switch every matched stage on.
- */
+/** The column default is on, but an omitted createPr must change nothing. */
 test("re-importing a file without createPr keeps each stage's choice", { timeout: 90_000 }, async () => {
   const { project, stages: seeded } = await setupProject("Keeps PR choice");
   const plan = seeded.find((s) => s.slug === "engineering-requirements")!;
@@ -5926,10 +5185,6 @@ test("re-importing a file without createPr keeps each stage's choice", { timeout
   assert.equal(flags["release-notes"], true, "a stage new to the project gets the default");
 });
 
-/**
- * An import that would strand cards is refused whole. Half an import is
- * worse than none: the board would be left in a shape nobody chose.
- */
 test("an import that would delete an occupied stage is refused", { timeout: 90_000 }, async () => {
   const { project, stages: seeded } = await setupProject("Occupied");
   const feature = await createFeature(project.id, "Sitting in a stage");
@@ -5945,16 +5200,10 @@ test("an import that would delete an occupied stage is refused", { timeout: 90_0
   assert.match(body.error, new RegExp(seeded[0]!.name));
   assert.match(body.error, /1 card is sitting in it/);
 
-  // Nothing was written: the pipeline is exactly as it was.
   const after = await json<{ stages: { id: string }[] }>(await app.request(`/api/projects/${project.id}/pipeline`));
   assert.equal(after.stages.length, seeded.length);
 });
 
-/**
- * Named agents move as a file of their own, without the stages. Matched
- * by name, so importing twice edits rather than duplicating, and a
- * pairing the form would refuse is refused here too.
- */
 test("agents export to YAML and import updates by name", { timeout: 90_000 }, async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/profiles", {
@@ -6020,10 +5269,6 @@ agents:
   assert.ok(!listed.some((p) => p.name === "Impossible Pair"));
 });
 
-/**
- * A new project arrives ready to run. Empty lanes and no agents meant
- * job titles to invent before anything could move.
- */
 test("a new project comes with an agent on every stage", { timeout: 60_000 }, async () => {
   const project = await json<{ id: string }>(
     await app.request("/api/projects", {
@@ -6040,20 +5285,15 @@ test("a new project comes with an agent on every stage", { timeout: 60_000 }, as
     assert.ok(stage.defaultAgentProfileId, `${stage.name} should arrive with an agent`);
   }
 
-  // Every stage publishes without anyone finding the setting first.
   for (const stage of pipeline.stages) {
     assert.equal(stage.createPr, true, `${stage.slug} should open a pull request by default`);
   }
 
-  // The agents for stages the default pipeline leaves out are still
-  // there, ready for a team that adds the stage back.
   const before = await json<{ id: string; name: string }[]>(await app.request("/api/profiles"));
   for (const name of ["Product Manager", "Product Designer", "QA Engineer"]) {
     assert.ok(before.some((profile) => profile.name === name), `${name} should be seeded`);
   }
 
-  // A second project reuses them rather than making a second set of the
-  // same names.
   const second = await json<{ id: string }>(
     await app.request("/api/projects", {
       method: "POST",
@@ -6069,12 +5309,7 @@ test("a new project comes with an agent on every stage", { timeout: 60_000 }, as
   assert.ok(secondPipeline.stages[0]?.defaultAgentProfileId);
 });
 
-/**
- * A sandbox carries git and the agent CLIs and no language runtime, so
- * a project's toolchain arrives through its repository's setup command.
- * It has to actually run, and it has to run once: paying a cold install
- * on every stage would make a five stage pipeline five installs.
- */
+/** A sandbox has no language runtime. The setup command installs it, once. */
 test("a repository's setup command runs before the agent, once per sandbox", { timeout: 120_000 }, async () => {
   const checkout = await fixtureRepo("setup-command");
   const project = await json<{ id: string }>(
@@ -6089,7 +5324,6 @@ test("a repository's setup command runs before the agent, once per sandbox", { t
   const patched = await app.request(`/api/projects/${project.id}/repositories/${repo!.id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
-    // Appends, so a second run would be visible as a second line.
     body: JSON.stringify({ setupCommand: "printf 'ran\\n' >> setup-log.txt", testCommand: "true" }),
   });
   assert.equal(patched.status, 200);
@@ -6114,8 +5348,6 @@ test("a repository's setup command runs before the agent, once per sandbox", { t
   const logPath = path.join(ctx.worktrees.worktreePath(feature.id, repoNameOf(checkout)), "setup-log.txt");
   assert.equal(await readFile(logPath, "utf8"), "ran\n", "the command really ran, in the checkout");
 
-  // A second run on the same card reuses the sandbox, so the install is
-  // not paid again.
   const second = await json<{ id: string }>(
     await app.request("/api/runs", {
       method: "POST",
@@ -6213,12 +5445,7 @@ test("a build-only setup command is deferred to agent checks", { timeout: 120_00
   } finally { spy.mock.restore(); }
 });
 
-/**
- * The stage write-ups are how one stage's output reaches the next, so
- * they are committed on the branch. That is no reason to put six
- * generated markdown files in front of a reviewer, so the pushed head
- * takes them back out, and a setting puts them back.
- */
+/** Write-ups stay on the local branch for the next stage to read. */
 test("stage write-ups stay on the branch but out of the pull request", { timeout: 90_000 }, async () => {
   const bare = await mkdtemp(path.join(tmpdir(), "bento-notes-remote-"));
   await run("git", ["-C", bare, "init", "--bare", "-b", "main"]);
@@ -6257,19 +5484,15 @@ test("stage write-ups stay on the branch but out of the pull request", { timeout
   );
   assert.deepEqual(failures, []);
 
-  // The code is on the remote branch and the write-up is not.
   const files = await run("git", ["-C", bare, "ls-tree", "-r", "--name-only", branch]);
   assert.match(files.stdout, /src\.js/, "the change itself is pushed");
   assert.doesNotMatch(files.stdout, /docs\/bento/, "the stage write-up is not in the pull request");
-  // Still in the branch's history, for anyone who goes looking.
   const history = await run("git", ["-C", bare, "log", "--name-only", "--format=", branch]);
   assert.match(history.stdout, /docs\/bento\/design\.md/, "the write-up is still in the history");
 
-  // The local branch is untouched: the next stage reads the file.
   const local = await run("git", ["-C", work, "ls-tree", "-r", "--name-only", branch]);
   assert.match(local.stdout, /docs\/bento\/design\.md/, "the worktree keeps the write-up");
 
-  // With the setting on, they ride along.
   await publishFeatureBranches(
     ctx.db,
     publisher,
@@ -6280,19 +5503,13 @@ test("stage write-ups stay on the branch but out of the pull request", { timeout
   assert.match(withNotes.stdout, /docs\/bento\/design\.md/, "the setting puts them back");
 });
 
-/** The directory name a checkout gets inside a feature's workspace. */
 function repoNameOf(checkout: string): string {
   return checkout.replace(/\/+$/, "").split("/").pop()!;
 }
 
-/**
- * Publishing refused with "no GitHub remote is linked" on projects
- * added by path, because nothing ever asked the checkout where it came
- * from. It knows: the URL is in its own config.
- */
 test("a repository added by path keeps the GitHub remote its checkout has", { timeout: 60_000 }, async () => {
   const checkout = await fixtureRepo("has-origin");
-  // The ssh form, to prove both spellings land as one canonical URL.
+  // The ssh form, to prove both spellings become one canonical URL.
   await run("git", ["-C", checkout, "remote", "add", "origin", "git@github.com:acme/has-origin.git"]);
 
   const project = await json<{ id: string; repoUrl: string | null }>(
@@ -6310,13 +5527,7 @@ test("a repository added by path keeps the GitHub remote its checkout has", { ti
   assert.equal(rows[0]?.repoUrl, "https://github.com/acme/has-origin");
 });
 
-/**
- * Every repository was recorded against `main` unless a caller said
- * otherwise, and no surface asked. A checkout whose trunk is `master`
- * then failed its first provision with "Could not refresh origin/main".
- * The checkout knows its own default, so a blank base branch asks it;
- * a named one is checked against it while someone is still looking.
- */
+/** A blank base branch asks the checkout. A named one is checked against it. */
 test("a repository's base branch comes from its checkout unless one is named", { timeout: 60_000 }, async () => {
   const checkout = await fixtureRepo("master-trunk");
   await run("git", ["-C", checkout, "branch", "-m", "main", "master"]);
@@ -6382,8 +5593,6 @@ test("a repository stored without a remote is linked the next time it publishes"
     }),
   );
   await unassignStages(project.id);
-  // Nothing to find at the time it was added, which is the state every
-  // project created before this existed is in.
   assert.equal(project.repoUrl, null);
 
   await run("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/acme/backfill.git"]);
@@ -6391,7 +5600,6 @@ test("a repository stored without a remote is linked the next time it publishes"
   const linked = await linkGitHubRemotes(ctx.db, stored);
   assert.equal(linked[0]?.repoUrl, "https://github.com/acme/backfill");
 
-  // Remembered, so gate criteria and hosted clones see the same link.
   const reread = await ctx.db.select().from(repositories).where(eq(repositories.projectId, project.id));
   assert.equal(reread[0]?.repoUrl, "https://github.com/acme/backfill");
 });
@@ -6434,12 +5642,10 @@ test("the server pushes each repository the agent committed in", { timeout: 90_0
     "-C", work, "-c", "user.email=test@bento.dev", "-c", "user.name=test", "commit", "-qm", "agent work",
   ]);
 
-  // A second repository the agent did not touch, which must not get an
-  // empty pull request of its own.
+  // An untouched repository must not get an empty pull request.
   const untouched = await fixtureRepo("untouched");
 
-  // The agent-controlled origin is deliberately hostile. Publishing is
-  // given the trusted transport separately and must never consult it.
+  // The agent-controlled origin is hostile. Publishing must never consult it.
   await run("git", ["-C", work, "remote", "add", "origin", "https://attacker.invalid/steal-token.git"]);
   await run("git", ["-C", untouched, "remote", "add", "origin", "https://attacker.invalid/steal-token.git"]);
 
@@ -6469,19 +5675,13 @@ test("the server pushes each repository the agent committed in", { timeout: 90_0
 
   assert.deepEqual(failures, [], "the push should succeed against a real remote");
   assert.deepEqual(published.map((p) => p.name), ["worked-in"]);
-  // The repository the agent never committed in is skipped before any
-  // push: an empty pull request per stage per repository would bury the
-  // real ones.
   assert.deepEqual(asked, ["worked-in:feature/publish-me->main"]);
 
-  // The branch is really on the remote, with the agent's commit on it.
   const remoteBranches = await run("git", ["-C", bare, "branch", "--list", branch]);
   assert.match(remoteBranches.stdout, /feature\/publish-me/, "the feature branch reached the remote");
   const remoteFile = await run("git", ["-C", bare, "show", `${branch}:done.md`]);
   assert.match(remoteFile.stdout, /the agent's work/);
 
-  // One row per repository, and running the same stage again updates it
-  // rather than opening a second pull request.
   const rows = await ctx.db.select().from(featurePullRequests).where(eq(featurePullRequests.featureId, feature.id));
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.number, 42);
@@ -6497,7 +5697,6 @@ test("the server pushes each repository the agent committed in", { timeout: 90_0
     .where(eq(featurePullRequests.featureId, feature.id));
   assert.equal(afterSecond.length, 1, "a second stage reuses the pull request rather than opening another");
 
-  // The feature's own pr_number mirrors the first repository's.
   const [mirrored] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
   assert.equal(mirrored?.prNumber, 42);
 });
@@ -6538,7 +5737,6 @@ test("a card's first push is its lease even when GitHub refused the pull request
   const [saved] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
   assert.deepEqual(saved?.pushedHeads, { [branch]: { "https://github.com/acme/app": pushed } });
 
-  // Somebody else's commit onto the branch, then more agent work.
   const theirs = await mkdtemp(path.join(tmpdir(), "bento-theirs-"));
   await run("git", ["clone", "-q", "--branch", branch, bare, theirs]);
   await writeFile(path.join(theirs, "review.md"), "review fix\n");
@@ -6586,8 +5784,6 @@ test("a branch the agent pushed itself is published over, because Bento's commit
   const first = await publishFeatureBranches(ctx.db, github, plan, { remoteUrl: () => bare });
   assert.deepEqual(first.failures, []);
 
-  // The person asks the agent to push: it pushes its branch from the
-  // sandbox, then keeps working.
   await commit("second.md");
   await run("git", ["-C", work, "push", "-q", bare, branch]);
   await commit("third.md");
@@ -6639,13 +5835,10 @@ test("a card that already has a pull request gets each follow-up commit pushed t
   };
   const remoteHead = async () => (await run("git", ["-C", bare, "rev-parse", "--verify", "-q", branch]).catch(() => ({ stdout: "" }))).stdout.trim();
 
-  // No pull request yet (a session nobody pressed Create PR on): the
-  // commit stays where it is.
   await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
   assert.equal(await remoteHead(), "", "nothing is opened for a card without a pull request");
   assert.deepEqual(said, []);
 
-  // The person presses Create PR.
   const opened = await publishFeatureBranches(ctx.db, github, {
     featureId: feature.id,
     featureTitle: "Follow-up push",
@@ -6654,14 +5847,12 @@ test("a card that already has a pull request gets each follow-up commit pushed t
   }, { remoteUrl: () => bare });
   assert.deepEqual(opened.failures, []);
 
-  // The agent commits a follow-up, and its turn ends.
   await commit("second.md");
   const head = (await run("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
   await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
   assert.equal(await remoteHead(), head, "the follow-up commit is on the pull request's branch");
   assert.deepEqual(said, ["Pushed the new commits to pull request #15: https://github.com/acme/app/pull/15"]);
 
-  // A turn that committed nothing says nothing.
   await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
   assert.equal(said.length, 1, "nothing new, nothing said");
 });
@@ -6715,10 +5906,6 @@ test("publish succeeds when the feature branch forked before main moved forward"
   assert.deepEqual(published.map((p) => p.name), ["app"]);
 });
 
-/**
- * The rule an agent must never break, enforced where it cannot be
- * talked out of it. The prompt says so too, but a prompt is a request.
- */
 test("publishing refuses to push to a protected branch", { timeout: 60_000 }, async () => {
   const work = await fixtureRepo("protected");
   const { project } = await setupProject("Protected");
@@ -6753,20 +5940,11 @@ test("publishing refuses to push to a protected branch", { timeout: 60_000 }, as
   assert.equal(pushed, false, "it refuses before asking for a credential, let alone using one");
 });
 
-/**
- * A repository connected before its first commit has no branches at
- * all, and one whose default branch was renamed no longer has the name
- * Bento recorded. Both reach git as "fatal: Remote branch main not
- * found in upstream origin", wrapped in a command line and a temporary
- * path nobody typed, which is the whole reason a run failed and told
- * the person nothing they could act on.
- */
+/** git says "Remote branch main not found", which must be reported in plain words. */
 test("a base branch the remote does not have is reported in words", { timeout: 60_000 }, async () => {
   const bare = await mkdtemp(path.join(tmpdir(), "bento-no-main-remote-"));
   await run("git", ["-C", bare, "init", "--bare", "-b", "trunk"]);
   const work = await fixtureRepo("no-main");
-  // The remote carries the same history under another name, which is
-  // what a rename leaves behind.
   await run("git", ["-C", work, "push", "-q", bare, "main:trunk"]);
 
   const branch = "feature/no-base";
@@ -6811,7 +5989,6 @@ test("a base branch the remote does not have is reported in words", { timeout: 6
   );
 });
 
-/** A throwaway git repository, for tests that need several. */
 async function fixtureRepo(label: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), `bento-fixture-${label}-`));
   await run("git", ["-C", dir, "init", "-b", "main"]);
@@ -6821,14 +5998,7 @@ async function fixtureRepo(label: string): Promise<string> {
   return dir;
 }
 
-/**
- * A path typed with a leading `~` used to be stored exactly as typed.
- * Only a shell expands tildes, so provisioning later stat'd a directory
- * literally named `~` and every run on that project died with
- * "repository path ~/... does not exist on the machine running the
- * server". The TUI expanded before sending; the console did not, and
- * nothing between them did either.
- */
+/** Only a shell expands `~`, so the server must store the expanded path. */
 test("a repository path is stored expanded, not with the tilde as typed", { timeout: 60_000 }, async () => {
   const checkout = await fixtureRepo("tilde");
   mock.method(os, "homedir", () => path.dirname(checkout));
@@ -6847,9 +6017,7 @@ test("a repository path is stored expanded, not with the tilde as typed", { time
     );
     assert.equal(repo?.localPath, checkout, "the repository stores a path the filesystem can find");
 
-    // The second door in resolves the same path before checking whether
-    // it is already connected. A duplicate would create two .git mounts
-    // for one Docker sandbox and make the first run fail.
+    // A duplicate would create two .git mounts for one Docker sandbox.
     const duplicate = await app.request(`/api/projects/${project.id}/repositories`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -6903,13 +6071,7 @@ test("project creation refuses the same checkout twice", { timeout: 60_000 }, as
   assert.match((await response.json() as { error: string }).error, /same repository/);
 });
 
-/**
- * Expanding a tilde is only right when the server shares a home with
- * the person typing. Inside a container `~` is /root, so expanding
- * quietly would store /root/projects/app: still wrong, and now naming a
- * directory nobody typed. A path that resolves to nothing is refused
- * while the field is still on screen.
- */
+/** Inside a container `~` is /root, so a path that resolves to nothing is refused. */
 test("a checkout path that resolves to nothing is refused at once", { timeout: 60_000 }, async () => {
   const elsewhere = await mkdtemp(path.join(tmpdir(), "bento-not-home-"));
   mock.method(os, "homedir", () => elsewhere);
@@ -6924,8 +6086,7 @@ test("a checkout path that resolves to nothing is refused at once", { timeout: 6
     assert.match(error, /home/, "the refusal names the home the server actually has");
     assert.match(error, /~\/projects\/absent/, "and the path as it was typed");
 
-    // A relative path is refused for the same reason: nothing here
-    // should be resolved against whatever directory the server started in.
+    // Relative paths are refused: nothing resolves against the server's cwd.
     const relative = await app.request("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -6953,15 +6114,6 @@ const repoNames = async (projectId: string) =>
     (r) => [r.name, r.position] as const,
   );
 
-/**
- * Removing a repository used to leave two kinds of wreckage behind.
- *
- * Positions kept the hole, while a later add took the row count as its
- * position, so the new repository landed on one already in use and the
- * workspace order came down to whatever the database returned. And the
- * project's own repository columns went on naming the removed one, so a
- * GitHub gate reported on a repository the project no longer spanned.
- */
 test("removing a repository renumbers the rest and re-points the project", { timeout: 90_000 }, async () => {
   const [second, third, fourth] = await Promise.all([fixtureRepo("b"), fixtureRepo("c"), fixtureRepo("d")]);
   const project = await json<{ id: string }>(
@@ -6999,8 +6151,6 @@ test("removing a repository renumbers the rest and re-points the project", { tim
     ["four", 2],
   ], "the added repository takes a position no other holds");
 
-  // The project's localPath, repoUrl and defaultBranch mirror the first
-  // repository, so dropping the first has to move them to the new one.
   await app.request(`/api/projects/${project.id}/repositories/${await idOf(0)}`, { method: "DELETE" });
   const after = await json<{ localPath: string }>(await app.request(`/api/projects/${project.id}`));
   assert.equal(after.localPath, third, "the project points at the repository that is now first");
@@ -7011,12 +6161,6 @@ test("removing a repository renumbers the rest and re-points the project", { tim
   assert.equal(twice.status, 409, "the last one is still refused");
 });
 
-/**
- * A workspace is built once and reused for the life of the feature, so
- * a repository removed from the project stayed checked out inside it and
- * every later agent could still read and write that repository. Removing
- * one has to actually take it away.
- */
 test("a repository removed from a project leaves the feature workspace", { timeout: 120_000 }, async () => {
   const second = await fixtureRepo("leaving");
   const project = await json<{ id: string }>(
@@ -7065,23 +6209,16 @@ test("a repository removed from a project leaves the feature workspace", { timeo
 
   await runOnce();
   assert.deepEqual(await checkedOut(), ["kept"], "the removed repository is no longer mounted for the agent");
-  // Its worktree is disowned, not merely unlinked, or git would refuse
-  // to check that branch out anywhere else.
+  // The worktree is pruned, or git would refuse the branch elsewhere.
   const listed = await run("git", ["-C", second, "worktree", "list"]);
   assert.doesNotMatch(listed.stdout, new RegExp(feature.id), "git no longer lists a worktree for the feature");
 });
 
-/**
- * The middle deployment option: the server holds the board, but agents
- * execute on someone's machine. Runs marked for a runner are never
- * queued to the server's own worker; a runner claims them, streams
- * events back, and reports the outcome, which then drives the gate.
- */
+/** Runs marked for a runner are never queued to the server's own worker. */
 test("a runner executes work the server holds for it", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("Runner project");
   await app.request(`/api/projects/${project.id}`, { method: "GET" });
 
-  // Switch the project to runner execution.
   await ctx.db.execute(
     sql`update projects set executor = 'runner' where id = ${project.id}`,
   );
@@ -7099,12 +6236,10 @@ test("a runner executes work the server holds for it", { timeout: 90_000 }, asyn
   );
   assert.equal(created.executor, "runner");
 
-  // The server's own worker must not pick this up.
   await new Promise((r) => setTimeout(r, 1500));
   const stillQueued = await json<{ status: string }>(await app.request(`/api/runs/${created.id}`));
   assert.equal(stillQueued.status, "queued", "runner work must wait to be claimed");
 
-  // A runner claims it and receives everything needed to execute.
   const claimRes = await app.request("/api/runner/claim", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -7122,7 +6257,6 @@ test("a runner executes work the server holds for it", { timeout: 90_000 }, asyn
   assert.equal(claim.repositories?.length, 1);
   assert.match(claim.stagePrompt ?? "", /Runner feature/);
 
-  // Claiming twice yields nothing, so two runners cannot duplicate work.
   const second = (await (
     await app.request("/api/runner/claim", {
       method: "POST",
@@ -7132,7 +6266,6 @@ test("a runner executes work the server holds for it", { timeout: 90_000 }, asyn
   ).json()) as { run: unknown };
   assert.equal(second.run, null, "a claimed run must not be handed out again");
 
-  // The runner streams transcript events back.
   await app.request(`/api/runner/runs/${created.id}/events`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -7154,7 +6287,6 @@ test("a runner executes work the server holds for it", { timeout: 90_000 }, asyn
   const transcript = await (await app.request(`/api/runs/${created.id}/transcript`)).text();
   assert.match(transcript, /Working locally\./);
 
-  // And reports the outcome, which drives the gate.
   await app.request(`/api/runner/runs/${created.id}/complete`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -7210,19 +6342,7 @@ test("a claimed OpenCode run receives its custom provider configuration and key"
   });
 });
 
-/**
- * A judge's prompt is a complete instruction, and the stage's must
- * never be put in front of it: an agent told to judge and to do the
- * stage's work does the work.
- *
- * Which runs take a stage prompt is the run row's business, not the
- * claiming machine's. It used to be neither: the payload said `role`
- * and the runner decided again from it, so a machine built before that
- * field was renamed read nothing, defaulted to ordinary work, and put
- * the stage's instructions in front of every judge it claimed. The
- * server resolves the role and sends only what the role takes, so a
- * runner that says nothing about roles still gets the right prompt.
- */
+/** The server resolves the role, so a runner that ignores roles gets the right prompt. */
 test("a judge run claimed by a runner is handed no stage prompt", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Judge on a runner");
   await ctx.db.execute(sql`update projects set executor = 'runner' where id = ${project.id}`);
@@ -7238,8 +6358,6 @@ test("a judge run claimed by a runner is handed no stage prompt", { timeout: 90_
     }),
   );
 
-  // What the gate evaluator writes when it puts a judge on a card,
-  // without waiting for a gate to ask for one.
   await ctx.db.execute(
     sql`update agent_runs set role = 'judge', prompt = 'Decide whether this stage passed.' where id = ${created.id}`,
   );
@@ -7261,7 +6379,6 @@ test("a judge run claimed by a runner is handed no stage prompt", { timeout: 90_
   assert.equal(claim.stagePrompt, "", "and the stage's instructions do not travel at all");
   assert.equal(claim.compactedConversation, "", "nor does a history a judge would never read");
 
-  // Nothing left queued: the tests after this one claim from the same pool.
   await app.request(`/api/runner/runs/${created.id}/complete`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -7269,15 +6386,8 @@ test("a judge run claimed by a runner is handed no stage prompt", { timeout: 90_
   });
 });
 
-/**
- * One card, one agent. A second Start while a run is queued or working
- * would put two agents on the same branch, so every door refuses it,
- * and cancelling the run opens the door again.
- */
 test("a card with a run in flight refuses a second start", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Busy card");
-  // Runner execution keeps the first run queued, so the window this
-  // guard closes stays open for the whole test.
   await ctx.db.execute(sql`update projects set executor = 'runner' where id = ${project.id}`);
 
   const feature = await createFeature(project.id, "Busy feature");
@@ -7300,22 +6410,14 @@ test("a card with a run in flight refuses a second start", { timeout: 90_000 }, 
   const detail = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(detail.runs.length, 1, "only one run may exist for the card");
 
-  // Cancelling the run frees the card.
   await app.request(`/api/runs/${first.id}/cancel`, { method: "POST" });
   const retry = await start();
   assert.equal(retry.status, 201, "a cancelled run no longer blocks the card");
 
-  // Leave nothing queued: later tests claim from the shared runner pool.
   const opened = (await retry.json()) as { id: string };
   await app.request(`/api/runs/${opened.id}/cancel`, { method: "POST" });
 });
 
-/**
- * Reporting endpoints decide whether a stage passed, which advances a
- * card and can start the next agent, so they need the same care as the
- * orchestrator. A run may only be reported by the machine that claimed
- * it, and only when the caller can see its project.
- */
 test("only the machine that claimed a run may report on it", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Report guard");
   await ctx.db.execute(sql`update projects set executor = 'runner' where id = ${project.id}`);
@@ -7334,13 +6436,11 @@ test("only the machine that claimed a run may report on it", { timeout: 90_000 }
   const post = (path: string, body: unknown) =>
     app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-  // Nobody has claimed it yet, so no machine may report on it.
   const unclaimed = await post(`/api/runner/runs/${created.id}/complete`, { runnerId: "attacker", ok: true });
   assert.equal(unclaimed.status, 409);
 
   await post("/api/runner/claim", { runnerId: "owner-laptop" });
 
-  // A different machine cannot inject transcript events or finish it.
   const wrongEvents = await post(`/api/runner/runs/${created.id}/events`, {
     runnerId: "attacker",
     events: [{ type: "message", role: "assistant", text: "injected" }],
@@ -7356,7 +6456,6 @@ test("only the machine that claimed a run may report on it", { timeout: 90_000 }
   const transcript = await (await app.request(`/api/runs/${created.id}/transcript`)).text();
   assert.doesNotMatch(transcript, /injected/, "an unauthorized report must not reach the transcript");
 
-  // The machine that claimed it can.
   const allowed = await post(`/api/runner/runs/${created.id}/complete`, { runnerId: "owner-laptop", ok: true });
   assert.equal(allowed.status, 200);
 });
@@ -7384,15 +6483,10 @@ test("server-executed runs cannot be reported by a runner", { timeout: 90_000 },
   assert.equal(res.status, 409);
 });
 
-/**
- * Stopping an agent so a person can take over. Cancelling is terminal
- * but is not a failure, so it must not trip the gate or advance the
- * card.
- */
+/** Cancelling is not a failure: it must not trip the gate or advance the card. */
 test("a running agent can be cancelled", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("Cancellable");
   const feature = await createFeature(project.id, "Stop me");
-  // A slow agent, so there is something to interrupt.
   const profile = await fakeProfile("slow-fake");
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
 
@@ -7400,12 +6494,10 @@ test("a running agent can be cancelled", { timeout: 90_000 }, async () => {
     await app.request("/api/runs", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      // SLOW makes the fake agent linger so there is a live run to stop.
       body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id, prompt: "SLOW please wait" }),
     }),
   );
 
-  // Wait until it is genuinely running before interrupting it.
   const deadline = Date.now() + 20_000;
   let status = "queued";
   while (Date.now() < deadline && status !== "running") {
@@ -7418,28 +6510,16 @@ test("a running agent can be cancelled", { timeout: 90_000 }, async () => {
   assert.equal(cancelled.status, 200);
   assert.equal((await json<{ status: string }>(cancelled)).status, "cancelled");
 
-  // Cancelling twice is refused rather than silently repeated.
   const again = await app.request(`/api/runs/${run.id}/cancel`, { method: "POST" });
   assert.equal(again.status, 409);
 
-  // The card stayed put: a cancel is not an outcome the gate should act on.
   const after = await json<{ currentStageId: string; status: string }>(
     await app.request(`/api/features/${feature.id}`),
   );
   assert.equal(after.currentStageId, stages[0]!.id, "cancelling must not advance the card");
 });
 
-/**
- * Sending a card back for rework, which the pipeline had no way to
- * express: advancing was the only direction available.
- */
-/**
- * A card that goes back must arrive clean.
- *
- * The approval belongs to the attempt that was rejected, not to the
- * card, so a second pass through the same stage has to be decided
- * again rather than inheriting a yes from before the rework.
- */
+/** The approval belongs to the rejected attempt, not the card. */
 test("a card can move back a stage, and its stale approval is discarded", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("Reworkable");
   const feature = await createFeature(project.id, "Needs rework");
@@ -7449,7 +6529,6 @@ test("a card can move back a stage, and its stale approval is discarded", { time
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   await waitForStage(feature.id, stages[0]!.id);
 
-  // Approving a manual stage is the decision, so the card moves.
   await app.request(`/api/features/${feature.id}/approve`, { method: "POST" });
   await waitForStage(feature.id, stages[1]!.id);
   const approved = await json<{ checks: { criterion: { type: string }; status: string }[] }>(
@@ -7460,7 +6539,6 @@ test("a card can move back a stage, and its stale approval is discarded", { time
     "the new stage starts undecided, not carrying the last one's approval",
   );
 
-  // All the way back to the backlog, then forward again.
   assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
   assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
   const inBacklog = await json<{ currentStageId: string | null }>(await app.request(`/api/features/${feature.id}`));
@@ -7482,18 +6560,12 @@ test("a card can move back a stage, and its stale approval is discarded", { time
 
 
 
-/**
- * A card's history as one ordered log. Stage moves and status changes
- * share a table so answering "what happened to this card" is a single
- * query rather than a union of two.
- */
+/** Stage moves and status changes share one ordered log. */
 test("a feature's history records moves and status changes", { timeout: 90_000 }, async () => {
   const { project, stages } = await setupProject("Audited");
   const feature = await createFeature(project.id, "Track me");
 
-  // An automatic gate that cannot pass, so the card gets held and the
-  // hold is logged. The mode is set explicitly: stages default to
-  // manual, which consults no criteria at all.
+  // The mode is set explicitly because stages default to manual.
   await patchStage(stages[0]!.id, {
     gateType: "auto",
     gateCriteria: [{ type: "command", cmd: "false", timeoutSec: 30 }],
@@ -7519,37 +6591,28 @@ test("a feature's history records moves and status changes", { timeout: 90_000 }
   const moves = history.filter((e) => e.kind === "stage_moved");
   assert.equal(moves.length, 2, "entering the first stage and going back are both moves");
 
-  // Entering from the backlog: no origin stage.
   assert.equal(moves[0]!.fromStageId, null);
   assert.equal(moves[0]!.toStageId, stages[0]!.id);
   assert.equal(moves[0]!.trigger, "manual");
   assert.equal(moves[0]!.actorName, "Local User", "a named account is shown as their name");
   assert.equal(moves[0]!.actorEmail, "local@bento.dev");
 
-  // Returning to the backlog: no destination stage, and the direction is
-  // readable from the trigger without comparing stage positions.
+  // Back to the backlog: no destination stage. The trigger gives the
+  // direction.
   assert.equal(moves[1]!.fromStageId, stages[0]!.id);
   assert.equal(moves[1]!.toStageId, null, "returning to the backlog has no destination stage");
   assert.equal(moves[1]!.trigger, "manual_back");
 
-  // The hold was recorded, with the reason.
   const held = history.find((e) => e.kind === "status_changed" && e.toStatus === "gated");
   assert.ok(held, "being held at a gate must appear in the history");
   assert.deepEqual(held.detail?.failedCriteria, ["command"], "the history should say which criterion held it");
   assert.equal(held.actorName, null, "a gate is not a person");
 
-  // The older endpoint still answers, for clients written before this.
   const transitions = await app.request(`/api/features/${feature.id}/transitions`);
   assert.equal(transitions.status, 200);
 });
 
-/**
- * The billing surface must not exist here. Local and self-hosted
- * installs load no cloud module, so the routes are absent, the limit
- * checks pass vacuously, and the console's plan card (which probes
- * this endpoint) renders nothing. A regression that mounted billing
- * unconditionally would fail this first.
- */
+/** Local and self-hosted installs load no cloud module. */
 test("no billing surface exists on a local install", async () => {
   const plan = await app.request("/api/billing/plan");
   assert.equal(plan.status, 404);
@@ -7559,13 +6622,6 @@ test("no billing surface exists on a local install", async () => {
 });
 
 
-/**
- * A finished card's sandbox is a machine somebody pays for by the
- * gigabyte month for as long as it exists, whether or not it ever
- * wakes again. Nothing else in this server reclaims one, so this is
- * all that stands between a year of finished cards and a year of
- * storage nobody is using.
- */
 test("a finished card's sandbox is destroyed, and only once it is really gone", async () => {
   const { project } = await setupProject("Reaper");
   const feature = await createFeature(project.id, "Card that ends");
@@ -7593,9 +6649,7 @@ test("a finished card's sandbox is destroyed, and only once it is really gone", 
   } as SandboxDriver);
 
   try {
-    // A driver that says the machine is still there must not have its
-    // row marked destroyed. Believing a failed delete is exactly how a
-    // sprite goes on billing with nothing left pointing at it.
+    // A machine the driver says still exists must not be marked destroyed.
     await assert.rejects(() => reapSandbox(ctx, feature.id), /still there/);
     assert.deepEqual(destroyed, ["reaper-box"], "it did try");
     const [afterFailure] = await ctx.db
@@ -7612,20 +6666,12 @@ test("a finished card's sandbox is destroyed, and only once it is really gone", 
       .where(eq(sandboxes.featureId, feature.id));
     assert.equal(afterSuccess?.status, "destroyed");
 
-    // Nothing left to do, and answering rather than throwing is what
-    // lets the sweep run over an already tidy deployment.
     await reapSandbox(ctx, feature.id);
   } finally {
     ctx.drivers = previousDrivers;
   }
 });
 
-/**
- * The card is over but an agent is somehow still working it. Killing
- * the machine underneath would leave the branch in a state nobody
- * chose, and skipping quietly would drop the only reference to it, so
- * the job refuses and comes back.
- */
 test("a sandbox with a run still working it is not reaped, and is not forgotten either", async () => {
   const { project, stages } = await setupProject("Reaper busy");
   const feature = await createFeature(project.id, "Card still working");
@@ -7665,15 +6711,7 @@ test("a sandbox with a run still working it is not reaped, and is not forgotten 
 });
 
 
-/**
- * The metering seam, end to end through the real doors.
- *
- * The open source server knows nothing about hours; what it has is a
- * hook fired when a run ends and a question asked before one starts.
- * A stub standing in for the billing module proves both happen, with
- * the run id the deployment would need and without any billing code
- * present.
- */
+/** A stub stands in for the billing module. */
 test("a finished run is announced once, and the card it belongs to is named at the door", async () => {
   const { project, stages } = await setupProject("Metering");
   const feature = await createFeature(project.id, "Card that costs");
@@ -7705,20 +6743,13 @@ test("a finished run is announced once, and the card it belongs to is named at t
       }),
     );
 
-    // Local mode has no organization, so the door has nothing to ask
-    // about. What matters is that the card travels when it does: the
-    // per card ceiling cannot exist without it.
     assert.equal(asked.length, 0, "no organization, no plan to check");
 
     await markCancelled(ctx, run.id);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(finished, [run.id], "the run that ended is the run announced");
 
-    // Cancelling again announces nothing: the terminal write is a
-    // compare-and-set, so only the call that actually ended the run
-    // speaks. The deployment keys its ledger on the run either way,
-    // but "announced once" is now the server's guarantee, not the
-    // ledger's cleanup.
+    // The terminal write is a compare-and-set, so a second cancel is silent.
     finished.length = 0;
     await markCancelled(ctx, run.id);
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -7728,10 +6759,6 @@ test("a finished run is announced once, and the card it belongs to is named at t
   }
 });
 
-/**
- * Attribution. Compute is pooled across a team, so "who used it all"
- * has to have an answer, and until the column existed it did not.
- */
 test("a run records who asked for it", async () => {
   const { project, stages } = await setupProject("Attribution");
   const feature = await createFeature(project.id, "Whose hours");
@@ -7747,19 +6774,13 @@ test("a run records who asked for it", async () => {
   assert.equal(row?.startedBy, ctx.userId, "the person who clicked owns the hours");
 });
 
-/**
- * Loop detection: the specific runaway, where a gate that never passes
- * hands the card back to the same agent with nobody in the loop.
- * Starting a run by hand is deliberately unaffected, because the guard
- * is on the automatic door and not on the card.
- */
+/** The guard is on the automatic door only. */
 test("the evaluator stops handing a card to a stage it has already retried", async () => {
   const { project, stages: pipelineStages } = await setupProject("Looping");
   const feature = await createFeature(project.id, "Card going round");
   const profile = await fakeProfile("looping-agent");
   const stage = pipelineStages[0]!;
 
-  // Three runs on this stage already, which is the ceiling.
   for (let i = 0; i < 3; i++) {
     await ctx.db.insert(agentRuns).values({
       type: "pipeline",
@@ -7782,12 +6803,7 @@ test("the evaluator stops handing a card to a stage it has already retried", asy
   const after = await runCount(feature.id);
   assert.equal(after, before, "a stage that has been round three times is not started again by itself");
 
-  /**
-   * Human runs must not trip the guard. Three chat messages in an
-   * afternoon each insert a run carrying started_by, and counting them
-   * used to silently disable auto hand-off into the stage, the exact
-   * opposite of the promise that a person is unaffected.
-   */
+  /** Runs carrying started_by must not count toward the guard. */
   const human = await createFeature(project.id, "Card someone talks to");
   for (let i = 0; i < 3; i++) {
     await ctx.db.insert(agentRuns).values({
@@ -7807,8 +6823,6 @@ test("the evaluator stops handing a card to a stage it has already retried", asy
   const humanAfter = await runCount(human.id);
   assert.equal(humanAfter, humanBefore + 1, "three human runs do not count as a loop");
 
-  // By hand still works: a person looking at the card is the thing the
-  // guard was protecting, not the thing it was blocking.
   const byHand = await app.request(`/api/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -7821,12 +6835,7 @@ test("a move that cannot be recorded does not happen", async () => {
   const { project } = await setupProject("Atomic advance");
   const feature = await createFeature(project.id, "Stay put");
 
-  /**
-   * actor_user_id is a foreign key, so a stranger's id fails the history
-   * insert while the stage update on its own would have succeeded. The
-   * two share a transaction, so neither lands: before they did, this
-   * left a card sitting on a stage with nothing saying how it got there.
-   */
+  /** A stranger's actor_user_id fails the history insert, so the move rolls back too. */
   await assert.rejects(() => advanceFeature(ctx, feature.id, "manual", "no-such-user", null));
 
   const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
@@ -7838,12 +6847,7 @@ test("a move that cannot be recorded does not happen", async () => {
   assert.deepEqual(history, [], "a move that did not happen writes no history");
 });
 
-/**
- * Puts a card on a stage without going through advanceFeature, which
- * would queue a gate job. These tests call evaluateFeatureGate
- * themselves, so a job racing them would write the hold they are
- * trying to control.
- */
+/** Skips advanceFeature, whose queued gate job would race these tests. */
 async function placeOnStage(featureId: string, stageId: string) {
   await ctx.db
     .update(features)
@@ -7892,11 +6896,7 @@ test("a failed gate holds the card, writes the reason, and records history", asy
   assert.deepEqual((held.detail as { failedCriteria?: string[] } | null)?.failedCriteria, ["run_succeeded"]);
 });
 
-/**
- * The command runs on the row's driver. When that driver is not
- * configured, the card is held with a failed check. Leaving it active
- * with no check means nothing will ask again.
- */
+/** The command runs on the row's driver, which may not be configured. */
 test("a command gate records a failure when the sandbox driver is not configured", async () => {
   const { project, stages } = await setupProject("Unconfigured command gate");
   const feature = await createFeature(project.id, "Sprite gate");
@@ -7938,12 +6938,7 @@ test("a late failed gate does not drag a finished card back to gated", async () 
   const feature = await createFeature(project.id, "Already finished");
   const stage = stages[0]!;
   const profile = await fakeProfile("late-gate-done");
-  /**
-   * Sleeps inside evaluateGate so finishFeature can commit after this
-   * evaluation has already read the card as active, and before it
-   * writes gated. The early "feature is done" return would not be
-   * the race; this is.
-   */
+  /** Sleeps in evaluateGate so finishFeature commits between its read and write. */
   await patchStage(stage.id, {
     gateType: "auto",
     gateCriteria: [{ type: "command", cmd: "sleep 2; exit 1", timeoutSec: 30 }],
@@ -8012,11 +7007,7 @@ test("a late failed gate does not hold a card that has already left the stage", 
 
   const evaluation = evaluateFeatureGate(ctx, feature.id);
   await new Promise((r) => setTimeout(r, 400));
-  /**
-   * A concurrent move, written directly so the destination stage does
-   * not start its own evaluation and hold the card for a different
-   * reason. The question is whether THIS evaluation still writes.
-   */
+  /** Written directly so the destination stage starts no evaluation of its own. */
   await ctx.db
     .update(features)
     .set({ status: "active", currentStageId: next.id, updatedAt: new Date() })
@@ -8051,12 +7042,7 @@ test("a hold that cannot be recorded does not happen", async () => {
     error: "the agent failed",
   });
 
-  /**
-   * The history insert fails while the status update and the check
-   * rows on their own would have succeeded. They share a transaction,
-   * so none of them land: before they did, this left failed checks on
-   * a card that was still active, with nothing saying it was held.
-   */
+  /** The history insert fails, and the checks share its transaction. */
   await ctx.db.execute(sql`
     create or replace function bento_test_reject_feature_events() returns trigger as $$
     begin
@@ -8096,15 +7082,6 @@ async function runCount(featureId: string): Promise<number> {
   return rows.length;
 }
 
-/**
- * Large tasks, modelled as a card that spawned other cards.
- *
- * The relationship is one column; what these pin down is what the
- * column is not allowed to do. A group lives in one project, it cannot
- * grow without bound, and the card the parts came from cannot be
- * deleted out from under them.
- */
-
 async function createPart(projectId: string, title: string, parentId: string) {
   return app.request("/api/features", {
     method: "POST",
@@ -8137,20 +7114,15 @@ test("a card can be split, and the group reads the same from either end", async 
     "in the order they were created",
   );
 
-  // Opened from a part, the same group: a child resolves upward first,
-  // so both ends of the relationship draw the same picture.
   const fromChild = await json<RelatedPayload>(await app.request(`/api/features/${first.id}/related`));
   assert.deepEqual(fromChild, fromParent);
 
-  // A card that is neither a parent nor a part has no group at all,
-  // which is what lets the console draw nothing for ordinary cards.
   const alone = await createFeature(project.id, "An ordinary card");
   assert.equal(await json<RelatedPayload>(await app.request(`/api/features/${alone.id}/related`)), null);
 });
 
 test("a part that itself split is the parent of its own group", async () => {
-  // Depth is allowed; the view is one level. Walking up from a
-  // mid-level parent used to hide the parts the badge was counting.
+  // Depth is allowed, but the view is one level.
   const { project } = await setupProject("split-mid-level");
   const root = await createFeature(project.id, "The large one");
   const mid = await json<{ id: string }>(await createPart(project.id, "A part that grew", root.id));
@@ -8167,9 +7139,7 @@ test("a part that itself split is the parent of its own group", async () => {
 });
 
 test("a finished part is still in the group", async () => {
-  // The check the investigation calls out by name: missing a child in
-  // the related view is a bug even when that child has already
-  // finished, which is exactly what reading from the board would do.
+  // A finished child must still appear in the related view.
   const { project } = await setupProject("split-finished");
   const parent = await createFeature(project.id, "The large one");
   const part = await json<{ id: string }>(await createPart(project.id, "Part one", parent.id));
@@ -8231,16 +7201,12 @@ test("deleting the card a split came from is refused, and the parts survive", as
     "the part is untouched by the refusal",
   );
 
-  // The escape hatch: the parts go first, and then the card they came
-  // from deletes like any other.
   assert.equal((await app.request(`/api/features/${part.id}`, { method: "DELETE" })).status, 200);
   assert.equal((await app.request(`/api/features/${parent.id}`, { method: "DELETE" })).status, 200);
 });
 
 test("finishing the card a split came from leaves its parts alone", async () => {
-  // "Keep going": spawning has no effect on the parent's pipeline, and
-  // the parent reaching the end has none on the parts. They are
-  // ordinary cards with their own branches.
+  // Parent and parts do not affect each other's pipelines.
   const { project } = await setupProject("split-finish-parent");
   const parent = await createFeature(project.id, "The large one");
   const part = await json<{ id: string }>(await createPart(project.id, "Part one", parent.id));
@@ -8253,15 +7219,7 @@ test("finishing the card a split came from leaves its parts alone", async () => 
   assert.equal(stillThere.parentId, parent.id, "and it still knows where it came from");
 });
 
-/**
- * A card is not one pull request.
- *
- * When its pull request merges, the next message starts a new branch
- * and opens another, so the card has to keep both: the live one it
- * answers for, and the record of what it has already shipped. Before
- * the rows were keyed by branch there was room for only one per
- * repository, and the second publish overwrote the first.
- */
+/** Rows are keyed by branch, so a second publish does not overwrite the first. */
 test("a card keeps every pull request it has opened, and answers only for the live one", async () => {
   const { project } = await setupProject("pr-history");
   const feature = await createFeature(project.id, "Ships more than once");
@@ -8279,8 +7237,6 @@ test("a card keeps every pull request it has opened, and answers only for the li
     url: "https://github.com/acme/history/pull/11",
   });
 
-  // The merge sends the card to a new branch, and the next publish
-  // opens a pull request in the same repository from that one.
   await ctx.db.update(features).set({ branchName: now, prNumber: null }).where(eq(features.id, feature.id));
   await ctx.db.insert(featurePullRequests).values({
     featureId: feature.id,
@@ -8310,9 +7266,7 @@ test("a card keeps every pull request it has opened, and answers only for the li
     "both are kept, newest first, and the live one says so",
   );
 
-  // Every one of them is asked about, live or landed. Without a GitHub
-  // connection the answer is "unknown", which shows no chip rather
-  // than guessing at a state.
+  // Without a GitHub connection the answer is "unknown".
   const states = await json<{ number: number; state: string }[]>(
     await app.request(`/api/features/${feature.id}/pull-request-status`),
   );
@@ -8320,7 +7274,7 @@ test("a card keeps every pull request it has opened, and answers only for the li
     { number: 12, url: "https://github.com/acme/history/pull/12", state: "unknown" },
     { number: 11, url: "https://github.com/acme/history/pull/11", state: "unknown" },
   ]);
-  // Old branches can still have open PRs. Their conflicts and CI must remain visible too.
+  // Old branches can still have open PRs.
   for (const route of ["merge-status", "check-status"]) {
     const statuses = await json<{ number: number; state: string }[]>(
       await app.request(`/api/features/${feature.id}/${route}?history=all`),
@@ -8332,12 +7286,7 @@ test("a card keeps every pull request it has opened, and answers only for the li
   }
 });
 
-/**
- * An Ollama run is given Ollama's credentials and nothing else. The
- * Anthropic key and the subscription token sit right beside it in the
- * environment, and either one forwarded would be sent to the server
- * OLLAMA_BASE_URL names.
- */
+/** A forwarded Anthropic credential would go to the server OLLAMA_BASE_URL names. */
 test("an Ollama run on Claude Code gets Ollama's credentials and no Anthropic ones", async () => {
   await withEnv(
     {
@@ -8380,12 +7329,7 @@ test("a Docker sandbox reaches an Ollama server on this machine's loopback", asy
   }
 });
 
-/**
- * "ollama" is also a provider opencode's own config can define. Until
- * Ollama credentials are saved, an ollama/ model on opencode is that
- * provider's, with opencode's own credentials, rather than a run stopped
- * for want of an Ollama key.
- */
+/** "ollama" is also a provider opencode's own config can define. */
 test("an opencode run keeps its own ollama provider until Ollama credentials are saved", async () => {
   await withEnv({ OLLAMA_API_KEY: null, OLLAMA_BASE_URL: null, ANTHROPIC_API_KEY: "sk-ant-api-local" }, async () => {
     const { env, missing, ollama } = await resolveAgentEnv(ctx, null, opencodeAdapter, "ollama/qwen3:8b");
@@ -8429,8 +7373,8 @@ test("a cancellation during recovery identity persistence still stops the attach
     async attach(_handle, _argv, opts) {
       attached += 1;
       assert.deepEqual(opts?.execution, identity);
-      // Stop reaches the database while the provider is finding the session,
-      // before recovery has registered its in-memory abort controller.
+      // Stop reaches the database before recovery registers its abort
+      // controller.
       await ctx.db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.id, running!.id));
       await opts!.onExecution!({ provider: "sprite", id: identity.id });
       return (async function* () {

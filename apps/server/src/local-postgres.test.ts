@@ -3,18 +3,10 @@ import assert from "node:assert/strict";
 import net from "node:net";
 import { waitForPostgres } from "./local-postgres.js";
 
-/**
- * An open port is not a ready database.
- *
- * Docker publishes a container's port the moment it starts, so a readiness
- * check that only opened a socket returned while Postgres was still running
- * initdb, and the first query died with "Connection terminated
- * unexpectedly". A fresh data directory takes seconds to initialise, so
- * this broke precisely the first run on a new machine.
- */
+/** Docker opens the port while Postgres is still running initdb. */
 test("a port that accepts TCP but speaks no Postgres is not ready", async () => {
-  // Accepts the connection and then stays silent, the way Docker's port
-  // proxy behaves while the database behind it is still starting.
+  // Accepts the connection and stays silent, as Docker's port proxy does
+  // while the database starts.
   const accepted: net.Socket[] = [];
   const server = net.createServer((socket) => accepted.push(socket));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -27,8 +19,8 @@ test("a port that accepts TCP but speaks no Postgres is not ready", async () => 
       "an open port must not be mistaken for a usable database",
     );
   } finally {
-    // close() waits for open connections, and the socket the probe left
-    // behind never ends on its own, so drop it first or the run hangs.
+    // close() waits for open connections and the probe's socket never ends by
+    // itself, so destroy it first.
     for (const socket of accepted) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

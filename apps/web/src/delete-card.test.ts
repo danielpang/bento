@@ -4,12 +4,7 @@ import type { AgentRun, Feature, Stage } from "@bento/api-client";
 import { neighbourCardId } from "./components/Board.js";
 import { deleteConsequences } from "./components/delete-consequences.js";
 
-/**
- * The two pieces of the delete that are decisions rather than plumbing:
- * where a keyboard lands afterwards, and what the dialog claims is
- * about to happen. Both are wrong in ways a running server would not
- * complain about, which is what makes them worth pinning here.
- */
+/** What a delete decides: where the keyboard lands, and what the dialog claims. */
 
 const stages = [{ id: "build" }, { id: "review" }] as Stage[];
 
@@ -64,8 +59,6 @@ test("a card nothing has run on says nothing else goes with it", () => {
 });
 
 test("one run is worded as one run", () => {
-  // "Its 1 run goes with it" reads badly enough to be worth its own
-  // sentence.
   const body = deleteConsequences(worked, [finishedRun("1.50")], []);
   assert.match(body, /Its single run goes with it, transcript and recorded spend included/);
   assert.doesNotMatch(body, /Its 1 run/);
@@ -96,11 +89,7 @@ test("the branch is promised by name, and not promised when there is none", () =
   assert.doesNotMatch(deleteConsequences(untouched, [finishedRun(null)], []), /The branch/);
 });
 
-/**
- * The clause the design cares most about. The predictable wrong belief
- * about a delete button on a card is that it takes the code with it,
- * and both directions of that belief lose something.
- */
+/** The clause that matters most: whether a delete takes the code with it. */
 test("an open pull request is named, and said to stay open", () => {
   const one = deleteConsequences(worked, [finishedRun(null)], [{ number: 12 }]);
   assert.match(one, /Bento stops tracking pull request #12\. It stays open on GitHub/);

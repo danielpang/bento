@@ -64,8 +64,8 @@ export function agentAccountRoutes(ctx: AppContext) {
       const { provider, id } = c.req.valid("param");
       await tenantDb(c, ctx).transaction(async (tx) => {
         await tx.delete(agentAccountLogins).where(and(eq(agentAccountLogins.userId, actor(c)), eq(agentAccountLogins.provider, provider), eq(agentAccountLogins.id, id)));
-        // Completion may have won the row lock just before cancellation.
-        // Only this attempt's account is removed; an older connection stays.
+        // Completion may have won the row lock: only this attempt's account
+        // goes.
         await tx.delete(agentAccounts).where(and(eq(agentAccounts.userId, actor(c)), eq(agentAccounts.provider, provider), eq(agentAccounts.id, id)));
       });
       return c.json({ ok: true });

@@ -2,16 +2,15 @@ import { buildWatch, useBuildWatch } from "../build-watch.js";
 import { desktop } from "../desktop.js";
 
 /**
- * The console has been deployed since this page loaded. Lives in the
- * toast stack but outside its list: no lifetime, not counted against
- * the cap. A button rather than an automatic reload, because editors
- * hold unsaved text. Close means Later; main.tsx's preload safety net
- * covers whoever put it away and then hit a missing chunk.
+ * The console has been deployed since this page loaded. Outside the toast
+ * list: no lifetime, not counted against the cap. A button rather than an
+ * automatic reload, because editors hold unsaved text. main.tsx's preload
+ * safety net covers a missing chunk after Later.
  */
 export function StaleBuildToast() {
   const { prompt } = useBuildWatch();
-  // Electron serves its bundled console. Reloading cannot pick up a web deploy;
-  // the desktop updater provides the matching application update notification.
+  // Electron serves its bundled console, so a reload cannot pick up a web
+  // deploy; the desktop updater handles it.
   if (desktop || !prompt) return null;
   return (
     <div className="toast stale-build" data-tone="update">

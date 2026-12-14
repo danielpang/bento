@@ -30,7 +30,8 @@ export function pullRequestRows(
   return [...history]
     .sort((a, b) => Number(b.current) - Number(a.current))
     .map((pr) => {
-      // Numbers repeat across repositories and repositories repeat across branches.
+      // Matched by URL: numbers repeat across repositories, and repositories
+      // across branches.
       const state = states.find((row) => row.url === pr.url)?.state ?? "unknown";
       const merge = merges.find((row) => row.url === pr.url)?.state ?? "unknown";
       const ci = checks.find((row) => row.url === pr.url)?.state ?? "unknown";

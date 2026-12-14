@@ -23,10 +23,9 @@ import type { DiskSpaceMonitor } from "./disk-space.js";
 export const LOCAL_USER_ID = "local-user";
 
 /**
- * What an interrupt did: "sent" stopped the running turn (or will, as
- * soon as the turn the agent is starting announces itself), "stopped"
- * ended the run instead because the turn could not be named, "waiting"
- * found no turn to stop, and "closed" found no session to stop it in.
+ * "sent" stopped the turn (or will once it announces itself), "stopped" ended
+ * the run because the turn could not be named, "waiting" found no turn,
+ * "closed" found no session.
  */
 export type InterruptOutcome = "sent" | "stopped" | "waiting" | "closed";
 
@@ -36,124 +35,60 @@ export interface LiveInput {
   /** False when the session just closed; callers fall back to queueing. */
   deliver(text: string): Promise<boolean>;
   /**
-   * Stops the turn in progress and keeps the session open for the next
-   * message, and says what happened (see InterruptOutcome). Absent where
-   * a run cannot be interrupted at all.
+   * Stops the turn and keeps the session open. Absent where a run cannot be
+   * interrupted.
    */
   interrupt?(): InterruptOutcome;
   /**
-   * Whether the process is between turns, held open for the next
-   * message. The swarm coordinator delivers a folded wake only then,
-   * so a planner mid turn is told everything at once when it is done
-   * rather than one message per tick.
+   * Whether the process is held open between turns. The swarm coordinator
+   * delivers a folded wake only then.
    */
   waiting?(): boolean;
-  /**
-   * Ends the conversation once nothing is waiting to be read: stdin
-   * closes and the run finishes. The swarm coordinator uses it for a held
-   * planner refused another turn for plan hours or budget.
-   */
+  /** Ends the conversation once nothing is waiting to be read: stdin closes. */
   close?(): void;
   /**
-   * Claims whatever is parked for this run in the database and writes
-   * it into the session now. How a message sent on another server
-   * reaches the agent: that server enqueued the row and published a
-   * nudge, and the process holding the session answers it here.
-   * Resolves true when something was written.
+   * Claims what is parked for this run in the database and writes it into the
+   * session. Resolves true when something was written.
    */
   pump?(): Promise<boolean>;
 }
 
-/**
- * This process's claim on the runs it drives; see
- * orchestrator/run-ownership.ts. Made on first use rather than at
- * construction, so the many places that build a context by hand (every
- * test, the embedded TUI) need not know about it.
- */
+/** This process's claim on the runs it drives. See orchestrator/run-ownership.ts. */
 export interface RunOwnership {
   /** Minted at boot. Not a machine id: those come back; this never does. */
   instanceId: string;
-  /** Runs this process claimed and has not yet seen end. What the heartbeat stamps. */
   owned: Set<string>;
-  /**
-   * Runs this process drove and lost to another server (its lease ran
-   * out while it was suspended or cut off, and somebody adopted them).
-   * Its loops keep consuming their streams silently and write nothing,
-   * exactly as a draining process does for all of its runs.
-   */
+  /** Runs lost to another server. Their loops keep consuming and write nothing. */
   disowned: Set<string>;
-  /** Per run, what to do the moment it is disowned: clear hold timers, drop the live handle. */
   onDisown: Map<string, () => void>;
-  /** The heartbeat timer, while one is running. */
   heartbeat?: ReturnType<typeof setInterval>;
 }
 
-/**
- * Why an action is not allowed on the organization's current plan.
- * The reason is a full sentence shown to the person as is, so it names
- * the limit and what to do about it.
- */
+/** The reason is a full sentence shown to the person as is. */
 export interface EntitlementRefusal {
   reason: string;
 }
 
 /**
- * Plan limits, supplied by a deployment that has them.
- *
- * The open source server has no plans and no billing: every check
- * passes vacuously when this is absent, which is the whole extension
- * point. A hosted deployment loads a module (BENTO_CLOUD_MODULE) that
- * fills it in and lives in its own repository; nothing in this one
- * knows what a plan is.
- * Checks receive the organization and answer null for "allowed".
+ * Plan limits from BENTO_CLOUD_MODULE. Absent, every check passes. Null means
+ * allowed.
  */
 export interface Entitlements {
-  /** Asked before an invitation is created. */
   canAddMember(organizationId: string): Promise<EntitlementRefusal | null>;
-  /** Asked before a card leaves the backlog (or reopens): before it goes live. */
+  /** Asked before a card goes live (leaves the backlog or reopens). */
   canActivateFeature(organizationId: string): Promise<EntitlementRefusal | null>;
-  /**
-   * Asked inside startRunIfIdle, before any run is inserted.
-   *
-   * Going live is not the only moment a plan can run out. A card
-   * already moving reaches its next stage hours later, and the team
-   * may have spent everything it had in between, so the question has
-   * to be asked again at the door where compute is actually spent.
-   * Nothing already running is stopped: an agent killed mid edit
-   * leaves a branch in a state nobody chose, and the time it has
-   * spent is spent either way.
-   */
+  /** Asked inside startRunIfIdle, before any run is inserted. */
   canStartRun?(organizationId: string, featureId?: string): Promise<EntitlementRefusal | null>;
-  /**
-   * Asked before a swarm is created or started, and before the console
-   * offers the mode at all.
-   *
-   * Optional like the rest of the newer checks: a deployment that has
-   * not heard of swarms answers nothing and the feature is simply
-   * available, which is what an open source install and local mode
-   * are. Absent here is "no plan to enforce", never "refuse".
-   */
+  /** Asked before a swarm is created or started. Absent means allowed. */
   canUseSwarms?(organizationId: string): Promise<EntitlementRefusal | null>;
   /**
-   * Told once a run reached a terminal state, so a deployment that
-   * meters compute can record what it cost.
-   *
-   * Never awaited on the caller's path and never allowed to fail one:
-   * the run is over either way, and a metering error must not turn a
-   * finished run into a failed one.
+   * Called exactly once for a billable run that ended. Never awaited on the
+   * caller's path and never allowed to fail it.
    */
-  /** Called exactly once for a billable run. Pre-agent provider failures are excluded. */
   onRunFinished?(runId: string): Promise<void>;
   /**
-   * Told after the headcount changed: a member joined or left, or an
-   * invitation was created, cancelled or rejected.
-   *
-   * A deployment that bills per seat needs this, because the number it
-   * charges for is the number of people in the organization, and
-   * nothing else in this server has a reason to announce that. It is
-   * never awaited on the caller's path and its failure is never the
-   * user's problem: the invitation was sent either way, and the
-   * deployment reconciles on its own.
+   * Told after a member joined or left, or an invitation was created,
+   * cancelled or rejected. Never awaited on the caller's path.
    */
   onMembershipChanged?(organizationId: string): Promise<void>;
 }
@@ -164,11 +99,7 @@ export interface AppContext {
   pool: pg.Pool;
   boss: PgBoss;
   bus: EventBus;
-  /**
-   * Every sandbox driver this process built. `default` is what
-   * BENTO_SANDBOX_DRIVER selected, and it is what every project uses
-   * until a project can name its own.
-   */
+  /** Every sandbox driver this process built. */
   drivers: SandboxDrivers;
   /** Free space on the disk local sandboxes write to. Local mode only. */
   diskSpace?: DiskSpaceMonitor;
@@ -181,47 +112,26 @@ export interface AppContext {
   entitlements?: Entitlements;
   /** PostHog, when a key is configured; absent means nothing is sent. */
   analytics?: Analytics;
-  /** Encrypts organization secrets at rest. */
   secretBox: SecretBox;
   /**
-   * Bytes of binary run artifacts. Null on a multi mode deploy with no
-   * bucket configured, where capture keeps text artifacts and says in
-   * the transcript that it skipped the files. Access control is never
-   * here: it lives on the run_artifacts rows.
+   * Binary artifact bytes. Null in multi mode with no bucket. Access control
+   * lives on the run_artifacts rows, never here.
    */
   artifacts: ArtifactStore | null;
   /**
-   * Live agent executions on this server, by run id, so a cancel
-   * request can interrupt one. Runner-executed runs are not here: they
-   * are cancelled by marking the row, which the runner sees when it
-   * next reports.
+   * Live agent executions on this server, by run id, for cancel. Runner runs
+   * are cancelled by marking the row.
    */
   running: Map<string, AbortController>;
-  /**
-   * pg-boss ids of this process's `run.execute` workers, set by
-   * registerJobs. enqueueRun wakes them, which is what lets idle
-   * workers poll slowly without a queued run waiting on the poll.
-   * Absent on a context that never registered jobs.
-   */
+  /** pg-boss ids of this process's `run.execute` workers. enqueueRun wakes them. */
   runWorkers?: string[];
-  /**
-   * Live agent sessions by run id: a handle that delivers a user
-   * message into the working process's stdin. Present only while the
-   * process is alive and the adapter supports a live conversation.
-   */
+  /** Live agent sessions by run id, only while the process is alive. */
   liveInputs: Map<string, LiveInput>;
-  /**
-   * Fallback user for local mode. In multi mode the acting user comes
-   * from the request session instead; see middleware/actor.ts.
-   */
+  /** Fallback user for local mode. See middleware/actor.ts. */
   userId: string;
   /**
-   * True once this process has begun shutting down. Run loops stay
-   * alive through the shutdown grace while their agents keep working in
-   * the sandboxes, and the next boot reattaches to those agents; this
-   * flag is what keeps the dying process from writing to transcripts
-   * its successor now owns. Two processes writing one run's events is
-   * how an agent's answer was once lost to a seq collision.
+   * True once shutdown began: run loops must not write to transcripts the
+   * successor owns.
    */
   draining: boolean;
   /** See RunOwnership. Absent until the first run is claimed or adopted. */
@@ -229,13 +139,8 @@ export interface AppContext {
 }
 
 /**
- * A command had to look a sprite up more than once.
- *
- * One event per command. `retries` is how many lookups failed, so a
- * sum of that property is the retry volume and a rising count of
- * events is more commands hitting the info endpoint. The distinct id
- * is the server: the driver does not know which person or
- * organization the command belongs to.
+ * One event per command that looked a sprite up more than once. `retries` is
+ * how many lookups failed.
  */
 export const SPRITE_LOOKUP_RETRIED_EVENT = "sprite lookup retried";
 
@@ -256,15 +161,8 @@ export function reportSpriteLookupRetry(analytics: Analytics | null | undefined,
 }
 
 /**
- * The drivers this process can run a sandbox with.
- *
- * `default` is today's switch on BENTO_SANDBOX_DRIVER. `get` returns a
- * driver only when this server actually built one. `selectable` is the
- * remote providers this server runs beside the default: sprite when
- * that driver was built, modal when both Modal token vars are set.
- * Reported on /api/health for an operator reading a deployment;
- * nothing in the product offers them as a choice. Docker and
- * local-process are how a process runs, not providers.
+ * `get` returns a driver only when this server built one. `selectable` is the
+ * remote providers beside the default, reported on /api/health only.
  */
 export interface SandboxDrivers {
   readonly default: SandboxDriver;
@@ -276,9 +174,7 @@ export function createDrivers(
   env: Env,
   hooks?: { onSpriteLookupRetry?: (info: SpriteLookupRetry) => void },
 ): SandboxDrivers {
-  // Built whenever the credentials are set, even when the default is
-  // something else, so an existing row can still be reaped and
-  // reattached on a server that also runs another driver.
+  // Built whenever the credentials are set, so existing rows can be reaped.
   const sprite = env.SPRITES_TOKEN
     ? new SpriteDriver({
         token: env.SPRITES_TOKEN,
@@ -327,12 +223,7 @@ export function createDrivers(
   };
 }
 
-/**
- * One client serves both roles. Returned as the app client rather than
- * either interface so the caller can put it in both slots: they are
- * separate interfaces because their callers differ, not because two
- * connections are wanted.
- */
+/** One client serves both roles. */
 export function createGitHubApp(env: Env): GitHubApp | undefined {
   if (!env.GITHUB_APP_ID || !env.GITHUB_PRIVATE_KEY) return undefined;
   return new GitHubApp({

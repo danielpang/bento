@@ -268,7 +268,6 @@ export function Workbench({
             const created = await client.createProject({
               name: name.trim(),
               ...(source.trim() ? { localPath: source.trim() } : {}),
-              // Blank is left out, so the server asks the checkout.
               ...(source.trim() && branch.trim() ? { defaultBranch: branch.trim() } : {}),
             });
             onProject(created.id);

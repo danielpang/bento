@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import type { FeatureChanges } from "@bento/api-client";
 
-/** A line someone wants to ask the agent about. */
 export interface LineQuote {
   repo: string;
   file: string;
@@ -11,11 +10,9 @@ export interface LineQuote {
 }
 
 /**
- * The card's diff, reviewable like a pull request: per file, per hunk,
- * with line numbers, and a comment affordance on every line that quotes
- * it into the agent conversation alongside. Parsing happens here
- * because the server ships one unified diff per repository; a review
- * reads file by file.
+ * The card's diff, per file and hunk, with a comment affordance on every line
+ * that quotes it into the agent conversation. Parsed here because the server
+ * ships one unified diff per repository.
  */
 export function DiffReview({
   changes,
@@ -129,7 +126,6 @@ interface DiffFile {
   hunks: DiffHunk[];
 }
 
-/** git's unified format: `diff --git` per file, `@@` per hunk. */
 function parseUnifiedDiff(diff: string): DiffFile[] {
   const files: DiffFile[] = [];
   let file: DiffFile | null = null;

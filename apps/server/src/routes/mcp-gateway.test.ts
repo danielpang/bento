@@ -30,9 +30,8 @@ test("the endpoint event is rewritten to a relative gateway path", async () => {
 });
 
 test("a message frame after an endpoint frame is not rewritten", async () => {
-  // The endpoint event ends at the blank line; the following message
-  // frame carries no event: line (defaults to "message") and its data
-  // must pass through untouched, not be treated as an endpoint.
+  // The endpoint event ends at the blank line. The next frame has no event:
+  // line (it defaults to "message") and its data must pass through untouched.
   const out = await run(
     "srv-1",
     "https://mcp.example.com/sse",

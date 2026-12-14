@@ -24,12 +24,11 @@ export interface EmbeddedPostgresOptions {
   /**
    * A folder holding Postgres's `bin`, `lib` and `share`. Defaults to
    * BENTO_POSTGRES_DIR, then the `@embedded-postgres/<platform>-<arch>`
-   * package installed beside this one.
+   * package.
    */
   installDir?: string;
   /** Postgres's own log lines. Defaults to dropping them. */
   onLog?: (line: string) => void;
-  /** How long `stop()` waits for a fast shutdown before escalating. */
   stopTimeoutMs?: number;
 }
 
@@ -37,14 +36,9 @@ const DATABASE = "app";
 const USER = "postgres";
 
 /**
- * Runs the Postgres binaries shipped as an npm package (or a folder the
- * Mac app bundles) against `<dataDir>/postgres`, on a free loopback
- * port, with no Docker and nothing installed. The second path beside
- * `ensureLocalPostgres`.
- *
- * Postgres is spawned in its own process group, so a Ctrl-C in a
- * terminal reaches only the caller, which can then stop the server
- * before the database it is still writing to.
+ * Runs the packaged Postgres binaries against `<dataDir>/postgres` on a free
+ * loopback port, with no Docker. Postgres gets its own process group, so a
+ * Ctrl-C reaches only the caller, which stops the server before the database.
  */
 export async function ensureEmbeddedPostgres(
   dataDir: string,
@@ -61,8 +55,7 @@ export async function ensureEmbeddedPostgres(
 
   let child: ChildProcess | undefined;
   let port = 0;
-  // The port is free when probed and taken by the time Postgres binds
-  // only if something else races for it, so one retry covers it.
+  // Something else can take the probed port before Postgres binds, so retry.
   for (let attempt = 0; attempt < 3 && !child; attempt++) {
     port = await freePort();
     try {
@@ -104,8 +97,8 @@ async function resolveInstallDir(explicit: string | undefined): Promise<string> 
 }
 
 /**
- * A random password rather than the Docker path's fixed one: the port
- * is loopback only, but every account on the Mac can reach loopback.
+ * A random password: the port is loopback only, but every account on the Mac
+ * can reach loopback.
  */
 async function ensurePassword(file: string): Promise<string> {
   const existing = await fs.readFile(file, "utf8").catch(() => "");
@@ -116,9 +109,8 @@ async function ensurePassword(file: string): Promise<string> {
 }
 
 /**
- * initdb runs into a sibling folder that is renamed into place, so a
- * crash halfway through leaves no half made cluster for the next start
- * to trip over.
+ * initdb runs into a sibling folder renamed into place, so a crash leaves no
+ * half made cluster.
  */
 async function initialiseIfMissing(
   bin: string,
@@ -160,11 +152,10 @@ async function initialiseIfMissing(
 }
 
 /**
- * A crash leaves `postmaster.pid` behind. Postgres ignores one whose pid
- * is dead, but refuses to start when that pid now belongs to some other
- * process of this user, and a Postgres orphaned by a crashed parent is
- * still running on this folder. Stop the orphan; drop a file whose pid
- * is anything else.
+ * A crash leaves `postmaster.pid`. Postgres refuses to start when that pid
+ * belongs to another process of this user, and an orphaned Postgres may still
+ * run on this folder. Stop the orphan, and drop a file whose pid is anything
+ * else.
  */
 async function clearStaleServer(pgdata: string, log: (line: string) => void): Promise<void> {
   const pidFile = path.join(pgdata, "postmaster.pid");
@@ -190,7 +181,8 @@ async function startPostgres(bin: string, pgdata: string, port: number, log: (li
     "-D", pgdata,
     "-p", String(port),
     "-c", "listen_addresses=127.0.0.1",
-    // No Unix socket: nothing here uses one, and the default /tmp path is shared with any other Postgres.
+    // No Unix socket: the default /tmp path is shared with any other
+    // Postgres.
     "-c", "unix_socket_directories=",
     "-c", "lc_messages=C",
   ], { stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, LC_ALL: "C" } });
@@ -215,7 +207,7 @@ async function startPostgres(bin: string, pgdata: string, port: number, log: (li
       settle(new Error(`Postgres exited during start (code ${code}, signal ${signal}): ${output.trim().slice(-2_000)}`));
     child.once("exit", onExit);
     child.once("error", settle);
-    // Crash recovery after an unclean stop replays WAL before this line, which can take a while.
+    // Crash recovery replays WAL before this line, which can take a while.
     const poll = setInterval(() => {
       if (/ready to accept connections/.test(output)) settle();
       else if (Date.now() - started > 120_000) {

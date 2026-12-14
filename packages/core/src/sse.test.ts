@@ -14,11 +14,7 @@ test("SSE frames parse across arbitrary chunk boundaries", () => {
   ]);
 });
 
-/**
- * The spec details the first two hand-rolled parsers got wrong:
- * continuation data lines join with a newline, and exactly one
- * leading space after the colon is stripped, no more.
- */
+/** Data lines join with a newline. One leading space after the colon is stripped. */
 test("SSE multi-line data joins with newlines and keeps its spacing", () => {
   const parser = new SseParser();
   const [frame] = parser.push("data: line one\ndata:  indented\ndata:last\n\n");

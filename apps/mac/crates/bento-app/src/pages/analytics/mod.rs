@@ -1,6 +1,5 @@
-//! The Analytics page: how the board moved over one window. Cards created, moved and
-//! completed, the agent runs behind them, and what those runs reported spending. A report, not
-//! a board: it reads once per window choice and holds no stream.
+//! The Analytics page: how the board moved over one window. It reads once per
+//! window choice and holds no stream.
 
 mod format;
 mod scenes;
@@ -23,7 +22,6 @@ pub struct PageState {
     from: TextEdit,
     to: TextEdit,
     data: Option<ProjectAnalytics>,
-    /// The project `data` belongs to.
     project: Option<String>,
     loading: bool,
     error: Option<String>,
@@ -32,7 +30,6 @@ pub struct PageState {
     series: Series,
     sort: SpendSort,
     hovered: Option<usize>,
-    /// The page's laid-out width, which decides how many tiles sit in a row.
     width: f32,
 }
 
@@ -105,7 +102,7 @@ pub fn leave(s: &mut State) {
     s.analytics.hovered = None;
 }
 
-/// Asks for the current window, unless it is a custom one that is not yet valid.
+/// Asks for the current window, unless it is an invalid custom one.
 fn refresh(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
     let Some(query) = format::query_for(&s.analytics.choice(), format::now_ms()) else { return };
@@ -154,7 +151,6 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
     col().key("analytics").w_full().h_full().min_h(0.0).scroll(ScrollSpec::default()).child(page)
 }
 
-/// The window, chosen once for the whole page, with the dates it covers at the start of the row.
 fn filters(p: &PageState, t: &Tokens, k: &Kit) -> El {
     let note = p.data.as_ref().map(|d| format::describe_window(&d.window));
     let mut picker = row().key("analytics-window").gap(2.0).padding(2.0).radius(7.0).border(1.0, t.line).role("group").label("Window");
@@ -224,7 +220,6 @@ fn failed(message: &str, t: &Tokens, k: &Kit) -> El {
         .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press(|s: &mut State| refresh(s)).build(k).key("analytics-retry"))
 }
 
-/// The page before its figures arrive, at the page's own sizes so nothing jumps.
 fn skeleton(p: &PageState, t: &Tokens) -> El {
     let bone = |w: f32, h: f32| el().w(w).h(h).radius(4.0).fill(t.raised);
     let tiles = (0..5).map(|_| tile_frame(t).child(bone(88.0, 11.0)).child(bone(48.0, 33.0)).child(bone(112.0, 12.0))).collect();
@@ -279,8 +274,8 @@ fn body(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
     body
 }
 
-/// The headline figures, each against the previous window of the same length. Only a rise in
-/// completions is colored: a change in anything else is just a change.
+/// The headline figures against the previous window. Only a rise in
+/// completions is colored.
 fn tiles(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
     let (now, before) = (&d.totals, &d.previous);
     let completed = format::describe_delta(now.cards_completed, before.cards_completed);
@@ -317,7 +312,6 @@ fn tile(key: &str, name: &str, value: String, note: Option<(String, bool)>, t: &
     tile
 }
 
-/// The runs as a part to whole bar: succeeded, failed, stopped. The note above names each count.
 fn outcomes(d: &ProjectAnalytics, t: &Tokens) -> El {
     let n = &d.totals;
     if n.runs == 0 {
@@ -350,8 +344,8 @@ fn over_time(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
 
 const PLOT_H: f32 = 180.0;
 
-/// One column per bucket, the brand hue carrying the one series shown. Hovering a column names
-/// its value and bucket in a tip above it.
+/// One column per bucket. Hovering a column shows its value and bucket in a
+/// tip.
 fn chart(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
     let unit = d.window.bucket_unit;
     let values: Vec<u64> = d.buckets.iter().map(|b| p.series.value(b)).collect();
@@ -421,8 +415,8 @@ fn chart(d: &ProjectAnalytics, p: &PageState, t: &Tokens) -> El {
     col().key("analytics-chart").w_full().mt(6.0).child(plot).child(axis)
 }
 
-/// The tip floats over the bar it names. Spacers in proportion to the bar's position keep it
-/// near the bar and inside the plot at both edges.
+/// Spacers in proportion to the bar's position keep the tip near its bar and
+/// inside the plot.
 #[allow(clippy::too_many_arguments)]
 fn tip(i: usize, n: usize, value: u64, scale: u64, start: &str, unit: bento_client::BucketUnit, series: Series, t: &Tokens) -> El {
     let at = (i as f32 + 0.5) / n as f32;
@@ -446,8 +440,6 @@ fn tip(i: usize, n: usize, value: u64, scale: u64, start: &str, unit: bento_clie
         .child(el().grow(frac.max(0.001)).h(0.0).min_h(0.0))
 }
 
-/// Every stage of the pipeline in order, with how many cards entered it in the window and how
-/// many sit in it now. Done is the last row.
 fn stage_flow(rows: &[StageFlow], t: &Tokens) -> El {
     let max = rows.iter().map(|r| r.moves_in).max().unwrap_or(0).max(1);
     let head = row()
@@ -494,7 +486,6 @@ fn table_row(key: String, t: &Tokens) -> El {
     row().key(key).w_full().py(10.0).px(8.0).gap(8.0).center_y().border_sides([0.0, 0.0, 1.0, 0.0], t.line)
 }
 
-/// A sortable header: the active direction marked, the other arrow faint.
 fn sort_header(text: &str, active: bool, descending: bool, t: &Tokens, on: fn(&mut State)) -> El {
     let mut r = row().gap(6.0).center_y().role("button").focusable(true).on_press(on).child(header_cell(text, t));
     if active {
@@ -503,7 +494,6 @@ fn sort_header(text: &str, active: bool, descending: bool, t: &Tokens, on: fn(&m
     r
 }
 
-/// The cards worked in the window, ranked by what they cost.
 fn spend_by_card(rows: &[CardActivity], sort: SpendSort, t: &Tokens) -> El {
     let section = col().key("analytics-cards").w_full().gap(10.0).child(section_title("Spend by card", t));
     if rows.is_empty() {
@@ -552,7 +542,7 @@ fn open_card(s: &mut State, id: &str) {
     data::select_card(s, id);
 }
 
-/// The swarms with a run in the window, grouped as swarms, with the measured cost of those runs.
+/// The swarms with a run in the window, with the measured cost of those runs.
 fn swarm_table(rows: &[SwarmActivity], t: &Tokens) -> El {
     let head = table_row("swarms-head".into(), t)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.dim.alpha(0.5))

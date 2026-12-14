@@ -81,8 +81,7 @@ function render(
     onNewAgent: noop,
     drawerOpen: false,
   });
-  // Groups are behind the beta flag, and the flag defaults to off with
-  // no provider, which is what keeps every other test here unchanged.
+  // Groups are behind the beta flag, which is off with no provider.
   return renderToStaticMarkup(
     extra.beta ? createElement(BetaTestersScope, { enabled: true, children: board }) : board,
   );
@@ -149,8 +148,7 @@ test("a card that was split wears a chip counting its parts", () => {
 });
 
 test("a card that was never split gets no new chip", () => {
-  // Acceptance check 8: a team that only files small cards sees no new
-  // ceremony, so the ordinary card's markup must be untouched.
+  // Acceptance check 8: an ordinary card's markup must be untouched.
   const html = render([feature("active", "solo")], {}, { beta: true });
   assert.doesNotMatch(html, /chip-parts/);
 });
@@ -199,7 +197,7 @@ test("selecting a mid-level parent rings its parts, not only the card it came fr
     { beta: true, selectedId: "mid" },
   );
   assert.match(html, /data-grouped=""/);
-  // The mid-level card and the part it spawned — not the grandparent.
+  // The mid-level card and the part it spawned, not the grandparent.
   assert.equal(html.match(/data-related=""/g)?.length, 2);
   assert.match(html, /data-feature="mid"[^>]*data-related=""/);
   assert.match(html, /data-feature="leaf"[^>]*data-related=""/);

@@ -10,108 +10,53 @@ import { collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle }
 const exec = promisify(execFile);
 
 /**
- * A swarm whose deliverable is a document rather than a change.
- *
- * The tree is the same tree, the agents are the same agents, and the
- * merge queue lands the same way. Three things differ, and all three
- * are here.
- *
- * **A leaf writes a section.** Its own file, under one directory, named
- * after the node. One file per leaf and never one shared file, for the
- * reason each leaf gets its own branch: several agents editing one file
- * is the conflict the merge queue exists to avoid, and in prose a
- * conflict is not a merge git can do anything sensible with.
- *
- * **The sections are assembled once, at the end.** In tree order, under
- * the plan's own headings, so the document reads as the plan reads.
- * Done on the server rather than in an agent turn, and that is a
- * deliberate departure from what the phase plan asked for: a swarm's
- * one chance at a deliverable would otherwise sit behind a turn that
- * can run out of budget, crash, or simply not call the tool, and a
- * document swarm that produced nothing is worse than one whose
- * introduction was written by a program. What the planner writes is
- * still in the document: its design note is the preamble, which is the
- * part only the planner could have written.
- *
- * **Nothing is built and nothing is tested.** A repository's setup
- * command installs a toolchain no agent here will use, and its test
- * command has nothing to run against: a leaf that wrote a section
- * changed no code. Both are skipped rather than run and ignored,
- * because installing a toolchain is minutes per worker and a test
- * command that fails on an unrelated change would fail every leaf.
+ * A swarm whose deliverable is a document. Each leaf writes its own section
+ * file, the server assembles them once at the end in tree order (not an agent
+ * turn, which can fail), and nothing is built or tested.
  */
 
-/** Where a leaf's section goes, relative to the first repository's root. */
 export const SECTION_DIR = "docs/sections";
 
-/** The server-owned node that gates a document swarm's completion. */
 export const DOCUMENT_ASSEMBLY_FLAG = "documentAssembly";
 
-/** Whether this is Bento's assembly node rather than agent work. */
 export function isDocumentAssembly(task: Pick<typeof swarmTasks.$inferSelect, "flags">): boolean {
   return task.flags?.[DOCUMENT_ASSEMBLY_FLAG] === true;
 }
 
-/** Which initial pass or follow up this assembly belongs to. */
 export function documentAssemblyPass(task: Pick<typeof swarmTasks.$inferSelect, "flags">): number | null {
   if (!isDocumentAssembly(task)) return null;
   const value = task.flags.reopenCount;
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
-/** Whether this swarm's leaves write prose rather than code. */
 export function isDocumentSwarm(swarm: Pick<typeof swarms.$inferSelect, "deliverable">): boolean {
   return swarm.deliverable === "document";
 }
 
-/**
- * The file the assembled document is written to: `docs/<slug>.md`.
- *
- * Worked out from the slug rather than the title, because the slug is
- * already the thing that is safe in a branch name and a URL, and a
- * title is a sentence somebody typed.
- */
+/** `docs/<slug>.md`: the slug is already safe in a path. */
 export function documentPathFor(swarm: Pick<typeof swarms.$inferSelect, "slug">): string {
   return `docs/${swarm.slug}.md`;
 }
 
-/** The file one leaf writes its section into. */
 export function sectionPathFor(task: Pick<typeof swarmTasks.$inferSelect, "id">): string {
   return `${SECTION_DIR}/${task.id}.md`;
 }
 
-/** One section, as the assembled document reads it. */
 export interface DocumentSection {
-  /** The node's title, which is the heading the section gets. */
   title: string;
-  /** How deep in the plan it sits, so the headings nest as the plan does. */
   depth: number;
-  /** What the leaf wrote, or null when it wrote nothing. */
   body: string | null;
-  /** Said under the heading when a leaf produced nothing. */
   note?: string;
 }
 
 /**
- * The document, from the plan and the sections.
- *
- * Headings come from the plan rather than from the prose, which is what
- * makes this assembly rather than concatenation: a plan node becomes a
- * heading at its own depth and its leaves become the headings under it,
- * so the document has the shape a person approved when they read the
- * tree. A leaf's own text is inserted as written, with its heading
- * level normalized so a section that opened with an h1 does not outrank
- * the document's own title.
- *
- * A leaf with nothing to show gets its heading and a sentence saying
- * so. Leaving it out would produce a document that silently disagrees
- * with the plan it was made from, and the gap is exactly what a person
- * reviewing it needs to see.
+ * Builds the document from the plan and the sections. Headings come from the
+ * plan, so the outline is the one a person approved. A leaf with nothing to
+ * show keeps its heading and a sentence saying so.
  */
 export function assembleDocument(input: {
   title: string;
   goal: string;
-  /** The planner's design note, which is the only prose about the whole. */
   preamble: string | null;
   sections: DocumentSection[];
 }): string {
@@ -120,8 +65,7 @@ export function assembleDocument(input: {
   if (input.preamble?.trim()) lines.push(shiftHeadings(input.preamble.trim(), 1), "");
 
   for (const section of input.sections) {
-    // Capped, because a plan can nest deeper than markdown has levels
-    // and an h7 is not a heading at all.
+    // Markdown has six heading levels.
     const level = Math.min(6, section.depth + 2);
     lines.push(`${"#".repeat(level)} ${section.title}`, "");
     if (section.body?.trim()) {
@@ -134,18 +78,8 @@ export function assembleDocument(input: {
 }
 
 /**
- * Pushes a fragment's own headings below the one it sits under.
- *
- * A leaf writes its section as a document in its own right, so it
- * usually opens with an h1. Dropped in as written, that h1 would
- * outrank the heading the plan gave it and the document's outline
- * would be the reverse of the plan's. So every heading is moved down
- * by as much as it takes to put the shallowest one just under its
- * place in the plan.
- *
- * Fenced code is left alone: a "#" at the start of a line inside a
- * shell block is a comment, and rewriting it would change a command
- * somebody is meant to run.
+ * Moves a fragment's headings below the one it sits under. Fenced code is
+ * left alone: a leading "#" there is a comment.
  */
 export function shiftHeadings(markdown: string, under: number): string {
   const lines = markdown.split("\n");
@@ -177,44 +111,25 @@ export function shiftHeadings(markdown: string, under: number): string {
     .join("\n");
 }
 
-/** What one assembly did, for the log and for the tests. */
 export interface AssembledDocument {
   path: string;
   content: string;
-  /** How many leaves contributed prose, out of how many were expected. */
   written: number;
   sections: number;
-  /** Whether a commit was made. False when the file was already right. */
   committed: boolean;
 }
 
 /**
- * Reads a swarm's sections out of its checkout, writes the assembled
- * document, commits it on the swarm's branch, and records it as the
- * swarm's artifact.
- *
- * Both halves on purpose, and they answer different questions. The
- * commit is what a reviewer reads in the pull request, in the branch
- * the rest of the work is on. The artifact is what the console shows
- * without anybody having to clone anything, and it goes through the
- * ordinary run_artifacts path, so it is served by the ordinary
- * artifact route under the ordinary rules: markdown, rendered with raw
- * HTML off, never executing as the console.
- *
- * A leaf that wrote no section file falls back to its report, which is
- * the same prose one step earlier: a worker that wrote its section
- * into its report instead of into a file has still done the work, and
- * a document with a hole in it over a filing mistake helps nobody.
+ * Assembles a swarm's sections from its checkout, commits the document on the
+ * swarm's branch, and records it as an artifact. A leaf with no section file
+ * falls back to its report.
  */
 export async function assembleSwarmDocument(
   db: Pick<Db, "select" | "insert" | "update">,
   input: {
     swarm: typeof swarms.$inferSelect;
-    /** The checkout the merge queue has been landing into. */
     worktreePath: string;
-    /** The planner's design note, which becomes the preamble. */
     preamble?: string | null;
-    /** The run to file the artifact under, when the caller has one. */
     runId?: string | null;
   },
 ): Promise<AssembledDocument | null> {
@@ -245,12 +160,8 @@ export async function assembleSwarmDocument(
   const committed = await commitDocument(input.worktreePath, relative, input.swarm.title);
 
   /*
-   * The run to hang the artifact off. Any of the swarm's own runs will
-   * do, and the newest is the one closest to the document: the
-   * artifact routes read the swarm rather than the run to decide who
-   * may see it, so this is filing rather than authority. A swarm with
-   * no run at all records nothing, because run_artifacts.run_id is not
-   * nullable.
+   * Filed under the swarm's newest run. Filing only: the artifact routes
+   * authorize by swarm.
    */
   await recordDocumentArtifact(db, {
     swarmId: input.swarm.id,
@@ -269,12 +180,8 @@ export async function assembleSwarmDocument(
 }
 
 /**
- * The same assembly against a repository that lives inside a sandbox.
- *
- * Every driver goes through exec, including Sprite. Content is written
- * by the literal writer used for MCP configuration, and every git
- * argument is server-owned. Nothing here needs a remote credential in
- * the machine.
+ * The same assembly inside a sandbox. Every git argument is server-owned and
+ * no remote credential is needed.
  */
 export async function assembleSwarmDocumentInSandbox(
   db: Pick<Db, "select" | "insert" | "update">,
@@ -368,12 +275,8 @@ export async function assembleSwarmDocumentInSandbox(
 }
 
 /**
- * The plan, read as sections, in tree order.
- *
- * Cancelled nodes are left out entirely: a section somebody withdrew
- * is not a gap in the document, it is work that is not part of it. A
- * plan node contributes its heading and nothing else, which is what
- * makes the document's outline the plan's outline.
+ * The plan as sections, in tree order. Cancelled nodes are left out; a plan
+ * node contributes only its heading.
  */
 async function readSections(
   worktreePath: string,
@@ -384,7 +287,6 @@ async function readSections(
   return sectionsFromTasks(tasks, (task) => readSection(dir, present, task));
 }
 
-/** Builds the outline once, independently of where its files live. */
 async function sectionsFromTasks(
   tasks: (typeof swarmTasks.$inferSelect)[],
   readBody: (task: typeof swarmTasks.$inferSelect) => Promise<string | null>,
@@ -401,8 +303,7 @@ async function sectionsFromTasks(
   const seen = new Set<string>();
   const walk = async (parentId: string | null, depth: number): Promise<void> => {
     for (const task of byParent.get(parentId) ?? []) {
-      // The tree comes from an agent, so a cycle is possible and a
-      // node visited twice would be a section printed twice.
+      // The tree comes from an agent, so guard against a cycle.
       if (seen.has(task.id)) continue;
       seen.add(task.id);
       if (task.nodeType === "leaf") {
@@ -425,7 +326,6 @@ async function sectionsFromTasks(
   return sections;
 }
 
-/** One leaf's prose: its section file, or the report it wrote instead. */
 async function readSection(
   dir: string,
   present: Set<string>,
@@ -439,7 +339,6 @@ async function readSection(
   return task.report?.trim() ? task.report : null;
 }
 
-/** The newest run of this swarm, which the artifact is filed under. */
 async function newestRunId(db: Pick<Db, "select">, swarmId: string): Promise<string | null> {
   const [row] = await db
     .select({ id: agentRuns.id })
@@ -450,7 +349,6 @@ async function newestRunId(db: Pick<Db, "select">, swarmId: string): Promise<str
   return row?.id ?? null;
 }
 
-/** One artifact row per swarm document, updated after every follow up. */
 async function recordDocumentArtifact(
   db: Pick<Db, "select" | "insert" | "update">,
   input: { swarmId: string; runId: string | null; path: string; content: string },
@@ -486,7 +384,6 @@ async function recordDocumentArtifact(
   }
 }
 
-/** One trusted sandbox command, with provider detail preserved on failure. */
 async function checkedSandbox(
   driver: SandboxDriver,
   handle: SandboxHandle,
@@ -500,15 +397,7 @@ async function checkedSandbox(
   return result;
 }
 
-/**
- * Commits the assembled document, if it changed anything.
- *
- * As Bento rather than as an agent, the way a landing commits: nothing
- * here was written by a person or by a model, it was assembled from
- * what they wrote. A checkout with nothing to commit answers false
- * rather than failing, which is what a second publish of an unchanged
- * swarm looks like.
- */
+/** Commits the assembled document as Bento. False when nothing changed. */
 async function commitDocument(worktreePath: string, relative: string, title: string): Promise<boolean> {
   const env = {
     ...process.env,

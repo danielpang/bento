@@ -1,14 +1,10 @@
 import type { ExecChunk } from "./driver.js";
 
 /**
- * The program baked into a Modal image at /usr/local/bin/bento-exec.
- *
- * `exec` keeps running after the client that started it is gone, and
- * there is no SDK call that reattaches to an old exec stream. This
- * program daemonizes the command, writes stdout and stderr as frames
- * from the first byte, and lets a later exec read those files back.
- * Stdin is a named pipe. The SDK's own stdin stream only reaches the
- * exec that owns it, so a second exec writes the pipe.
+ * Baked into the Modal image at /usr/local/bin/bento-exec. No SDK call
+ * reattaches to an exec stream, so it daemonizes the command, writes output
+ * as frames to files a later exec reads back, and takes stdin from a named
+ * pipe.
  */
 export const BENTO_EXEC_PYTHON = `#!/usr/bin/env python3
 import os
@@ -269,11 +265,8 @@ if __name__ == "__main__":
 `;
 
 /**
- * Pulls complete frames out of a follow stream.
- *
- * Frames are `o <len>\\n<bytes>`, `e <len>\\n<bytes>`, or `x <code>\\n`.
- * A chunk boundary can split a header or a payload, so bytes stay
- * buffered until a whole frame is present.
+ * Frames are `o <len>` or `e <len>` (a header line, then that many bytes) and
+ * `x <code>`. Bytes stay buffered until a whole frame is present.
  */
 export class FrameDecoder {
   private buffer = Buffer.alloc(0);

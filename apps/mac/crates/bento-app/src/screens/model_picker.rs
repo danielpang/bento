@@ -1,6 +1,6 @@
-//! The model a harness runs, picked from a list: the models the catalog lists for that harness
-//! (the console's `providersForCli`), searchable, with any model id typed into the search offered
-//! as its own row, because model names change faster than the app ships.
+//! The model a harness runs, picked from the catalog's list for that harness
+//! (the console's `providersForCli`). A typed model id is offered as its own
+//! row, because model names change faster than the app ships.
 
 use rune::{El, Tx};
 use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit, Select};
@@ -8,8 +8,8 @@ use rune_kit::{Combobox, ComboboxOption, ComboboxState, Kit, Select};
 use crate::pages::settings::agent_form::{catalog, catalog_for, choices, custom, provider_ids};
 use crate::state::State;
 
-/// The rows: the model already chosen when no list holds it, a typed id the list lacks, then
-/// every model the harness can run, as the model string it takes.
+/// The rows: the chosen model when no list holds it, a typed id the list
+/// lacks, then every model the harness can run.
 pub fn options(s: &State, cli: &str, current: &str, typed: &str) -> Vec<ComboboxOption> {
     let mut listed: Vec<ComboboxOption> = Vec::new();
     for p in choices(cli, catalog_for(s, cli), custom(s)) {
@@ -72,9 +72,9 @@ fn family(id: &str) -> Option<(&'static [&'static str], &'static str)> {
     FAMILIES.iter().find(|(prefixes, _)| prefixes.iter().any(|p| id.starts_with(p))).map(|(p, provider)| (*p, *provider))
 }
 
-/// `checkAgentPairing`'s "impossible", for a typed id: a model whose maker (by the catalog, or by
-/// its family's name for one newer than the catalog) this harness cannot reach, and does not
-/// serve under a provider of its own. The server refuses the same pairing on start.
+/// `checkAgentPairing`'s "impossible", for a typed id: a model whose maker
+/// (by the catalog, or by its family's name) this harness cannot reach. The
+/// server refuses the same pairing on start.
 pub fn refusal(s: &State, cli: &str, model: &str) -> Option<String> {
     let reachable = provider_ids(cli);
     if reachable.is_empty() {
@@ -101,7 +101,6 @@ pub fn refusal(s: &State, cli: &str, model: &str) -> Option<String> {
     Some(format!("This tool cannot run {} models. It reaches {}.", name(maker), names.join(", ")))
 }
 
-/// The picker for one harness's model. `state` is where the popover's search and highlight live.
 #[allow(clippy::too_many_arguments)]
 pub fn picker(
     key: &str,

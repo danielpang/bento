@@ -34,7 +34,6 @@ pub enum Msg {
     Card(crate::screens::card::Msg),
     Review(crate::screens::drawer::Msg),
     Onboarding(crate::screens::onboarding::Msg),
-    /// The old server has stopped for a restart.
     Restarted(u64),
 }
 
@@ -94,8 +93,8 @@ impl Bus {
     }
 }
 
-/// The connection: the bus, the client once the server is up, and the streams and process it
-/// owns. Fixture scenes have one too, with no client, so nothing in them reaches a network.
+/// The connection: the bus, the client once the server is up, and the streams
+/// and process it owns. Fixture scenes have one with no client.
 pub struct Conn {
     pub bus: Bus,
     rx: Receiver<Msg>,
@@ -136,7 +135,6 @@ impl Conn {
         self.run_stream.as_ref().map(|(id, _)| id.as_str())
     }
 
-    /// Stops the streams and the sidecar. Called as the app quits.
     pub fn shutdown(&mut self) {
         self.board_stream = None;
         self.run_stream = None;
@@ -173,7 +171,6 @@ impl Conn {
         self.page_streams.iter().any(|(p, k, _)| *p == page && k == key)
     }
 
-    /// Closes the page's stream under `key`, or all of the page's streams.
     pub fn release(&mut self, page: Screen, key: Option<&str>) {
         self.page_streams.retain(|(p, k, _)| *p != page || key.is_some_and(|key| key != k));
     }
@@ -217,7 +214,6 @@ pub fn start_once(s: &mut State) {
     }
 }
 
-/// Starts the server (or attaches to `BENTO_SERVER_URL`).
 pub fn boot(s: &mut State) {
     s.phase = Phase::Booting("Starting Bento.".into());
     if let Ok(url) = std::env::var("BENTO_SERVER_URL")
@@ -253,8 +249,8 @@ pub fn cancel_boot(s: &mut State) {
     s.phase = Phase::Failed(sidecar::CANCELLED.into());
 }
 
-/// Stops the server off the UI thread, then boots it again with the options saved since. Every
-/// stream closes, and the next projects reply opens the last project afresh.
+/// Stops the server off the UI thread, then boots it again with the saved
+/// options. Every stream closes.
 pub fn restart(s: &mut State, message: &str) {
     s.phase = Phase::Booting(message.to_owned());
     s.conn.client = None;
@@ -284,8 +280,8 @@ fn connected(s: &mut State, url: &str) {
             load_projects(s);
             // The models every model picker lists; Settings, Agents reads the same list again.
             s.conn.spawn(|c| crate::pages::settings::Msg::Catalog(c.model_catalog().map_err(err)));
-            // And each harness's own list, which a local server asks its CLI for once a day. The
-            // last server's lists are not this one's.
+            // Each harness's own list belongs to the server that asked its
+            // CLI, so it is cleared.
             s.settings.agents.listed.clear();
             for (cli, ..) in crate::pages::sessions::HARNESSES {
                 let cli = (*cli).to_owned();
@@ -648,7 +644,6 @@ fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// The transcript's own entries for a block, used by fixtures.
 pub fn entries(events: &[AgentEvent]) -> Vec<Entry> {
     let mut out = Vec::new();
     for e in events {

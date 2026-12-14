@@ -12,10 +12,9 @@ const reporter = fileURLToPath(new URL("./test-failures-reporter.mjs", import.me
 const summary = fileURLToPath(new URL("./test-failures-summary.mjs", import.meta.url));
 let temporary, failuresDir, stepSummary;
 
-// What the outer run would otherwise hand the children: its reporters
-// and recap directory, which these runs must not touch, and the context
-// that makes a nested `node --test` report to its parent instead of
-// running as a test run of its own.
+// Strips what the outer run would hand the children: its reporters and recap
+// directory, and the context that makes a nested `node --test` report to its
+// parent.
 function env(extra = {}) {
   const { NODE_OPTIONS, NODE_TEST_CONTEXT, BENTO_TEST_FAILURES_DIR, GITHUB_ACTIONS, GITHUB_STEP_SUMMARY, ...rest } = process.env;
   return { ...rest, ...extra };

@@ -23,12 +23,7 @@ import {
   provisionWorkspace,
 } from "./sandbox-provision.js";
 
-/**
- * The "auto" order at the point it matters: provisionWorkspace asking
- * one driver, then the next. Stub drivers stand in for Fly and Modal,
- * because the question is which one gets asked and what is recorded,
- * not whether either can make a machine.
- */
+/** The "auto" order in provisionWorkspace, with stub drivers for Fly and Modal. */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "sandbox_provision_test";
@@ -91,7 +86,6 @@ async function seedFeature(title: string): Promise<string> {
   return id;
 }
 
-/** A clone driver that answers, or throws, and remembers being asked. */
 function stubDriver(
   provider: "sprite" | "modal",
   asked: string[],
@@ -120,7 +114,6 @@ function provisionEvents() {
   return analytics.events.filter((e) => e.event === SANDBOX_PROVISIONED_EVENT);
 }
 
-/** The run a helper provision is for, as the executor would name it. */
 function runFor(featureId: string) {
   return { id: `run-${featureId}`, role: "stage", type: "pipeline" as const };
 }
@@ -165,7 +158,6 @@ test("auto lands on the sprite when Fly answers, and says so in the metric", asy
   assert.deepEqual(asked, ["sprite"]);
   assert.equal(result.driver.provider, sprite.provider);
   assert.equal(result.handle.provider, "sprite");
-  // The stub says it made the machine, and the card had no row: a cold start.
   assert.equal(result.origin, "new");
   assert.equal(result.sandboxRow?.provider, "sprite");
   assert.equal(result.sandboxRow?.size, "sprite-standard");
@@ -191,8 +183,7 @@ test("auto falls back to Modal when the sprite cannot be provisioned", async () 
   const featureId = await seedFeature("Fly is down");
   const asked: string[] = [];
   const said: string[] = [];
-  // Fly's concurrent sprite limit, as the SDK reports it without an
-  // error code: the one failure an operator wants an alert on.
+  // Fly's concurrent sprite limit, as the SDK reports it, with no error code.
   const outOfSprites = new Error('Failed to create sprite (status 429): {"error":"concurrent_sprite_limit_exceeded"}\nmore detail');
   const sprite = stubDriver("sprite", asked, { fail: outOfSprites });
   const modal = stubDriver("modal", asked, { restricted: true });
@@ -210,7 +201,7 @@ test("auto falls back to Modal when the sprite cannot be provisioned", async () 
   assert.equal(row?.provider, "modal");
   assert.equal(row?.size, "modal-small");
   assert.equal(row?.status, "busy");
-  // The transcript never names a provider; the log and error tracking do.
+  // The transcript never names a provider.
   assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
 
   const events = provisionEvents().slice(before);
@@ -243,8 +234,7 @@ test("a project that named its provider fails plainly instead of moving", async 
   const sprite = stubDriver("sprite", asked, { fail: new Error("sprites API returned 503") });
   const before = provisionEvents().length;
 
-  // One provider asked and failed is still the generic sentence: the
-  // run record never says which provider was behind the card.
+  // One provider asked and failed still gets the generic sentence.
   await assert.rejects(provisionOn(featureId, sprite, [], said), (err: unknown) => {
     assert.ok(err instanceof SandboxProvisionError);
     assert.equal(err.message, SANDBOX_UNAVAILABLE_MESSAGE);
@@ -269,9 +259,8 @@ test("when every driver fails, the last error is the run's and the first is stil
   const before = provisionEvents().length;
   const exceptionsBefore = analytics.exceptions.length;
 
-  // The run's error is one generic sentence that names no provider.
-  // Both attempts, with their reasons, ride on the error for the log
-  // and error tracking.
+  // The run's error names no provider. Both attempts ride on the error for
+  // the log and error tracking.
   await assert.rejects(provisionOn(featureId, sprite, [modal], said), (err: unknown) => {
     assert.ok(err instanceof SandboxProvisionError);
     assert.equal(err.message, SANDBOX_UNAVAILABLE_MESSAGE);
@@ -364,8 +353,8 @@ test("a failure the driver blames on the project ends the run and keeps the spri
   const sprite = stubDriver("sprite", asked, { fail: refused, destroyed });
   const modal = stubDriver("modal", asked, { restricted: true });
 
-  // The project's failure is shown in git's words, since that is what
-  // the person has to fix; only the provider's is made generic.
+  // The project's failure is shown in git's words. Only the provider's is
+  // made generic.
   await assert.rejects(provisionOn(featureId, sprite, [modal], said), (err: unknown) => {
     assert.ok(err instanceof SandboxProvisionError);
     assert.equal(err.blame, "project");
@@ -498,9 +487,8 @@ test("a locked network with no driver that honors it refuses before asking any",
 });
 
 test("a sprite that failed is destroyed by name when the loop moves on to Modal, whatever the failure", async () => {
-  // A plain error, not a leak report: the driver cannot always know
-  // whether a create that errored made the machine, so the sprite is
-  // destroyed by its workspace name on any failure that moves on.
+  // A plain error, not a leak report: the sprite is destroyed by its
+  // workspace name on any failure that moves on.
   const featureId = await seedFeature("Sprite failed, Modal next");
   const asked: string[] = [];
   const said: string[] = [];
@@ -600,7 +588,6 @@ function failedEvents() {
   return analytics.events.filter((e) => e.event === SANDBOX_PROVISION_FAILED_EVENT);
 }
 
-/** Every property value of an event, as one string a secret could hide in. */
 function propertyText(event: { properties?: Record<string, unknown> | undefined }): string {
   return JSON.stringify(event.properties ?? {});
 }
@@ -609,8 +596,8 @@ test("a sprite that auto moved on from is one failed attempt, marked as a fallba
   const featureId = await seedFeature("Failed event, fallback");
   const asked: string[] = [];
   const said: string[] = [];
-  // A message with a URL and a token in it, the way a control plane
-  // error can carry one. Neither may reach the analytics event.
+  // A message carrying a URL and a token, as a control plane error can.
+  // Neither may reach the analytics event.
   const leaky = new ProvisionFailure(
     "sprite",
     "acquire",
@@ -645,7 +632,6 @@ test("a sprite that auto moved on from is one failed attempt, marked as a fallba
     feature_id: featureId,
   });
   assert.doesNotMatch(propertyText(events[0]!), /sk-secret|https?:|sprites\.dev/);
-  // The transcript still names no provider.
   assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
 });
 
@@ -852,8 +838,8 @@ for (const phase of ["handle", "completion"] as const) {
       const originalProvision = driver.provision.bind(driver);
       driver.provision = async (spec) => ({ ...await originalProvision(spec), createdSandbox, imageRef: "image-to-clean" });
       driver.destroy = async (handle) => { destroyed.push(handle); };
-      // Inject a real PostgreSQL write failure after the provider returned.
-      // The stub does not call onAcquired, isolating the outer journal writes.
+      // A real PostgreSQL write failure after the provider returned. The stub
+      // does not call onAcquired, isolating the outer journal writes.
       await ctx.db.execute(sql.raw(`CREATE FUNCTION fail_provision_journal() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF ${phase === "handle" ? "NEW.handle IS NOT NULL" : "NEW.state = 'succeeded'"} THEN

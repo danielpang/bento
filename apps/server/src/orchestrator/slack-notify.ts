@@ -77,12 +77,8 @@ async function swarmThreadLinkFor(ctx: AppContext, swarmId: string): Promise<Thr
 }
 
 /**
- * Called from queueFeatureEventFollowUps and every run-finish path. A quick
- * link check keeps the queue quiet for cards that never came from Slack.
- *
- * Enqueue is retried here because the callers (a finished run, a gate
- * move) cannot themselves be retried without redoing work. The job's
- * own retryLimit covers Slack API failures after it is queued.
+ * Queues a Slack notification for cards linked to Slack. Enqueue is retried
+ * here because the callers cannot be retried without redoing work.
  */
 export async function queueSlackNotify(ctx: AppContext, job: SlackNotifyJob): Promise<void> {
   if (isSwarmSlackNotifyJob(job)) {
@@ -137,21 +133,14 @@ export async function queueSwarmSlackNotify(
   ctx.analytics?.captureException(lastErr, null, null, { swarm_id: job.swarmId, queue: "slack.notify" });
 }
 
-/**
- * Thread reply for a work run that ended. Judge runs are silent here:
- * their verdict shows up as a gate event (moved, or waiting with the
- * reason), and posting "the judge finished" would bury the work.
- * Rebase runs do post, deliberately: a person pressed Resolve
- * conflicts and is waiting to hear whether the pull request updated.
- */
+/** Thread reply for a work run that ended. Judge runs are silent, rebase runs post. */
 export async function queueRunFinishedSlack(ctx: AppContext, runId: string): Promise<void> {
   const [run] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId)).limit(1);
-  // Slack threads hang off cards, so only a card's run posts to one.
+  // Slack threads hang off cards, so only a card's run posts.
   if (!run || run.role === "judge" || !isPipelineRun(run)) return;
   await queueSlackNotify(ctx, { type: "run_finished", featureId: run.featureId, runId });
 }
 
-/** A card that is already gated but whose reason just changed. */
 export function gatedReasonJob(featureId: string, stageId: string): SlackNotifyJob {
   return {
     type: "feature_event",
@@ -196,8 +185,7 @@ export async function handleSlackNotify(ctx: AppContext, job: SlackNotifyJob): P
 
   if (job.type === "run_finished") {
     const [run] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, job.runId)).limit(1);
-    // Queued only for a card's run, and narrowed here so the stage it
-    // names is a value rather than a maybe.
+    // Queued only for a card's run. Narrowed here so the stage is a value.
     if (!run || !isPipelineRun(run)) return;
     const stageName = await stageNameOf(ctx, run.stageId);
     if (run.status === "succeeded") {
@@ -219,7 +207,6 @@ export async function handleSlackNotify(ctx: AppContext, job: SlackNotifyJob): P
 
   if (job.type !== "feature_event") return;
 
-  // A card leaving the backlog is covered by the created message.
   if (job.kind === "stage_moved" && job.fromStageId === null) return;
 
   if (job.toStatus === "done") {
@@ -441,11 +428,7 @@ async function waitingReason(
   return message || null;
 }
 
-/**
- * The agent's last spoken turn, used when a run finished without a
- * stage write-up. That is how a question asked in the transcript still
- * reaches the Slack thread.
- */
+/** The agent's last spoken turn, for a run that finished without a stage write-up. */
 async function lastAssistantText(ctx: AppContext, runId: string): Promise<string | null> {
   const rows = await ctx.db
     .select({ payload: runEvents.payload })
@@ -472,7 +455,6 @@ async function stageWriteUp(ctx: AppContext, runId: string, stageId: string): Pr
     .orderBy(desc(runArtifacts.createdAt));
   if (!artifact?.content) return null;
   if (artifact.path !== expected && !artifact.path.endsWith(`/${expected}`)) {
-    // Prefer the stage write-up; fall back to any markdown from this run.
     const [writeUp] = await ctx.db
       .select()
       .from(runArtifacts)
@@ -560,11 +542,7 @@ export function parseProjectPick(value: string | undefined): { pendingId: string
   return { pendingId, projectId };
 }
 
-/**
- * Skip the picker when a default is usable, or when there is only one
- * project the member can put a card in. Asking is what made @bento
- * look broken for a team that already had a project chosen.
- */
+/** Skip the picker when a default is usable or only one project is possible. */
 export function chooseSlackProject(
   defaultProjectId: string | null | undefined,
   options: { id: string }[],
@@ -585,12 +563,8 @@ export type SlackInteractiveAction = {
 };
 
 /**
- * Slack omits `channel` / `team` on some block_actions (threads, Slack
- * Connect, org-installed apps). The pending row id rides on the
- * button value so a rewritten `block_id` cannot drop the click.
- *
- * Team and channel may be empty here; the webhook fills them from the
- * pending row before the worker runs.
+ * Slack omits `channel` and `team` on some block_actions, so the pending row
+ * id rides on the button value and the webhook fills them in.
  */
 export function projectPickFromInteractive(payload: {
   user?: { id?: string; team_id?: string };
@@ -666,12 +640,8 @@ function pendingIdFromBlock(blockId: string | undefined): string | undefined {
 }
 
 /**
- * Buttons, not a select. Slack delivers a button click as `actions[].value`
- * the same way it delivers Approve. A select was a silent no-op when
- * Slack omitted `selected_option` or the Interactivity URL never ran.
- *
- * Five buttons per actions block is Slack's limit. Unique action_ids
- * because Slack asks for that inside one block.
+ * Buttons, not a select, which was a silent no-op when Slack omitted
+ * `selected_option`. Five buttons per actions block, unique action_ids.
  */
 export function projectPickerBlocks(
   pendingId: string,

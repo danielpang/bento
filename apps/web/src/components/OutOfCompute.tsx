@@ -3,42 +3,26 @@ import { Modal } from "./Modal.js";
 import { money, outOfCompute, resetsOn, useBillingPlan } from "./billing-plan.js";
 
 /**
- * What a team sees when its plan has no compute left.
- *
- * Driven by the plan rather than by a failed click, because that is
- * how a team actually meets this limit. Cards advance on their own:
- * the run that would have started at the next stage simply does not,
- * and nobody clicked anything to be told about. A banner reads the
- * same state the server refused on, so the answer is there whether the
- * card stopped by itself or somebody just tried to push it.
- *
- * Renders nothing when there is no wall to hit: a team paying for its
- * overage has an allowance and a rate rather than a ceiling, and an
- * install without billing has neither.
+ * What a team sees when its plan has no compute left. Driven by the plan, not
+ * a failed click, because cards that advance by themselves just stop. Renders
+ * nothing when there is no ceiling: a team paying overage, or an install
+ * without billing.
  */
 export function OutOfCompute() {
   const { plan } = useBillingPlan();
-  /**
-   * The modal shows once and the banner stays. Somebody who has
-   * already read it and gone back to work should not have to dismiss
-   * it again on every reload, and the banner is enough of a reminder.
-   */
+  /** The modal shows once per tab session; the banner stays. */
   const [explained, setExplained] = useState(() => sessionStorage.getItem(SEEN) === "1");
 
   if (!plan || !outOfCompute(plan)) return null;
 
   const { used, included } = plan.agentHours;
-  // Only an owner or admin can change any of this, so only they are
-  // offered the way out. Handing a member a button that refuses them
-  // is worse than telling them plainly who to ask.
+  // Only an owner or admin can change this, so only they are offered the way
+  // out.
   const canUpgrade = plan.canManageBilling;
   /**
-   * Three situations wearing the same face, each with its own remedy.
-   * A free team cannot pay for more hours. A paid team on stop asked
-   * us not to let them. And a paid team on allow can hit the ceiling
-   * it set on its own overage, where the remedy is raising it, not
-   * upgrading, and saying "upgrade" would answer a question they did
-   * not ask.
+   * Three situations: a free team cannot pay for more hours, a paid team
+   * chose to stop, and a paid team on overage hit its own ceiling, where the
+   * remedy is raising it, not upgrading.
    */
   const byCeiling = plan.stopped === "ceiling";
   const byChoice = plan.overage.changeable && !byCeiling;
@@ -117,8 +101,6 @@ export function OutOfCompute() {
   );
 }
 
-/** Per tab, so a new session explains itself again. */
 const SEEN = "bento:out-of-compute-explained";
 
-/** Same deep link usage emails already send. */
 const BILLING = "/settings?tab=billing";

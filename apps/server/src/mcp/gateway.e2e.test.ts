@@ -48,8 +48,8 @@ let upstreamUrl: string;
 const SECRET = "upstream-secret-key";
 let seenAuth: (string | null)[] = [];
 
-// Seeds a run to hang a grant off: agent_runs.organization_id is null
-// in local mode, which matches the null-org servers below.
+// agent_runs.organization_id is null in local mode, which matches the
+// null-org servers below.
 let runId: string;
 
 before(async () => {
@@ -110,7 +110,6 @@ before(async () => {
   if (!address || typeof address === "string") throw new Error("no upstream port");
   upstreamUrl = `http://127.0.0.1:${address.port}/mcp`;
 
-  // A minimal run row for the grant's foreign key.
   const [project] = await db
     .insert(projects)
     .values({ ownerId: userId, name: "gw", defaultBranch: "main" })
@@ -279,8 +278,8 @@ test("a server with no stored credential is refused", async () => {
 });
 
 test("a personal server serves only its owner's run, with the owner's own credential", async () => {
-  // A second member, and a personal server owned by ctx.userId with the
-  // owner's own key. Its credential row is keyed to the owner.
+  // A second member, and a personal server owned by ctx.userId whose
+  // credential row is keyed to the owner.
   await ctx.db.insert(user).values({ id: "gw-other", name: "Other", email: "gw-other@x.test" }).onConflictDoNothing();
   const [server] = await ctx.db
     .insert(mcpServers)
@@ -305,7 +304,6 @@ test("a personal server serves only its owner's run, with the owner's own creden
     hint: "••••",
   });
 
-  // The owner's own run reaches it with the owner's key attached.
   seenAuth = [];
   const ownGrant = await mintRunGrant(ctx, {
     runId,
@@ -318,8 +316,8 @@ test("a personal server serves only its owner's run, with the owner's own creden
   assert.equal(ok.status, 200, "the owner's run reaches their personal server");
   assert.equal(seenAuth.at(-1), `Bearer ${SECRET}`, "with the owner's own credential");
 
-  // A run acting as someone else is refused, even though the grant is
-  // for the same org: a personal server is not theirs to reach.
+  // A run acting as someone else is refused even within the same org: a
+  // personal server is not theirs to reach.
   const otherGrant = await mintRunGrant(ctx, {
     runId,
     organizationId: null,
@@ -340,8 +338,8 @@ test("an oversized chunked body is refused before it is buffered", async () => {
     serverIds: [server.id],
     ttlMs: 60_000,
   });
-  // A body with no content-length (a stream), larger than the 10 MB cap.
-  // The cap must trip while reading rather than trusting the header.
+  // A streamed body with no content-length, larger than the 10 MB cap. The
+  // cap must trip while reading.
   const chunk = new Uint8Array(1024 * 1024).fill(65);
   let sent = 0;
   const body = new ReadableStream<Uint8Array>({
@@ -392,9 +390,8 @@ test("runHasActiveMcp is true only for a live grant that pinned a server", async
 });
 
 test("a per-user server with a null acting user is refused, even with an org row present", async () => {
-  // A user-scoped server that also, wrongly, has an org credential row.
-  // The gateway must never fall back to it: the isNull branch would
-  // serve org authority where a per-user identity was required.
+  // A user-scoped server that also, wrongly, has an org credential row. The
+  // gateway must never fall back to it.
   const [server] = await ctx.db
     .insert(mcpServers)
     .values({
@@ -437,8 +434,8 @@ test("an auth-none server proxies with no credential header", async () => {
   });
   seenAuth = [];
   const res = await gatewayCall(server.id, token, { id: 1 });
-  // The upstream demands a key, so it answers 401; the point is the
-  // gateway forwarded with no Authorization, which the upstream saw.
+  // The upstream answers 401; what matters is that the gateway forwarded with
+  // no Authorization.
   assert.equal(seenAuth.at(-1), null, "an auth-none server sends no credential header");
   assert.equal(res.status, 401, "the upstream's own 401 passes back");
 });
@@ -477,9 +474,8 @@ test("an upstream 401 triggers one refresh and a retry, and the rotated refresh 
       serverId: server!.id, organizationId: null, userId: null, kind: "oauth",
       encryptedSecret: ctx.secretBox.encrypt("access-1"), // stale from the upstream's view after it rotates
       encryptedRefreshToken: ctx.secretBox.encrypt("refresh-1"),
-      // Not yet expired by our clock, so the gateway attaches it and
-      // learns it is stale only from the upstream's 401. This exercises
-      // the on-401 retry path specifically.
+      // Not expired by this clock, so the gateway learns it is stale only
+      // from the upstream's 401: the on-401 retry path.
       expiresAt: new Date(Date.now() + 3600_000),
       tokenEndpointOrigin: `http://127.0.0.1:${tokenPort}`,
     }).returning();
@@ -487,10 +483,8 @@ test("an upstream 401 triggers one refresh and a retry, and the rotated refresh 
       runId, organizationId: null, actingUserId: null, serverIds: [server!.id], ttlMs: 60_000,
     });
 
-    // The stored access token is access-1, which the upstream accepts
-    // until the first refresh flips it to access-2. To force a 401 that
-    // triggers refresh, mark the upstream's accepted token as access-2
-    // up front so the first call with access-1 fails.
+    // The upstream accepts only access-2 from the start, so the first call
+    // with the stored access-1 gets the 401 that triggers the refresh.
     currentAccess = "access-2";
     const res = await gatewayCall(server!.id, token, { jsonrpc: "2.0", id: 1, method: "tools/call" });
     assert.equal(res.status, 200, "after refresh the retry succeeds");
@@ -515,7 +509,6 @@ test("two concurrent 401s do a single refresh (advisory lock)", async () => {
   });
   const tokenEndpoint = createServer((req, res) => {
     refreshCalls += 1;
-    // A small delay so both requests contend for the lock.
     setTimeout(() => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ access_token: "conc-2", refresh_token: "conc-refresh-2", expires_in: 3600 }));
@@ -537,9 +530,9 @@ test("two concurrent 401s do a single refresh (advisory lock)", async () => {
       serverId: server!.id, organizationId: null, userId: null, kind: "oauth",
       encryptedSecret: ctx.secretBox.encrypt("conc-1"),
       encryptedRefreshToken: ctx.secretBox.encrypt("conc-refresh-1"),
-      // Already expired, so both concurrent requests proactively refresh
-      // in resolveTarget: the in-process single flight must still collapse
-      // them to one token call.
+      // Already expired, so both concurrent requests refresh in
+      // resolveTarget, and the in-process single flight must collapse them to
+      // one token call.
       expiresAt: new Date(Date.now() - 1000),
       tokenEndpointOrigin: `http://127.0.0.1:${tokenPort}`,
     });
@@ -560,14 +553,7 @@ test("two concurrent 401s do a single refresh (advisory lock)", async () => {
   }
 });
 
-/**
- * Bento's own tools: a server id the gateway answers itself.
- *
- * The run behind the grant is the whole address space. There is no
- * card id to pass, so these check that the card created is the run's
- * own child, that everything about who and where comes from the grant,
- * and that a revoked grant closes the door with everything else.
- */
+/** Bento's own tools: everything about who and where must come from the grant. */
 
 async function bentoCall(token: string, method: string, params?: unknown) {
   return app.request(`/api/mcp-gateway/${BENTO_SERVER_ID}`, {
@@ -602,8 +588,7 @@ test("the bento server lists its four tools and nothing else", async () => {
     ["add_pull_request_comment", "create_card", "list_child_cards", "set_pull_request"],
     "no tool edits or deletes a card, so there is none to be talked into using",
   );
-  // The efficiency gate lives in the description, because code cannot
-  // judge whether a task deserves splitting.
+  // The efficiency gate lives in the tool description.
   const create = body.result.tools.find((t) => t.name === "create_card")!;
   assert.match(create.description, /Only do this when both are true/);
 });
@@ -629,8 +614,8 @@ test("a card the agent creates is a child of the card its run is working", async
   assert.equal(feature.status, "backlog", "and it is filed, not started");
   assert.equal(feature.currentStageId, null);
 
-  // Nothing was started: children go through the ordinary activation
-  // path, so the spawn tool must never have queued a run.
+  // Children go through the ordinary activation path, so the tool must not
+  // have queued a run.
   const runsOnChild = await ctx.db
     .select({ id: agentRuns.id })
     .from(agentRuns)
@@ -656,12 +641,7 @@ test("a card with no title is refused rather than filed blank", async () => {
   assert.match(toolText(body), /needs a title/);
 });
 
-/**
- * The pull request tools. With no GitHub connection and no pull
- * request on the card, everything is recorded for the next publish;
- * the apply step is then driven with a stub publisher against the rows
- * the tools wrote, so the round trip is exercised without GitHub.
- */
+/** The pull request tools: recorded without GitHub, applied by a stub publisher. */
 
 async function runCard() {
   const [run] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId)).limit(1);
@@ -724,7 +704,6 @@ test("set_pull_request records a description per repository, and a follow-up ame
   assert.equal(first.status, 200);
   assert.match(toolText(await first.json()), /Saved the pull request title and description for app, api: no pull request there yet/);
 
-  // Title only: the description from the first call must survive.
   const second = await bentoCall(token, "tools/call", {
     name: "set_pull_request",
     arguments: { title: "Add widgets" },
@@ -796,7 +775,6 @@ test("a publish applies the rows for the repositories that published, once, and 
   const app = { name: "app", repoUrl: "https://github.com/acme/app", prNumber: 7, url: "https://github.com/acme/app/pull/7" };
   const api = { name: "api", repoUrl: "https://github.com/acme/api", prNumber: 9, url: "https://github.com/acme/api/pull/9" };
 
-  // Only app published this time.
   const first = await applyPendingPullRequestUpdates(ctx.db, publisher, {
     featureId: feature.id,
     branch: cardBranch(feature),
@@ -848,8 +826,7 @@ test("an unknown tool is refused, not guessed at", async () => {
 });
 
 test("a grant that never attached the bento server cannot reach it", async () => {
-  // The gateway's whole authorization story: the grant pins which
-  // servers a run may reach, and the virtual one is no different.
+  // The grant pins which servers a run may reach, the virtual one included.
   const server = await makeServer("none", null);
   const token = await mintRunGrant(ctx, {
     runId,
@@ -872,8 +849,7 @@ test("the cap on parts holds at the tool, not only at the route", async () => {
   const token = await bentoGrant();
   const [parentRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId)).limit(1);
   const parentId = parentRun!.featureId;
-  // Fill the card to its limit directly, so the test costs one insert
-  // rather than twenty tool calls.
+  // Fill the card to its limit directly, to save twenty tool calls.
   const [parent] = await ctx.db.select().from(features).where(eq(features.id, parentId)).limit(1);
   const existing = await ctx.db
     .select({ id: features.id })
@@ -913,9 +889,8 @@ test("a notification is acknowledged with no body, and initialize answers a vers
 });
 
 test("the SSE transport's paths refuse the virtual server rather than reading its id as a uuid", async () => {
-  // "bento" is in the grant like any other server id, but it names no
-  // row. The streaming paths have to answer 404 rather than hand a
-  // non-uuid to Postgres and turn a probe into a 500.
+  // "bento" is in the grant but names no row. The streaming paths must answer
+  // 404, not hand a non-uuid to Postgres.
   const token = await bentoGrant();
   const sse = await app.request(`/api/mcp-gateway/${BENTO_SERVER_ID}/sse`, {
     headers: { authorization: `Bearer ${token}` },
@@ -927,8 +902,8 @@ test("the SSE transport's paths refuse the virtual server rather than reading it
     body: "{}",
   });
   assert.equal(message.status, 404);
-  // The stream a streamable-HTTP client would open: nothing to stream,
-  // said as 405 rather than left hanging.
+  // The stream a streamable-HTTP client would open: answered 405, not left
+  // hanging.
   const stream = await app.request(`/api/mcp-gateway/${BENTO_SERVER_ID}`, {
     headers: { authorization: `Bearer ${token}` },
   });

@@ -5,64 +5,18 @@ import type { AppContext, InterruptOutcome, RunOwnership } from "../context.js";
 import type { RunControl } from "../events.js";
 
 /**
- * Which process drives a run, decided by a lease rather than by a name.
- *
- * A run's agent stream, abort handle and stdin live in exactly one
- * server process. With one machine that was a fact; with Fly starting a
- * second machine on web traffic it became a race. Boot recovery used to
- * reattach to every server run that said "running", so a machine
- * booting beside a live one took over runs the live one was still
- * driving: two loops on one agent, two writers on one transcript, two
- * owners of one stdin. And every door that reaches into a run (cancel,
- * a message into a live session) looked only in its own memory.
- *
- * The answer is the one every multi-node chat server uses: ownership
- * is a lease, and requests are routed to the holder over pub/sub.
- *
- * - Each process mints an id at boot (`instanceId`). Deliberately not
- *   the machine id. Fly destroys and recreates machines, a suspended
- *   machine comes back hours later with the same id and a dead
- *   claim, and a process that lost its runs must not be able to find
- *   them again by name. A fresh uuid per boot has none of those paths.
- * - A process stamps `owner_id` as it claims a run (the queue claim,
- *   or an adoption), and renews `owner_heartbeat_at` for every run it
- *   holds, every RUN_HEARTBEAT_MS, in one statement.
- * - A run whose stamp is older than RUN_LEASE_MS has nobody behind it:
- *   the process died, was suspended, or cannot reach the database, and
- *   in all three it is not writing. Any live server may adopt it
- *   (`adoptOrphanedRuns`), with a compare and set on the stale lease so
- *   two servers cannot both win, and then reattach to the agent still
- *   working in its sandbox exactly as a boot always has.
- * - A process that notices its lease was taken (the heartbeat renews
- *   fewer rows than it holds) disowns the run: it keeps consuming the
- *   stream so the socket does not drop the agent, but writes nothing
- *   and ends nothing, the way a draining process already treats all of
- *   its runs. The transcript insert carries the same guard, so even a
- *   write racing the heartbeat is refused by the database rather than
- *   landing beside the new owner's.
- * - Routes that need the holder publish a `run_control` on the bus
- *   (events.ts). Every process hears it; the one with the run in memory
- *   acts; the rest ignore it.
- *
- * Shutdown releases every held run and announces it, so the successor
- * adopts at once instead of waiting out a lease. Nothing here waits on
- * a message that may never come: the release is a fast path, and the
- * reap schedule's sweep is what finds a run whose holder simply went
- * away.
+ * Which process drives a run, decided by a lease. `instanceId` is minted per
+ * boot, never the Fly machine id, which returns after a suspend with a dead
+ * claim. A run staler than RUN_LEASE_MS is adopted by compare and set. A
+ * process that lost its lease writes and ends nothing.
  */
 
-/** How often a process renews the lease on the runs it holds. */
 export const RUN_HEARTBEAT_MS = 20_000;
 
-/**
- * How stale a heartbeat may be before the run is nobody's. Several
- * heartbeats, so one slow query or a short event loop stall never
- * costs a process its runs, and short enough that a suspended machine's
- * runs are picked up within the reap schedule's next pass.
- */
+/** How stale a heartbeat may be before the run is nobody's: several heartbeats. */
 export const RUN_LEASE_MS = 90_000;
 
-/** The statuses a process holds a run in. Queued is nobody's yet. */
+/** Queued is nobody's yet. */
 const HELD_STATUSES = ["starting", "running"] as const;
 
 export function ownershipOf(ctx: AppContext): RunOwnership {
@@ -76,29 +30,19 @@ export function ownershipOf(ctx: AppContext): RunOwnership {
 }
 
 /**
- * Whether this process may still write for the run. False while the
- * process drains (its successor has every run) and for a run this
- * process was disowned of. Every executor path that would write a
- * transcript line, end a run or deliver a message asks this first.
+ * True while draining or disowned of the run. Every path that writes a
+ * transcript line, ends a run or delivers a message asks first.
  */
 export function yielded(ctx: AppContext, runId: string): boolean {
   return ctx.draining || ctx.ownership?.disowned.has(runId) === true;
 }
 
-/**
- * The columns a claim writes. Spread into the claim's own compare and
- * set rather than written after it, so there is no instant in which a
- * run is starting with nobody's name on it.
- */
+/** The columns a claim writes, spread into the claim's own compare and set. */
 export function ownershipClaim(ctx: AppContext): { ownerId: string; ownerHeartbeatAt: Date } {
   return { ownerId: ownershipOf(ctx).instanceId, ownerHeartbeatAt: new Date() };
 }
 
-/**
- * Records that this process now drives the run. Called beside the
- * claim's compare and set, and by adoption. Starts the heartbeat if
- * this is the first run held.
- */
+/** Records that this process drives the run, starting the heartbeat if needed. */
 export function holdRun(ctx: AppContext, runId: string): void {
   const ownership = ownershipOf(ctx);
   ownership.disowned.delete(runId);
@@ -106,11 +50,7 @@ export function holdRun(ctx: AppContext, runId: string): void {
   ensureHeartbeat(ctx);
 }
 
-/**
- * Forgets a run this process drove to its end, or stopped driving. The
- * row's columns are left as they are: a terminal status is what says
- * the run is over, and a stale owner on a finished row is history.
- */
+/** Forgets a run this process stopped driving. The row's columns are left as they are. */
 export function releaseRun(ctx: AppContext, runId: string): void {
   const ownership = ctx.ownership;
   if (!ownership) return;
@@ -121,28 +61,25 @@ export function releaseRun(ctx: AppContext, runId: string): void {
 }
 
 /**
- * The row condition "still mine or nobody's". Nobody's covers rows from
- * before the column, runner-executed runs, and a run its process let go
- * on shutdown, every one of which every process could write before this
- * existed.
+ * "Still mine or nobody's". Nobody's covers runner-executed runs and runs
+ * released on shutdown.
  */
 export function ownedByMeOrNobody(ctx: AppContext): SQL {
   return or(isNull(agentRuns.ownerId), eq(agentRuns.ownerId, ownershipOf(ctx).instanceId))!;
 }
 
 /**
- * Stops writing for a run another process now owns. The stream is left
- * running: closing it could tear down the agent's exec session, and the
- * process that owns the run now is attached to the same session. Hold
- * timers are cleared so this side never closes stdin under the owner.
+ * Stops writing for a run another process owns. The stream keeps running,
+ * since closing it could end the exec session the new owner shares. Hold
+ * timers are cleared.
  */
 export function disownRun(ctx: AppContext, runId: string): void {
   const ownership = ownershipOf(ctx);
   if (!ownership.owned.has(runId) && ownership.disowned.has(runId)) return;
   ownership.owned.delete(runId);
   ownership.disowned.add(runId);
-  // Nothing here may reach the agent any more: not a message, and not
-  // a cancel either, which is the new owner's to carry out.
+  // Nothing here may reach the agent any more, not even a cancel, which is
+  // the new owner's.
   ctx.liveInputs.delete(runId);
   ctx.running.delete(runId);
   const hook = ownership.onDisown.get(runId);
@@ -157,18 +94,9 @@ export function disownRun(ctx: AppContext, runId: string): void {
 }
 
 /**
- * Whether this process may still end a run's stdin, asked of the row at
- * the moment it matters rather than of memory.
- *
- * A live session's hold timer closes stdin when it fires. A machine
- * suspended past its lease resumes with that timer overdue, and it
- * fires before the heartbeat has had a chance to notice the run was
- * adopted meanwhile; the EOF would end the agent under its new owner.
- * The same gap exists for a draining process whose successor already
- * has the run. So the timer asks here first. A row that names another
- * process disowns the run on the spot. A read that fails answers no:
- * the cost of not closing is a session held until the run limit, the
- * cost of closing wrongly is another server's agent ended.
+ * Whether this process may still end a run's stdin, asked of the row: a
+ * machine resuming from a suspend fires its hold timer before the heartbeat
+ * notices the run was adopted. A failed read answers no.
  */
 export async function confirmRunOwnership(ctx: AppContext, runId: string): Promise<boolean> {
   if (yielded(ctx, runId)) return false;
@@ -189,11 +117,8 @@ export async function confirmRunOwnership(ctx: AppContext, runId: string): Promi
 }
 
 /**
- * Closes the agent's stdin at the end of a loop, unless this process
- * was disowned of the run: the process that owns it now is attached to
- * the same session, and an EOF from here would end the agent under it.
- * A draining process still closes, as it always has, because its
- * stream only ends with the agent's exit.
+ * Closes the agent's stdin unless this process was disowned of the run. A
+ * draining process still closes.
  */
 export function endStdinUnlessDisowned(ctx: AppContext, runId: string, channel: { end(): void } | null | undefined): void {
   if (ctx.ownership?.disowned.has(runId)) return;
@@ -201,10 +126,8 @@ export function endStdinUnlessDisowned(ctx: AppContext, runId: string, channel: 
 }
 
 /**
- * Renews the lease on every run this process holds, in one statement,
- * and disowns any it no longer owns. A run the statement did not renew
- * is either over (its loop released it meanwhile) or taken; the rows
- * say which.
+ * Renews the lease on every held run in one statement, and disowns any no
+ * longer owned.
  */
 export async function heartbeatOwnedRuns(ctx: AppContext): Promise<{ renewed: string[]; disowned: string[] }> {
   const ownership = ctx.ownership;
@@ -230,10 +153,9 @@ export async function heartbeatOwnedRuns(ctx: AppContext): Promise<{ renewed: st
       .from(agentRuns)
       .where(inArray(agentRuns.id, missing));
     for (const row of rows) {
-      // Taken: somebody else's name is on a run this process still
-      // holds. A terminal status with this process's name is a loop
-      // that finished between the heartbeat and this read, and a
-      // deleted row is a run nobody will write again.
+      // Taken: another process's name is on a run held here. A terminal
+      // status under this process's name is a loop that just finished, and a
+      // deleted row is nobody's.
       if (row.ownerId !== null && row.ownerId !== ownership.instanceId && (HELD_STATUSES as readonly string[]).includes(row.status)) {
         disownRun(ctx, row.id);
         disowned.push(row.id);
@@ -248,9 +170,8 @@ function ensureHeartbeat(ctx: AppContext): void {
   if (ownership.heartbeat) return;
   ownership.heartbeat = setInterval(() => {
     heartbeatOwnedRuns(ctx).catch((err: unknown) => {
-      // One missed beat is inside the lease. Several in a row are the
-      // database being unreachable, in which case the runs are about
-      // to be somebody else's, and the next successful beat says so.
+      // One missed beat is inside the lease. Several mean the database is
+      // unreachable, and the next successful beat says who owns the runs.
       console.warn("could not renew the lease on this server's runs:", err);
     });
   }, RUN_HEARTBEAT_MS);
@@ -265,11 +186,8 @@ export function stopHeartbeat(ctx: AppContext): void {
 }
 
 /**
- * Lets go of every run this process holds, for a shutdown: the columns
- * are cleared so the runs read as nobody's at once, and each is
- * announced so a live server adopts it now rather than when the lease
- * would have run out. Before the pool closes, because both the update
- * and the announcement need it.
+ * Releases every held run on shutdown and announces each, so a live server
+ * adopts at once. Must run before the pool closes.
  */
 export async function releaseOwnedRuns(ctx: AppContext): Promise<string[]> {
   stopHeartbeat(ctx);
@@ -292,14 +210,9 @@ export async function releaseOwnedRuns(ctx: AppContext): Promise<string[]> {
 }
 
 /**
- * The row condition for a run nobody is driving: no owner, or an owner
- * whose heartbeat is older than the lease. Never one this process holds
- * in memory, whatever the row says: a heartbeat that fell behind (a
- * database blip, a stalled event loop) makes this process's own live
- * run look abandoned, and adopting it would start a second reader on
- * an agent the first loop is still driving, the very thing the lease
- * exists to prevent. The next heartbeat refreshes the row; if another
- * process adopted it meanwhile, the heartbeat is what disowns it here.
+ * A run nobody drives: no owner, or a heartbeat older than the lease. Never a
+ * run this process holds in memory, however stale the row: adopting it would
+ * put a second reader on a live agent.
  */
 function orphanCondition(ctx: AppContext, leaseMs: number): SQL {
   const ownership = ownershipOf(ctx);
@@ -313,20 +226,14 @@ function orphanCondition(ctx: AppContext, leaseMs: number): SQL {
   return and(eq(agentRuns.executor, "server"), inArray(agentRuns.status, [...HELD_STATUSES]), stale, notMine, notHeld)!;
 }
 
-/**
- * Server runs nobody is driving: no owner on the row, or an owner whose
- * heartbeat is older than the lease, and not one this process holds.
- * What boot recovery and the reap sweep consider for adoption.
- */
+/** Server runs nobody is driving, for boot recovery and the reap sweep. */
 export async function orphanedRuns(ctx: AppContext, leaseMs: number = RUN_LEASE_MS) {
   return ctx.db.select().from(agentRuns).where(orphanCondition(ctx, leaseMs));
 }
 
 /**
- * Takes a run nobody is driving. A compare and set on the very
- * condition that made it an orphan, so of two servers that saw the same
- * stale row exactly one comes back with it. The loser changes nothing
- * and does nothing further.
+ * Takes an orphaned run by compare and set on the stale lease, so exactly one
+ * server wins.
  */
 export async function adoptRun(ctx: AppContext, runId: string, leaseMs: number = RUN_LEASE_MS): Promise<boolean> {
   if (ownershipOf(ctx).owned.has(runId)) return false; // already this process's, whatever the row says
@@ -340,14 +247,7 @@ export async function adoptRun(ctx: AppContext, runId: string, leaseMs: number =
   return true;
 }
 
-/**
- * Runs an async task at most once at a time, with at most one more run
- * queued behind it. A server shutting down with thirty runs publishes
- * thirty releases, and every other process heard each one as a reason
- * to sweep for orphans: thirty sweeps where the first did all the work.
- * Through this, a burst becomes the sweep in flight and one more after
- * it, which is what confirms nothing arrived between the two.
- */
+/** Runs a task at most once at a time, with at most one more queued behind it. */
 export function coalesced(task: () => Promise<void>): () => Promise<void> {
   let running: Promise<void> | null = null;
   let again = false;
@@ -370,34 +270,22 @@ export function coalesced(task: () => Promise<void>): () => Promise<void> {
 }
 
 /**
- * Stops the agent of a run, wherever it is being driven. The local
- * abort covers a holder on this process without a round trip (and a
- * context that never attached a bus); the control covers every other
- * process. Routes have already marked the row, so the holder's loop
- * ends as a cancel.
+ * Stops a run's agent wherever it is driven: locally, and by a control for
+ * every other process.
  */
 export function requestRunAbort(ctx: AppContext, runId: string): void {
   ctx.running.get(runId)?.abort();
   ctx.bus.emitRunControl({ runId, action: "cancel" });
 }
 
-/**
- * Tells whichever process holds the run that messages are parked for it
- * in the database. The caller has committed the rows; the holder claims
- * them through its live session's pump. Nothing happens for a run with
- * no live session, which is the parked message's ordinary fate: it
- * rides the next run.
- */
+/** Tells whichever process holds the run that committed message rows are waiting. */
 export function nudgeRun(ctx: AppContext, runId: string): void {
   ctx.bus.emitRunControl({ runId, action: "nudge" });
 }
 
 /**
- * Stops the turn a run's agent is working on, without ending the run:
- * the session stays open for the next message. Done on this process's
- * own handle when it holds the run, which says what happened; otherwise
- * published for whichever process does ("requested"), whose answer is
- * the turn state it announces next.
+ * Stops the current turn without ending the run, locally or through the
+ * holder ("requested").
  */
 export function requestRunInterrupt(ctx: AppContext, runId: string): InterruptOutcome | "requested" {
   const local = ctx.liveInputs.get(runId);
@@ -407,19 +295,12 @@ export function requestRunInterrupt(ctx: AppContext, runId: string): InterruptOu
 }
 
 /**
- * What a process does with a control addressed to a run. Registered
- * once per process; a control for a run this process does not hold is
- * somebody else's and is ignored, except a release, which is an
- * invitation to every process.
+ * What a process does with a run control. One for a run it does not hold is
+ * ignored, except a release.
  */
 export interface RunControlDeps {
-  /** Adopt whatever runs are nobody's; for a release. */
   adopt(): Promise<void>;
-  /**
-   * Run the swarm tick for a planner this process holds between turns;
-   * for a tick that found news for it on another process. Only called
-   * when the planner's live session says it is waiting.
-   */
+  /** Runs the swarm tick for a planner this process holds waiting between turns. */
   tickHeldPlanner(runId: string): Promise<void>;
 }
 
@@ -442,7 +323,7 @@ export function handleRunControl(ctx: AppContext, control: RunControl, deps: Run
       ctx.liveInputs.get(control.runId)?.close?.();
       return;
     case "release": {
-      // Only a session with nothing to do: a working agent keeps its turn.
+      // Only a waiting session: a working agent keeps its turn.
       const live = ctx.liveInputs.get(control.runId);
       if (live?.waiting?.()) live.close?.();
       return;

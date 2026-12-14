@@ -9,7 +9,10 @@ const require = createRequire(import.meta.url);
 export const MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 32_000_000;
 
-/** No application session, filesystem URLs, network, or agent JavaScript enters this renderer. */
+/**
+ * No application session, filesystem URL, network, or agent JavaScript enters
+ * this renderer.
+ */
 export async function renderArtifact(bytes: Uint8Array, kind: string, signal?: AbortSignal): Promise<Buffer> {
   return (await renderArtifactContent(bytes, kind, signal)).image;
 }

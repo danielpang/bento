@@ -1,5 +1,3 @@
-//! One window's state.
-
 use bento_client::RunStatus;
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
@@ -32,7 +30,6 @@ pub struct ProjectRow {
     pub name: String,
 }
 
-/// One run in the conversation.
 #[derive(Clone, Debug)]
 pub struct Block {
     pub agent: String,
@@ -47,7 +44,6 @@ pub struct Transcript {
     pub feature: String,
     pub loading: bool,
     pub blocks: Vec<Block>,
-    /// The run streaming now.
     pub live: Option<Block>,
     /// What the agent is typing, until its message lands.
     pub draft: String,
@@ -71,7 +67,6 @@ impl NewCard {
         NewCard { message, busy: false, error: None }
     }
 
-    /// The card's title and description, read from the message.
     pub fn parts(&self) -> (String, String) {
         split_message(&self.message.text)
     }
@@ -80,9 +75,9 @@ impl NewCard {
 /// A title longer than this is cut to its first sentence, or failing that, at a word.
 pub const TITLE_MAX: usize = 80;
 
-/// The first line is the title and the rest the description. A long first line is cut to its
-/// first sentence; when even that is too long the title is cut at a word and the description
-/// keeps the whole message, so nothing written is lost.
+/// The first line is the title and the rest the description. A long first
+/// line is cut to its first sentence. When that is still too long the title
+/// is cut at a word and the description keeps the whole message.
 pub fn split_message(text: &str) -> (String, String) {
     let text = text.trim();
     let (first, rest) = text.split_once('\n').map_or((text, ""), |(a, b)| (a.trim(), b.trim()));
@@ -137,7 +132,6 @@ pub struct State {
     pub transcript: Transcript,
     pub new_card: Option<NewCard>,
     pub composer: TextEdit,
-    /// A card action is in flight.
     pub busy: bool,
     pub toasts: Vec<Toast>,
     next_toast: u64,
@@ -161,8 +155,8 @@ impl State {
         if self.screen == Screen::Sessions { &mut self.session_inspector } else { &mut self.inspector }
     }
 
-    /// A window narrower than this shows the sidebar as its rail and the side pane at its
-    /// narrowest, so the main pane keeps room for a page (the window's minimum is 900).
+    /// Below this width the sidebar shows as its rail and the side pane at
+    /// its narrowest (the window's minimum is 900).
     pub const NARROW_BELOW: f32 = 1180.0;
 
     pub fn narrow(&self) -> bool {

@@ -32,12 +32,8 @@ import { EventBus } from "./events.js";
 import { loadEnv } from "./env.js";
 
 /**
- * Bento's own MCP server, end to end: a member authorizes a connection
- * in the console routes, an outside agent presents its token to
- * /mcp, and the scope chosen at authorization is what the
- * agent can reach. Cross-tenant refusals for the management routes also
- * live in auth.e2e.test.ts's matrix; this file owns the token-auth
- * endpoint, which that matrix (built on sessions) cannot probe.
+ * Bento's own MCP server, end to end. Owns the token-auth endpoint, which the
+ * session matrix in auth.e2e.test.ts cannot probe.
  */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
@@ -86,8 +82,8 @@ before(async () => {
     liveInputs: new Map(),
     draining: false,
     userId: "",
-    // Everyone is a beta tester here; the beta refusal has its own test
-    // below, which swaps this out and back.
+    // Everyone is a beta tester here; the beta refusal test swaps this out
+    // and back.
   };
   const auth = createAuth(env, db);
   assert.ok(auth, "multi mode must construct an auth instance");
@@ -119,13 +115,12 @@ async function signUp(email: string, name: string): Promise<string> {
   });
   const token = res.headers.get("set-auth-token");
   assert.ok(token, `sign-up for ${email} must hand back a session token`);
-  // Bento's own MCP server is beta, so every account here has it on
-  // unless a test turns it off.
+  // Bento's own MCP server is beta, so every account has it on unless a test
+  // turns it off.
   await setBetaFeatures(email, true);
   return token;
 }
 
-/** Turns beta features on or off for one account, the way its switch would. */
 async function setBetaFeatures(email: string, enabled: boolean) {
   await ctx.db.update(user).set({ betaFeatures: enabled }).where(eq(user.email, email));
 }
@@ -135,7 +130,6 @@ async function makeOrg(token: string, name: string, slug: string): Promise<strin
     id: string;
   };
   await jsonPost("/api/auth/organization/set-active", { organizationId: org.id }, token);
-  // Every team here allows beta; each account's own switch decides.
   await ctx.db.update(organization).set({ betaFeaturesAllowed: true }).where(eq(organization.id, org.id));
   return org.id;
 }
@@ -150,7 +144,6 @@ const hashOf = (raw: string) => createHash("sha256").update(raw).digest("hex");
 
 let rpcId = 0;
 
-/** One JSON-RPC message to the MCP endpoint, the stateless shape. */
 function rpc(token: string, method: string, params?: unknown) {
   return app.request("/api/mcp-server", {
     method: "POST",
@@ -198,7 +191,6 @@ test("a team-scoped connection creates a card and follows it", async () => {
   assert.match(connection.token, /^bmcp_/, "the raw token is handed back once");
   assert.ok(!connection.tokenHint.includes(connection.token.slice(5, 20)), "the hint must not carry the token");
 
-  // The Streamable HTTP handshake, stateless shape.
   const init = await rpc(connection.token, "initialize", {
     protocolVersion: "2025-03-26",
     capabilities: {},
@@ -258,7 +250,6 @@ test("a team-scoped connection creates a card and follows it", async () => {
   const cards = board.data!.features as { id: string }[];
   assert.ok(cards.some((c) => c.id === featureId), "the board lists the new card");
 
-  // The console side sees the connection, masked.
   const listRes = await app.request("/api/mcp-connections", {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -297,8 +288,8 @@ test("a project-scoped connection reaches only its pinned projects", async () =>
   const foreign = await callTool(connection.token, "list_features", { projectId: projectB });
   assert.equal(foreign.isError, true, "the other project's board is out of reach");
 
-  // A feature in the withheld project is unreadable through this
-  // connection, even with its real id in hand.
+  // A feature in the withheld project is unreadable through this connection,
+  // even by its real id.
   const direct = await jsonPost("/api/features", { projectId: projectB, title: "Private" }, token);
   const hidden = (await direct.json()) as { id: string };
   const peek = await callTool(connection.token, "get_feature_status", { featureId: hidden.id });
@@ -327,7 +318,6 @@ test("search finds cards by words, across projects and inside the scope", async 
   await made(alpha, "Rewrite the onboarding email", "Nothing to do with limits.");
   const betaLimit = await made(beta, "Rate limit the webhook intake", "Same shape, other service.");
 
-  // A word in the title, across every project the connection reaches.
   const wideHits = await callTool(wide.token, "search_features", { query: "rate limit" });
   assert.equal(wideHits.isError, false);
   const wideIds = (wideHits.data!.features as { id: string }[]).map((f) => f.id).sort();
@@ -337,7 +327,6 @@ test("search finds cards by words, across projects and inside the scope", async 
   assert.ok(one.projectName, "a result names its project, since results span projects");
   assert.equal(one.status, "backlog");
 
-  // A word only in the description still matches.
   const byBody = await callTool(wide.token, "search_features", { query: "token bucket" });
   assert.deepEqual(
     (byBody.data!.features as { id: string }[]).map((f) => f.id),
@@ -345,14 +334,12 @@ test("search finds cards by words, across projects and inside the scope", async 
     "the description is searched too",
   );
 
-  // Narrowing by project, and by status.
   const inAlpha = await callTool(wide.token, "search_features", { query: "rate limit", projectId: alpha });
   assert.deepEqual((inAlpha.data!.features as { id: string }[]).map((f) => f.id), [rateLimit]);
   const gatedOnly = await callTool(wide.token, "search_features", { query: "rate limit", status: "gated" });
   assert.equal((gatedOnly.data!.features as unknown[]).length, 0, "no backlog card is gated");
 
-  // The scope is the join, not a filter over results: a project-scoped
-  // connection cannot see the other project's match at all.
+  // The scope is the join, not a filter over results.
   const narrowHits = await callTool(narrow.token, "search_features", { query: "rate limit" });
   assert.deepEqual(
     (narrowHits.data!.features as { id: string }[]).map((f) => f.id),
@@ -567,7 +554,6 @@ test("a live token stops serving tools when its owner comes off the flag", async
   await makeOrg(token, "Flagged", "mcp-flagged");
   await makeProject(token, "Board");
 
-  // Authorized while on the flag, the way a beta tester connects.
   const created = await jsonPost("/api/mcp-connections", { name: "Laptop", scope: "organization" }, token);
   assert.equal(created.status, 201);
   const connection = (await created.json()) as { token: string };
@@ -575,11 +561,9 @@ test("a live token stops serving tools when its owner comes off the flag", async
 
   await setBetaFeatures("mcp-flagoff@bento.test", false);
   try {
-    // The token is still valid and the connection row is untouched, but
-    // Bento as an MCP server is not on for this member any more, so
-    // there is nothing here to call. 404 rather than the 401 a missing
-    // token gets: 401 would send the host into an OAuth loop that ends
-    // at a consent page which refuses it.
+    // The token is still valid, but the capability is off for this member.
+    // 404, not 401: 401 would send the host into an OAuth loop ending at a
+    // consent page that refuses it.
     const listed = await rpc(connection.token, "tools/list");
     assert.equal(listed.status, 404, "tool calls stop the moment the owner is off the flag");
     assert.equal(listed.headers.get("www-authenticate"), null, "and it does not invite a fresh OAuth attempt");
@@ -592,8 +576,7 @@ test("a live token stops serving tools when its owner comes off the flag", async
     await setBetaFeatures("mcp-flagoff@bento.test", true);
   }
 
-  // Back on the flag, the same token works again: the flag gates the
-  // capability, it does not revoke the connection.
+  // The flag gates the capability and does not revoke the connection.
   assert.equal((await callTool(connection.token, "list_projects", {})).isError, false);
 });
 
@@ -602,12 +585,11 @@ test("the flag hides Bento's own MCP server without touching the servers Bento c
   await makeOrg(token, "Outbound", "mcp-outbound-stays");
 
   await setBetaFeatures("mcp-outbound-stays@bento.test", false);
-  // Inbound: gone.
   const inbound = await app.request("/api/mcp-connections", { headers: { authorization: `Bearer ${token}` } });
   assert.equal(inbound.status, 404);
 
-  // Outbound: the registry of servers Bento's own agents call is a
-  // separate, shipped feature and must stay reachable for everyone.
+  // Outbound: the registry of servers Bento's agents call is a separate,
+  // shipped feature and stays reachable.
   const outbound = await app.request("/api/mcp/status", { headers: { authorization: `Bearer ${token}` } });
   assert.equal(outbound.status, 200, "adding MCP servers to Bento is not behind this flag");
   const body = (await outbound.json()) as { servers: unknown[] };
@@ -911,9 +893,8 @@ test("two concurrent exchanges of one code cannot both succeed", async () => {
   const code = new URL(((await consented.json()) as { redirect: string }).redirect).searchParams.get("code");
   assert.ok(code);
 
-  // Both requests are in flight before either finishes, which is what
-  // a select-then-delete could not survive: both read the row, both
-  // validated, and both were handed the same token pair.
+  // Both requests are in flight before either finishes, which a
+  // select-then-delete would not survive.
   const exchange = () =>
     app.request(`${origin}/mcp-oauth/token`, {
       method: "POST",
@@ -941,7 +922,6 @@ test("the sweep reclaims abandoned OAuth rows and leaves live ones alone", async
   const token = await signUp("mcp-sweep@bento.test", "Sweeper");
   await makeOrg(token, "Sweep", "mcp-sweep");
 
-  // An authorization nobody finished, expired well past the grace.
   const stale = new Date(Date.now() - 4 * 60 * 60_000);
   await ctx.db.insert(mcpOAuthRequests).values({
     clientId: "abandoned-client",
@@ -950,7 +930,6 @@ test("the sweep reclaims abandoned OAuth rows and leaves live ones alone", async
     resource: "http://localhost:4400/mcp",
     expiresAt: stale,
   });
-  // A live one, still inside its ten minutes.
   await ctx.db.insert(mcpOAuthRequests).values({
     clientId: "live-client",
     redirectUri: "http://127.0.0.1:9913/cb",
@@ -958,7 +937,6 @@ test("the sweep reclaims abandoned OAuth rows and leaves live ones alone", async
     resource: "http://localhost:4400/mcp",
     expiresAt: new Date(Date.now() + 5 * 60_000),
   });
-  // A registration old enough to be abandoned, with nothing pointing at it.
   await ctx.db.insert(mcpOAuthClients).values({
     clientId: "never-used-client",
     clientName: "Never used",
@@ -983,8 +961,7 @@ test("create_feature says backlog when the project has no stages to start", asyn
   await makeOrg(token, "Stageless", "mcp-stageless");
   const projectId = await makeProject(token, "Empty");
 
-  // A project ships with a pipeline and stages; emptying it is the
-  // condition advanceFeature answers null for.
+  // Emptying the pipeline is the condition advanceFeature answers null for.
   const [pipeline] = await ctx.db.select().from(pipelines).where(eq(pipelines.projectId, projectId));
   assert.ok(pipeline);
   await ctx.pool.query("delete from stages where pipeline_id = $1", [pipeline!.id]);

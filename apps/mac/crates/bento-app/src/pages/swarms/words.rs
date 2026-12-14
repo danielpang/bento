@@ -1,6 +1,6 @@
-//! What a swarm and its tasks are called, and what may be done to them. A port of the
-//! console's `swarm/status.ts`, `swarm/waiting.ts` and `nodeLanding`, so the two say the same
-//! words and offer the same controls. Pure, so it is tested without a server.
+//! What a swarm and its tasks are called, and what may be done to them. A
+//! port of the console's `swarm/status.ts`, `swarm/waiting.ts` and
+//! `nodeLanding`, so both say the same.
 
 use bento_client::{RunStatus, Swarm, SwarmDetail, SwarmTask};
 use serde_json::Value;
@@ -20,8 +20,8 @@ pub enum SwarmStatus {
     Failed,
 }
 
-/// The table's status in the console's words: blocked is waiting, cancelled is stopped, and a
-/// question the swarm itself asked is waiting whatever its tree is doing.
+/// The console's status words: blocked is waiting, cancelled is stopped, and
+/// a swarm that asked a question is waiting whatever its tree is doing.
 pub fn swarm_status(status: &str, paused_reason: Option<&str>) -> SwarmStatus {
     match status {
         "paused" => SwarmStatus::Paused,
@@ -102,7 +102,6 @@ pub fn paused_words(status: SwarmStatus, reason: Option<&str>) -> Option<&'stati
     })
 }
 
-/// The node controls whose answer depends on the swarm.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TaskAction {
     MarkDone,
@@ -120,8 +119,8 @@ pub fn task_action_refusal(status: SwarmStatus, action: TaskAction) -> Option<&'
     }
 }
 
-/// Where a leaf's finished work stands: in the merge queue, failed to merge, or reported and
-/// waiting for the planner.
+/// Where a leaf's finished work stands: in the merge queue, failed to merge,
+/// or waiting for the planner.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Landing {
     Waiting,

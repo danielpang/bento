@@ -16,9 +16,7 @@ test("only the parts of this card are counted, not another card's", () => {
 });
 
 test("a finished part counts as done whatever its last run said", () => {
-  // A card marked done after a run failed is done: the board card reads
-  // it the same way, and a badge that disagreed would send somebody
-  // looking for a failure that has already been dealt with.
+  // A card marked done after a failed run is done.
   const cards = [card("p", null), card("a", "p", "done")];
   const stats = childStatsFrom("p", cards, { a: "failed" });
   assert.deepEqual(stats, { total: 1, running: 0, failed: 0, done: 1 });
@@ -52,8 +50,8 @@ test("all done only when every part is", () => {
 });
 
 test("a card that spawned parts is the root of its own group, even if it has a parent", () => {
-  // Depth is allowed; the first-version view is one level. Walking up
-  // from a mid-level parent hid the parts the badge was counting.
+  // The view is one level: walking up from a mid-level parent hides its
+  // parts.
   const cards = [card("a", null), card("b", "a"), card("c", "b")];
   assert.equal(relatedRootId(cards[1]!, cards), "b");
   assert.equal(relatedRootId(cards[2]!, cards), "b", "a leaf still walks up");

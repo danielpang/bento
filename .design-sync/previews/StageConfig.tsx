@@ -2,9 +2,8 @@ import { StageConfig } from "@bento/web";
 import { Frame, client, features, profiles, stages } from "./_fixtures.js";
 
 /**
- * The pipeline: one card per stage, in order, each carrying the agent
- * that runs it and how a card leaves it. Drag a card by its grip to
- * reorder.
+ * The pipeline: one card per stage, in order, with its agent and how a card
+ * leaves it.
  */
 export function Pipeline() {
   return (

@@ -7,9 +7,8 @@ import { prepareRunMcp, resolveGatewayBase } from "./mcp-run.js";
 import type { AppContext } from "../context.js";
 import { singleDriver } from "./sandbox-driver.js";
 
-// resolveGatewayBase is the pure host-resolution rule; the full attach
-// flow (credential resolution, per-user omission, config writes) runs
-// against a real sandbox and database in the e2e suites.
+// resolveGatewayBase is the pure host-resolution rule; the full attach flow
+// is covered by the e2e suites.
 
 function fakeDriver(provider: "docker" | "sprite" | "local-process"): SandboxDriver {
   return {
@@ -48,12 +47,7 @@ test("a sprite on a loopback base has no reachable gateway", () => {
   assert.equal(resolveGatewayBase(ctx, ctx.drivers.default), null);
 });
 
-/**
- * An agent running as a local process is on the server's own host, so
- * the loopback base is the right one to reach it on, and the model
- * proxy needs it. MCP still refuses that driver on its own, before it
- * ever asks for a base.
- */
+/** A local process agent shares the server's host, so the loopback base is right. */
 test("local-process uses a loopback base as it is", () => {
   const ctx = fakeCtx({ BETTER_AUTH_URL: "http://localhost:4400" }, "local-process");
   assert.equal(resolveGatewayBase(ctx, ctx.drivers.default), "http://localhost:4400");
@@ -65,12 +59,9 @@ test("a trailing slash on the base is normalized away", () => {
 });
 
 /**
- * The config write is the first command after provision. When the
- * sprites info endpoint answers "sprite not found", exec throws before
- * it yields. That throw used to escape prepareRunMcp, skip finishRun,
- * and leave the run stuck in "starting". Attaching MCP never fails the
- * run: the grant is revoked and the transcript says the servers were
- * left off.
+ * Exec throws when the sprite is not found. Attaching MCP must never fail the
+ * run: the grant is revoked and the transcript says the servers were left
+ * off.
  */
 test("prepareRunMcp keeps going when writing the config throws", async () => {
   let writes = 0;
@@ -145,9 +136,8 @@ test("prepareRunMcp keeps going when writing the config throws", async () => {
     handle: { externalId: "bento-feature", provider: "sprite", workdir: "/workspace" },
     restrictNetwork: false,
     mountedConfigPaths: [],
-    // Bento's own server, which is what this run has to attach: phase 1
-    // made that an explicit list rather than a cardTools boolean, and
-    // without one there is nothing to write and nothing to revoke.
+    // Bento's own server, as the explicit list this run attaches. Without one
+    // there is nothing to write or revoke.
     ownServers: [{ id: BENTO_SERVER_ID, slug: BENTO_SERVER_ID }],
     say: async (text) => {
       notes.push(text);
@@ -162,11 +152,7 @@ test("prepareRunMcp keeps going when writing the config throws", async () => {
   assert.doesNotMatch(notes[0] ?? "", /[—–]/);
 });
 
-/**
- * A locked Modal sandbox has the gateway on its allowlist, so a locked
- * team's MCP servers attach there. Any other locked network is not
- * known to reach the gateway, and the run says why they were left off.
- */
+/** Locked MCP servers attach only on Modal, whose allowlist includes the gateway. */
 test("a locked run attaches MCP servers on Modal and leaves them off elsewhere", async () => {
   const attempt = async (provider: "modal" | "docker") => {
     let writes = 0;

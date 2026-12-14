@@ -1,17 +1,7 @@
 /**
- * Which board, which swarm, which view: the three choices that have to
- * survive a reload and a shared link.
- *
- * Two places hold them, and they are not the same place for the same
- * reason. The address is what a person copies and sends, so it always
- * spells the choice out: a link to somebody's outline opens as an
- * outline for whoever follows it, whatever their own browser last
- * looked at. localStorage is what a person comes back to, so opening
- * the console with a bare address lands where they left off.
- *
- * Address first, then storage, then the default. Written as plain
- * functions over a query string and a storage-like object, so the
- * round trip can be asserted without a browser.
+ * Board, swarm and view. The address always spells the choice out for shared
+ * links; localStorage is the fallback for a bare address. Address, then
+ * storage, then default.
  */
 
 export type BoardMode = "pipeline" | "swarms";
@@ -23,7 +13,6 @@ export const VIEW_PARAM = "view";
 
 export const BOARD_MODE_KEY = "bento:boardMode";
 export const SWARM_VIEW_KEY = "bento:swarmView";
-/** Whether the goal and plan sit open above the diagram, or folded to one line. */
 export const SWARM_RAIL_KEY = "bento:swarmRail";
 /** Per project: the swarm you were last in is a fact about that board. */
 export function swarmKey(projectId: string): string {
@@ -44,13 +33,7 @@ export function memoryStorage(seed: Record<string, string> = {}): StorageLike {
   };
 }
 
-/**
- * The browser's own, or nothing.
- *
- * Reading localStorage throws outright in a browser set to block site
- * data, so every use of it in this console is wrapped. A choice that
- * cannot be remembered is not a reason to fail to render the board.
- */
+/** Reading localStorage throws when site data is blocked, so every use is wrapped. */
 export function browserStorage(): StorageLike | null {
   try {
     if (typeof localStorage === "undefined") return null;
@@ -74,7 +57,6 @@ function write(storage: StorageLike | null, key: string, value: string): void {
   try {
     storage.setItem(key, value);
   } catch {
-    // A browser that will not remember is not a browser that cannot work.
   }
 }
 
@@ -86,12 +68,7 @@ function isSwarmView(value: string | null): value is SwarmView {
   return value === "tree" || value === "outline";
 }
 
-/**
- * Which board this address and this browser mean. Pipeline is the
- * default, and stays the default for anything unrecognised: a
- * mistyped parameter must not land somebody on a board they have
- * never seen.
- */
+/** Pipeline is the default, including for anything unrecognised. */
 export function resolveBoardMode(search: string, stored: string | null): BoardMode {
   const asked = new URLSearchParams(search).get(BOARD_MODE_PARAM);
   if (isBoardMode(asked)) return asked;
@@ -122,16 +99,7 @@ export function rememberSwarmView(storage: StorageLike | null, view: SwarmView):
   write(storage, SWARM_VIEW_KEY, view);
 }
 
-/**
- * Whether the details rail (the goal, the plan it came from, the
- * artifacts and the pull request) is open beside the diagram.
- *
- * Open by default: a person opening a swarm for the first time should
- * see what it is for beside its tree. Hidden is a choice about screen,
- * not about this swarm, so it is remembered once for every swarm
- * rather than per swarm, and it is never in the address: a link
- * somebody follows should show them the goal.
- */
+/** Open by default, remembered once for all swarms, never in the address. */
 export function readRailOpen(storage: StorageLike | null): boolean {
   return read(storage, SWARM_RAIL_KEY) !== "closed";
 }
@@ -141,15 +109,8 @@ export function rememberRailOpen(storage: StorageLike | null, open: boolean): vo
 }
 
 /**
- * Which swarm to open, given what the address asks for, what this
- * browser last had open, and what the project actually has.
- *
- * Checked against the list rather than trusted: a remembered id can
- * belong to a swarm that has since been deleted, or to another
- * project entirely, and opening a page keyed on it would show a
- * loading state that never resolves. Archived swarms are still
- * openable by id (a link to one has to work) but are never what a
- * bare address falls back to.
+ * Checked against the project's list: a remembered id may be deleted or
+ * another project's. Archived swarms open by id but are never the fallback.
  */
 export function resolveSwarmId(
   search: string,
@@ -160,7 +121,6 @@ export function resolveSwarmId(
   if (asked && swarms.some((swarm) => swarm.id === asked)) return asked;
   if (stored && swarms.some((swarm) => swarm.id === stored)) return stored;
   const live = swarms.filter((swarm) => swarm.archivedAt === null);
-  // Newest last, so the default is the end of the strip.
   return live.length > 0 ? live[live.length - 1]!.id : null;
 }
 
@@ -178,11 +138,8 @@ export function rememberSwarmId(storage: StorageLike | null, projectId: string, 
 }
 
 /**
- * The address for a set of choices, keeping every other parameter.
- *
- * Everything is written out, including the defaults: a link that says
- * nothing is a link that opens differently for the person who
- * receives it, which is the one thing an address has to get right.
+ * Keeps every other parameter and writes defaults out, so a link opens the
+ * same for everyone.
  */
 export function boardSearch(
   search: string,
@@ -199,7 +156,6 @@ export function boardSearch(
   return text ? `?${text}` : "";
 }
 
-/** The same, as something an anchor can carry. */
 export function boardHref(
   pathname: string,
   search: string,

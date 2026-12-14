@@ -17,9 +17,9 @@ function RunLocally({ lead }: { lead: string }) {
 }
 
 /**
- * What the Swarms tab shows on hosted Bento to somebody PostHog has not
- * let in yet. Swarms there run on Bento's sandboxes; the Mac app runs
- * them on the person's own machine, so it never shows this.
+ * What the Swarms tab shows on hosted Bento to somebody PostHog has not let
+ * in yet. The Mac app runs swarms on the person's own machine and never shows
+ * this.
  */
 export function SwarmWaitlist({ state, onJoin }: { state: WaitlistState; onJoin: () => void }) {
   return (
@@ -39,7 +39,6 @@ export function SwarmWaitlist({ state, onJoin }: { state: WaitlistState; onJoin:
   );
 }
 
-/** A team on the free plan. Only an owner or admin can subscribe. */
 export function SwarmSubscribe({ canUpgrade }: { canUpgrade: boolean }) {
   return (
     <div className="empty-state empty-project">
@@ -55,7 +54,6 @@ export function SwarmSubscribe({ canUpgrade }: { canUpgrade: boolean }) {
   );
 }
 
-/** The flags never answered, so access could not be checked. */
 export function SwarmUnavailable({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="empty-state empty-project">

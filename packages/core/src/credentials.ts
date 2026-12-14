@@ -1,22 +1,14 @@
 import { isOllamaModel } from "./ollama.js";
 
 /**
- * Credentials an organization can store for its agents.
- *
- * Each organization brings its own keys: nothing here is ever supplied
- * by the server, so a hosted deployment never puts the operator's
- * credentials inside a tenant's sandbox.
- *
- * OpenRouter is a stored key of its own. pi, opencode, and Codex read
- * OPENROUTER_API_KEY directly (Codex because Bento writes it as a
- * Codex model_provider). Claude Code still speaks Anthropic's API, so
- * the OpenRouter key is saved as ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL
- * points at https://openrouter.ai/api/v1.
+ * Credentials an organization stores for its agents. The server never
+ * supplies any, so the operator's keys never enter a tenant's sandbox. For
+ * Claude Code, an OpenRouter key is saved as ANTHROPIC_API_KEY with
+ * ANTHROPIC_BASE_URL at https://openrouter.ai/api/v1.
  */
 export interface AgentCredential {
   name: string;
   label: string;
-  /** Shown under the field so people know which value belongs here. */
   help: string;
   /** Secret values are masked; base URLs are not sensitive. */
   secret: boolean;
@@ -129,36 +121,20 @@ export const AGENT_CREDENTIALS: readonly AgentCredential[] = [
 
 export const AGENT_CREDENTIAL_NAMES = AGENT_CREDENTIALS.map((c) => c.name);
 
-/**
- * How each tool names a model, and what a valid string looks like.
- *
- * The tools disagree: the single provider ones take a bare model id,
- * while the provider agnostic ones take provider/model, which is also
- * how they are pointed at OpenRouter. Nothing validates these, because
- * the list of models changes faster than this file could; they are
- * guidance for the field, not a whitelist.
- */
+/** How a tool names a model: bare id or provider/model. Guidance, not validated. */
 export interface ModelGuidance {
   cli: string;
-  /** How the tool is named to a person choosing one. */
   label: string;
   /** Offered when a tool is picked, so setup can proceed on Enter. */
   defaultModel: string;
-  /** Shown under the model field. */
   format: string;
   /** Illustrative, not exhaustive. Confirm ids with your provider. */
   examples: readonly string[];
   /** Refuse provider-prefixed values for tools whose CLI cannot take them. */
   bareModelId?: boolean;
-  /**
-   * The executable a sandbox needs for this tool. Used to tell someone
-   * choosing a tool whether their machine can actually run it, which is
-   * otherwise discovered at the end of a queued run.
-   */
+  /** The executable a sandbox needs for this tool. */
   binary: string;
-  /** Where its own project explains installing it. */
   installUrl: string;
-  /** The one line install, for a person who is already in a terminal. */
   installCommand: string;
 }
 
@@ -285,15 +261,7 @@ export const MODEL_GUIDANCE: readonly ModelGuidance[] = [
   },
 ];
 
-/**
- * Whether a tool tells us what a run cost.
- *
- * Bento does not price anything itself: it records the figure the CLI
- * prints, and most do not print one. A total that silently omits three
- * of the five tools would read as a cheap pipeline rather than an
- * unmeasured one, so anywhere spend is shown, this decides whether to
- * say the number is partial.
- */
+/** Whether a tool reports cost. Bento records the CLI's figure, never its own. */
 export function reportsCost(cli: string, model?: string): boolean {
   // Claude Code prices every model as a Claude model, so on an Ollama
   // model its figure is wrong, and Bento records none.
@@ -301,40 +269,24 @@ export function reportsCost(cli: string, model?: string): boolean {
   return cli === "claude-code" || cli === "pi" || cli === "fake";
 }
 
-/**
- * Which tools print what a run cost, in words.
- *
- * Derived from the catalog rather than written out, because a spend
- * figure that names the wrong tools is worse than one that names none:
- * it tells somebody their Codex runs are counted when they are not.
- * The fake agent is left out; it is a test fixture, not a choice
- * anybody makes.
- */
+/** Tools that print a run's cost, from the catalog. The fake agent is left out. */
 function toolNames(reporting: boolean): string[] {
   return MODEL_GUIDANCE.filter((tool) => tool.cli !== "fake" && reportsCost(tool.cli) === reporting).map(
     (tool) => tool.label,
   );
 }
 
-/** "Claude Code and pi", "Codex CLI, Cursor CLI and opencode". */
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/**
- * The two lists the spend page prints, derived from the same catalog
- * the coverage sentence uses, so a new tool cannot land in one and
- * be missing from the other.
- */
+/** The spend page's two lists, from the same catalog as the coverage sentence. */
 export function spendReportingTools(): { reporting: string[]; silent: string[] } {
   return { reporting: toolNames(true), silent: toolNames(false) };
 }
 
-/**
- * The sentence that has to accompany any spend figure Bento shows.
- * Most tools report nothing, so every total is a floor.
- */
+/** Accompanies any spend figure: most tools report nothing, so totals are floors. */
 export function spendCoverageNote(): string {
   const { reporting, silent } = spendReportingTools();
   return `Only ${joinNames(reporting)} report what a run cost, and ${joinNames(silent)} report none. Claude Code runs on Ollama models report none either, because Claude Code would price them as Claude models. A run that fails before finishing reports nothing either, whichever tool it used. Any figure here is a floor rather than a full total.`;

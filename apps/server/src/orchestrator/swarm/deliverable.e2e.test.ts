@@ -25,15 +25,7 @@ import {
   SECTION_DIR,
 } from "./deliverable.js";
 
-/**
- * A document swarm's deliverable, against a real checkout.
- *
- * The exit criterion is that one assembled markdown file exists in two
- * places: on the swarm as an artifact the console can show, and
- * committed on the swarm's branch where a reviewer reads it. Both are
- * read back here from where they actually live, out of git and out of
- * Postgres, rather than off the return value.
- */
+/** A document swarm's deliverable, read back from Postgres and from git. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_document_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -95,11 +87,7 @@ beforeEach(async () => {
   await pool.query("delete from swarms");
 });
 
-/**
- * A document swarm whose sections are already on its branch, which is
- * what the merge queue leaves behind: one file per leaf, each landed
- * from its own branch.
- */
+/** A document swarm with its sections already on its branch. */
 async function documentSwarm(slug: string) {
   const [swarm] = await db
     .insert(swarms)
@@ -138,7 +126,6 @@ async function documentSwarm(slug: string) {
     .values({ swarmId: swarm!.id, parentId: how!.id, title: "The migration itself", status: "done", position: 0 })
     .returning();
 
-  // The sections, as their workers wrote and committed them.
   await mkdir(path.join(worktree, SECTION_DIR), { recursive: true });
   await writeFile(
     path.join(worktree, SECTION_DIR, `${cost!.id}.md`),
@@ -166,8 +153,6 @@ async function documentSwarm(slug: string) {
   return { swarm: swarm!, worktree, run: run!, tasks: { why: why!, cost: cost!, how: how!, steps: steps! } };
 }
 
-/* ---------------------------------------------------------------- */
-
 test("a document swarm produces one assembled file, on the swarm and on the branch", async () => {
   const fx = await documentSwarm("queue");
 
@@ -183,8 +168,7 @@ test("a document swarm produces one assembled file, on the swarm and on the bran
   assert.equal(assembled!.written, 2, "both leaves wrote their section");
   assert.equal(assembled!.committed, true);
 
-  // On the branch, read back out of git rather than off disk: what a
-  // reviewer gets is what was committed.
+  // Read back out of git: a reviewer gets what was committed.
   const committed = await git(fx.worktree, ["show", `swarm/queue:docs/queue.md`]);
   assert.match(committed, /^# Migrating off the legacy queue/);
   assert.match(committed, /## Overview/, "the planner's design note is the overview");
@@ -246,11 +230,7 @@ test("a sandbox-hosted swarm assembles through the driver before it can publish"
 });
 
 test("a leaf that wrote no section file falls back to its report", async () => {
-  /**
-   * A worker that put its section in its report rather than in a file
-   * has still done the work, and a document with a hole in it over a
-   * filing mistake helps nobody.
-   */
+  /** A section written into the report, not a file, still reaches the document. */
   const fx = await documentSwarm("fallback");
   await db
     .update(swarmTasks)
@@ -291,11 +271,7 @@ test("a cancelled section is not a gap in the document, it is not in it", async 
 });
 
 test("assembling twice commits once", async () => {
-  /**
-   * A publish is safe to run twice, which is what a redelivered job
-   * is, so assembly has to be as well: a second identical document is
-   * not a second commit.
-   */
+  /** A publish can be redelivered: an identical document is not a second commit. */
   const fx = await documentSwarm("twice");
   const first = await assembleSwarmDocument(db, { swarm: fx.swarm, worktreePath: fx.worktree });
   assert.equal(first?.committed, true);
@@ -303,9 +279,7 @@ test("assembling twice commits once", async () => {
   assert.equal(second?.committed, false, "nothing changed, so nothing was committed");
   assert.equal(second?.content, first?.content);
 
-  // And one artifact row, not two. The console lists a swarm's
-  // artifacts newest first, so a second copy would be the same file
-  // named twice with nothing to tell a person them apart.
+  // And one artifact row, not two.
   const rows = await db
     .select({ id: runArtifacts.id })
     .from(runArtifacts)

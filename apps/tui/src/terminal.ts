@@ -6,7 +6,7 @@ export function terminalSelectionHint(): string {
   return `Shift-drag to select · ${process.platform === "darwin" ? "Cmd+C" : "Ctrl+Shift+C"} to copy`;
 }
 
-/** Agent output is untrusted, including terminal escapes and OSC links. */
+/** Agent output is untrusted, terminal escapes and OSC links included. */
 export function terminalText(value: string): string {
   return stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }

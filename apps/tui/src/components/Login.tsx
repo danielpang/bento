@@ -6,13 +6,8 @@ import { MouseActions, MouseButton } from "./MouseControls.js";
 import { openUrl } from "../open-url.js";
 
 /**
- * Device flow login, the shape CLIs use: show a short code, the user
- * approves it in a browser, we poll until a token comes back.
- *
- * Failures stay on this screen with keys bound. A login that ends in a
- * red line and no way forward leaves Ctrl-C as the only exit, and the
- * commonest causes (a wrong address, a code left too long) are both
- * fixed by trying again.
+ * Device flow login. Failures stay on this screen with keys bound, so a retry
+ * is always possible.
  */
 export function Login({
   baseUrl,
@@ -64,9 +59,8 @@ export function Login({
     };
   }, [baseUrl, attempt]);
 
-  // The code has a deadline the server chose, and nothing said so: a
-  // person who stepped away came back to a code that would never be
-  // accepted and no hint that starting again was the fix.
+  // The code has a deadline the server chose, so count it down and say when
+  // to start again.
   useEffect(() => {
     if (!code || error) return;
     const timer = setInterval(() => setSecondsLeft((left) => Math.max(0, left - 1)), 1000);
@@ -78,8 +72,8 @@ export function Login({
       if (input === "r") setAttempt((n) => n + 1);
       if (input === "q") onQuit();
     },
-    // Must be a real boolean: Ink only honours isActive when it is
-    // strictly false, and isRawModeSupported is undefined without a TTY.
+    // Must be a real boolean: Ink honours isActive only when it is strictly
+    // false, and isRawModeSupported is undefined without a TTY.
     { isActive: isRawModeSupported === true },
   );
 
@@ -160,13 +154,11 @@ export function Login({
   );
 }
 
-/** mm:ss, which reads faster than a count of seconds. */
 function countdown(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** What went wrong, and the thing to do about it. */
 function explain(error: string, baseUrl: string): { cause: string; fix: string } {
   const lower = error.toLowerCase();
   if (lower.includes("denied")) {

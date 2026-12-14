@@ -1,30 +1,10 @@
 import type { ResolvedGrant } from "./grants.js";
 
 /**
- * The model proxy's per-process memory of a token: the grant it
- * resolved to, and the keys (and saved base URLs) it decrypted for it,
- * so a run's model calls after the first cost no database read and no
- * decryption.
- *
- * Nothing here outlives the TTL (five minutes) or the grant's own
- * expiry, whichever is sooner: an entry is deleted by a timer when it
- * lapses, decrypted keys with it, whether or not it is asked for again.
- * Inside that window an entry ends early on any of:
- *
- * - its run leaving the active statuses, or its grant row changing
- *   (revoked, re-minted, stamped or cleared, extended, deleted): the
- *   database announces both on the bus (migration 0068, pg-bus.ts) to
- *   every process, and `evictRun` drops every token of that run;
- * - the bus's LISTEN connection dropping and coming back (`clear`),
- *   since announcements may have been missed while it was down;
- * - the provider refusing the key (the proxy drops that provider's
- *   credentials), so a key rotated mid-run is read again at once.
- *
- * Keyed by the token's hash, never the token. A read of the database
- * that raced an eviction is not cached: `generation` moves on every
- * eviction, and a result read under an older generation serves its own
- * request and is then forgotten, so a run cancelled while its grant was
- * being read cannot be cached as live.
+ * The model proxy's per-process cache of a token's grant and decrypted keys,
+ * keyed by token hash. Entries lapse at the TTL or the grant's expiry, and
+ * end early on `evictRun`, `clear` (a bus reconnect), or a refused key. A
+ * read under an older `generation` is never cached.
  */
 
 export const MODEL_PROXY_CACHE_TTL_MS = 5 * 60_000;
@@ -33,7 +13,6 @@ const MAX_ENTRIES = 5_000;
 
 export interface ProviderCredentials {
   key: string;
-  /** The base URL the organization saved for this provider, when the grant names it. */
   savedBase: string | null;
 }
 
@@ -69,7 +48,7 @@ export class ModelProxyCache {
   get(tokenHash: string): CachedGrant | undefined {
     const entry = this.byToken.get(tokenHash);
     if (!entry) return undefined;
-    // The timer is the rule; this covers a timer that has not fired yet.
+    // Covers a timer that has not fired yet.
     if (entry.lapsesAt <= Date.now()) {
       this.drop(tokenHash);
       return undefined;
@@ -77,11 +56,7 @@ export class ModelProxyCache {
     return entry;
   }
 
-  /**
-   * Remembers a grant resolved under `generation`. Returns the cached
-   * entry, or a private one when an eviction happened since (the
-   * caller serves its request from it either way).
-   */
+  /** Caches a grant read under `generation`; uncached if an eviction happened since. */
   put(tokenHash: string, grant: ResolvedGrant, generation: number): CachedGrant {
     if (generation !== this.evictions) return { grant, credentials: new Map() };
     this.drop(tokenHash);

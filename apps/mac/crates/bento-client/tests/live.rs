@@ -1,10 +1,7 @@
-//! Runs against a real Bento server in local mode:
-//!
-//!     BENTO_TEST_URL=http://127.0.0.1:4400 cargo test -p bento-client --test live
-//!
-//! Each test creates its own project from a fresh `git init` checkout, so it
-//! never touches existing boards. Moving a card into a stage starts that
-//! stage's agent; the tests cancel whatever run they start.
+//! Runs against a real local mode server:
+//! BENTO_TEST_URL=http://127.0.0.1:4400 cargo test -p bento-client --test
+//! live. Each test makes its own project from a fresh `git init` checkout and
+//! cancels whatever run it starts.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -140,8 +137,8 @@ fn card_lifecycle_on_the_board() {
 
     let back = client.move_feature(&card.id, None).expect("move to the backlog");
     assert_eq!(back.current_stage_id, None);
-    // The server leaves status "active" on a card moved back to the
-    // backlog; the lane is decided by the missing stage, not the status.
+    // A card moved back to the backlog keeps status "active": the lane is
+    // decided by the missing stage.
     assert!(!back.status.is_finished(), "{:?}", back.status);
     assert!(client.board(&project.id).unwrap().backlog().any(|f| f.id == card.id));
 
@@ -171,8 +168,8 @@ fn board_stream_sees_a_card_created_while_subscribed() {
     let project = new_project(&client);
     let stages = client.pipeline(&project.id).unwrap().stages;
     let (handle, rx) = client.board_channel(&project.id).expect("subscribe");
-    // The subscription is registered when the response starts; give the
-    // request a moment to land before the change it should hear.
+    // The subscription is registered when the response starts, so give the
+    // request a moment to land.
     std::thread::sleep(Duration::from_millis(500));
 
     let card = client.create_feature(&NewFeature::new(&project.id, "Streamed card")).unwrap();
@@ -231,9 +228,8 @@ fn a_run_streams_to_its_end_and_lands_in_the_conversation() {
     let card = client.create_feature(&NewFeature::new(&project.id, "Run card")).unwrap();
     client.move_feature(&card.id, Some(&stage.id)).unwrap();
 
-    // Entering the stage started its agent. Whatever the server can do with
-    // it (no API key fails it at once; a working agent is cancelled below),
-    // the stream must replay its lines in order and end with `done`.
+    // Entering the stage started its agent. However it goes, the stream must
+    // replay its lines in order and end with `done`.
     let run = client.get_feature(&card.id).unwrap().runs.into_iter().next().expect("moving into the stage started a run");
     let (_handle, rx) = client.run_channel(&run.id, 0).unwrap();
     std::thread::sleep(Duration::from_secs(2));
@@ -274,10 +270,9 @@ fn a_run_streams_to_its_end_and_lands_in_the_conversation() {
     }
 }
 
-/// The `fake` agent ships with the server for tests: a shell script that
-/// prints Claude style events, and with "SLOW" in its prompt lingers for
-/// about thirty seconds. Profiles are not part of this client's surface,
-/// so it is made with a plain request and removed afterwards.
+/// The server's `fake` agent prints Claude style events, and lingers about
+/// thirty seconds with "SLOW" in its prompt. Made with a plain request, since
+/// profiles are outside this client's surface, and removed afterwards.
 struct FakeProfile {
     base: String,
     id: String,

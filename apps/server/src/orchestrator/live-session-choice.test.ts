@@ -5,12 +5,7 @@ import type { SandboxDriver } from "@bento/sandbox";
 import { liveSessionFor } from "./run-executor.js";
 import type { RunSubject } from "./run-subject.js";
 
-/**
- * Which runs hold a live session: every run of a tool that has one, on
- * a driver that can attach stdin. And a server that reattaches after a
- * restart must speak to the process the way its first life started it,
- * whatever it would decide now.
- */
+/** A reattach must speak to the process the way its first life started it. */
 function subject(liveSession: boolean | null): RunSubject {
   return { run: { startedBy: "user-1", liveSession }, project: { ownerId: "owner-1" } } as unknown as RunSubject;
 }

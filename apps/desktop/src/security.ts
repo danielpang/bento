@@ -43,9 +43,7 @@ export function validateSettings(input: unknown): DesktopSettings {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/.test(sandboxImage)) throw new Error("Enter a valid sandbox image name.");
   // Absent in settings saved before the launcher offered it: off.
   const betaFeatures = value.betaFeatures === true;
-  // Absent in settings saved before the launcher offered it, and
-  // anything but an explicit false: on, so keys stay out of sandboxes
-  // unless the user chose otherwise.
+  // On unless explicitly false, so keys stay out of sandboxes by default.
   const modelProxy = value.modelProxy !== false;
   const hint = value.loginHint && typeof value.loginHint === "object" ? value.loginHint as Record<string, unknown> : {};
   const email = typeof hint.email === "string" ? hint.email.trim() : "";

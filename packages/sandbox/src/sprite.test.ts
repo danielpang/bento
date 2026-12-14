@@ -10,9 +10,8 @@ import { APIError, FilesystemError, Sprite as SpriteClass, SpriteCommand, type S
 import { AGENT_BINARIES, agentToolchainScript } from "./agent-toolchain.js";
 
 /**
- * The two toolchain scripts a provision sends. The check is the top of
- * the install, so a fake that looks for the install's own lines has to
- * rule the check out by its opening comment.
+ * The check is the top of the install, so a fake tells them apart by the
+ * check's opening comment.
  */
 const isCheck = (script: string): boolean => script.includes("bento-toolchain-check");
 const isInstall = (script: string): boolean => script.includes("\nSTAMPS=") && !isCheck(script);
@@ -39,19 +38,14 @@ import {
 } from "./sprite.js";
 
 /**
- * How a reattach, a handshake retry and the leftover agent check find
- * their session in the sprite's listing. The sprite names a command
- * spawned from the exec URL by its executable's resolved path (the
- * real-sprite test listed `sleep 12` as `/usr/bin/sleep 12`), and a
- * command the launcher exec'd from a shell as typed; the matcher has to
- * read both as the same command, and nothing else as it.
+ * The sprite lists a direct spawn by its executable's resolved path (`sleep
+ * 12` as `/usr/bin/sleep 12`) and a launcher's exec as typed. Both must
+ * match, and nothing else.
  */
 test("a listed session matches its command whether the sprite resolved the executable or not", () => {
-  // As typed: the rule an unstaged run always lived by.
   assert.equal(sessionCommandMatches("claude -p --input-format stream-json", "claude"), true);
   assert.equal(sessionCommandMatches("sleep 12", "sleep"), true);
   assert.equal(sessionCommandMatches("sh /tmp/bento-launch-k.sh", "sh /tmp/bento-launch-k.sh"), true);
-  // Resolved: what a direct spawn is listed as.
   assert.equal(sessionCommandMatches("/usr/bin/sleep 12", "sleep"), true);
   assert.equal(sessionCommandMatches("/usr/local/bin/claude -p --input-format stream-json", "claude"), true);
   assert.equal(sessionCommandMatches("/usr/bin/git bundle create /tmp/x.bundle HEAD", "git bundle create /tmp/x.bundle"), true);
@@ -66,13 +60,9 @@ test("a listed session matches its command whether the sprite resolved the execu
 });
 
 /**
- * A sprite lives until something deletes it, and the e2e test's own
- * cleanup cannot run when its job is cancelled or times out. The
- * workflow deletes the machine afterwards for those cases, which means
- * it has to name it, which means two places now derive one name.
- *
- * Pinned here rather than discovered by a bill: this test runs in
- * ordinary CI, and the e2e it guards runs nightly.
+ * The workflow deletes the e2e sprite by name when the job is cancelled, so
+ * two places derive one name. Pinned here because this test runs in ordinary
+ * CI.
  */
 test("the sandbox e2e workflow deletes the sprite that test creates", async () => {
   const workflow = await readFile(
@@ -84,21 +74,18 @@ test("the sandbox e2e workflow deletes the sprite that test creates", async () =
     "utf8",
   );
 
-  // The name the workflow's cleanup step deletes, built the one way
-  // the driver builds names.
+  // The name the workflow's cleanup step deletes.
   const cleaned = spriteName("e2e-${{ github.run_id }}-${{ github.run_attempt }}");
   assert.ok(
     workflow.includes(cleaned),
     `the workflow does not delete ${cleaned}, so a cancelled run would leak its sprite`,
   );
-  // And the same two halves on the test's side.
   for (const variable of ["GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"]) {
     assert.match(e2e, new RegExp(variable), `the e2e test no longer names its sprite after ${variable}`);
   }
 
-  // The cleanup step has to point at a script that is really there.
   // It runs on a schedule, so a path that stopped resolving would go
-  // unnoticed until a sprite was left running.
+  // unnoticed.
   const invoked = workflow.match(/scripts\/[\w.-]+\.ts/)?.[0];
   assert.ok(invoked, "the workflow no longer runs a cleanup script");
   await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", invoked), "utf8");
@@ -111,11 +98,8 @@ async function settle(): Promise<void> {
 }
 
 /**
- * Runs a provision whose filesystem calls may sleep between retries.
- * The clock is fake, so a held outage still finishes in this test
- * instead of waiting out the real backoff. Each delay is armed only
- * after the previous attempt rejects, so the clock advances one wait
- * at a time.
+ * On a fake clock. Each delay is armed only after the previous attempt
+ * rejects, so the clock advances one wait at a time.
  */
 async function provisionWithFilesystemRetries(
   t: { mock: { timers: { enable(opts: { apis: Array<"setTimeout" | "setInterval"> }): void; tick(ms: number): void } } },
@@ -159,15 +143,8 @@ function fakeChild(): FakeChild {
 }
 
 /**
- * Points the driver at a stub sprite, and gives that stub the one method
- * every command now calls.
- *
- * The driver holds the machine awake through the Tasks API for the
- * length of any command, which every stub below would otherwise have to
- * know about. Supplying the default here keeps each stub about the thing
- * its own test is checking, and the returned array lets a test that
- * cares read the calls back. A stub that brings its own execFileHTTP
- * keeps it.
+ * Supplies the default execFileHTTP every command calls to hold the machine
+ * awake, and returns its calls. A stub's own execFileHTTP wins.
  */
 function stubClient(driver: SpriteDriver, sprite: unknown): { taskCalls: string[] } {
   const target = sprite as {
@@ -194,11 +171,8 @@ test("Sprite provisioning transfers a credential-free repository bundle", async 
   const removed: string[] = [];
   const messages: string[] = [];
   const sprite = {
-    // Recording argv rather than a bare script is the point of this
-    // stub. Provisioning runs shell scripts, and the SDK's exec() is
-    // not a shell: it splits on whitespace and execs the first word.
-    // A stub that accepted a script string agreed with the old code
-    // while every provision failed on `set: not found`.
+    // Records argv: the SDK's exec() is not a shell, it splits on whitespace
+    // and execs the first word.
     spawn(file: string, args: string[]) {
       assert.equal(file, "sh");
       assert.equal(args[0], "-c");
@@ -258,25 +232,13 @@ test("Sprite provisioning transfers a credential-free repository bundle", async 
   assert.doesNotMatch(commands, /x-access-token|password=/);
   assert.ok(removed.includes("/workspace/removed-repository"));
 
-  // The transcript's picture of provisioning: sandbox, tools, repos.
   // One short line per step, with no machine name and no timings.
   assert.deepEqual(messages, ["Starting sandbox.", "Installing tools.", "Preparing repositories."]);
 });
 
 /**
- * A swarm's worker, on the driver that clones inside the machine.
- *
- * The swarm's branch is not on any remote: the merge queue lands onto
- * it inside the planner's machine and nothing pushes until the swarm
- * is finished. A worker seeded from the remote alone would therefore
- * be cut from the repository's default branch and would hold none of
- * what the leaves before it landed, which is a branch that conflicts
- * with every one of them at the queue.
- *
- * Verified here as a script rather than against a machine, because
- * there is no Fly in this environment. What a real sprite does with
- * the script is what the nightly sandbox workflow is for, and this
- * change touches sprite.ts, which that workflow watches.
+ * A worker on a clone driver must be cut from the swarm's unpushed branch,
+ * not the default branch.
  */
 test("a worker sprite is cut from the swarm branch it was handed, not from the default branch", async () => {
   const writes: { path: string; data: Buffer }[] = [];
@@ -328,7 +290,6 @@ test("a worker sprite is cut from the swarm branch it was handed, not from the d
     }],
   });
 
-  // Both bundles travel, and both are taken off the machine again.
   assert.deepEqual(
     writes.map((write) => write.path),
     ["/tmp/bento-seed-api.bundle", "/tmp/bento-start-api.bundle"],
@@ -338,14 +299,9 @@ test("a worker sprite is cut from the swarm branch it was handed, not from the d
 
   const commands = scripts.join("\n");
   /*
-   * The swarm's branch becomes a real ref, forced, because a machine
-   * provisioned twice finds the old head on it.
-   *
-   * The export records HEAD (`git bundle create HEAD ^base`). A bundle
-   * built from a named range records refs/heads/<branch> and has no
-   * HEAD. The script reads whichever the bundle lists. Hardcoding the
-   * branch ref is what git answers with exit 128, "couldn't find
-   * remote ref refs/heads/<branch>", after the seed has already cloned.
+   * Forced, because a machine provisioned twice finds the old head on the
+   * ref. The export's bundle lists HEAD and a range bundle lists the branch
+   * ref; hardcoding either is exit 128.
    */
   assert.match(commands, /git bundle list-heads '\/tmp\/bento-start-api\.bundle'/);
   assert.match(commands, /refs\/heads\/swarm\/checkout/);
@@ -354,7 +310,6 @@ test("a worker sprite is cut from the swarm branch it was handed, not from the d
     /git fetch '\/tmp\/bento-start-api\.bundle' \+refs\/heads\/swarm\/checkout:/,
     "a HEAD bundle has no branch ref to fetch by that name",
   );
-  // And the worker's branch is cut from it.
   assert.match(commands, /git checkout -b 'swarm\/checkout-aaaaaaaa' 'swarm\/checkout'/);
   assert.doesNotMatch(
     commands,
@@ -370,16 +325,8 @@ test("a worker sprite is cut from the swarm branch it was handed, not from the d
 });
 
 /**
- * A repository row's repo_url is nullable, so a project can hold a
- * checkout that has no remote at all. Such a repository still has a
- * seed bundle when a swarm worker is provisioned from one, and the
- * bundle is the whole point: the code comes from it, not from a
- * remote.
- *
- * Provisioning used to skip any repository without a clone url before
- * looking at its seed. The machine then came up with an empty
- * workspace, no checkout, and nothing said about it, which reads to
- * everything downstream as a worker that simply did no work.
+ * repo_url is nullable, so a repository can have a seed bundle and no remote,
+ * and must not be skipped.
  */
 test("a repository seeded from a bundle is provisioned even with no remote to clone from", async () => {
   const writes: { path: string; data: Buffer }[] = [];
@@ -435,10 +382,8 @@ test("a repository seeded from a bundle is provisioned even with no remote to cl
   assert.match(commands, /git clone '\/tmp\/bento-seed-api\.bundle' '\/workspace\/api'/);
   assert.match(commands, /git checkout -b 'swarm\/checkout-aaaaaaaa'/);
   /*
-   * And nothing points origin at nowhere, or measures the checkout
-   * against a remote it does not have: an empty comparison matches no
-   * existing origin, so every re-provision would delete the workspace
-   * it was about to use.
+   * No origin is set or compared: an empty comparison would delete the
+   * workspace on every re-provision.
    */
   assert.doesNotMatch(commands, /git remote set-url origin ''/);
   assert.doesNotMatch(commands, /current_origin/);
@@ -493,13 +438,9 @@ test("a worker with no branch handed to it is still cut from the base branch", a
 });
 
 /**
- * The workspace sweep between runs must leave Bento's own artifacts
- * directory alone, and it once could not: the SDK's exists() only maps
- * a structured ENOENT to false, and the sprites API answers a missing
- * path with the OS's own words ("open ...: no such file or directory")
- * and no code, so probing artifacts/.git threw instead of answering.
- * The first card whose agent wrote an artifact failed every later
- * provision of its reused sandbox with exactly that error.
+ * The sprites API answers a missing path with "no such file or directory" and
+ * no code, which the SDK's exists() rethrows, so artifacts/.git must not be
+ * probed.
  */
 test("Sprite provisioning leaves the artifacts directory and unreadable directories alone", async () => {
   const probed: string[] = [];
@@ -554,8 +495,6 @@ test("Sprite provisioning leaves the artifacts directory and unreadable director
     repositories: [{ name: "api", cloneUrl: "https://github.com/acme/api.git", branch: "main" }],
   });
 
-  // The artifacts directory is known, not probed: a name check must
-  // not depend on the filesystem API's error shape.
   assert.ok(!probed.includes("/workspace/artifacts/.git"));
   // A directory whose probe failed is left standing; the one that
   // answered "checkout" is reaped.
@@ -563,11 +502,8 @@ test("Sprite provisioning leaves the artifacts directory and unreadable director
 });
 
 /**
- * The forgiveness above is only for the shapes that name a missing
- * path. The SDK wraps every failed response in a FilesystemError, an
- * expired token and a 503 included, so the class alone must not be
- * enough: swallowing those would hand back a sandbox whose sweep
- * silently never ran, and a dropped repository's checkout would stay.
+ * Only the shapes that name a missing path are forgiven: the SDK wraps a 503
+ * or an expired token in FilesystemError too.
  */
 test("Sprite provisioning still fails when the checkout probe fails for other reasons", async (t) => {
   const failures: { fail: () => never; retriable: boolean; pattern: RegExp }[] = [
@@ -642,14 +578,6 @@ test("Sprite provisioning still fails when the checkout probe fails for other re
   }
 });
 
-/**
- * Every provision failure says which phase it died in and whose fault
- * it is, because the caller asks another provider only for Fly's.
- * Getting the machine and installing the tools are Fly's; a clone git
- * refused is the project's; a clone that died because the machine
- * could not reach the remote, or because the sandbox stopped
- * answering, is Fly's again.
- */
 test("Sprite provisioning tags each failure with its phase and whose fault it is", async () => {
   const scripted = (
     behave: (script: string) => { exit: number; stdout?: string; stderr?: string },
@@ -747,10 +675,8 @@ test("Sprite provisioning tags each failure with its phase and whose fault it is
 });
 
 /**
- * The same distinction on the workspace listing: the SDK's own null
- * dereference means an empty workspace, but undici reports a transport
- * failure as a TypeError too, and an outage must not read as a
- * workspace with nothing to sweep.
+ * undici reports a transport failure as a TypeError too, and an outage must
+ * not read as an empty workspace.
  */
 test("Sprite provisioning still fails when listing the workspace hits a transport failure", async () => {
   const sprite = {
@@ -782,17 +708,8 @@ test("Sprite provisioning still fails when listing the workspace hits a transpor
 });
 
 /**
- * A project with no repositories provisions a sprite whose workspace is
- * empty, and the SDK cannot describe one: the API answers an empty
- * directory by setting entries to null and readdir maps it unchecked,
- * so it throws `Cannot read properties of null (reading 'map')` instead
- * of returning nothing.
- *
- * Every run of such a project died in provisioning because of it, with
- * a TypeError from inside a vendor's SDK and nothing pointing at the
- * missing repository. Found by the first real run of sprite.e2e.test.ts,
- * which provisions without repositories and had never been run against
- * a live machine before.
+ * The API answers an empty directory with entries null, and the SDK's readdir
+ * throws `Cannot read properties of null (reading 'map')`.
  */
 test("Sprite provisioning survives an empty workspace", async () => {
   const messages: string[] = [];
@@ -831,10 +748,8 @@ test("Sprite provisioning survives an empty workspace", async () => {
 });
 
 /**
- * The narrowness matters: swallowing every readdir failure would turn
- * an unreachable API, or a token that has expired, into a sandbox
- * handed back as ready. Only the SDK's own null dereference is
- * forgiven.
+ * Only the SDK's null dereference is forgiven, or an unreachable API would
+ * hand back a sandbox as ready.
  */
 test("Sprite provisioning still fails when the filesystem API does", async () => {
   let listings = 0;
@@ -871,12 +786,9 @@ test("Sprite provisioning still fails when the filesystem API does", async () =>
 });
 
 /**
- * The sprites filesystem API answers a blip with FilesystemError
- * "service temporarily unavailable, please retry" and no status: the
- * SDK keeps the sentence and drops the HTTP code. Provisioning lists
- * the workspace on every run, so one blip used to fail the run. The
- * listing has to be repeated, and the sweep has to use the listing
- * that finally arrived, not treat the failure as an empty workspace.
+ * The API answers a blip with FilesystemError "service temporarily
+ * unavailable, please retry" and no status. The sweep uses the listing that
+ * finally arrived.
  */
 test("Sprite provisioning retries a temporarily unavailable filesystem and still sweeps", async (t) => {
   const messages: string[] = [];
@@ -936,11 +848,6 @@ test("Sprite provisioning retries a temporarily unavailable filesystem and still
   );
 });
 
-/**
- * A retry that never gets an answer still fails the provision with the
- * API's own sentence. Stopping after the schedule is what keeps a real
- * outage from parking the run in "starting".
- */
 test("Sprite provisioning stops retrying when the filesystem stays unavailable", async (t) => {
   let listings = 0;
   const sprite = {
@@ -977,14 +884,6 @@ test("Sprite provisioning stops retrying when the filesystem stays unavailable",
   assert.equal(listings, FILESYSTEM_RETRY_DELAYS_MS.length + 1);
 });
 
-/**
- * A CLI whose installer was unreachable used to be silent: the sandbox
- * was handed back as ready, and the run that needed it died at spawn
- * with the runtime's own "executable file `opencode` not found in
- * $PATH". Provisioning writes into the run's transcript, so the missing
- * tool is said there instead, while the sandbox stays usable for the
- * agents that did install.
- */
 test("Sprite provisioning says which agent CLI could not be installed", async () => {
   const messages: string[] = [];
   const reported: ToolchainInstallFailure[] = [];
@@ -1069,10 +968,8 @@ test("Sprite provisioning failures carry the script's stderr on the error", asyn
 });
 
 /**
- * The SDK's WSCommand declares a connection dead after 45 seconds
- * without an incoming message, and a coding agent inside a long tool
- * call is exactly that quiet. The driver resets the clock from outside
- * so only real socket failures end a run. See defuseKeepalive.
+ * The SDK's WSCommand declares a connection dead after 45 silent seconds. See
+ * defuseKeepalive.
  */
 test("Sprite exec keeps resetting the SDK inactivity clock while the agent is quiet", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
@@ -1113,10 +1010,8 @@ test("Sprite exec keeps resetting the SDK inactivity clock while the agent is qu
 });
 
 /**
- * The SDK opens stdin for every exec and holds it open until this side
- * ends the stream, and an agent CLI reads a piped stdin to EOF before
- * it starts. A run whose stdin never closed produced no output at all,
- * forever. See feedStdin.
+ * An agent CLI reads a piped stdin to EOF before it starts, and the SDK holds
+ * stdin open until this side ends it. See feedStdin.
  */
 test("Sprite exec ends the process's stdin once the command is up", async () => {
   const child = fakeChild();
@@ -1134,8 +1029,7 @@ test("Sprite exec ends the process's stdin once the command is up", async () => 
   const first = iterator.next();
   await new Promise((resolve) => setImmediate(resolve));
 
-  // Not before the connection is open: an EOF sent while the socket is
-  // still connecting is dropped, and the agent waits forever anyway.
+  // An EOF sent while the socket is still connecting is dropped.
   assert.equal(child.stdin.writableEnded, false);
   child.emit("spawn");
   assert.equal(child.stdin.writableEnded, true);
@@ -1147,11 +1041,8 @@ test("Sprite exec ends the process's stdin once the command is up", async () => 
 });
 
 /**
- * Sprites run commands as root, and Claude Code refuses
- * --dangerously-skip-permissions as root unless IS_SANDBOX says the
- * sandbox is the security boundary. The Docker driver learned this
- * when every claude-code run died at exit 1 with no output; this pins
- * the same guarantee here.
+ * Claude Code refuses --dangerously-skip-permissions as root unless
+ * IS_SANDBOX is set, and sprites run as root.
  */
 test("Sprite exec marks the sandbox as the security boundary for agent CLIs", async () => {
   let seenEnv: Record<string, string> | undefined;
@@ -1175,13 +1066,6 @@ test("Sprite exec marks the sandbox as the security boundary for agent CLIs", as
   assert.equal(seenEnv?.ANTHROPIC_API_KEY, "key");
 });
 
-/**
- * The live session: lines written while the agent runs flow to its
- * stdin as user messages, and the channel ending is how the agent
- * learns the conversation is over. Same contract as the Docker driver,
- * which is what makes mid-run messages reach a sprite agent instead of
- * parking until the run ends.
- */
 test("Sprite exec feeds live stdin lines and closes stdin when the conversation ends", async () => {
   const child = fakeChild();
   const sprite = {
@@ -1206,7 +1090,6 @@ test("Sprite exec feeds live stdin lines and closes stdin when the conversation 
   child.emit("spawn");
   await settle();
   assert.deepEqual(written, ['{"type":"user"}\n']);
-  // The conversation is still open, so stdin must be too.
   assert.equal(child.stdin.writableEnded, false);
 
   channel.write("follow-up");
@@ -1224,14 +1107,9 @@ test("Sprite exec feeds live stdin lines and closes stdin when the conversation 
 });
 
 /**
- * The SDK appends the exec URL to its connection errors, and that URL
- * carries the whole environment as query parameters, credentials
- * included. Error text ends up in run transcripts, so the URL must
- * not survive into the stream.
- *
- * The same error is a refused upgrade, which is retried: a single
- * ETIMEDOUT used to fail the run, and the credential-bearing URL was
- * the only copy of the failure. Both have to stay true together.
+ * The SDK appends the exec URL, which carries the environment and its
+ * credentials, to connection errors. It must not reach the stream, and the
+ * refused upgrade must still be retried.
  */
 test("Sprite exec keeps the credential-bearing exec URL out of error output", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -1250,7 +1128,6 @@ test("Sprite exec keeps the credential-bearing exec URL out of error output", as
       });
       return child;
     },
-    // Nothing to reattach to: the command never started.
     async listSessions() {
       return [];
     },
@@ -1273,15 +1150,13 @@ test("Sprite exec keeps the credential-bearing exec URL out of error output", as
   assert.match(result.stderr, /did not accept the exec connection, and it stayed that way through the retries/);
   assert.equal(result.neverStarted, "refused");
   assert.doesNotMatch(result.stderr, /sk-secret|wss:/);
-  // The first upgrade plus one retry per delay. Stopping earlier would
-  // turn one blip back into a failed run; continuing would not stop.
+  // The first upgrade plus one retry per delay.
   assert.equal(spawned, 1 + EXEC_HANDSHAKE_RETRY_DELAYS_MS.length);
 });
 
 /**
- * A refused upgrade is not proof the command is gone. When the server
- * did start it and only the 101 was lost, the retry joins that session
- * instead of launching a second copy.
+ * When the server started the command and only the 101 was lost, the retry
+ * joins that session instead of launching a second copy.
  */
 test("Sprite exec joins a command the refused upgrade had already started", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -1342,10 +1217,8 @@ test("Sprite exec joins a command the refused upgrade had already started", asyn
 });
 
 /**
- * A real process exit arrives as an unsigned byte, so a negative code
- * always means the socket closed without one. When the sandbox answers
- * and the session is not there, the process is genuinely gone, and the
- * run must fail with the explanation rather than hang or retry.
+ * A real exit code is an unsigned byte, so a negative one means the socket
+ * closed without an exit frame.
  */
 test("Sprite exec explains a connection that closed without an exit", async () => {
   const child = fakeChild();
@@ -1369,12 +1242,8 @@ test("Sprite exec explains a connection that closed without an exit", async () =
 });
 
 /**
- * The failure this section exists for: a WebSocket blip half an hour
- * into an agent run used to end it with "stopped before reporting a
- * result (exit code -1)" while the agent inside the sprite worked on,
- * mid task. The socket is not the process. A close without an exit now
- * finds the surviving session and picks the stream back up, and the
- * run's consumer never sees a failure.
+ * The socket is not the process: a close without an exit finds the surviving
+ * session and picks the stream back up.
  */
 test("Sprite exec reattaches to the running command when the connection drops", async () => {
   const child1 = fakeChild();
@@ -1389,8 +1258,6 @@ test("Sprite exec reattaches to the running command when the connection drops", 
       return [
         {
           id: "sess-1",
-          // The full command line, prompt included, as the server
-          // reports it.
           command: "claude -p do the task",
           workdir: "/workspace",
           created: new Date(0),
@@ -1426,23 +1293,16 @@ test("Sprite exec reattaches to the running command when the connection drops", 
   assert.match(result.stdout, /result/);
   assert.match(result.stderr, /reattached to the running command/);
   assert.doesNotMatch(result.stderr, /closed before the command reported an exit/);
-  // The first spawn asks the server to keep the process alive across a
-  // disconnect; the second names the session instead of a command.
+  // The first spawn asks for the disconnect grace; the second names the
+  // session instead of a command.
   assert.equal(spawns[0]?.options?.maxRunAfterDisconnect, "10m");
   assert.equal(spawns[1]?.options?.sessionId, "sess-1");
 });
 
 /**
- * The other half of surviving a quiet agent, and the one no amount of
- * connection handling could have fixed.
- *
- * A sandbox pauses when it looks idle, and what it counts as activity
- * is output: a process started through exec keeps the machine up only
- * while it is writing. An agent waiting on a model turn writes nothing,
- * so the machine pauses, and a pause ends the process. The reattach
- * above then works exactly as designed and finds nothing, because there
- * is nothing left to find. A task registered for the length of the
- * command is what stops the pause.
+ * A sprite counts only output as activity, so a silent agent's machine pauses
+ * and the process dies. A task held for the length of the command stops the
+ * pause.
  */
 test("Sprite exec holds the sandbox awake for the length of the command", async () => {
   const child = fakeChild();
@@ -1453,9 +1313,8 @@ test("Sprite exec holds the sandbox awake for the length of the command", async 
       return child;
     },
     async execFileHTTP(file: string, args: string[]) {
-      // A script, through a shell: the Tasks API lives on the machine's
-      // own management socket, so the only way to reach it is from
-      // inside the sandbox.
+      // The Tasks API is on the machine's management socket, reachable only
+      // from inside the sandbox.
       assert.equal(file, "sh");
       assert.equal(args[0], "-c");
       calls.push(args[1] ?? "");
@@ -1475,34 +1334,29 @@ test("Sprite exec holds the sandbox awake for the length of the command", async 
   child.emit("spawn");
   await settle();
 
-  // Registered before the command is left to be quiet, not after the
-  // first pause has already taken it.
+  // Registered before the command goes quiet.
   assert.equal(calls.length, 1, `expected one registration, got ${calls.length}`);
   assert.match(calls[0]!, /-X POST/);
   assert.match(calls[0]!, /\/v1\/tasks/);
   const taskName = calls[0]!.match(/"name":"(bento-claude-[0-9a-f]{8})"/)?.[1];
   assert.ok(taskName, `the registration did not name a task: ${calls[0]}`);
   // An expiry, so a server that dies mid run cannot pin a machine awake
-  // and billed forever.
+  // forever.
   assert.match(calls[0]!, /"expire":"\d+[smh]"/);
 
   child.emit("exit", 0);
   assert.equal((await collected).exitCode, 0);
   await settle();
 
-  // And let go the moment the command is over, because a held machine
-  // is a billed one.
+  // Released when the command ends: a held machine is a billed one.
   const last = calls.at(-1) ?? "";
   assert.match(last, /-X DELETE/);
   assert.match(last, new RegExp(`/v1/tasks/${taskName}`));
 });
 
 /**
- * A hold has to outlive the run, and the platform caps a single task
- * well below how long an agent can work, so the hold is renewed while
- * the command runs. The renewal falls back to registering again, for
- * the case renewals were failing long enough for the task to expire
- * underneath them.
+ * The platform caps a single task below how long an agent can work, so the
+ * hold is renewed, falling back to registering again when the task expired.
  */
 test("Sprite exec keeps renewing its hold while the command runs", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
@@ -1532,7 +1386,6 @@ test("Sprite exec keeps renewing its hold while the command runs", async (t) => 
   await settle();
   assert.equal(calls.length, 1);
 
-  // Two quiet minutes: exactly the stretch that used to lose a run.
   t.mock.timers.tick(60_000);
   await settle();
   t.mock.timers.tick(60_000);
@@ -1542,27 +1395,19 @@ test("Sprite exec keeps renewing its hold while the command runs", async (t) => 
   assert.equal(renewals.length, 2, `expected two renewals, got ${renewals.length}`);
   for (const renewal of renewals) {
     assert.match(renewal, /-X PUT/);
-    // The re-registration behind it, for a task that already expired.
     assert.match(renewal, /\|\|.*-X POST/);
   }
 
   child.emit("exit", 0);
   await collected;
   await settle();
-  // The renewals stop with the command rather than running on.
   const after = calls.length;
   t.mock.timers.tick(120_000);
   await settle();
   assert.equal(calls.length, after, "the hold went on renewing after the command ended");
 });
 
-/**
- * Keeping the machine awake is best effort, and it runs alongside real
- * work: a sandbox whose Tasks API refuses, or whose image predates it,
- * must still run the command. This is the old behavior, which is worse
- * but is not nothing, rather than a run that fails outright over a hold
- * it could not take.
- */
+/** Best effort: a sandbox whose Tasks API refuses must still run the command. */
 test("Sprite exec still runs the command when the sandbox refuses the hold", async () => {
   const child = fakeChild();
   const sprite = {
@@ -1592,17 +1437,14 @@ test("Sprite exec still runs the command when the sandbox refuses the hold", asy
   const result = await collected;
   assert.equal(result.exitCode, 0);
   assert.match(result.stdout, /working/);
-  // The operator's problem, not the user's: a failed hold must not turn
-  // up in the transcript the agent's output becomes.
+  // A failed hold is the operator's problem and must not appear in the
+  // transcript.
   assert.doesNotMatch(result.stderr, /task|awake|404/i);
 });
 
 /**
- * The message that cost an afternoon. "The process was gone" is true
- * and says nothing about why, and the why is the one thing an operator
- * can act on: a sandbox that paused mid command means the hold above
- * never took, so every long quiet run on that machine is dying the same
- * way. The sandbox knows when it last went to sleep, so it is asked.
+ * A sandbox that slept after the command began means the hold never took,
+ * which is what an operator can act on.
  */
 test("Sprite exec names the pause when the sandbox slept through the command", async () => {
   const child = fakeChild();
@@ -1615,7 +1457,6 @@ test("Sprite exec names the pause when the sandbox slept through the command", a
     async listSessions() {
       return [];
     },
-    // Asleep since a moment ago, which is after this command began.
     lastWarmingAt: new Date(Date.now() + 1_000),
   };
   const driver = new SpriteDriver({ token: "token" });
@@ -1627,17 +1468,10 @@ test("Sprite exec names the pause when the sandbox slept through the command", a
   assert.equal(result.exitCode, -1);
   assert.match(result.stderr, /went to sleep/);
   assert.match(result.stderr, /gone when the driver tried to reattach/);
-  // This lands in the run's transcript and in the failure the card
-  // shows, so it is copy, and the copy rule holds: no dashes.
+  // Transcript copy, so no dashes.
   assert.doesNotMatch(result.stderr, /[—–]|\s-\s/);
 });
 
-/**
- * And not blamed on a pause that did not happen. A sandbox last asleep
- * before this command started is one that stayed up, so whatever killed
- * the process was something else and the message must not send anybody
- * after the wrong thing.
- */
 test("Sprite exec does not blame a pause that predates the command", async () => {
   const child = fakeChild();
   const sprite = {
@@ -1662,12 +1496,7 @@ test("Sprite exec does not blame a pause that predates the command", async () =>
   assert.match(result.stderr, /the process was gone when the driver tried to reattach/);
 });
 
-/**
- * Provisioning goes quiet too: an installer downloading for minutes, a
- * clone of a large repository. A pause there ends the script the same
- * way it ended agent runs, and would surface as a half installed
- * toolchain rather than as a lost run.
- */
+/** Provisioning goes quiet too: a long download, a large clone. */
 test("Sprite provisioning holds the sandbox awake while its scripts run", async () => {
   const calls: string[] = [];
   const sprite = {
@@ -1703,16 +1532,13 @@ test("Sprite provisioning holds the sandbox awake while its scripts run", async 
   const released = calls.filter((call) => /-X DELETE/.test(call));
   assert.ok(registered.length > 0, "provisioning never held the sandbox awake");
   assert.ok(registered.every((call) => /"name":"bento-provision-[0-9a-f]{8}"/.test(call)));
-  // Every script lets go of its own hold, so a provision cannot leave
-  // the machine pinned awake behind it.
+  // Every script releases its own hold.
   assert.equal(released.length, registered.length, `${registered.length} holds taken, ${released.length} released`);
 });
 
 /**
- * A stop is the one disconnect that must not reattach: the user asked
- * for the process to end, and following it back would resurrect the
- * run they cancelled. The stop itself is also delivered over HTTP,
- * because the WebSocket kill dies with the socket it rides on.
+ * A stop must not reattach, and is also sent over HTTP because the WebSocket
+ * kill dies with its socket.
  */
 test("Sprite exec does not reattach when the run was told to stop, and stops it over HTTP", async () => {
   const child = fakeChild();
@@ -1754,7 +1580,6 @@ test("Sprite exec does not reattach when the run was told to stop, and stops it 
   child.emit("spawn");
   await settle();
   controller.abort();
-  // The kill went over a socket that then closed without an exit frame.
   child.emit("exit", -1);
 
   const result = await collected;
@@ -1766,9 +1591,8 @@ test("Sprite exec does not reattach when the run was told to stop, and stops it 
 });
 
 /**
- * The SDK's connect has no bound: a connection that blackholes emits
- * neither open nor error, and before this the run sat silent until its
- * own limit, holding a worker slot the whole time.
+ * The SDK's connect has no bound: a blackholed connection emits neither open
+ * nor error.
  */
 test("Sprite exec gives up on a connection the sandbox never accepts", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
@@ -1798,9 +1622,8 @@ test("Sprite exec gives up on a connection the sandbox never accepts", async (t)
 });
 
 /**
- * The conversation belongs to the run, not to a connection: a line sent
- * after a reattach must reach the process through the new socket, and
- * the conversation ending must still close its stdin.
+ * The conversation belongs to the run, not a connection: lines and the
+ * closing EOF go through the new socket.
  */
 test("Sprite exec keeps the live conversation flowing across a reattach", async () => {
   const child1 = fakeChild();
@@ -1853,7 +1676,6 @@ test("Sprite exec keeps the live conversation flowing across a reattach", async 
   channel.write("second");
   await settle();
   assert.deepEqual(written2, ["second\n"]);
-  // The conversation is still open, so the reattached stdin is too.
   assert.equal(child2.stdin.writableEnded, false);
 
   channel.end();
@@ -1866,10 +1688,8 @@ test("Sprite exec keeps the live conversation flowing across a reattach", async 
 });
 
 /**
- * attach is how a freshly booted server picks up a run the previous
- * process left working in the sandbox: find the session, connect to it,
- * and stream as if the socket had never gone away. Only the command's
- * first word matters for the match, and tty sessions are never ours.
+ * Only the command's first word matters for the match, and tty sessions are
+ * never Bento's.
  */
 test("Sprite attach streams the surviving session to completion", async () => {
   const child = fakeChild();
@@ -1912,9 +1732,8 @@ test("Sprite attach streams the surviving session to completion", async () => {
 });
 
 /**
- * A sandbox that answers without the session is conclusive: the process
- * ended while nobody was attached. Null, not an error, so the caller
- * can close the run honestly instead of retrying forever.
+ * Null, not an error: the process ended while nobody was attached, and the
+ * caller can close the run.
  */
 test("Sprite attach answers null when the process is gone", async () => {
   let spawned = 0;
@@ -1942,9 +1761,8 @@ test("Sprite attach answers null when the process is gone", async () => {
 });
 
 /**
- * A connection that will not open is a transport failure, not proof the
- * session is gone, so attach must reject rather than answer null: null
- * makes the caller close the run for good.
+ * A transport failure is not proof the session is gone. Null would make the
+ * caller close the run for good.
  */
 test("Sprite attach rejects rather than answering null when the connection will not open", async () => {
   const child = fakeChild();
@@ -1974,10 +1792,6 @@ test("Sprite attach rejects rather than answering null when the connection will 
   assert.equal(signalled, false);
 });
 
-/**
- * After a successful attach the stream is a full citizen: a later
- * socket drop walks the same reattach ladder an exec-born stream does.
- */
 test("Sprite attach inherits the drop-recovery ladder", async () => {
   const child1 = fakeChild();
   const child2 = fakeChild();
@@ -2020,11 +1834,6 @@ test("Sprite attach inherits the drop-recovery ladder", async () => {
   assert.match(result.stderr, /reattached to the running command/);
 });
 
-/**
- * The conversation belongs to the run: an attached stream accepts live
- * stdin exactly as an exec-born one, and the conversation ending still
- * closes the process's stdin.
- */
 test("Sprite attach carries the live conversation and closes stdin when it ends", async () => {
   const child = fakeChild();
   const sprite = {
@@ -2069,9 +1878,8 @@ test("Sprite attach carries the live conversation and closes stdin when it ends"
 });
 
 /**
- * A cancel on a resumed run must actually stop the agent: over the
- * socket, and over HTTP for when the socket is past helping, and it
- * must never trigger another reattach.
+ * A cancel on a resumed run must stop the agent, over the socket and over
+ * HTTP, and never reattach.
  */
 test("Sprite attach does not resurrect a cancelled run", async () => {
   const child = fakeChild();
@@ -2118,11 +1926,8 @@ test("Sprite attach does not resurrect a cancelled run", async () => {
 });
 
 /**
- * The other half of feedStdin's contract lives in the SDK: ending the
- * stdin stream must translate into the end-of-input frame the server
- * waits for. This pins that wiring against the installed package, so
- * an SDK change that drops it fails here instead of silently reviving
- * the hang.
+ * Pins against the installed SDK that ending the stdin stream sends the
+ * end-of-input frame.
  */
 test("the installed SDK still sends stdin end-of-input when the stream ends", async () => {
   const sprite = {
@@ -2160,10 +1965,8 @@ test("the installed SDK still forwards stdin writes to the socket", async () => 
 });
 
 /**
- * defuseKeepalive removes the SDK's only detector of a half open
- * socket, so runScript must carry its own deadline: without one, a
- * provisioning script whose connection died silently never settled,
- * and the run held its worker slot until a server restart.
+ * defuseKeepalive removes the SDK's only half open socket detector, so
+ * runScript carries its own deadline.
  */
 test("Sprite provisioning gives up on a script whose connection went silent", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
@@ -2192,7 +1995,6 @@ test("Sprite provisioning gives up on a script whose connection went silent", as
     () => "resolved",
     (err: Error) => err,
   );
-  // Past the deadline with no exit, no error, and no data.
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(21 * 60_000);
   const result = await outcome;
@@ -2201,14 +2003,7 @@ test("Sprite provisioning gives up on a script whose connection went silent", as
   assert.ok(killed, "the stuck process was told to stop");
 });
 
-/**
- * A provisioning exec that dies in the WebSocket upgrade.
- *
- * The failure captured from production was undici's handshake error
- * while the toolchain script was the command, and runScript used to
- * reject that on the first try with the URL (the whole script) still
- * attached. The upgrade is retried. The URL does not leave the driver.
- */
+/** The retried upgrade's URL is the whole script and must not leave the driver. */
 test("Sprite provisioning retries a refused exec upgrade and then installs", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   let toolchainSpawns = 0;
@@ -2260,11 +2055,6 @@ test("Sprite provisioning retries a refused exec upgrade and then installs", asy
   assert.equal(toolchainSpawns, 2);
 });
 
-/**
- * When the retries are spent, the error the executor captures must not
- * carry the exec URL. That URL is the script, and it is what PostHog
- * stored for the handshake failure.
- */
 test("Sprite provisioning reports a refused exec upgrade without the exec URL", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   let toolchainSpawns = 0;
@@ -2318,8 +2108,8 @@ test("Sprite provisioning reports a refused exec upgrade without the exec URL", 
 });
 
 /**
- * The server can start the script and still fail the client's upgrade.
- * The retry has to collect that process, not start a second installer.
+ * The server can start the script and still fail the upgrade. The retry
+ * collects that process.
  */
 test("Sprite provisioning attaches to a script the refused upgrade already started", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -2391,11 +2181,7 @@ test("Sprite provisioning attaches to a script the refused upgrade already start
   assert.deepEqual(installs[1]?.args, []);
 });
 
-/**
- * A script that ran and failed is the script's answer, not a transport
- * failure. Retrying it would hide a real installer error behind another
- * attempt.
- */
+/** A script that ran and failed is its own answer, not a transport failure. */
 test("Sprite provisioning does not retry a script that exited", async () => {
   let toolchainSpawns = 0;
   const sprite = {
@@ -2438,10 +2224,9 @@ test("Sprite provisioning does not retry a script that exited", async () => {
 });
 
 /**
- * The Sprites SDK starts an exec's exit code at -1 and emits that
- * sentinel from handleClose when the socket ends without an exit
- * frame. A provisioning script used to die as "exit code -1". The
- * process is kept for the disconnect grace, and the retry joins it.
+ * The SDK emits its -1 sentinel from handleClose when the socket ends without
+ * an exit frame. The disconnect grace keeps the process, and the retry joins
+ * it.
  */
 test("Sprite provisioning reattaches when the exec socket closes without an exit", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -2512,12 +2297,7 @@ test("Sprite provisioning reattaches when the exec socket closes without an exit
   assert.equal(installs[1]?.options?.maxRunAfterDisconnect, undefined);
 });
 
-/**
- * The grace keeps the process only while the machine does. When the
- * session is already gone, the script is started again. The scripts
- * are written to be run twice: a clone fetches when the checkout is
- * already there, and an installer leaves once its stamp is present.
- */
+/** Provisioning scripts are written to be run twice. */
 test("Sprite provisioning starts a script again when the closed socket took the process with it", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   let toolchainSpawns = 0;
@@ -2563,16 +2343,12 @@ test("Sprite provisioning starts a script again when the closed socket took the 
 });
 
 /**
- * A listing that fails has not said the process is gone. Starting
- * another copy of an installer that may still be writing is the race
- * the attach exists to avoid, so the retry waits and asks again.
+ * A listing that fails has not said the process is gone, so the retry waits
+ * rather than start a second installer.
  */
 /**
- * A reattach can itself be refused at the upgrade. That refusal says
- * nothing about the process, which the grace is still keeping, so the
- * next attempt must go on treating a failed listing as "wait" rather
- * than "start another". The flag that says so used to be cleared by
- * the refusal.
+ * A refused reattach says nothing about the process, so a failed listing must
+ * still mean wait.
  */
 test("Sprite provisioning stays reattach-only after a reattach's own upgrade is refused", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -2641,10 +2417,8 @@ test("Sprite provisioning stays reattach-only after a reattach's own upgrade is 
 });
 
 /**
- * The run before this one can leave its copy of the script alive: its
- * socket dropped, the grace kept the clone, and the run failed anyway
- * after the ladder. A new run on the same machine joins that copy on
- * its first attempt rather than starting a second one beside it.
+ * A previous run can leave its copy alive under the disconnect grace. It is
+ * joined, not raced.
  */
 test("Sprite provisioning joins a copy of the script already running on the machine", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -2672,8 +2446,8 @@ test("Sprite provisioning joins a copy of the script already running on the mach
       return child;
     },
     async listSessions() {
-      // The previous run's installer, still going, and a finished one
-      // the listing still carries, which is not joined.
+      // The previous run's installer, still going, and a finished one that is
+      // not joined.
       const command = `sh -c ${agentToolchainScript(AGENT_BINARIES)}`;
       return [
         { id: "old-done", command, workdir: "/", created: new Date(Date.now() - 600_000), bytesPerSecond: 0, isActive: false, tty: false },
@@ -2740,12 +2514,7 @@ test("Sprite provisioning does not start a second script while the session list 
   assert.equal(toolchainSpawns, 1);
 });
 
-/**
- * The production failure was this close during checkout. Exit code -1
- * did not match a transport failure, so the checkout was blamed on the
- * project: the run ended, Modal was not asked, and the person was told
- * the script had failed. A missing exit is the provider's socket.
- */
+/** A missing exit is the provider's socket, not the project's checkout. */
 test("Sprite provisioning blames a checkout whose socket closed on the provider", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   let cloneSpawns = 0;
@@ -2802,11 +2571,8 @@ test("Sprite provisioning blames a checkout whose socket closed on the provider"
 });
 
 /**
- * The clock lives on private SDK internals (SpriteCommand.wsCmd and
- * WSCommand.resetKeepalive), reached by duck type. This pins those
- * names against the installed package, so an SDK upgrade that renames
- * either fails here instead of silently reviving the 45 second
- * timeout.
+ * Pins the private SDK names (SpriteCommand.wsCmd, WSCommand.resetKeepalive)
+ * the keepalive reset reaches by duck type.
  */
 test("the installed SDK still exposes the inactivity clock the driver resets", () => {
   const sprite = {
@@ -2822,13 +2588,9 @@ test("the installed SDK still exposes the inactivity clock the driver resets", (
 });
 
 /**
- * Reattaching rests on three SDK behaviors: max_run_after_disconnect
- * riding the exec URL (the server-side grace that keeps the process
- * alive), sessionId routing to /exec/{id} in attach mode, and a close
- * on the private WSCommand that does not signal the process. This pins
- * all three against the installed package, so an SDK change fails here
- * instead of silently turning every dropped socket back into a dead
- * run.
+ * Pins the three SDK behaviors reattach rests on: max_run_after_disconnect on
+ * the exec URL, sessionId routing to /exec/{id}, and a close on the private
+ * WSCommand that does not signal the process.
  */
 test("the installed SDK still supports surviving a disconnect and reattaching", () => {
   const sprite = {
@@ -2851,20 +2613,13 @@ test("the installed SDK still supports surviving a disconnect and reattaching", 
   assert.equal(typeof SpriteClass.prototype.killSession, "function");
 
   /**
-   * The keep-awake hold rides execFileHTTP rather than a WebSocket, so
-   * a renewal is one request that cannot be lost with the socket the
-   * command is on. Pinned because losing it silently would give every
-   * quiet run its pause back.
+   * The keep-awake hold rides execFileHTTP, so a renewal cannot be lost with
+   * the command's socket.
    */
   assert.equal(typeof SpriteClass.prototype.execFileHTTP, "function");
 });
 
-/**
- * The checkpoint stream reports failure as an error message, not a
- * rejection. Drained blind, a failed checkpoint looked exactly like a
- * finished one, and the newest listed checkpoint was then the previous
- * snapshot: a later rollback would restore the wrong filesystem.
- */
+/** The checkpoint stream reports failure as an error message, not a rejection. */
 test("Sprite snapshot surfaces a checkpoint the sandbox failed to take", async () => {
   const sprite = {
     async createCheckpoint() {
@@ -2889,11 +2644,7 @@ test("Sprite snapshot surfaces a checkpoint the sandbox failed to take", async (
   );
 });
 
-/**
- * The checkpoint fetch carries no timeout at any layer, so a stalled
- * stream used to park the run in "starting" holding its worker slot
- * until a server restart.
- */
+/** The checkpoint fetch carries no timeout at any layer. */
 test("Sprite snapshot gives up when listing checkpoints stalls", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const sprite = {
@@ -3007,11 +2758,7 @@ test("Sprite snapshot gives up on a checkpoint stream that stalls", async (t) =>
   assert.ok(closed, "the stalled stream was closed");
 });
 
-/**
- * Filesystem calls have no SDK timeout either; a stalled one hung
- * provisioning with the run parked in "starting". The bound turns that
- * into a failure the run record can explain.
- */
+/** Filesystem calls have no SDK timeout either. */
 test("Sprite provisioning fails rather than hangs when a filesystem call stalls", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const sprite = {
@@ -3069,8 +2816,8 @@ function listedSession(command: string, id = "sess") {
 }
 
 /**
- * The second spawn of a reattach is wired only after its "spawn"
- * event, so stdout has to follow that event by a turn.
+ * A reattach's second spawn is wired only after its "spawn" event, so stdout
+ * follows it by a turn.
  */
 function finishAfterSpawn(child: FakeChild, write: () => void): void {
   queueMicrotask(() => {
@@ -3129,10 +2876,8 @@ test("Sprite repository export returns committed objects without credentials", a
 });
 
 /**
- * The failure from production. The socket dropped while git bundle
- * was the foreground process, so the session was listed as
- * `git bundle create /tmp/...` rather than `sh`. Looking only for
- * `sh` reported the process gone and threw the bundle away.
+ * While git bundle is the foreground process the session is listed as `git
+ * bundle create /tmp/...`, not `sh`.
  */
 test("Sprite repository export reattaches when the session is listed as git bundle", async () => {
   const bundle = Buffer.from("bundle bytes");
@@ -3182,8 +2927,8 @@ test("Sprite repository export reattaches when the session is listed as git bund
 });
 
 /**
- * The other half of the same drop: git finished, the exit frame never
- * arrived, and the session is already gone. The bundle is on disk.
+ * git finished, the exit frame never arrived, and the session is gone. The
+ * bundle is on disk.
  */
 test("Sprite repository export reads the bundle when the process exited before the exit frame", async () => {
   const bundle = Buffer.from("bundle bytes");
@@ -3413,11 +3158,7 @@ test("Sprite repository import classifies a moved head as retryable", async () =
   assert.equal(outcome.ok === false && outcome.reason, "moved");
 });
 
-/**
- * A sprite is a billed machine, so destroy used to be the most
- * dangerous kind of quiet: it swallowed every error, and a refused
- * delete read as a machine gone while it kept running.
- */
+/** A refused delete must not read as a machine gone: a sprite is billed until deleted. */
 test("destroying a sprite tolerates one that is already gone and reports everything else", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const attempted: string[] = [];
@@ -3441,9 +3182,8 @@ test("destroying a sprite tolerates one that is already gone and reports everyth
   failure = new Error("Failed to delete sprite (status 404): no such sprite");
   await driver.destroy(handle);
 
-  // A refusal has to reach the caller at once: the delete route
-  // answers 502 and keeps the card, rather than losing the only
-  // pointer to a machine that is still billing.
+  // A refusal reaches the caller at once, so the delete route can answer 502
+  // and keep the card.
   attempted.length = 0;
   failure = new APIError("forbidden", { statusCode: 403 });
   await assert.rejects(driver.destroy(handle), /forbidden/);
@@ -3472,12 +3212,6 @@ test("destroying a sprite tolerates one that is already gone and reports everyth
   assert.equal(attempted.length, SPRITE_DESTROY_RETRY_DELAYS_MS.length + 1);
 });
 
-/**
- * The e2e teardown threw "service temporarily unavailable, please
- * retry" out of deleteSprite during a Sprites incident, which failed
- * the hook and left the machine for the workflow's cleanup step. The
- * API said to retry. Now it is.
- */
 test("destroying a sprite retries a transient control-plane failure", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;
@@ -3507,13 +3241,7 @@ test("destroying a sprite retries a transient control-plane failure", async (t) 
   assert.equal(calls, 3);
 });
 
-/**
- * The sandbox e2e asks "does this sprite already exist" before it
- * creates one. Fly aborted that getSprite at the client's one minute
- * timeout, and the suite ended before a machine existed. A retry
- * covers the abort. A timeout is still not "gone", and a status the
- * API actually returned is still answered once.
- */
+/** A timeout is still not "gone", and a status the API returned is answered once. */
 test("a sprite lookup retries a control-plane timeout and still reports a real failure", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const notices: string[] = [];
@@ -3544,7 +3272,6 @@ test("a sprite lookup retries a control-plane timeout and still reports a real f
   assert.equal(calls, SPRITE_LOOKUP_RETRY_DELAYS_MS.length + 1);
   assert.equal(notices.length, SPRITE_LOOKUP_RETRY_DELAYS_MS.length);
 
-  // The third answer is the one that counts: two aborts, then the sprite.
   calls = 0;
   const flaky = {
     async getSprite() {
@@ -3602,15 +3329,12 @@ test("a sprite lookup retries a control-plane timeout and still reports a real f
 });
 
 /**
- * delete-sprite.ts is a short process whose only pending work during a
- * lookup retry is this timer. An unref'd timer let Node exit with
- * "unsettled top-level await" before the retry ran, so a sprite the
- * test had created was left for the next attempt.
+ * delete-sprite.ts's only pending work during a retry is this timer. Unref'd,
+ * Node exits with "unsettled top-level await".
  */
 test("a sprite lookup retry keeps its backoff on the event loop", async () => {
-  // A separate process: the check replaces setTimeout, which the rest
-  // of this file is also using. The script clears the real timer and
-  // runs the callback itself, so it does not wait out the backoff.
+  // A separate process, because the check replaces setTimeout. The script
+  // runs the callback itself.
   const source = `
     import { APIError } from "@fly/sprites";
     import { spriteExistsWithRetry } from "./src/sprite.ts";
@@ -3668,8 +3392,8 @@ test("a sprite lookup retry keeps its backoff on the event loop", async () => {
 });
 
 /**
- * The sprite a cold provision talks to once acquireSprite has a machine.
- * The rest of provision has to finish for the retry to count as success.
+ * The sprite a cold provision talks to once acquireSprite has a machine. The
+ * rest of provision must finish for the retry to count.
  */
 function acquiredSprite() {
   return {
@@ -3698,10 +3422,8 @@ function acquiredSprite() {
 }
 
 /**
- * Cold provision's createSprite threw Fly's HTML 500 page, and the
- * cleanup step then found the sprite and deleted it. The response was
- * the failure. The machine was not. A retry has to look the name up
- * before it spends another create.
+ * A createSprite that 500s may still have made the machine, so a retry looks
+ * the name up before another create.
  */
 test("Sprite provisioning retries a control-plane 500 and reuses the sprite a failed create made", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -3747,9 +3469,8 @@ test("Sprite provisioning retries a control-plane 500 and reuses the sprite a fa
     assert.ok(messages.includes("Starting sandbox."));
   }
 
-  // Still missing after the failed create: one confirming lookup, then
-  // a second create. When that 500s too, the original error comes back
-  // and no third machine is asked for.
+  // Still missing: one confirming lookup, then a second create. When that
+  // 500s too, the original error comes back.
   {
     let lookups = 0;
     let creates = 0;
@@ -3784,7 +3505,6 @@ test("Sprite provisioning retries a control-plane 500 and reuses the sprite a fa
     t.mock.timers.tick(SPRITE_ACQUIRE_RETRY_DELAYS_MS[0]!);
     await settle();
     assert.equal(creates, 1);
-    // A second look, then one more create. That 500 ends the budget.
     t.mock.timers.tick(SPRITE_ACQUIRE_RETRY_DELAYS_MS[1]!);
     await settle();
     assert.equal(creates, 2);
@@ -3829,7 +3549,6 @@ test("Sprite provisioning retries a control-plane 500 and reuses the sprite a fa
     assert.equal(creates, 0);
   }
 
-  // A refused create is answered once.
   {
     let creates = 0;
     const driver = new SpriteDriver({ token: "token" });
@@ -3863,9 +3582,7 @@ test("Sprite provisioning retries a control-plane 500 and reuses the sprite a fa
     assert.match(result.message, /bad request/);
   }
 
-  // The account allows ten creates a minute. A 429 names its own wait,
-  // and the sprite a previous attempt already made is reused instead
-  // of creating another.
+  // A 429 names its own wait, and a sprite a previous attempt made is reused.
   {
     const messages: string[] = [];
     let lookups = 0;
@@ -3909,12 +3626,8 @@ test("Sprite provisioning retries a control-plane 500 and reuses the sprite a fa
 });
 
 /**
- * The sequence sandbox-e2e run 35762235632 went through during a
- * Sprites incident: a create that 500s, a lookup that 404s, a lookup
- * that does not answer, a lookup that 404s, and then a 429 with a
- * minute's retry-after. The three short waits were spent by then, and
- * the provision died on the one error whose retry was sure to be
- * answered. The account had made two creates in that minute, not ten.
+ * From sandbox-e2e run 35762235632: a 500, lookups that 404 or hang, then a
+ * 429. Spent short waits must not stop the rate limit wait.
  */
 test("Sprite provisioning waits out a rate limit even after the short retries are spent", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -3964,7 +3677,6 @@ test("Sprite provisioning waits out a rate limit even after the short retries ar
     t.mock.timers.tick(SPRITE_ACQUIRE_RETRY_DELAYS_MS[0]!);
     await settle();
     assert.equal(lookups, 2);
-    // A lookup the control plane never answered spends the third.
     t.mock.timers.tick(SPRITE_ACQUIRE_RETRY_DELAYS_MS[1]!);
     await settle();
     assert.equal(lookups, 3);
@@ -4022,10 +3734,8 @@ test("Sprite provisioning waits out a rate limit even after the short retries ar
 const spriteHandle = { externalId: "bento-feature", provider: "sprite" as const, workdir: "/workspace" };
 
 /**
- * exec's first act used to be one getSprite, and that call is the MCP
- * config write. A single "sprite not found" threw out of executeRun
- * before the agent started. The lookup is retried, and a sprite the
- * info endpoint never admits is addressed by the name provision stored.
+ * A "sprite not found" from getSprite is retried, then the sprite is
+ * addressed by the name provision stored.
  */
 test("Sprite exec retries a sprite the info endpoint has not caught up to", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -4286,14 +3996,9 @@ test("sandboxErrorKind tells the concurrent sprite limit apart from the creation
 });
 
 /**
- * The SDK puts argv and the environment on the exec upgrade URL, and
- * Fly's edge refuses a URL past roughly 64KB with a 414 that undici
- * reports as the same "non-101" a 503 gets. A swarm planner whose
- * prompt quoted 50KB of plan text was retried through the handshake
- * ladder and failed every time. A command that size is staged in a
- * launcher on the sprite instead: the launcher exports the environment
- * and execs the command, the URL carries only `sh <launcher>`, and the
- * launcher is removed once the stream ends.
+ * Fly's edge refuses an exec URL past roughly 64KB (a 414 undici reports as
+ * "non-101"), so the command is staged in a launcher and the URL carries only
+ * `sh <launcher>`.
  */
 test("Sprite exec stages a command that does not fit the exec URL in a launcher", async () => {
   const prompt = "plan from these sources: " + "<div class=\"hub\">{ color: #fff; }</div>\n".repeat(1500);
@@ -4338,37 +4043,32 @@ test("Sprite exec stages a command that does not fit the exec URL in a launcher"
 
   assert.equal(result.exitCode, 0);
   assert.match(result.stdout, /turn.completed/);
-  // The launcher went to the sprite before the spawn, readable by root alone.
   assert.equal(writes.length, 1);
   assert.equal(writes[0]?.path, "/tmp/bento-exec-run-1.sh");
   assert.equal(writes[0]?.options?.mode, 0o600);
   const script = writes[0]?.data ?? "";
   assert.match(script, /^#!\/bin\/sh\n/);
-  // It removes itself first, so a run that ends under a reattach, or
-  // under no server at all, leaves no credentials on the disk.
+  // It removes itself first, so no credentials stay on disk whatever happens
+  // to the server.
   assert.ok(script.includes('\nrm -f -- "$0"\n'), script);
   assert.ok(script.includes("export IS_SANDBOX='1'\n"), "IS_SANDBOX still reaches the agent");
   assert.ok(script.includes("export OPENAI_API_KEY='sk-test'\n"));
   assert.ok(script.includes("export NOTE='it'\\''s a '\\''quoted'\\''\nvalue'\n"), script);
   assert.ok(script.endsWith(`exec 'codex' 'exec' '${prompt}' '--json'\n`));
-  // The URL carries the launcher and nothing of the prompt or the keys.
   assert.equal(spawns.length, 1);
   assert.equal(spawns[0]?.file, "sh");
   assert.deepEqual(spawns[0]?.args, ["/tmp/bento-exec-run-1.sh"]);
   assert.equal(spawns[0]?.options?.env, undefined);
   assert.equal(spawns[0]?.options?.cwd, "/workspace/bento");
   assert.equal(spawns[0]?.options?.maxRunAfterDisconnect, "10m");
-  // And is swept once the command is over, for the launcher a sandbox
-  // never ran (one that ran removed itself).
+  // Swept afterwards, for a launcher the sandbox never ran.
   await settle();
   assert.deepEqual(removed, ["/tmp/bento-exec-run-1.sh"]);
 });
 
 /**
- * A launcher the sprite would not take is a sandbox that never ran the
- * command, and it ends the way a refused upgrade does: in the stream,
- * so the executor classifies and bills both the same. A thrown error
- * used to make a dead sprite billable only when the prompt was long.
+ * Reported in the stream like a refused upgrade, so the executor classifies
+ * and bills both the same.
  */
 test("Sprite exec reports a launcher the sandbox would not take as a command that never started", async () => {
   const prompt = "x".repeat(EXEC_URL_MAX_BYTES);
@@ -4413,12 +4113,8 @@ test("Sprite exec reports a launcher the sandbox would not take as a command tha
 });
 
 /**
- * A refused upgrade whose session listing then shows the command did
- * start is a running process, whatever its attach then does. Before,
- * an attach that failed for a reason the handshake ladder does not
- * retry ended the run as "never started": the executor said the agent
- * never ran and did not bill it, while the agent went on committing
- * in the sprite. It is the reattach ladder's case.
+ * A refused upgrade whose listing shows the command started is a running
+ * process: the reattach ladder's case, never "never started".
  */
 test("Sprite exec does not call a started command refused when its attach fails", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -4435,7 +4131,6 @@ test("Sprite exec does not call a started command refused when its attach fails"
         return started;
       }
       if (spawns.length === 2) {
-        // The attach the handshake retry makes: it never opens.
         return fakeChild();
       }
       queueMicrotask(() => attached.emit("spawn"));
@@ -4464,7 +4159,6 @@ test("Sprite exec does not call a started command refused when its attach fails"
   await settle();
   t.mock.timers.tick(EXEC_HANDSHAKE_RETRY_DELAYS_MS[0]!);
   await settle();
-  // The handshake retry's attach sits connecting until its deadline.
   t.mock.timers.tick(30_000);
   for (let i = 0; i < 50 && spawns.length < 3; i++) {
     await settle();
@@ -4601,13 +4295,12 @@ test("a command that fits the exec URL rides it unchanged", () => {
   });
   assert.deepEqual(shell.commandLines, ["sh", "git bundle create /tmp/bento-export-1.bundle"]);
 
-  // Measured the way the SDK encodes it: "<p>" is seven bytes on the
-  // URL, so this many of them pass the line that their length does not.
+  // "<p>" is seven bytes on the URL, as the SDK encodes it.
   const html = "<p>".repeat(EXEC_URL_MAX_BYTES / 6);
   assert.ok(execUrlBytes("codex", ["exec", html], {}) > EXEC_URL_MAX_BYTES);
   assert.ok(execUrlBytes("codex", ["exec", "a".repeat(EXEC_URL_MAX_BYTES / 2)], {}) < EXEC_URL_MAX_BYTES);
-  // The directory counts, with the workspace standing in when the
-  // caller leaves it out, the way the spawn fills it in.
+  // The directory counts, with the workspace standing in when the caller
+  // leaves it out.
   assert.ok(execUrlBytes("sh", ["-c", "true"], {}, "/workspace/" + "d".repeat(EXEC_URL_MAX_BYTES)) > EXEC_URL_MAX_BYTES);
   // The environment counts too: keys ride the same URL as the prompt.
   const staged = planExecLaunch(["codex", "exec", "short"], {
@@ -4696,9 +4389,8 @@ test("cancelling during the initial execution identity lookup never starts an ag
 });
 
 /**
- * A sprite stand-in for the toolchain tests below: every script is
- * recorded when it starts and when it ends, and `behave` decides what
- * it prints, how it exits, and whether it waits on something first.
+ * Records each script's start and end. `behave` decides what it prints, how
+ * it exits, and whether it waits first.
  */
 function recordingSprite(
   behave: (script: string) => { exit?: number; stdout?: string; stderr?: string; wait?: Promise<void> },
@@ -4736,17 +4428,7 @@ function recordingSprite(
 
 const oneRepository = [{ name: "api", cloneUrl: "https://github.com/acme/api.git", branch: "bento/card" }];
 
-/**
- * Every stage after a card's first lands here: the machine already has
- * the agent. The check is the top of the toolchain script, so its
- * "ready" is the whole answer, and sending the script after it was a
- * second exec and a second session listing on every warm start.
- */
-/**
- * The routine lines of a boot are marked as steps, which is what lets
- * a console draw them as one line that changes. A line about something
- * that went wrong is not one, so it stays on screen.
- */
+/** The check's "ready" is the whole answer, and the full script is not sent after it. */
 test("a sprite marks its boot lines as steps, and a failure to install as a line to keep", async () => {
   const { sprite } = recordingSprite((script) => {
     if (isCheck(script)) return { stdout: "bento-toolchain-needed: opencode\n" };
@@ -4798,8 +4480,7 @@ test("a sprite that already has this run's agent settles the toolchain in one ro
   assert.equal(scripts.filter(isInstall).length, 0, "the installer script was sent to a machine with nothing to install");
   assert.match(scripts.find(isCheck) ?? "", /mkdir -p '?\/workspace'?/);
   assert.match(scripts.find(isCheck) ?? "", /ALL='claude'/);
-  // A warm start is one line: nothing was installed and there is no
-  // repository, so there is nothing else to say.
+  // A warm start with no repository is one line.
   assert.deepEqual(messages, ["Starting sandbox."]);
   assert.deepEqual(phases, [
     { phase: "acquire" },
@@ -4809,12 +4490,6 @@ test("a sprite that already has this run's agent settles the toolchain in one ro
   ]);
 });
 
-/**
- * The stage's agent is the only CLI on the critical path. A card whose
- * next stage runs another agent, or whose stage was given a different
- * one after the machine was made, is a machine the check finds that
- * CLI missing from, and the install names exactly it.
- */
 test("a sprite missing this run's agent installs that one CLI", async () => {
   const { sprite, scripts } = recordingSprite((script) => (isCheck(script) ? { stdout: "bento-toolchain-needed: codex\n" } : {}));
   const driver = new SpriteDriver({ token: "token" });
@@ -4835,10 +4510,6 @@ test("a sprite missing this run's agent installs that one CLI", async () => {
   assert.deepEqual(phases[1], { phase: "install", installed: true });
 });
 
-/**
- * A new card waits on an installer and on a clone, and neither needs
- * the other. Side by side, the wait is the longer of the two.
- */
 test("a cold sprite with git starts the checkout while the agent is still installing", async () => {
   let finishInstall = () => {};
   const installing = new Promise<void>((resolve) => {
@@ -4867,10 +4538,6 @@ test("a cold sprite with git starts the checkout while the agent is still instal
   assert.ok(events.indexOf("end:install") > events.indexOf("end:clone"));
 });
 
-/**
- * Without git the checkout cannot start until the script's base
- * packages are in, so the two keep their old order.
- */
 test("a cold sprite without git installs before it checks out", async () => {
   const { sprite, events } = recordingSprite((script) =>
     isCheck(script) ? { stdout: "bento-toolchain-needed: claude\n" } : {},
@@ -4889,10 +4556,8 @@ test("a cold sprite without git installs before it checks out", async () => {
 });
 
 /**
- * Side by side, either can fail. Nothing is left running when the
- * provision throws, and the install's failure is the one reported: it
- * is the provider's, which is what lets another provider be asked,
- * while a checkout the project broke fails there the same way.
+ * The install's failure is the one reported: it is the provider's, which lets
+ * another provider be asked.
  */
 test("when the install and the checkout both fail, the install's failure is the provision's", async () => {
   let failInstall = () => {};

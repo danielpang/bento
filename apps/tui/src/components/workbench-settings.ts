@@ -30,7 +30,6 @@ export interface SettingsUI {
   link: (title: string, path: string) => void;
 }
 
-/** Complements setup's guided tool/model and gate-criteria editors. */
 export function advancedSettings(
   client: BentoClient,
   project: Project | undefined,

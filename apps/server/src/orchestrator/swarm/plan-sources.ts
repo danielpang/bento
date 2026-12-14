@@ -21,68 +21,35 @@ import { safeFetch, SafeFetchRefused, safeFetchPolicy } from "../../mcp/safe-fet
 import { sandboxFileExists, writeSandboxFiles } from "../../sandbox-files.js";
 
 /**
- * A plan somebody already has, handed to a swarm when it starts.
- *
- * Four things live here. What the create route accepts (files as text
- * or as bytes, and addresses to fetch), how an address or a file
- * becomes a source (a page stripped to its text, a PDF's text pulled
- * out, an image kept as it is), where the bytes of a PDF or an image
- * go (the artifact store, by a server-minted key the row holds), and
- * how the stored sources reach an agent: as text in its prompt and
- * through read_plan, and as files in its workspace, because a planner
- * cannot read a storage key and a prompt cannot quote a mockup.
- *
- * Everything a person hands over is their input, and it is treated
- * the way the goal is: stored as written, quoted as untrusted wherever
- * a prompt carries it, never joined into the instructions around it.
- * A plan copied from a web page is exactly where an instruction
- * addressed to an agent would be waiting, and the planner is the one
- * agent that can create work for every other one.
+ * Plan sources handed to a swarm when it starts: what the create route
+ * accepts, how a file or address becomes a source, where binary bytes are
+ * stored, and how sources reach an agent. All of it is a person's input and
+ * is quoted as untrusted in prompts.
  */
 
-/** Why a set of plan sources was refused, in a sentence a person can act on. */
 export class PlanSourceRefusal extends Error {}
 
-/** How many bytes of a web page the server will read before giving up on it. */
 export const MAX_PLAN_WEBSITE_BYTES = 8 * 1024 * 1024;
 
 /**
- * How long every page in one request has to answer, together.
- *
- * One deadline for the lot rather than one per page, and the pages are
- * fetched side by side: in multi mode the create request runs inside
- * the tenant transaction, so the whole fetch holds a pooled connection,
- * and twenty pages fetched one after another on their own clocks
- * would hold it for minutes. Twenty seconds is what a person waiting
- * on a Create button will sit through, and a page slower than that is
- * better uploaded as a file.
+ * One deadline for every page in a request, fetched side by side: in multi
+ * mode the request holds a pooled connection for the whole fetch.
  */
 export const WEBSITE_TIMEOUT_MS = 20_000;
 
 /**
- * How many redirects an address may take before it is refused.
- *
- * Every hop goes back through safeFetch, so in multi mode each one is
- * held to the same rules as the first: https, a public address, never
- * this server. One hop there is enough for a moved page and keeps the
- * surface small; a local install is one person on their own machine,
- * and five is what a browser would quietly follow.
+ * Every redirect goes back through safeFetch. Multi mode allows one hop to
+ * keep the surface small.
  */
 export const MAX_REDIRECTS = { local: 5, multi: 1 } as const;
 
-/** Where an agent finds a copy of every source, relative to its workspace. */
 export const PLAN_SOURCE_DIR = "plan-sources";
 
 export type { PlanMedia };
 
-/** What a media type is read as. The core table, re-exported for the callers that read it here. */
 export const mediaOf = planMediaOf;
 
-/**
- * The name of an uploaded file: one line, no control characters, and
- * never empty. A relative path is fine, because a folder upload names
- * its files that way, and nothing here touches a filesystem with it.
- */
+/** One line, no control characters, never empty. A relative path is fine. */
 const sourceName = z
   .string()
   .trim()
@@ -90,7 +57,6 @@ const sourceName = z
   .max(MAX_SWARM_PLAN_SOURCE_NAME_CHARS)
   .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "a plan file's name is one line of plain text");
 
-/** Base64 of at most one file's worth of bytes, checked as the message attachments check theirs. */
 const base64Bytes = z
   .string()
   .max(Math.ceil(MAX_SWARM_PLAN_FILE_BYTES / 3) * 4 + 4)
@@ -100,15 +66,7 @@ const base64Bytes = z
     `a plan file holds at most ${Math.round(MAX_SWARM_PLAN_FILE_BYTES / (1024 * 1024))} MB`,
   );
 
-/**
- * What the create route takes.
- *
- * A file arrives as text, which the console read as UTF-8 and the TUI
- * read off the disk, or as bytes, for a PDF or an image. One or the
- * other: a file that says what it is by both is a client that is
- * confused about it. A file that does not decode as text is refused
- * below rather than stored as something no planner could read.
- */
+/** A file arrives as text or as bytes, never both. */
 export const planSourcesInput = z
   .array(
     z.union([
@@ -134,21 +92,17 @@ export const planSourcesInput = z
 
 export type PlanSourceInput = z.infer<typeof planSourcesInput>[number];
 
-/** One source, ready to be written: what the route resolved an input into. */
 export interface PlanSourceDraft {
   position: number;
   kind: "file" | "website";
   name: string;
   url: string | null;
   mime: string;
-  /** Characters of text. Zero when there is none. */
   size: number;
   content: string | null;
-  /** The bytes to shelve, for a PDF or an image. */
   bytes: Buffer | null;
 }
 
-/** One source as the planner and the tools read it. */
 export interface PlanSource {
   id: string;
   position: number;
@@ -157,21 +111,14 @@ export interface PlanSource {
   url: string | null;
   mime: string;
   media: PlanMedia;
-  /** Characters of text. Zero when there is none. */
   size: number;
-  /** Null for an image, and for a PDF with no text in it. */
   content: string | null;
   storageKey: string | null;
   byteSize: number | null;
-  /**
-   * Where a copy of this source is in the agent's workspace, once the
-   * executor has written one. Null when it could not: a driver that
-   * cannot take stdin, or a store that is missing its object.
-   */
+  /** Where the copy is in the agent's workspace, or null when none could be written. */
   path?: string | null;
 }
 
-/** Everything the console needs to list the sources without reading them. */
 export interface PlanSourceSummary {
   id: string;
   position: number;
@@ -181,21 +128,13 @@ export interface PlanSourceSummary {
   mime: string;
   media: PlanMedia;
   size: number;
-  /** Whether there is text to read: false for an image or a scanned PDF. */
   hasText: boolean;
   byteSize: number | null;
 }
 
 /**
- * Why a string is not text, or null when it is.
- *
- * Two signs. A NUL byte never appears in text a person wrote and
- * appears in nearly every binary. A run of replacement characters is
- * what a browser's UTF-8 decoder leaves behind when it was handed
- * bytes that were not UTF-8, so a file that is mostly those was never
- * text in the first place. Neither check reads the whole file as a
- * format; this is a refusal to store a PDF as its own garbled text,
- * not a validator.
+ * Why a string is not text, or null: a NUL byte, or mostly replacement
+ * characters. This keeps a binary from being stored as garbled text.
  */
 export function textRefusal(content: string): string | null {
   if (content.includes("\u0000")) return "it is not a text file";
@@ -208,26 +147,16 @@ export function textRefusal(content: string): string | null {
 }
 
 export interface CollectOptions {
-  /**
-   * Whether this deployment can shelve bytes. A multi mode deploy
-   * with no bucket cannot, and says so before anything is fetched
-   * rather than after the swarm row exists.
-   */
+  /** Whether this deployment can store bytes; refused before anything is fetched. */
   hasStore: boolean;
   fetchPage?: (url: string, signal: AbortSignal) => Promise<FetchedPage>;
   extractPdf?: (bytes: Buffer) => Promise<string>;
 }
 
 /**
- * Turns what the route was sent into rows ready to write, fetching
- * every website it names and reading every PDF.
- *
- * Websites are fetched here, in the request, rather than by an agent
- * later: the person is waiting to be told whether their address could
- * be read, and an agent fetching an address a person typed is an agent
- * with a network tool it did not otherwise have. Fetched before the
- * swarm row exists, so a page that cannot be read leaves nothing
- * behind.
+ * Turns the route's input into rows, fetching every website and reading every
+ * PDF. Fetched in the request, before the swarm row exists, so a failure
+ * leaves nothing behind and no agent needs a network tool.
  */
 export async function collectPlanSources(
   env: { BENTO_MODE: "local" | "multi"; BETTER_AUTH_URL: string },
@@ -237,12 +166,7 @@ export async function collectPlanSources(
   const fetchPage = options.fetchPage ?? ((url, signal) => fetchPlanWebsite(env, url, signal));
   const extractPdf = options.extractPdf ?? extractPdfText;
 
-  /*
-   * Every page at once, under one deadline, and all of them dropped
-   * the moment one is refused: the first refusal is the answer, and a
-   * request that has already failed should not go on downloading
-   * nineteen other pages into memory until the clock runs out.
-   */
+  /* All pages at once under one deadline, aborted on the first refusal. */
   const stop = new AbortController();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(WEBSITE_TIMEOUT_MS)]);
   const pages = new Map<number, FetchedPage>();
@@ -270,9 +194,7 @@ export async function collectPlanSources(
         const bytes = Buffer.from(input.data, "base64");
         if (bytes.byteLength === 0) throw new PlanSourceRefusal(`${name} is empty, so there is nothing in it to plan from.`);
         if (media === "text") {
-          // Bytes of a text file, which the TUI sends when it does
-          // not want to guess at an encoding: read them as UTF-8 and
-          // keep the text, with nothing to shelve.
+          // Bytes of a text file are read as UTF-8.
           draft = textDraft(index, "file", name, null, mime, bytes.toString("utf8"));
         } else {
           draft = await binaryDraft(index, "file", name, null, mime, media, bytes, options.hasStore, extractPdf);
@@ -325,7 +247,6 @@ export async function collectPlanSources(
   return drafts;
 }
 
-/** A text source, checked and normalised. */
 function textDraft(position: number, kind: "file" | "website", name: string, url: string | null, mime: string, text: string): PlanSourceDraft {
   if (text.trim() === "") throw new PlanSourceRefusal(`${name} is empty, so there is nothing in it to plan from.`);
   const refusal = textRefusal(text);
@@ -340,14 +261,8 @@ function textDraft(position: number, kind: "file" | "website", name: string, url
 }
 
 /**
- * A PDF or an image: bytes to shelve, and for a PDF whatever text its
- * pages hold.
- *
- * A PDF with no text at all is a scan, and it is kept rather than
- * refused: the agent's own file tools can open it in the workspace,
- * and the prompt says that is the only way to read it. What is
- * refused is a deployment with nowhere to put the bytes, and a file
- * that calls itself a PDF and is not one.
+ * A PDF or an image. A PDF with no text (a scan) is kept: the agent can open
+ * it in the workspace.
  */
 async function binaryDraft(
   position: number,
@@ -387,13 +302,7 @@ async function binaryDraft(
   return { position, kind, name: name.slice(0, MAX_SWARM_PLAN_SOURCE_NAME_CHARS), url, mime, size: content?.length ?? 0, content, bytes };
 }
 
-/**
- * The text of a PDF, page after page.
- *
- * Through unpdf, which is pdf.js packaged for a server with no canvas
- * and no native code. Text only: a PDF's images and layout stay in the
- * bytes, which the agent can open in its workspace.
- */
+/** Through unpdf (pdf.js without canvas or native code). Text only. */
 export async function extractPdfText(bytes: Buffer): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
   const document = await getDocumentProxy(new Uint8Array(bytes));
@@ -401,32 +310,18 @@ export async function extractPdfText(bytes: Buffer): Promise<string> {
   return text;
 }
 
-/** What one fetched page comes back as. */
 export interface FetchedPage {
-  /** The address the page was finally read from, after any redirect. */
   url: string;
-  /** The page's own title, when it had one. */
   title: string | null;
-  /** The media type the server answered with, without its parameters. */
   mime: string;
-  /** The page as text: HTML stripped to what a reader sees, anything else as sent. Empty for a PDF or an image. */
   text: string;
-  /** The bytes, for a PDF or an image at the address. Null for a page. */
   bytes?: Buffer | null;
 }
 
 /**
- * Fetches one address a person typed and returns its text, or its
- * bytes when it is a PDF or an image.
- *
- * Through safeFetch, which is the rule for every URL a tenant chooses:
- * in multi mode that means https only, a public address, and never
- * this server. A redirect is followed hop by hop through that same
- * function, so the address actually read is held to the same rules as
- * the one typed, and only as far as MAX_REDIRECTS allows. The scheme
- * is checked here first so the refusal reads as a sentence about a
- * plan rather than about an MCP server, which is what safeFetch was
- * written for.
+ * Fetches an address a person typed, through safeFetch, following redirects
+ * hop by hop under the same rules. The scheme is checked first so the refusal
+ * reads as a sentence about a plan.
  */
 export async function fetchPlanWebsite(
   env: { BENTO_MODE: "local" | "multi"; BETTER_AUTH_URL: string },
@@ -509,11 +404,7 @@ export async function fetchPlanWebsite(
   return { url: finalUrl, title: null, mime, text };
 }
 
-/**
- * An address a plan source may be read from, or a refusal naming the
- * address the person typed. The same question for the first hop and
- * for every redirect after it.
- */
+/** Checked for the first hop and every redirect. */
 function parseAddress(env: { BENTO_MODE: "local" | "multi" }, candidate: string, typed: string): URL {
   let parsed: URL;
   try {
@@ -535,7 +426,6 @@ function isTextType(mime: string): boolean {
   return ["application/json", "application/xhtml+xml", "application/xml", "application/x-yaml", "application/yaml", "application/toml", "image/svg+xml"].includes(mime);
 }
 
-/** The last path segment of an address, for a PDF or an image that has no title. */
 function nameFromUrl(url: string): string {
   try {
     const last = new URL(url).pathname.split("/").filter(Boolean).pop();
@@ -550,14 +440,12 @@ function decode(bytes: Uint8Array, charset: string | undefined): string {
     try {
       return new TextDecoder(charset).decode(bytes);
     } catch {
-      // An unknown label falls through to UTF-8, which is what nearly
-      // every page is anyway.
+      // An unknown charset label falls through to UTF-8.
     }
   }
   return new TextDecoder("utf-8").decode(bytes);
 }
 
-/** The body up to a cap, or null once the cap is passed. */
 async function readCapped(response: Awaited<ReturnType<typeof safeFetch>>, maxBytes: number): Promise<Uint8Array | null> {
   if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
@@ -576,32 +464,18 @@ async function readCapped(response: Awaited<ReturnType<typeof safeFetch>>, maxBy
   return Buffer.concat(chunks);
 }
 
-/* ------------------------------------------------------------------ *
- * HTML to text.
- * ------------------------------------------------------------------ */
+/* HTML to text. */
 
-/** Elements whose content is never text a reader sees. */
 const DROPPED = new Set(["script", "style", "noscript", "template", "svg", "canvas", "iframe", "head", "nav", "header", "footer", "aside"]);
 
-/** Elements that end a line when they close. */
 const BLOCKS = new Set(["p", "div", "li", "tr", "blockquote", "section", "ul", "ol", "table", "dd", "dt", "figcaption", "summary", "details", "article", "main", "form", "fieldset"]);
 
 /**
- * A page as a reader sees it.
- *
- * Not a browser, and not trying to be one: scripts, styles and the
- * chrome around an article are dropped, headings and list items keep
- * a marker so the structure survives, and everything else becomes the
- * text between its tags. Enough that a plan published as a page reads
- * as the plan, which is the whole job; a page whose content arrives
- * only by script comes back nearly empty, and the route then says so.
- *
- * One pass over the characters, never a regular expression over the
- * whole page. The page is anybody's, up to eight megabytes, and runs
- * on the server's one thread: a lazy pattern that scans for a closing
- * tag that never comes is quadratic, and a page of nothing but
- * unclosed `<head>` tags held the event loop for every tenant. This
- * walker reads each character once whatever the page does.
+ * A page as a reader sees it: scripts, styles and page chrome dropped,
+ * headings and list items marked. One pass over the characters, never a
+ * regular expression over the whole page: the page is untrusted and up to
+ * eight megabytes, and a lazy pattern over unclosed tags is quadratic on the
+ * server's one thread.
  */
 export function htmlToText(html: string): { title: string | null; text: string } {
   const titleStart = indexOfTag(html, "title", 0);
@@ -612,7 +486,6 @@ export function htmlToText(html: string): { title: string | null; text: string }
     if (open !== -1 && close !== -1) title = decodeEntities(html.slice(open + 1, close)).replace(/\s+/g, " ").trim() || null;
   }
 
-  // The article, when the page says which part is the article.
   let start = 0;
   let end = html.length;
   for (const part of ["main", "article", "body"]) {
@@ -637,7 +510,6 @@ export function htmlToText(html: string): { title: string | null; text: string }
       break;
     }
     out.push(html.slice(i, lt));
-    // A comment: skip to its end, or to the end of the page.
     if (html.startsWith("<!--", lt)) {
       const endComment = html.indexOf("-->", lt + 4);
       i = endComment === -1 ? end : endComment + 3;
@@ -651,10 +523,8 @@ export function htmlToText(html: string): { title: string | null; text: string }
     const name = tagName(tag);
     if (!name) continue;
     if (!closing && DROPPED.has(name)) {
-      // Everything up to the matching close tag is not text. Nesting
-      // of the same element is rare enough in these to ignore: a
-      // nav inside a nav ends at the first close, which costs a few
-      // links, never the plan.
+      // Everything up to the first matching close tag is dropped; nesting of
+      // the same element is ignored.
       const close = indexOfClose(html, name, i);
       i = close === -1 ? end : html.indexOf(">", close) + 1 || end;
       continue;
@@ -685,13 +555,11 @@ export function htmlToText(html: string): { title: string | null; text: string }
   return { title, text };
 }
 
-/** The element's name from the inside of its tag, lower case, or null for something that is not a tag. */
 function tagName(tag: string): string | null {
   const match = /^\/?\s*([a-zA-Z][a-zA-Z0-9-]*)/.exec(tag);
   return match ? match[1]!.toLowerCase() : null;
 }
 
-/** Where `<name` opens next, as a whole word, case insensitive. */
 function indexOfTag(html: string, name: string, from: number): number {
   const lower = html.toLowerCase();
   let at = from;
@@ -704,7 +572,6 @@ function indexOfTag(html: string, name: string, from: number): number {
   }
 }
 
-/** Where `</name` closes next, case insensitive, or -1. */
 function indexOfClose(html: string, name: string, from: number): number {
   const lower = html.toLowerCase();
   let at = from;
@@ -717,12 +584,10 @@ function indexOfClose(html: string, name: string, from: number): number {
   }
 }
 
-/** Whether a slice has any text outside its tags. */
 function hasText(html: string, from: number, to: number): boolean {
   return stripTags(html.slice(from, to)).trim().length > 0;
 }
 
-/** Tags gone, text kept, one pass. */
 function stripTags(fragment: string): string {
   const out: string[] = [];
   let i = 0;
@@ -775,26 +640,17 @@ function decodeEntities(text: string): string {
   });
 }
 
-/* ------------------------------------------------------------------ *
- * Rows, keys, and the copy in the workspace.
- * ------------------------------------------------------------------ */
+/* Rows, keys, and the copy in the workspace. */
 
-/** The store key for one source's bytes. Org-prefixed for lifecycle bookkeeping only. */
+/** Org-prefixed for lifecycle bookkeeping only. */
 export function planSourceStorageKey(organizationId: string | null, swarmId: string, sourceId: string): string {
   return `org/${organizationId ?? "local"}/swarm/${swarmId}/plan/${sourceId}`;
 }
 
 /**
- * Writes the resolved sources against a swarm that now exists, and
- * returns the keys it put on the shelf.
- *
- * Bytes go to the store first, then the rows: a row that names an
- * object that is not there would be a source nobody can open. If the
- * rows fail here, the objects just shelved are taken down again. The
- * caller holds the keys for the failure this function cannot see: in
- * multi mode the rows are inside the request's transaction, and a
- * throw later in the handler rolls them back after this has returned,
- * so the route registers the same removal on that path.
+ * Writes the sources for a swarm and returns the storage keys. Bytes go to
+ * the store before the rows, and are removed if the rows fail. The caller
+ * keeps the keys to remove them if its transaction later rolls back.
  */
 export async function insertPlanSources(
   db: Db,
@@ -835,7 +691,6 @@ export async function insertPlanSources(
   return shelved;
 }
 
-/** Every source of a swarm, in the order the person gave them, content included. */
 export async function loadPlanSources(db: Db, swarmId: string): Promise<PlanSource[]> {
   const rows = await db
     .select({
@@ -856,7 +711,6 @@ export async function loadPlanSources(db: Db, swarmId: string): Promise<PlanSour
   return rows.map((row) => ({ ...row, media: planMediaOf(row.mime) }));
 }
 
-/** The same list without the text, for a console that lists what was handed over. */
 export async function listPlanSources(db: Db, swarmId: string): Promise<PlanSourceSummary[]> {
   const rows = await db
     .select({
@@ -875,7 +729,6 @@ export async function listPlanSources(db: Db, swarmId: string): Promise<PlanSour
   return rows.map((row) => ({ ...row, media: planMediaOf(row.mime), hasText: row.size > 0 }));
 }
 
-/** The keys a swarm's sources hold in the store, for the delete route's sweep. */
 export async function planSourceStorageKeys(db: Db, swarmId: string): Promise<string[]> {
   const rows = await db
     .select({ storageKey: swarmPlanSources.storageKey })
@@ -885,12 +738,8 @@ export async function planSourceStorageKeys(db: Db, swarmId: string): Promise<st
 }
 
 /**
- * The file name a source has in an agent's workspace.
- *
- * Deterministic from the row, so the tool that tells an agent where a
- * source is and the executor that put it there agree without talking:
- * its number first, so the directory lists in the person's order, then
- * the base of its name with anything a shell would mind replaced.
+ * Deterministic from the row, so the tool and the executor agree on the name:
+ * the source's number, then its sanitized base name.
  */
 export function planSourceFileName(source: Pick<PlanSource, "position" | "name" | "mime" | "kind" | "url">): string {
   const base = path.basename(source.kind === "website" && source.url ? nameFromUrl(source.url) : source.name);
@@ -900,10 +749,8 @@ export function planSourceFileName(source: Pick<PlanSource, "position" | "name" 
 }
 
 /**
- * The marker that says this workspace already holds this set of
- * sources, named by what the set is: a swarm's sources never change,
- * so one write per sandbox is enough, and the name is how a later run
- * knows without reading anything.
+ * A marker named by the set of sources: they never change, so one write per
+ * sandbox is enough.
  */
 function planSourceMarker(sources: PlanSource[]): string {
   const fingerprint = createHash("sha256")
@@ -914,25 +761,11 @@ function planSourceMarker(sources: PlanSource[]): string {
 }
 
 /**
- * Puts a copy of every source in the agent's workspace, once.
- *
- * Text sources are in the prompt and behind read_plan already; the
- * copy on disk is for the ones a prompt cannot carry (a PDF's layout,
- * an image) and for an agent that would rather grep a long plan than
- * read it in one piece. Through the shared stdin transfer, so a
- * person's bytes never become a shell argument.
- *
- * Once per sandbox, not once per run. A swarm's sources are fixed, a
- * planner wakes many times on the same machine, and thirty megabytes
- * of PDFs pulled from the store and pushed through stdin on every
- * wake is cost with nothing to show for it. A marker file named by
- * the set is written with the files; a later run that finds it
- * answers the same paths without touching the store.
- *
- * Returns each source's absolute path, or null for the lot when the
- * driver cannot take stdin, which the prompt then says. A missing
- * object in the store leaves that one source without a path and the
- * rest with theirs, and leaves no marker, so the next run tries again.
+ * Puts a copy of every source in the agent's workspace, once per sandbox,
+ * through the stdin transfer so a person's bytes never become a shell
+ * argument. Returns each source's path, or null for all when the driver
+ * cannot take stdin. A missing object leaves that source without a path and
+ * no marker, so the next run retries.
  */
 export async function writePlanSourceFiles(
   driver: SandboxDriver,

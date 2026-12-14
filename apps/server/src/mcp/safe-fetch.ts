@@ -3,20 +3,10 @@ import { lookup } from "node:dns/promises";
 import { Agent, fetch as undiciFetch, type Response as UndiciResponse } from "undici";
 
 /**
- * Server-side fetch of a tenant-chosen URL.
- *
- * MCP servers are the first place Bento's server fetches an address an
- * organization admin typed in. Every other integration talks to a fixed
- * vendor host, so nothing else guards against a URL like
- * http://169.254.169.254/ or a hostname that resolves to this machine.
- * All MCP traffic (the api-key validation ping, OAuth discovery and
- * token exchange, and the run gateway) must go through this function.
- *
- * In multi mode: https only, no redirects, no address that is not
- * globally routable, and never our own host. The connection is pinned
- * to the addresses that were checked, so a DNS answer cannot change
- * between validation and connect. Local mode is one trusted user
- * configuring their own machine, so only the scheme is constrained.
+ * Server-side fetch of a tenant-chosen URL; all MCP traffic must go through
+ * it. Multi mode: https only, no redirects, public addresses only, never
+ * Bento's own host, and the connection is pinned to the checked addresses.
+ * Local mode constrains only the scheme.
  */
 
 export class SafeFetchRefused extends Error {}
@@ -30,10 +20,7 @@ export interface SafeFetchPolicy {
 export interface SafeFetchInit {
   method?: string;
   headers?: Record<string, string>;
-  /**
-   * A string, or a stream passed through as it arrives (the model
-   * proxy forwards an agent's request body without buffering it).
-   */
+  /** A string, or a stream passed through unbuffered. */
   body?: string | ReadableStream<Uint8Array>;
   signal?: AbortSignal;
   /** Time allowed for the upstream to answer with headers. */
@@ -41,12 +28,8 @@ export interface SafeFetchInit {
   /** Time allowed between body chunks; undici's own default when unset. */
   bodyTimeoutMs?: number;
   /**
-   * What to do with a redirect. "refuse", the default, throws: MCP
-   * JSON-RPC has no legitimate need for one. "return" hands the 3xx
-   * back with its body cancelled, so a caller that does have a reason
-   * to follow one (a plan page that moved) can validate the next hop
-   * through this same function rather than letting fetch follow it
-   * past the checks.
+   * "refuse" (default) throws on a redirect. "return" hands back the 3xx so
+   * the caller can validate the next hop here.
    */
   redirects?: "refuse" | "return";
 }
@@ -56,19 +39,15 @@ export function safeFetchPolicy(env: { BENTO_MODE: "local" | "multi"; BETTER_AUT
   try {
     ownHosts.push(new URL(env.BETTER_AUTH_URL).hostname.toLowerCase());
   } catch {
-    // An unparseable BETTER_AUTH_URL fails loudly elsewhere; refusing
-    // nothing extra here is fine because multi mode still blocks
-    // loopback by address.
+    // An unparseable BETTER_AUTH_URL fails elsewhere, and multi mode still
+    // blocks loopback by address.
   }
   return { mode: env.BENTO_MODE, ownHosts };
 }
 
 /**
- * The address checks safeFetch makes, without fetching: the URL parsed,
- * and, in multi mode, the addresses it resolved to (every one public).
- * Throws SafeFetchRefused with the reason. For a caller that has to
- * decide ahead of time whether a URL will ever be fetched (the model
- * proxy, at mint, for a saved base URL).
+ * safeFetch's address checks without the fetch; throws SafeFetchRefused. For
+ * deciding ahead of time whether a URL is fetchable.
  */
 export async function checkFetchable(
   url: string,
@@ -94,9 +73,8 @@ export async function checkFetchable(
     throw new SafeFetchRefused("this server cannot point at Bento itself");
   }
   const addresses = await resolveAll(hostname);
-  // Every address must be public. A round-robin answer that mixes a
-  // public address with a private one is exactly the rebinding shape
-  // this exists to refuse.
+  // Every address must be public: an answer mixing public and private
+  // addresses is the rebinding shape.
   for (const address of addresses) {
     if (!isPublicAddress(address)) {
       throw new SafeFetchRefused("this host resolves to a private address");
@@ -130,9 +108,8 @@ export async function safeFetch(
       ...(typeof init.body === "object" ? { duplex: "half" as const } : {}),
       ...(init.signal ? { signal: init.signal } : {}),
       ...(dispatcher ? { dispatcher } : {}),
-      // A redirect would escape the address we just validated, so
-      // fetch never follows one here. A caller that asked for it gets
-      // the 3xx back to validate the next hop itself.
+      // A redirect would escape the validated address, so fetch never follows
+      // one.
       redirect: "manual",
     });
     if (response.status >= 300 && response.status < 400) {
@@ -142,8 +119,8 @@ export async function safeFetch(
     }
     return response;
   } finally {
-    // Connections drain in the background; close after the body is
-    // consumed without holding the request open.
+    // Close the dispatcher after the body is consumed, without holding the
+    // request open.
     if (dispatcher) queueMicrotask(() => void dispatcher.close().catch(() => {}));
   }
 }
@@ -178,7 +155,6 @@ function pinnedAgent(addresses: string[], headersTimeoutMs?: number, bodyTimeout
   });
 }
 
-/** True only for globally routable unicast addresses. */
 export function isPublicAddress(ip: string): boolean {
   const family = isIP(ip);
   if (family === 4) return isPublicV4(ip);
@@ -205,9 +181,7 @@ function isPublicV4(ip: string): boolean {
 
 function isPublicV6(ip: string): boolean {
   // Judged from the 16 bytes, not the text: the URL parser normalizes
-  // an IPv4-mapped address like ::ffff:169.254.169.254 to its hex form
-  // ::ffff:a9fe:a9fe, so a textual "::ffff:d.d.d.d" match would never
-  // fire and the metadata address would slip through.
+  // ::ffff:169.254.169.254 to ::ffff:a9fe:a9fe.
   const bytes = ipv6ToBytes(ip);
   if (!bytes) return false;
 

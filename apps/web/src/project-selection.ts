@@ -23,9 +23,9 @@ export function rememberProjectSelection(projectId: string | null, desktop: bool
   };
   if (desktop) {
     try { save(browser.sessionStorage); } catch { /* Best effort. */ }
-    // Keep explicit project links current when switching in this window, and
-    // retain feature links and other query parameters. Native View navigation
-    // uses fresh paths, so sessionStorage carries the project across those.
+    // Keep explicit project links current when switching in this window, with
+    // their other query parameters. Native View navigation uses fresh paths,
+    // so sessionStorage carries the project across those.
     const url = new URL(browser.location.href);
     if (projectId) url.searchParams.set("project", projectId);
     else url.searchParams.delete("project");

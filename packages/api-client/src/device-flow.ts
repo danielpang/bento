@@ -11,16 +11,11 @@ export interface DeviceFlowOptions {
   baseUrl: string;
   clientId: string;
   fetch?: typeof fetch;
-  /** Called once the user-facing code is available, so the CLI can print it. */
   onPrompt?: (info: DeviceCodeResponse) => void;
   signal?: AbortSignal;
 }
 
-/**
- * OAuth 2.0 device authorization flow (RFC 8628), the login shape used
- * by CLIs: print a short code, the user approves it in a browser, the
- * CLI polls until it receives a token.
- */
+/** OAuth 2.0 device authorization flow (RFC 8628), the login CLIs use. */
 export class DeviceFlow {
   private baseUrl: string;
   private fetchImpl: typeof fetch;
@@ -40,9 +35,8 @@ export class DeviceFlow {
       body: JSON.stringify({ client_id: this.options.clientId, scope: "board" }),
     });
     if (!res.ok) {
-      // The body here is whatever the server felt like sending, often
-      // an HTML error page, and pasting it into a terminal tells a
-      // person nothing they can act on. The status does.
+      // The body is often an HTML error page, so the status is reported
+      // instead.
       throw new Error(
         res.status === 404
           ? `${this.baseUrl} did not offer a login. Check the address, and that it is a Bento server.`
@@ -55,9 +49,8 @@ export class DeviceFlow {
   }
 
   /**
-   * Polls until the user approves. Per RFC 8628, authorization_pending
-   * means keep waiting and slow_down means back off; anything else is
-   * terminal.
+   * Per RFC 8628, authorization_pending keeps waiting and slow_down backs
+   * off; anything else is terminal.
    */
   async pollForToken(code: DeviceCodeResponse): Promise<string> {
     let intervalMs = Math.max(code.interval, 1) * 1000;
@@ -102,7 +95,6 @@ export class DeviceFlow {
     throw new Error("login timed out");
   }
 
-  /** Convenience: request a code, prompt, and wait for approval. */
   async login(): Promise<string> {
     return this.pollForToken(await this.requestCode());
   }

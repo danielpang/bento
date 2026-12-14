@@ -79,8 +79,7 @@ fn history() -> Vec<FeatureEvent> {
     .unwrap()
 }
 
-/// The gated card, reviewed: a finished run with tool calls (one failed), lines above its tail,
-/// requirements, a history, a diff and artifacts.
+/// The gated card, reviewed, with every tab filled.
 fn fixture(s: &mut State) {
     crate::fixtures::board(s);
     s.selected = Some("contributing".into());

@@ -1,7 +1,7 @@
-//! The PATH the local server runs with. Opened from Finder or the Dock, an app inherits
-//! launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, which finds neither `node`, Homebrew's tools, nor
-//! the agent CLIs, so it is read from the person's login shell once, as a terminal would have it,
-//! and the usual install folders are added after it.
+//! The PATH the local server runs with. An app opened from Finder or the Dock
+//! inherits launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, so the PATH is read
+//! once from the person's login shell and the usual install folders are added
+//! after it.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

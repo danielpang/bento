@@ -38,13 +38,8 @@ import {
 
 /**
  * The Linear to Bento direction, and the setting that decides whether an
- * arriving issue waits in the backlog or starts its pipeline.
- *
- * Real database, real queue, real webhook route: the first test signs a
- * payload the way Linear does and reads the card back out of Postgres,
- * because "the card moved" is the whole feature and a stubbed advance
- * would prove only that a function was called. Linear itself is the one
- * stub, since there is no workspace to import from.
+ * arriving issue waits in the backlog or starts its pipeline. Real database,
+ * queue and webhook route. Only Linear is stubbed.
  */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
@@ -58,7 +53,6 @@ let projectId: string;
 let firstStageId: string;
 const originalFetch = globalThis.fetch;
 
-/** The issues the stub's team backlog holds, for the sweep. */
 const backlogIssues: {
   id: string;
   identifier: string;
@@ -107,8 +101,8 @@ before(async () => {
     userId,
   };
   await registerLinearJobs(ctx);
-  // A stage with no agent asks for a gate evaluation, the way the real
-  // server's queue is ready for.
+  // A stage with no agent asks for a gate evaluation, so the queue must
+  // exist.
   await ctx.boss.createQueue("gate.evaluate");
   app = createApp(ctx);
 
@@ -137,7 +131,6 @@ after(async () => {
   await ctx.pool.end();
 });
 
-/** A project with a two stage pipeline that follows one Linear project. */
 async function setupProject(
   userId: string,
   name: string,
@@ -159,13 +152,12 @@ async function setupProject(
   return project!.id;
 }
 
-/** Linear, reduced to the one query the sweep makes. */
 function stubLinear(): typeof fetch {
   return (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as { query: string };
     if (body.query.includes("query Issues(")) {
-      // Filtered the way Linear filters, so a sweep that forgets the
-      // project filter imports the wrong issues and fails the test.
+      // Filtered the way Linear filters, so a sweep that forgets the project
+      // filter fails.
       const filter = (body as { variables?: { filter?: IssueFilter } }).variables?.filter;
       const matching = backlogIssues.filter(
         (issue) =>
@@ -202,8 +194,8 @@ interface IssueFilter {
 }
 
 /**
- * The webhook payload Linear sends for a brand new backlog issue, in the
- * Linear project that `setupProject` has the team's Bento project follow.
+ * Linear's webhook payload for a new backlog issue in the Linear project
+ * `setupProject` follows.
  */
 function issueCreated(id: string, title: string, teamId = "team-inbound"): LinearWebhookIssue {
   return {
@@ -244,14 +236,12 @@ async function waitForStage(featureId: string, timeoutMs = 30_000) {
   throw new Error(`card ${featureId} never left the backlog within ${timeoutMs}ms`);
 }
 
-/** The setting under test, which belongs to the project the issue lands in. */
 async function setAutoStart(project: string, on: boolean): Promise<void> {
   await ctx.db.update(projects).set({ autoStartPipeline: on }).where(eq(projects.id, project));
 }
 
 test("an issue created in Linear enters the first stage when its project asked for it", async () => {
   await setAutoStart(projectId, true);
-  // The whole inbound path: Linear's signed POST, the queue, the worker.
   const payload = JSON.stringify({
     type: "Issue",
     action: "create",
@@ -286,8 +276,7 @@ test("an issue created in Linear enters the first stage when its project asked f
   assert.equal(move?.kind, "stage_moved");
   assert.equal(move?.fromStageId, null, "the card came from the backlog");
   assert.equal(move?.toStageId, firstStageId);
-  // Its own trigger, so "started by Linear" is answerable in the history
-  // rather than indistinguishable from a gate that never ran.
+  // Its own trigger, so the history says the card was started by Linear.
   assert.equal(move?.trigger, "linear_auto");
 });
 
@@ -307,9 +296,8 @@ test("with the setting off the same issue waits in the backlog", async () => {
 });
 
 test("each project decides for itself, so one starts while the other waits", async () => {
-  // The reason the setting is per project: one team's intake is triaged
-  // by a person, another's is meant to be picked up like a CI job. Two
-  // followed Linear projects, one setting each, one webhook shape.
+  // The setting is per project: two followed Linear projects, one setting
+  // each.
   const eager = await setupProject(ctx.userId, "Eager", null);
   const patient = await setupProject(ctx.userId, "Patient", null);
   await setAutoStart(eager, true);
@@ -342,9 +330,8 @@ test("each project decides for itself, so one starts while the other waits", asy
 test("an issue labeled long after it was filed is imported without starting", async () => {
   await setAutoStart(projectId, true);
   try {
-    // The bento label on an existing issue arrives as an update. It is a
-    // person reaching for a ticket, not a ticket being created, so it
-    // lands in the backlog for that person to advance.
+    // A bento label added to an existing issue arrives as an update, so it
+    // lands in the backlog and is not started.
     await handleLinearInbound(ctx, {
       organizationId: null,
       action: "update",
@@ -384,9 +371,8 @@ test("the backlog sweep imports without starting anything", async () => {
 });
 
 test("an issue created with the bento label starts too, in the default project", async () => {
-  // The label is the other way in, and an issue that carries it from the
-  // moment it is filed is as new as one in a mapped team. Anything else
-  // would make the setting depend on which door the issue came through.
+  // An issue filed with the label is as new as one in a mapped team, so the
+  // setting applies.
   const labelProject = await setupProject(ctx.userId, "Labeled", null);
   await setAutoStart(labelProject, true);
   await ctx.db.update(linearConnections).set({ defaultProjectId: labelProject });
@@ -444,7 +430,6 @@ test("a plan with no room for another live card leaves the import in the backlog
   }
 });
 
-/** The source under test: the Linear team and project a Bento project follows. */
 async function followLinear(project: string, teamId: string | null, linearProjectId: string | null) {
   await ctx.db
     .update(projects)
@@ -501,8 +486,8 @@ test("only issues in the followed Linear project become cards, including ones mo
 });
 
 test("a mapped team imports nothing on its own", async () => {
-  // Mappings still say which team a project files issues in, and where a
-  // labeled issue lands. A whole team's intake is never imported.
+  // Mappings say which team a project files issues in and where a labeled
+  // issue lands. A whole team's intake is never imported.
   const mapped = await setupProject(ctx.userId, "Mapped", null);
   await ctx.db.insert(linearTeamMappings).values({
     linearTeamId: "team-mapped-only",

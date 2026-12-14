@@ -12,16 +12,11 @@ const patchMascots = z.object({ show: z.boolean() });
 const patchBeta = z.object({ enabled: z.boolean() });
 
 /**
- * Preferences that belong to the person signed in, in both modes.
- *
- * Keyed by the acting user and nothing else, so there is no entity to
- * resolve through an access helper: a request can only ever read or
- * change its own row. Local mode has its one provisioned user, which
- * is why this is not machine settings.
+ * The signed-in person's preferences. Keyed by the acting user alone, so a
+ * request reaches only its own row and no access helper is needed.
  */
 export function accountRoutes(ctx: AppContext) {
   return new Hono()
-    /** Whether the console should open the onboarding walkthrough. */
     .get("/onboarding", async (c) => {
       const [row] = await db(c, ctx)
         .select({ walkthrough: user.onboardingWalkthrough })
@@ -41,7 +36,6 @@ export function accountRoutes(ctx: AppContext) {
       if (!row) return c.json({ error: "not found" }, 404);
       return c.json({ walkthrough: row.walkthrough });
     })
-    /** Whether the board's mascots come out. */
     .get("/mascots", async (c) => {
       const [row] = await db(c, ctx)
         .select({ show: user.boardMascots })
@@ -61,11 +55,7 @@ export function accountRoutes(ctx: AppContext) {
       if (!row) return c.json({ error: "not found" }, 404);
       return c.json({ show: row.show });
     })
-    /**
-     * This person's own beta switch on a hosted server. It counts only in
-     * a team that allows beta. Local Bento has no switch (its startup flag
-     * decides), so there is nothing here to change.
-     */
+    /** The person's hosted beta switch, which counts only in a team that allows beta. */
     .patch("/beta", zValidator("json", patchBeta), async (c) => {
       if (ctx.env.BENTO_MODE !== "multi") return c.json({ error: "not found" }, 404);
       const { enabled } = c.req.valid("json");

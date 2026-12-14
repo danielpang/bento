@@ -1,6 +1,6 @@
-//! An agent's questions, waiting on a person: fetched for the run, answered one question at a
-//! time, and gone once answered or withdrawn. The drawer and the Sessions page both show them.
-//! The carousel follows the console's `question-steps.ts`.
+//! An agent's questions, waiting on a person. The drawer and the Sessions
+//! page both show them. The carousel follows the console's
+//! `question-steps.ts`.
 
 use bento_client::{AgentEvent, AskedQuestion, MessageRole, QuestionChoice, RunQuestion};
 use rune::{El, TextEdit, Tx, col, row, spacer};
@@ -14,14 +14,12 @@ use crate::screens::parts::key;
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
-/// Which view's questions a message belongs to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Place {
     Drawer,
     Sessions,
 }
 
-/// One request from the agent, which may hold several questions, and the person's draft.
 pub struct Asked {
     pub q: RunQuestion,
     pub step: usize,
@@ -72,13 +70,13 @@ impl Asked {
         (0..self.qs().len()).all(|i| self.answer_text(i).is_some())
     }
 
-    /// Where a tap on a single choice option leads: the next question still without an answer,
-    /// or the review once every one has one.
+    /// After a single choice tap: the next unanswered question, or the review
+    /// once all are answered.
     pub fn after_answer(&self, step: usize) -> usize {
         (step + 1..self.qs().len()).find(|&i| self.answer_text(i).is_none()).or(self.review_step()).unwrap_or(step)
     }
 
-    /// Ticks or clears an option. A single choice question holds one answer, so picking clears
+    /// Ticks or clears an option. On a single choice question, picking clears
     /// its words.
     pub fn pick(&mut self, i: usize, label: &str, on: bool) {
         let multi = self.qs()[i].multi_select;
@@ -119,7 +117,6 @@ impl Asked {
 
 #[derive(Default)]
 pub struct Questions {
-    /// The card they belong to.
     pub feature: String,
     /// The run asking; None when nothing is running.
     pub run: Option<String>,
@@ -234,8 +231,8 @@ pub fn answered(s: &mut State, place: Place, id: &str, result: Result<(), String
     note_asking(s, place);
 }
 
-/// The text field for one question's own answer. A stand in when the card has gone, so an edit
-/// that lands after it is harmless.
+/// The text field for one question's own answer. A stand in when the card has
+/// gone, so a late edit is harmless.
 fn other_mut<'a>(s: &'a mut State, place: Place, id: &str, i: usize) -> &'a mut TextEdit {
     let present = questions_mut(s, place).is_some_and(|q| q.list.iter().any(|a| a.q.id == id && i < a.other.len()));
     if present {
@@ -244,7 +241,6 @@ fn other_mut<'a>(s: &'a mut State, place: Place, id: &str, i: usize) -> &'a mut 
     &mut s.card.scratch
 }
 
-/// The open questions, or None when there are none.
 pub fn panel(q: &Questions, place: Place, agent: &str, t: &Tokens, k: &Kit) -> Option<El> {
     if q.list.is_empty() {
         return None;

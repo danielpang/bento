@@ -1,17 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StaleBuildToast } from "./StaleBuildToast.js";
 
-/**
- * Transient messages, bottom left, instead of text pushed into a panel.
- *
- * An error rendered inline moved everything below it, so a failed save
- * shifted the fields under the cursor and the message stayed until
- * something else replaced it. A toast says the same sentence without
- * rearranging the page, and leaves on its own.
- *
- * Bottom left on purpose: the drawers are on the right, and a message
- * about what just failed in one should not sit on top of it.
- */
+/** Transient messages, bottom left: the drawers are on the right. */
 
 export interface Toast {
   id: number;
@@ -50,8 +40,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
     (text: string, tone: Toast["tone"]) => {
       if (!text) return;
       const id = nextId.current++;
-      // Four at a time. A burst of failures from one action should not
-      // become a wall that covers the board.
+      // Four at a time, so a burst of failures does not cover the board.
       setToasts((current) => [...current.slice(-3), { id, text, tone }]);
       timers.current.set(
         id,
@@ -80,17 +69,9 @@ export function ToastHost({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      {/*
-        Polite rather than assertive: these arrive after an action the
-        person just took, so a screen reader should finish what it is
-        saying before reading one.
-      */}
+      {/* Polite: a screen reader finishes what it is saying first. */}
       <div className="toasts-dock">
-        {/*
-          Above the stack, outside the live region: things that keep this
-          corner company (the board's mascots) and should rise as toasts
-          arrive rather than be covered by them.
-        */}
+        {/* Outside the live region: what rises with the toasts (the mascots). */}
         <div id={TOAST_DOCK_ABOVE_ID} className="toasts-dock-above" />
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((toast) => (
@@ -109,16 +90,11 @@ export function ToastHost({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Outside the host this is a no-op rather than a crash: a panel
- * rendered in isolation (a test, a future embed) should still work, and
- * losing a message is not worth a blank screen.
- */
+/** Outside the host this is a no-op, so an isolated panel still works. */
 export function useToast(): ToastApi {
   return useContext(ToastContext) ?? { fail: () => {}, note: () => {} };
 }
 
-/** The sentence inside whatever was thrown. */
 function readable(message: unknown): string {
   if (typeof message === "string") return message;
   if (message instanceof Error) return message.message;

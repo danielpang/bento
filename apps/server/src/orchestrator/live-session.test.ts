@@ -4,11 +4,7 @@ import { LineChannel } from "@bento/sandbox";
 import { openLiveWire, type LiveProtocol, type LiveSession } from "@bento/agents";
 import { attachLiveConversation, type LiveConversation } from "./live-session.js";
 
-/**
- * The hold timer closes the agent's stdin when it fires, and it fires
- * on whichever process armed it, which after a suspend may no longer
- * own the run. The timer asks before it ends anything.
- */
+/** The hold timer may fire on a process that no longer owns the run, so it asks first. */
 
 const live: LiveSession = {
   delivery: "queue",
@@ -94,11 +90,7 @@ test("a turn with no hold closes stdin only if the process still owns the run", 
   assert.equal(closed.write("x"), false, "no mayEnd given: closes at once, as before");
 });
 
-/**
- * A protocol that holds a message until its handshake answers (Codex
- * needs a thread id before a turn can name it). Held is still owed to
- * the process, so a turn's end must not close stdin under it.
- */
+/** A protocol holding a message for its handshake: stdin must not close under it. */
 function holdingWire(): LiveProtocol & { release(): string[] } {
   const held: string[] = [];
   let ready = false;
@@ -162,10 +154,7 @@ test("a message a protocol refuses is not delivered, so it goes back on the card
   assert.equal(channel.pending, 0);
 });
 
-/**
- * Interrupts and questions. The wire here is Claude Code's real
- * protocol, so the lines written to stdin are the ones the CLI reads.
- */
+/** Interrupts and questions, over Claude Code's real protocol. */
 import { claudeCodeAdapter, type LiveAsk } from "@bento/agents";
 
 const claudeWire = () => openLiveWire(claudeCodeAdapter.live!, { prompt: "", model: "m", cwd: "/" }, { attach: false });

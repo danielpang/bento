@@ -12,15 +12,7 @@ import {
   type WireTask,
 } from "./swarm/client.js";
 
-/**
- * The console against the routes the server actually serves.
- *
- * Written as calls and the requests they make, because that is the
- * failure this pins: a client aimed at endpoints nobody wrote answers
- * 404 to everything, and a console wired to fixtures instead shows a
- * stranger's swarms as your own and does nothing when you press
- * anything.
- */
+/** The client against the server's routes: each call and the request it makes. */
 
 interface Call {
   url: string;
@@ -439,16 +431,7 @@ test("a swarm's status is said in the console's words, and a budget stop says so
   assert.equal(status({ status: "failed" }), "failed");
   // A swarm is created planning, so draft is a row nothing writes.
   assert.equal(status({ status: "draft" }), "planning");
-  /*
-   * A question the swarm itself asked reads as waiting, whatever the
-   * tree is doing.
-   *
-   * ask_user with no task has no leaf to raise attention on, so it
-   * records the reason on the swarm and leaves the status alone. Read
-   * off the status alone, such a swarm looked like it was simply
-   * planning or running, and the one thing it needed (an answer) was
-   * nowhere on the board.
-   */
+  /* A swarm-level question (ask_user with no task) reads as waiting. */
   assert.equal(status({ status: "planning", pausedReason: "attention" }), "waiting");
   assert.equal(status({ status: "running", pausedReason: "attention" }), "waiting");
   // And a swarm that is over is over: nothing is waiting for anybody.
@@ -507,9 +490,8 @@ test("the long-run clock is the earlier agent, and a missing stamp falls back to
       wireTask({ id: "old", parentId: "root", position: 1 }),
     ],
     activeRuns: [
-      // Newest queued first, the way the route orders the list. This
-      // row was claimed long before the other agent started, and it
-      // has no agent stamp, so its clock is the claim.
+      // Newest queued first, as the route orders them. No agent stamp, so its
+      // clock is the claim.
       {
         id: "pre-column",
         role: "worker",
@@ -534,14 +516,7 @@ test("the long-run clock is the earlier agent, and a missing stamp falls back to
 
 
 test("a swarm's pull requests arrive with their addresses checked", async () => {
-  /**
-   * The row is written by the completion path, and a swarm is a tree
-   * of agents reading repositories all day, so the url on it is not
-   * something the console may hand to an anchor unexamined: a
-   * `javascript:` href runs on the console's origin with the session
-   * that is open. The check is here, at the boundary, so no component
-   * has to remember it.
-   */
+  /** The row's url is agent-writable, so `client.ts` checks it at the boundary. */
   const detail: WireDetail = {
     swarm: wireSwarm(),
     tasks: [],

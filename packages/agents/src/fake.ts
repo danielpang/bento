@@ -2,29 +2,15 @@ import type { AgentDelta, AgentEvent, RunOutcome } from "@bento/core";
 import { lastResultEvent, type AgentAdapter, type BuildCommandInput } from "./adapter.js";
 
 /**
- * Test adapter. Emits Claude-style NDJSON from a shell one-liner and makes
- * a commit in the workspace so e2e tests can assert real side effects,
- * without any API keys or agent CLIs installed.
- *
- * Prompt conventions understood by the fake agent:
- *   "FAIL" anywhere in the prompt makes the run fail.
- *   "SLOW" makes it linger, so a test can interrupt a live run.
- *   "VERDICT" makes it reply like a completion judge: COMPLETE, or
- *   INCOMPLETE when the prompt also carries "JUDGE_INCOMPLETE" (a
- *   test plants that through the judge profile's skill).
- *   "ARTIFACT" makes it drop files into the workspace artifacts
- *   directory, so a test can prove they are captured onto the card.
- *   "DEADSESSION" makes a resuming run fail the way claude-code does
- *   when the sandbox no longer holds the conversation; the same
- *   prompt without a resume session succeeds, so tests can prove the
- *   executor's fresh restart.
+ * Test adapter: Claude-style NDJSON from a shell one-liner, plus a real
+ * commit. Prompt keywords: FAIL, SLOW (linger), VERDICT (judge reply,
+ * INCOMPLETE with JUDGE_INCOMPLETE), ARTIFACT (drop artifact files),
+ * DEADSESSION (a resume fails like a lost claude-code conversation).
  */
 export const fakeAdapter: AgentAdapter = {
   cli: "fake",
   requiredEnv: [],
 
-  // Exists so orchestrator tests can assert the config write and argv
-  // wiring without a real CLI in the sandbox.
   mcp: {
     renderConfig(servers) {
       return [{ path: "/tmp/bento-mcp.json", content: JSON.stringify({ servers }, null, 2) }];
@@ -32,15 +18,14 @@ export const fakeAdapter: AgentAdapter = {
   },
 
   buildCommand(input: BuildCommandInput): string[] {
-    // Resume against a conversation the sandbox lost: an instant error
-    // result naming the session, no init, exit 1, like claude-code.
+    // An instant error result naming the session, no init, exit 1, like
+    // claude-code.
     if (input.prompt.includes("DEADSESSION") && input.resumeSessionId) {
       const session = input.resumeSessionId.replace(/[^a-zA-Z0-9-]/g, "");
       const script = `echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"No conversation found with session ID: ${session}","session_id":"${session}","total_cost_usd":0,"num_turns":0}' && exit 1`;
       return ["sh", "-c", script];
     }
     const shouldFail = input.prompt.includes("FAIL");
-    // A run that lasts long enough to be cancelled mid-flight.
     const shouldLinger = input.prompt.includes("SLOW");
     const verdict = input.prompt.includes("VERDICT")
       ? input.prompt.includes("JUDGE_INCOMPLETE")
@@ -51,11 +36,8 @@ export const fakeAdapter: AgentAdapter = {
     const model = input.model.replace(/[^a-zA-Z0-9._-]/g, "");
     const script = [
       `echo '{"type":"system","subtype":"init","session_id":"fake-session-1","model":"${model}"}'`,
-      // The message streams before it lands, like a real tool: two
-      // fragments, then the whole message. Tests use these to prove
-      // deltas reach the wire and never the transcript. SLOW spaces
-      // them out, so the typing is watchable and the fragments spend
-      // real time as the only copy on screen.
+      // Two fragments, then the whole message, so tests can prove deltas
+      // never reach the transcript.
       `echo '{"type":"delta","channel":"text","text":"Working"}'`,
       ...(shouldLinger ? ["sleep 3"] : []),
       `echo '{"type":"delta","channel":"text","text":" on it."}'`,
@@ -65,8 +47,6 @@ export const fakeAdapter: AgentAdapter = {
         ? [`echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"${verdict}"}]}}'`]
         : []),
       ...(shouldLinger ? ["sleep 24"] : []),
-      // The workspace artifacts directory sits beside the repository
-      // checkout, which is where the executor's capture looks.
       ...(input.prompt.includes("ARTIFACT")
         ? [
             "mkdir -p ../artifacts",
@@ -86,13 +66,8 @@ export const fakeAdapter: AgentAdapter = {
   },
 
   /**
-   * The live fake: one assistant reply and one result per stdin line,
-   * exit on end-of-input. Enough to prove the whole live path (driver
-   * stdin, executor delivery, run staying open across turns) in tests
-   * without spending a token. A prompt with INTERRUPTIBLE runs a Node
-   * version whose turn (20 seconds with SLOW in its message) an
-   * interrupt line cuts short with an interrupted result, the way the
-   * real CLIs end a turn they were told to stop.
+   * The live fake: one reply and result per stdin line, exit on end-of-input.
+   * INTERRUPTIBLE runs a version whose turn an interrupt line cuts short.
    */
   live: {
     delivery: "queue",
@@ -114,14 +89,12 @@ export const fakeAdapter: AgentAdapter = {
       return ["sh", "-c", script];
     },
     connect: () => {
-      // The fake answers every line with a turn of its own.
       let turns = 0;
       return {
         held: 0,
         get working() {
           return turns > 0;
         },
-        // One line per message; the fake only counts lines.
         open: (prompt) => (prompt === null ? [] : (turns++, [fakeLine(prompt)])),
         send: (text) => (turns++, [fakeLine(text)]),
         interrupt: () => [FAKE_INTERRUPT],
@@ -197,14 +170,12 @@ function claudeStyleParse(line: string): AgentEvent | null {
   return null;
 }
 
-/** The line the fake reads as an interrupt. */
 const FAKE_INTERRUPT = "BENTO_FAKE_INTERRUPT";
 
 function fakeLine(text: string): string {
   return text.replaceAll(/[\r\n]+/g, " ");
 }
 
-/** The interruptible live fake: a turn is a timer, and an interrupt line clears it. */
 function interruptibleFake(model: string): string {
   return `
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");

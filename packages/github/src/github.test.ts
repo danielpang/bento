@@ -25,7 +25,6 @@ test("summarizeMergeState answers clean, conflicted, and not-yet-computed", () =
   assert.deepEqual(summarizeMergeState({ state: "open", merged: false, mergeable: false }), { state: "conflicted" });
   // GitHub computes mergeability lazily; null is "ask again", never a conflict.
   assert.deepEqual(summarizeMergeState({ state: "open", merged: false, mergeable: null }), { state: "unknown" });
-  // Closed and merged pull requests have nothing left to resolve.
   assert.deepEqual(summarizeMergeState({ state: "closed", merged: false, mergeable: false }), { state: "unknown" });
   assert.deepEqual(summarizeMergeState({ state: "closed", merged: true, mergeable: null }), { state: "unknown" });
 });

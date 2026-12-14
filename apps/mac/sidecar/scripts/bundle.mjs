@@ -1,6 +1,6 @@
 // Builds dist/: one ESM file runnable with plain `node`, plus the files it
-// reads at runtime beside it. Workspace packages are bundled from their
-// built dist, so build them first (see the README).
+// reads at runtime. Workspace packages are bundled from their built dist, so
+// build them first.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

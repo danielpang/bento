@@ -91,7 +91,6 @@ fn with_custom(s: &mut State) {
     ])));
 }
 
-/// A new Claude Code agent on a custom provider.
 pub fn agent_custom(s: &mut State) {
     with_custom(s);
     agent_form::open_new(s);
@@ -99,7 +98,6 @@ pub fn agent_custom(s: &mut State) {
     agent_form::pick_provider(s, "claude-proxy");
 }
 
-/// An agent saved on a custom provider, opened again.
 pub fn agent_custom_edit(s: &mut State) {
     with_custom(s);
     let p = from!(json!({"id": "gb", "name": "GPU agent", "cli": "pi", "model": "gpu-box/glm-5"}));

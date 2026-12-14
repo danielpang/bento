@@ -6,9 +6,9 @@ import { SignIn } from "./SignIn.js";
 import { CenteredPanelSkeleton } from "./Skeleton.js";
 
 /**
- * OAuth consent for connecting Claude, Cursor, or another MCP host to
- * Bento. The host opens /mcp, we 401 it into this page, and Allow
- * redirects it back with an authorization code.
+ * OAuth consent for connecting an MCP host to Bento. The host opens /mcp,
+ * gets a 401 into this page, and Allow redirects it back with an
+ * authorization code.
  */
 export function McpAuthorize({ client }: { client: BentoClient }) {
   const requestId = new URLSearchParams(window.location.search).get("request") ?? "";
@@ -103,7 +103,6 @@ export function McpAuthorize({ client }: { client: BentoClient }) {
   try {
     redirectHost = new URL(consent.redirectUri).host || consent.redirectUri;
   } catch {
-    // Custom schemes have no host worth showing.
   }
 
   return (

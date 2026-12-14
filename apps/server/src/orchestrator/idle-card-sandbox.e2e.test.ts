@@ -24,12 +24,8 @@ import {
 import { remoteBranchBundles } from "./swarm/remote-branches.js";
 
 /**
- * A card left idle gives its sandbox back, and nothing on it is lost.
- *
- * Against a bare repository on disk standing in for GitHub, and a
- * directory standing in for a clone machine's checkout: the driver
- * runs its exec in that directory and exports from it, the way a
- * sprite or a Modal box does inside itself.
+ * An idle card gives its sandbox back and loses nothing. A bare repository
+ * stands in for GitHub, a directory for the machine's checkout.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "idle_card_sandbox_test";
@@ -114,11 +110,7 @@ after(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-/**
- * A clone machine: its checkouts live under `workdir`, its exec runs
- * there, and it exports the way the real drivers do (HEAD over the
- * base). `exists` answers until it has been destroyed.
- */
+/** A clone machine: exec runs in `workdir` and exports HEAD over the base. */
 function cloneMachine() {
   const destroyed: string[] = [];
   const driver = {
@@ -155,11 +147,7 @@ function cloneMachine() {
   return { ctx: { ...ctx, drivers: singleDriver(driver) } as AppContext, destroyed };
 }
 
-/**
- * A card with a machine whose checkout holds a commit the agent made,
- * a stage write-up, and a file the agent never committed. Last touched
- * `idleFor` ago.
- */
+/** A card whose checkout holds a commit, a write-up and an uncommitted file. */
 async function idleCard(slug: string, idleFor: number) {
   const featureId = randomUUID();
   const branch = `bento/${slug}`;
@@ -218,7 +206,6 @@ test("an idle card's work, uncommitted files and stage notes included, reaches G
   assert.deepEqual(machine.destroyed, ["box-idle-saved"]);
   assert.equal((await readSandbox(card.sandboxId)).status, "destroyed");
 
-  // What the next run's new machine is made from.
   const [feature] = await db.select().from(features).where(eq(features.id, card.featureId));
   assert.equal(feature!.pushedHeads[card.branch]?.[REPO_URL], pushed, "the push is the next push's lease");
   const [repo] = await db.select().from(repositories);
@@ -300,15 +287,14 @@ test("a finished card is left to the finished card reaper", async () => {
   await reapIdleCardSandboxes(machine.ctx, { push });
   assert.equal(machine.destroyed.includes("box-idle-done"), false);
   assert.equal(await remoteHas(card.branch), false);
-  // The sweep did pick up the card GitHub was down for earlier, now that it is back.
+  // The sweep picks up the card GitHub was down for earlier.
   assert.ok(machine.destroyed.includes("box-idle-offline"));
 });
 
 /**
- * The machine judges "nothing of its own" against its own copy of the
- * base, which can be older than GitHub's. A branch cut from a newer base
- * with nothing on it then exported as if it had work, was pushed, and
- * the next run's restore of it was an empty bundle git refused to write.
+ * The machine's base can be older than GitHub's. A branch with nothing past
+ * GitHub's base must not be pushed: its restore is an empty bundle git
+ * refuses.
  */
 test("an idle card whose branch has nothing past GitHub's base saves nothing and gives its sandbox back", async () => {
   const card = await idleCard("idle-in-base", CARD_SANDBOX_IDLE_MS + DAY);
@@ -318,7 +304,7 @@ test("an idle card whose branch has nothing past GitHub's base saves nothing and
   await git(mover, ["add", "."]);
   await git(mover, ["commit", "--quiet", "-m", "main moves on"]);
   await git(mover, ["push", "--quiet", "origin", "HEAD:main"]);
-  // By path rather than by remote name, so the machine's origin/main stays behind.
+  // By path, not remote name, so the machine's origin/main stays behind.
   await git(card.checkout, ["fetch", "--quiet", remotePath, "main"]);
   await git(card.checkout, ["reset", "--quiet", "--hard", "FETCH_HEAD"]);
   await rm(path.join(card.checkout, "half-done.ts"));

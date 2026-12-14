@@ -20,20 +20,10 @@ import { LineChannel, LocalProcessDriver } from "@bento/sandbox";
 import { attachLiveConversation, type LiveConversation } from "./live-session.js";
 
 /**
- * The live sessions for Codex (`codex app-server`) and opencode
- * (`opencode acp`), driven end to end through the pieces a server run
- * uses: the local-process driver's stdin, the LineChannel, the live
- * conversation that delivers a message mid-turn and closes stdin after,
- * the adapter's protocol, and runAgent. Only the model is a stand-in, an
- * HTTP server on loopback, so a run costs nothing and says what the CLI
- * actually sent it.
- *
- * The real CLIs have to be on PATH, so this is off by default:
- *
- *   BENTO_LIVE_CLI_E2E=1 node --test --import tsx src/orchestrator/live-cli.e2e.test.ts
- *
- * Verified with codex-cli 0.163.0, opencode 1.19.3, Claude Code 2.1.306
- * and pi 0.73.1.
+ * The live sessions for Codex and opencode, end to end with a stand-in model.
+ * Off by default: BENTO_LIVE_CLI_E2E=1 node --test --import tsx
+ * src/orchestrator/live-cli.e2e.test.ts. Verified with codex-cli 0.163.0,
+ * opencode 1.19.3, Claude Code 2.1.306 and pi 0.73.1.
  */
 const skip = process.env.BENTO_LIVE_CLI_E2E ? false : "set BENTO_LIVE_CLI_E2E=1 with codex, opencode, claude and pi on PATH";
 
@@ -42,7 +32,7 @@ interface ModelLog {
   calls: string[][];
 }
 
-/** A model call that answers with a shell call the first time a conversation asks for it, then with text. */
+/** A model that answers with a shell call first, then with text. */
 function standInModel(kind: "responses" | "chat", log: ModelLog, firstCallMs: number): Promise<{ server: Server; url: string }> {
   const server = createServer(async (req, res) => {
     let body = "";
@@ -106,11 +96,7 @@ function closingConversation(): LiveConversation {
   return { claim: async () => [], markSent: async () => {}, requeue: async () => {}, holdFor: async () => 0, waitingNotice: () => "" };
 }
 
-/**
- * One live run: the prompt goes in, `followUp` is delivered as soon as
- * the model has been asked once (mid-turn), and the run ends when the
- * conversation closes stdin after the turn.
- */
+/** One live run: `followUp` is delivered mid-turn, and the run ends when stdin closes. */
 async function liveRun(adapter: AgentAdapter, input: BuildCommandInput, env: Record<string, string>, log: ModelLog, followUp?: string) {
   const live = adapter.live!;
   assert.equal(live.appliesTo?.(input) ?? true, true, "this run qualifies for live mode");
@@ -243,10 +229,8 @@ test("opencode acp: a message mid-turn is queued into the turn, and the next run
 });
 
 /**
- * Claude Code: a question answered by a person, then an interrupt that
- * keeps the session, through the same pieces a server run uses. Needs
- * the real `claude` on PATH. IS_SANDBOX is what Bento's drivers set so
- * skip-permissions runs as root in a sandbox.
+ * Claude Code: a question answered, then an interrupt that keeps the session.
+ * IS_SANDBOX lets skip-permissions run as root.
  */
 test("claude code: a question is answered through the store, and an interrupt keeps the session for the next message", { skip, timeout: 180_000 }, async () => {
   const calls: { users: string[]; toolResult: string | null }[] = [];
@@ -365,7 +349,6 @@ test("claude code: a question is answered through the store, and an interrupt ke
         results += 1;
         if (event.interrupted) interruptedSeen = true;
         if (results === 1) {
-          // The question's turn is over; start a slow one to interrupt.
           assert.equal(await session.deliver("SLOW work, please"), true);
           return;
         }
@@ -373,13 +356,11 @@ test("claude code: a question is answered through the store, and an interrupt ke
       },
     });
 
-    // The question arrives; a person picks one database and two features.
     while (stored.length === 0) await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(stored[0]!.ask.questions.map((q) => q.multiSelect), [false, true]);
     answered = [{ id: stored[0]!.id, ask: stored[0]!.ask, answers: { "Which database should we use?": "Postgres", "Which features should ship first?": "Search, Export" } }];
     assert.equal(await session.pump(), true, "the answer went into the waiting agent");
 
-    // The slow turn starts; interrupt it.
     while (!calls.some((c) => c.users.at(-1)?.includes("SLOW"))) await new Promise((r) => setTimeout(r, 50));
     assert.equal(session.interrupt(), true);
     while (!interruptedSeen) await new Promise((r) => setTimeout(r, 50));
@@ -402,12 +383,7 @@ test("claude code: a question is answered through the store, and an interrupt ke
   }
 });
 
-/**
- * One live run in which the agent asks a question: the ask is recorded in
- * an in-memory stand-in for run_questions, `answers` is stored for it the
- * way the answer route stores a person's, the pump writes it into the
- * waiting agent, and the run ends when the turn does.
- */
+/** One live run where the agent asks a question and the pump writes the answer in. */
 async function askedRun(
   adapter: AgentAdapter,
   input: BuildCommandInput,
@@ -560,7 +536,8 @@ test("pi rpc: Bento's ask_user extension is answered through the store, one choi
   try {
     const cwd = mkdtempSync(join(tmpdir(), "bento-pi-ask-"));
     const input = { prompt: "Ask me about the stack", model: "fake/m", cwd, askUser: true };
-    // What the sandbox would hold: the files the adapter writes, plus a provider for the stand-in.
+    // What the sandbox would hold: the adapter's files, plus a provider for
+    // the stand-in.
     for (const file of piAdapter.files!(input)) {
       const path = join(cwd, file.path.replace(/^~\//, ""));
       mkdirSync(join(path, ".."), { recursive: true });
@@ -584,12 +561,7 @@ test("pi rpc: Bento's ask_user extension is answered through the store, one choi
   }
 });
 
-/**
- * One live run that a person interrupts: the first model call is slow,
- * the interrupt goes through the live conversation as the route's would,
- * the session is held open after the interrupted turn, and the message
- * sent then is answered in the same session before the run ends.
- */
+/** One live run a person interrupts; the next message is answered in the same session. */
 async function interruptedRun(
   adapter: AgentAdapter,
   input: BuildCommandInput,
@@ -632,8 +604,8 @@ async function interruptedRun(
       await session.onTurnFinished(event.ok, event.interrupted === true);
     },
   });
-  // Early: Stop pressed while the process is still coming up. Otherwise
-  // the slow first call is under way; the protocol may still need the turn's id.
+  // Early: Stop pressed while the process is still coming up. Otherwise the
+  // slow first call is under way.
   if (early) assert.equal(session.interrupt(), true, "a stop during startup is accepted");
   else while (log.calls.length === 0) await new Promise((r) => setTimeout(r, 50));
   const deadline = Date.now() + 5_000;

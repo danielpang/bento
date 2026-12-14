@@ -38,15 +38,7 @@ export type SettingsSection = "integrations" | "mcp" | "team" | "account" | "bil
 import { CRITERION_KINDS, describeCriterion } from "../criteria.js";
 import { prepareRepositoryPath, repositoryNameHint, type RepositoryPathOwner } from "../repository-path.js";
 
-/**
- * Everything needed before a board can do any work: the repositories
- * agents check out, the tools and models they run, which stage uses
- * which, and the provider keys that pay for it.
- *
- * A hub rather than a linear wizard, so it shows what is already set and
- * can be reopened later to change one thing. Nothing here is a step a
- * person should have to do by calling the API themselves.
- */
+/** Everything a board needs before it can work. A hub, not a wizard. */
 type Screen =
   | { name: "hub" }
   | { name: "repos" }
@@ -63,7 +55,6 @@ type Screen =
   | { name: "stagePrompt"; stageId: string; value: string }
   | { name: "criteria"; stageId: string }
   | { name: "criterionCmd"; stageId: string; value: string }
-  /** Which agent rules on the work, for an agent_judge requirement. */
   | { name: "judge"; stageId: string }
   | { name: "assign"; stageId: string }
   | { name: "stageName"; stageId: string; value: string }
@@ -80,7 +71,6 @@ type Screen =
     }
   | { name: "repoSetup"; repoId: string; value: string };
 
-/** What the server reports about the machine it runs on. */
 type MachineSettings = Awaited<ReturnType<BentoClient["getMachineSettings"]>>;
 
 /** Screens where typing composes text rather than driving a list. */
@@ -100,14 +90,7 @@ const TYPING = new Set([
   "repoSetup",
 ]);
 
-/**
- * Model provider credentials, and only those.
- *
- * The Claude subscription token belongs to the subscription row, which
- * is where someone looking for it goes, and the GitHub token buys pull
- * requests rather than models. One list holding all three taught people
- * this screen was about something broader than it is.
- */
+/** Model provider credentials only: not the Claude subscription, not GitHub. */
 const PROVIDER_CREDENTIALS = AGENT_CREDENTIALS.filter(
   (credential) => credential.name !== "CLAUDE_CODE_OAUTH_TOKEN" && credential.name !== "GITHUB_TOKEN",
 );
@@ -151,11 +134,9 @@ export function Setup({
   onDone,
 }: {
   client: BentoClient;
-  /** The machine whose filesystem repository paths refer to. */
   repositoryPathOwner: RepositoryPathOwner;
   /** Whether agents execute on this machine, which is what makes its logins usable. */
   agentsRunLocally: boolean;
-  /** A remote board whose runs execute on this machine. */
   runnerMode?: boolean;
   /** The remote runner can enable sharing only at launch. */
   runnerSharesAgentAuth?: boolean;
@@ -167,14 +148,7 @@ export function Setup({
   const [screen, setScreen] = useState<Screen>({ name: "hub" });
   const { columns } = useWindowSize();
   const [index, setIndex] = useState(0);
-  /**
-   * The selected row, readable synchronously.
-   *
-   * Keystrokes arrive faster than React re-renders, so a move followed
-   * quickly by Enter would otherwise act on the row selected one render
-   * ago. Pressing j and return in quick succession is ordinary typing,
-   * not an edge case.
-   */
+  /** The selected row, readable synchronously: keys arrive faster than renders. */
   const indexRef = useRef(0);
   const [projects, setProjects] = useState<Project[]>([]);
   const [repos, setRepos] = useState<Repository[]>([]);
@@ -191,11 +165,7 @@ export function Setup({
   const [machine, setMachine] = useState<MachineSettings | null>(null);
   /** Coding tools signed in wherever the agents actually run. */
   const [logins, setLogins] = useState<{ cli: string; label: string; signedIn: boolean; detail?: string }[]>([]);
-  /**
-   * Which coding agents this deployment can actually start. Absent when
-   * the question could not be answered, which is shown as nothing at
-   * all rather than as "missing".
-   */
+  /** The agents this deployment can start. Empty when that is unknown. */
   const [tools, setTools] = useState<AgentTool[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -215,8 +185,8 @@ export function Setup({
       client.listProjects(),
       client.listProfiles(),
       client.listSecrets(),
-      // A shared server has no machine to configure, and an older one
-      // has no such route; neither is worth failing setup over.
+      // A shared server has no machine settings, and an older one has no such
+      // route.
       client.getMachineSettings().catch(() => null),
       client.listAgentTools().catch(() => []),
     ]);
@@ -226,9 +196,9 @@ export function Setup({
     setCanManageCredentials(secretRows.canManage);
     setMachine(machineRow);
     setTools(toolRows);
-    // In local mode the server's login report describes this machine.
-    // With a remote server, probe where the agents actually run instead.
-    // A failed project request must not hide a usable login.
+    // In local mode the server's login report describes this machine. With a
+    // remote server, probe where the agents run. A failed project request
+    // must not hide a usable login.
     setLogins(
       !runnerMode && machineRow && machineRow.mode === "local" && machineRow.logins.length > 0
         ? machineRow.logins.map((row) => ({
@@ -283,8 +253,8 @@ export function Setup({
       .finally(() => setLoading(false));
   }, []);
 
-  // Re-read the project's repositories each time this page opens. They
-  // may have been added in the web console while Settings stayed open.
+  // Re-read on open: repositories may have been added in the web console
+  // meanwhile.
   useEffect(() => {
     if (screen.name !== "repos" || !project) return;
     let active = true;
@@ -307,8 +277,8 @@ export function Setup({
     return () => { active = false; };
   }, [screen.name, project?.id, client]);
 
-  // The board can change while Settings is open. Read the pipeline again
-  // when its editor opens, and never present an unfetched pipeline as empty.
+  // Read the pipeline again when its editor opens, and never present an
+  // unfetched pipeline as empty.
   useEffect(() => {
     if (screen.name !== "stages" || !project) return;
     let active = true;
@@ -331,14 +301,8 @@ export function Setup({
   }, [screen.name, project?.id, client, pipelineRefresh]);
 
   /**
-   * Hands the terminal to `claude auth login`, which prompts and then
-   * opens a browser.
-   *
-   * Ink holds stdin in raw mode to read keystrokes, which would swallow
-   * the answers the prompt is waiting for, so raw mode is released for
-   * the duration and taken back afterwards. The status is re-read at
-   * the end either way: a cancelled login is not an error worth
-   * shouting about, it just leaves things as they were.
+   * Hands the terminal to `claude auth login`, releasing Ink's raw mode for
+   * the duration so the prompt can read its answers.
    */
   async function signInToClaude(): Promise<void> {
     setBusy(true);
@@ -382,11 +346,7 @@ export function Setup({
     }
   }
 
-  /**
-   * Runs a mutation, then refreshes so the hub reflects it. Returns
-   * whether it worked, because callers navigate on success and moving
-   * screens clears the error that explains a failure.
-   */
+  /** Runs a mutation, then refreshes. Returns whether it worked. */
   async function act(what: string, fn: () => Promise<unknown>): Promise<boolean> {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -416,21 +376,17 @@ export function Setup({
     setError("");
   }
 
-  /** Create a new agent once its harness and model have been selected. */
   function saveAgent(cli: AgentCli, model: string) {
     const trimmed = model.trim();
     if (!trimmed) return;
-    // The server refuses a pairing its tool cannot reach, and so does
-    // the console, but only after a round trip. Saying it here is the
-    // same sentence at the moment the model was typed.
+    // The same check the server makes, said as the model is typed.
     const pairing = checkAgentPairing(cli, trimmed);
     if (pairing.status === "impossible") {
       setError(pairing.detail);
       return;
     }
     const label = MODEL_GUIDANCE.find((g) => g.cli === cli)?.label ?? cli;
-    // Two profiles for one tool need telling apart, so the model joins
-    // the name only when the plain label is already taken.
+    // The model joins the name only when the plain label is already taken.
     const name = profiles.some((p) => p.name === label) ? `${label} ${trimmed}` : label;
     void act(`Added ${label} on ${trimmed}`, () => client.createProfile({ name, cli, model: trimmed })).then(
       (ok) => {
@@ -460,16 +416,11 @@ export function Setup({
       go({ name: "stageDetails", stageId });
   }
 
-  /** The criteria currently on a stage. */
   function criteriaOf(stageId: string): GateCriterion[] {
     return [...((stages.find((s) => s.id === stageId)?.gateCriteria ?? []) as GateCriterion[])];
   }
 
-  /**
-   * Whether a stage consults requirements at all. A stage carrying the
-   * legacy manual criterion is manual whatever its mode field says,
-   * which is the rule the evaluator itself follows.
-   */
+  /** Whether a stage consults requirements. The legacy manual criterion wins. */
   function isAutomatic(stageId: string): boolean {
     const stage = stages.find((s) => s.id === stageId);
     if (!stage) return false;
@@ -510,8 +461,7 @@ export function Setup({
             : "loading stages",
       open: () => (project ? go({ name: "stages" }) : setNotice("Connect a repository first.")),
     },
-    // Logins on this machine are worth offering exactly when this
-    // machine runs the agents, which a thin client does not.
+    // Offered only when this machine runs the agents.
     ...(agentsRunLocally
       ? [
           {
@@ -565,8 +515,8 @@ export function Setup({
   });
 
   const handleSetupInput = (input: string, key: Partial<import("ink").Key> = {}) => {
-    // Moving and leaving stay responsive while a save is in flight;
-    // only the actions that would start a second one are held back.
+    // Moving and leaving stay responsive during a save. Only actions that
+    // would start a second one are held back.
     if (key.downArrow || input === "j") moveBy(1);
     if (key.upArrow || input === "k") moveBy(-1);
 
@@ -615,7 +565,6 @@ export function Setup({
       return;
     }
 
-    // Deleting is a d away wherever a saved thing is listed.
     if (input === "d") {
       if (screen.name === "criteria") {
         const current = criteriaOf(screen.stageId);
@@ -631,9 +580,8 @@ export function Setup({
       if (screen.name === "stages") {
         const stage = stages[indexRef.current];
         if (stage) {
-          // The server refuses while cards are in the stage, and its
-          // refusal names the fix, so it is shown rather than
-          // second-guessed here.
+          // The server refuses while cards are in the stage, and its refusal
+          // names the fix.
           go({ name: "stageDelete", stageId: stage.id });
           return;
         }
@@ -664,8 +612,7 @@ export function Setup({
         void act(`Removed ${repo.name}`, () => client.removeRepository(project.id, repo.id));
         return;
       }
-      // A screen whose hint advertises d owes an answer on every row,
-      // including the ones with nothing behind them.
+      // Every row on a screen advertising d gets an answer.
       if (REMOVABLE.has(screen.name)) setNotice("Nothing saved here yet.");
       return;
     }
@@ -681,7 +628,6 @@ export function Setup({
   };
   useInput(handleSetupInput, { isActive: !TYPING.has(screen.name) && isRawModeSupported === true });
 
-  /** How many selectable rows the current screen shows. */
   function rowCount(): number {
     switch (screen.name) {
       case "hub":
@@ -691,8 +637,8 @@ export function Setup({
       case "agents":
         return existingAgents.length + MODEL_GUIDANCE.length + 2;
       case "criteria":
-        // A manual stage consults no requirements, so it offers none:
-        // only the way back.
+        // A manual stage consults no requirements, so it offers only the way
+        // back.
         return isAutomatic(screen.stageId)
           ? criteriaOf(screen.stageId).length + CRITERION_KINDS.length + 1
           : 1;
@@ -965,7 +911,6 @@ export function Setup({
       );
     }
 
-    // Typing screens each own the keyboard while they are up.
     if (loading)
       return (
         <Box flexDirection="column">
@@ -984,10 +929,8 @@ export function Setup({
               ? [{ id: "name", label: "Project name (optional)", placeholder: "Use the repository name" }]
               : []),
             { id: "path", label: `Repository path on ${pathLocation}`, value: screen.value, required: true },
-            // Optional because the checkout usually knows: the server
-            // reads origin/HEAD, then main or master. Asked here because
-            // a guess of main is what broke repositories whose trunk is
-            // master, and a team that works off develop has to say so.
+            // Optional: the server reads origin/HEAD, then main or master. A
+            // team on another trunk has to say so.
             { id: "branch", label: "Base branch (optional)", placeholder: "Use the repository's default" },
           ]}
           description="Choose the Git checkout agents will use. Cards start from the base branch and open pull requests against it."
@@ -1279,8 +1222,7 @@ export function Setup({
                 void act(`Renamed to ${trimmed}`, () =>
                   client.updateStage(screen.stageId, { name: trimmed }),
                 ).then(
-                  // Leaving on failure would clear the error and make a
-                  // failed rename look like it just did not stick.
+                  // Stay on failure: leaving would clear the error.
                   (ok) => {
                     if (ok) go({ name: "stageDetails", stageId: screen.stageId });
                   },
@@ -1465,9 +1407,8 @@ export function Setup({
           onSubmit={async ({ branch = "", setup = "", test = "" }) => {
             if (!project) throw new Error("Choose a project first.");
             const resolved = resolveRepositoryCommands({ setupCommand: setup, testCommand: test });
-            // Sent only when it changed, so saving a command does not
-            // re-check a branch nobody touched. Cleared, it is sent blank,
-            // which asks the checkout for its default again.
+            // Sent only when changed. Cleared, it is sent blank, which asks
+            // the checkout for its default.
             const nextBranch = branch.trim();
             await client.updateRepository(project.id, screen.repoId, {
               setupCommand: resolved.setupCommand,
@@ -1576,9 +1517,8 @@ export function Setup({
                 key={profile.id}
                 selected={i === index}
                 label={profile.name}
-                // The skill is the difference between two agents on the
-                // same tool and model, and it was set here but readable
-                // nowhere: the row that hid it is the row that needs it.
+                // The skill is what tells apart two agents on the same tool
+                // and model.
                 status={`${profile.cli} ${profile.model}${
                   profile.skill ? ` · prompt: ${skillPreview(profile.skill)}` : " · no prompt"
                 }`}
@@ -1592,9 +1532,8 @@ export function Setup({
                   key={tool.cli}
                   selected={existingAgents.length + i === index}
                   label={`Add ${tool.label}`}
-                  // Said on the row that offers it, so a tool this machine
-                  // cannot start is visible before it is picked rather
-                  // than when a queued run fails.
+                  // A tool this machine cannot start is marked before it is
+                  // picked.
                   status={missing ? `${tool.defaultModel} · not installed` : tool.defaultModel}
                 />
               );
@@ -1628,9 +1567,7 @@ export function Setup({
     if (screen.name === "criteria") {
       const stage = stages.find((s) => s.id === screen.stageId);
       const current = criteriaOf(screen.stageId);
-      // Requirements belong to automatic stages: a manual one consults
-      // none of them, so offering the list here would be adding rows
-      // that quietly do nothing.
+      // A manual stage consults no requirements, so the list is not offered.
       if (!isAutomatic(screen.stageId)) {
         return (
           <Frame
@@ -1956,7 +1893,6 @@ export function SettingsRows({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The hub line for sharing this machine's agent logins. */
 function agentLoginStatus(
   m: MachineSettings | null,
   logins: { label: string; signedIn: boolean }[],
@@ -1970,11 +1906,7 @@ function agentLoginStatus(
   return `${m.shareAgentAuth ? "sharing on" : "sharing off"}, ${who}`;
 }
 
-/**
- * The hub line for the provider keys row. A count alone ("3 saved")
- * answers the wrong question: what someone wants to know before a run
- * is whether the provider their model needs is paid for.
- */
+/** The hub line for provider keys: which providers are paid for, not a count. */
 function providerKeyStatus(hints: Record<string, string>): string {
   const set = PROVIDER_KEYS.filter((provider) => hints[provider.name]);
   if (set.length === 0) return `none saved, ${PROVIDER_KEYS.length} providers to choose from`;
@@ -1982,24 +1914,16 @@ function providerKeyStatus(hints: Record<string, string>): string {
   return `${set.map((provider) => provider.label).join(", ")} set${missing ? ` · ${missing} not set` : ""}`;
 }
 
-/** How a tool is named to a person, falling back to its own id. */
 function toolLabel(cli: string): string {
   return MODEL_GUIDANCE.find((tool) => tool.cli === cli)?.label ?? cli;
 }
 
-/**
- * Which coding tools are signed in on this machine.
- *
- * Asked here rather than of the server, because with a remote server
- * the server's answer describes the wrong computer: the runs happen
- * here. Claude and Cursor use the same token reader as execution.
- * For other tools, directory presence is only a configuration hint.
- */
+/** Tools signed in on this machine. For most a config directory is only a hint. */
 async function localLogins(): Promise<{ cli: string; label: string; signedIn: boolean; detail: string }[]> {
   const rows = await Promise.all(
     MODEL_GUIDANCE.map(async (tool) => {
-      // A TUI and agent package from different builds can disagree on a
-      // newly added CLI. Login status is optional; it must not stop setup.
+      // A TUI and agent package from different builds can disagree on a new
+      // CLI. Login status is optional and must not stop setup.
       let adapter: ReturnType<typeof getAdapter>;
       try {
         adapter = getAdapter(tool.cli as AgentCli);
@@ -2087,12 +2011,10 @@ export function Row({
   );
 }
 
-/** The models a tool can run on one provider. */
 function modelsFor(cli: AgentCli, providerId: string) {
   return providersForCli(cli).find((p) => p.id === providerId)?.models ?? [];
 }
 
-/** Says what is wrong with a path, or null when it can be used. */
 function pathProblem(dir: string): string | null {
   if (!fs.existsSync(dir)) return `${dir} does not exist`;
   if (!fs.statSync(dir).isDirectory()) return `${dir} is not a directory`;

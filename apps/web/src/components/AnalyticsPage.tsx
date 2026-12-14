@@ -26,26 +26,10 @@ import { useToast } from "./Toasts.js";
 import { AnalyticsPageSkeleton } from "./Skeleton.js";
 
 /**
- * How the board moved over a window: cards created, moved between
- * stages and completed, the agent runs behind them, and what those
- * runs reported spending.
- *
- * Lives in the board chrome the way Sessions does: the chip in the
- * topbar is the way in, and the project picker still chooses whose
- * board this is. One window scopes everything on the page, chosen
- * once above the figures, so no two numbers here disagree about the
- * period they cover. It opens on the last month. The figures carry
- * no explanatory copy: each tile's note and the window line beside
- * the picker say what is being counted, and the rest has to be
- * obvious from its label. A phone gets the same page with shorter
- * labels where the long ones would wrap (`analytics-wide` and
- * `analytics-narrow`, one of which is always display: none, so a
- * screen reader hears only the one shown).
- *
- * The page reads its figures once per window choice and holds no
- * live connection: it is a report, not a board, and the board stream
- * the Spend page used to listen to is not reopened here. Choosing a
- * window again, or reloading, is how the figures are refreshed.
+ * How the board moved over a window: cards created, moved and completed, the
+ * runs behind them, and their reported spend. One window scopes every figure.
+ * Read once per window choice, with no live connection. `analytics-wide` and
+ * `analytics-narrow` hold long and short labels, one always display: none.
  */
 export function AnalyticsPage({ client, projectId }: { client: BentoClient; projectId: string | null }) {
   const toast = useToast();
@@ -138,10 +122,6 @@ export function AnalyticsPage({ client, projectId }: { client: BentoClient; proj
   );
 }
 
-/**
- * Which series the chart shows. A phone shows a label's short form
- * where the long one would wrap; the button keeps its full name.
- */
 export function SeriesPicker({ series, onChange }: { series: Series; onChange: (next: Series) => void }) {
   return (
     <div className="analytics-segmented analytics-series" role="group" aria-label="Series">
@@ -160,10 +140,6 @@ export function SeriesPicker({ series, onChange }: { series: Series; onChange: (
   );
 }
 
-/**
- * Text with a shorter form for a phone. Without a short form it is
- * just the text.
- */
 function Narrowable({ wide, narrow }: { wide: string; narrow?: string }) {
   if (!narrow || narrow === wide) return <>{wide}</>;
   return (
@@ -174,12 +150,7 @@ function Narrowable({ wide, narrow }: { wide: string; narrow?: string }) {
   );
 }
 
-/**
- * The window, chosen once for the whole page. Presets first, because
- * they are what almost everybody wants; Custom opens two date fields
- * that ask for nothing until both hold a day, and then apply at once.
- * The dates the figures cover sit at the end of the same row.
- */
+/** Presets, or Custom, which applies once both dates are set. */
 function WindowPicker({
   choice,
   onChange,
@@ -247,11 +218,7 @@ function WindowPicker({
   );
 }
 
-/**
- * The headline figures, each against the previous window of the same
- * length (`days`). Only the delta's good direction is colored: more
- * completions is good, and a change in anything else is just a change.
- */
+/** Each figure against the previous window of the same length (`days`). */
 export function Tiles({ totals, previous, days }: { totals: AnalyticsTotals; previous: AnalyticsTotals; days: number }) {
   const { reporting, silent } = spendReportingTools();
   const completed = describeDelta(totals.cardsCompleted, previous.cardsCompleted, days);
@@ -340,19 +307,13 @@ function chartHeadline(data: ProjectAnalytics, series: Series): string {
   return `${total} ${noun}, ${bucketPhrase(data.window.bucketUnit)}.`;
 }
 
-/**
- * One column per bucket, the brand hue carrying the one series shown.
- * While a new window loads, the old chart stays up at reduced opacity
- * rather than collapsing into a skeleton.
- */
 function Chart({ data, series }: { data: ProjectAnalytics; series: Series }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const buckets = data.buckets;
   const unit = data.window.bucketUnit;
   const values = buckets.map((b) => b[series]);
   const scale = chartScale(Math.max(0, ...values));
-  // Quarter day bars are labeled at each midnight, so the axis names
-  // days rather than the same hour three times over.
+  // Quarter day bars are labeled at each midnight, so the axis names days.
   const labeled = new Set(
     unit === "6h"
       ? buckets.flatMap((b, i) => (new Date(b.start).getUTCHours() === 0 ? [i] : []))
@@ -418,11 +379,6 @@ function Chart({ data, series }: { data: ProjectAnalytics; series: Series }) {
   );
 }
 
-/**
- * Every stage of the pipeline, with how many cards entered it in the
- * window and how many sit in it now. Done is the last row, counted the
- * way the tile counts completions.
- */
 export function StageFlow({ rows }: { rows: ProjectAnalytics["byStage"] }) {
   const max = Math.max(1, ...rows.map((r) => r.movesIn));
   return (
@@ -450,11 +406,7 @@ export function StageFlow({ rows }: { rows: ProjectAnalytics["byStage"] }) {
   );
 }
 
-/**
- * The cards worked in the window, one row each, ranked by what they
- * cost. A card with no run and no move in the window is not a row:
- * the board lists idle cards, and this page is about what happened.
- */
+/** Cards with a run or a move in the window, ranked by cost. */
 function SpendByCard({
   rows,
   sort,
@@ -527,14 +479,7 @@ function SpendByCard({
   );
 }
 
-/**
- * The swarms with a run in the window, grouped as swarms: nobody wants
- * to read forty rows to find out what one swarm cost. Only the
- * measured cost of those runs is here; a swarm's estimated and
- * notional tiers are totals for its whole life and live on its own
- * page. Absent rather than empty when there are none: a heading over
- * nothing is a feature advertising itself.
- */
+/** Swarms with a run in the window: measured cost of those runs only. */
 export function SwarmTable({ rows }: { rows: ProjectAnalytics["bySwarm"] }) {
   if (rows.length === 0) return null;
   return (
@@ -562,8 +507,7 @@ export function SwarmTable({ rows }: { rows: ProjectAnalytics["bySwarm"] }) {
             {rows.map((row) => (
               <tr key={row.swarmId}>
                 <td>
-                  {/* The console reads the board from `board`; `mode` is
-                      a parameter nothing has ever read. */}
+                  {/* The console reads the board from `board`. */}
                   <a className="spend-card-link" href={`/?board=swarms&swarm=${row.swarmId}`} title="Open this swarm">
                     {row.title}
                   </a>
@@ -580,12 +524,7 @@ export function SwarmTable({ rows }: { rows: ProjectAnalytics["bySwarm"] }) {
   );
 }
 
-/**
- * A total as the row shape the spend column formats, so the tile, the
- * card table and the swarm table print the same dollars the same way.
- * sum() skips nulls, so a total whose every run reported nothing is
- * "Not reported", never $0.00.
- */
+/** sum() skips nulls, so nothing reported is "Not reported", never $0.00. */
 function spendRow(total: { runs: number; runsWithoutCost: number } & ({ spendUsd: number } | { costUsd: number | null })) {
   const usd = "spendUsd" in total ? total.spendUsd : total.costUsd;
   return {

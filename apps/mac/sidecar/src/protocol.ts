@@ -7,9 +7,8 @@ export type SidecarEvent =
   | { event: "stopped"; code: number };
 
 /**
- * Takes stdout for the protocol and points everything else that would
- * write there (console.log, a library's process.stdout.write) at stderr.
- * Call before anything else logs.
+ * Takes stdout for the protocol and points everything else that would write
+ * there at stderr. Call before anything logs.
  */
 export function claimStdout(): (event: SidecarEvent) => void {
   const write = process.stdout.write.bind(process.stdout);

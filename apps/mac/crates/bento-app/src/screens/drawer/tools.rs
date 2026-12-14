@@ -1,6 +1,6 @@
-//! One tool call as a person reads it, after the console's `tool-activity.ts`: what it did in
-//! a phrase, its input and output as text, and whether it failed. Every adapter's native line
-//! is read, so old transcripts read the same as new ones.
+//! One tool call as a person reads it, after the console's
+//! `tool-activity.ts`. Every adapter's native line is read, so old
+//! transcripts read the same as new ones.
 
 use serde_json::{Map, Value};
 
@@ -11,7 +11,6 @@ pub struct ToolCall {
     pub summary: String,
     pub input: String,
     pub output: String,
-    /// The tool's end arrived.
     pub done: bool,
     pub failed: bool,
     pub has_input: bool,
@@ -50,7 +49,6 @@ fn first<'a>(values: &[&'a Value]) -> &'a Value {
     values.iter().copied().find(|v| !v.is_null()).unwrap_or(&NULL)
 }
 
-/// The first non-empty string among `values`.
 fn string(values: &[&Value]) -> Option<String> {
     values.iter().find_map(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
 }

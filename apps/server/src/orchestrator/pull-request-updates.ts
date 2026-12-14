@@ -3,13 +3,8 @@ import { pullRequestUpdates } from "@bento/db";
 import type { Db } from "@bento/db";
 import { fitPullRequestBody, parseRepoUrl, pullRequestMarker, type GitHubPublisher } from "@bento/github";
 
-/**
- * A pull request an update can be applied to. Both the publish step
- * (a PublishedPullRequest) and the card tools (a FeaturePullRequestTarget
- * with a number) fit this shape.
- */
 export interface PullRequestUpdateTarget {
-  /** The repository's name in the project; null for a hand-linked pull request. */
+  /** The repository's name in the project. Null for a hand-linked pull request. */
   name: string | null;
   repoUrl: string;
   prNumber: number;
@@ -17,42 +12,25 @@ export interface PullRequestUpdateTarget {
 }
 
 export interface ApplyPullRequestUpdatesResult {
-  /** Pull requests whose title or description changed. */
   updated: number;
-  /** Comments posted. */
   commented: number;
-  /** Ids of the rows that reached their pull request and are now marked applied. */
+  /** Ids of the rows marked applied. */
   appliedIds: string[];
-  /** One line per pull request that could not be written to. */
   failures: string[];
 }
 
 /**
- * Writes what the card's agents asked for onto its pull requests.
- *
- * Only rows written for this branch are read: a card that merged one
- * pull request and moved to a new branch must not carry the old
- * description onto the new one. Pending rows are read oldest first,
- * so of two descriptions the later one wins, and a title from one row
- * survives a body-only row after it. Each pull request gets at most
- * one update call. Comments are posted once each, checked by their
- * marker first, so a crash between posting and marking cannot post
- * the same comment twice.
- *
- * A row names one repository, and is marked applied once it has
- * reached that repository's pull request. A row for a repository that
- * did not publish this time stays pending for the next publish, and so
- * does everything on a pull request GitHub refused, which is reported
- * rather than thrown: the branch is pushed and the pull request is
- * open, and a description that did not land is not a reason to fail
- * the run that did the work.
+ * Writes what the card's agents asked for onto its pull requests. Only this
+ * branch's rows, oldest first, so the later description wins. Comments are
+ * checked by marker before posting, so a crash cannot post one twice.
+ * Unapplied rows stay pending, and refusals are reported, not thrown.
  */
 export async function applyPendingPullRequestUpdates(
   db: Db,
   publisher: GitHubPublisher,
   input: {
     featureId: string;
-    /** The branch the targets were opened from; rows for other branches are left alone. */
+    /** Rows for other branches are left alone. */
     branch: string;
     targets: PullRequestUpdateTarget[];
     say?: (text: string) => Promise<void>;

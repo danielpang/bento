@@ -5,25 +5,10 @@ import type { AppContext } from "../context.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 
 /**
- * Run-scoped gateway tokens: the only credential a sandbox ever holds.
- *
- * One token per run serves both doors into Bento: the MCP gateway, for
- * the servers the grant pins, and the model proxy, for the provider
- * keys it names (model_credentials), which in multi mode the sandbox
- * holds this token in place of.
- *
- * The raw token exists outside this database: the harness config
- * files written into the run's sandbox (or, for fx, the
- * BENTO_MCP_GRANT process environment that file names, because fx
- * rejects a literal Authorization header), the provider key variables
- * of a proxied run's environment, and the headers of gateway and
- * proxy requests. The row keeps its sha256, so a
- * database read yields nothing replayable. A token serves only while
- * its run is queued, starting or running (resolveGrant reads the run's
- * status in the same query), so it dies the moment its run ends by any
- * path, including the ones that close a run with a bare update and
- * never call revokeRunGrant. Revocation on the terminal paths is the
- * record of that, and the TTL the backstop.
+ * Run-scoped gateway tokens, the only credential a sandbox holds. One token
+ * serves the MCP gateway and the model proxy. Only the sha256 is stored. A
+ * token serves only while its run is queued, starting or running
+ * (resolveGrant), so it dies however the run ends.
  */
 
 const TOKEN_PREFIX = "bmg_";
@@ -33,11 +18,9 @@ export function hashGrantToken(raw: string): string {
 }
 
 /**
- * Mints (or re-mints) the grant for a run. An upsert on run_id, never a
- * bare insert: executeRun legitimately runs more than once for the same
- * run after a crash or a pg-boss re-queue, and the second attempt must
- * replace the token rather than die on the unique index. The old token
- * dies naturally because only the new hash matches.
+ * Mints or re-mints a run's grant. An upsert on run_id: executeRun can run
+ * twice for one run (a crash, a pg-boss re-queue), and the new token must
+ * replace the old.
  */
 export async function mintRunGrant(
   ctx: AppContext,
@@ -46,19 +29,11 @@ export async function mintRunGrant(
     organizationId: string | null;
     actingUserId: string | null;
     serverIds: string[];
-    /**
-     * The stored secrets the model proxy may use for this run: the keys
-     * the sandbox holds this token in place of, and a saved base URL
-     * the run would have used. Empty when nothing is proxied.
-     */
+    /** The stored secrets the model proxy may use for this run. */
     modelCredentials?: string[];
     /**
-     * The swarm this run works for, copied onto the grant at mint.
-     *
-     * Bento's own swarm tools authorize per call against the run, and
-     * this is the second half of that check: a grant that names a swarm
-     * cannot be used on a run that has since been repointed at another
-     * one. Null for a card's run, which has no swarm.
+     * The run's swarm, copied at mint and checked per call, so the grant
+     * cannot follow a run repointed at another swarm.
      */
     swarmId?: string | null;
     ttlMs: number;
@@ -88,8 +63,7 @@ export async function mintRunGrant(
         swarmId: input.swarmId ?? null,
         expiresAt,
         revokedAt: null,
-        // A new life of the run: a proxy failure in the last one is
-        // not this one's.
+        // A proxy failure in the run's last life is not this one's.
         proxyFailedAt: null,
       },
     });
@@ -97,15 +71,9 @@ export async function mintRunGrant(
 }
 
 /**
- * Pins the MCP servers a run attached onto the grant it already holds.
- *
- * A run whose model keys are proxied minted its grant before its MCP
- * servers were known, and its sandbox already carries that token in
- * the provider key variables. Minting again would replace the token
- * those variables hold, so the servers join the existing row instead.
- * An empty list detaches every server and leaves the proxy working,
- * which is what a failed config write needs: revoking would take the
- * model with it.
+ * Pins a run's MCP servers onto its existing grant. Never re-mint: the
+ * sandbox already holds the token. An empty list detaches the servers and
+ * keeps the proxy.
  */
 export async function setRunGrantServers(ctx: AppContext, runId: string, serverIds: string[]): Promise<void> {
   await ctx.db.update(mcpRunGrants).set({ serverIds }).where(eq(mcpRunGrants.runId, runId));
@@ -119,17 +87,15 @@ export async function revokeRunGrant(ctx: AppContext, runId: string): Promise<vo
       .set({ revokedAt: new Date() })
       .where(eq(mcpRunGrants.runId, runId));
   } catch (err) {
-    // Revocation must never take the run's own close with it; the TTL
-    // is the backstop.
+    // Revocation must never fail the run's own close; the TTL is the
+    // backstop.
     console.error(`could not revoke the MCP grant for run ${runId}:`, err);
   }
 }
 
 /**
- * Reattach after a restart: the sandbox still holds the config files
- * with the original token, so the row is extended rather than
- * re-minted. A grant revoked or expired during the outage stays dead;
- * the run's tools answer 404 for the remainder, which is honest.
+ * Reattach: the sandbox holds the original token, so the row is extended,
+ * never re-minted. A revoked or expired grant stays dead.
  */
 export async function extendRunGrant(ctx: AppContext, runId: string, ttlMs: number): Promise<void> {
   await ctx.db
@@ -138,7 +104,6 @@ export async function extendRunGrant(ctx: AppContext, runId: string, ttlMs: numb
     .where(and(eq(mcpRunGrants.runId, runId), sql`${mcpRunGrants.revokedAt} is null`));
 }
 
-/** True when the run still has a grant row, whatever its state. */
 export async function runGrantExists(ctx: AppContext, runId: string): Promise<boolean> {
   const [row] = await ctx.db
     .select({ id: mcpRunGrants.id })
@@ -148,12 +113,7 @@ export async function runGrantExists(ctx: AppContext, runId: string): Promise<bo
   return Boolean(row);
 }
 
-/**
- * What a run's live grant is for: the MCP servers it pins and the
- * provider keys the model proxy carries. Null when the run has no grant
- * or it was revoked. The reattach path extends a grant that serves
- * either, because the sandbox holds its token for both.
- */
+/** What a run's live grant covers (MCP servers, proxied keys), or null without one. */
 export async function runGrantUses(
   ctx: AppContext,
   runId: string,
@@ -174,13 +134,7 @@ export async function runGrantUses(
   };
 }
 
-/**
- * Records that the model proxy itself failed one of this grant's
- * requests (Bento's own failure: a lookup, a decryption, its own code,
- * never a provider it could not reach). Best effort: the request is
- * already being answered with the proxy's own error, and a stamp that
- * cannot be written must not turn that into something else.
- */
+/** Records that the model proxy itself failed a request. Best effort. */
 export async function markModelProxyFailed(ctx: AppContext, grantId: string): Promise<void> {
   try {
     await ctx.db.update(mcpRunGrants).set({ proxyFailedAt: new Date() }).where(eq(mcpRunGrants.id, grantId));
@@ -190,13 +144,8 @@ export async function markModelProxyFailed(ctx: AppContext, grantId: string): Pr
 }
 
 /**
- * Clears the failure stamp once the proxy has carried a request of this
- * grant's to the provider again. A stamp means the run's model calls
- * were failing on Bento when it ended; one early failure the agent
- * retried past says nothing about why the run later failed, and must
- * not waive the bill for a failure of the work's own. Only a stamp
- * older than the request that succeeded is cleared, so a failure that
- * landed while it was in flight stands. Best effort, like the stamp.
+ * Clears the failure stamp once a later request reaches the provider. Only a
+ * stamp older than that request is cleared. Best effort.
  */
 export async function clearModelProxyFailure(ctx: AppContext, grantId: string, before: Date): Promise<void> {
   try {
@@ -210,11 +159,8 @@ export async function clearModelProxyFailure(ctx: AppContext, grantId: string, b
 }
 
 /**
- * Whether the model proxy's last word on this run's model calls was a
- * failure of its own. A run that then failed failed on Bento, whatever
- * the agent made of the error it was handed, so it is not billed. Read
- * from the grant, which records what the proxy did, never from the
- * run's error text.
+ * Whether the proxy's last word was its own failure, so a failed run is not
+ * billed. Read from the grant, never from the run's error text.
  */
 export async function runHadModelProxyFailure(ctx: AppContext, runId: string): Promise<boolean> {
   const [row] = await ctx.db
@@ -225,25 +171,14 @@ export async function runHadModelProxyFailure(ctx: AppContext, runId: string): P
   return Boolean(row?.proxyFailedAt);
 }
 
-/**
- * Whether a run actually attached MCP servers: a grant that is not
- * revoked and pins at least one server. The resume path keys the MCP
- * flags off this, so a run that minted no grant (nothing attached) or
- * had its grant revoked (a failed config write) does not gain
- * --mcp-config on reattach that its first life never had.
- */
+/** Whether the run has a live grant pinning a server (the resume path's MCP flags). */
 export async function runHasActiveMcp(ctx: AppContext, runId: string): Promise<boolean> {
   return (await runGrantServerIds(ctx, runId)).length > 0;
 }
 
 /**
- * Which servers a live grant pins, or nothing.
- *
- * The resume path needs more than a yes or no: which servers were
- * attached decides not only the MCP flags but what the run's prompt
- * claimed it could do. A grant minted before Bento's own tools existed
- * pins only real servers, and a resumed run of it must not be told it
- * can split its card.
+ * The servers a live grant pins. The resume path uses it for the MCP flags
+ * and for what the prompt may claim.
  */
 export async function runGrantServerIds(ctx: AppContext, runId: string): Promise<string[]> {
   const [row] = await ctx.db
@@ -255,7 +190,7 @@ export async function runGrantServerIds(ctx: AppContext, runId: string): Promise
   return row.serverIds;
 }
 
-/** Sweep: expired rows are audit noise after a week. */
+/** Sweep: deletes rows expired for more than a week. */
 export async function sweepExpiredGrants(ctx: AppContext): Promise<void> {
   const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60_000);
   await ctx.db.delete(mcpRunGrants).where(lt(mcpRunGrants.expiresAt, cutoff));
@@ -267,28 +202,17 @@ export interface ResolvedGrant {
   organizationId: string | null;
   actingUserId: string | null;
   serverIds: string[];
-  /** The stored secrets the model proxy may use for this run. */
   modelCredentials: string[];
-  /** The swarm this grant was minted for; null for a card's run. */
   swarmId: string | null;
   /** When the grant stops serving, whatever its run does. */
   expiresAt: Date;
-  /** Whether the model proxy's failure stamp is set (see markModelProxyFailed). */
   proxyFailed: boolean;
 }
 
 /**
- * The gateway's and the model proxy's authentication: one indexed read
- * by token hash, joined to the run. Every refusal is the same null, so
- * a probe cannot tell missing from revoked from expired from a run
- * that is over.
- *
- * The run's status is read in the same query, and a grant serves only
- * while its run is queued, starting or running. Several paths close a
- * run with a bare update (a cancel route, a swarm stopping, a stage
- * agent switched) and never revoke its grant; this one check covers
- * every one of them, and any written later. A run adopted or reattached
- * after a restart is still running, so its token keeps working.
+ * Authenticates the gateway and the model proxy by token hash. Every refusal
+ * is the same null. A grant serves only while its run is queued, starting or
+ * running, which covers every path that ends a run without revoking.
  */
 export async function resolveGrant(ctx: AppContext, rawToken: string): Promise<ResolvedGrant | null> {
   if (!rawToken.startsWith(TOKEN_PREFIX)) return null;
@@ -315,10 +239,7 @@ export async function resolveGrant(ctx: AppContext, rawToken: string): Promise<R
   };
 }
 
-/**
- * Usage is visible without costing a write per request: the counter
- * flushes at most every few seconds per grant.
- */
+/** Usage counters flush at most once per interval per grant. */
 const USAGE_FLUSH_MS = 5_000;
 const pendingUsage = new Map<string, { count: number; timer: NodeJS.Timeout }>();
 

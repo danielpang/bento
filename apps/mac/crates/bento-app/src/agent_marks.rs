@@ -1,5 +1,5 @@
-//! The mark of each coding agent (harness): its own mark, or its maker's where it has none of its own
-//! (the catalog's provider marks). A harness with neither falls back to letters.
+//! The mark of each coding agent (harness): its own, or its maker's from the
+//! catalog. A harness with neither falls back to letters.
 
 use rune::Icon;
 
@@ -8,15 +8,13 @@ static CODEX: Icon = Icon { name: "bento-agent-codex", view: 40.0, body: r#"<pat
 // Cursor wears xAI's mark (the catalog's xai logo).
 static CURSOR: Icon = Icon { name: "bento-agent-cursor", view: 40.0, body: r#"<path d="M12.4579 15.6036L26.1529 35H20.0656L6.37059 15.6036H12.4579ZM12.4524 26.3764L15.4974 30.6909L12.4551 35H6.36377L12.4524 26.3764ZM33.6365 7.15727V35H28.647V14.2236L33.6365 7.15727ZM33.6365 5L20.0656 24.2205L17.0206 19.9073L27.5451 5H33.6365Z" fill="currentColor"/>"# };
 static DSH: Icon = Icon { name: "bento-agent-dsh", view: 24.0, body: r#"<path fill="currentColor" d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/>"# };
-// OpenCode's square mark (its brand kit's opencode-logo-*-square.svg), in one ink: the frame,
-// and the block inside it at the lighter weight the kit gives it.
+// OpenCode's square mark from its brand kit, in one ink.
 static OPENCODE: Icon = Icon { name: "bento-agent-opencode", view: 300.0, body: r#"<path d="M210 240H90V120H210V240Z" fill="currentColor" fill-opacity="0.4"/><path d="M210 60H90V240H210V60ZM270 300H30V0H270V300Z" fill="currentColor"/>"# };
 // pi's mark: the four by four pixel grid its own CLI draws at startup (pi-logo.ts), in one ink.
 static PI: Icon = Icon { name: "bento-agent-pi", view: 16.0, body: r#"<path d="M0 0H12V4H0ZM0 4H4V16H0ZM8 4H12V8H8ZM4 8H8V12H4ZM12 8H16V16H12Z" fill="currentColor"/>"# };
 // Antigravity is Google's, and wears the catalog's Google mark.
 static ANTIGRAVITY: Icon = Icon { name: "bento-agent-antigravity", view: 40.0, body: r#"<path d="M37 20.034C27.8809 20.5837 20.5808 27.8809 20.0326 37H19.966C19.4163 27.8809 12.1177 20.5837 3 20.034V19.9674C12.1191 19.4163 19.4163 12.1191 19.966 3H20.0326C20.5822 12.1191 27.8809 19.4163 37 19.9674V20.034Z" fill="currentColor"/>"# };
 
-/// The logo for `cli`, or None when Bento carries no mark for its maker.
 pub fn mark(cli: &str) -> Option<&'static Icon> {
     match cli {
         "claude-code" => Some(&CLAUDE_CODE),
@@ -30,7 +28,6 @@ pub fn mark(cli: &str) -> Option<&'static Icon> {
     }
 }
 
-/// Two letters for a harness without a mark.
 pub fn letters(cli: &str) -> &'static str {
     match cli {
         "pool" => "Po",

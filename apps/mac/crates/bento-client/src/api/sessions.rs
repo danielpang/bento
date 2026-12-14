@@ -1,5 +1,5 @@
-//! The Sessions page: every conversation in a project, starting one without a stage, and what
-//! a card's agents have committed.
+//! The Sessions page: a project's conversations, starting one without a
+//! stage, and what a card's agents committed.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -100,7 +100,6 @@ pub struct RepositoryChanges {
     pub truncated: bool,
 }
 
-/// What the card's agents have committed so far, per repository.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureChanges {

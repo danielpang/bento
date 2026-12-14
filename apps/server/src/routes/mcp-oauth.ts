@@ -32,11 +32,9 @@ import {
 } from "../mcp/oauth-as.js";
 
 /**
- * Public OAuth endpoints for Bento as an MCP server: dynamic client
- * registration, the authorize redirect, and the token exchange.
- * Callers are Claude, Cursor, and other MCP hosts, not a signed-in
- * session, so this sits outside actor and tenant middleware and runs
- * on the owner pool.
+ * Public OAuth endpoints for Bento as an MCP server: client registration,
+ * authorize, token exchange. Callers are MCP hosts, not a session, so this
+ * sits outside actor and tenant middleware, on the owner pool.
  */
 export function mcpOAuthPublicRoutes(ctx: AppContext) {
   const routes = new Hono();
@@ -169,13 +167,9 @@ async function exchangeCode(ctx: AppContext, c: Context, params: Record<string, 
   }
 
   /**
-   * The code is spent here, and the delete is what decides the winner.
-   * Reading the row and then deleting it in a later statement let two
-   * concurrent exchanges both pass the read before either delete
-   * landed, and both were handed the same token pair: the replay a
-   * single-use code exists to prevent. Deleting by id and requiring a
-   * row back means the loser of that race is told invalid_grant, and
-   * the sequential e2e assertion could never have caught it.
+   * The code is spent by this delete, which must return a row: of two
+   * concurrent exchanges the loser gets invalid_grant. Never read first and
+   * delete later.
    */
   const consumed = await ctx.db.delete(mcpOAuthCodes).where(eq(mcpOAuthCodes.id, row.id)).returning({
     id: mcpOAuthCodes.id,
@@ -205,8 +199,8 @@ async function refreshGrant(ctx: AppContext, c: Context, params: Record<string, 
     return c.json({ error: "invalid_grant" }, 400);
   }
 
-  // Rotate both tokens. The client stores the new pair; the member
-  // does not sign in again. Disconnect is still what ends the grant.
+  // Rotate both tokens. The member does not sign in again; disconnect is what
+  // ends the grant.
   const access = mintConnectionToken();
   const nextRefresh = mintRefreshToken();
   await ctx.db
@@ -268,12 +262,9 @@ const consentBody = z.object({
 const denyBody = z.object({ request: z.string().uuid() });
 
 /**
- * The signed-in consent page. Creating the connection is the same act
- * as Settings → New token, with the client name as the default label.
- * Mounted on the actor and tenant path so membership is re-read. The
- * connection row and the authorization code are written on the owner
- * pool: bento_user has no INSERT on codes, and the code's foreign key
- * must see the connection on the same connection.
+ * The signed-in consent page, on the actor and tenant path so membership is
+ * re-read. Connection and code are written on the owner pool: bento_user has
+ * no INSERT on codes, and the code's foreign key must see the connection.
  */
 export function mcpOAuthConsentRoutes(ctx: AppContext) {
   const routes = new Hono();
@@ -342,10 +333,9 @@ export function mcpOAuthConsentRoutes(ctx: AppContext) {
     const refreshToken = mintRefreshToken();
     const code = mintAuthorizationCode();
 
-    // Connection and code go on the owner pool together. The code
-    // insert cannot use the tenant transaction: bento_user has no
-    // INSERT on mcp_oauth_codes, and a second connection cannot see
-    // a row that transaction has not committed.
+    // Both on the owner pool: bento_user has no INSERT on mcp_oauth_codes,
+    // and a second connection cannot see an uncommitted tenant transaction's
+    // row.
     const [connection] = await ctx.db.transaction(async (tx) => {
       const [row] = await tx
         .insert(mcpConnections)

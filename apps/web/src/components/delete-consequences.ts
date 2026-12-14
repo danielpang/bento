@@ -1,20 +1,7 @@
 import type { AgentRun, Feature, FeaturePullRequest } from "@bento/api-client";
 import { isSpendRun } from "@bento/core";
 
-/**
- * What goes with the card, and what does not.
- *
- * Built from clauses so it only ever claims what is true. The one it
- * exists for is the pull request: the most predictable wrong belief
- * about a delete button on a card is that it takes the code with it,
- * and both directions of that belief lose something. Somebody who
- * thinks their branch goes loses work they still have; somebody who
- * thinks GitHub is tidied leaves a pull request open and forgotten.
- *
- * Lives outside the drawer so the copy can be tested without loading
- * the drawer's dialogs, which pull in the auth client and need a
- * browser.
- */
+/** What a delete takes and leaves, built from clauses so every claim is true. */
 export function deleteConsequences(
   feature: Pick<Feature, "branchName">,
   runs: AgentRun[],
@@ -28,8 +15,6 @@ export function deleteConsequences(
   const measured = finished.filter((r) => r.costUsd !== null && r.costUsd !== undefined);
   const total = measured.reduce((sum, r) => sum + Number(r.costUsd), 0);
 
-  // "Its 1 run goes with it" reads badly enough to be worth its own
-  // wording.
   const going =
     runs.length === 1
       ? "Its single run goes with it, transcript and recorded spend included"

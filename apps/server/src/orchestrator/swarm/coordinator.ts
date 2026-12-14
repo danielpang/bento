@@ -50,63 +50,19 @@ import { ownershipOf, RUN_LEASE_MS } from "../run-ownership.js";
 import { isUsageLimitError, MAX_USAGE_LIMIT_WAITS, usageLimitResetsAt } from "../usage-limit.js";
 
 /**
- * The swarm's reconciler: one function, run behind one queue, that
- * takes a swarm from whatever state it is in to the state its rows
- * imply.
- *
- * It is a reconciler rather than a sequence of callbacks on purpose.
- * Everything that happens in a swarm (a worker finishing, a person
- * answering a question, a budget running out, a server restarting
- * mid landing) ends the same way: enqueue a tick and let it read the
- * rows. Nothing has to remember to also update the parent's status, or
- * to start the next worker, because no caller is responsible for that
- * at all.
- *
- * Five steps, in this order, inside one transaction:
- *
- * 1. Roll status and cost up the tree, leaves to root.
- * 2. Fold everything the planner has not heard yet into one wake
- *    message, and start the planner with it.
- * 3. Spawn workers on ready leaves, up to the swarm's ceiling.
- * 4. Advance the landing queue.
- * 5. Recompute the swarm's own status.
- *
- * The order is the content. Rolling up first means every later step
- * reads a tree that already agrees with itself; waking the planner
- * before spawning means a plan change lands before workers are
- * committed to the old plan; the swarm's status is recomputed last
- * because the four steps above are what change it.
- *
- * Idempotent by construction: every step is a function of the rows, not
- * of what happened since the last tick, so a tick applied twice writes
- * nothing the second time. That is what makes it safe to enqueue a tick
- * from anywhere, including from a retry of a job that already ran.
+ * The swarm's reconciler. Every event enqueues a tick, and one tick takes the
+ * swarm from its rows to the state they imply, in one transaction: roll
+ * status and cost up the tree, wake the planner with unheard news, spawn
+ * workers on ready leaves, advance the landing queue, recompute the swarm's
+ * status. The order matters, and every step is idempotent.
  */
 
-/** The queue. One worker covers it; see the poll interval at its registration. */
 export const SWARM_TICK_QUEUE = "swarm.tick";
 
-/**
- * The statuses that are worth polling for.
- *
- * A draft has not started, a paused swarm cancelled its runs when it
- * paused, and a done, failed or cancelled one is over: none of them has
- * anything in flight for a tick to reconcile, so none of them is a
- * reason to keep a worker awake. Resuming a paused swarm goes through
- * enqueueSwarmTick like every other door, which starts the worker
- * again.
- */
+/** The statuses with something in flight for a tick to reconcile. */
 const ACTIVE_SWARM_STATUSES = ["planning", "running", "blocked"] as const;
 
-/**
- * And the states a swarm is not working in, which end its machine.
- *
- * The two ceilings belong here with the three plain endings. A swarm
- * stopped because it spent too much holding on to a sprite that costs
- * money by the hour is the one machine nobody would choose to leave
- * running, and reopening one with a raised ceiling provisions again
- * the way its first spawn did.
- */
+/** The states a swarm is not working in, the two ceilings included. */
 function swarmIsOver(status: (typeof swarms.$inferSelect)["status"]): boolean {
   return (
     status === "done" ||
@@ -118,24 +74,13 @@ function swarmIsOver(status: (typeof swarms.$inferSelect)["status"]): boolean {
 }
 
 /**
- * Whether a swarm that ended this way is finished with its machine.
- *
- * Only "done" and "cancelled". Every other ending is one a person
- * picks up again from the same branch: a failed swarm by retrying a
- * leaf or a landing, and a swarm that ran out of budget or time by
- * raising the ceiling, which spawnsFrom resumes. The swarm's machine
- * holds that branch, and whatever GitHub has no copy of is lost with
- * it: reaping on failure turned a landing retry into "the swarm's
- * sandbox is gone" and lost the landed work. Archiving or deleting the
- * swarm still reaps it, the sweep takes one nobody has touched past
- * FAILED_SWARM_MACHINE_GRACE_MS, and a Modal machine hibernates on its
- * own meanwhile.
+ * Only "done" and "cancelled" release the machine. Every other ending can be
+ * resumed from the same branch, which the machine may hold the only copy of.
  */
 export function swarmReleasesMachine(status: (typeof swarms.$inferSelect)["status"]): boolean {
   return swarmIsOver(status) && (status === "done" || status === "cancelled");
 }
 
-/** Whether any swarm on this deployment has work a tick would act on. */
 export async function hasActiveSwarms(ctx: Pick<AppContext, "db">): Promise<boolean> {
   const [row] = await ctx.db
     .select({ id: swarms.id })
@@ -145,35 +90,18 @@ export async function hasActiveSwarms(ctx: Pick<AppContext, "db">): Promise<bool
   return Boolean(row);
 }
 
-/**
- * Which pg-boss instances already have a tick worker.
- *
- * Keyed by the boss rather than held as a module flag, because the
- * tests run many contexts in one process and each has its own.
- */
+/** Keyed by the boss, because tests run many contexts in one process. */
 const tickWorkers = new WeakSet<object>();
 
 /**
- * One thing at a time, per boss, for the worker's own lifecycle.
- *
- * Starting a worker and stopping one are two steps each: mark the
- * boss, then talk to pg-boss. Interleaved, they lose ticks. A caller
- * that read the mark while a stop sat between its delete and its
- * offWork sent a tick into a queue whose worker was already going
- * away, and one that read it just after registered a worker the stop
- * then removed. Everything that touches the mark goes through here, so
- * a send happens in the same turn as the registration it relies on.
- *
- * Lazy registration is untouched: this serializes the starts and
- * stops, it does not start anything, so a deployment that has never
- * run a swarm still polls for nothing.
+ * Serializes starting and stopping the tick worker per boss; interleaved,
+ * they lose ticks.
  */
 const workerLifecycle = new WeakMap<object, Promise<unknown>>();
 
 function inTurn<T>(boss: object, step: () => Promise<T>): Promise<T> {
   const previous = workerLifecycle.get(boss) ?? Promise.resolve();
-  // Whatever the previous turn did, including throwing, the next one
-  // runs: a failed registration must not wedge the queue for good.
+  // The next step runs even if the previous one threw.
   const next = previous.then(step, step);
   workerLifecycle.set(
     boss,
@@ -185,74 +113,45 @@ function inTurn<T>(boss: object, step: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** The transaction handle drizzle hands the callback. */
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 type Task = typeof swarmTasks.$inferSelect;
 type TaskStatus = Task["status"];
 
-/**
- * What the tick needs from the rest of the server, as functions.
- *
- * Injected rather than imported so the steps can be driven directly in
- * a test: the interesting part of this file is the arithmetic and the
- * ordering, and neither is worth a sandbox to exercise.
- */
+/** Injected so the steps can be driven directly in tests. */
 export interface SwarmTickDeps {
-  /**
-   * Starts a run. Always the one door (startRunIfIdle), which is what
-   * holds the per role concurrency rules; the coordinator never
-   * inserts a run itself.
-   */
+  /** Always startRunIfIdle, which holds the per role concurrency rules. */
   startRun(
     tx: Tx,
     values: NewRun,
   ): Promise<typeof agentRuns.$inferSelect | "busy" | "gone" | typeof SWARM_FULL | OutOfCompute>;
   /**
-   * Hands a landing that just reached the front of the queue to
-   * whatever performs it.
-   *
-   * Absent means nothing performs landings in this deployment yet, and
-   * the step then only reconciles the queue (dropping landings whose
-   * task went away) rather than promoting a row into a state no worker
-   * would ever move out of.
+   * Performs a landing that reached the front of the queue. Absent, the step
+   * only reconciles the queue.
    */
   startLanding?(tx: Tx, landingId: string): Promise<void>;
   now?(): Date;
   /**
-   * The live sessions this process holds, by run id. A planner held
-   * open between turns is on it, and the wake is written into that
-   * process rather than starting a run. Absent, or a planner held by
-   * another process, means the wake waits for the run to end the way
-   * it always did.
+   * The live sessions this process holds, by run id. A wake for a planner
+   * held here is written into its session instead of starting a run.
    */
   liveInputs?: Map<string, LiveInput>;
   /**
-   * This process's id in run-ownership.ts, so a planner run owned by
-   * another live process is told apart from one this process drives
-   * on an adapter with no live mode. Absent, every owned planner reads
-   * as another's, which is what a test with no ownership wants.
+   * This process's id in run-ownership.ts, to tell a planner held by another
+   * live process from one driven here.
    */
   instanceId?: string;
   /**
-   * The plan's hours and the swarm's budget, asked before a wake is
-   * written into a planner held open between turns: that turn is paid
-   * for like a new run's, and startRun is where a new run is refused.
-   * Absent means nothing is refused, which is what the tests' stub wants.
+   * Asked before a wake is written into a held planner: that turn is paid for
+   * like a new run's.
    */
   checkCompute?(tx: Tx, swarmId: string): Promise<OutOfCompute | null>;
 }
 
 /**
- * A wake for a held planner, recorded in the tick's transaction and
- * written to the planner only after it commits.
- *
- * After, so the planner never hears news the rows do not say it was
- * told: a tick that threw after writing used to be retried and tell
- * it twice, and a turn that finished before the commit confirmed
- * nothing. `undo` is what the bookkeeping changed, so a write the
- * session can no longer take (the hold ran out, the run is ending)
- * puts everything back for the next planner.
+ * A wake for a held planner, recorded in the tick's transaction and written
+ * only after it commits. `undo` puts the bookkeeping back if the session can
+ * no longer take it.
  */
 interface LiveWake {
   runId: string;
@@ -264,91 +163,49 @@ interface LiveWake {
   };
 }
 
-/** What one tick did, for the log and for the tests. */
 export interface SwarmTickResult {
-  /** Tasks whose status this tick changed. */
   changedTasks: number;
-  /** The planner run this tick started, if it started one. */
   plannerRunId: string | null;
   /**
-   * The planner run a wake was written into live, held open since its
-   * last turn. Separate from plannerRunId, which names a run this tick
-   * started and the caller then enqueues: a held planner is already
-   * executing, and enqueueing it again would start a second agent.
+   * The held planner a wake was written into. Not plannerRunId: enqueueing a
+   * run that is already executing would start a second agent.
    */
   plannerToldLiveId: string | null;
-  /** The wake recorded for a held planner, written after the commit. Internal to tickSwarm. */
+  /** Internal to tickSwarm. */
   liveWake?: LiveWake | null;
   /** A held planner refused another turn for plan or budget, closed after the commit. */
   closePlannerId?: string | null;
   /**
-   * A planner run with news waiting that another live process holds
-   * open between turns. tickSwarm asks that process to tick after the
-   * commit; nothing here is written for it.
+   * A planner with news waiting that another live process holds; tickSwarm
+   * asks that process to tick.
    */
   plannerHeldElsewhereId?: string | null;
-  /** Worker runs started. */
   workerRunIds: string[];
-  /** Resolver runs started on conflicted landings. */
   resolverRunIds: string[];
-  /** Why the spawn loop stopped early, when a plan limit stopped it. */
   spawnRefusal: string | null;
-  /** The landing at the front of the queue, if any is in flight. */
   landingId: string | null;
-  /** Whether this tick is what promoted it, rather than finding it already running. */
+  /** Whether this tick promoted it. */
   landingPromoted: boolean;
-  /** A server-owned document assembly step ready to run after commit. */
   documentAssemblyTaskId: string | null;
-  /** The swarm's status after the tick. */
   status: (typeof swarms.$inferSelect)["status"];
   /**
-   * Whether this tick is what finished the swarm, rather than finding
-   * it already finished.
-   *
-   * The publish that follows is keyed on the transition rather than on
-   * the status, for the reason the landing promotion is: a tick runs
-   * again for all sorts of reasons, and a job per tick on a swarm that
-   * has been done for a week is a push per tick.
+   * Whether this tick finished the swarm. Keyed on the transition, so
+   * repeated ticks do not repeat what follows.
    */
   becameDone: boolean;
-  /**
-   * The ending this tick gave the swarm, if it gave it one.
-   *
-   * Separate from becameDone because a swarm ends five ways and only
-   * one of them publishes, while all five are worth recording: what a
-   * swarm that ran out of money spent is exactly as interesting as
-   * what a finished one did, and more so.
-   */
+  /** The ending this tick gave the swarm, for the ledger. */
   becameFinal: SwarmSpendOutcome | null;
 }
 
-/** The states a swarm does not leave, and what each is called in the ledger. */
 const FINAL_SWARM_STATUSES = ["done", "failed", "cancelled", "budget_exhausted", "timed_out"] as const;
 
 /**
- * How many times an agent is started again on the same node after its
- * machine could not be made, before the planner is told.
- *
- * A run that failed before its agent started is the sandbox's failure
- * and not the work's: a sprite Fly could not hand over, a Modal
- * machine that was never made, an exec socket that dropped under the
- * clone. Nothing about the leaf changed, and the planner can do
- * nothing about it but say "try again", which is a turn of a strong
- * model spent on a sentence. So the coordinator says it instead, a
- * bounded number of times. The bound is what keeps a provider that is
- * down for the afternoon from starting a machine a minute forever:
- * past it the planner is told, with the error and the count, and
- * decides as it would about any other stopped worker.
- *
- * The same bound covers the planner's own run. A wake that died
- * before its agent started was never heard, and the latch that folds
- * each leaf's news into one wake has already been set for it, so
- * without this the swarm sat with reported leaves nobody would ever
- * decide on until a person pressed retry.
+ * How many times a node's agent is restarted after a sandbox failure before
+ * the planner is told. The same bound covers the planner's own run.
  */
 export const MAX_SANDBOX_RESTARTS = 3;
 
-/** Where a leaf counts its restarts, read by the drawer as any other flag. */
+/** Where a leaf counts its restarts. */
 const SANDBOX_RESTARTS_FLAG = "sandboxRestarts";
 
 function sandboxRestarts(flags: unknown): number {
@@ -362,13 +219,11 @@ function limitedRun(run: RunOutcome): boolean {
   return run.status === "failed" && isUsageLimitError(run.error);
 }
 
-/** How many of these runs, newest first, match before the first that does not. */
 function trailingCount(runs: RunOutcome[], matches: (run: RunOutcome) => boolean): number {
   const at = runs.findIndex((run) => !matches(run));
   return at === -1 ? runs.length : at;
 }
 
-/** Whether a node's agents (or its conflict's resolvers) have waited out as many limits in a row as they may. */
 async function limitWaitsSpent(tx: Tx, taskId: string, resolvers: boolean): Promise<boolean> {
   const runs = await tx
     .select({ status: agentRuns.status, error: agentRuns.error })
@@ -380,37 +235,21 @@ async function limitWaitsSpent(tx: Tx, taskId: string, resolvers: boolean): Prom
 }
 
 /**
- * A run that failed on its sandbox rather than its work: the machine
- * never ran the agent, or stopped under it.
- *
- * The infra failure rules are the one list of those failures. Read here
- * rather than copied, so a provider failure that joins that list is
- * restarted without this file learning its words. Billing does not read
- * the list: a run is billed by the fault its failure path recorded.
+ * A run that failed on its sandbox rather than its work, read from the infra
+ * failure rules. Billing does not read that list.
  */
 function failedBeforeAgentStarted(run: { status: string; error: string | null }): boolean {
   if (run.status !== "failed") return false;
   const reason = infraFailureReason(run.error);
-  // A lost branch is an infra failure (no agent ran) but not a sandbox blip:
-  // another start finds the same nothing, so it goes to the planner and
-  // the person rather than round the restart loop.
+  // A lost branch is not restarted: another start finds the same nothing.
   return reason !== null && reason.id !== "swarm-branch-lost";
 }
 
 /**
- * Reconciles one swarm.
- *
- * The board events are emitted after the transaction commits, never
- * inside it: a viewer that refetches on an event has to find the state
- * the event describes, and a client that refetched inside the
- * transaction would read the rows as they were before it.
- *
- * The runs this tick started are queued after the commit for the same
- * reason, and because a run that is not queued is a run that never
- * happens: startRunIfIdle writes a row in the queued status, and only
- * enqueueRun turns that row into a `run.execute` job. Without it the
- * row sits queued forever, the next tick reads it as this swarm being
- * busy, and the swarm stops for good with nothing saying why.
+ * Reconciles one swarm. Board events are emitted and runs enqueued after the
+ * transaction commits, so a viewer refetching on an event finds the state it
+ * describes. A run startRunIfIdle inserted only happens once enqueueRun sends
+ * it.
  */
 export async function tickSwarm(
   ctx: AppContext,
@@ -418,12 +257,8 @@ export async function tickSwarm(
   deps: SwarmTickDeps = {
     startRun: (tx, values) => startRunIfIdle(tx as unknown as Db, values, ctx.entitlements, ctx.analytics),
     /**
-     * Present, and empty. Its presence is what tells step four this
-     * deployment performs landings at all, and it does nothing here
-     * because the job must not be sent from inside the transaction:
-     * a worker that picked it up before the commit would read the row
-     * as still queued and drop it. The send happens below, on the id
-     * the tick returns.
+     * Present so step four knows this deployment performs landings; empty
+     * because the job must not be sent inside the transaction.
      */
     startLanding: async () => {},
     liveInputs: ctx.liveInputs,
@@ -436,10 +271,8 @@ export async function tickSwarm(
   for (const event of events) ctx.bus.emitBoardEvent(event);
   if (result) {
     /*
-     * The held planner hears its wake now that the rows saying it was
-     * told are committed. A session that can no longer take it (the hold
-     * ran out, the run is ending) gets nothing, and the rows go back, so
-     * the run's own settlement ticks the news to whatever starts next.
+     * The held planner hears its wake once the rows saying so are committed.
+     * If the session cannot take it, the rows go back.
      */
     if (result.liveWake) {
       const wake = result.liveWake;
@@ -459,21 +292,16 @@ export async function tickSwarm(
         });
       }
     }
-    // Refused another turn for plan or budget: end its stdin, so the run
-    // finishes and the swarm's ceiling is what decides what comes next.
-    // A planner another process holds is told over the bus.
+    // Refused another turn: close stdin so the run finishes. A planner
+    // another process holds is told over the bus.
     if (result.closePlannerId) {
       const local = deps.liveInputs?.get(result.closePlannerId);
       if (local) local.close?.();
       else ctx.bus.emitRunControl({ runId: result.closePlannerId, action: "close" });
     }
     /*
-     * News for a planner held open on another process. This tick could
-     * see that it is held (its owner's lease is live) but not whether it
-     * is between turns, and could not write into its stdin either way,
-     * so the holder is asked to run the tick itself: there, the session
-     * is in liveInputs, and the same code writes the wake in. The row
-     * lock at the top of runTick keeps the two ticks in order.
+     * News for a planner held on another process: ask that process to run the
+     * tick, where the session is.
      */
     if (result.plannerHeldElsewhereId) ctx.bus.emitRunControl({ runId: result.plannerHeldElsewhereId, action: "tick" });
     for (const runId of [
@@ -484,37 +312,23 @@ export async function tickSwarm(
       await enqueueRun(ctx, runId);
     }
     /**
-     * The landing this tick promoted, once the promotion is committed.
-     *
-     * Only when this tick moved the row: the id is also returned for a
-     * landing that was already in flight, and enqueuing that one on
-     * every tick would be a job per tick for as long as it ran.
+     * Only when this tick promoted the landing, so one in flight is not
+     * enqueued every tick.
      */
     if (result.landingId && result.landingPromoted) {
       try {
         await enqueueLanding(ctx, result.landingId);
       } catch (err) {
         /**
-         * The claim goes back if the job could not be sent.
-         *
-         * The promotion is committed by now, so a send that throws
-         * leaves a row that says "landing" with nothing anywhere that
-         * will ever perform it: this tick is retried and deliberately
-         * does not re-enqueue a row already in flight, nothing sweeps a
-         * claimed row with no job, and resumeClaimedLandings only runs
-         * at boot. The partial unique index then refuses every other
-         * landing in that swarm, so one failed send ends the whole
-         * queue until a restart. Releasing it puts the row back at the
-         * front of the queue for the retried tick to promote again.
+         * The claim goes back if the job could not be sent, or a row stuck in
+         * "landing" would block the swarm's queue until a restart.
          */
         await ctx.db
           .update(swarmLandings)
           .set({
             status: "queued",
             startedAt: null,
-            // The attempt never happened, so it is not counted: the
-            // count is what fails a branch git keeps refusing, and a
-            // queue that could not be reached is not that.
+            // The attempt never happened, so it is not counted.
             attempt: sql`greatest(${swarmLandings.attempt} - 1, 0)`,
             updatedAt: new Date(),
           })
@@ -523,77 +337,36 @@ export async function tickSwarm(
         throw err;
       }
     }
-    // Every task waiting to start over has its job; one a restart lost is asked for again.
     await resumeStartOvers(ctx, swarmId);
     /*
-     * Assembly touches git and may talk to a remote sandbox, so it is
-     * outside the transaction. Its assigned task is the durable claim:
-     * a crash leaves it ready (or working) for the retried tick, and a
-     * success is reconciled immediately so the final check sees the
-     * document it is judging.
-    */
+     * Assembly touches git and maybe a remote sandbox, so it runs outside the
+     * transaction. Its assigned task is the durable claim.
+     */
     if (result.documentAssemblyTaskId) {
       const executed = await executeDocumentAssembly(ctx, result.documentAssemblyTaskId);
       return executed ? tickSwarm(ctx, swarmId, deps) : result;
     }
     /**
-     * A swarm that just finished has its branch pushed once more, on
-     * the push queue rather than inline, because it clones, pushes and
-     * talks to GitHub, and the tick worker runs one job at a time for
-     * every swarm on the deployment. The pull requests are a person's
-     * choice now (POST /api/swarms/:id/publish), so nothing opens one.
-     */
-    /*
-     * Pushed, not published: the branch goes to GitHub (it has been
-     * going after every landing; this catches anything since), and the
-     * pull requests wait for a person to choose one for the swarm or
-     * one per task.
+     * A swarm that just finished has its branch pushed once more, on the push
+     * queue. Pull requests are a person's choice.
      */
     if (result.becameDone) {
       await enqueueSwarmPush(ctx, { kind: "swarm", swarmId });
       await queueSwarmSlackNotify(ctx, { type: "swarm_completed", swarmId });
     }
-    /*
-     * And what it cost, once, on whichever ending it reached. On the
-     * transition rather than the status, for the reason the publish is:
-     * a tick runs again for all sorts of reasons, and an event per tick
-     * on a swarm that finished last week would be a spend report per
-     * tick.
-     */
+    /* Reported once, on the transition. */
     if (result.becameFinal) await captureSwarmSpend(ctx, swarmId, result.becameFinal);
     /*
-     * A swarm that is over holds a machine nobody is working in, and a
-     * sprite costs money for as long as it exists rather than for as
-     * long as it is used. Queued rather than destroyed here, for the
-     * reason the card's reap is queued: the provider is a network call
-     * away and a finished swarm must not fail to finish because Fly
-     * was slow. Safe to queue twice, because the reap reads the rows
-     * and a machine already gone is no rows.
-     *
-     * The publish above is asked for on the transition and this on the
-     * status, which is deliberate: publishing twice would open a second
-     * pull request, and reaping twice is no rows.
-     *
-     * Never for a failed swarm (swarmReleasesMachine says why), and
-     * not while a run is still in flight. A tree that ends can wake its
-     * planner in this same tick, and that run works in this machine.
-     * Every later tick would ask for the machine again, the job would
-     * refuse, and each refusal would be recorded as an error for as
-     * long as the agent kept working. The run's settlement is another
-     * tick, and that one queues the reap once nothing is left in
-     * flight. A job that loses the race and finds a run anyway asks
-     * again later rather than failing.
+     * A swarm that is over gives its machine back, through the queue because
+     * the provider is a network call away. Safe to queue twice. Not while a
+     * run is still in flight: that run's settlement ticks again.
      */
     if (swarmReleasesMachine(result.status) && !(await swarmHasActiveRun(ctx.db, swarmId))) {
       await queueSwarmSandboxReap(ctx, swarmId);
     } else if (result.becameFinal && (await swarmPublished(ctx.db, swarmId))) {
       /*
-       * A swarm a person already published, ending in a way they could
-       * still pick up. Its branch is on GitHub under a pull request, so
-       * its machines are not the only copy of anything, and a retry
-       * makes the swarm's machine again from that branch. On the
-       * transition, so it is asked once; a run still in flight makes
-       * the job wait for it rather than fail.
+       * A published swarm that ended resumably: its branch is on GitHub, so
+       * the machine can go. On the transition, so it is asked once.
        */
       await queueSwarmSandboxReap(ctx, swarmId);
     }
@@ -608,12 +381,7 @@ async function runTick(
   events: BoardEvent[],
 ): Promise<SwarmTickResult | null> {
   const now = deps.now?.() ?? new Date();
-  /**
-   * The swarm row is locked first, so two ticks for the same swarm
-   * serialize rather than both counting workers against a ceiling and
-   * both deciding there is room. pg-boss coalesces ticks by singleton
-   * key, which makes a second tick rare; rare is not never.
-   */
+  /** The swarm row is locked first, so two ticks for one swarm serialize. */
   const [swarm] = await tx.select().from(swarms).where(eq(swarms.id, swarmId)).for("update");
   if (!swarm) return null;
 
@@ -625,15 +393,8 @@ async function runTick(
 
   await settleWorkedLeaves(tx, swarm, tasks, events, now);
   /*
-   * First make every plan node agree with its children, then decide
-   * whether the whole ordinary tree is ready for its last check.
-   *
-   * The order matters for nested trees. A leaf can become done while
-   * its parent still says working in the rows this tick read. Asking
-   * for the final check before rolling that parent up misses the check,
-   * then the same tick marks the swarm done and publishes it. The new
-   * check is still put on the in-memory tree before spawning and the
-   * final status calculation, so it gates completion immediately.
+   * Roll plan nodes up before asking for the final check: a leaf can be done
+   * while its parent still reads working.
    */
   const changed = await rollUp(tx, swarm, tasks, events);
   const assembly = await ensureDocumentAssembly(tx, swarm, changed.tasks, events, now);
@@ -653,26 +414,16 @@ async function runTick(
 
   await warnLowBudget(tx, swarm, now);
   /**
-   * A run cancelled because the project has no checkout settles into
-   * this tick. The leaf above is recorded as stopped. Starting a
-   * planner, a worker, or a resolver here would queue another run for
-   * the same reason, and that run would cancel into another tick.
+   * With no checkout every new run would cancel into another tick, so nothing
+   * is started.
    */
   const canStartAgents = await projectHasRepositories(tx as unknown as Db, swarm.projectId);
-  /*
-   * A planner whose machine could not be made is started again before
-   * any new wake is considered: the wake it was carrying is on its row,
-   * and a run queued here is the active planner that holds every later
-   * wake until it has been heard.
-   */
+  /* A planner whose sandbox failed is restarted before any new wake is considered. */
   await flagUndecidedLeaves(tx, swarm, changed.tasks, events, now);
   await holdForUsageLimit(tx, swarm, events, now);
   /*
-   * A ceiling that refused the planner or a resolver is collected here,
-   * so the swarm pauses (or ends on its budget) the way it does when a
-   * worker is refused. Before, only a worker's refusal said anything:
-   * a swarm whose one remaining step was a planner turn sat "running"
-   * with nothing starting and nothing saying why.
+   * Collected so a planner or resolver refusal pauses or ends the swarm the
+   * way a worker's does.
    */
   const refusals: ComputeRefusal[] = [];
   let plannerRunId: string | null = null;
@@ -699,7 +450,7 @@ async function runTick(
   return {
     changedTasks: changed.changedCount,
     plannerRunId,
-    // Set by tickSwarm once the wake is actually written, after commit.
+    // Set by tickSwarm once the wake is written, after commit.
     plannerToldLiveId: null,
     liveWake,
     closePlannerId,
@@ -713,18 +464,8 @@ async function runTick(
     status,
     becameDone: status === "done" && swarm.status !== "done",
     /**
-     * What it spent, reported on the first ending it reaches and not
-     * on any ending after that.
-     *
-     * A swarm ends more than once on the ordinary path: nothing is
-     * killed for a ceiling, so one that stopped on its budget or its
-     * clock goes on to finish the tree its last workers were landing,
-     * and that second transition is a second final status. The event's
-     * own contract is one per finished unit of work, because the
-     * dashboard sums cost_usd rather than counting events, so a second
-     * report would double every figure on it. The ending that is
-     * reported is the one that actually stopped the swarm spawning,
-     * which is also the more informative of the two.
+     * Reported on the first ending only: a swarm stopped on a ceiling still
+     * finishes its tree, and the dashboard sums cost_usd.
      */
     becameFinal:
       status !== swarm.status &&
@@ -735,9 +476,7 @@ async function runTick(
   };
 }
 
-/* ------------------------------------------------------------------ *
- * Step 1a: assemble a document before anything judges or publishes it.
- * ------------------------------------------------------------------ */
+/* Step 1a: assemble a document before anything judges or publishes it. */
 
 interface DocumentAssemblyStep {
   created: Task | null;
@@ -747,13 +486,9 @@ interface DocumentAssemblyStep {
 const DOCUMENT_ASSEMBLY_LEASE_MS = 5 * 60 * 1000;
 
 /**
- * Adds one server-owned assembly node per pass through the swarm.
- *
- * The node is the persisted gate. It is excluded from agent spawning,
- * but otherwise behaves like a leaf: assigned means the server should
- * run it, blocked carries a visible failure, Retry puts it back in the
- * queue, and done lets the final check start. A follow up gets another
- * node because reopenCount is part of the flag.
+ * Adds one server-owned assembly node per pass through the swarm. It is never
+ * given an agent: assigned means the server should run it, blocked carries a
+ * failure, done lets the final check start.
  */
 async function ensureDocumentAssembly(
   tx: Tx,
@@ -783,13 +518,9 @@ async function ensureDocumentAssembly(
       && task.updatedAt.getTime() <= now.getTime() - DOCUMENT_ASSEMBLY_LEASE_MS,
   );
   if (staleWorking) return { created: null, ready: staleWorking };
-  // The external git work happens after the transaction commits. A
-  // fresh working row is its lease, so a second tick cannot run the
-  // same assembly against the checkout at the same time. A crashed
-  // process is recovered after the short lease above expires.
+  // A working row is the lease on the git work that runs after commit.
   if (matching.some((task) => task.status === "working")) return { created: null, ready: null };
-  // A visible failure waits for an explicit Retry. It must not turn a
-  // transient provider failure into an unbounded loop of git attempts.
+  // A failure waits for an explicit Retry rather than looping.
   if (matching.some((task) => task.status === "blocked")) return { created: null, ready: null };
 
   const [{ next } = { next: 0 }] = await tx
@@ -827,7 +558,6 @@ async function ensureDocumentAssembly(
   return { created, ready: created };
 }
 
-/** Runs the durable assembly step against the swarm's actual sandbox. */
 async function executeDocumentAssembly(ctx: AppContext, taskId: string): Promise<boolean> {
   const [task] = await ctx.db.select().from(swarmTasks).where(eq(swarmTasks.id, taskId)).limit(1);
   if (!task || !isDocumentAssembly(task) || (task.status !== "assigned" && task.status !== "working")) return false;
@@ -955,34 +685,13 @@ async function executeDocumentAssembly(ctx: AppContext, taskId: string): Promise
   return true;
 }
 
-/* ------------------------------------------------------------------ *
- * Step 0: close leaves whose worker has stopped.
- * ------------------------------------------------------------------ */
+/* Step 0: close leaves whose worker has stopped. */
 
 /**
- * What a leaf is once the agent on it is no longer running.
- *
- * A worker ends its task by calling report, which writes the summary
- * onto the leaf and leaves the status alone: a reported leaf is still
- * in flight, because the planner has not yet said whether it is done or
- * is going back. That is the case this step does nothing about, and it
- * is the common one.
- *
- * The case it exists for is the other one: a run that stopped without
- * reporting. The agent crashed, ran out of context, hit its budget, or
- * simply ended its turn without calling the tool. Nothing else in the
- * swarm notices. The leaf stays "working" with no agent on it, the
- * spawn step passes over it because it is not "assigned", the planner
- * is never woken because the wake only carries leaves it has not heard
- * about, and the swarm sits at "running" forever with nothing moving.
- * Every swarm with one flaky worker ended that way.
- *
- * A successful run may end with a final message but miss the report
- * tool. That message is still useful to the planner, so recover it as
- * a report. A run without either is failed, with the reason on the row.
- *
- * Runs first: a leaf with no run at all has not started yet, and is
- * left to the spawn step rather than failed for never having begun.
+ * Closes a leaf whose run stopped without calling report, which nothing else
+ * notices. A successful run's final message is recovered as its report;
+ * otherwise the leaf fails with the reason. A leaf with no run has not
+ * started and is left alone.
  */
 async function settleWorkedLeaves(
   tx: Tx,
@@ -992,16 +701,8 @@ async function settleWorkedLeaves(
   now: Date,
 ): Promise<void> {
   /*
-   * A plan node handed to a planner of its own is here too, and for
-   * the same reason.
-   *
-   * A sub planner finishes by having written children: the rollup then
-   * owns the node's status and nothing below is stuck. A sub planner
-   * that stopped without writing any leaves that node "working" with
-   * no agent on it and no children to roll up, which nothing else in
-   * the swarm notices, and the subtree never happens. Only a childless
-   * one, because a node with children is the rollup's and not this
-   * step's.
+   * A childless plan node whose sub planner stopped without writing children
+   * is stuck the same way.
    */
   const childless = new Set(tasks.map((task) => task.parentId).filter((id): id is string => id !== null));
   const working = tasks.filter(
@@ -1020,21 +721,14 @@ async function settleWorkedLeaves(
 
   for (const task of working) {
     const run = byRun.get(task.assignedRunId!);
-    // A run row that is gone takes its leaf with it: there is nothing
-    // left that could still report, so this is the same case.
+    // A run row that is gone counts as stopped.
     if (run && (ACTIVE_RUN_STATUSES as readonly string[]).includes(run.status)) continue;
-    // An agent out of usage waits for the reset (holdForUsageLimit) rather than failing the leaf.
+    // An agent out of usage waits for the reset (holdForUsageLimit).
     if (run && limitedRun(run) && !(await limitWaitsSpent(tx, task.id, false))) {
       await returnToQueue(tx, swarm, task, run, { flags: task.flags, detail: { reason: "usage_limit", error: run.error } }, events, now);
       continue;
     }
-    /*
-     * A machine that could not be made is not a worker that stopped.
-     * The node goes back to the queue and the spawn step below puts
-     * another agent on it this same tick, on the same branch and, on
-     * a driver that names machines, the same machine. Only so many
-     * times: see MAX_SANDBOX_RESTARTS.
-     */
+    /* A sandbox failure puts the node back in the queue, up to MAX_SANDBOX_RESTARTS. */
     const restarts = run && failedBeforeAgentStarted(run) ? sandboxRestarts(task.flags) : null;
     if (run && restarts !== null && restarts < MAX_SANDBOX_RESTARTS) {
       await returnToQueue(
@@ -1052,11 +746,8 @@ async function settleWorkedLeaves(
       continue;
     }
     /*
-     * Its machine failed past its restarts. Once per task, before the
-     * planner or a person is asked, the task starts over in a new
-     * machine: the failure is the sandbox's, never the work's, and the
-     * work is already on GitHub. A job takes the old machine down
-     * (resumeStartOvers asks for it after this tick commits).
+     * Past its restarts, the task starts over once in a new machine before
+     * the planner or a person is asked.
      */
     if (
       run &&
@@ -1064,8 +755,7 @@ async function settleWorkedLeaves(
       task.nodeType === "leaf" &&
       !(task.flags as { autoStartedOver?: boolean }).autoStartedOver
     ) {
-      // The verdict goes with the attempt: a task started over is work
-      // nobody has accepted yet.
+      // A task started over is work nobody has accepted yet.
       const restarted = await retryLeaf(tx as unknown as Parameters<typeof retryLeaf>[0], {
         task: withoutAcceptance(task),
         fresh: true,
@@ -1110,24 +800,18 @@ async function settleWorkedLeaves(
           : task.nodeType === "plan"
             ? "the planner given this part of the plan stopped without writing any tasks under it."
             : "the agent working it stopped without reporting.";
-    // Through the one door, so the latch that decides whether the
-    // planner ever hears about this leaf is cleared by construction.
+    // Through handLeafToPlanner, which clears the latch.
     await handLeafToPlanner(tx, {
       task,
       status: "failed",
       attention: "failed",
-      // The restart count ends with the series it counted. A planner
-      // that queues this leaf again starts a new one, with the policy
-      // whole; left in place, every later machine that could not be
-      // made would skip straight here, saying "four in a row" of one.
+      // The restart count ends with the series it counted.
       flags: { workerStopped: reason, [SANDBOX_RESTARTS_FLAG]: undefined },
       set: { endedAt: task.endedAt ?? now },
       runId: task.assignedRunId,
       detail: { reason },
       now,
     });
-    // The in-memory row too, so the roll up below reads the tree this
-    // step just changed rather than the tree as it was before it.
     task.status = "failed";
     task.attention = "failed";
     events.push({
@@ -1141,19 +825,9 @@ async function settleWorkedLeaves(
 }
 
 /**
- * Puts a node whose machine could not be made, or whose agent ran out
- * of usage, back in the queue.
- *
- * Back to "assigned", which is the state the spawn step starts from
- * for a leaf and for a plan node alike, with the dead run taken off
- * it so a stale assignedRunId cannot read as an agent still on it.
- * The count goes on the node's flags, where the drawer shows it, and
- * the event log says which run died and why, so a person reading the
- * node afterwards sees three machines that were never made rather
- * than three agents that stopped.
- *
- * Not through handLeafToPlanner: this is the one stop the planner is
- * deliberately not told about, so the latch is left as it was.
+ * Puts a node whose sandbox failed, or whose agent ran out of usage, back to
+ * "assigned" with the dead run taken off it. Not through handLeafToPlanner:
+ * the planner is deliberately not told.
  */
 async function returnToQueue(
   tx: Tx,
@@ -1176,8 +850,6 @@ async function returnToQueue(
     runId: run.id,
     detail,
   });
-  // The in-memory row too, so the spawn step this tick sees a node
-  // waiting for an agent rather than the row as it was read.
   task.status = "assigned";
   task.assignedRunId = null;
   task.flags = flags;
@@ -1190,11 +862,8 @@ async function returnToQueue(
   });
 }
 
-/* ------------------------------------------------------------------ *
- * Step 1: roll status and cost up the tree.
- * ------------------------------------------------------------------ */
+/* Step 1: roll status and cost up the tree. */
 
-/** The three ways a swarm's spend is known, summed the same way. */
 interface Cost {
   measured: number;
   estimated: number;
@@ -1218,44 +887,29 @@ function leafCost(task: Task): Cost {
 }
 
 /**
- * What a plan node's status is, given its children.
- *
- * A plan node is never worked directly, so its status is a summary and
- * nothing else writes it. Cancelled children are left out of the
- * summary entirely: a cancelled sibling is work somebody withdrew, and
- * counting it would keep a node that is otherwise finished from ever
- * reading as done.
+ * A plan node's status, summarized from its children. Cancelled children are
+ * left out.
  */
 export function rollUpStatus(current: TaskStatus, children: TaskStatus[]): TaskStatus {
   if (children.length === 0) return current;
   const live = children.filter((s) => s !== "cancelled");
   if (live.length === 0) return "cancelled";
-  // Work in flight wins: a plan node with anything moving is working,
-  // whatever else is waiting inside it. A landed child counts as in
-  // flight because its branch is on the swarm's branch and the leaf is
-  // not finished with until the planner says so.
+  // Work in flight wins. A landed child counts as in flight until the planner
+  // accepts it.
   if (live.some((s) => s === "working" || s === "landed")) return "working";
   if (live.some((s) => s === "blocked")) return "blocked";
   if (live.every((s) => s === "done")) return "done";
-  // Nothing is moving and nothing is blocked, so a failure below is
-  // the node's own outcome rather than a stage it is passing through.
+  // Nothing is moving or blocked, so a failure below is the node's outcome.
   if (live.some((s) => s === "failed")) return "failed";
-  // Something has started, or something is waiting to. Both read as a
-  // node underway; "open" is only true while nothing has begun.
+  // "open" only while nothing has begun.
   if (live.every((s) => s === "open")) return "open";
   return "working";
 }
 
 /**
- * What a node counts as in its parent's summary.
- *
- * Its own status, except for a leaf waiting to start over. That leaf is
- * "assigned" while a job takes its old machine down, and the spawn step
- * deliberately passes it over until the job is done, so in the summary
- * it read as waiting work beside, say, a failed sibling: the rollup
- * called the pair "failed", the swarm was written failed, and a failed
- * swarm spawns nothing, so the leaf a person had just restarted never
- * started. It is work in flight, and counts as such.
+ * A leaf waiting to start over counts as in flight; read as "assigned" beside
+ * a failed sibling it made the swarm failed, and a failed swarm spawns
+ * nothing.
  */
 function rollupStatusOf(task: Task, status: TaskStatus = task.status): TaskStatus {
   if (status === "assigned" && (task.flags as { startingOver?: boolean }).startingOver === true) return "working";
@@ -1273,8 +927,7 @@ function statusWithDependents(
   const dependent = children
     .filter((child) => child.parentRelation === "depends_on")
     .map((child) => subtreeStatus.get(child.id)!);
-  // A prerequisite stays done so its dependent can start. The larger
-  // tree still includes that dependent when deciding whether to finish.
+  // A prerequisite stays done so its dependent can start.
   const own = task.nodeType === "plan" ? rollUpStatus(task.status, contained) : task.status;
   return {
     own,
@@ -1284,7 +937,6 @@ function statusWithDependents(
   };
 }
 
-/** Read current task statuses after spawning, including dependent work. */
 function currentRootStatuses(tasks: Task[]): TaskStatus[] {
   const byParent = new Map<string | null, Task[]>();
   for (const task of tasks) {
@@ -1309,13 +961,8 @@ interface RolledTasks {
 }
 
 /**
- * Rewrites every group's status and every node's cost from its
- * children, deepest first, then the swarm's own spend from the top
- * level.
- *
- * Only rows that actually change are written, which is what makes a
- * second tick a no-op rather than a wave of updated_at churn and a
- * board event per node.
+ * Rewrites every group's status from its children, deepest first. Only rows
+ * that change are written, so a second tick is a no-op.
  */
 async function rollUp(
   tx: Tx,
@@ -1334,7 +981,6 @@ async function rollUp(
   const subtreeStatus = new Map<string, TaskStatus>();
   let changedCount = 0;
 
-  /** Depth first, so a node is decided only after its children are. */
   const visit = (task: Task): Cost => {
     const children = byParent.get(task.id) ?? [];
     if (children.length === 0) {
@@ -1344,18 +990,8 @@ async function rollUp(
       return cost;
     }
     /*
-     * A node's own cost columns are left alone, and only its status is
-     * rewritten.
-     *
-     * Who owns the cost rollup: the reader. A row's three figures are
-     * the charges recorded against that one task, and the subtree sum
-     * is derived from them wherever it is wanted (the console's
-     * buildSwarmModel adds a node's own to its children's, and the
-     * swarm's own spend below is the same sum taken here). Writing the
-     * subtree total onto the group row instead made the two agree only
-     * by accident: the console added the children in again on top of
-     * it, and a charge that really belonged to the group (a sub
-     * planner's turn) was overwritten by the next tick.
+     * Only the status is rewritten. A row's cost columns are that task's own
+     * charges; readers sum subtrees.
      */
     const own = leafCost(task);
     let cost = own;
@@ -1369,11 +1005,7 @@ async function rollUp(
     return cost;
   };
 
-  /*
-   * Walked for its writes rather than for a total: visit fills in what
-   * every node's status and cost should be, and the swarm's own spend
-   * is the ledger's (see below).
-   */
+  /* Walked for its writes, not for a total. */
   for (const root of byParent.get(null) ?? []) visit(root);
 
   const updated: Task[] = [];
@@ -1423,48 +1055,18 @@ async function rollUp(
   }
 
   /**
-   * The swarm's own spend is not written here, and that is a change
-   * worth stating.
-   *
-   * It used to be the sum of the tree, which is a smaller number than
-   * the bill: a planner turn and a merge queue resolver belong to no
-   * node, and those are two of the most expensive roles a swarm has.
-   * A budget checked against a total that leaves the planner out is a
-   * budget that lets a swarm spend past it without ever refusing
-   * anything.
-   *
-   * So the ledger adds each run's charge to the swarm as the run ends,
-   * and the swarm's four columns are the authority. The tree's figures
-   * answer the other question, which is what each piece of work cost,
-   * and this step keeps rolling those.
+   * The swarm's spend is not written here: the ledger adds each run's charge
+   * as it ends, including planner and resolver turns that belong to no node.
    */
   return { tasks: updated, changedCount };
 }
 
-/* ------------------------------------------------------------------ *
- * Step 1b: tell the planner when the money is nearly gone.
- * ------------------------------------------------------------------ */
+/* Step 1b: tell the planner when the money is nearly gone. */
 
 /**
- * Queues one notice when what is left of the budget is less than one
- * more run.
- *
- * The planner is the only actor that can do anything useful with this.
- * It is the one deciding what happens next, and told in time it can
- * spend the remainder on the leaf that matters rather than on whatever
- * came next in tree order. Told nothing, it finds out by having a spawn
- * refused, which is the same information one run too late.
- *
- * Once per budget, which is what the latch on the swarm is for: this
- * runs on every tick, and a warning per tick would be a planner turn
- * per tick spent reading the same sentence. Raising the budget clears
- * the latch, because a raised budget is a different budget and running
- * low on it is news again.
- *
- * A message rather than a field the prompt reads, because the wake
- * message is how everything else reaches the planner, and folding it
- * in there means one turn answers the budget, the reports and the
- * people together.
+ * Queues one notice when less than one more run is left of the budget, so the
+ * planner can choose what to spend it on. Once per budget; raising the budget
+ * clears the latch.
  */
 async function warnLowBudget(tx: Tx, swarm: typeof swarms.$inferSelect, now: Date): Promise<void> {
   if (swarm.budgetWarnedAt) return;
@@ -1487,28 +1089,13 @@ async function warnLowBudget(tx: Tx, swarm: typeof swarms.$inferSelect, now: Dat
   swarm.budgetWarnedAt = now;
 }
 
-/* ------------------------------------------------------------------ *
- * Step 2: fold what the planner has not heard into one wake message.
- * ------------------------------------------------------------------ */
+/* Step 2: fold what the planner has not heard into one wake message. */
 
 /**
- * Starts the planner again when its last run died before its agent
- * started, or stopped on its account's usage limit (once the swarm is
- * out of the pause that put it in, see holdForUsageLimit).
- *
- * The prompt is the failed run's own: the first plan's is empty and
- * the executor builds it, and a wake's is the message that folded the
- * leaves' news into it. Starting the same prompt again is what makes
- * the latch on those leaves still true, because the planner is now
- * going to hear exactly what the latch says it was told.
- *
- * Bounded by counting back from the latest run: each restart is a
- * planner run that failed the same way, so a trailing run of them
- * longer than MAX_SANDBOX_RESTARTS means the provider has been down
- * for every try and the swarm waits, as it did before this existed,
- * for a person or the next wake. Only while the swarm is being
- * worked: a wake may reach an ended swarm, a restart carries no news
- * and must not.
+ * Restarts the planner when its last run died before its agent started or hit
+ * a usage limit, with the failed run's own prompt, so the latches on the
+ * leaves it was told about stay true. Bounded by MAX_SANDBOX_RESTARTS, and
+ * only while the swarm is being worked.
  */
 async function restartInterruptedPlanner(
   tx: Tx,
@@ -1519,12 +1106,8 @@ async function restartInterruptedPlanner(
   now: Date,
 ): Promise<string | null> {
   /*
-   * Only a swarm that is being worked. A wake may still reach an
-   * ended swarm, because a leaf can report after its ceiling; a
-   * restart carries no news and must not put a planner on a swarm
-   * that is done, timed out or out of budget. A swarm paused on its
-   * plan's hours is being worked: a refused restart is what paused it,
-   * and asking again is how it leaves the pause.
+   * A restart carries no news, so it never puts a planner on an ended swarm.
+   * A swarm paused on plan hours counts as being worked.
    */
   if (
     swarm.status !== "planning" &&
@@ -1552,7 +1135,7 @@ async function restartInterruptedPlanner(
   if (!latest) return null;
   const limited = limitedRun(latest);
   if (limited) {
-    // A plan limit pause is lifted by the spawn door, never by this.
+    // A plan limit pause is lifted by the spawn door.
     if (pausedOnPlanLimit(swarm)) return null;
     if (trailingCount(recent, limitedRun) > MAX_USAGE_LIMIT_WAITS) return null;
   } else {
@@ -1560,11 +1143,7 @@ async function restartInterruptedPlanner(
     if (trailingCount(recent, failedBeforeAgentStarted) > MAX_SANDBOX_RESTARTS) return null;
   }
 
-  /*
-   * A wake replayed after a limit also carries what people sent during
-   * the pause, rather than leaving it for the turn after. Not the first
-   * plan's empty prompt, which the executor builds.
-   */
+  /* A wake replayed after a limit also carries what people sent during the pause. */
   const waiting =
     limited && latest.prompt
       ? await tx
@@ -1600,10 +1179,8 @@ async function restartInterruptedPlanner(
   if (started === "busy" || started === "gone" || started === SWARM_FULL) return null;
   await resumeFromPlanLimit(tx, swarm, events, now);
   /*
-   * And the messages it carried. The prompt is the same, so they are
-   * this run's now, for the reason the leaves below are restamped:
-   * left on the failed run, the wake would put them back in the queue
-   * and hand them over a second time.
+   * The messages the failed run carried become this run's, or the wake would
+   * hand them over twice.
    */
   await tx
     .update(swarmMessages)
@@ -1616,11 +1193,8 @@ async function restartInterruptedPlanner(
       .where(inArray(swarmMessages.id, waiting.map((message) => message.id)));
   }
   /*
-   * The leaves the failed run was told about are now this run's news:
-   * it carries the same prompt. Restamped, or PLANNER_NOT_TOLD would
-   * read them as lost with the failed run and hand them to yet another
-   * planner once this one had already decided. Not a re-tell, so the
-   * count is left alone: this restart has its own bound above.
+   * So do the leaves it was told about, or PLANNER_NOT_TOLD would read them
+   * as lost. Not counted as a re-tell.
    */
   const moved = await tx
     .update(swarmTasks)
@@ -1646,7 +1220,6 @@ async function restartInterruptedPlanner(
   return started.id;
 }
 
-/** Whether a leaf's latch is set: its news went out in some wake. */
 function isTold(flags: Record<string, unknown>): boolean {
   return typeof flags.plannerToldAt === "string" && flags.plannerToldAt !== "";
 }
@@ -1657,9 +1230,8 @@ function retellCount(flags: Record<string, unknown>): number {
 }
 
 /**
- * What the wake did: started a planner run, recorded news for a planner
- * held open between turns (written after the commit), or refused that
- * held planner another turn, which closes it.
+ * The wake started a planner run, recorded news for a held planner, or
+ * refused a held planner another turn.
  */
 type PlannerWoken =
   | { kind: "started"; runId: string }
@@ -1668,17 +1240,9 @@ type PlannerWoken =
   | { kind: "elsewhere"; runId: string };
 
 /**
- * Everything waiting for the planner becomes one message and one turn.
- *
- * Held while a planner run is mid turn, for two reasons. A CLI cannot
- * hear mid turn (a live one queues the line behind the turn, a
- * headless one not at all), so a second wake would be a second turn on
- * a tree the first one is still editing; and the folding is the point,
- * because five workers finishing within a minute of each other is one
- * thing the planner needs to know, not five wake ups it pays for
- * separately. A turn's end enqueues a tick, and this delivers then:
- * into the process a planner held open between turns, or as the prompt
- * of a new run when there is none.
+ * Everything waiting for the planner becomes one message and one turn. Held
+ * while a planner is mid turn; the turn's end enqueues the tick that
+ * delivers.
  */
 async function deliverPlannerWake(
   tx: Tx,
@@ -1689,9 +1253,8 @@ async function deliverPlannerWake(
   events: BoardEvent[],
 ): Promise<PlannerWoken | null> {
   /*
-   * A swarm paused on its plan's hours is the exception to the pause:
-   * a refused wake is one of the things that pauses it, and the wake
-   * asking again is how it notices the hours came back.
+   * A swarm paused on plan hours still gets its wake: asking again is how it
+   * notices the hours came back.
    */
   if ((swarm.status === "paused" && !pausedOnPlanLimit(swarm)) || swarm.status === "cancelled" || swarm.status === "draft") {
     return null;
@@ -1709,16 +1272,9 @@ async function deliverPlannerWake(
     )
     .limit(1);
   /*
-   * A planner held open between turns (swarm/live.ts) hears the wake
-   * in the process it already has, with the session it already holds,
-   * so a worker's report reaches it without a machine wake, a spawn,
-   * and a session resume. Only while it is between turns: mid turn the
-   * wake waits, as above, and the turn's end asks for this tick again.
-   * A planner on an adapter with no live mode is simply active, and
-   * the wake waits for its run to end. A planner another live server
-   * holds (its owner's lease is fresh, run-ownership.ts) may well be
-   * waiting between turns, which only that server can see: the tick
-   * reports it, and tickSwarm asks that server to tick for itself.
+   * A planner held between turns in this process hears the wake in its
+   * session. One held by another live server is reported for tickSwarm to
+   * hand over.
    */
   const held = activePlanner ? deps.liveInputs?.get(activePlanner.id) : undefined;
   const hearsLive = activePlanner !== undefined && held !== undefined && held.waiting?.() === true;
@@ -1733,15 +1289,8 @@ async function deliverPlannerWake(
   }
 
   /*
-   * Messages handed to a planner that then failed or was stopped go
-   * back in the queue. That planner never finished the turn they were
-   * in, so nobody read them, and a feature card's messages have always
-   * gone back the same way. Read here rather than on each path that
-   * ends a run, for the reason PLANNER_NOT_TOLD is: every terminal path
-   * passes through a tick, and not every one remembers to settle.
-   *
-   * The run stays on the row, so the wake below can tell a message that
-   * is back from one that is new.
+   * Messages handed to a planner that failed or was stopped go back in the
+   * queue. Done here because every terminal path passes through a tick.
    */
   await tx
     .update(swarmMessages)
@@ -1760,7 +1309,6 @@ async function deliverPlannerWake(
       ),
     );
 
-  // Messages a person sent to the plan rather than to one leaf.
   const pending = await tx
     .select()
     .from(swarmMessages)
@@ -1774,25 +1322,9 @@ async function deliverPlannerWake(
     .orderBy(asc(swarmMessages.createdAt));
 
   /**
-   * What the tree did while the planner was away.
-   *
-   * Two things count as news. A leaf that has reported, which is a
-   * worker asking to be accepted or sent back, and a leaf that failed,
-   * which is work the plan has to do something else about. A leaf that
-   * reported is still "working" until the planner decides, so the
-   * status column alone cannot find it: the report is the marker, and
-   * asking for status alone was how every accepted-or-rejected decision
-   * waited on a planner nobody woke.
-   *
-   * Done is not in the list. A leaf is done because the planner
-   * accepted it, and telling an agent what it just did is a turn spent
-   * on nothing.
-   *
-   * Leaves, said in the query rather than only in this comment. A
-   * group's status is this tick's own rollup of children the planner
-   * is being told about in the same message, so folding the group in
-   * spends a planner turn on something it cannot act on, and burns
-   * the plannerToldAt latch on a node that will never report.
+   * News is a leaf that reported (still "working" until the planner decides,
+   * so status alone cannot find it) or a leaf that failed. Leaves only: a
+   * group's status is this tick's own rollup.
    */
   const reported = await tx
     .select()
@@ -1809,13 +1341,8 @@ async function deliverPlannerWake(
     .orderBy(asc(swarmTasks.position));
 
   /**
-   * Not while the agent that reported is still running.
-   *
-   * report is a tool call, not the end of a turn, so a worker can call
-   * it and go on committing for another minute. A planner told about
-   * it then could accept the leaf, and the merge queue would land the
-   * branch as it stood halfway through the worker's last commit. The
-   * run's own settlement enqueues a tick, so waiting costs nothing.
+   * Not while the agent that reported is still running: report is a tool
+   * call, and the worker may go on committing.
    */
   const stillWorking = new Set(
     (
@@ -1830,8 +1357,8 @@ async function deliverPlannerWake(
   const news = reported.filter((task) => !stillWorking.has(task.id));
 
   /*
-   * How each earlier reviewer ended, for the news and the messages that
-   * are back: stopped by a person, failed, or finished without deciding.
+   * How each earlier reviewer ended: stopped by a person, failed, or finished
+   * without deciding.
    */
   const toldBy = news
     .map((task) => (isTold(task.flags) && typeof task.flags.plannerToldBy === "string" ? task.flags.plannerToldBy : null))
@@ -1849,23 +1376,15 @@ async function deliverPlannerWake(
   );
 
   /*
-   * News whose planner a person stopped rides along and never wakes a
-   * planner by itself: the stop was a choice, and a planner started on
-   * the stop's own tick would make the planner impossible to stop short
-   * of pausing the swarm. It goes out with the next wake that something
-   * else causes (another leaf, a message from a person). A message that
-   * went to that planner rides along the same way.
+   * News whose planner a person stopped never wakes a planner by itself, or
+   * the planner could not be stopped. It rides along with the next wake.
    */
   const stoppedBy = (runId: unknown) => typeof runId === "string" && endedAs.get(runId) === "cancelled";
   const wakes = news.some((task) => !(isTold(task.flags) && stoppedBy(task.flags.plannerToldBy)));
 
   /*
-   * A message that is back because its planner failed wakes the next
-   * one, as many times as a leaf's news would be handed over again and
-   * no more: a planner that fails every turn (a refused key, a provider
-   * that stays down) would otherwise be started again by its own
-   * failure's tick, forever, on a message nobody can read. Past that it
-   * rides along with whatever wakes the planner next.
+   * A message back from a failed planner wakes the next one only a bounded
+   * number of times.
    */
   const failedStreak = pending.some((message) => message.runId !== null && endedAs.get(message.runId) === "failed")
     ? await failedPlannerStreak(tx, swarm.id)
@@ -1881,16 +1400,10 @@ async function deliverPlannerWake(
   if (!messageWakes && !wakes) return null;
 
   const profileId = await plannerProfileFor(tx, swarm);
-  // Nothing to run the planner as. The messages stay queued, so this
-  // resolves itself the moment a planner agent is set in the swarm's settings.
+  // No planner agent set: the messages stay queued until one is.
   if (!profileId) return null;
 
-  /*
-   * A leaf back because the planner it went to finished its turn
-   * without accepting or rejecting it. Said in Bento's own words, so the
-   * planner reads that its last turn left this undecided rather than
-   * seeing the same report again as if it were new.
-   */
+  /* A leaf the last planner turn left undecided is said so in Bento's own words. */
   const undecided = news.filter(
     (task) =>
       isTold(task.flags) &&
@@ -1920,11 +1433,8 @@ async function deliverPlannerWake(
   let runId: string;
   if (hearsLive && activePlanner) {
     /*
-     * Another turn of a held planner is paid for like a new run, so it
-     * is refused for the same reasons: the plan's hours, then the
-     * swarm's budget. Refused, the swarm pauses or ends exactly as a
-     * refused wake does, and the planner is closed after the commit;
-     * its news stays here for whatever starts next.
+     * Another turn of a held planner is paid for like a new run, so it is
+     * refused for the same reasons. Its news stays for whatever starts next.
      */
     const refused = await deps.checkCompute?.(tx, swarm.id);
     if (refused) {
@@ -1940,16 +1450,14 @@ async function deliverPlannerWake(
       role: "planner",
       agentProfileId: profileId,
       prompt: plannerWakeMessage(items),
-      // A swarm run is always this server's: a project on a runner
-      // cannot have swarms at all, which the create route refuses.
+      // A project on a runner cannot have swarms.
       executor: "server",
-      // The person whose message woke it, so their own MCP connections
-      // are the ones this turn may use. Null when the tree woke it.
+      // The person whose message woke it, so their MCP connections apply.
+      // Null when the tree woke it.
       startedBy: pending[0]?.userId ?? null,
     });
-    // The worker ceiling is a worker's answer and never a planner's, and
-    // it is folded in here so the wake stays held rather than being
-    // stamped as delivered by a run that does not exist.
+    // SWARM_FULL is folded in so the wake stays held instead of being stamped
+    // as delivered.
     if (started !== "busy" && started !== "gone" && started !== SWARM_FULL && "outOfCompute" in started) {
       refusals.push({ refusal: started.outOfCompute, cap: started.cap ?? "plan" });
       return null;
@@ -1972,10 +1480,8 @@ async function deliverPlannerWake(
   }
   for (const task of news) {
     /*
-     * A leaf that already carries a latch is back because the planner
-     * it was handed to never decided it (PLANNER_NOT_TOLD let it
-     * through for that reason alone). Said on the node first, so its
-     * log reads as what happened: handed over, lost, handed over again.
+     * A leaf that already carries a latch is being handed over again, which
+     * its log says first.
      */
     const previousReviewer = typeof task.flags.plannerToldBy === "string" ? task.flags.plannerToldBy : null;
     const retold = previousReviewer !== null && isTold(task.flags);
@@ -1998,11 +1504,8 @@ async function deliverPlannerWake(
     }
     await tx
       .update(swarmTasks)
-      // Which run was told, as well as when: PLANNER_NOT_TOLD reads a
-      // leaf as not told again once that run failed or was cancelled,
-      // or finished without deciding it, because such a planner never
-      // dealt with this. A re-tell is counted, so the same news is
-      // handed over at most MAX_PLANNER_RETELLS times.
+      // Which run was told as well as when, for PLANNER_NOT_TOLD. A re-tell
+      // is counted.
       .set({
         flags: {
           ...task.flags,
@@ -2013,11 +1516,8 @@ async function deliverPlannerWake(
       })
       .where(eq(swarmTasks.id, task.id));
     /*
-     * And the handover itself, on the node's own log. Before this the
-     * log went from "reported" straight to the verdict, so a worker
-     * waiting on a planner looked exactly like a worker nobody was
-     * looking at, which is the one difference a person needs to see.
-     * The run id is the planner's, so the drawer can link its turn.
+     * The handover on the node's own log, so a worker waiting on a planner
+     * does not look abandoned.
      */
     const [requested] = await tx
       .insert(swarmTaskEvents)
@@ -2040,11 +1540,9 @@ async function deliverPlannerWake(
 }
 
 /**
- * Puts back what a live wake recorded, when the held planner could not
- * take it after all: the messages go back to queued under the run they
- * had before, the leaves lose the latch this wake set, and the
- * handover lines come off their logs. Each write is guarded on the run
- * this wake named, so anything a later tick changed is left alone.
+ * Undoes a live wake the held planner could not take: messages back to
+ * queued, latches and handover lines removed. Each write is guarded on the
+ * run this wake named.
  */
 async function undoLiveWake(ctx: AppContext, wake: LiveWake): Promise<void> {
   await ctx.db.transaction(async (tx) => {
@@ -2066,7 +1564,6 @@ async function undoLiveWake(ctx: AppContext, wake: LiveWake): Promise<void> {
   });
 }
 
-/** How many of this swarm's latest planner runs failed in a row. */
 async function failedPlannerStreak(tx: Tx, swarmId: string): Promise<number> {
   const recent = await tx
     .select({ status: agentRuns.status })
@@ -2083,16 +1580,9 @@ async function failedPlannerStreak(tx: Tx, swarmId: string): Promise<number> {
 }
 
 /**
- * Raises attention on a leaf whose report has been handed to a planner
- * as many times as it will be, and is still undecided.
- *
- * PLANNER_NOT_TOLD stops finding such a leaf once its re-tells are
- * spent, which is right (a planner that will not decide is not woken
- * forever) and was silent: the leaf sat "working" with its report and
- * the swarm sat "running" with nothing moving. Attention is what turns
- * the swarm's headline to blocked, so the board says a person has to
- * accept, retry, or cancel it. Once: a leaf whose attention is already
- * set is not found again.
+ * Raises attention on a leaf whose report has been handed over as often as
+ * allowed and is still undecided, so the board says a person has to act. Once
+ * per leaf.
  */
 async function flagUndecidedLeaves(
   tx: Tx,
@@ -2129,7 +1619,7 @@ async function flagUndecidedLeaves(
   }
 }
 
-/** How far back a limit failure is looked for. A weekly limit resets within seven days. */
+/** A weekly limit resets within seven days. */
 const USAGE_LIMIT_LOOKBACK_MS = 8 * 86_400_000;
 
 function pausedOnUsageLimit(swarm: typeof swarms.$inferSelect): boolean {
@@ -2137,11 +1627,9 @@ function pausedOnUsageLimit(swarm: typeof swarms.$inferSelect): boolean {
 }
 
 /**
- * Pauses the swarm until the reset its agents' limit printed, before
- * anything is started into it, and lifts the pause back to the status it
- * interrupted once the reset has passed. Only failures that ended after
- * pausedUntil count, so one already waited out (or overridden by a
- * person's Resume) is not read again.
+ * Pauses the swarm until the reset its agents' limit printed, and restores
+ * the interrupted status once it has passed. Only failures after pausedUntil
+ * count.
  */
 async function holdForUsageLimit(
   tx: Tx,
@@ -2195,18 +1683,13 @@ async function holdForUsageLimit(
   events.push({ type: "swarm_updated", projectId: swarm.projectId, swarmId: swarm.id, status: "paused" });
 }
 
-/** Whether the swarm is paused waiting for its plan's hours, the one pause nobody chose. */
 function pausedOnPlanLimit(swarm: typeof swarms.$inferSelect): boolean {
   return swarm.status === "paused" && swarm.pausedReason === "plan_limit";
 }
 
 /**
- * Takes a swarm out of a plan limit pause once something started.
- *
- * The spawn step writes this itself for a worker; a planner or a
- * resolver started on a paused swarm needs the same, or the board goes
- * on saying the team is out of hours while the agent works. Only the
- * plan limit: a person's pause and the endings are not this step's.
+ * Takes a swarm out of a plan limit pause once a planner or resolver started;
+ * the spawn step does this for workers.
  */
 async function resumeFromPlanLimit(
   tx: Tx,
@@ -2225,26 +1708,8 @@ async function resumeFromPlanLimit(
 }
 
 /**
- * Tells the planner about open leaves once the swarm has nothing else
- * to do.
- *
- * create_task and split_task make open leaves, and the spawn step only
- * starts assigned ones. Open is deliberate: it is a leaf nobody has
- * approved yet (the planner assigns what should run, and Start or
- * Resume approves what it left open in a saved plan), so the tick does
- * not start one by itself. What was missing is anyone hearing about
- * it. A planner that ended its turn with leaves open left a started
- * swarm "running" with work in its tree, nothing that would ever start
- * it, and no event coming, because Start had been pressed already.
- *
- * So once the swarm is otherwise idle (no agent of any kind running,
- * nothing in the merge queue, no leaf assigned or in flight), the
- * planner is told which leaves are still open, in a notice the wake
- * folds into its next turn, and decides: assign, cancel, or ask a
- * person. Once per leaf, latched on the leaf, so a planner that leaves
- * one open on purpose is not woken about it every tick. While anything
- * moves an open leaf may be the planner holding work back until it has
- * seen a result, which is its call, so nothing is said.
+ * Tells the planner about open leaves once the swarm is otherwise idle. Open
+ * means not approved, so the tick never starts one itself. Once per leaf.
  */
 async function noticeIdleOpenLeaves(
   tx: Tx,
@@ -2294,46 +1759,32 @@ async function noticeIdleOpenLeaves(
   }
 }
 
-/** Where an open leaf records that the planner was told it was waiting. */
 const OPEN_NOTICED_FLAG = "openNoticedAt";
 
-/** The agent the planner runs as, chosen when the swarm was created. */
 async function plannerProfileFor(_tx: Tx, swarm: typeof swarms.$inferSelect): Promise<string | null> {
   return swarm.plannerProfileId;
 }
 
-/** The agent every leaf runs as unless a person reassigned it. */
 async function workerProfileFor(_tx: Tx, swarm: typeof swarms.$inferSelect): Promise<string | null> {
   return swarm.workerProfileId;
 }
 
-/* ------------------------------------------------------------------ *
- * Step 3: spawn workers on ready leaves.
- * ------------------------------------------------------------------ */
+/* Step 3: spawn workers on ready leaves. */
 
 interface SpawnResult {
   runIds: string[];
   refusal: string | null;
-  /** Which ceiling refused, so step five knows which ending this is. */
   cap: "plan" | "budget" | null;
 }
 
-/** A ceiling that refused a planner, a sub planner or a resolver. */
 interface ComputeRefusal {
   refusal: string;
   cap: "plan" | "budget";
 }
 
 /**
- * The spawn step's answer, with the other roles' refusals folded in.
- *
- * Only for a swarm that spawns at all (see spawnsFrom), so a refusal
- * means here what a worker's means: the swarm pauses on the plan's
- * hours or ends on its budget once nothing is running. A planning
- * swarm is left alone, because a pause it could leave by spawning
- * would start workers on a plan nobody approved; an ended one keeps
- * its ending. The worker's own refusal is the first word when there is
- * one, because it is the one written on a leaf.
+ * Folds the other roles' refusals into the spawn step's answer, for a swarm
+ * that spawns at all. The worker's own refusal comes first.
  */
 function withRefusals(swarm: typeof swarms.$inferSelect, spawned: SpawnResult, refusals: ComputeRefusal[]): SpawnResult {
   if (spawned.refusal || refusals.length === 0 || !spawnsFrom(swarm)) return spawned;
@@ -2342,38 +1793,20 @@ function withRefusals(swarm: typeof swarms.$inferSelect, spawned: SpawnResult, r
 }
 
 /**
- * The states a swarm spawns from.
- *
- * The two stalled ones are in the list on purpose, and they are what
- * makes a ceiling temporary rather than terminal. A swarm paused
- * because the team ran out of agent hours starts again when the period
- * rolls over, and one that stopped on its budget starts again when
- * somebody raises it. Neither is an event anything fires on, so the
- * answer is to try the spawn and let the door say yes or no: the
- * watchdog re-ticks these swarms for exactly this step.
- *
- * Cancelled, done and failed are not here. Those are endings.
+ * The states a swarm spawns from. The stalled ones are included because
+ * trying the spawn is how a lifted ceiling is noticed; the watchdog re-ticks
+ * them.
  */
 function spawnsFrom(swarm: typeof swarms.$inferSelect): boolean {
   if (swarm.status === "running" || swarm.status === "blocked") return true;
-  /*
-   * Both ceiling endings, not just the money one. They are the same
-   * shape: a ceiling a person raises to reopen, where the raise is the
-   * only event that ever lifts it. A swarm whose time limit had been
-   * raised used to tick and start nothing, so the ending a person was
-   * offered a Resume button on was the one ending they could not leave.
-   */
+  /* Both ceiling endings reopen when a person raises the ceiling. */
   if (swarm.status === "budget_exhausted" || swarm.status === "timed_out") return true;
   return swarm.status === "paused" && swarm.pausedReason === "plan_limit";
 }
 
 /**
- * The sentence a ceiling wrote on a leaf it refused to start, which
- * stops being true the moment that leaf starts.
- *
- * Read and removed rather than overwritten with null, because the
- * drawer lists whatever keys a leaf's flags carry: a key set to null
- * is still a line on the screen.
+ * The sentence a ceiling wrote on a leaf it refused to start. Removed, not
+ * nulled: the drawer lists every flag key.
  */
 function hasSpawnRefusal(flags: unknown): boolean {
   return typeof flags === "object" && flags !== null && "spawnRefusal" in flags;
@@ -2384,7 +1817,6 @@ function withoutSpawnRefusal(flags: unknown): Record<string, unknown> {
   return rest;
 }
 
-/** A dependent leaf waits until every prerequisite above it has finished. */
 export function leafAncestorsDone(task: Task, byId: Map<string, Task>): boolean {
   const seen = new Set<string>([task.id]);
   let current = task;
@@ -2401,18 +1833,9 @@ export function leafAncestorsDone(task: Task, byId: Map<string, Task>): boolean 
 }
 
 /**
- * Puts an agent on every ready leaf the swarm still has room for.
- *
- * The ceiling is not counted here: startRunIfIdle counts it under the
- * swarm's lock, and a "busy" answer is how this loop learns the swarm
- * is full. Doing the arithmetic here as well would be a second opinion
- * that can disagree with the one that actually decides.
- *
- * A plan limit stops the loop rather than failing the tick, and the
- * reason is written onto the leaf that hit it. A tick that threw would
- * be retried by pg-boss into the same refusal, and the person would
- * see a swarm that is stuck with nothing saying why; a leaf marked
- * "needs attention: budget" says it on the board.
+ * Puts an agent on every ready leaf. The ceiling is counted by startRunIfIdle
+ * under the swarm's lock, not here. A plan limit stops the loop and is
+ * written on the leaf rather than failing the tick.
  */
 async function spawnWorkers(
   tx: Tx,
@@ -2423,40 +1846,16 @@ async function spawnWorkers(
   now: Date,
 ): Promise<SpawnResult> {
   const runIds: string[] = [];
-  /**
-   * Only a swarm somebody started. A plan being written is not work to
-   * do: the planner is still deciding what the leaves are, and a
-   * person has not yet said go. That is the whole content of the start
-   * route, and it is enforced here rather than there, because the
-   * coordinator is what would otherwise spawn regardless.
-   *
-   * A swarm stalled on a ceiling is included, because trying is how a
-   * ceiling that has lifted is noticed. See spawnsFrom.
-   */
+  /** Only a swarm somebody started, or one stalled on a ceiling (see spawnsFrom). */
   if (!spawnsFrom(swarm)) return { runIds, refusal: null, cap: null };
 
   /*
-   * A plan node the planner handed over, before the leaves.
-   *
-   * Before, because a sub planner produces leaves and a leaf takes a
-   * worker slot for as long as an agent is on it: starting the planner
-   * of a subtree first is what lets the leaves it writes be picked up
-   * on the next tick rather than a tick after every other leaf has
-   * finished.
-   *
-   * The depth ceiling is the swarm's, and it is checked at the tool
-   * that marks the node rather than here as well: this step starts
-   * what was marked, and two opinions about how deep a plan may go is
-   * how they come to differ.
+   * Delegated plan nodes first, so the leaves a sub planner writes are picked
+   * up sooner.
    */
   const delegated = await spawnSubPlanners(tx, swarm, tasks, deps, events, now);
   runIds.push(...delegated.runIds);
-  /*
-   * A sub planner a ceiling refused is reported here only when no leaf
-   * reports one below: the leaf is where the sentence belongs, but a
-   * swarm whose only waiting work was a plan node used to sit "running"
-   * with nothing starting and nothing saying why.
-   */
+  /* A sub planner's refusal is reported only when no leaf reports one. */
   const quiet: SpawnResult = delegated.refusal
     ? { runIds, refusal: delegated.refusal.refusal, cap: delegated.refusal.cap }
     : { runIds, refusal: null, cap: null };
@@ -2464,7 +1863,6 @@ async function spawnWorkers(
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const ready = tasks.filter(
     (task) => task.nodeType === "leaf" && task.status === "assigned" &&
-      // Starting over: its old machine is being taken down first.
       !(task.flags as { startingOver?: boolean }).startingOver &&
       !isDocumentAssembly(task) && leafAncestorsDone(task, byId),
   );
@@ -2476,61 +1874,29 @@ async function spawnWorkers(
   const swarmWorker = await workerProfileFor(tx, swarm);
 
   for (const task of ready) {
-    /*
-     * The agent a person chose for this leaf, or the swarm's.
-     *
-     * Reassigning a leaf that a cheap worker could not finish writes
-     * the choice on the node, so it survives a retry and does not
-     * change the agent every other leaf gets.
-     */
+    /* The agent a person chose for this leaf, or the swarm's. */
     const profileId = task.agentProfileId ?? swarmWorker;
-    /*
-     * Nothing to run this one as. The leaf keeps its place in the
-     * queue and starts the moment a worker agent is set in the
-     * swarm's settings, and its siblings are still this tick's to
-     * start: a leaf somebody reassigned by hand has an agent of its
-     * own, and a swarm with no worker must not hold it up.
-     */
+    /* No agent to run this leaf as: it keeps its place, and its siblings still start. */
     if (!profileId) continue;
     const started = await deps.startRun(tx, {
       type: "swarm",
       swarmId: swarm.id,
       swarmTaskId: task.id,
-      /*
-       * The final check is a judge, and the role says so on the run.
-       * It is what the executor reads to give it the judge's prompt
-       * rather than a worker's, and it is what makes the run legible
-       * afterwards: an agent that changed nothing and ruled on the
-       * work is not a worker, whatever table it shares.
-       */
+      /* The final check runs as a judge, which the executor reads to pick its prompt. */
       role: isFinalCheck(task) ? "judge" : "worker",
       agentProfileId: profileId,
       prompt: "",
       executor: "server",
       startedBy: swarm.startedBy,
     });
-    /*
-     * The swarm is at its ceiling, so there is no room for the leaves
-     * behind this one either. This is the only refusal that means
-     * that: "busy" is an answer about one leaf (something is already
-     * on it, which says nothing about its siblings), and the two were
-     * one word until a single leaf with a run on it held up every
-     * other ready leaf until the next tick.
-     */
+    /* The swarm is full, so stop. "busy" is about one leaf only. */
     if (started === SWARM_FULL) break;
-    // Something is already working this leaf. Its siblings are still
-    // this tick's to start.
+    // Its siblings are still this tick's to start.
     if (started === "busy") continue;
-    // The swarm row went while this tick was running, so there is
-    // nothing left to spawn on at all.
+    // The swarm row is gone.
     if (started === "gone") break;
     if ("outOfCompute" in started) {
-      /*
-       * Which ceiling it was, said on the leaf. The two are different
-       * sentences to the person looking at the board and different
-       * next steps: agent hours come back on their own, and a dollar
-       * budget is raised by somebody.
-       */
+      /* Which ceiling it was, said on the leaf. */
       const attention = started.cap === "budget" ? "budget" : "plan_limit";
       await tx
         .update(swarmTasks)
@@ -2545,8 +1911,6 @@ async function spawnWorkers(
         kind: "attention_raised",
         detail: { reason: started.outOfCompute, cap: started.cap ?? "plan" },
       });
-      // The in-memory row too, so step five sees the attention this
-      // step just raised rather than the tree as it was before it.
       task.attention = attention;
       events.push({
         type: "swarm_task_updated",
@@ -2564,16 +1928,8 @@ async function spawnWorkers(
         status: "working",
         assignedRunId: started.id,
         /*
-         * And the ceiling's mark comes off, because a leaf that just
-         * started is no longer waiting for one. Only that mark: a
-         * question or a conflict on this leaf is somebody else's to
-         * clear.
-         *
-         * Both halves of it. The sentence the refusal wrote is a flag,
-         * and the drawer prints the flags verbatim, so a leaf with an
-         * agent on it went on saying the team was out of agent hours,
-         * and said it through every later retry because a retry carries
-         * the flags forward.
+         * A leaf that just started loses the ceiling's mark and its sentence,
+         * and only those.
          */
         ...(task.attention === "budget" || task.attention === "plan_limit" ? { attention: null } : {}),
         ...(hasSpawnRefusal(task.flags) ? { flags: withoutSpawnRefusal(task.flags) } : {}),
@@ -2602,19 +1958,13 @@ async function spawnWorkers(
   }
 
   /**
-   * A stalled swarm that just started something is not stalled.
-   *
-   * Written here rather than left to step five, because step five
-   * deliberately never recomputes a swarm out of a state a person or a
-   * ceiling put it in: without this the ceiling would lift, a worker
-   * would start, and the board would go on saying the swarm was out of
-   * money while its agents worked.
+   * Written here because step five never recomputes a swarm out of a state a
+   * person or a ceiling put it in.
    */
   if (runIds.length > 0) await leaveStall(tx, swarm, events, now);
   return quiet;
 }
 
-/** Moves a stalled swarm that just started something back to running. See above. */
 async function leaveStall(
   tx: Tx,
   swarm: typeof swarms.$inferSelect,
@@ -2633,20 +1983,9 @@ async function leaveStall(
 
 
 /**
- * Puts a planner on every plan node that was handed over.
- *
- * A sub planner is given one node and the subtree under it, and the
- * MCP server is what holds it to that: every tool call it makes is
- * checked against the task its run names. So there is nothing to
- * scope here beyond starting the run with that task on it.
- *
- * It runs as the swarm's own planner agent, not the worker's. What is
- * being asked for is a plan, and a swarm that pairs a strong
- * planner with a cheap worker means exactly that.
- *
- * A refusal writes nothing on the node. The node keeps its place and
- * starts when the swarm has room, the same way a leaf does, and the
- * ceiling that refused it is returned so the swarm's status says it.
+ * Puts a planner on every delegated plan node, as the swarm's planner agent.
+ * The MCP server scopes its tools to the node. A refusal writes nothing on
+ * the node.
  */
 async function spawnSubPlanners(
   tx: Tx,
@@ -2660,8 +1999,7 @@ async function spawnSubPlanners(
   if (handed.length === 0) return { runIds: [], refusal: null };
 
   const profileId = await plannerProfileFor(tx, swarm);
-  // Nothing to run a planner as. The node keeps its place, and starts
-  // the moment a planner agent is set in the swarm's settings.
+  // No planner agent set: the node keeps its place.
   if (!profileId) return { runIds: [], refusal: null };
 
   const runIds: string[] = [];
@@ -2676,19 +2014,10 @@ async function spawnSubPlanners(
       executor: "server",
       startedBy: swarm.startedBy,
     });
-    // The swarm is at its ceiling, so there is no room for the nodes
-    // behind this one either.
     if (started === SWARM_FULL) break;
-    // Something is already planning this node. Its siblings are still
-    // this tick's to start.
     if (started === "busy") continue;
     if (started === "gone") break;
-    /*
-     * A ceiling refused it. Left to the leaf spawn below to write on a
-     * leaf, which is where the sentence about it belongs: a person
-     * reading the board wants one node saying the swarm is out of
-     * money, not every node that was waiting.
-     */
+    /* A ceiling refused it; the leaf spawn writes that on a leaf. */
     if ("outOfCompute" in started) {
       return { runIds, refusal: { refusal: started.outOfCompute, cap: started.cap ?? "plan" } };
     }
@@ -2718,37 +2047,17 @@ async function spawnSubPlanners(
   return { runIds, refusal: null };
 }
 
-/* ------------------------------------------------------------------ *
- * Step 4: advance the landing queue.
- * ------------------------------------------------------------------ */
+/* Step 4: advance the landing queue. */
 
-/** What step four did: the row in flight, and the agents it put on conflicts. */
 interface LandingStep {
   landing: { id: string; promoted: boolean } | null;
-  /** Resolver runs this tick started. A run with no job never starts. */
   resolverRunIds: string[];
 }
 
 /**
- * Keeps the merge queue honest, and hands its front row to whatever
- * lands branches.
- *
- * One landing at a time is a database fact (the partial unique index on
- * swarm_landings), not a property of this function, so most of this is
- * deciding which row is next and dropping the ones whose work went
- * away.
- *
- * The exception is a conflicted row, which is the one state in the
- * queue that needs something started rather than something chosen. A
- * conflict holds everything behind it until an agent reconciles the
- * branch, so this is where that agent is put on it: every pass, for
- * every conflicted row that has nobody, rather than once at the moment
- * the conflict was found. The difference is the whole of a queue that
- * stops for good and one that does not. A team at its plan limit is the
- * routine way a resolver cannot start, and it is transient, so the
- * answer is to ask again next pass; a conflict nothing could ever
- * resolve fails the leaf instead, which frees the queue and puts the
- * leaf in front of the planner.
+ * Decides which landing is next and drops rows whose work went away. A
+ * conflicted row holds the queue, so every pass puts a resolver on one that
+ * has nobody, or fails the leaf when nothing could ever resolve it.
  */
 async function advanceLandingQueue(
   tx: Tx,
@@ -2769,20 +2078,8 @@ async function advanceLandingQueue(
     .orderBy(asc(swarmLandings.position), asc(swarmLandings.createdAt));
 
   /**
-   * A landing for work nobody is waiting to land has nothing left to
-   * land.
-   *
-   * Conflicted as well as queued, because a conflicted row holds the
-   * queue: a leaf cancelled while its branch was in conflict would
-   * otherwise stop every landing behind it with nothing left that could
-   * ever settle it.
-   *
-   * And not only a withdrawn leaf. A row is the planner's acceptance of
-   * one branch, so it stands only while that acceptance does: a leaf a
-   * person retried (back to assigned, a new attempt coming), marked
-   * done, or that lost its acceptance some other way would otherwise
-   * land a branch nobody accepted, or overwrite a person's decision
-   * with the landing's. See landingStillWanted.
+   * A landing stands only while its leaf's acceptance does (see
+   * landingStillWanted). Conflicted rows too, since they hold the queue.
    */
   for (const landing of queue) {
     if (landing.status !== "queued" && landing.status !== "conflicted") continue;
@@ -2798,19 +2095,8 @@ async function advanceLandingQueue(
   const inFlight = queue.find((landing) => landing.status === "landing");
   if (inFlight) {
     /*
-     * A landing whose job is gone. The row says "landing" for as long
-     * as nothing finishes it, and the partial unique index refuses
-     * every other landing in this swarm meanwhile; a job that pg-boss
-     * gave up on (it threw past its retries, or expired with a process
-     * that died) left exactly that, until a reboot's
-     * resumeClaimedLandings. Past the job's own expiry the claim is
-     * taken again and the job sent again. Running it twice is safe: the
-     * branch moves by compare and swap, and every outcome is written
-     * through claimOutcome, which a second writer loses.
-     *
-     * Counted as an attempt, so a landing whose job dies every time
-     * fails after the same five a moved branch gets, rather than being
-     * tried every few minutes forever.
+     * A landing whose job is gone is claimed and sent again past the job's
+     * expiry. Running it twice is safe, and it counts as an attempt.
      */
     const stale = inFlight.startedAt !== null && inFlight.startedAt.getTime() <= now.getTime() - LANDING_STALE_MS;
     if (!stale || !deps.startLanding) return { landing: { id: inFlight.id, promoted: false }, resolverRunIds };
@@ -2837,13 +2123,8 @@ async function advanceLandingQueue(
   const conflicts = queue.filter((landing) => landing.status === "conflicted");
   for (const landing of conflicts) {
     /**
-     * A conflict whose resolver never started its agent. The machine it
-     * was given could not be made, or went away before the agent ran,
-     * which is the sandbox's failure and not the resolver's: it did not
-     * try the conflict, so it is not the conflict's one try. The row
-     * stays conflicted with nobody on it, and the step below puts
-     * another resolver on it, as many times as a worker whose machine
-     * failed is started again.
+     * A resolver whose sandbox failed before its agent started did not use
+     * the conflict's one try.
      */
     if (landing.resolverRunId) {
       const [resolver] = await tx
@@ -2869,7 +2150,6 @@ async function advanceLandingQueue(
         task.flags = flags;
         landing.resolverRunId = null;
       } else if (resolver && limitedRun(resolver) && task && !(await limitWaitsSpent(tx, task.id, true))) {
-        // Out of usage is not the conflict's one try either.
         await tx
           .update(swarmLandings)
           .set({ resolverRunId: null, updatedAt: now })
@@ -2884,36 +2164,20 @@ async function advanceLandingQueue(
       }
     }
     /**
-     * A conflict with nobody on it. Either an agent can be started on
-     * it now, or this is a conflict nothing will ever resolve and the
-     * leaf fails; the one thing that must not happen is the row being
-     * left exactly as it is, because nothing else in the swarm moves it
-     * and everything behind it waits on it.
+     * A conflict with nobody on it must not be left as it is: start a
+     * resolver or fail the leaf.
      */
     if (!landing.resolverRunId) {
-      // The queue still moves. Only the agent that would reconcile a
-      // conflict waits, for the same reason a worker is not spawned.
+      // The queue still moves; only starting a resolver waits.
       if (!canStartAgents || pausedOnUsageLimit(swarm)) continue;
       const runId = await startResolver(tx, swarm, landing, byId.get(landing.taskId), deps, events, now, refusals);
       if (runId) resolverRunIds.push(runId);
       continue;
     }
     /**
-     * A conflict whose resolver has finished is ready to be tried
-     * again.
-     *
-     * Without this the queue stops for good. The landing sits at
-     * "conflicted", which holds everything behind it, the resolver run
-     * ends and settles into a tick, and the tick reads a conflicted row
-     * and returns: nothing anywhere moves the row back, so a swarm's
-     * first conflict was the last thing it ever did. The resolver is
-     * what changes the facts (it merges the swarm's branch into the
-     * leaf's and resolves), so its ending is exactly when the row is
-     * worth promoting again.
-     *
-     * The resolver run id stays on the row, which is what makes this
-     * happen once: performLanding fails a leaf whose landing already
-     * names a resolver, rather than asking for a second one.
+     * A conflict whose resolver finished is promoted again, or the queue
+     * stops for good. The resolver run id stays on the row, so this happens
+     * once.
      */
     const [resolver] = await tx
       .select({ status: agentRuns.status })
@@ -2927,34 +2191,19 @@ async function advanceLandingQueue(
       .where(eq(swarmLandings.id, landing.id));
     landing.status = "queued";
   }
-  /**
-   * A conflict still being resolved holds the queue: landing the row
-   * behind it would put the conflicted branch permanently out of order
-   * with work that passed it. Either the resolver settles it or the
-   * leaf fails, and both go through the row.
-   */
+  /** A conflict still being resolved holds the queue. */
   if (queue.some((landing) => landing.status === "conflicted")) return { landing: null, resolverRunIds };
 
   /*
-   * A landing waiting out a backoff lets the ones behind it go first:
-   * they are other leaves' independent work, and a sandbox one leaf
-   * cannot reach is no reason to stop the whole queue. A dependent
-   * leaf cannot be queued behind its dependency, because it only
-   * starts once that one has landed.
-   *
-   * With a little grace: the backoff was written by one host's clock
-   * and the tick that ends it is fired by the database's, so a tick a
-   * second early would otherwise find the row not yet due and leave it
-   * for whatever ticks next.
+   * A landing waiting out a backoff lets the ones behind it go first. The
+   * grace covers the two clocks (this host's and the database's).
    */
   const next = queue.find(
     (landing) =>
       landing.status === "queued" &&
       (!landing.notBefore || landing.notBefore.getTime() <= now.getTime() + LANDING_BACKOFF_GRACE_MS),
   );
-  // Nothing performs landings in this deployment yet. Promoting the row
-  // would move it into a state nothing takes it out of, so the queue is
-  // left as it is and the row keeps its place.
+  // Nothing performs landings in this deployment, so nothing is promoted.
   if (!next || !deps.startLanding) return { landing: null, resolverRunIds };
 
   await tx
@@ -2965,17 +2214,11 @@ async function advanceLandingQueue(
   return { landing: { id: next.id, promoted: true }, resolverRunIds };
 }
 
-/**
- * How long a landing may say "landing" before its job is presumed
- * gone: the land job's expiry (pg-boss's fifteen minute default, which
- * the queue does not change) and five minutes on top.
- */
+/** The land job's fifteen minute expiry plus five minutes. */
 const LANDING_STALE_MS = 20 * 60_000;
 
-/** How early a tick may arrive for a landing's backoff and still promote it. */
 const LANDING_BACKOFF_GRACE_MS = 5_000;
 
-/** Where a leaf counts resolvers whose machine could not be made. */
 const RESOLVER_RESTARTS_FLAG = "resolverRestarts";
 
 function resolverRestarts(flags: unknown): number {
@@ -2984,24 +2227,15 @@ function resolverRestarts(flags: unknown): number {
 }
 
 /**
- * Whether a merge queue row is still wanted by its leaf.
- *
- * The row is the planner's acceptance of a branch, so it stands while
- * the leaf is accepted and still in flight ("working" until it lands),
- * or "landed", which is where a person's merge queue retry puts it.
- * A leaf that went back to assigned (retried or started over), was
- * marked done or cancelled by a person, or failed has moved on, and a
- * landing for it would land a branch nobody accepted.
+ * A landing row stands while its leaf is accepted and in flight, or "landed".
+ * A leaf that was retried, marked done, cancelled or failed has moved on.
  */
 function landingStillWanted(task: Task): boolean {
   if (task.status === "landed") return true;
   return task.status === "working" && task.flags.accepted === true;
 }
 
-/**
- * Fails a landing whose job kept dying, from the tick, the way the
- * landing would fail itself once its attempts are spent.
- */
+/** Fails a landing whose job kept dying. */
 async function failStaleLanding(
   tx: Tx,
   swarm: typeof swarms.$inferSelect,
@@ -3037,18 +2271,9 @@ async function failStaleLanding(
 }
 
 /**
- * Puts an agent on one conflicted landing, or fails the leaf when
- * nothing could be put on it.
- *
- * Returns the run it started, so the caller can hand it to the queue
- * after the commit: a run row with no `run.execute` job is a resolver
- * that never runs and a queue that never moves.
- *
- * Refusals are not all the same, and the difference is what this is
- * for. No worker agent on the swarm is permanent, so the leaf fails
- * with a sentence a person can act on. "Busy" and a plan limit are
- * transient: the row is left conflicted with nobody on it, and the next
- * tick asks again.
+ * Puts a resolver on one conflicted landing and returns the run for the
+ * caller to enqueue after commit. No worker agent is permanent, so the leaf
+ * fails; "busy" and a plan limit are asked again next tick.
  */
 async function startResolver(
   tx: Tx,
@@ -3060,7 +2285,7 @@ async function startResolver(
   now: Date,
   refusals: ComputeRefusal[],
 ): Promise<string | null> {
-  // A row whose leaf is gone is the cancel sweep's, not this one's.
+  // A row whose leaf is gone is the cancel sweep's.
   if (!task || task.status === "cancelled") return null;
 
   const profileId = await workerProfileFor(tx, swarm);
@@ -3085,9 +2310,8 @@ async function startResolver(
       detail: { landingError: reason, landingErrorCode: "conflict_unresolved" },
       now,
     });
-    // The rows this tick's later steps read, and the row the queue
-    // above reads: both have to see the conflict gone, or the queue
-    // stays held for one more pass by a landing that has failed.
+    // The in-memory rows too, so this tick's later steps see the conflict
+    // gone.
     landing.status = "failed";
     task.status = "failed";
     task.attention = "conflict";
@@ -3111,13 +2335,9 @@ async function startResolver(
     executor: "server",
     startedBy: swarm.startedBy,
   });
-  // SWARM_FULL is the swarm's ceiling and belongs here with the rest:
-  // a resolver asked for while every slot is taken is asked for again
-  // on the next tick, which is the whole point of starting it from the
-  // reconciler rather than from the landing that conflicted.
+  // SWARM_FULL is asked again next tick, like the rest.
   if (started !== "busy" && started !== "gone" && started !== SWARM_FULL && "outOfCompute" in started) {
-    // Asked for again next pass, and said on the swarm meanwhile: a
-    // conflict waiting on the plan's hours holds the whole queue.
+    // Asked again next pass, and said on the swarm meanwhile.
     refusals.push({ refusal: started.outOfCompute, cap: started.cap ?? "plan" });
     return null;
   }
@@ -3138,61 +2358,28 @@ async function startResolver(
   return started.id;
 }
 
-/* ------------------------------------------------------------------ *
- * Step 5: recompute the swarm's own status.
- * ------------------------------------------------------------------ */
+/* Step 5: recompute the swarm's own status. */
 
 /**
- * The swarm's status, from its tree.
- *
- * Four states belong to a person rather than to the tree, and are never
- * recomputed: draft (made, not started), planning (the planner is
- * writing the plan and nobody has said go), paused, and cancelled.
- *
- * planning is in that list for a reason worth stating. A started swarm
- * whose leaves are all still pending looks exactly like a swarm being
- * planned, so a rule read off the tree alone would move it back to
- * planning the moment it started, and the coordinator would then refuse
- * to spawn on it forever. Which side of the start button a swarm is on
- * is not something its tasks can answer.
+ * The swarm's status, from its tree. draft, planning, paused and cancelled
+ * belong to a person and are never recomputed: a started swarm with only
+ * pending leaves looks exactly like one being planned.
  */
 export function swarmStatusFrom(
   current: (typeof swarms.$inferSelect)["status"],
   roots: TaskStatus[],
-  /**
-   * Why a paused swarm is paused, which decides whether the tree may
-   * finish it. A ceiling's pause is nobody's choice; a person's is.
-   */
+  /** A ceiling's pause may be finished by the tree; a person's may not. */
   pausedReason?: (typeof swarms.$inferSelect)["pausedReason"],
 ): (typeof swarms.$inferSelect)["status"] {
   if (current === "draft" || current === "planning" || current === "cancelled") {
     return current;
   }
-  // Started, with nothing in the plan to summarize.
   if (roots.length === 0) return current;
   const rolled = rollUpStatus("open", roots);
   /*
-   * The three ceilings hold a swarm still, but they do not make it
-   * unfinishable.
-   *
-   * A swarm stopped by its budget, its clock or its plan's hours has a
-   * tree full of open leaves, which reads as a swarm at work, so none
-   * of them is recomputed away by the rollup: only a spawn that
-   * succeeds takes it out, and the spawn step writes that itself.
-   *
-   * Except when the tree actually finished. Nothing is killed for any
-   * ceiling, so the workers that were running when it was reached go
-   * on to land their branches, and those landings can be the last work
-   * the plan had. A swarm whose every task is done is done, whatever
-   * stopped it starting more, and without this it would sit at "out of
-   * budget" over a finished tree, publish nothing, and wait for a
-   * person to notice.
-   *
-   * The plan limit is the one this matters most for. The other two are
-   * endings a person can see and reopen; a plan limit is a pause that
-   * only the watchdog is still looking at, so a finished tree left
-   * under one is a branch that is never pushed and a pull request that
-   * is never opened, with a job a minute asking about it for good.
+   * A ceiling holds a swarm still, and only a successful spawn takes it out.
+   * But nothing is killed for a ceiling, so a tree that finished anyway is
+   * done, or its branch would never be pushed.
    */
   if (current === "paused") {
     return pausedReason === "plan_limit" && rolled === "done" ? "done" : current;
@@ -3210,7 +2397,6 @@ export function swarmStatusFrom(
     case "blocked":
       return "blocked";
     default:
-      // Working, or waiting for a worker slot. Both are a swarm at work.
       return "running";
   }
 }
@@ -3223,21 +2409,9 @@ async function recomputeSwarmStatus(
   spawn: SpawnResult,
 ): Promise<(typeof swarms.$inferSelect)["status"]> {
   /**
-   * A ceiling that refused a spawn ends the swarm once nothing is
-   * left running, and not a moment before.
-   *
-   * Nothing is killed for either ceiling: the workers that are mid task
-   * finish and their branches land, which is the same rule a card
-   * follows and the reason the two are separate questions. It is only
-   * when the last of them has stopped that a swarm nobody can spawn on
-   * is actually over.
-   *
-   * The two endings are different states because they are different
-   * things to do next. Out of agent hours is the team's plan and comes
-   * back on its own, so the swarm is paused with the reason on it and
-   * the watchdog keeps asking. Out of budget is this swarm's own cap
-   * and comes back only when a person raises it, so it is an ending
-   * that keeps everything that landed and can be reopened.
+   * A ceiling that refused a spawn ends the swarm once nothing is running.
+   * Out of plan hours is a pause the watchdog keeps asking about; out of
+   * budget is an ending a person reopens.
    */
   if (spawn.refusal) {
     const [active] = await tx
@@ -3259,23 +2433,18 @@ async function recomputeSwarmStatus(
     }
   }
 
-  // Spawning just changed assigned leaves to working, and the landing
-  // queue may have changed more rows. Read this tree now rather than
-  // using rollUp's earlier snapshot: failed siblings must not make an
-  // active swarm read as failed, and dependents must still hold up done.
+  // Read the tree as it is now: spawning and the landing queue changed rows
+  // since rollUp.
   const roots = currentRootStatuses(tasks);
   const attention = tasks.some((task) => task.attention !== null && task.status !== "cancelled");
   const rolled = swarmStatusFrom(swarm.status, roots, swarm.pausedReason);
-  // A leaf waiting on a person holds the whole swarm's headline, even
-  // while its siblings keep working: a board nobody has to read for a
-  // stalled node is a board nobody reads.
+  // A leaf waiting on a person turns the whole swarm's headline to blocked.
   const status = attention && rolled === "running" ? "blocked" : rolled;
   if (status === swarm.status) return status;
 
   await tx
     .update(swarms)
-    // A swarm that has left a pause is not paused for anything, and a
-    // reason left behind is what the board would still print.
+    // A swarm that left a pause carries no pause reason.
     .set({ status, ...(swarm.status === "paused" ? { pausedReason: null } : {}), updatedAt: new Date() })
     .where(eq(swarms.id, swarm.id));
   events.push({ type: "swarm_updated", projectId: swarm.projectId, swarmId: swarm.id, status });
@@ -3283,31 +2452,19 @@ async function recomputeSwarmStatus(
 }
 
 /**
- * Queues a tick for one swarm.
- *
- * Every door uses this rather than a bare send, for the reason
- * enqueueRun exists: the singleton key is what makes a burst of
- * finishing workers one tick rather than one tick each, and a bare
- * send would be a tick per event that each read the same rows.
+ * Queues a tick for one swarm. Every door uses this: the singleton key makes
+ * a burst of events one tick.
  */
 export async function enqueueSwarmTick(ctx: AppContext, swarmId: string): Promise<void> {
-  // The worker first, then the job, and both in one turn of the
-  // lifecycle lock: a deployment with no swarms runs no worker, so the
-  // order is what keeps a job from waiting for the next restart to be
-  // read, and the lock is what keeps a stop from landing in between.
+  // The worker, then the job, in one turn of the lifecycle lock, so a stop
+  // cannot land in between.
   await inTurn(ctx.boss, async () => {
     await registerTickWorker(ctx);
     await ctx.boss.send(SWARM_TICK_QUEUE, { swarmId }, { singletonKey: swarmId });
   });
   /**
-   * And the clock, from the same door.
-   *
-   * Outside the lifecycle turn because it is a different worker with a
-   * different lifetime: the tick worker stops when nothing is running,
-   * and the watchdog has to outlive exactly that, for the swarm that is
-   * paused waiting on a ceiling somewhere else to lift. Its own failure
-   * is never this send's: a tick that could not also start a schedule
-   * is still a tick.
+   * The watchdog is a different worker that outlives the tick worker. Its
+   * failure is never this send's.
    */
   await ensureSwarmWatchdog(ctx).catch((err: unknown) => {
     console.warn("could not start the swarm watchdog:", err);
@@ -3316,24 +2473,14 @@ export async function enqueueSwarmTick(ctx: AppContext, swarmId: string): Promis
 }
 
 /**
- * Starts the swarm reconciler's worker, if this process has not.
- *
- * The worker polls at the interactive pace, for the same reason the
- * gate's does: a person is watching a board that moves when it runs.
- * That pace is only cheap while it is earning its keep, and most
- * deployments have never started a swarm, so the worker is started by
- * the first tick rather than at boot and stopped again when the last
- * swarm settles. Single job at a time, because two ticks for one swarm
- * serializing on its row lock is work done twice.
- *
- * Idempotent, and safe to call concurrently: the boss is marked before
- * the await, so a second caller does not register a second worker.
+ * Starts the swarm tick worker if this process has not. It polls at the
+ * interactive pace, so it runs only while a swarm needs it. One job at a
+ * time. Safe to call concurrently.
  */
 export async function ensureSwarmTickWorker(ctx: AppContext): Promise<void> {
   await inTurn(ctx.boss, () => registerTickWorker(ctx));
 }
 
-/** The registration itself. Only ever called inside a lifecycle turn. */
 async function registerTickWorker(ctx: AppContext): Promise<void> {
   if (tickWorkers.has(ctx.boss)) return;
   tickWorkers.add(ctx.boss);
@@ -3343,9 +2490,7 @@ async function registerTickWorker(ctx: AppContext): Promise<void> {
       { batchSize: 1, pollingIntervalSeconds: INTERACTIVE_POLL_SECONDS },
       captureJobErrors(ctx.analytics, SWARM_TICK_QUEUE, async (jobs) => {
         for (const job of jobs) await tickSwarm(ctx, job.data.swarmId);
-        // After the tick, because the tick is what settles the last
-        // swarm. offWork only flags the worker, so a stop from inside
-        // its own handler does not wait on this job.
+        // After the tick, which is what settles the last swarm.
         await stopSwarmTickWorkerIfIdle(ctx);
       }),
     );
@@ -3356,14 +2501,8 @@ async function registerTickWorker(ctx: AppContext): Promise<void> {
 }
 
 /**
- * Stops the worker when this deployment has nothing left to reconcile.
- *
- * The question is asked inside the lifecycle turn that would do the
- * stopping, rather than before it, so a tick enqueued for a live swarm
- * cannot be sent into a queue this is already leaving: whichever of
- * the two takes the lock first, the other reads the world it left. A
- * send that got in first leaves an active swarm for this to find, and
- * one that comes after finds no worker registered and registers again.
+ * Stops the worker when nothing is left to reconcile. Asked inside the
+ * lifecycle turn, so a tick cannot be sent into a queue this is leaving.
  */
 export async function stopSwarmTickWorkerIfIdle(ctx: AppContext): Promise<boolean> {
   const stopped = await inTurn(ctx.boss, async () => {
@@ -3373,15 +2512,7 @@ export async function stopSwarmTickWorkerIfIdle(ctx: AppContext): Promise<boolea
     await ctx.boss.offWork(SWARM_TICK_QUEUE);
     return true;
   });
-  /**
-   * The clock goes when there is nothing left for it to watch, which
-   * is a later moment than this one.
-   *
-   * A swarm paused on a plan limit keeps the watchdog even though it
-   * keeps no tick worker: it has nothing in flight to reconcile, and
-   * it is the one state that cannot wake itself, so something has to
-   * keep asking whether the ceiling has lifted.
-   */
+  /** A swarm paused on a plan limit keeps the watchdog: it cannot wake itself. */
   if (!(await hasWatchedSwarms(ctx))) {
     await stopSwarmWatchdog(ctx).catch((err: unknown) => {
       console.warn("could not stop the swarm watchdog:", err);
@@ -3390,7 +2521,6 @@ export async function stopSwarmTickWorkerIfIdle(ctx: AppContext): Promise<boolea
   return stopped;
 }
 
-/** Stops the tick worker, so an idle deployment stops paying for the poll. */
 export async function stopSwarmTickWorker(ctx: AppContext): Promise<void> {
   await inTurn(ctx.boss, async () => {
     if (!tickWorkers.has(ctx.boss)) return;
@@ -3400,27 +2530,13 @@ export async function stopSwarmTickWorker(ctx: AppContext): Promise<void> {
 }
 
 /**
- * Every swarm that has not finished gets one tick at boot.
- *
- * A swarm's state lives in its rows, so a restart loses nothing except
- * the jobs that were in flight; this is what puts those back. Runs the
- * previous process was carrying are recovered separately, before this,
- * so the tick reads a tree whose runs have already been closed or
- * reattached.
+ * Every unfinished swarm gets one tick at boot, after run recovery, to put
+ * back the jobs that were in flight.
  */
 export async function tickAllLiveSwarms(ctx: AppContext): Promise<number> {
   /*
-   * The watchdog's question rather than the tick worker's, and the
-   * difference is one swarm that would otherwise never move again.
-   *
-   * A swarm paused on a plan limit has nothing in flight, so it is not
-   * "active" in the sense the tick worker means. It is also the only
-   * state that cannot wake itself: its hours come back when a period
-   * rolls over or somebody allows overage, and neither is an event
-   * this server hears about. The watchdog is what asks on its behalf,
-   * and the watchdog is started from this door. Booting with only the
-   * active statuses registered nothing, so a deploy in the half hour
-   * after a team ran out of hours stranded the swarm for good.
+   * The watchdog's list, not the tick worker's: a swarm paused on a plan
+   * limit has nothing in flight and still needs the watchdog started.
    */
   const live = await ctx.db.select({ id: swarms.id }).from(swarms).where(WATCHED_SWARMS);
   for (const row of live) await enqueueSwarmTick(ctx, row.id);

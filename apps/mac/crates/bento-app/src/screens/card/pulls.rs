@@ -1,5 +1,5 @@
-//! A card's pull requests: Create PR, each one's state and link, Fix conflicts and Fix CI,
-//! offered when and how the console's drawer offers them.
+//! A card's pull requests: Create PR, each one's state and link, Fix
+//! conflicts and Fix CI, offered as the console's drawer offers them.
 
 use bento_client::{CardPullRequest, Published, PullRequest};
 use rune::{El, Tx, col, row, spacer};
@@ -22,15 +22,15 @@ impl CardState {
         self.detail.as_ref().is_some_and(|d| d.feature.status.is_finished())
     }
 
-    /// Every card offers Create PR, whatever its stage says: a stage that does not publish by
-    /// itself, and a session outside the pipeline, still have a branch a person may want on GitHub.
-    /// The button says why when it cannot be pressed.
+    /// Every card offers Create PR, whatever its stage. The button says why
+    /// when it cannot be pressed.
     pub fn shows_pull_requests(&self) -> bool {
         self.detail.is_some()
     }
 
-    /// Whether the agent is doing something now. A live session waiting for the next message has
-    /// committed what it did, so its branch can be published while its run stays open.
+    /// Whether the agent is doing something now. A live session waiting for
+    /// the next message has committed its work, so its branch can be
+    /// published.
     pub fn agent_working(&self) -> bool {
         self.run_active() && !(self.stop_does() == StopDoes::None && self.turn.interrupt_sent.is_none())
     }
@@ -65,8 +65,8 @@ fn create_pr(s: &State, k: &Kit, refusal: Option<&'static str>, key: String) -> 
     b.build(k).key(key)
 }
 
-/// Create PR beside the other card actions, for a card whose Pull requests section has no
-/// row to offer it on (a project with no repositories says why there instead).
+/// Create PR beside the other card actions, for a card whose Pull requests
+/// section has no row to offer it on.
 pub fn create_pr_action(s: &State, k: &Kit) -> Option<El> {
     let rows = s.card.repos.as_ref().is_some_and(|r| !r.is_empty());
     (s.card.shows_pull_requests() && !rows).then(|| create_pr(s, k, s.card.publish_refusal(), "create-pr".into()))
@@ -199,8 +199,8 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     }
     line = line.child(spacer());
     let busy = s.busy || c.run_active();
-    // A repository with no pull request offers Create PR on its own row, as the console's does;
-    // one with no remote says why it cannot.
+    // A repository with no pull request offers Create PR on its own row. One
+    // with no remote says why it cannot.
     if r.pr.is_none() && r.live {
         if r.repo_url.is_none() && c.detail.as_ref().is_some_and(|d| d.feature.branch_name.is_some()) {
             line = line.child(label(NO_REMOTE, 11.5, 400.0, t.faint).wrap().shrink());
@@ -224,8 +224,8 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     line
 }
 
-/// The console's sentence above the rows when GitHub cannot merge, or CI fails on, a live
-/// pull request: the row's chip says which, this says what to do about it.
+/// The sentence above the rows when GitHub cannot merge, or CI fails on, a
+/// live pull request: what to do about it.
 fn warnings(s: &State, t: &Tokens) -> Vec<El> {
     let c = &s.card;
     let Some(d) = c.detail.as_ref() else { return Vec::new() };
@@ -248,7 +248,6 @@ fn warnings(s: &State, t: &Tokens) -> Vec<El> {
     out
 }
 
-/// The Pull requests section, with a row for every repository.
 pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let c = &s.card;
     let d = c.detail.as_ref()?;

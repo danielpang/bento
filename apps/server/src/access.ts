@@ -18,13 +18,9 @@ import { isPipelineRun } from "./orchestrator/pipeline-run.js";
 import { tenantDb as db } from "./middleware/tenant.js";
 
 /**
- * Which projects the caller may see.
- *
- * Local mode has no organizations, so ownership is the only rule. In
- * multi mode a project is visible to every member of its organization,
- * which is what makes a shared board work; projects created before the
- * caller joined an org (organizationId null) stay visible to their
- * creator so nothing is orphaned by upgrading to teams.
+ * Which projects the caller may see. Local mode: ownership. Multi mode: every
+ * member of the project's organization, and projects with a null
+ * organizationId stay visible to their creator.
  */
 export async function visibleProjectFilter(ctx: AppContext, c: Context): Promise<SQL | undefined> {
   const userId = actor(c);
@@ -42,9 +38,9 @@ export async function visibleProjectFilter(ctx: AppContext, c: Context): Promise
 }
 
 /**
- * Re-resolves the session's active organization against current
- * membership. Sessions can outlive a removal from an organization, so
- * activeOrg alone is not an authorization check.
+ * Re-resolves the session's active organization against current membership.
+ * Sessions can outlive a removal, so activeOrg alone is not an authorization
+ * check.
  */
 export async function getActiveOrganizationMembership(ctx: AppContext, c: Context) {
   if (ctx.env.BENTO_MODE !== "multi") return null;
@@ -90,14 +86,10 @@ export function newProjectOrg(ctx: AppContext, c: Context): string | null {
 }
 
 /**
- * Entity-level access: each returns the row only when the caller may act
- * on its project, and null otherwise. Routes treat null as 404 so a
- * probe cannot distinguish "does not exist" from "not yours".
- *
- * These exist because every mutating route on a feature, run, or stage
- * is as powerful as the orchestrator itself: approving advances the
- * card, and a stage's gateCriteria can carry a command the server will
- * execute inside the project's sandbox.
+ * Entity-level access: each returns the row only when the caller may act on
+ * its project, else null, which routes answer as 404 so a probe learns
+ * nothing. These routes are as powerful as the orchestrator: a stage's
+ * gateCriteria can carry a command the server runs in the project's sandbox.
  */
 export async function getAccessibleFeature(ctx: AppContext, c: Context, featureId: string) {
   const [feature] = await db(c, ctx).select().from(features).where(eq(features.id, featureId));
@@ -113,9 +105,8 @@ export async function getAccessibleFeature(ctx: AppContext, c: Context, featureI
 }
 
 /**
- * A card's run. A swarm run answers null here: it has no feature, and
- * the card routes resolve everything through one. Reaching a swarm run
- * is the swarm routes' job, through its own helper.
+ * A card's run. A swarm run answers null: it has no feature, and swarm routes
+ * reach it through their own helper.
  */
 export async function getAccessibleRun(ctx: AppContext, c: Context, runId: string) {
   const [run] = await db(c, ctx).select().from(agentRuns).where(eq(agentRuns.id, runId));
@@ -138,14 +129,8 @@ export async function getAccessibleRunOutput(ctx: AppContext, c: Context, runId:
 }
 
 /**
- * The same, for an artifact: a swarm's artifact is not a card's.
- *
- * Read off the row's own discriminator rather than off which id
- * happens to be set, the way getAccessibleRun reads a run's. Both
- * halves are checked, for the reason isPipelineRun checks both: the
- * shape constraint makes them agree, and the featureId check is what
- * narrows the type so the caller is handed a card's artifact rather
- * than one that might name no card.
+ * The same, for a card's artifact. Reads the row's own discriminator, and
+ * checks featureId too so the caller is never handed a swarm's artifact.
  */
 export async function getAccessibleArtifact(ctx: AppContext, c: Context, artifactId: string) {
   const [artifact] = await db(c, ctx).select().from(runArtifacts).where(eq(runArtifacts.id, artifactId));
@@ -155,18 +140,9 @@ export async function getAccessibleArtifact(ctx: AppContext, c: Context, artifac
 }
 
 /**
- * A swarm's artifact, which is not a card's.
- *
- * The same rule and the same 404, resolved through the swarm rather
- * than through a feature: authority is the row in Postgres, never the
- * store key, and a swarm reached through its project is how every
- * other swarm route decides who may read it.
- *
- * Separate from getAccessibleArtifact rather than folded into it,
- * because a caller that wants a card's artifact must not be handed a
- * swarm's by a helper that quietly widened: the two are reached from
- * different routes, and the card routes resolve everything through a
- * feature that a swarm's artifact does not have.
+ * A swarm's artifact, resolved through the swarm with the same 404. Authority
+ * is the row in Postgres, never the store key. Kept separate from
+ * getAccessibleArtifact so a card route is never handed a swarm's artifact.
  */
 export async function getAccessibleSwarmArtifact(ctx: AppContext, c: Context, artifactId: string) {
   const [artifact] = await db(c, ctx).select().from(runArtifacts).where(eq(runArtifacts.id, artifactId));

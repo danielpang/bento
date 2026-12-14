@@ -1,5 +1,3 @@
-//! The main pane: the list of swarms, or one swarm with its planner and task tree.
-
 use bento_client::{RunStatus, SwarmDetail, SwarmRow, SwarmTask};
 use rune::{Align, Cx, El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{IconButtonVariant, Kit, TextArea};
@@ -26,7 +24,6 @@ pub fn dot(st: Status, t: &Tokens) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(status_color(st, t))
 }
 
-/// A status pill in the swarm's own words.
 pub fn chip(words: &str, st: Status, t: &Tokens) -> El {
     row()
         .h(20.0)
@@ -56,7 +53,6 @@ pub fn key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx)
     }
 }
 
-/// An action with a sign everyone reads, as an icon named `name`.
 pub fn icon_button(glyph: &'static rune::Icon, name: &str, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     icons::button(glyph, name).variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
 }
@@ -253,13 +249,12 @@ pub fn tree_rows(d: &SwarmDetail) -> Vec<(usize, usize)> {
     out
 }
 
-/// Whether a plan node's children are hidden: a finished group starts folded, and a press
-/// on its arrow flips that.
+/// Whether a plan node's children are hidden: a finished group starts folded,
+/// and its arrow flips that.
 pub fn folded(task: &SwarmTask, toggled: &[String]) -> bool {
     !task.is_leaf() && (task.status == "done") != toggled.contains(&task.id)
 }
 
-/// The rows on screen: the tree without the children of folded groups.
 pub fn visible_rows(d: &SwarmDetail, toggled: &[String]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut hide_below: Option<usize> = None;
@@ -299,7 +294,6 @@ pub fn agent_name(s: &State, id: Option<&str>, fallback: &str) -> String {
     id.and_then(|id| s.swarms.profiles.iter().find(|p| p.id == id)).map_or_else(|| fallback.to_owned(), |p| p.name.clone())
 }
 
-/// What the header offers and says, from the console's own rules.
 pub struct Header {
     pub status_label: String,
     pub tone: Status,

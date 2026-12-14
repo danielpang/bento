@@ -10,16 +10,10 @@ import { CLOUD_POOL_MAX, createCloudPool } from "./cloud-pool.js";
 import { startServer } from "./server.js";
 
 /**
- * The plan lookup must not check out from the pool the request
- * transaction is holding.
- *
- * A pool of one is the web process's pool in miniature: the tenant
- * transaction takes the only client, and a query on that same pool
- * waits until the connection timeout. That is the burst behind the
- * organization_plans timeouts, the tenant-transaction timeouts, and
- * "Failed to get session". The cloud pool is a different set of
- * clients, so the lookup answers while the request still holds its
- * client.
+ * The plan lookup must not check out from the pool the request transaction
+ * holds. With a pool of one the tenant transaction takes the only client, and
+ * a query on that pool waits until the connection timeout. The cloud pool
+ * answers meanwhile.
  */
 const url = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 
@@ -129,9 +123,8 @@ test("registerCloud receives the cloud pool, not the request pool", async () => 
     assert.equal(pool.options.query_timeout, POOL_QUERY_TIMEOUT_MS);
     const result = await handed.execute(sql`select 1 as ok`);
     assert.equal(Number((result.rows[0] as { ok: number } | undefined)?.ok), 1);
-    // Boot refreshes the model catalog on the app pool without awaiting
-    // it. Stop once that write has committed, or shutdown closes the
-    // pool under the insert.
+    // Boot refreshes the model catalog on the app pool without awaiting it.
+    // Wait for that write, or shutdown closes the pool under the insert.
     const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
       const stored = await handed.execute(sql`select 1 from model_catalog_snapshots where id = 'current'`);

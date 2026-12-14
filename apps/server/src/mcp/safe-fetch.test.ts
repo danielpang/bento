@@ -41,9 +41,8 @@ test("only globally routable addresses count as public", () => {
 });
 
 test("an IPv4-mapped IPv6 in hex form is judged by the embedded IPv4", () => {
-  // The URL parser normalizes ::ffff:169.254.169.254 to ::ffff:a9fe:a9fe,
-  // so the guard must reach the embedded IPv4 in the hex form too, or the
-  // cloud-metadata and loopback addresses slip through.
+  // The URL parser normalizes ::ffff:169.254.169.254 to ::ffff:a9fe:a9fe, so
+  // the guard must reach the embedded IPv4 in the hex form too.
   for (const ip of [
     "::ffff:a9fe:a9fe", // 169.254.169.254 metadata
     "::ffff:7f00:1", // 127.0.0.1 loopback
@@ -84,8 +83,8 @@ test("multi mode refuses private and metadata addresses by IP", async () => {
 });
 
 test("multi mode refuses hostnames that resolve privately", async () => {
-  // localhost resolves to loopback everywhere; the refusal must come
-  // from the resolved address, not from string-matching the name.
+  // The refusal must come from the resolved address, not from matching the
+  // name.
   await assert.rejects(safeFetch("https://localhost/mcp", {}, multi), SafeFetchRefused);
 });
 
@@ -116,8 +115,8 @@ test("local mode fetches loopback http, and redirects are refused everywhere", a
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
 
-    // A redirect would escape whatever was validated, so even the
-    // trusted local mode refuses to follow one.
+    // A redirect would escape what was validated, so even local mode refuses
+    // to follow one.
     await assert.rejects(safeFetch(`${base}/redirect`, {}, local), /redirect/);
   } finally {
     server.close();

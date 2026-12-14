@@ -3,37 +3,15 @@ import { agentRuns, swarms } from "@bento/db";
 import type { AppContext } from "../../context.js";
 
 /**
- * Fired when a swarm finishes, with what it spent broken down by the
- * role that spent it and by how well the figure is known.
- *
- * The card board's counterpart is "agent stage spend", and this is
- * deliberately shaped like it: one event per finished unit of work,
- * with the figure as a property, so the dashboard sums `cost_usd`
- * rather than counting events.
- *
- * Two breakdowns rather than one total, because the two questions a
- * swarm actually raises are which role the money went to and how much
- * of the number is reported. The first is the product's cost thesis:
- * a frontier planner with cheap workers is supposed to spend most of
- * its money on workers, and nothing anywhere else can say whether that
- * is what happened. The second keeps reported prices, token priced
- * estimates, and subscription list prices separate.
- *
- * A floor rather than a bill, like the stage event: silent tools are
- * unreported, and the notional tier is a subscription list price.
+ * Fired when a swarm ends, with its spend broken down by role and by cost
+ * tier. One event per swarm, so dashboards sum `cost_usd`. A floor, not a
+ * bill: silent tools report nothing.
  */
 export const AGENT_SWARM_SPEND_EVENT = "agent swarm spend";
 
-/** Which door the swarm left by. The spend means something different in each. */
 export type SwarmSpendOutcome = "done" | "cancelled" | "budget_exhausted" | "timed_out" | "failed";
 
-/**
- * Records what a swarm cost, now that it is over.
- *
- * Awaited so the event is queued before the caller moves on, the same
- * reason the stage event is. Failures stay in a warning: a PostHog
- * outage must not fail a swarm that has already finished.
- */
+/** Awaited so the event is queued before the caller moves on. A failure only warns. */
 export async function captureSwarmSpend(
   ctx: Pick<AppContext, "db" | "analytics">,
   swarmId: string,
@@ -46,11 +24,8 @@ export async function captureSwarmSpend(
     if (!swarm) return;
 
     /*
-     * Counted from the runs rather than from the swarm's four columns,
-     * because the columns are totals and the question here is where
-     * the money went. The columns are the authority for how much, and
-     * they are sent too, so a dashboard that ever finds the two
-     * disagreeing knows the rollup has drifted.
+     * Counted from the runs to say where the money went. The swarm's columns
+     * are the authority for the total and are sent too.
      */
     const rows = await ctx.db
       .select({
@@ -73,9 +48,7 @@ export async function captureSwarmSpend(
       byRole[row.role] = (byRole[row.role] ?? 0) + usd;
       runsByRole[row.role] = (runsByRole[row.role] ?? 0) + row.runs;
       runs += row.runs;
-      // A run with no tier is one that ended before any of this
-      // existed, or one nothing could work out. Counted apart rather
-      // than folded into a tier it does not belong to.
+      // A run with no tier is counted apart.
       if (row.tier === null) untiered += row.runs;
       else byTier[row.tier] = (byTier[row.tier] ?? 0) + usd;
     }
@@ -89,8 +62,8 @@ export async function captureSwarmSpend(
         project_id: swarm.projectId,
         outcome,
         /*
-         * Reported prices and token priced estimates count toward the
-         * budget. Notional list prices and legacy synthetic costs do not.
+         * Measured and estimated spend count toward the budget; notional and
+         * legacy costs do not.
          */
         cost_usd: Number(swarm.spentMeasuredUsd) + Number(swarm.spentEstimatedUsd),
         measured_usd: Number(swarm.spentMeasuredUsd),

@@ -6,9 +6,9 @@ function escapeHtml(value: string): string {
   );
 }
 
-// srcdoc inherits this policy. Inline scripts can implement the artifact's
-// interactions, but the iframe's opaque origin cannot access the wrapper.
-// No fetch requests, forms or external scripts are allowed.
+// srcdoc inherits this policy. Inline scripts may run, but the iframe's
+// opaque origin cannot reach the wrapper, and no fetch, forms or external
+// scripts are allowed.
 export const ARTIFACT_PREVIEW_POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

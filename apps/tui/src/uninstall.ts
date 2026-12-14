@@ -46,7 +46,7 @@ function confirm(): Promise<boolean> {
   });
 }
 
-/** Remove only the managed CLI and its command, without starting the local stack. */
+/** Removes only the managed CLI and its command, without starting the local stack. */
 export async function runUninstall(installationRoot = fileURLToPath(new URL("../", import.meta.url))): Promise<void> {
   const root = await realpath(installationRoot);
   const command = await installation(root);

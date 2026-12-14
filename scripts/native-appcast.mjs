@@ -1,14 +1,9 @@
-// The Mac native app's Sparkle feed (apps/mac/crates/bento-app/src/updates.rs reads it).
-//
-//   node scripts/native-appcast.mjs public-key < private-key
-//     Prints the SUPublicEDKey for a private key from Sparkle's `generate_keys -x`.
-//   node scripts/native-appcast.mjs write <version> <arch> <zip> <signature> <public-key> <out.xml>
-//     Checks the signature `sign_update` made over the zip against the public key the app was
-//     packaged with, then writes a feed with that one release.
-//   node scripts/native-appcast.mjs should-publish <new.xml> [current.xml]
-//     Prints "yes" when the new feed may replace the current one: it offers a stable release
-//     from Bento's own GitHub release, newer than what the current feed offers. Leave out
-//     <current.xml> only when there is no feed yet; one that cannot be read is an error.
+// The Mac native app's Sparkle feed (apps/mac/crates/bento-app/src/updates.rs
+// reads it).
+// node scripts/native-appcast.mjs public-key < private-key
+// node scripts/native-appcast.mjs write <version> <arch> <zip> <signature>
+// <public-key> <out.xml>
+// node scripts/native-appcast.mjs should-publish <new.xml> [current.xml]
 import { createPrivateKey, createPublicKey, verify } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -80,7 +75,6 @@ export function appcast({ version, arch, length, signature, date = new Date() })
 `;
 }
 
-/** The one release a feed offers, and where from. */
 export function offered(feed) {
   const version = /<sparkle:version>([^<]*)<\/sparkle:version>/.exec(feed)?.[1];
   const url = /<enclosure\s[^>]*url="([^"]*)"/.exec(feed)?.[1];
@@ -92,9 +86,10 @@ export function offered(feed) {
 }
 
 /**
- * Whether `next` may replace `current` (absent only when the feed does not exist yet): never a
- * downgrade, never another architecture. A current feed that cannot be read is an error, not a
- * missing one, so a bad download never lets an older release replace a newer one.
+ * Whether `next` may replace `current`: never a downgrade, never another
+ * architecture. `current` is absent only when no feed exists yet. An
+ * unreadable one is an error, so a bad download never lets an older release
+ * replace a newer one.
  */
 export function shouldPublish(next, current) {
   const n = offered(next);
@@ -119,7 +114,6 @@ function main([command, ...args]) {
       return console.log(out);
     }
     case "should-publish": {
-      // Without <current.xml>, the feed does not exist yet.
       const [next, current] = args;
       return console.log(shouldPublish(readFileSync(next, "utf8"), current ? readFileSync(current, "utf8") : undefined) ? "yes" : "no");
     }

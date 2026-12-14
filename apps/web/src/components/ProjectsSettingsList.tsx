@@ -2,16 +2,11 @@ import type { Project } from "@bento/api-client";
 import { RenameButton } from "./IconButtons.js";
 import { ListRowsSkeleton } from "./Skeleton.js";
 
-/** The Projects tab, optionally with one project's settings open. */
 export function projectsSettingsHref(projectId: string | null): string {
   return projectId ? `/settings?tab=projects&project=${projectId}` : "/settings?tab=projects";
 }
 
-/**
- * The list itself, without the create / rename / remove dialogs.
- * Split out so the empty state and the New project control can be
- * asserted without mounting the GitHub-aware create dialog.
- */
+/** Without the dialogs, so tests need not mount the GitHub-aware one. */
 export function ProjectsSettingsList({
   projects,
   failed,
@@ -54,7 +49,6 @@ export function ProjectsSettingsList({
                 disabled={busy}
                 onClick={() => onRename(project)}
               />
-              {/* A project can exist before its code does, so this is often absent. */}
               {project.localPath && (
                 <>
                   <br />
@@ -62,7 +56,6 @@ export function ProjectsSettingsList({
                 </>
               )}
             </span>
-            {/* One slot for both, so they stay together as a path wraps. */}
             <span className="member-action">
               <button className="btn btn-ghost" disabled={busy} onClick={() => onOpen(project.id)}>
                 Settings

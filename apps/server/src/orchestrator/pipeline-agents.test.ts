@@ -44,7 +44,6 @@ async function profile(cli: typeof agentProfiles.$inferInsert.cli, name: string)
   return row!.id;
 }
 
-/** A pipeline whose stages carry the given agents, in order. */
 async function pipeline(
   stageAgents: (string | null)[],
   opts: { judgeOnFirstStage?: string } = {},
@@ -77,23 +76,16 @@ test("a pipeline asks for its own agents and nothing else", async () => {
   assert.deepEqual(await pipelineAgentBinaries(db, { pipelineId, runCli: "claude-code" }), ["claude", "codex"]);
 });
 
-/**
- * The whole pipeline, not this stage: this is the set a Modal image is
- * built with, so a later stage's agent is in the machine before the
- * card reaches that stage. What a run waits for on a sprite is its own
- * agent alone, which the executor asks for separately.
- */
+/** The whole pipeline, not this stage: this is the set a Modal image is built with. */
 test("a later stage's agent is in the image set before the card reaches that stage", async () => {
   const claude = await profile("claude-code", "impl");
   const cursor = await profile("cursor", "qa");
   const pipelineId = await pipeline([claude, cursor]);
 
-  // The run is the first stage's, and cursor's binary is in the set anyway.
   const binaries = await pipelineAgentBinaries(db, { pipelineId, runCli: "claude-code" });
   assert.deepEqual(binaries, ["claude", "cursor-agent"]);
 });
 
-/** A gate's judge is an agent, and no stage's default names it. */
 test("a gate's judge is counted", async () => {
   const claude = await profile("claude-code", "impl");
   const judge = await profile("opencode", "judge");
@@ -102,12 +94,7 @@ test("a gate's judge is counted", async () => {
   assert.deepEqual(await pipelineAgentBinaries(db, { pipelineId, runCli: "claude-code" }), ["claude", "opencode"]);
 });
 
-/**
- * The case that makes narrowing safe. Someone points a stage at an
- * agent, or starts a run by hand with one, after the pipeline was read.
- * Whatever the stages say, the CLI this run is about to spawn is in the
- * set, so the provision ahead of it installs that CLI.
- */
+/** Whatever the stages say, the CLI this run is about to spawn is in the set. */
 test("the agent this run spawns is included even when no stage names it", async () => {
   const claude = await profile("claude-code", "impl");
   const pipelineId = await pipeline([claude]);
@@ -120,23 +107,14 @@ test("a pipeline with no agents still asks for the one this run spawns", async (
   assert.deepEqual(await pipelineAgentBinaries(db, { pipelineId, runCli: "codex" }), ["codex"]);
 });
 
-/**
- * The fake agent runs in process and spawns no binary, so a pipeline
- * built entirely from it asks for nothing. The script and the probe
- * both have to survive an empty set, which agent-toolchain.test.ts
- * pins down; this is the query that can produce one.
- */
+/** The fake agent spawns no binary, so its pipeline yields an empty set. */
 test("the in-process test agent asks for no binary", async () => {
   const fake = await profile("fake", "fake");
   const pipelineId = await pipeline([fake]);
   assert.deepEqual(await pipelineAgentBinaries(db, { pipelineId, runCli: "fake" }), []);
 });
 
-/**
- * A stage carrying a criterion shape this version does not know must
- * not take the rest of the pipeline's agents down with it, the same way
- * the gate evaluator reads criteria.
- */
+/** An unknown criterion shape must not drop the rest of the pipeline's agents. */
 test("a criterion this version cannot parse costs the pipeline nothing", async () => {
   const claude = await profile("claude-code", "impl");
   const [project] = await db.insert(projects).values({ ownerId: userId, name: "p", localPath: "/tmp" }).returning();

@@ -1,6 +1,5 @@
-//! Routes behind the providers part of Settings: custom model providers, a person's own
-//! endpoint and its key. Beta only; every route answers 404 when beta features are off. A key
-//! is write only: the server returns that one is saved, with a masked hint.
+//! Settings, Providers: custom model providers and their keys. Every route
+//! answers 404 when beta features are off. A key is write only.
 
 use serde::{Deserialize, Serialize};
 
@@ -72,7 +71,6 @@ impl Client {
         self.call::<serde_json::Value>("DELETE", &format!("/api/custom-providers/{}", encode(id)), None).map(drop)
     }
 
-    /// Saves this person's own key for the provider.
     pub fn save_custom_provider_key(&self, id: &str, api_key: &str) -> Result<CustomProvider> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]

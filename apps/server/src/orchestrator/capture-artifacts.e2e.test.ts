@@ -16,14 +16,7 @@ import type { ExecChunk, SandboxDriver, SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { captureRunArtifacts } from "./capture-artifacts.js";
 
-/**
- * Capturing a swarm's artifacts, against a real database.
- *
- * The dedupe is a query, so this is where it has to be exercised: two
- * leaves of one swarm produce the same file, and both have to end up
- * on their own task. A stubbed database would answer whatever the test
- * decided the query means.
- */
+/** Swarm artifact capture on a real database: the dedupe is a query. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "capture_artifacts_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -37,11 +30,7 @@ let pool: ReturnType<typeof createPool>;
 let db: Db;
 let ctx: AppContext;
 
-/**
- * A sandbox that holds one file under the artifacts directory, with
- * the content this run wrote. Portable shell in, canned answers out:
- * the find lists the file, the probe prints its size and its bytes.
- */
+/** A sandbox holding one file under the artifacts directory. */
 function driverWith(content: string) {
   const abs = `${HANDLE.workdir}/artifacts/${FILE}`;
   const chunks = (stdout: string, exitCode: number): AsyncIterable<ExecChunk> => ({
@@ -60,7 +49,7 @@ function driverWith(content: string) {
         const bytes = Buffer.from(content, "utf8");
         return chunks(`${bytes.byteLength}\n${bytes.toString("base64")}\n`, 0);
       }
-      // The stage write-up, which a swarm never has, and the cleanup.
+      // The stage write-up (which a swarm never has) and the cleanup.
       if (script.includes("[ -f ")) return chunks("", 3);
       return chunks("", 0);
     },
@@ -97,7 +86,6 @@ beforeEach(async () => {
   await pool.query("delete from swarms");
 });
 
-/** Captures one run's artifacts out of a sandbox holding `content`. */
 async function captureFor(
   swarmId: string,
   taskId: string | null,

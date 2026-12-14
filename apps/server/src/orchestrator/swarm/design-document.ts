@@ -1,7 +1,6 @@
 import { writeFileCommand } from "@bento/agents";
 import { collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 
-/** The shared design document promised by the swarm PRD. */
 export const SWARM_DESIGN_PATH = "docs/bento/swarm/design.md";
 
 /** Leaves room under GitHub's 65536 for the task list Bento adds below it. */
@@ -15,7 +14,6 @@ interface CommitDesignInput {
   content: string;
 }
 
-/** Run one trusted command and keep provider errors out of successful tool replies. */
 async function checked(
   driver: SandboxDriver,
   handle: SandboxHandle,
@@ -31,12 +29,8 @@ async function checked(
 
 /**
  * Writes and commits the planner's design without giving the planner a
- * filesystem tool.
- *
- * The content is passed through the existing literal file writer, and
- * every git argument below is server-owned. `commit --only` matters: a
- * planner shares this checkout with the swarm, so an unrelated staged
- * file must never hitch a ride on the design commit.
+ * filesystem tool. `commit --only`, so an unrelated staged file in the shared
+ * checkout does not ride along.
  */
 export async function commitSwarmDesignDocument(input: CommitDesignInput): Promise<void> {
   const cwd = repositoryPathIn(input.handle.workdir, input.repositoryName);

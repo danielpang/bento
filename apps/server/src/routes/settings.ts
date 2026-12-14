@@ -28,22 +28,10 @@ const patchSettings = z.object({
   gitAuthorEmail: z.string().max(320).optional(),
 });
 
+/** Machine settings. Local mode only: an operator's logins must never reach a tenant. */
 /**
- * Settings that belong to this machine rather than to a project.
- *
- * Local mode only. In multi mode there is no machine to configure: the
- * server is shared, and its operator's own logins must never reach a
- * tenant's sandbox, so the whole surface is absent rather than merely
- * ineffective.
- */
-/**
- * Whether a request reached this server by a loopback name.
- *
- * The folder dialog opens on this machine's screen, so it is only for
- * the person sitting at it. A browser on another machine reaching a
- * server that listens on the network is not that person, and neither
- * is a page that points its own domain name at 127.0.0.1 (DNS
- * rebinding): both arrive with a Host that is not a loopback name.
+ * Whether the request's Host is a loopback name. Guards the folder dialog
+ * against remote browsers and DNS rebinding.
  */
 export function isLoopbackHost(url: string): boolean {
   const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
@@ -67,14 +55,8 @@ export function settingsRoutes(
 
   return new Hono()
     /**
-     * The setting, plus which agent logins this machine actually has.
-     *
-     * The logins are reported because the setting alone says nothing
-     * useful: sharing is on, but if the tool was never signed in there
-     * is nothing to share and the run falls back to an API key. A config
-     * directory alone is not proof of a usable login. Token-based tools
-     * use the same credential reader as execution; other tools report
-     * configuration presence without claiming verified authentication.
+     * The setting, plus this machine's agent logins. A config directory alone
+     * is not proof of a usable login.
      */
     .get("/", async (c) => {
       if (!localOnly) return c.json({ mode: "multi", shareAgentAuth: false, logins: [] });
@@ -91,28 +73,14 @@ export function settingsRoutes(
         shareAgentAuth: await shouldShareAgentAuth(ctx),
         gitAuthorName: settings.gitAuthorName,
         gitAuthorEmail: settings.gitAuthorEmail,
-        /**
-         * What a commit would actually say, which is not the same as
-         * what is stored: this machine's git config stands in when the
-         * setting is blank. Saying only the stored value would leave
-         * someone editing a field that appears to change nothing.
-         */
+        /** What a commit would say: git config stands in for a blank setting. */
         gitIdentity: identity.GIT_AUTHOR_NAME
           ? { name: identity.GIT_AUTHOR_NAME, email: identity.GIT_AUTHOR_EMAIL ?? "" }
           : null,
         /** Set by the environment, so this route cannot change it. */
         pinnedByEnv: ctx.env.BENTO_SHARE_AGENT_AUTH !== undefined,
         logins,
-        /**
-         * Whether this server can offer a machine login at all.
-         *
-         * Sharing carries the login of the machine the SERVER runs on
-         * into each sandbox. A containerised server has a home of its
-         * own (/root) holding nobody's login, and no keychain to ask,
-         * so the offer is inert there however the sandboxes run. The
-         * console hides the section rather than showing a control that
-         * cannot work.
-         */
+        /** A containerised server has no machine login to share. */
         canShareMachineLogin: !(await runsInContainer()),
         claude: await claudeAuthStatus(),
       });
@@ -132,10 +100,7 @@ export function settingsRoutes(
       await writeSettings(ctx, next);
       return c.json({ ...next, shareAgentAuth: await shouldShareAgentAuth(ctx) });
     })
-    /**
-     * Whether Browse can open a folder dialog here. Only local mode,
-     * where the server and the person share a machine and a screen.
-     */
+    /** Whether Browse can open a folder dialog here: local mode only. */
     .get("/disk-space", async (c) => {
       if (!localOnly || !ctx.diskSpace) return c.json({ error: "not found" }, 404);
       const status = await ctx.diskSpace.check();
@@ -145,16 +110,10 @@ export function settingsRoutes(
       if (!localOnly || !isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ available: false });
       return c.json({ available: (await pickerCommand()) !== null });
     })
-    /**
-     * Opens the OS folder dialog and answers with what was chosen, or a
-     * null path when it was cancelled.
-     */
     .post("/folder-picker", async (c) => {
       if (!localOnly || !isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ error: "not found" }, 404);
-      // Checked by hand: the JSON validator reads a form post as an
-      // empty object and lets it through. A cross-origin page can send
-      // a form without asking; it cannot send JSON without a preflight
-      // this server never approves.
+      // Checked by hand: the JSON validator accepts a form post as an empty
+      // object, and a cross-origin page can send a form without a preflight.
       if (!/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {
         return c.json({ error: "send JSON" }, 415);
       }
@@ -173,7 +132,6 @@ export function settingsRoutes(
     });
 }
 
-/** Shared execution credentials are checked without returning their values to the UI. */
 export async function localLoginStatus(
   cli: Parameters<typeof getAdapter>[0],
   home: string,
@@ -205,30 +163,18 @@ export async function localLoginStatus(
   };
 }
 
-/**
- * Whether this process is inside a container.
- *
- * Docker writes /.dockerenv into every container it starts, and
- * anything else that gets here (podman, a devcontainer) is named in
- * /proc/1/cgroup or marked by /run/.containerenv. None of the three is
- * authoritative alone, so all three are asked and any one is enough.
- *
- * Cached: this cannot change while the process lives, and the settings
- * route is read every time the panel opens.
- */
+/** Whether this process runs in a container. Any one signal is enough. Cached. */
 let containerCheck: Promise<boolean> | null = null;
 
 export function runsInContainer(): Promise<boolean> {
   containerCheck ??= (async () => {
-    // A Mac or a Linux host running the server directly is the common
-    // case, and it exits here without reading anything.
+    // Only Linux can be a container here.
     if (process.platform !== "linux") return false;
     for (const marker of ["/.dockerenv", "/run/.containerenv"]) {
       try {
         await access(marker);
         return true;
       } catch {
-        // Absent, so try the next signal.
       }
     }
     try {
@@ -236,26 +182,15 @@ export function runsInContainer(): Promise<boolean> {
       const cgroup = await readFile("/proc/1/cgroup", "utf8");
       return /docker|containerd|kubepods|libpod/.test(cgroup);
     } catch {
-      // No procfs to read, which is not evidence either way. Treated as
-      // a host: hiding a working control is worse than showing an inert
-      // one, because only one of the two can be recovered from by the
-      // person looking at it.
+      // No procfs is not evidence either way. Treated as a host: hiding a
+      // working control is worse than showing an inert one.
       return false;
     }
   })();
   return containerCheck;
 }
 
-/**
- * What Claude Code reports about its own sign in.
- *
- * Asked of the tool rather than inferred from files on disk, because
- * only the tool knows whether the credentials it holds are a
- * subscription or console billing, and that is the distinction someone
- * turning this on cares about. Undefined when the CLI is absent or
- * says nothing usable, which is not an error: it just means there is
- * nothing to report.
- */
+/** Claude Code's own report of its sign in. Undefined when it says nothing usable. */
 async function claudeAuthStatus(): Promise<{ loggedIn: boolean; subscriptionType?: string; email?: string } | null> {
   try {
     const { stdout } = await run("claude", ["auth", "status"], { timeout: 5_000 });

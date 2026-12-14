@@ -1,7 +1,6 @@
-//! The app's icons, and the two buttons that carry one. An action with a sign everyone reads
-//! (send, close, add, pause, resume, stop, retry, edit, remove, back) is an icon; its name stays on the button
-//! for VoiceOver and the tooltip. An action without one, and the choice a dialog asks for,
-//! keeps its words.
+//! The app's icons, and the two buttons that carry one. An action with a
+//! universally read sign is an icon, with its name kept for VoiceOver and the
+//! tooltip. Any other action keeps its words.
 
 use rune::{El, Icon, Tx, icon, row};
 use rune_kit::{IconButton, IconButtonVariant};
@@ -35,7 +34,6 @@ glyph!(CHAT, "bento-chat", r#"<path d="M3 4.2C3 3.5 3.5 3 4.2 3H11.8C12.5 3 13 3
 glyph!(GIT, "bento-git", r#"<circle cx="5" cy="3.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="5" cy="12.25" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="11" cy="5.75" r="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M5 5.25V10.75M11 7.25C11 9.5 8 9.5 5.6 10.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/>"#);
 glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 
-// The sidebar's pages, drawn as the native design drew them: 1.6 point strokes, round ends.
 glyph!(BOARD, "bento-board", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="2" width="5" height="12" rx="1"/><rect x="9" y="2" width="5" height="7" rx="1"/></g>"#);
 glyph!(SESSIONS, "bento-sessions", r#"<path d="M2 3H14V11H7L4 14V11H2Z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(ARTIFACTS, "bento-artifacts", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M4 2H9L12 5V14H4Z"/><path d="M9 2V5H12"/></g>"#);
@@ -44,8 +42,8 @@ glyph!(ANALYTICS, "bento-analytics", r#"<path d="M2 14H14M4 11V7M8 11V3M12 11V8"
 // A gear, eight teeth round a hub: spokes round a dot read as the sun.
 glyph!(SETTINGS, "bento-settings", r#"<g stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M6.52 3.22L6.69 1.53L9.31 1.53L9.48 3.22L10.33 3.58L11.65 2.50L13.50 4.35L12.42 5.67L12.78 6.52L14.47 6.69L14.47 9.31L12.78 9.48L12.42 10.33L13.50 11.65L11.65 13.50L10.33 12.42L9.48 12.78L9.31 14.47L6.69 14.47L6.52 12.78L5.67 12.42L4.35 13.50L2.50 11.65L3.58 10.33L3.22 9.48L1.53 9.31L1.53 6.69L3.22 6.52L3.58 5.67L2.50 4.35L4.35 2.50L5.67 3.58Z"/><circle cx="8" cy="8" r="2.1"/></g>"#);
 
-/// A view's one primary action as an icon: the metal key's shape and height, holding `glyph`.
-/// `name` is what it does, for VoiceOver and the tooltip. `None` draws it disabled.
+/// A view's one primary action as an icon on the metal key. `name` is for
+/// VoiceOver and the tooltip. `None` draws it disabled.
 pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
     let k = row()
         .size(40.0, 30.0)
@@ -63,13 +61,11 @@ pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press
     }
 }
 
-/// The send key at the end of a composer.
 pub fn send(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
     key(&SEND, name, crate::metal::KEY, t, on_press)
 }
 
-/// Any other action as an icon: a square kit button named `name`. Chain `on_press`,
-/// `disabled` and `build` as on any kit button.
+/// Any other action as an icon: a square kit button named `name`.
 pub fn button(glyph: &'static Icon, name: &str) -> IconButton {
     IconButton::new(glyph).variant(IconButtonVariant::Ghost).label(name).help(name)
 }

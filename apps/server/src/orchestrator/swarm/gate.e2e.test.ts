@@ -10,13 +10,8 @@ import { forgetSwarmAccess, HOSTED_SWARMS_FLAG } from "../../swarm-access.js";
 import { requireSwarmCompute, requireSwarms } from "./gate.js";
 
 /**
- * The swarm gate, against a real database and a real request.
- *
- * Two things are worth checking here rather than in a unit test. The
- * order of the two refusals: a plan without swarms says so before the
- * hosted waitlist is asked about. And that local mode,
- * which registers no entitlements module and has no waitlist, answers
- * "allowed" whatever its beta flag says.
+ * The swarm gate against a real request: the plan refuses before the hosted
+ * waitlist, and local mode is allowed whatever its beta flag says.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_gate_test";
@@ -63,7 +58,6 @@ function posthog(letIn: string[], seen: Record<string, string>[] = []) {
   };
 }
 
-/** PostHog that never answers. */
 const silentPosthog = {
   capture: () => {},
   captureException: () => {},
@@ -99,7 +93,6 @@ function localCtx(beta: boolean, overrides: { entitlements?: Entitlements } = {}
   } as unknown as AppContext;
 }
 
-/** Runs one request through the gate and reports what a route would send. */
 async function ask(ctx: AppContext): Promise<{ status: number; body: unknown }> {
   const app = new Hono().use("*", actorMiddleware(ctx)).get("/", async (c) => {
     const refusal = await requireSwarmCompute(ctx, c);
@@ -110,7 +103,6 @@ async function ask(ctx: AppContext): Promise<{ status: number; body: unknown }> 
   return { status: res.status, body: await res.json() };
 }
 
-/** A plan that refuses, and one that does not. */
 const refusingPlan = {
   canAddMember: async () => null,
   canActivateFeature: async () => null,
@@ -182,9 +174,7 @@ test("local mode is open whatever its beta flag says", async () => {
 });
 
 test("local mode is still allowed if a module somehow refuses", async () => {
-  // Nothing registers entitlements locally, so this is belt and braces:
-  // there is no organization on a local request, and a plan check with
-  // no organization has nobody to ask about.
+  // A local request has no organization for a plan check to ask about.
   const answer = await ask(localCtx(true, { entitlements: refusingPlan }));
   assert.equal(answer.status, 200, "local mode has one user and no team to bill");
 });

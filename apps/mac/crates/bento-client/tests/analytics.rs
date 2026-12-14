@@ -1,5 +1,5 @@
-//! The analytics answer as a real local server sent it (fake agent runs: 2 succeeded, 2 failed,
-//! 1 cancelled), decoded into the client's types.
+//! The analytics answer as a real local server sent it, decoded into the
+//! client's types.
 
 use bento_client::*;
 

@@ -7,14 +7,7 @@ import { startIntegration, useDesktopIntegrationRevision } from "../desktop.js";
 import { DesktopIntegrationNote } from "./DesktopIntegrationNote.js";
 import { ListRowsSkeleton } from "./Skeleton.js";
 
-/**
- * One field and a submit, the replacement for `window.prompt`.
- *
- * Enter submits and Escape closes, so the keyboard path is the one the
- * browser dialog had. Submitting is refused while the field is empty
- * rather than accepting an empty string, which is what a prompt returns
- * when someone presses Enter on an untouched field.
- */
+/** Replaces `window.prompt`. An empty field is refused. */
 export function PromptDialog({
   title,
   description,
@@ -34,7 +27,6 @@ export function PromptDialog({
   submitLabel: string;
   multiline?: boolean;
   initialValue?: string;
-  /** For a field that is genuinely optional, such as a reason. */
   allowEmpty?: boolean;
   onClose: () => void;
   onSubmit: (value: string) => void | Promise<void>;
@@ -74,9 +66,7 @@ export function PromptDialog({
       <form id="prompt-dialog" onSubmit={submit}>
         <label className="field">
           <span className="label">{label}</span>
-          {/* Asked for here rather than left to the dialog: a one field
-              dialog exists to be typed into, and Modal no longer focuses
-              whatever comes first on its own. */}
+          {/* Modal does not focus the first field, so autoFocus is asked for here. */}
           {multiline ? (
             <textarea
               className="input"
@@ -86,7 +76,7 @@ export function PromptDialog({
               onChange={(e) => setValue(e.target.value)}
               autoFocus
               // A textarea keeps Enter for newlines, so submit is the
-              // modifier chord the rest of the web uses.
+              // modifier chord.
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(e);
               }}
@@ -107,28 +97,13 @@ export function PromptDialog({
   );
 }
 
-/**
- * Grows a textarea to fit what has been typed, up to a limit.
- *
- * A description is where someone explains what they actually want, and
- * a box that stays three lines tall while the text scrolls out of sight
- * asks them to write less. Height is reset before it is measured, or
- * the box could only ever grow.
- */
+/** Height is reset before measuring, or the box could only grow. */
 function autoGrow(el: HTMLTextAreaElement | null): void {
   if (!el) return;
   el.style.height = "auto";
   el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
 }
 
-/**
- * A card is a title and a description, and the description is the part
- * an agent actually works from.
- *
- * They were one field: everything typed became the title, so a card
- * carrying any detail had a title several lines long and an empty
- * description, and the board then showed that wall of text on the card.
- */
 export function NewFeatureDialog({
   onClose,
   onSubmit,
@@ -195,8 +170,7 @@ export function NewFeatureDialog({
               setDescription(e.target.value);
               autoGrow(e.target);
             }}
-            // Enter is for newlines here, so submit is the chord the
-            // rest of the console uses.
+            // Enter is for newlines here, so submit is the modifier chord.
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(e);
             }}
@@ -212,17 +186,9 @@ export function NewFeatureDialog({
 }
 
 /**
- * A project needs a name; checkouts are asked for together with it so
- * the second answer cannot strand the first, but on a hosted install
- * they are optional. The person naming the project is not always the
- * person who can connect the GitHub App, and holding the project
- * hostage to the installation chained the two: create now, connect
- * under Repositories later.
- *
- * More than one checkout is offered here rather than only afterwards
- * because a project that spans a frontend and a backend spans them from
- * the start: adding the second in a different screen makes the common
- * case look like an edit to a mistake.
+ * A project needs a name; checkouts are asked for with it, but are optional
+ * on a hosted install, where the GitHub App can be connected later under
+ * Repositories. More than one checkout can be given.
  */
 export function NewProjectDialog({
   client,
@@ -237,10 +203,9 @@ export function NewProjectDialog({
   ) => void | Promise<void>;
 }) {
   const [name, setName] = useState("");
-  // Always at least one row, so the field is never absent.
   const [paths, setPaths] = useState<string[]>([""]);
-  // Beside each path, by index. Blank lets the server read the
-  // checkout's own default, which is right for nearly everyone.
+  // Beside each path, by index. Blank lets the server read the checkout's own
+  // default.
   const [branches, setBranches] = useState<string[]>([""]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -252,8 +217,8 @@ export function NewProjectDialog({
   const [githubBranches, setGitHubBranches] = useState<Record<string, string>>({});
   const filled = paths.map((p) => p.trim()).filter(Boolean);
   const hosted = Boolean(github?.configured);
-  // Hosted: a name is enough, repositories can arrive after the App is
-  // connected. Local: a checkout is the project, so one is required.
+  // Hosted: a name is enough. Local: a checkout is the project, so one is
+  // required.
   const ready = githubChecked && name.trim().length > 0 && (hosted || filled.length > 0);
 
   useEffect(() => {
@@ -286,7 +251,6 @@ export function NewProjectDialog({
                   repoUrl: repo.url,
                   localPath: repo.fullName,
                   name: repo.name,
-                  // Blank leaves it to the server, which asks GitHub.
                   ...(githubBranches[id]?.trim() ? { defaultBranch: githubBranches[id]!.trim() } : {}),
                 }]
               : [];
@@ -299,8 +263,7 @@ export function NewProjectDialog({
       await onSubmit(name.trim(), repositories);
       onClose();
     } catch (err) {
-      // Kept open on failure: a bad path is worth correcting rather
-      // than retyping, which is what closing would cost.
+      // Kept open on failure, so a bad path can be corrected.
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -347,12 +310,9 @@ export function NewProjectDialog({
             {!github?.connected ? (
               github?.canManage ? (
                 <>
-                  {/* Installing binds an installation to the
-                      organization, which Bento only does for someone
-                      GitHub already shows it to. An account made with
-                      an email and a password has no GitHub identity
-                      yet, so that step comes first here rather than as
-                      a refusal on the way back from GitHub. */}
+                  {/* Bento binds an installation only for someone GitHub shows
+                      it to, so an account with no GitHub identity links one
+                      first. */}
                   {github.identityLinked ? (
                     <>
                       <button
@@ -418,10 +378,8 @@ export function NewProjectDialog({
         ) : (
         <div className="field">
           <span className="label">{paths.length === 1 ? "Repository path" : "Repository paths"}</span>
-          {/* One block per repository, so its path, Browse and base branch
-              read as a unit. Laid out as one wrapping row, a second
-              repository's fields ran into the first one's. The heading
-              and the frame only appear once there is more than one. */}
+          {/* One block per repository: path, Browse and base branch. The
+              heading and frame appear only with more than one. */}
           {paths.map((value, index) => (
             <div key={index} className={paths.length > 1 ? "repo-entry repo-entry-framed" : "repo-entry"}>
               {paths.length > 1 && (
@@ -476,7 +434,7 @@ export function NewProjectDialog({
               + Add another repository
             </button>
           </div>
-          {/* The order is the workspace order, and the first is where a
+          {/* The order is the workspace order. The first repository is where a
               stage's summary is written and its pull request opened. */}
           {filled.length > 1 && (
             <p className="muted">
@@ -491,7 +449,6 @@ export function NewProjectDialog({
   );
 }
 
-/** A yes or no, the replacement for `window.confirm`. */
 export function ConfirmDialog({
   title,
   description,

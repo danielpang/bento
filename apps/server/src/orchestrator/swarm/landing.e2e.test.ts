@@ -31,16 +31,7 @@ import { performLanding } from "./landing.js";
 import { hibernateSandbox } from "../hibernate-sandbox.js";
 import { swarmTaskWorkspaceKey, swarmWorkspaceKey } from "./sandbox.js";
 
-/**
- * The merge queue against real rows and real repositories.
- *
- * landing-git.test.ts proves the git; this proves what the rows say
- * afterwards, which is the half that decides whether the swarm carries
- * on. The two are separate because they fail for different reasons: a
- * rebase that loses a commit and a row that says "landed" over a branch
- * that never moved are not the same bug, and a test that mixed them
- * would find neither clearly.
- */
+/** The merge queue's rows after a landing. landing-git.test.ts proves the git. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_landing_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -109,8 +100,8 @@ before(async () => {
     bus,
     userId: "u1",
     worktrees: new WorktreeManager(dataDir),
-    // Only the workspace is read here, and only to refuse a driver that
-    // keeps its checkouts inside the machine rather than on this host.
+    // Only the workspace is read, to refuse a driver with in-machine
+    // checkouts.
     drivers: singleDriver({ provider: "docker", workspace: "host" } as unknown as SandboxDriver),
     boss: {
       send: async (queue: string, data: unknown) => {
@@ -138,13 +129,8 @@ beforeEach(async () => {
 });
 
 /**
- * A swarm with its branch and its checkout, one leaf with a branch and
- * a checkout of its own, and a landing row at the front of the queue.
- *
- * Built the way the executor builds it, through the same WorktreeManager
- * and the same workspace keys, so the paths the landing looks in are the
- * paths a real run would have written to. A fixture that made its own
- * directories would prove the git and nothing about the wiring.
+ * A swarm, one leaf, and a landing row at the front of the queue, built
+ * through the executor's WorktreeManager so the paths are a real run's.
  */
 async function swarmWithLeaf(slug: string) {
   const [swarm] = await db
@@ -163,8 +149,7 @@ async function swarmWithLeaf(slug: string) {
       title: "Add the empty cart state",
       status: "working",
       report: "did it",
-      // Accepted and told, as a leaf in the merge queue always is: the
-      // queue drops a row whose leaf is no longer accepted.
+      // Accepted and told: the queue drops a row whose leaf is not accepted.
       flags: { accepted: true, plannerToldAt: "2026-01-01T00:00:00.000Z" },
     })
     .returning();
@@ -201,12 +186,8 @@ const plannerToldAt = (task: typeof swarmTasks.$inferSelect) =>
   (task.flags as { plannerToldAt?: string }).plannerToldAt;
 
 /**
- * Marks a leaf as one the planner has already been told about.
- *
- * Which is the state every leaf is in by the time a landing goes wrong:
- * the planner heard its report, accepted it, and the latch has been
- * standing ever since. A test that left the latch empty would pass
- * whether or not the failure path clears it.
+ * Marks a leaf as told, as every leaf is when a landing fails. Otherwise a
+ * test passes whether or not the failure path clears the latch.
  */
 async function alreadyTold(taskId: string): Promise<void> {
   const row = await taskRow(taskId);
@@ -216,12 +197,9 @@ async function alreadyTold(taskId: string): Promise<void> {
     .where(eq(swarmTasks.id, taskId));
 }
 
-/** Where this host keeps the git directory of the swarm's checkout. */
 async function gitDirOf(tree: string): Promise<string> {
   return git(tree, ["rev-parse", "--absolute-git-dir"]);
 }
-
-/* ---------------------------------------------------------------- */
 
 test("a leaf that lands is done, its branch is on the swarm's, and its machine is asked for", async () => {
   const fx = await swarmWithLeaf("clean");
@@ -237,14 +215,12 @@ test("a leaf that lands is done, its branch is on the swarm's, and its machine i
   assert.equal(task!.status, "done", "the landing finishes the leaf, not the planner's acceptance");
   assert.ok(task!.endedAt);
 
-  // The branch really moved, and the commit is attributable to the leaf
-  // through the trailer rather than through a sha nobody kept.
+  // The branch moved, and the trailer attributes the commit to the leaf.
   assert.equal(await git(fx.swarmTree, ["show", "HEAD:a.txt"]), "from a");
   const commits = await commitsForTask(repoPath, `swarm/clean`, fx.task.id);
   assert.equal(commits.length, 1);
 
-  // The leaf's machine is no longer able to do anything useful, so it is
-  // queued for reaping by its own task id rather than the swarm's.
+  // The leaf's machine is queued for reaping by its own task id.
   assert.ok(
     queued.some((job) => job.queue === "sandbox.reap" && job.data.swarmTaskId === fx.task.id),
     "the worker's sandbox is asked for the moment its branch lands",
@@ -261,20 +237,12 @@ test("running the same landing twice leaves one landing, which is what a restart
   assert.equal(first?.status, "landed");
   const head = await git(fx.swarmTree, ["rev-parse", "HEAD"]);
 
-  /**
-   * The row is no longer claimed, so a redelivered job reads it and
-   * stops. This is the ordinary case: pg-boss delivers at least once.
-   */
+  /** A redelivered job (pg-boss delivers at least once) reads the row and stops. */
   const second = await performLanding(ctx, landing.id);
   assert.equal(second, null, "a landing that is over is not performed again");
   assert.equal(await git(fx.swarmTree, ["rev-parse", "HEAD"]), head);
 
-  /**
-   * And the case the ordering exists for: the server died after the
-   * fast forward and before the row was written, so the row still says
-   * "landing" and the branch has already moved. Re-running has to
-   * finish the row rather than apply the work a second time.
-   */
+  /** A crash after the fast forward: a re-run finishes the row, nothing twice. */
   await db.update(swarmLandings).set({ status: "landing" }).where(eq(swarmLandings.id, landing.id));
   const third = await performLanding(ctx, landing.id);
   assert.equal(third?.status, "landed", "the crashed landing completes");
@@ -285,8 +253,7 @@ test("running the same landing twice leaves one landing, which is what a restart
 test("a conflict holds the queue, switches the leaf to merge, and has one resolver put on it", async () => {
   const fx = await swarmWithLeaf("conflict");
 
-  // Another leaf already landed a change to the same lines, which is
-  // the only conflict a swarm actually produces.
+  // Another leaf already landed a change to the same lines.
   await commitIn(fx.swarmTree, "00000000-0000-0000-0000-000000000000", "shared.txt", "one\nFROM OTHER\nthree\n", "other leaf");
   await commitIn(fx.workerTree, fx.task.id, "shared.txt", "one\nFROM MINE\nthree\n", "my leaf");
   const landing = await queueLanding(fx.swarm.id, fx.task.id, fx.branch);
@@ -306,12 +273,7 @@ test("a conflict holds the queue, switches the leaf to merge, and has one resolv
     "the resolver puts the swarm's branch inside this branch, so the next landing is a merge",
   );
 
-  /**
-   * And the agent is put on it by the tick, which the landing asked
-   * for. Started there rather than here because a start has to be
-   * retried: a team with no agent hours left cannot start a resolver
-   * this second and the queue must not end over it.
-   */
+  /** The tick starts the resolver, because a start can be refused and retried. */
   assert.ok(queued.some((job) => job.queue === "swarm.tick" && job.data.swarmId === fx.swarm.id));
   const ticked = await tickSwarm(ctx, fx.swarm.id);
   assert.equal(ticked?.resolverRunIds.length, 1, "one agent, on the conflict the queue is held by");
@@ -326,8 +288,7 @@ test("a conflict holds the queue, switches the leaf to merge, and has one resolv
     "and handed to the queue, because a run row with no job never starts",
   );
 
-  // Asked for once. A second tick finds the resolver working and leaves
-  // the row alone rather than paying for another agent on it.
+  // A second tick finds the resolver working and starts no other.
   const again = await tickSwarm(ctx, fx.swarm.id);
   assert.deepEqual(again?.resolverRunIds, []);
   assert.equal((await landingRow(landing.id))!.resolverRunId, resolverRunId);
@@ -341,13 +302,7 @@ test("a leaf whose resolver did not help fails, and the planner is actually told
   await alreadyTold(fx.task.id);
 
   await performLanding(ctx, landing.id);
-  /**
-   * The whole loop, through the doors a real swarm uses: the tick puts
-   * a resolver on the conflict, the resolver ends without reconciling
-   * anything, and the tick that follows puts the branch back in front
-   * of the queue. The landing that then fails is the one that gives the
-   * leaf up.
-   */
+  /** The whole loop: a resolver that reconciles nothing, a requeue, a final failure. */
   const started = await tickSwarm(ctx, fx.swarm.id);
   const resolverRunId = started!.resolverRunIds[0]!;
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, resolverRunId));
@@ -361,13 +316,7 @@ test("a leaf whose resolver did not help fails, and the planner is actually told
   const task = await taskRow(fx.task.id);
   assert.equal(task!.status, "failed", "a failed leaf is what puts it in front of the planner");
   assert.equal(task!.attention, "conflict");
-  /**
-   * And it is a failure the planner can see. The wake only carries
-   * leaves whose latch is empty, so a leaf failed with the latch left
-   * standing is filtered out of every future wake: the swarm would hold
-   * a leaf nothing can move, with the one actor that could split or
-   * abandon it never told.
-   */
+  /** The latch is cleared, or no wake would carry this failure to the planner. */
   assert.equal(plannerToldAt(task!), undefined, "the latch is cleared by the write that failed the leaf");
   const woken = await tickSwarm(ctx, fx.swarm.id);
   assert.ok(woken?.plannerRunId, "and the next tick really does wake the planner about it");
@@ -383,8 +332,7 @@ test("a landing for work somebody withdrew is cancelled rather than applied", as
   const result = await performLanding(ctx, landing.id);
   assert.equal(result?.status, "cancelled");
   assert.equal(await git(fx.swarmTree, ["rev-parse", "HEAD"]), head, "nothing of a withdrawn leaf reaches the branch");
-  // And its machine goes, for the reason a landed leaf's does: the
-  // branch it holds is never going anywhere now.
+  // And its machine goes, because its branch will never land.
   assert.ok(
     queued.some((job) => job.queue === "sandbox.reap" && job.data.swarmTaskId === fx.task.id),
     "a withdrawn leaf's sandbox is asked for too",
@@ -476,9 +424,8 @@ test("a deployment whose driver holds the checkouts in sandboxes lands through b
     assert.notEqual(after, before);
     assert.equal(await git(fx.swarmTree, ["show", "HEAD:e.txt"]), "from e");
 
-    // The crash window is safe on this path too. The branch moved but
-    // the row did not, so the retry sees the patch already present and
-    // completes without another commit.
+    // Crash window: the branch moved but the row did not, so the retry sees
+    // the patch present and completes without another commit.
     await db.update(swarmLandings).set({ status: "landing" }).where(eq(swarmLandings.id, landing.id));
     const retried = await performLanding(ctx, landing.id);
     assert.equal(retried?.status, "landed");
@@ -489,13 +436,7 @@ test("a deployment whose driver holds the checkouts in sandboxes lands through b
 });
 
 test("a worker made on Modal lands onto a swarm on a sprite", async () => {
-  /**
-   * A worker whose sprite Fly could not make falls back to Modal, so
-   * the two machines of one landing can belong to two providers. The
-   * landing used to refuse that pair outright, which made the fallback
-   * a branch nobody could land. Each export goes through the driver
-   * that owns its machine, and the import is the swarm's.
-   */
+  /** A Modal worker under a sprite swarm: each export uses its own driver. */
   const fx = await swarmWithLeaf("modal-under-sprite");
   await commitIn(fx.workerTree, fx.task.id, "m.txt", "from modal\n", "add m");
   const landing = await queueLanding(fx.swarm.id, fx.task.id, fx.branch);
@@ -593,14 +534,7 @@ test("a worker made on Modal lands onto a swarm on a sprite", async () => {
 });
 
 test("a landing wakes hibernated machines rather than calling them unavailable", async () => {
-  /**
-   * Production: a Modal worker reported, the planner accepted it a
-   * little later, and by then a hibernation job had snapshotted and
-   * stopped the worker's machine. Every export said "is not running"
-   * until the landing ran out of attempts, and the retry found the
-   * swarm's own machine hibernated too. A hibernated machine still
-   * holds the branch; the landing boots it and lands.
-   */
+  /** A hibernated machine still holds the branch: the landing boots it and lands. */
   const fx = await swarmWithLeaf("hibernated");
   await commitIn(fx.workerTree, fx.task.id, "h.txt", "from a sleeper\n", "add h");
   const landing = await queueLanding(fx.swarm.id, fx.task.id, fx.branch);
@@ -708,7 +642,6 @@ test("a landing wakes hibernated machines rather than calling them unavailable",
   }
 });
 
-/** A swarm on Modal whose two machines are hibernated, for the wake tests. */
 async function hibernatedPair(slug: string) {
   const fx = await swarmWithLeaf(slug);
   const [swarmSandbox] = await db
@@ -886,16 +819,7 @@ test("a landing onto a swarm whose machine is gone says which machine", async ()
 });
 
 test("a swarm checkout somebody left dirty fails the leaf rather than looping", async () => {
-  /**
-   * The loop this closes was cheap to reach and expensive to have. The
-   * planner's sandbox mounts the swarm's own checkout and a landing
-   * runs each repository's test command in it, so a file left modified
-   * there is ordinary. Git refuses the fast forward in words that match
-   * no conflict pattern, the catch called every failure "the branch
-   * moved", and the row went back to the queue for the next tick to
-   * promote and refuse again: a tick, a land job and a handful of git
-   * subprocesses per pass, for as long as the file stayed dirty.
-   */
+  /** A dirty swarm checkout is not "the branch moved", and must not be requeued. */
   const fx = await swarmWithLeaf("dirty");
   await commitIn(fx.workerTree, fx.task.id, "shared.txt", "one\nFROM MINE\nthree\n", "my leaf");
   await writeFile(path.join(fx.swarmTree, "shared.txt"), "one\nLEFT BEHIND BY A TEST RUN\nthree\n");
@@ -916,13 +840,7 @@ test("a swarm checkout somebody left dirty fails the leaf rather than looping", 
 });
 
 test("a landing the swarm's branch keeps refusing is retried, and then given up", async () => {
-  /**
-   * A git process holding the index lock in the swarm's checkout is the
-   * failure a retry is for, so the first answer is the queue. What was
-   * missing is the last answer: attempt was being written by the tick
-   * and read by nothing, so there was no cap, no terminal state, and
-   * the same two jobs went round for as long as the condition held.
-   */
+  /** A held index lock is retryable, but capped, and ends in a terminal state. */
   const fx = await swarmWithLeaf("stuck");
   await commitIn(fx.workerTree, fx.task.id, "h.txt", "from h\n", "add h");
   const lock = path.join(await gitDirOf(fx.swarmTree), "index.lock");
@@ -933,8 +851,7 @@ test("a landing the swarm's branch keeps refusing is retried, and then given up"
     assert.equal(early?.status, "queued", "a locked checkout is somebody else's moment, not this branch's fault");
     assert.equal((await landingRow(landing.id))!.status, "queued");
 
-    // The same landing, as the queue would promote it after five
-    // attempts that all said the same thing.
+    // The same landing, as promoted after five failed attempts.
     await db
       .update(swarmLandings)
       .set({ status: "landing", attempt: 5 })
@@ -954,26 +871,16 @@ test("a landing the swarm's branch keeps refusing is retried, and then given up"
 
 test("a landing another job already finished does not have its outcome written over", async () => {
   /**
-   * Two jobs on one row, which is what a second machine booting mid
-   * landing produces: resumeClaimedLandings queues a job for every row
-   * that says "landing", and the first machine is still performing it.
-   * The partial unique index has nothing to say about it, because it
-   * refuses a second row in flight rather than a second job on one row.
-   *
-   * The interleaving is the real one rather than a contrived one. This
-   * job fast forwards the branch and goes off to run the swarm's checks
-   * in its sandbox, which is the longest thing a landing does; the
-   * other job finishes while it is in there. The answer this one comes
-   * back with is "the checks failed, send the leaf back to be worked",
-   * and written unconditionally it takes a leaf that has landed and is
-   * done and puts it back in front of a worker.
+   * Two jobs on one row (resumeClaimedLandings on a second machine): this
+   * job's late "checks failed" must not send a landed, done leaf back to a
+   * worker.
    */
   const fx = await swarmWithLeaf("raced");
   await commitIn(fx.workerTree, fx.task.id, "i.txt", "from i\n", "add i");
   const landing = await queueLanding(fx.swarm.id, fx.task.id, fx.branch);
 
-  // A sandbox and a check to run in it, which is what puts this landing
-  // inside the driver while the other job finishes.
+  // A check to run in a sandbox keeps this landing busy while the other job
+  // ends.
   const [sandbox] = await db
     .insert(sandboxes)
     .values({ projectId: PROJECT, swarmId: fx.swarm.id, provider: "docker", externalId: "box-1", status: "ready" })
@@ -1021,26 +928,11 @@ test("a landing that is not at the front of the queue is not performed", async (
   assert.equal(await git(fx.swarmTree, ["rev-parse", "HEAD"]), head);
 });
 
-/* ---------------------------------------------------------------- *
- * Test before landing, actually executed.
- * ---------------------------------------------------------------- */
+/* Test before landing, actually executed. */
 
 /**
- * The checks a landing runs, run for real.
- *
- * This is the part of the merge queue that had never once executed. It
- * needs a sandbox, and the reasoning was that no Docker here means no
- * sandbox, so only the branch where it returns null was ever taken.
- * That was too quick: the local process driver is a sandbox as far as
- * the driver's `exec` is concerned, it runs commands in the workspace's
- * worktree, and it is what the other end to end suites already use. So
- * the swarm's own checkout is the sandbox's workdir, the repository's
- * check is a real command, and both outcomes below are the command
- * really running and really failing.
- *
- * The provider is set to the driver's own name rather than left at
- * "docker": a docker row on a local-process default resolves to that
- * default, which is the process that actually runs the check.
+ * Runs a landing's checks for real on the local process driver. The provider
+ * is that driver's own name, which a "docker" row would resolve to anyway.
  */
 async function withLocalDriver<T>(run: () => Promise<T>): Promise<T> {
   const driver = ctx.drivers.default as unknown as { provider: string; exec?: unknown };
@@ -1056,11 +948,7 @@ async function withLocalDriver<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/**
- * The machine the checks run on: the swarm's own workspace, which is
- * where `repositoryPathIn(workdir, name)` finds each repository's
- * checkout, exactly as a provisioned sandbox would.
- */
+/** The swarm's own workspace, where `repositoryPathIn(workdir, name)` looks. */
 async function giveSwarmASandbox(swarmId: string): Promise<void> {
   const workdir = ctx.worktrees.workspacePath(swarmWorkspaceKey(swarmId));
   const [sandbox] = await db
@@ -1080,14 +968,9 @@ test("a branch that passes the swarm's own checks lands, and the checks really r
   await giveSwarmASandbox(fx.swarm.id);
 
   /**
-   * The command leaves a trace of where and when it ran, which is the
-   * only way to tell a check that passed from a check that was never
-   * executed: both of them land the branch. What it records is the
-   * commit the swarm's checkout was on, and the assertion is that this
-   * is the fast forwarded head rather than the one before it. The
-   * check has to see the leaf's work, because a leaf that passes alone
-   * and breaks what landed before it is the whole reason a merge queue
-   * runs anything at all.
+   * The command records the commit it ran on, which must be the fast
+   * forwarded head: a check has to see the leaf's work on top of what landed
+   * before.
    */
   const marker = path.join(dataDir, "checks-pass.ran");
   await setCheck(`git rev-parse HEAD > ${marker} && test -f totals.txt`);
@@ -1107,12 +990,8 @@ test("a branch that passes the swarm's own checks lands, and the checks really r
 
 test("a branch whose checks fail goes back to be worked, carrying the output, and is not rolled back", async () => {
   /**
-   * The other outcome, and the one with a decision in it. The swarm's
-   * branch is deliberately left where the fast forward put it: between
-   * the fast forward and this verdict another landing can have built
-   * on it, and rolling back would discard work that landed cleanly.
-   * The leaf goes back to a worker instead, with the failure as its
-   * rejection, which is what the next agent on it reads.
+   * On a failed check the branch stays put, because another landing may have
+   * built on it. The leaf goes back to a worker with the failure.
    */
   const fx = await swarmWithLeaf("checks-fail");
   await commitIn(fx.workerTree, fx.task.id, "broken.txt", "nope\n", "add broken");
@@ -1139,8 +1018,7 @@ test("a branch whose checks fail goes back to be worked, carrying the output, an
   assert.equal(flags.accepted, undefined, "it is no longer an accepted leaf");
   assert.equal(plannerToldAt(task!), undefined, "and the planner will hear about it");
 
-  // The branch keeps the work. This is the decision worth arguing with,
-  // so it is asserted rather than assumed.
+  // The branch keeps the work.
   assert.equal(
     await git(fx.swarmTree, ["show", "HEAD:broken.txt"]),
     "nope",
@@ -1194,10 +1072,7 @@ test("a configured landing check cannot silently pass in a destroyed swarm sandb
 });
 
 test("a project with no configured landing check lands without a swarm sandbox", async () => {
-  /**
-   * No check and a check that could not run are different facts. Only
-   * the latter blocks a landing.
-   */
+  /** No check is not a check that could not run. Only the latter blocks. */
   const fx = await swarmWithLeaf("checks-none");
   await commitIn(fx.workerTree, fx.task.id, "fine.txt", "fine\n", "add fine");
   const landing = await queueLanding(fx.swarm.id, fx.task.id, fx.branch);
@@ -1206,11 +1081,8 @@ test("a project with no configured landing check lands without a swarm sandbox",
 });
 
 /**
- * A row that says ready while its machine is gone (a sprite deleted
- * outside Bento, a Modal box stopped with no snapshot left) used to be
- * exec'd into until the landing ran out of attempts. The wake now
- * finds out, marks the row, and the landing reads its rows again and
- * takes the path a machine that is gone already has.
+ * A row that says ready while its machine is gone: the wake marks it, and the
+ * landing takes the path for a machine that is gone.
  */
 test("a landing that finds the swarm's sprite gone under a ready row says the swarm's machine is gone", async () => {
   const { fx, swarmSandbox, workerSandbox } = await hibernatedPair("sprite-vanished");
@@ -1281,9 +1153,8 @@ test("a landing that finds the worker's Modal box gone with no snapshot reads th
   } as unknown as SandboxDriver);
   try {
     const result = await performLanding(ctx, landing.id);
-    // Nothing was pushed for this task, so GitHub has nothing either:
-    // the landing says the task's machine is gone, rather than asking
-    // a provider to start a box that cannot be started, five times.
+    // Nothing was pushed for this task, so the landing says its machine is
+    // gone.
     assert.equal(result?.status, "failed");
     assert.match(result?.reason ?? "", /this task's sandbox is gone/);
     assert.equal((await landingRow(landing.id))?.errorCode, "task_sandbox_gone");
@@ -1296,14 +1167,7 @@ test("a landing that finds the worker's Modal box gone with no snapshot reads th
   }
 });
 
-/* ---------------------------------------------------------------- */
-
-/**
- * A landing reads its leaf once, at its start, and can take minutes. A
- * person who marked the leaf done meanwhile had their decision written
- * over by the outcome: a conflict put a done leaf back in conflict and
- * held the queue for a resolver nobody wanted.
- */
+/** A slow landing must not overwrite a person who marked the leaf done. */
 test("a landing outcome on a leaf a person marked done meanwhile leaves the leaf as they left it", async () => {
   const fx = await swarmWithLeaf("person-done");
   await commitIn(fx.swarmTree, "00000000-0000-0000-0000-000000000000", "shared.txt", "one\nOTHER\nthree\n", "other leaf");
@@ -1359,7 +1223,6 @@ test("a leaf whose conflict could not be resolved loses its acceptance and carri
   assert.match(flags.landingError ?? "", /conflict|CONFLICT|shared\.txt/i);
 });
 
-/** A project that spans nothing fails the landing, and the leaf, and the planner hears of it. */
 test("a landing in a project with no repositories fails its leaf rather than only its row", async () => {
   const project = "33333333-3333-3333-3333-333333333333";
   await pool.query(
@@ -1384,11 +1247,7 @@ test("a landing in a project with no repositories fails its leaf rather than onl
   assert.equal(plannerToldAt(row!), undefined, "and the planner will hear of it");
 });
 
-/**
- * The backoff's tick was keyed by the swarm on a queue that drops a
- * send whose key is already waiting, so a second landing backing off
- * meanwhile never had a tick of its own.
- */
+/** Keyed per landing: the queue drops a send whose key is already waiting. */
 test("two landings backing off in one swarm each get the tick that ends their wait", async () => {
   const fx = await swarmWithLeaf("backoffs");
   await commitIn(fx.workerTree, fx.task.id, "j.txt", "from j\n", "add j");

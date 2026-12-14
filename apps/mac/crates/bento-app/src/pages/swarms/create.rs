@@ -1,7 +1,6 @@
-//! New swarm, as the start of a conversation in the middle of the page, like the console's
-//! composer: one goal, which names the swarm, with the workers and the limits on the composer's
-//! own toolbar. The agents are the install's own Swarm Planner and Swarm Worker; they can be
-//! changed in the console's settings.
+//! New swarm, like the console's composer: one goal, which names the swarm,
+//! with workers and limits on the toolbar. The agents are the install's own
+//! Swarm Planner and Swarm Worker.
 
 use bento_client::NewSwarm;
 use rune::{El, KeyEvent, TextEdit, Tx, col, row, spacer};
@@ -21,7 +20,6 @@ pub struct Form {
     budget: TextEdit,
     time_limit: TextEdit,
     workers: u32,
-    /// The name, budget and time limit are showing.
     limits: bool,
     busy: bool,
     error: Option<String>,
@@ -34,7 +32,6 @@ impl Form {
         Form { goal, name: TextEdit::new(""), budget: TextEdit::new(""), time_limit: TextEdit::new(""), workers: 2, limits: false, busy: false, error: None }
     }
 
-    /// A written goal, for a scene.
     pub fn with_goal(goal: &str, limits: bool) -> Form {
         Form { goal: TextEdit::new(goal), limits, ..Form::new() }
     }

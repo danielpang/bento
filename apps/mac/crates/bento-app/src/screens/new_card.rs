@@ -1,6 +1,5 @@
-//! The New card chat: Bento asks what the card should do, and one message answers. Its first
-//! line names the card. The card goes to the backlog, or an agent starts on it now; either way
-//! the board comes back with the new card open.
+//! The New card chat: one message makes the card, and its first line names
+//! it. The card goes to the backlog, or an agent starts on it now.
 
 use bento_client::{NewSession, StartedSession};
 use rune::{El, KeyEvent, TextEdit, Tx, col, el, row, spacer};
@@ -30,8 +29,8 @@ fn ready(s: &State) -> bool {
     !form.busy && !form.parts().0.is_empty() && (!now.on || (!now.model.text.trim().is_empty() && !agent_form::tool_missing(s, now.cli)))
 }
 
-/// Opens the new card chat, and asks which agent CLIs are installed so a missing one is said
-/// before anything is sent.
+/// Opens the new card chat, and asks which agent CLIs are installed so a
+/// missing one is said before sending.
 pub fn open(s: &mut State) {
     s.new_card = Some(crate::state::NewCard::new());
     crate::pages::settings::agents::load_tools(s);
@@ -107,17 +106,14 @@ fn avatar(t: &Tokens) -> El {
     row().size(30.0, 30.0).radius(9.0).gap(5.0).center().child(metal::face(metal::KEY, 0.0, 9.0)).child(eye()).child(eye())
 }
 
-/// The opening line of a new conversation: Bento asking what to make.
 pub(crate) fn question(text: &str, key: &str, t: &Tokens) -> El {
     row().key(key.to_owned()).w_full().gap(12.0).center_y().child(avatar(t)).child(label(text.to_owned(), 20.0, 600.0, t.text))
 }
 
-/// The box a new conversation is written in: the message, then its controls.
 pub(crate) fn composer(key: &str, t: &Tokens) -> El {
     col().key(key.to_owned()).w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.bg).border(1.0, t.line)
 }
 
-/// A new conversation, centred where the page was.
 pub(crate) fn screen(key: &str, column: El) -> El {
     col().key(key.to_owned()).w_full().h_full().center().padding(24.0).child(column)
 }

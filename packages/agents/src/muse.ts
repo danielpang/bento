@@ -2,11 +2,8 @@ import type { AgentDelta, AgentEvent, RunOutcome } from "@bento/core";
 import { lastResultEvent, type AgentAdapter, type BuildCommandInput } from "./adapter.js";
 
 /**
- * One JSONL envelope from `muse exec --json`. Every line carries a
- * `payload_type` naming the record, a `payload` with the body, and a
- * `stream` that identifies the session when `kind` is "session".
- *
- * Captured from Muse Code 1.1.1 (`muse exec --json --yolo --provider echo`).
+ * One JSONL envelope from `muse exec --json` (Muse Code 1.1.1). `stream` is
+ * the session id when `kind` is "session".
  */
 interface MuseLine {
   schema_version?: number;
@@ -23,42 +20,21 @@ interface MuseLine {
 }
 
 /**
- * Meta's Muse Code CLI (`muse`) in headless exec mode.
- *
- * The stream is JSONL with an outer envelope: every line names its
- * `payload_type`, and the body sits under `payload`. A session id rides
- * `stream` when `kind` is "session", so a resume has an id to pass to
- * `--session-id`. Token fragments arrive as `run.output.delta` and are
- * display-only; the finished answer is `run.terminal.completed`.
- *
- * `--yolo` is what makes a headless run possible at all: without it
- * every tool call waits for an approval nobody is there to give, and
- * Muse's own OS sandbox sits inside the container that is already the
- * boundary. Muse Code 1.4.13 stopped treating `--yolo` as
- * `--disable-request-user-input`, so a question tool stays available
- * and a headless run waits on it until something kills the process.
- * The disable flag withholds the tool. `--user-input-auto-resolve`
- * stays for a binary that still cancels a question that way.
- *
- * Authentication is `META_API_KEY`. Muse Code can also sign in with a
- * browser, which no sandbox can do. Local mode can share this machine's
- * `~/.config/muse` the way the other tools share their logins.
- *
- * https://dev.meta.ai/docs/muse-code
+ * Meta's Muse Code CLI, headless. The session id resumes with `--session-id`.
+ * `--yolo` skips approvals (the container is the boundary); since 1.4.13 it
+ * no longer withholds the question tool, so `--disable-request-user-input`
+ * does. Auth is `META_API_KEY`. https://dev.meta.ai/docs/muse-code
  */
 export const museAdapter: AgentAdapter = {
   cli: "muse",
   requiredEnv: ["META_API_KEY"],
   configPaths: [".config/muse"],
-  // No modelProxy: Muse Code documents no base URL for its Meta API
-  // route, so there is nowhere to point it, and the key still reaches
-  // the sandbox.
+  // No modelProxy: Muse documents no base URL, so the key still reaches the
+  // sandbox.
 
   /**
-   * Muse reads MCP servers from settings.json rather than a flag, so
-   * the whole file is Bento's to overwrite each run. The orchestrator
-   * skips this adapter when local mode has the real ~/.config/muse
-   * mounted read-only over it.
+   * Muse reads MCP servers from settings.json, overwritten each run. Skipped
+   * when local mode mounts the real ~/.config/muse read-only.
    */
   mcp: {
     renderConfig(servers) {
@@ -88,8 +64,8 @@ export const museAdapter: AgentAdapter = {
       "muse",
       "exec",
       "--json",
-      // Our container is the boundary. Without this every tool call
-      // waits for an approval nobody is there to give.
+      // The container is the boundary; otherwise every tool call waits for
+      // approval.
       "--yolo",
       "--disable-request-user-input",
       "--user-input-auto-resolve",
@@ -104,12 +80,7 @@ export const museAdapter: AgentAdapter = {
     return cmd;
   },
 
-  /**
-   * Token fragments of the answer being composed. The finished text
-   * arrives as `run.terminal.completed` and becomes the transcript's
-   * message, so forwarding it here as well would type the answer out
-   * twice.
-   */
+  /** Fragments only: `run.terminal.completed` becomes the transcript's message. */
   parseDelta(line: string): Pick<AgentDelta, "channel" | "text"> | null {
     const parsed = parseLine(line);
     if (!parsed || parsed.payload_type !== "run.output.delta") return null;

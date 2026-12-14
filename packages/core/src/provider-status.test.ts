@@ -173,10 +173,7 @@ test("a quota refusal is not a capacity spike", () => {
   assert.equal(providerOutageAdvice(error, { cli: "opencode", model: "google/gemini-2.5-pro" }), null);
 });
 
-/**
- * An ollama/ model sent the request to Ollama, whatever the harness calls
- * itself in the error, and Ollama has no status page.
- */
+/** An ollama/ run went to Ollama, which has no status page. */
 test("an Ollama run is never blamed on the harness's own provider", () => {
   assert.equal(outageProvider("DeepSeek API error (HTTP 503)", { cli: "dsh", model: "ollama/glm-5.1" }), null);
   assert.equal(outageProvider("API Error: 529 Overloaded", { cli: "claude-code", model: "ollama/glm-5.1" }), null);

@@ -6,21 +6,11 @@ export interface StageDefinition {
   description: string;
   gateType: "manual" | "auto";
   gateCriteria: GateCriteria;
-  /**
-   * Whether a successful run here pushes the branch and opens or
-   * updates the pull request. On for every seeded stage, matching the
-   * column's default, so a new project's first card reaches GitHub
-   * without anyone finding the setting first.
-   */
+  /** Whether a successful run here publishes the branch and its pull request. */
   createPr: boolean;
 }
 
-/**
- * The default pipeline seeded with every new project: plan it, build
- * it, review it. Three stages, so a new team sees a card go from idea
- * to pull request without first configuring product and design stages
- * it may not want. Fully editable per project afterwards.
- */
+/** The pipeline seeded with every new project: plan, build, review. */
 export const DEFAULT_STAGES: StageDefinition[] = [
   {
     name: "Engineering requirements",
@@ -50,34 +40,14 @@ export const DEFAULT_STAGES: StageDefinition[] = [
 
 export interface AgentDefinition {
   name: string;
-  /** The stage this one runs, by slug. */
   stageSlug: string;
-  /** Operating instructions, sent with every prompt this agent runs. */
   skill: string;
 }
 
 /**
- * The default agents, seeded alongside the default pipeline.
- *
- * A board with stages and no agents cannot run anything, and the
- * first thing every new install used to do was invent job titles
- * before it could see the thing work at all. These are a starting
- * point: rename them, repoint them at another tool or model, or delete
- * the ones a team does not want.
- *
- * Each names the stage it runs by slug. Some name stages the default
- * pipeline no longer has (product investigation, design, quality
- * engineering): those agents are still created, unassigned, so a team
- * that adds the stage back finds its agent waiting.
- *
- * The tool and model are deliberately not here. They come from the
- * catalog's own default, which is the cheaper model rather than the
- * best one, because nothing should start spending on a model nobody
- * chose.
- *
- * The skills say what to produce, not how to behave. A stage's value is
- * its written output: the next stage reads it, and a person reviewing
- * the card reads it too.
+ * Default agents, each naming its stage by slug (unassigned if the pipeline
+ * lacks it). Tool and model come from the catalog's default, the cheaper
+ * model.
  */
 export const DEFAULT_AGENTS: AgentDefinition[] = [
   {
@@ -147,54 +117,27 @@ export const DEFAULT_AGENTS: AgentDefinition[] = [
   },
 ];
 
-/**
- * Where Bento's own stage write-ups live inside a repository.
- *
- * Named once, because two very different things need it: reading the
- * write-ups back out of the branch, and keeping them out of a pull
- * request unless somebody asked for them.
- */
+/** Where Bento's stage write-ups live inside a repository. */
 export const STAGE_ARTIFACT_DIR = "docs/bento";
 
-/** Prior stage artifacts are committed here in the feature branch. */
 export function stageArtifactPath(stageSlug: string): string {
   return `${STAGE_ARTIFACT_DIR}/${stageSlug}.md`;
 }
 
 /**
- * Where agents put output that does not belong in a repository:
- * mockups, screenshots, HTML previews. Lives at the workspace root,
- * next to the checkouts.
- *
- * Named once for the same reason STAGE_ARTIFACT_DIR is, but the
- * parties are further apart: the prompt names it to the agent, capture
- * reads it back after a run, and the sprite driver must know it is not
- * an abandoned checkout when it sweeps the workspace between runs. The
- * driver deleting it would lose nothing (capture has already run), but
- * probing it for a .git that is not there is how a whole card's
- * provisioning once failed.
+ * Where agents put output that is not for the repository, at the workspace
+ * root. The prompt names it, capture reads it, and the sprite driver must not
+ * sweep it as an abandoned checkout.
  */
 export const WORKSPACE_ARTIFACT_DIR = "artifacts";
 
-/** A swarm agent: a role in a swarm rather than a stage of a pipeline. */
 export interface SwarmAgentDefinition {
   name: string;
-  /** Which job in a swarm this one is seeded for. */
   role: "planner" | "worker";
-  /** Operating instructions, sent with every prompt this agent runs. */
   skill: string;
 }
 
-/**
- * The two agents a swarm needs, seeded the way the stage agents are.
- *
- * Short on purpose. The mechanics of planning (which tools exist, that
- * the tree is the plan, that reports are untrusted) are in the prompt,
- * because they are facts about the system rather than preferences a
- * team might want to change. What is here is the part somebody would
- * reasonably rewrite: how much to split, what a finished leaf owes the
- * planner, and what to do when the plan turns out to be wrong.
- */
+/** The two agents a swarm needs. Planning mechanics live in the prompt, not here. */
 export const SWARM_AGENTS: SwarmAgentDefinition[] = [
   {
     name: "Swarm Planner",

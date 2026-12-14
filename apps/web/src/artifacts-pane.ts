@@ -1,8 +1,4 @@
-/**
- * The width of the file list beside the reader on a card's artifacts,
- * dragged like a Finder column and kept per browser. Best effort: a
- * width that cannot be read or stored is the default.
- */
+/** The artifacts file list's width, kept per browser. Best effort. */
 export const PANE_DEFAULT = 300;
 export const PANE_MIN = 200;
 export const PANE_MAX = 560;

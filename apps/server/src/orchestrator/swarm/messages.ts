@@ -4,12 +4,8 @@ import { swarmMessages, swarmTasks, swarms, type Db } from "@bento/db";
 type Writer = Pick<Db, "insert" | "update">;
 
 /**
- * Records a person's answer through the one path shared by the console,
- * terminal, and Slack.
- *
- * Clearing the wait is part of recording the answer. Leaving that to a
- * client made a Slack reply reach the planner while the board stayed
- * yellow, and a task-scoped answer never cleared its question at all.
+ * Records a person's answer for the console, terminal and Slack alike.
+ * Clearing the wait is part of recording it.
  */
 export async function recordSwarmAnswer(
   db: Writer,

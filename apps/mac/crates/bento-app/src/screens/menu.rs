@@ -1,6 +1,5 @@
-//! The ⋯ menu a drawer keeps its secondary actions in: the kit's menu, opened from an icon
-//! button and laid on the window's overlay layer. Escape, a press outside, and picking an
-//! item close it; keyboard focus and VoiceOver roles are the kit's (`menu`, `menuitem`).
+//! The menu a drawer keeps its secondary actions in: the kit's menu, opened
+//! from an icon button on the window's overlay layer.
 
 use std::rc::Rc;
 
@@ -13,7 +12,6 @@ use crate::state::State;
 type Run = Rc<dyn Fn(&mut State, &mut Tx)>;
 type SetOpen = Rc<dyn Fn(&mut State, bool)>;
 
-/// One row of the menu.
 pub struct Action {
     pub key: String,
     pub name: String,
@@ -43,14 +41,14 @@ impl Action {
     }
 }
 
-/// The order the menu draws: every ordinary action as given, then the destructive ones.
-/// The divider goes between the two only when both are there.
+/// Ordinary actions as given, then the destructive ones, with a divider only
+/// when both are there.
 pub fn arrange(actions: Vec<Action>) -> (Vec<Action>, Vec<Action>) {
     actions.into_iter().partition(|a| !a.danger)
 }
 
-/// The ⋯ button and, while `open`, its menu. `set_open` stores whether it is open; the menu
-/// closes before any item runs.
+/// The menu button and, while `open`, its menu. The menu closes before any
+/// item runs.
 pub fn more(key: &str, open: bool, set_open: impl Fn(&mut State, bool) + 'static, actions: Vec<Action>, k: &Kit, layer: &mut Vec<El>) -> El {
     let set_open: SetOpen = Rc::new(set_open);
     let toggle = set_open.clone();

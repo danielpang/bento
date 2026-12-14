@@ -1,8 +1,6 @@
 /**
- * Every address the web console renders as a page. The Mac app opens
- * only these inside its window (with the console's bridge) and sends
- * anything else to the browser, so a page missing here opens in the
- * browser instead of the app.
+ * Every console page. The Mac app opens only these in its window, so a page
+ * missing here opens in the browser.
  */
 export const CONSOLE_PAGES = [
   "/",

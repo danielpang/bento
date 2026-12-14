@@ -43,7 +43,7 @@ test("editor waits for pending paste before allowing submission", async () => {
     ui.unmount();
   }
 });
-// Ink's first render waits for Yoga and effects. Do not send keys before it is ready.
+// Ink's first render waits for Yoga and effects, so wait before sending keys.
 async function ready(ui: ReturnType<typeof render>, expected: RegExp = /.*/) {
   const deadline = Date.now() + 5000;
   while (

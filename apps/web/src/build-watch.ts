@@ -2,10 +2,8 @@ import { useSyncExternalStore } from "react";
 import { BUILD_META } from "@bento/core";
 
 /**
- * Whether the server has deployed a console build other than this page's.
- * The page carries its build in `<meta name="bento-build">`; the
- * api-client reports the build each response names to `note`. A dev
- * page carries none and never prompts.
+ * Whether the server has deployed a console build other than this page's
+ * (`<meta name="bento-build">`). A dev page has none and never prompts.
  */
 export interface BuildWatch {
   note(build: string): void;
@@ -16,9 +14,8 @@ export interface BuildWatch {
 }
 
 export function createBuildWatch(own: string | null): BuildWatch {
-  // The newest build seen that is not this page's. Sticky: an old
-  // machine answering with the page's own build mid deploy does not
-  // clear it, only a reload does.
+  // The newest build seen that is not this page's. Sticky: an old machine
+  // answering with the page's own build mid deploy does not clear it.
   let offered: string | null = null;
   let dismissed: string | null = null;
   const listeners = new Set<() => void>();

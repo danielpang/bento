@@ -27,7 +27,6 @@ function fakeGitHub(unresolved: number, checks = { total: 1, pending: 0, failed:
   };
 }
 
-/** One pull request, which is what most of these criteria need. */
 const prs = [{ owner: "acme", repo: "widgets", prNumber: 1 }];
 
 /** Answers differently per repository, which one summary cannot. */
@@ -43,11 +42,7 @@ function perRepoGitHub(byRepo: Record<string, { unresolved?: number; checks?: Ch
   };
 }
 
-/**
- * A card spanning two repositories has a pull request in each and is
- * only finished when both are. Reading only the first would call the
- * card done while the other still had unresolved comments or red checks.
- */
+/** A card is finished only when the pull request in every repository is. */
 test("pr criteria span every repository the card touched", async () => {
   const spanning = [
     { owner: "acme", repo: "web", prNumber: 1 },
@@ -57,7 +52,6 @@ test("pr criteria span every repository the card touched", async () => {
   const comments = await evaluateGate([{ type: "pr_comments_resolved" }], {
     manuallyApproved: false,
     prs: spanning,
-    // The first is clean; only the second is holding the card.
     github: perRepoGitHub({ web: { unresolved: 0 }, api: { unresolved: 3 } }),
   });
   assert.equal(comments.passed, false);
@@ -71,8 +65,7 @@ test("pr criteria span every repository the card touched", async () => {
       api: { checks: { total: 1, pending: 0, failed: 1 } },
     }),
   });
-  // Failed beats pending: the card is not advancing either way, and
-  // waiting on the other repository only delays saying so.
+  // Failed beats pending: the card is not advancing either way.
   assert.equal(checks.outcomes[0]?.result.status, "failed");
   assert.match(checks.outcomes[0]?.result.detail ?? "", /1 checks failed in api #2/);
 

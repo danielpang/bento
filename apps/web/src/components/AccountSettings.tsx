@@ -13,22 +13,12 @@ import { useToast } from "./Toasts.js";
 import { MASCOT_MAX_CARDS } from "../board-mascots.js";
 import { useSetBetaTesters } from "../beta.js";
 
-/**
- * Whether a membership holds the owner role.
- *
- * Roles arrive as a comma separated string, so this parses the way the
- * server does rather than comparing the whole field: a member who is
- * "owner,admin" is an owner, and `role === "owner"` would miss them.
- */
+/** Roles are a comma separated string ("owner,admin"); parse like the server. */
 function roleHasOwner(role: string): boolean {
   return role.split(",").map((part) => part.trim()).includes("owner");
 }
 
-/**
- * Organizations this person still owns. An account deletion would
- * leave those teams without an owner, so the button stays off until
- * each one has another, or is deleted.
- */
+/** Organizations this person still owns, which block account deletion. */
 function useOwnedOrganizations(): { id: string; name: string }[] | null {
   const { data: session } = useSession();
   const { data: organizations } = useListOrganizations();
@@ -76,24 +66,14 @@ function ownedAccountMessage(names: string[]): string {
 }
 
 /**
- * The person's own account: the onboarding walkthrough, mascot and
- * beta features switches, and the way out.
- *
- * The two deletions are irreversible and neither is urgent, so they sit
- * on this tab rather than beside the controls people use daily, and
- * each says what it takes with it before it is confirmed. Deleting an
- * account is confirmed a second time by email; deleting an organization
- * takes its boards with it and happens at once, so it is the one that
- * has to be spelled out hardest. Local mode has no sign in and no
- * organizations, so there the tab is only the two switches; beta is the
- * desktop app's startup flag there.
+ * The person's own account: onboarding, mascot and beta switches, and the two
+ * irreversible deletions. Local mode has no sign in or organizations, so only
+ * the switches show there.
  */
 export function AccountSettings({ client, mode }: { client: BentoClient; mode: "local" | "multi" }) {
-  // Local mode has one trusted user and no sign in, so the only things
-  // on this tab there are the two switches. Split rather than
-  // returned early below: the sign in and organization hooks there ask
-  // /api/auth, which local mode does not mount, and a hook cannot be
-  // skipped once called.
+  // Split rather than returned early below: the hooks there ask /api/auth,
+  // which local mode does not mount, and a hook cannot be skipped once
+  // called.
   if (mode === "local") {
     return (
       <>
@@ -234,12 +214,6 @@ function MultiAccountSettings({ client }: { client: BentoClient }) {
   );
 }
 
-/**
- * The way back into the onboarding walkthrough.
- *
- * Skipping it turns the person's flag off so it stays away on every
- * device. This turns it on again; the board opens it on the next visit.
- */
 function OnboardingCard({ client }: { client: BentoClient }) {
   const toast = useToast();
   const [walkthrough, setWalkthrough] = useState<boolean | null>(null);
@@ -300,13 +274,6 @@ function OnboardingCard({ client }: { client: BentoClient }) {
   );
 }
 
-/**
- * The way back to the board's mascots.
- *
- * Their circled x on the board turns the person's flag off so they stay
- * away on every device. This turns it on again, and says what "always"
- * still leaves out: a busy board, where they would stand on the cards.
- */
 function MascotsCard({ client }: { client: BentoClient }) {
   const toast = useToast();
   const [show, setShow] = useState<boolean | null>(null);
@@ -360,12 +327,7 @@ function MascotsCard({ client }: { client: BentoClient }) {
   );
 }
 
-/**
- * The person's own switch for unfinished product, such as Bento Swarm,
- * on a hosted server. It counts only in a team that allows beta, so it
- * is disabled with a note when the open team does not. Local Bento has
- * no card: the desktop app's startup flag decides there.
- */
+/** The person's beta switch, disabled when the open team does not allow beta. */
 function BetaFeaturesCard({ client }: { client: BentoClient }) {
   const toast = useToast();
   const setBetaTesters = useSetBetaTesters();
@@ -419,11 +381,7 @@ function BetaFeaturesCard({ client }: { client: BentoClient }) {
   );
 }
 
-/**
- * The name has to be typed: Delete organization sits next to other
- * settings actions, and a confirm that is only a click is too close to
- * reach by accident for something that takes the whole team with it.
- */
+/** The name has to be typed: the deletion takes the whole team. */
 function DeleteOrganizationDialog({
   name,
   onClose,

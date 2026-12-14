@@ -39,7 +39,6 @@ export interface ConversationViewState {
 
 type History = Awaited<ReturnType<BentoClient["getConversation"]>>;
 
-/** A conversation keeps its roles, stages and live turn instead of flattening into a log. */
 export function Conversation({
   client,
   feature,
@@ -197,7 +196,6 @@ export function Conversation({
       setDelivery("Stopped the agent.");
       setFollowing(true);
       reload.current();
-      // Keep the board card and every other run control in sync too.
       void Promise.resolve()
         .then(onMessageSent)
         .catch(() => {});

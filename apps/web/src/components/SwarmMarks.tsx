@@ -1,13 +1,5 @@
 import type { ReactNode } from "react";
 
-/**
- * The small drawn marks the swarm pages share: files, images, pages,
- * diagrams, and the controls' glyphs. Stroke drawn in currentColor, at
- * the weights the rest of the console's marks use, so each theme's
- * text colour is their colour.
- */
-
-/** A status word with its first letter capitalised, for a badge or a row. */
 export function capitalise(words: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

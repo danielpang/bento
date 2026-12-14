@@ -72,10 +72,7 @@ const ISSUE_FIELDS = `
   labels { nodes { id name } }
 `;
 
-/**
- * Minimal GraphQL client for the Linear API. Personal API keys are sent
- * as-is in the Authorization header, without a Bearer prefix.
- */
+/** Minimal Linear GraphQL client. API keys go in Authorization with no Bearer prefix. */
 export class LinearClient {
   constructor(
     private readonly apiKey: string,
@@ -114,7 +111,6 @@ export class LinearClient {
     return data.teams.nodes;
   }
 
-  /** The team's projects, for the picker that chooses where new issues land. */
   async teamProjects(teamId: string): Promise<LinearProject[]> {
     const data = await this.query<{ team: { projects: { nodes: LinearProject[] } } }>(
       `query TeamProjects($teamId: String!) {
@@ -135,7 +131,6 @@ export class LinearClient {
     return data.team.states.nodes;
   }
 
-  /** Pages issues for a team, optionally restricted to one Linear project and the given state types. */
   async issues(options: {
     teamId: string;
     projectId?: string | undefined;
@@ -175,15 +170,7 @@ export class LinearClient {
     return data.issue;
   }
 
-  /**
-   * Files a new issue. Linear picks the team's default workflow state,
-   * which is a backlog or unstarted one, matching where a new Bento card
-   * sits. Returns the identity the issue link needs.
-   *
-   * `id` supplies the issue's UUID rather than letting Linear generate
-   * one, which is what makes filing safe to retry: the same id twice is
-   * refused instead of producing a second issue.
-   */
+  /** Files an issue. `id` supplies the UUID, so a retry is refused, not duplicated. */
   async createIssue(input: {
     id?: string | undefined;
     teamId: string;

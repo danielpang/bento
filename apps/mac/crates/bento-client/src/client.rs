@@ -12,8 +12,8 @@ use crate::types::*;
 
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 
-/// A blocking client for one Bento server. Cheap to clone; clones share the
-/// connection pool and the bearer token, so it can be handed to a worker pool.
+/// A blocking client for one Bento server. Clones share the connection pool
+/// and the bearer token.
 #[derive(Clone)]
 pub struct Client {
     base: Arc<str>,
@@ -27,7 +27,6 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// Percent-encodes one path segment or query value.
 pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -53,7 +52,7 @@ impl Client {
     }
 
     /// Sends `Authorization: Bearer <token>` on every request. Local mode
-    /// needs none; a hosted server will.
+    /// needs none.
     pub fn with_token(self, token: impl Into<String>) -> Self {
         self.set_token(Some(token.into()));
         self
@@ -154,8 +153,8 @@ impl Client {
         self.get(&format!("/api/features/{}", encode(feature_id)))
     }
 
-    /// The new card lands in the backlog. The server emits no board event
-    /// for a create, so refetch or insert it yourself.
+    /// The new card lands in the backlog. The server emits no board event for
+    /// a create, so refetch or insert it.
     pub fn create_feature(&self, input: &NewFeature) -> Result<Feature> {
         self.post("/api/features", Some(input))
     }
@@ -202,7 +201,7 @@ impl Client {
     }
 
     /// Says something to the card's agent: resumes an idle session, or is
-    /// delivered to (or queued behind) a working one.
+    /// delivered to or queued behind a working one.
     pub fn message_feature(&self, feature_id: &str, text: &str) -> Result<MessageResult> {
         #[derive(Serialize)]
         struct Body<'a> {
@@ -211,8 +210,8 @@ impl Client {
         self.post(&format!("/api/features/{}/message", encode(feature_id)), Some(&Body { text }))
     }
 
-    /// Starts an agent on a card's stage. 409 with the server's sentence when
-    /// the card already has a run active.
+    /// Starts an agent on a card's stage. 409 when the card already has an
+    /// active run.
     pub fn start_run(&self, input: &StartRun) -> Result<AgentRun> {
         self.post("/api/runs", Some(input))
     }
@@ -221,32 +220,29 @@ impl Client {
         self.get(&format!("/api/runs/{}", encode(run_id)))
     }
 
-    /// Ends the run.
     pub fn cancel_run(&self, run_id: &str) -> Result<AgentRun> {
         self.post_empty(&format!("/api/runs/{}/cancel", encode(run_id)))
     }
 
-    /// Stops the current turn and keeps the session open. Only a running
-    /// live session of a stage run on an agent that supports it; otherwise
-    /// 409.
+    /// Stops the current turn and keeps the session open. 409 unless it is a
+    /// running live stage run on an agent that supports it.
     pub fn interrupt_run(&self, run_id: &str) -> Result<InterruptResult> {
         self.post_empty(&format!("/api/runs/{}/interrupt", encode(run_id)))
     }
 
-    /// The caller's agent profiles, by name.
     pub fn profiles(&self) -> Result<Vec<AgentProfile>> {
         self.get("/api/profiles")
     }
 
     /// Follows the project's board on its own thread until the handle is
-    /// dropped. Board events are not persisted, so after
-    /// `BoardUpdate::Reconnected` refetch the board to fill the gap.
+    /// dropped. Board events are not persisted, so refetch after
+    /// `BoardUpdate::Reconnected`.
     pub fn stream_board(&self, project_id: &str, on_update: impl FnMut(BoardUpdate) + Send + 'static) -> Result<StreamHandle> {
         stream::board(self, project_id, Box::new(on_update))
     }
 
-    /// Replays a run's events after `since` and follows it live until it
-    /// ends, reconnecting from the last seq it delivered.
+    /// Replays a run's events after `since` and follows it until it ends,
+    /// reconnecting from the last seq delivered.
     pub fn stream_run(&self, run_id: &str, since: u64, on_update: impl FnMut(RunUpdate) + Send + 'static) -> Result<StreamHandle> {
         stream::run(self, run_id, since, Box::new(on_update))
     }
@@ -270,20 +266,10 @@ impl Client {
     }
 }
 
-/// Sends a request, and sends it once more on a fresh connection when the
-/// first attempt hit a connection the server had already dropped.
-///
-/// The agent pools keep-alive connections, and a pooled connection can die
-/// while it sits idle (the server's keep-alive timeout, a restart of the
-/// local server). ureq 2 checks a pooled socket before reusing it, but when
-/// that check itself fails with a reset it returns the error instead of
-/// discarding the socket and dialing again, so the call fails with
-/// "Connection reset by peer" though the server is up, for a GET as much as
-/// for a POST. ureq's own retry covers only an idempotent request that
-/// failed after it was written, so creating a card or sending a message got
-/// no retry at all.
-///
-/// Every request that goes through the pool must come through here.
+/// Sends a request, and once more on a fresh connection when the first hit a
+/// pooled connection the server had dropped. ureq 2 returns that reset as an
+/// error, and its own retry skips non-idempotent requests. Every request
+/// through the pool must come through here.
 #[allow(clippy::result_large_err)] // ureq's own error type
 pub(crate) fn dispatch(
     req: ureq::Request,
@@ -308,10 +294,8 @@ fn agent_builder() -> ureq::AgentBuilder {
         .timeout_write(Duration::from_secs(60))
 }
 
-/// The same request on an agent that keeps no pool, so the retry always
-/// dials a new connection. Sent through the shared agent again, it could
-/// draw another pooled socket that died the same way (several workers
-/// return sockets to the pool at once), and fail a second time.
+/// The same request on an agent with no pool, so the retry always dials a new
+/// connection, never another dead pooled socket.
 fn on_fresh_connection(req: &ureq::Request) -> ureq::Request {
     static UNPOOLED: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     let agent = UNPOOLED.get_or_init(|| agent_builder().max_idle_connections(0).build());
@@ -327,16 +311,10 @@ fn is_idempotent(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "PUT" | "DELETE" | "OPTIONS")
 }
 
-/// Whether a transport failure is a dropped connection that a second attempt
-/// on a fresh connection can safely repeat.
-///
-/// An idempotent request is repeated after any dropped connection. Any other
-/// request is repeated only when the server cannot have acted on it: the
-/// failure is the operating system's own reset or broken pipe, which ureq
-/// raises while checking a pooled socket or writing the request. Once the
-/// request is written, ureq wraps every read failure with what it was
-/// reading, and a POST that failed there may have been carried out, so it is
-/// not sent twice.
+/// Whether a transport failure can safely be repeated on a fresh connection.
+/// An idempotent request: after any dropped connection. Any other: only on
+/// the OS's own reset or broken pipe, raised before the request was written.
+/// A failure while reading may follow a POST the server carried out.
 fn retry_after(t: &ureq::Transport, idempotent: bool) -> bool {
     use std::error::Error as _;
     use std::io::ErrorKind;
@@ -400,8 +378,8 @@ mod tests {
 
     const OK: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 11\r\n\r\n{\"ok\":true}";
 
-    /// Reads one request's head, and its body when `whole`. Returns false
-    /// when the client closed without sending one.
+    /// Reads one request's head, and its body when `whole`. False when the
+    /// client closed without sending one.
     fn read_request(conn: &TcpStream, whole: bool) -> bool {
         let mut reader = BufReader::new(conn);
         let mut length = 0usize;
@@ -425,9 +403,9 @@ mod tests {
         true
     }
 
-    /// The first connection answers one request and is then reset while it
-    /// sits in the client's pool, the way a dropped keep-alive connection
-    /// looks to the next request. Later connections answer normally.
+    /// The first connection answers one request and is then reset while
+    /// pooled, as a dropped keep-alive connection looks. Later connections
+    /// answer normally.
     fn server_that_resets_the_pooled_connection() -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -438,7 +416,7 @@ mod tests {
                 let mut conn = conn.unwrap();
                 if i == 0 {
                     // Answer without reading the body: closing a socket with
-                    // unread input sends a reset rather than a FIN.
+                    // unread input sends a reset, not a FIN.
                     read_request(&conn, false);
                     conn.write_all(OK).unwrap();
                     std::thread::sleep(Duration::from_millis(50));

@@ -3,38 +3,10 @@ import type { BuildCommandInput, LiveProtocol } from "./adapter.js";
 import { METHOD_NOT_FOUND, readRpcLine, RpcCalls, type RpcLine } from "./live-wire.js";
 
 /**
- * A live opencode session over `opencode acp`, its Agent Client
- * Protocol server: JSON-RPC 2.0 on stdio.
- *
- * What a Bento run needs from it, each verified against opencode 1.19.3
- * driven over stdio against a stand-in Chat Completions API:
- *
- * - The handshake is `initialize`, then `session/new` (or
- *   `session/resume` for a session a previous run left), whose answer
- *   names the session every prompt must carry.
- * - `opencode acp` takes no model flag. `session/set_config_option`
- *   with configId "model" selects one, by the same `provider/model`
- *   string `opencode run -m` takes, and a resumed session keeps it.
- * - A turn is a `session/prompt` request, and its answer
- *   (`stopReason`, `usage`) is the turn's end. A prompt sent while one
- *   runs is queued by opencode itself: the next model call carries both,
- *   and both answers arrive when the work ends. So the turn ends for
- *   Bento when no prompt is outstanding.
- * - Text arrives only as `agent_message_chunk` fragments, each naming
- *   the opencode message it belongs to. There is no "message finished"
- *   event, so a message is assembled here and goes to the transcript
- *   when a different message, a tool call, or the turn's end arrives.
- * - Permission requests (`session/request_permission`) are answered
- *   with the option that allows, the way `opencode run --auto` does: the
- *   sandbox is the boundary.
- * - End of input ends the process with exit code 0.
- * - `session/cancel` (a notification) ends the running prompt at once
- *   with `stopReason` "cancelled". The process stays up, and the next
- *   prompt continues the session with everything before it. A cancel
- *   right behind a prompt that has not started fails that prompt with
- *   "Internal error: Internal service failure" instead; the prompt is
- *   still in the session, the model never saw it alone, and the next
- *   prompt continues from it.
+ * Live opencode over `opencode acp` (JSON-RPC 2.0 on stdio), verified on
+ * 1.19.3. The model is set by `session/set_config_option`. opencode queues a
+ * `session/prompt` sent mid turn, so the turn ends when none is outstanding.
+ * Text arrives only as `agent_message_chunk` fragments, assembled here.
  */
 export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boolean }): LiveProtocol {
   const rpc = new RpcCalls<"initialize" | "session" | "model" | "prompt">(true);
@@ -46,15 +18,12 @@ export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boo
   let outstanding = 0;
   let turnUsage: { input: number; output: number } | null = null;
   let stop: string | null = null;
-  // Whether Bento asked for the running prompt to stop, and whether it did.
   let interrupting = false;
   let cancelled = false;
   /**
-   * A stop asked for while the prompt waited on the handshake: "held"
-   * until the prompt goes out, then "sent" with the cancel right behind
-   * it until that turn ends. opencode 1.19.3 answers a prompt cancelled
-   * before it started with an internal error rather than "cancelled",
-   * and that error is the stop it was asked for.
+   * "held" until the prompt goes out, then "sent" with the cancel behind it.
+   * opencode 1.19.3 answers that prompt with an internal error, read as the
+   * stop.
    */
   let deferredCancel: "held" | "sent" | null = null;
   let draft: { messageId: string | undefined; role: "assistant" | "system"; text: string } | null = null;
@@ -73,7 +42,6 @@ export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boo
     return lines;
   };
 
-  /** The message being assembled, as a transcript event, and a fresh start. */
   const flush = (): AgentEvent[] => {
     const done = draft;
     draft = null;
@@ -82,8 +50,8 @@ export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boo
       type: done.role === "assistant" ? "text" : "reasoning",
       acp: true,
       sessionID: sessionId,
-      // No part id: ACP names the message, not the part. Session
-      // recovery matches a one-part message by its message id alone.
+      // No part id: ACP names only the message. Recovery matches a one-part
+      // message by message id.
       part: { messageID: done.messageId, type: done.role === "assistant" ? "text" : "reasoning", text: done.text },
     };
     return [{ type: "message", role: done.role, text: done.text, raw }];
@@ -125,14 +93,11 @@ export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boo
         interrupting = true;
         return [rpc.notify("session/cancel", { sessionId })];
       }
-      // A prompt still waiting on the handshake is cancelled as it goes
-      // out, so the person's stop is not lost to the few seconds the
-      // process takes to come up.
+      // A prompt still waiting on the handshake is cancelled as it goes out.
       if (held.length > 0 && !failed) {
         deferredCancel = "held";
         return [];
       }
-      // Nothing to cancel: no session, or no prompt running.
       return null;
     },
 
@@ -258,7 +223,6 @@ interface AcpUpdate {
   rawInput?: { command?: unknown };
 }
 
-/** The command for a shell call, as the one-shot stream names it; the title otherwise. */
 function toolName(update: AcpUpdate): string {
   const command = update.rawInput?.command;
   if (typeof command === "string" && command) return command;
@@ -281,9 +245,8 @@ function stopReasonError(reason: unknown): string {
 }
 
 /**
- * Permission requests get the option that allows, preferring the one
- * that lasts the session. Bento advertised no file system or terminal
- * of its own, so a call to one is refused rather than left waiting.
+ * Picks the allowing option, preferably session-long. File system and
+ * terminal calls are refused: Bento advertises neither.
  */
 function answer(rpc: RpcCalls<string>, request: Extract<RpcLine, { kind: "request" }>): string {
   if (request.method === "session/request_permission") {
@@ -296,7 +259,6 @@ function answer(rpc: RpcCalls<string>, request: Extract<RpcLine, { kind: "reques
   return rpc.refuse(request.id, METHOD_NOT_FOUND, `Bento does not answer ${request.method}`);
 }
 
-/** Token fragments of the message or thinking being written, forwarded live. */
 export function parseAcpDelta(line: string): Pick<AgentDelta, "channel" | "text"> | null {
   if (!line.includes('"session/update"') || !/"agent_(message|thought)_chunk"/.test(line)) return null;
   const message = readRpcLine(line);

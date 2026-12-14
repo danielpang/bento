@@ -5,15 +5,10 @@ import { OnboardingSkipWarning } from "./OnboardingSkipWarning.js";
 import { useToast } from "./Toasts.js";
 
 /**
- * What an account with no projects yet sees first while its walkthrough
- * is on, once per browser: the board's empty state fading in from black,
- * and a choice. Skipping turns the walkthrough off
- * and leaves the defaults to arrive with the first project, exactly as
- * Skip inside the walkthrough does. Starting opens the walkthrough on
- * top of this screen, which stays behind it as its backdrop until the
- * walkthrough is put away or one of its steps opens a panel.
- *
- * With reduced motion it arrives without the fade.
+ * What an account with no projects sees first while its walkthrough is on,
+ * once per browser: the empty board fading in, and a choice. Skipping turns
+ * the walkthrough off. Starting opens the walkthrough on top, with this
+ * screen as its backdrop. Reduced motion skips the fade.
  */
 export function OnboardingIntro({
   client,
@@ -22,14 +17,12 @@ export function OnboardingIntro({
   onSkipped,
 }: {
   client: BentoClient;
-  /** The walkthrough is open on top, so the choice is already made. */
   started: boolean;
   onStart: () => void;
   onSkipped: () => void;
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  /** The intro only shows with no projects, so a repository is always missing here. */
   const [warning, setWarning] = useState(false);
 
   async function skip() {

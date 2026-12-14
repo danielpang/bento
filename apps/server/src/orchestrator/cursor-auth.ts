@@ -41,7 +41,7 @@ function nonempty(value: unknown): value is string {
 
 function usableToken(value: unknown): value is string {
   if (!nonempty(value)) return false;
-  // Do not forward an expired JWT. The host retains the refresh token.
+  // Do not forward an expired JWT. The refresh token stays on the host.
   try {
     const payload = JSON.parse(Buffer.from(value.split(".")[1] ?? "", "base64url").toString());
     if (typeof payload.exp === "number" && payload.exp * 1000 <= Date.now()) return false;

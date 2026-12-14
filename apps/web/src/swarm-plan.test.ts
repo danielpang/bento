@@ -6,17 +6,9 @@ import { OutOfCompute } from "./components/OutOfCompute.js";
 import type { PlanState } from "./components/billing-plan.js";
 
 /**
- * One console, two deployment modes.
- *
- * Local mode has one user, no organization, no plan and no billing.
- * That is a difference in what the plan says, not a reason for a
- * second set of screens, and these assert the three places it shows:
- * the creation dialog drops the plan footer and the agent hours line,
- * and the swarm header never renders the out of compute banner.
- *
- * The gate itself is the other half: a team whose plan does not
- * include swarms is offered an upgrade only when somebody there could
- * act on it.
+ * One console, two modes. Local mode has no plan or billing: no plan footer,
+ * no agent hours line, no out of compute banner. An upgrade is offered only
+ * where somebody could act on it.
  */
 
 function plan(overrides: Partial<PlanState> = {}): PlanState {

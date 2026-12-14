@@ -7,10 +7,8 @@ import { DURABLE_DIR, DURABLE_READER, DURABLE_RUNNER, LIVE_DURABLE_FINDER, SANDB
 const DEFAULT_IMAGE = "bento-sandbox:dev";
 
 /**
- * The longest any single Docker API call may take. The daemon can stop
- * answering without closing its socket (OrbStack's VM freezing on a full
- * disk), and an unbounded call there kept a run "running" for fifteen
- * hours past its limit.
+ * The daemon can stop answering without closing its socket (a frozen OrbStack
+ * VM), so every Docker API call is bounded.
  */
 const DOCKER_CALL_TIMEOUT_MS = 30_000;
 /** How long a durable run's stop may take before its reader is ended without the exit record. */
@@ -25,17 +23,13 @@ export const SANDBOX_STOPPED_MESSAGE = "The sandbox stopped while the command wa
 export const HOST_GATEWAY_ALIAS = "host.docker.internal:host-gateway";
 
 /**
- * One container per feature. The feature's git worktree is bind-mounted at
- * /workspace. The container runs as a long-lived sleep process; each agent
- * run is a docker exec inside it, so state (installed deps, caches)
- * persists across stage runs for the feature.
+ * One long-lived container per feature, its worktree mounted at /workspace.
+ * Each run is a docker exec, so deps and caches persist across stages.
  */
 export class DockerDriver implements SandboxDriver {
   /**
-   * The Docker network to attach locked down sandboxes to. Named by the
-   * operator (BENTO_SANDBOX_RESTRICTED_NETWORK) because the egress
-   * rules live on the network, not here: Docker alone cannot express
-   * "reach the model provider and nothing else".
+   * Named by the operator (BENTO_SANDBOX_RESTRICTED_NETWORK), because the
+   * egress rules live on the network.
    */
   private restrictedNetwork: string | undefined;
   provider = "docker" as const;
@@ -80,23 +74,17 @@ export class DockerDriver implements SandboxDriver {
     const existing = this.docker.getContainer(name);
     try {
       const info = await existing.inspect();
-      // A container built before the gateway host alias existed cannot
-      // reach the MCP gateway, and HostConfig is immutable after create,
-      // so a stale one is rebuilt rather than reused. Binds are the
-      // durable state; recreation already happens on a bind change.
+      // HostConfig is immutable, so a container without the gateway host
+      // alias is rebuilt.
       const hasGatewayHost = (info.HostConfig?.ExtraHosts ?? []).includes(HOST_GATEWAY_ALIAS);
       if (hasGatewayHost && sameBinds(info.HostConfig?.Binds ?? [], binds)) {
         if (!info.State.Running) await existing.start();
         return { externalId: info.Id, provider: "docker", workdir: "/workspace", createdSandbox: false };
       }
-      // Built for mounts that are no longer the truth: a data directory
-      // move, a credential-sharing change. Reusing it would put the
-      // agent in an old workspace with old credentials and no error
-      // anywhere, so it is rebuilt. Installed deps are lost; they
-      // belonged to a configuration that no longer exists.
+      // Mounts changed, so it is rebuilt: reusing it would run the agent in
+      // an old workspace with old credentials.
       await existing.remove({ force: true });
     } catch {
-      // Not found; create it.
     }
 
     const container = await this.docker.createContainer({
@@ -111,20 +99,15 @@ export class DockerDriver implements SandboxDriver {
       WorkingDir: "/workspace",
       HostConfig: {
         Binds: binds,
-        // Lets a sandbox reach the MCP gateway when it runs on the host
-        // loopback. It maps only host.docker.internal, which the
-        // orchestrator points at the gateway URL; it does not widen what
-        // else the sandbox can dial beyond what the network already allows.
+        // Maps only host.docker.internal, and widens nothing else the sandbox
+        // can dial.
         ExtraHosts: [HOST_GATEWAY_ALIAS],
         // Modest defaults; agent profiles can raise these later.
         Memory: 4 * 1024 * 1024 * 1024,
         NanoCpus: 2_000_000_000,
         /**
-         * An organization that locked its agents down runs them on the
-         * deployment's restricted network, whose egress rules are the
-         * operator's to define. Without one configured, provisioning
-         * has already refused: a security setting that silently does
-         * nothing is worse than one that is off.
+         * A locked down organization runs on the operator's restricted
+         * network. Without one, provisioning has already refused.
          */
         ...(spec.network === "restricted" && this.restrictedNetwork
           ? { NetworkMode: this.restrictedNetwork }
@@ -157,11 +140,8 @@ export class DockerDriver implements SandboxDriver {
       AttachStderr: true,
       WorkingDir: opts?.cwd ?? handle.workdir,
       /**
-       * IS_SANDBOX says the container is the security boundary, which
-       * is this image's whole design. Claude Code checks it before
-       * accepting --dangerously-skip-permissions as root; without it
-       * every claude-code run in a container died at exit 1 with no
-       * output, because the sandbox image runs as root.
+       * Claude Code needs IS_SANDBOX to accept --dangerously-skip-permissions
+       * as root, which the image runs as.
        */
       Env: [
         "IS_SANDBOX=1",
@@ -175,9 +155,7 @@ export class DockerDriver implements SandboxDriver {
       (late) => late.destroy(),
     );
 
-    // Live sessions: lines pushed by the executor flow into the
-    // process; the iterable ending is end-of-input, which is how the
-    // agent learns the conversation is over.
+    // Live sessions: the iterable ending is end-of-input.
     if (opts?.stdin) {
       void (async () => {
         try {
@@ -190,7 +168,6 @@ export class DockerDriver implements SandboxDriver {
           try {
             stream.end();
           } catch {
-            // Already closed.
           }
         }
       })();
@@ -337,8 +314,7 @@ export class DockerDriver implements SandboxDriver {
     const container = this.docker.getContainer(handle.externalId);
     let finished = false;
     let stopping: Promise<void> | undefined;
-    // Set when the run must end without its exit record: the reader is
-    // aborted and the reason is reported as the run's own exit.
+    // Set when the run must end without its exit record, as its exit reason.
     let forced: string | undefined;
     const reader = new AbortController();
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -370,8 +346,8 @@ export class DockerDriver implements SandboxDriver {
           // The reader is ended below instead.
         }
       })();
-      // The record normally ends the reader. A daemon that stopped
-      // answering, or a container that is gone, never delivers it.
+      // A daemon that stopped answering, or a gone container, never delivers
+      // the record.
       void stopping.then(() => later(DURABLE_EXIT_GRACE_MS, () => force(reason)));
       later(DURABLE_STOP_DEADLINE_MS, () => force(reason));
     };
@@ -382,8 +358,7 @@ export class DockerDriver implements SandboxDriver {
       ? setTimeout(() => stop(`exec timeout: the command reached its ${opts.timeoutMs! / 1000} second limit`), opts.timeoutMs)
       : null;
 
-    // The reader is silent while the agent is, so silence alone says
-    // nothing. A container that is no longer up does.
+    // Silence alone says nothing. A container that is no longer up does.
     let heard = true;
     let checking = false;
     const liveness = setInterval(() => {
@@ -491,11 +466,7 @@ export class DockerDriver implements SandboxDriver {
     return result.exitCode === 0 ? parseDfAvailableBytes(result.stdout) : null;
   }
 
-  /**
-   * Runs `command -v` for each tool in a throwaway container built from
-   * the sandbox image, which is where agents actually run: what the
-   * server's own machine has is beside the point.
-   */
+  /** Asked of the sandbox image, where agents run, not of this machine. */
   async checkTools(binaries: readonly string[], image?: string): Promise<Record<string, boolean> | null> {
     // Names arrive as arguments rather than inside the script, so no
     // tool name can ever be read as shell.
@@ -505,8 +476,7 @@ export class DockerDriver implements SandboxDriver {
       container = await this.docker.createContainer({
         Image: image ?? DEFAULT_IMAGE,
         Cmd: ["sh", "-lc", script, "sh", ...binaries],
-        // A TTY gives the log back unframed, which saves demuxing four
-        // words of output.
+        // A TTY returns the log unframed, so nothing needs demuxing.
         Tty: true,
       });
     } catch {
@@ -574,10 +544,7 @@ export function parseDfAvailableBytes(output: string): number | null {
   return Number.isFinite(kb) && kb >= 0 ? kb * 1024 : null;
 }
 
-/**
- * Rejects once `ms` has passed without an answer. `discard` releases
- * what the call returns if it answers after all.
- */
+/** `discard` releases what the call returns if it answers after the deadline. */
 function withDeadline<T>(
   call: Promise<T>,
   what: string,
@@ -606,9 +573,8 @@ function withDeadline<T>(
 }
 
 /**
- * Same mounts, order aside. Docker reports Binds as they were given at
- * creation, and both sides here are produced by the same generator, so
- * string set equality is the honest comparison.
+ * Order aside. Both sides come from the same generator, so string set
+ * equality is enough.
  */
 export function sameBinds(actual: string[], wanted: string[]): boolean {
   if (actual.length !== wanted.length) return false;

@@ -3,15 +3,8 @@ import test from "node:test";
 import { externalHttpUrl } from "./external-url.js";
 
 /**
- * The scheme check that stands between a row an agent influenced and
- * an `href` on the console's origin.
- *
- * The cases that matter are not the obvious ones. `javascript:` in
- * lower case is what a person writes in a bug report; what actually
- * reaches a real page is the same scheme with a tab in it, or in mixed
- * case, or wearing a `data:` label, because every one of those is
- * folded away by the parser before the browser decides what to do and
- * by none of the string comparisons somebody writes instead.
+ * The scheme check for agent-influenced hrefs. The cases that matter are what
+ * the parser folds and string checks miss: tabs, mixed case, `data:`.
  */
 
 test("an ordinary pull request address is linkable", () => {
@@ -52,8 +45,7 @@ test("anything that is not an absolute address is refused rather than resolved",
 });
 
 test("what comes back is what was checked, not the string that was handed in", () => {
-  // The parser folds a backslash into a slash for http, so the raw
-  // string and what the browser would do with it differ. Returning the
-  // parsed form is what keeps the two the same.
+  // The parser folds a backslash into a slash for http, so the parsed form is
+  // returned.
   assert.equal(externalHttpUrl("https://github.com\\acme"), "https://github.com/acme");
 });

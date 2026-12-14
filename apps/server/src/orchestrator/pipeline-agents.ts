@@ -4,29 +4,9 @@ import { agentProfiles, stages, type Db } from "@bento/db";
 import { toolchainBinaries, type AgentBinary } from "@bento/sandbox";
 
 /**
- * The agent binaries a card's pipeline uses: the set worth baking into
- * a machine image.
- *
- * This is not what a run waits for. A sprite installs its CLIs on the
- * way in, and there only the agent the run is about to spawn is asked
- * for (`agentBinaries` in the executor), so a card's first stage waits
- * on one installer rather than on the agents of stages it has not
- * reached. Each later stage names its own agent the same way, and the
- * driver installs it when the machine does not have it.
- *
- * Modal is where the whole pipeline still matters. Its machines come
- * from an image built once per set of CLIs and cached by name, so the
- * wider set costs a new card nothing, saves its later stages an
- * install inside the machine, and is the only way those stages get
- * their agent on a locked network, where no installer is reachable.
- * It also covers the judge a gate runs, which is an agent nothing
- * else in the stage would name.
- *
- * Only the stages that assign an agent. A stage left unassigned names
- * nobody here and is run by whoever a person or a follow-up picks at
- * the time. `runCli` is unioned in so that, whatever the pipeline
- * says, the agent this run is about to spawn is in the image made for
- * it.
+ * The agent binaries a card's pipeline uses, for a Modal image (cached per
+ * set, and the only source of a later stage's agent on a locked network). Not
+ * what a sprite run waits for. Includes gate judges and always `runCli`.
  */
 export async function pipelineAgentBinaries(
   db: Db,
@@ -40,10 +20,8 @@ export async function pipelineAgentBinaries(
   const profileIds = new Set<string>();
   for (const stage of pipelineStages) {
     if (stage.defaultAgentProfileId) profileIds.add(stage.defaultAgentProfileId);
-    // A gate's judge is an agent too, and it is named nowhere else.
-    // Criteria are parsed rather than trusted: a stage carrying a shape
-    // this version does not know contributes nothing, exactly as the
-    // gate evaluator reads it.
+    // A gate's judge is an agent named nowhere else. Criteria are parsed, not
+    // trusted: an unknown shape contributes nothing.
     const parsed = gateCriteria.safeParse(stage.gateCriteria);
     if (!parsed.success) continue;
     for (const criterion of parsed.data) {

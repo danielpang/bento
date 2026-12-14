@@ -1,18 +1,8 @@
 /**
- * Fixture data for the preview cards, and a client that serves it.
- *
- * The console's panels take a live `BentoClient` and fetch on mount, so
- * outside the app they render empty. These fixtures are what let them
- * render the way they look in use: a board mid-pipeline, an agent that
- * has run, a repository with its commands filled in.
- *
- * Not a mock of the API contract — a set of plausible rows. Anything a
- * panel asks for that isn't here resolves to null rather than throwing,
- * so a panel calling a method this file has never heard of degrades to
- * an empty section instead of a blank card.
- *
- * This file is not a component preview: nothing is named for a
- * component, so the converter never binds it to a card.
+ * Fixture data for the preview cards, and a client that serves it, because
+ * panels fetch from a live `BentoClient` on mount. Plausible rows, not a mock
+ * of the API contract: anything missing resolves to null. Not a component
+ * preview, so nothing here is named for a component.
  */
 
 const now = Date.UTC(2026, 6, 14, 9, 30);
@@ -58,10 +48,8 @@ export const runs = [
 ];
 
 /**
- * A card whose newest run is still going: `runs[0]` is what
- * `AgentSession` reads as "the latest run", so the Working preview
- * shows Stop beside the composer while the transcript above it still
- * reads from the finished blocks fixture.
+ * `runs[0]` is what `AgentSession` reads as the latest run, so this one is
+ * still going.
  */
 export const workingRuns = [
   { id: "r2", featureId: "f1", stageId: "s2", agentProfileId: "p2", sandboxId: "sb1", status: "running", executor: "server", costUsd: null, numTurns: 2, error: null, queuedAt: at(2), startedAt: at(1), endedAt: null, cliSessionId: "sess-2" },
@@ -109,9 +97,8 @@ export const gate = {
 };
 
 /**
- * The card's own log. `stage_moved` is the kind the drawer renders as a
- * move; anything else it reads as a status change, so those rows carry
- * `fromStatus`/`toStatus` or they render as "new to unknown".
+ * The card's log. Rows other than `stage_moved` render as status changes and
+ * need `fromStatus`/`toStatus`.
  */
 export const history = [
   { id: "e4", featureId: "f1", kind: "status_changed", fromStatus: "active", toStatus: "gated", trigger: "gate_auto", actorName: null, actorEmail: null, at: at(20) },
@@ -144,8 +131,8 @@ const answers: Record<string, unknown> = {
   getGate: gate,
   getHistory: history,
   getChanges: changes,
-  // The session pane reads `.blocks`, so the empty answer is an object
-  // with an empty list — not an empty list.
+  // The session pane reads `.blocks`, so the empty answer is an object, not a
+  // list.
   getConversation: {
     blocks: [
       {
@@ -189,11 +176,8 @@ const answers: Record<string, unknown> = {
 };
 
 /**
- * A client that answers from the fixtures above.
- *
- * A Proxy rather than an object literal: the panels call a wide and
- * moving set of methods, and a preview should not break the day a
- * component starts calling a new one.
+ * A client that answers from the fixtures. A Proxy, so a panel calling a
+ * method not listed here gets null instead of breaking.
  */
 export const client = new Proxy(
   {},
@@ -214,14 +198,8 @@ export function Frame({ children, height = 560 }: { children: React.ReactNode; h
 }
 
 /**
- * The page these components are drawn for.
- *
- * A preview card has no background of its own, so a component that
- * expects the app's dark surface renders on white — and anything tuned
- * for that surface disappears. The provider logos are the loud case:
- * they ship near-black and are inverted by `--logo-filter`, so on white
- * they are white on white. Give bare content the surface it was
- * designed against.
+ * Gives bare content the app's dark surface. The provider logos ship near
+ * black and are inverted by `--logo-filter`, so on white they disappear.
  */
 export function Surface({ children, pad = 16 }: { children: React.ReactNode; pad?: number }) {
   return (

@@ -5,36 +5,9 @@ import type { SwarmLanding, SwarmStatus, SwarmTask } from "../swarm/types.js";
 import { MERGE_QUEUE_FAILURE, landingFailureWords } from "../swarm/failures.js";
 import { taskActionRefusal } from "../swarm/status.js";
 
-/**
- * The merge queue, as a person needs to read it.
- *
- * A swarm's branch is one branch and its leaves are many, so the
- * question this panel answers is the one nothing else on the page can:
- * whose work is actually in, and what is holding up the rest. The tree
- * says a leaf is done; it does not say that the leaf behind it has been
- * waiting eleven minutes because a conflict at the front has not been
- * resolved.
- *
- * Three groups, in the order they matter. What is landing now, because
- * it is the only row anything is happening to. What is waiting, because
- * that is the queue. And what has landed, newest first, because the
- * last few are how a person checks that the queue is moving at all.
- *
- * Everything an agent or git wrote is printed as text. A landing's
- * error is git's own words about somebody's code, which is the shape
- * of thing that carries a payload.
- */
+/** The merge queue. Everything an agent or git wrote prints as text only. */
 
-/**
- * The words each landing status is drawn in, and the hue behind them.
- *
- * The tones are the board's own, not a set of this panel's: a queue row
- * that is landing should be the same blue as a task that is working,
- * and a conflict the same yellow as everything else that wants a
- * person. A name the stylesheet does not define draws as no colour at
- * all, silently, which is how a status with its own vocabulary becomes
- * a row people cannot tell apart from the one above it.
- */
+/** Tones are the board's own; an undefined one draws with no colour. */
 const WORDS: Record<SwarmLanding["status"], { label: string; tone: string }> = {
   landing: { label: "Merging", tone: "running" },
   queued: { label: "Waiting", tone: "idle" },
@@ -86,24 +59,15 @@ export function MergeQueue({
   tasks: SwarmTask[];
   selectedId?: string | null;
   onSelect?: (taskId: string) => void;
-  /** Retries a failed row's landing, offered where the route would take it. */
   onRetryLanding?: (taskId: string) => void;
-  /** The swarm's status, which closes the queue once it is done or stopped. */
   swarmStatus?: SwarmStatus;
-  /**
-   * Asks the server for a page of finished rows past the detail's first
-   * few, or for the rows a search matches. Without it the panel shows
-   * and searches only what it was given.
-   */
   loadFinished?: (input: { query?: string; offset: number }) => Promise<LandingPage>;
   /** The instant a backoff is measured against. Passed by a test, the clock otherwise. */
   now?: number;
 }) {
   const [commandCopyState, setCommandCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [query, setQuery] = useState("");
-  // Older pages a person asked for, kept across the detail's refetches.
   const [older, setOlder] = useState<LoadedPage | null>(null);
-  // What the server matched for the current search.
   const [found, setFound] = useState<(LoadedPage & { query: string }) | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -143,8 +107,8 @@ export function MergeQueue({
   };
   const titles = new Map(tasks.map((task) => [task.id, task.title]));
   /*
-   * A failed row offers a retry only where the route would take it: the
-   * server's own answer for the task, and a swarm whose queue is open.
+   * A failed row offers a retry only where the server says the task's landing
+   * can be retried and the swarm's queue is open.
    */
   const retryable = new Set(
     onRetryLanding && taskActionRefusal(swarmStatus, "retryLanding") === null
@@ -388,22 +352,14 @@ function Row({
         <details className="swarm-queue-technical"><summary>Technical details</summary><pre className="swarm-queue-error swarm-text">{landing.error}</pre></details>
       )}
       {landing.error && landing.status !== "landed" && landing.status !== "failed" && (
-        /*
-         * What git said, verbatim and as text. It is the only thing
-         * that tells somebody whether a conflict is theirs to settle or
-         * one the resolver will take, and paraphrasing it would lose
-         * the file names that make it answerable.
-         */
+        /* What git said, verbatim and as text. */
         <pre className="swarm-queue-error swarm-text">{landing.error}</pre>
       )}
       {landing.status === "conflicted" && (
         /*
-         * Two sentences, because a conflict with nobody on it is not
-         * the same situation as one being worked, and the words used to
-         * say the queue had given up on it. It has not: an agent is
-         * asked for on every pass, and the ordinary reason there is
-         * none yet is that the team has no agent hours left for the
-         * moment.
+         * A conflict with nobody on it is not given up on: an agent is asked
+         * for on every pass, and usually none is there because the team has
+         * no agent hours left.
          */
         <p className="muted swarm-queue-note">
           {landing.resolverRunId
@@ -417,13 +373,11 @@ function Row({
 
 type LoadedPage = { rows: SwarmLanding[]; next: number | null };
 
-/** Which rows the panel draws, and where the next page starts. */
 export function mergeQueueView(input: {
   landings: SwarmLanding[];
   titles: Map<string, string>;
   needle: string;
   total: number;
-  /** Whether more pages can be asked of the server. */
   paged: boolean;
   older: LoadedPage | null;
   found: (LoadedPage & { query: string }) | null;
@@ -432,13 +386,7 @@ export function mergeQueueView(input: {
   const { landings, titles, needle, older, found, loadError } = input;
   const inFlight = landings.filter((landing) => landing.status === "landing" || landing.status === "conflicted");
   const waiting = landings.filter((landing) => landing.status === "queued");
-  /**
-   * Newest first, which is the opposite of the queue's own order: a
-   * queue is read from its front and a history is read from its end.
-   * Sorted by when each ended rather than by position, because a
-   * landing that was retried keeps its place in the queue and is
-   * nonetheless the most recent thing that happened.
-   */
+  /** Newest first by end time: a retried landing keeps its queue position. */
   const firstPage = landings
     .filter((landing) => landing.status === "landed" || landing.status === "failed" || landing.status === "cancelled")
     .sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""));
@@ -452,10 +400,7 @@ export function mergeQueueView(input: {
     ? [...firstPage.filter(matches), ...(current?.rows ?? [])]
     : [...firstPage, ...(older?.rows ?? [])];
   const queue = [...inFlight, ...waiting];
-  /*
-   * The detail's rows are live and win over a row loaded earlier, which
-   * is the same row as it was when its page was asked for.
-   */
+  /* The detail's rows are live and win over the same row loaded earlier. */
   const shown = uniqueById([...(needle ? queue.filter(matches) : queue), ...(needle && !searchingServer ? finished.filter(matches) : finished)]);
   const loadedCount = queue.length + firstPage.length + (older?.rows.length ?? 0);
   const total = Math.max(input.total, landings.length);

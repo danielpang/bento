@@ -1,8 +1,7 @@
-//! One project's Linear settings, both directions: the Linear project its cards come from and
-//! whether they start the pipeline, and where a card made here files its issue. The connection
-//! and teams are loaded when the project opens, with a failed load kept distinct from "not
-//! connected", because a failed fetch shown as disconnected invites reconnecting a workspace that
-//! is already there.
+//! One project's Linear settings, both directions: where its cards come from
+//! and where a card made here files its issue. A failed load stays distinct
+//! from "not connected", so nobody reconnects a workspace that is already
+//! there.
 
 mod scenes;
 mod view;

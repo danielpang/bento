@@ -40,134 +40,64 @@ import {
 import { isolationRefusal, type WorkerIsolation } from "./swarm/sandbox.js";
 
 /**
- * Getting a machine with the project's repositories on one branch.
- *
- * Extracted from the card executor rather than written again beside it.
- * Everything here is about a workspace and not about a card: which
- * driver needs worktrees and which clones, where a container's .git has
- * to be mounted so commits can be written, which repositories need a
- * seed bundle because credentials must not enter the sandbox, and what
- * the sandboxes row has to say afterwards so the reaper can find the
- * machine. A swarm needs all of it and none of it is about stages, so
- * the two boards provision through one function and a fix to any of
- * those reaches both.
- *
- * What stays with the callers: what to do when this throws. A card
- * fails its run and re-evaluates its gate; a swarm records the failure
- * on the swarm. Neither answer belongs here.
+ * Getting a machine with the project's repositories on one branch, for cards
+ * and swarms alike. Credentials must not enter the sandbox, so private
+ * repositories travel as seed bundles. What to do when this throws stays with
+ * the caller.
  */
 
 export interface ProvisionWorkspaceInput {
   projectId: string;
   organizationId: string | null;
   /**
-   * The name this workspace is known by: the host directory the
-   * worktrees live in, and the stem of the machine's name.
-   *
-   * A card passes its feature id, which is what every existing sprite
-   * and container is already named after. A swarm passes its own key,
-   * which is why this is a string rather than a feature id: two boards
-   * name their machines, and only one of them has cards.
+   * Names the worktrees' host directory and the machine: a card's feature id
+   * or a swarm's key.
    */
   workspaceKey: string;
-  /** The branch every repository is checked out on. */
   branch: string;
   repoRows: (typeof repositories.$inferSelect)[];
   /** Read-only mounts of the user's own agent logins, in local mode. */
   authMounts: { hostPath: string; containerPath: string; readOnly?: boolean }[];
   restrictNetwork: boolean;
-  /**
-   * The agent CLI this run spawns, which is all a clone driver puts on
-   * the run's critical path. Omitted means the whole set.
-   */
+  /** The agent CLI this run spawns. Omitted means the whole set. */
   agentBinaries?: readonly AgentBinary[];
-  /**
-   * The agent CLIs worth baking into a machine image, when the caller
-   * knows more than this run's: a card's pipeline. Only Modal reads it;
-   * see `ProvisionSpec.imageAgentBinaries`.
-   */
+  /** The agent CLIs to bake into a machine image. Only Modal reads it. */
   imageAgentBinaries?: readonly AgentBinary[];
-  /**
-   * What the caller promised about where its agents work,
-   * when the caller has one.
-   *
-   * A card has none: a stage's checkout is wherever the driver puts
-   * it, and no row anywhere says otherwise. A swarm does, because the
-   * merge queue is built around the answer, and a swarm whose shape
-   * changed underneath it would be a merge queue with nothing to move.
-   */
+  /** Where the caller promised its agents work. Only a swarm sets it. */
   workerIsolation?: WorkerIsolation;
-  /** Which rows this machine belongs to. Exactly one board's worth. */
+  /** Which rows this machine belongs to. */
   owner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null };
   /**
-   * Repository urls whose work has landed, so this workspace is not on
-   * the branch it was built for.
-   *
-   * Today only a card sets it, when its pull request merged and it has
-   * started another branch: an existing worktree is moved rather than
-   * left where the agent was working, and the repositories that
-   * actually merged start again from the base branch. A repository
-   * whose publish failed, or that never opened a pull request, still
-   * holds commits nobody has landed, so its new branch starts where its
-   * old one stood and that work travels with the card.
+   * Repository urls whose work has landed (the card's pull request merged).
+   * They restart from the base branch. A repository with unlanded commits
+   * starts its new branch where the old one stood.
    */
   restartedRepoUrls?: string[];
   /**
-   * The branch a new branch here starts from, instead of each
-   * repository's default branch.
-   *
-   * A swarm's worker sets it to the swarm's branch, and that is the
-   * whole of what makes a swarm one change rather than several. A leaf
-   * branched off the repository's default branch has none of what the
-   * leaves before it landed, so its agent writes against code that is
-   * already out of date and its branch conflicts with every one of
-   * them at the merge queue. Only the branch's starting point: an
-   * existing worktree is left where its agent was working, the way a
-   * card's is.
+   * The branch a new branch starts from, instead of the repository's default.
+   * A swarm's worker sets the swarm's branch. An existing worktree is left
+   * where it is.
    */
   startFromBranch?: string;
   /**
-   * The commits that make `startFromBranch`, per repository, for a
-   * driver that cannot be shown a ref on this server.
-   *
-   * A sprite clones from the remote, and a swarm's branch has never
-   * been pushed to one: it exists only inside the machine the merge
-   * queue has been landing onto. So the branch travels as a bundle
-   * rather than as a name, and the sandbox fetches it before cutting
-   * the run's branch from it. Empty or absent on every driver whose
-   * checkouts are on this host, where the name is enough.
+   * The commits that make `startFromBranch`, for a clone driver: a swarm's
+   * branch was never pushed, so it travels as a bundle.
    */
   startFromBundles?: Map<string, { branch: string; data: Buffer }>;
-  /**
-   * Hosts a restricted Modal sandbox may open. Other drivers ignore it.
-   * The caller names them from the gateway, the clone URLs, and the
-   * agent's base URLs, because those are not known in here.
-   */
+  /** Hosts a restricted Modal sandbox may open. Other drivers ignore it. */
   allowedHosts?: string[];
-  /** Progress lines, which go into the transcript of whatever asked. */
   say: (text: string, options?: { step?: boolean }) => Promise<void>;
-  /**
-   * The driver this machine belongs to. Chosen by the caller from the
-   * live sandbox row, or from the project when there is no machine yet.
-   */
   driver: SandboxDriver;
   /**
-   * Drivers to try in turn when `driver` cannot provision, in order.
-   * A project on "auto" passes Modal behind the sprite; everything
-   * else passes none, so a named provider fails plainly rather than
-   * landing somewhere the project did not ask for. Only drivers whose
-   * workspace shape matches `driver` are tried: the worktrees and seed
-   * bundles above are prepared once, for that shape.
+   * Drivers to try in turn when `driver` cannot provision (only on "auto").
+   * Only those with the same workspace shape are tried.
    */
   fallbackDrivers?: SandboxDriver[];
-  /** Why `driver` was chosen, for the metric. Default when absent. */
   selection?: SandboxSelection;
-  /** The person who started the run, for the metric. */
   startedBy?: string | null;
   /**
-   * The run this machine is for, which the provision events carry so
-   * they join to it. Null for a provision no run asked for; stated
-   * either way, so a new caller cannot leave it out by accident.
+   * The run this machine is for, or null. Required, so a new caller cannot
+   * leave it out.
    */
   run: SandboxRun | null;
 }
@@ -177,44 +107,28 @@ export interface ProvisionedWorkspace {
   prepared: PreparedRepository[];
   sandboxRow: typeof sandboxes.$inferSelect | undefined;
   /**
-   * The driver that made the machine. The caller's `driver` when that
-   * one answered, else the fallback that did, and the caller must use
-   * this one from here on: exec, attach and destroy all go through
-   * the driver that owns the handle.
+   * The driver that made the machine, which may be a fallback. The caller
+   * must use this one from here on.
    */
   driver: SandboxDriver;
-  /**
-   * What this provision did: made a machine for a card that had none,
-   * reopened one already running, or made one again for a card whose
-   * machine was not running. From the driver's `createdSandbox`,
-   * with the sandbox row standing in for a driver that has none.
-   */
   origin: SandboxOrigin;
-  /** Where the provision's time went, for the `sandbox ready` metric. */
   timings: ProvisionTimings;
 }
 
 /**
- * The slices of one provision, each a monotonic interval measured in
- * this process. `prepareMs` is everything before a provider was asked
- * (the GitHub connection, the seed bundles read from GitHub, the clone
- * URL check, the hibernated row of each provider tried); the rest are
- * the phases of the driver that made the machine, absent for a driver
- * that reports none. Both clone drivers stop `acquireMs` before the
- * machine's row is recorded, so the two are comparable. The install and the
- * checkout can overlap on a cold sprite, so they do not add up to the
- * provision.
+ * The slices of one provision, as monotonic intervals. `prepareMs` is
+ * everything before a provider was asked. Install and checkout can overlap on
+ * a cold sprite.
  */
 export interface ProvisionTimings {
   prepareMs: number;
   acquireMs?: number;
   installMs?: number;
   checkoutMs?: number;
-  /** Whether an agent CLI installer ran, rather than the CLI being there. */
+  /** Whether an agent CLI installer ran. */
   toolsInstalled?: boolean;
 }
 
-/** The sandbox rows this workspace owns, whichever board it is on. */
 function ownerWhere(owner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null }) {
   return "featureId" in owner
     ? eq(sandboxes.featureId, owner.featureId)
@@ -232,17 +146,14 @@ export async function provisionWorkspace(
   const preparing = performance.now();
   const timings: ProvisionTimings = { prepareMs: 0 };
   /**
-   * Every driver that may make this machine, first choice first. A
-   * fallback of another workspace shape is left out rather than tried:
-   * the checkout below is prepared for one shape, and a host driver
-   * handed clone-shaped input would mount nothing.
+   * Every driver that may make this machine. A fallback of another workspace
+   * shape is left out.
    */
   const candidates = [
     driver,
     ...(input.fallbackDrivers ?? []).filter((d) => d.workspace === driver.workspace && d !== driver),
   ];
 
-  /** What every provision event says about this provision, whatever happened to it. */
   const eventBase = {
     selection: input.selection ?? "default",
     projectId: input.projectId,
@@ -253,10 +164,9 @@ export async function provisionWorkspace(
   };
 
   /*
-   * A provision refused before any provider is asked still ends without
-   * a machine, so it is a `final` too, with no attempts and the phase
-   * "preflight", named by the provider the run would have asked first
-   * (a locked team's first lockable driver, else the caller's).
+   * A provision refused before any provider is asked is a `final` too, with
+   * no attempts and the phase "preflight", named by the provider the run
+   * would have asked first.
    */
   const firstAsked = (input.restrictNetwork ? candidates.find((d) => d.supportsRestrictedNetwork) : undefined) ?? driver;
   const refusedBeforeAsking = (err: unknown, blame?: "project" | "policy"): void =>
@@ -282,11 +192,7 @@ export async function provisionWorkspace(
 
   const publisher = await preflight(() => githubConnectionFor(ctx, input.organizationId));
 
-  /**
-   * Two repositories pointing at one checkout would have their
-   * worktrees fight over the same .git, so the run stops here with a
-   * sentence naming both rather than failing somewhere further in.
-   */
+  /** Two repositories on one checkout would fight over the same .git. */
   const duplicateRepos = duplicateRepositoryLocation(repoRows);
   if (duplicateRepos) {
     const refused = new Error(
@@ -297,15 +203,7 @@ export async function provisionWorkspace(
     throw new ProvisionRefused(refused);
   }
 
-  /**
-   * The shape the caller promised, before anything is created.
-   *
-   * Above the duplicate check rather than below it because this is the
-   * cheapest refusal there is: a swarm that asserts checkouts on
-   * this server, on a driver whose sandboxes hold their own clones, is
-   * a swarm that cannot land a single branch. Better to say that than
-   * to provision the machine and find out at the merge queue.
-   */
+  /** The promised shape, checked before anything is created. */
   const shape = isolationRefusal(input.workerIsolation ?? "sandbox", driver.workspace);
   if (shape) {
     const refused = new Error(shape);
@@ -334,12 +232,8 @@ export async function provisionWorkspace(
         ));
 
   /**
-   * A worktree's .git is a file naming the source repository's .git
-   * directory on the host, and commits write there too (objects, refs,
-   * the worktree's own state). Without these mounts git inside the
-   * container cannot even report status, so no containerised agent
-   * could ever commit. Mounted at the same absolute path the .git file
-   * names, writable because committing writes.
+   * A worktree's .git names the source repository's .git directory on the
+   * host, where commits write. Mounted at that same path, writable.
    */
   const repoGitMounts = (candidate: SandboxDriver) =>
     candidate.provider === "docker"
@@ -351,9 +245,9 @@ export async function provisionWorkspace(
       : [];
 
   const seedBundles = new Map<string, Buffer>();
-  // The base branch the seed actually carries, which is not the stored
-  // default branch when that name no longer exists on the remote. The
-  // sandbox must branch off the name the bundle has, not the stale one.
+  // The base branch the seed actually carries, which differs from the stored
+  // default when that name is gone from the remote. The sandbox must branch
+  // off this name.
   const seedBaseBranches = new Map<string, string>();
   if (driver.workspace === "clone" && publisher) {
     for (const row of repoRows) {
@@ -369,30 +263,17 @@ export async function provisionWorkspace(
   }
 
   /**
-   * The project is checked before any machine is made. A clone URL the
-   * server cannot reach is the project's problem, and no provider
-   * would do better with it; finding that out after a sprite was
-   * created and its tools installed cost minutes and a machine. A
-   * repository with a seed bundle was just read from GitHub to make
-   * it, so it is proven already; the rest are asked for their HEAD.
+   * The project is checked before any machine is made: an unreachable clone
+   * URL fails on every provider.
    */
   if (driver.workspace === "clone") {
     await preflight(() => verifyCloneUrls(repoRows.filter((r) => r.repoUrl && !seedBundles.has(r.id))), "project");
   }
 
   /**
-   * An organization that locked its agents down gets a sandbox with no
-   * route out, or no sandbox at all: a driver that cannot honor the
-   * lock is not asked, and when none of them can this fails with the
-   * reason instead. On "auto" that is what puts a locked team's new
-   * cards straight on Modal: a sprite has no restricted network.
-   *
-   * The lock applies to new cards. A card that already has a machine
-   * keeps it, and when that machine cannot lock its network it keeps
-   * the network it was made with: the team turned the lock on after
-   * this card started, and the machine holds the card's work. The
-   * transcript says so, so nobody reads a locked team's old card as
-   * locked.
+   * A locked organization gets a sandbox with no route out, or none: a driver
+   * that cannot honor the lock is not asked. A card that already has a
+   * machine keeps it and its network, and the transcript says so.
    */
   const lockable = candidates.filter((d) => d.supportsRestrictedNetwork);
   const keepsOpenNetwork = input.restrictNetwork && lockable.length === 0 && input.selection === "existing";
@@ -414,13 +295,13 @@ export async function provisionWorkspace(
   timings.prepareMs = performance.now() - preparing;
 
   const provisionWith = async (candidate: SandboxDriver): Promise<SandboxHandle> => {
-    // The phases of the driver that answers, not of one that failed first.
+    // Only the answering driver's phases count.
     delete timings.acquireMs;
     delete timings.installMs;
     delete timings.checkoutMs;
     delete timings.toolsInstalled;
-    // Reading the hibernated row is this server's work before the
-    // provider is asked, so it counts with the rest of that.
+    // Reading the hibernated row is this server's work before the provider is
+    // asked, so it counts as prepare.
     const restoring = performance.now();
     const restore = canHibernate(candidate) ? await hibernatedRestore(ctx, input.owner) : undefined;
     timings.prepareMs += performance.now() - restoring;
@@ -437,7 +318,6 @@ export async function provisionWorkspace(
           ...(restrictNetwork ? { network: "restricted" as const } : {}),
           ...(input.allowedHosts ? { allowedHosts: input.allowedHosts } : {}),
           hostWorkspacePath: ctx.worktrees.workspacePath(workspaceKey),
-          // Drivers with no host filesystem clone these instead of mounting.
           repositories: repoRows.map((r) => ({
             name: r.name,
             cloneUrl: r.repoUrl ?? undefined,
@@ -446,7 +326,6 @@ export async function provisionWorkspace(
             seedBundle: seedBundles.get(r.id),
             startBundle: input.startFromBundles?.get(r.name),
           })),
-          // Local mode can share the user's own agent logins and git identity.
           ...(input.agentBinaries ? { agentBinaries: input.agentBinaries } : {}),
           ...(input.imageAgentBinaries ? { imageAgentBinaries: input.imageAgentBinaries } : {}),
           onPhase: ({ phase, ms, installed }) => {
@@ -465,9 +344,9 @@ export async function provisionWorkspace(
         return completedHandle;
       });
     } catch (err) {
-      // The driver already returned, so its internal failure cleanup no longer
-      // applies. A journal failure must not lose the newly created machine.
-      // Reused machines may contain the owner's only work and must survive.
+      // The driver already returned, so its own failure cleanup no longer
+      // applies. A journal failure must not leak a newly created machine. A
+      // reused machine may hold the owner's only work and must survive.
       if (completedHandle?.createdSandbox) {
         await candidate.destroy(completedHandle).catch((destroyErr) => {
           console.warn(`could not destroy sandbox ${completedHandle!.externalId} after a journal failure:`, destroyErr);
@@ -478,28 +357,15 @@ export async function provisionWorkspace(
   };
 
   /**
-   * Whether this owner already had a machine, asked before any driver
-   * is, for the metric: a driver that makes a machine for a card that
-   * had one is a restore (or a sprite that went missing), and a
-   * driver with no machine to speak of leaves this to answer alone.
-   * The owner's own row, not the driver selection, because a swarm
-   * worker follows the planner's row to a provider and still gets a
-   * machine of its own.
+   * Whether this owner already had a machine, for the metric. The owner's own
+   * row, not the driver selection.
    */
   const hadMachine = await ownerHasMachine(ctx, input.owner);
 
   /**
-   * First driver that answers wins. A driver that throws is cleaned up
-   * after (a machine it created and is now walking away from is
-   * destroyed), and the next one is asked; the last one's error is
-   * the run's, with the earlier ones recorded on it. Every failure is
-   * logged and counted in error tracking with its provider, because
-   * a sprite that keeps failing is something to look at even while
-   * every run still lands on Modal. The transcript only says that the
-   * sandbox failed and is being retried: which provider is behind a
-   * card is Bento's business, not the card's. The transcript line is
-   * best effort: a run that cannot write a message still gets its
-   * machine.
+   * First driver that answers wins. One that throws is cleaned up after and
+   * the next is asked. Every failure goes to the log and error tracking with
+   * its provider. The transcript never names one.
    */
   let provisioned: { handle: SandboxHandle; driver: SandboxDriver } | undefined;
   let fellBackFrom: string | null = null;
@@ -513,12 +379,9 @@ export async function provisionWorkspace(
       break;
     } catch (err) {
       /**
-       * Another provider is asked only for the provider's own failure.
-       * A failure the driver blamed on the project (a clone git
-       * refused) would repeat there, so it ends the run now, and the
-       * sprite stays for the retry to reuse. A failure no driver
-       * tagged is treated as the provider's: the only driver asked
-       * first is the sprite, and everything it throws is tagged.
+       * Another provider is asked only for the provider's own failure. One
+       * blamed on the project would repeat there, so it ends the run and the
+       * sprite stays for the retry.
        */
       const blame = provisionBlame(err);
       const movingOn = next !== undefined && blame !== "project";
@@ -531,10 +394,8 @@ export async function provisionWorkspace(
         reason,
       };
       /**
-       * One analytics event per failed attempt, and one more when the
-       * provision ends without a machine. Only the error's kind and
-       * class go in: its text is for error tracking, which already
-       * records it below and in the caller.
+       * One analytics event per failed attempt, and one final. Only the
+       * error's kind and class, never its text.
        */
       const failedEvent = {
         ...eventBase,
@@ -589,16 +450,9 @@ export async function provisionWorkspace(
 
   try {
     /**
-     * An upsert, not insert-or-ignore. The machine was just provisioned,
-     * so whatever the row said before, it is real and awake now.
-     *
-     * Ignoring the conflict was how two bugs lived in one line. A card
-     * reopened after its sandbox was reaped provisions a new machine
-     * under the same name, and the ignored insert left the row saying
-     * "destroyed": the reaper filters that status out, so the new machine
-     * was never destroyed again and billed forever. And the size recorded
-     * at provision never reached an existing row, so a deployment on large
-     * sprites metered every hour at the standard rate.
+     * An upsert, not insert-or-ignore: a reopened card reuses the name of a
+     * row marked "destroyed", which the reaper skips, and the recorded size
+     * must reach an existing row.
      */
     const [sandboxRow] = await ctx.db
       .insert(sandboxes)
@@ -609,10 +463,9 @@ export async function provisionWorkspace(
         externalId: handle.externalId,
         status: "busy",
         workdir: handle.workdir,
-        // What this machine costs, in the price list's own words. Taken
-        // from the driver at the moment it was created, so changing the
-        // deployment's default size later cannot reprice hours already
-        // spent. Absent on the local drivers, which bill nobody.
+        // The machine's size, taken from the driver at creation so a later
+        // default change cannot reprice hours already spent. Absent on the
+        // local drivers.
         ...(driverUsed.sandboxSize ? { size: driverUsed.sandboxSize } : {}),
       })
       .onConflictDoUpdate({
@@ -644,8 +497,8 @@ export async function provisionWorkspace(
       timings,
     };
   } catch (err) {
-    // The provision ends without a machine here too: the run fails and
-    // a machine it made is destroyed below, so it counts as a final.
+    // Counts as a final: the run fails and a machine it made is destroyed
+    // below.
     reportSandboxProvisionFailed(ctx.analytics, {
       ...eventBase,
       kind: "final",
@@ -654,8 +507,7 @@ export async function provisionWorkspace(
       errorName: errorClassName(err),
       attempts,
     });
-    // A machine this attempt created, and then failed to record, would
-    // bill with nobody looking.
+    // A machine created and then not recorded would bill with nobody looking.
     if (handle.createdSandbox) {
       const created = handle;
       await driverUsed
@@ -672,12 +524,7 @@ export async function provisionWorkspace(
   }
 }
 
-/**
- * The failure a provision actually hit. A driver that created a
- * machine and then failed wraps the failure in a leak error so the
- * machine can be cleaned up; the person reading the run wants the
- * reason, not the wrapper.
- */
+/** The failure a provision actually hit, unwrapped from a driver's leak error. */
 export function provisionFailureCause(err: unknown): unknown {
   if (err instanceof SandboxProvisionError || err instanceof ProvisionRefused) return provisionFailureCause(err.cause);
   if (err instanceof ModalProvisionLeak || err instanceof ProvisionFailure) {
@@ -687,15 +534,8 @@ export function provisionFailureCause(err: unknown): unknown {
 }
 
 /**
- * What error tracking can actually store about a provision failure.
- *
- * The attempt list is an array, and a captured exception has arrived
- * without it, so the same lines are also one string. stderr is
- * whatever the script managed to write. It rides on the error object,
- * which captureException does not read, and without it a git fatal is
- * only "exit code 128". A socket that closes first does not come with
- * a close reason: the Sprites SDK keeps that on the WebSocket event
- * and emits only its unset exit sentinel.
+ * What error tracking can store about a provision failure: the attempts as
+ * one string, and stderr, which captureException does not read off the error.
  */
 export function provisionFailureContext(err: unknown): Record<string, string> {
   const cause = provisionFailureCause(err);
@@ -722,14 +562,8 @@ export function provisionFailureContext(err: unknown): Record<string, string> {
 }
 
 /**
- * A provision refused before any provider was asked: the project's
- * repositories, the swarm's isolation, the team's network lock, or the
- * GitHub reads that seed the checkout said no. Its message is the
- * refusal's own, and the cause is what refused.
- *
- * Its own class so whoever closes the run can tell a refusal from a
- * failure of Bento's own code on the way to a provider, which throws
- * whatever it throws.
+ * A provision refused before any provider was asked. Its own class, so a
+ * refusal can be told from a failure of Bento's own code.
  */
 export class ProvisionRefused extends Error {
   constructor(cause: unknown) {
@@ -738,7 +572,6 @@ export class ProvisionRefused extends Error {
   }
 }
 
-/** One driver's failed attempt, as the log and error tracking record it. */
 export interface ProvisionAttemptFailure {
   provider: string;
   phase?: ProvisionPhase;
@@ -746,27 +579,14 @@ export interface ProvisionAttemptFailure {
   reason: unknown;
 }
 
-/**
- * What a run is told when no provider could make its machine. One
- * sentence that names no provider: which providers were tried, and
- * in what order, is Bento's business, not the card's.
- */
+/** What a run is told when no provider could make its machine. Names no provider. */
 export const SANDBOX_UNAVAILABLE_MESSAGE =
   "Sandbox failed to provision, we're investigating the issue. Please try again later.";
 
 /**
- * The provisioning loop's final answer when every driver it asked
- * failed.
- *
- * The message is what the run record shows. For the provider's
- * failure it is the generic sentence above, whether one driver was
- * asked or two; the run record must not say which providers were
- * behind a card, and a person reading it cannot act on a control
- * plane anyway. For the project's failure it is the cause's own
- * words (git's, usually), because that is what the person has to
- * fix. Every attempt, with its provider, phase and blame, is kept on
- * `failures` for the log and error tracking, and the last cause is
- * `cause`.
+ * The provisioning loop's answer when every driver asked failed. The
+ * provider's failure gets the generic sentence, the project's the cause's own
+ * words. Every attempt is kept on `failures`.
  */
 export class SandboxProvisionError extends Error {
   readonly blame: ProvisionBlame;
@@ -783,7 +603,6 @@ export class SandboxProvisionError extends Error {
     this.failures = failures;
   }
 
-  /** The attempts, one line each, for a log or an error tracking property. */
   describeFailures(): string[] {
     return this.failures.map(({ provider, phase, blame, reason }) => {
       const text = reason instanceof Error ? reason.message : String(reason);
@@ -796,14 +615,12 @@ export class SandboxProvisionError extends Error {
 
 const execFileAsync = promisify(execFile);
 
-/** How long one remote may take to answer a HEAD lookup before it counts as unreachable. */
+/** How long one remote may take to answer a HEAD lookup. */
 const CLONE_URL_CHECK_TIMEOUT_MS = 30_000;
 
 /**
- * Asks each remote for its HEAD from this server, with no credential
- * and no prompt, which is what a clone driver's machine does with the
- * URL. A remote that does not answer fails the run here with a
- * sentence naming the repository, before any provider is asked.
+ * Asks each remote for its HEAD with no credential, as a clone driver's
+ * machine would.
  */
 export async function verifyCloneUrls(repoRows: { name: string; repoUrl: string | null }[]): Promise<void> {
   for (const row of repoRows) {
@@ -824,26 +641,10 @@ export async function verifyCloneUrls(repoRows: { name: string; repoUrl: string 
 }
 
 /**
- * What a driver that threw out of provision leaves behind.
- *
- * A Modal machine it made and then lost track of comes back as
- * ModalProvisionLeak, and is destroyed here so it does not bill with
- * nobody looking. A hibernated row for this owner would also hide it
- * from the sweep, so that row stops counting as live.
- *
- * A sprite is named after its workspace, so the driver does not have
- * to say whether it made one: whatever the failure (a create that
- * errored after the machine came up, an install or a clone that died
- * on a machine that was already there), a sprite by this name may be
- * running. When the sprite was the last driver it is left alone: the
- * next run of this card finds it by name and reuses it, which is what
- * every retry did before there was a fallback. When the loop is
- * moving on to another driver, no later run will come looking for it
- * (the row will say the other provider), so it is destroyed by name
- * now rather than left running and billing with nothing that can
- * find it. Not awaited: the destroy retries against a control plane
- * that may be the very thing that is down, and the next driver should
- * not wait on it. A name that is not there is not an error.
+ * Cleans up after a driver that threw out of provision. A Modal machine
+ * reported through ModalProvisionLeak is destroyed. A sprite is destroyed by
+ * its workspace name only when the loop moves on to another driver, without
+ * awaiting. One that was the last driver is kept for the next run.
  */
 async function cleanupFailedAttempt(
   ctx: AppContext,
@@ -877,16 +678,9 @@ async function cleanupFailedAttempt(
 }
 
 /**
- * Conflict update for a sandbox row whose machine was just provisioned.
- *
- * A ready or busy row keeps its provider. A destroyed row takes the
- * new one, because the name was reused. `recordedImageRef` null drops
- * a hibernation image this start did not use. Absent leaves the stored
- * id, except on a destroyed row, which drops it.
- *
- * The owner columns are whichever board this machine belongs to. A
- * card sets its feature. A swarm sets the swarm, and the task when
- * the machine is a worker's.
+ * Conflict update for a sandbox row whose machine was just provisioned. A
+ * destroyed row takes the new provider. `recordedImageRef` null drops a
+ * hibernation image this start did not use.
  */
 export function sandboxProvisionConflict(input: {
   createdSandbox?: boolean;
@@ -916,7 +710,6 @@ export function sandboxProvisionConflict(input: {
   };
 }
 
-/** Whether the owner has a sandbox row that is not destroyed: a machine, awake or hibernated. */
 async function ownerHasMachine(
   ctx: AppContext,
   owner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null },
@@ -930,12 +723,8 @@ async function ownerHasMachine(
 }
 
 /**
- * What a hibernated machine of this workspace can be restored from.
- *
- * A card looks up its feature. A swarm looks up its own machine, or
- * the worker's, so a later run restores that checkout instead of
- * cloning again. A row that is merely busy is a live machine and is
- * not restored from here.
+ * What a hibernated machine of this workspace can be restored from. A busy
+ * row is live and not restored.
  */
 async function hibernatedRestore(
   ctx: AppContext,
@@ -945,13 +734,11 @@ async function hibernatedRestore(
   const [row] = await ctx.db.select({ imageRef: sandboxes.imageRef }).from(sandboxes).where(where).limit(1);
   if (!row) return { missingSnapshot: false };
   if (row.imageRef) return { imageRef: row.imageRef, missingSnapshot: false };
-  // The row says hibernated and no image id survived. The next start
-  // has to say it is a fresh clone, rather than restoring whatever
-  // older image the process can still see.
+  // Hibernated with no image id left. The next start must say it is a fresh
+  // clone, not restore an older image.
   return { missingSnapshot: true };
 }
 
-/** The repositories a project spans, in the order the board shows them. */
 export async function projectRepositories(ctx: AppContext, projectId: string) {
   return ctx.db
     .select()

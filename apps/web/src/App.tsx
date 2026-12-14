@@ -66,17 +66,8 @@ import { REPOSITORY_SETUP_ACTION, REPOSITORY_SETUP_MESSAGE } from "./repository-
 import { parseArtifactsRoute, workspaceScreen } from "./artifacts-routes.js";
 
 /*
- * Everything below here is fetched when it is first needed.
- *
- * One bundle meant someone opening the sign-in page also downloaded
- * the settings pages, the session viewer, the diff review, and every
- * drawer on the board, none of which they can reach until they are
- * signed in. What stays eager is what the first screen actually
- * renders: the board, the sign-in form, and the small dialogs, which
- * are opened often enough that a fetch on click would show.
- *
- * Named exports, so each import is mapped to the default shape lazy
- * expects rather than the files being changed to suit it.
+ * Everything below is lazy. The board, the sign-in form and the small dialogs
+ * stay eager. Named exports are mapped to the default shape lazy expects.
  */
 const AcceptInvitation = lazy(() => import("./components/AcceptInvitation.js").then((m) => ({ default: m.AcceptInvitation })));
 const AgentsPanel = lazy(() => import("./components/AgentsPanel.js").then((m) => ({ default: m.AgentsPanel })));
@@ -99,18 +90,10 @@ const ArtifactsPage = lazy(() => import("./components/ArtifactsPage.js").then((m
 const SettingsPage = lazy(() => import("./components/SettingsPage.js").then((m) => ({ default: m.SettingsPage })));
 const AnalyticsPage = lazy(() => import("./components/AnalyticsPage.js").then((m) => ({ default: m.AnalyticsPage })));
 const StageConfig = lazy(() => import("./components/StageConfig.js").then((m) => ({ default: m.StageConfig })));
-/* The swarm board is a second board, and most people open the first
- * one: its tree, its outline and its dialog stay out of the bundle
- * until somebody picks Swarms. */
+/* The swarm board stays out of the bundle until somebody picks Swarms. */
 const SwarmBoard = lazy(() => import("./components/SwarmBoard.js").then((m) => ({ default: m.SwarmBoard })));
 
-/**
- * What a route shows while its code arrives.
- *
- * Shaped like the page that is coming, so a slow chunk holds the
- * layout rather than flashing a blank tab (or the empty-project copy
- * the board used to show while its list was still in flight).
- */
+/** What a route shows while its code arrives, shaped like the page. */
 function RouteFallback() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/settings") return <SettingsPageSkeleton />;
@@ -185,8 +168,8 @@ const client = new BentoClient({
 export function App() {
   const { data: session, isPending } = useSession();
   const previousUserId = useRef<string | null>(null);
-  // Bumped when the server's model list replaces the bundled snapshot,
-  // so an open picker re-renders with the models the refresh added.
+  // Bumped when the server's model list replaces the bundled snapshot, so an
+  // open picker re-renders.
   const [catalogEpoch, setCatalogEpoch] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -194,9 +177,7 @@ export function App() {
       if (cancelled || !installModelCatalog(catalog)) return;
       setCatalogEpoch((epoch) => epoch + 1);
     }).catch(() => {
-      // The bundled snapshot still answers. A refresh that has not
-      // landed yet, or a server that cannot be reached, is not an error
-      // the board needs to show.
+      // The bundled snapshot still answers, so a failed refresh is not shown.
     });
     return () => {
       cancelled = true;
@@ -227,19 +208,14 @@ function Route({ catalogEpoch }: { catalogEpoch: number }) {
   if (window.location.pathname === "/device") return <DeviceApproval />;
   if (window.location.pathname === "/connect-mcp") return <McpAuthorize client={client} />;
   if (window.location.pathname === "/accept-invitation") return <AcceptInvitation />;
-  // Membership and billing are pages, not drawers: they have room,
-  // and an address that survives reload.
+  // Membership and billing are pages, not drawers.
   if (window.location.pathname === "/settings") return <SettingsPage client={client} />;
-  // Ahead of the session check on purpose: what shipped is not private,
-  // and a release link shared in an issue has to open for whoever
-  // follows it rather than showing them a sign-in form.
+  // Ahead of the session check on purpose: a shared release link must open
+  // without a sign-in.
   if (window.location.pathname === "/changelog") return <ChangelogPage client={client} />;
-  // Reached from the reset email, with no session and nothing else open.
   if (window.location.pathname === "/reset-password") return <ResetPassword />;
-  // A card's conversation in its own tab; the SPA fallback serves it.
   const session = window.location.pathname.match(/^\/session\/([0-9a-f-]{36})$/);
   if (session) return <SessionPage client={client} featureId={session[1]!} />;
-  // An artifact in its own tab, from the viewer's pop-out control.
   const artifact = window.location.pathname.match(/^\/artifact\/([0-9a-f-]{36})$/);
   if (artifact) return <ArtifactPage client={client} artifactId={artifact[1]!} />;
   return <Console />;
@@ -252,14 +228,8 @@ function Console() {
   const [checkedMode, setCheckedMode] = useState(false);
   const [retry, setRetry] = useState(0);
   /**
-   * Whether the session has ever resolved.
-   *
-   * The session hook goes pending again on every refetch, including the
-   * one that follows signing up. Blanking the screen for those unmounts
-   * the sign-in component and throws away what it was showing, which
-   * silently swallowed the "confirm your email" step: the person filled
-   * the form, the mail went out, and they were handed the sign-in form
-   * again as though nothing had happened.
+   * Whether the session has ever resolved. Blanking on every refetch would
+   * unmount the sign-in form and lose its "confirm your email" step.
    */
   const [sessionSettled, setSessionSettled] = useState(false);
 
@@ -267,13 +237,13 @@ function Console() {
     if (!isPending) setSessionSettled(true);
   }, [isPending]);
 
-  // Installing the App and connecting a GitHub account both leave for
-  // github.com and come back here with the outcome in the address.
+  // Installing the App and connecting GitHub both return here with the
+  // outcome in the address.
   useGitHubOutcome();
 
   useEffect(() => {
-    // A dead server is not multi mode: sending someone to a sign-in
-    // form that can never work misdiagnoses the outage as their fault.
+    // A dead server is not multi mode: do not show a sign-in form that cannot
+    // work.
     void client
       .health()
       .then((h) => {
@@ -298,7 +268,6 @@ function Console() {
       </div>
     );
   }
-  // Local mode runs as a single user with no sign in.
   if (mode === "multi" && !session) return <SignIn social={social} callbackURL={signInCallbackURL()} />;
   if (mode === "multi" && session) {
     return <FirstTeamGate userName={session.user.name ?? ""} />;
@@ -307,22 +276,14 @@ function Console() {
 }
 
 /**
- * Everything in multi mode belongs to an organization, so an account
- * without one is prompted to name a team before it reaches the board.
- * The check lives in its own component so the organizations hook only
- * runs signed in, and "created" short-circuits it: the hook's cache
- * does not refresh on its own.
+ * An account with no organization names a team first. "created"
+ * short-circuits the hook, whose cache does not refresh by itself.
  */
 function FirstTeamGate({ userName }: { userName: string }) {
   const { data: organizations, isPending, error } = useListOrganizations();
   const [created, setCreated] = useState(false);
   if (isPending && !created) return <PageSkeleton />;
-  /**
-   * A failed lookup is not an account without a team. Reading it as one
-   * showed the onboarding screen to an existing member, and creating a
-   * team from there switched them into an empty organization, hiding
-   * the board they actually work on.
-   */
+  /** A failed lookup is not an account without a team. */
   if (!created && error) {
     return (
       <div className="center">
@@ -342,41 +303,24 @@ function FirstTeamGate({ userName }: { userName: string }) {
   return <BoardScreen showSignOut mode="multi" />;
 }
 
-/** What /api/team/invitations answers with: only offers accept would honour. */
 interface PendingInvitation {
   id: string;
   organizationName: string;
 }
 
 /**
- * An account with no organization is not always one that should found
- * a team. An invitee who signed up at the root instead of through the
- * invitation link still has that invitation pending, and opening on
- * "name your team" buries the team they were actually asked to join.
- *
- * An offer, not a redirect: a redirect walls off creating a team until
- * every invitation is declined, and a broken invitation would wall it
- * off forever. The server already filters to invitations the accept
- * endpoint would honour (pending, unexpired, oldest first), so nothing
- * offered here can bounce.
+ * A pending invitation is offered before "name your team". An offer, not a
+ * redirect, so a broken invitation cannot block creating a team.
  */
 function FirstTeam({ userName, onCreated }: { userName: string; onCreated: () => void }) {
   const [invites, setInvites] = useState<PendingInvitation[] | null>(null);
-  /**
-   * A lookup that failed is not an account with no invitations. Read
-   * as one it showed "name your team" to somebody who had a team
-   * waiting: they founded a second, empty organization, and because
-   * this screen only runs while an account has none, the invitation
-   * was never offered here again. The gate above draws the same
-   * distinction for the same reason.
-   */
+  /** A failed lookup is not "no invitations". */
   const [lookupFailed, setLookupFailed] = useState(false);
   const [createInstead, setCreateInstead] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    // Warm the CreateTeam chunk while the invitations load, so the
-    // common no-invitations answer does not then wait on a download.
+    // Warm the CreateTeam chunk while the invitations load.
     void import("./components/CreateTeam.js").catch(() => undefined);
     setLookupFailed(false);
     void fetch("/api/team/invitations", { credentials: "include" })
@@ -399,11 +343,7 @@ function FirstTeam({ userName, onCreated }: { userName: string; onCreated: () =>
   if (createInstead || (invites !== null && invites.length === 0)) {
     return <CreateTeam userName={userName} onCreated={onCreated} />;
   }
-  /*
-   * Said out loud, with both doors open. A failed lookup must still not
-   * block onboarding, so creating a team stays available; what it must
-   * not do any more is pretend the answer was "nothing waiting".
-   */
+  /* A failed lookup says so and still lets the person create a team. */
   if (lookupFailed) {
     return (
       <div className="center">
@@ -467,50 +407,29 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  // Sessions and analytics are sibling tabs of the board inside the same
-  // chrome, so those addresses land here and only the slab between the
-  // topbar and the bottom bar differs. Navigation is full page loads,
-  // so reading the address once at render is the routing. Trailing
-  // slashes are tolerated: the SPA fallback serves "/sessions/" too,
-  // and answering it with the board under a sessions address helped
-  // nobody.
+  // Sessions and analytics are tabs of the board in the same chrome.
+  // Navigation is full page loads, so the address is read once at render.
+  // Trailing slashes are tolerated.
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   const screen = workspaceScreen(path);
   const artifactsRoute = parseArtifactsRoute(path);
   const artifactsCardId = artifactsRoute && "cardId" in artifactsRoute ? artifactsRoute.cardId : null;
   const workScreen = screen === "board" || (beta && screen === "sessions");
   const [sessions, setSessions] = useState<ProjectSession[]>([]);
-  /**
-   * Null until the list has answered. An empty array is a real answer
-   * ("no projects yet"); starting there showed that copy for a beat on
-   * every reload, then swapped in the board.
-   */
+  /** Null until the list has answered. An empty array means no projects. */
   const [projects, setProjects] = useState<{ id: string; name: string }[] | null>(null);
-  // Desktop windows remember their own board across reloads and native menu
-  // navigation. New windows start with the last used project.
-  // The list effect below still re-checks the stored id against the
-  // rows the current tenant can see, so a stale value from before an
-  // organization switch falls back to the first visible project
-  // rather than landing on one this session cannot open.
+  // Desktop windows remember their own board; new windows start with the last
+  // used project. The list effect re-checks the stored id against the
+  // projects this tenant can see.
   const [projectId, setProjectId] = useState<string | null>(() => readProjectSelection(Boolean(desktop)));
-  /**
-   * Pipeline or Swarms: which board of this project you are looking
-   * at. Beside the picker rather than in the address bar's path,
-   * because the project is chosen once and the mode decides which
-   * board of it you see.
-   *
-   * Remembered per browser and written into the address, so a reload
-   * lands where you were and a link opens the board it was copied
-   * from. Pipeline is the default, and stays it for anybody who never
-   * touches the toggle.
-   */
+  /** Pipeline or Swarms. Remembered per browser and written into the address. */
   const swarmStorage = useMemo(() => browserStorage(), []);
   const [boardMode, setBoardMode] = useState<BoardMode>(() =>
     readBoardMode(window.location.search, swarmStorage),
   );
   const { access: swarmAccess, surfaces: swarmSurfaces } = useSwarmPlan(mode);
   const swarmFlag = useSwarmFlag();
-  /** Behind the tab, which everyone sees: a subscription, then the hosted waitlist. */
+  /** Behind the tab: a subscription, then the hosted waitlist. */
   const swarmGateState = swarmGate(swarmAccess, swarmFlag.state);
   const swarming = boardMode === "swarms" && screen === "board";
   const [waitlistRequest, setWaitlist] = useState<WaitlistState>("idle");
@@ -523,10 +442,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     );
   }, []);
   /*
-   * Arrived from the landing page's Join waitlist button: open the
-   * Swarms tab, and join for them once the gate says they are
-   * waitlisted. Kept while the answer is unknown, and while the team has
-   * no subscription, so it still joins them once the team has one.
+   * Arrived from the landing page's Join waitlist button. Kept until the gate
+   * answers "waitlisted", so the person is joined then.
    */
   const waitlistIntent = useRef(false);
   useEffect(() => {
@@ -543,31 +460,22 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   const [pipelineId, setPipelineId] = useState<string | null>(null);
   const [features, setFeatures] = useState<Feature[]>([]);
   /**
-   * Which project's board has actually arrived. Undefined means still
-   * in flight; null means there is no project to load. Distinct from
-   * stages.length === 0, which is also the first paint of a board that
-   * has its stages on the way, and used to render as Backlog + Done.
+   * Which project's board has arrived. Undefined: in flight. Null: no
+   * project. Not the same as stages.length === 0.
    */
   const [loadedFor, setLoadedFor] = useState<string | null | undefined>(undefined);
   const refreshSeq = useRef(0);
-  /** The project list, readable from refresh without putting it in that callback's deps. */
   const projectsHeld = useRef(projects);
   projectsHeld.current = projects;
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [runStatus, setRunStatus] = useState<Record<string, string | undefined>>({});
   const [runTicks, setRunTicks] = useState<Record<string, number>>({});
-  /** The agent's latest line per card, straight off the board stream. */
   const [lastOutput, setLastOutput] = useState<Record<string, string | undefined>>({});
   const [pulses, setPulses] = useState<Record<string, CardPulse | undefined>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  /**
-   * The new session composer, open where a card's drawer would be on
-   * the Sessions tab. Exclusive with a selected card: the pane shows
-   * one or the other.
-   */
+  /** The new session composer on the Sessions tab. Exclusive with a selected card. */
   const [composingSession, setComposingSession] = useState(false);
   const sessionsList = beta && screen === "sessions";
-  /** The primary action: a session on the Sessions tab, a card everywhere else. */
   const startNew = () => {
     if (sessionsList) {
       setSelectedId(null);
@@ -583,27 +491,14 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     setComposingSession(false);
   }, [projectId]);
   const [panel, setPanel] = useState<"none" | "pipeline" | "repos" | "agents">("none");
-  /**
-   * How the Agents panel should open. Stays off the panel union because
-   * `"agents"` is compared as a string by the nav and setupNeeded.
-   * Cleared when the panel closes, so a later open from the nav is
-   * the list, not last sitting's editor.
-   */
+  /** How the Agents panel should open. Cleared when the panel closes. */
   const [agentsIntent, setAgentsIntent] = useState<{ editId?: string; new?: boolean } | null>(null);
   const [dialog, setDialog] = useState<"none" | "feature" | "project">("none");
-  /**
-   * The board's search, held here rather than in the field.
-   *
-   * Deliberately not persisted and not in the address: a filtered board
-   * that survived a reload would be a board with cards missing and no
-   * memory of why, which is the failure this console keeps designing
-   * against.
-   */
+  /** The board's search. Deliberately not persisted or put in the address. */
   const [query, setQuery] = useState("");
-  // The keys Settings lists under Keyboard shortcuts (keyboard-shortcuts.ts).
-  // N and / work for everyone; the command menu is a beta tester's.
-  // sessionsList is a dependency because N starts a session there and a
-  // card on the board, and workScreen is true on both.
+  // The keys Settings lists (keyboard-shortcuts.ts). N and / work for
+  // everyone; the command menu is beta. sessionsList is a dependency because
+  // N starts a session there and a card on the board.
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
@@ -624,7 +519,6 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, [beta, workScreen, sessionsList, projectId, loadedFor]);
-  /** Opened from the bottom bar and from the menu; one dialog either way. */
   const [contactOpen, setContactOpen] = useState(false);
   const [usage, setUsage] = useState<ProjectUsage | null>(null);
   const spendByFeature = useMemo(() => {
@@ -632,27 +526,14 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     for (const row of usage?.byFeature ?? []) map[row.featureId] = row;
     return map;
   }, [usage]);
-  /** A board-level load or action failure, shown under the topbar. */
   const [loadError, setLoadError] = useState("");
-  /**
-   * Null until this project's repositories have been read. Zero is the
-   * warning: agents have nowhere to work, and the prompt opens the
-   * panel that adds one.
-   */
+  /** Null until this project's repositories have been read. Zero warns. */
   const [repoCount, setRepoCount] = useState<number | null>(null);
-  /** The project the current count belongs to. A panel change is not a new project. */
+  /** The project the current count belongs to. */
   const repoCountFor = useRef<string | null>(null);
-  /**
-   * Whether to open the onboarding walkthrough, from the person's own
-   * flag. Starts closed, and a failed read leaves it closed: an
-   * unwanted dialog over the board is worse than a missed one, which
-   * Settings, Account can still bring back.
-   */
+  /** Whether to open the walkthrough. Starts closed; a failed read keeps it so. */
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  /**
-   * Kept for the tab, because the GitHub step leaves for Settings with a
-   * full page load and coming back should land on the step it left.
-   */
+  /** Kept for the tab: the GitHub step leaves with a full page load. */
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>(() => {
     try {
       const saved = sessionStorage.getItem("bento.onboarding-step");
@@ -661,11 +542,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       return "repository";
     }
   });
-  /**
-   * Whether the person opened Agents or Pipeline from the walkthrough.
-   * Both arrive filled with Bento's defaults, so their checks stay grey
-   * until somebody has looked. Kept for the tab, like the step.
-   */
+  /** Whether Agents or Pipeline was opened from the walkthrough. Kept for the tab. */
   const [onboardingReviewed, setOnboardingReviewed] = useState<{ agents: boolean; pipeline: boolean }>(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem("bento.onboarding-reviewed") ?? "{}") as Record<string, unknown>;
@@ -678,18 +555,11 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     try {
       sessionStorage.setItem("bento.onboarding-reviewed", JSON.stringify(onboardingReviewed));
     } catch {
-      // Best effort, like the step.
     }
   }, [onboardingReviewed]);
   /**
-   * The intro, once per browser, for an account with no projects yet
-   * whose walkthrough is on. Usually that is a first sign in, but it is
-   * also someone who never made a project and turned the walkthrough
-   * back on, which is fine: they are at the same starting point. It
-   * waits on a choice, skip or start, and
-   * the walkthrough only opens when somebody starts it. "started" keeps
-   * the intro behind the walkthrough until that is put away or a step
-   * opens a panel, and from then on it counts as played.
+   * The intro, once per browser, for an account with no projects. "started"
+   * keeps it behind the walkthrough until that closes.
    */
   const [intro, setIntro] = useState<"waiting" | "started" | "played">(() => {
     try {
@@ -703,7 +573,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     try {
       localStorage.setItem("bento.onboarding-intro", "played");
     } catch {
-      // Without storage it shows again next time, which is harmless.
+      // Without storage it shows again next time.
     }
   }, []);
   useEffect(() => {
@@ -715,15 +585,11 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     try {
       sessionStorage.setItem("bento.onboarding-step", onboardingStep);
     } catch {
-      // Private browsing can refuse storage; the step is a convenience.
+      // Private browsing can refuse storage.
     }
   }, [onboardingStep]);
   const toast = useToast();
-  /**
-   * Whether the quiet board's mascots come out, from the person's own
-   * flag. Starts hidden, and a failed read leaves them hidden:
-   * Settings, Account can still bring them back.
-   */
+  /** Whether the mascots show. Starts hidden; a failed read keeps them so. */
   const [mascots, setMascots] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -747,44 +613,24 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         toast.fail(err);
       });
   }, [toast]);
-  /**
-   * Where focus goes once a deleted card has left the board, and which
-   * card leaving is the signal to place it. Held until the refetch
-   * lands: focusing sooner would put the cursor on the row that is
-   * about to be removed.
-   */
+  /** Where focus goes after a delete. Held until the refetch drops the row. */
   const [focusAfterDelete, setFocusAfterDelete] = useState<{ deletedId: string; cardId: string | null } | null>(null);
-  /**
-   * The selection, readable from the board stream's handler without
-   * putting it in that effect's dependencies: re-subscribing the
-   * stream every time somebody opens a card would drop the events it
-   * exists to carry.
-   */
+  /** The selection as a ref, so opening a card does not re-subscribe the stream. */
   const selectedIdRef = useRef<string | null>(null);
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
   /**
-   * The card this tab is deleting right now.
-   *
-   * Its own event comes back on the board stream like everybody else's,
-   * and in practice it arrives before the DELETE response does: the
-   * server emits on the bus inside the handler, so the stream beats the
-   * round trip. Without this the tab that pressed the button would tell
-   * itself its card was deleted by somebody else, which is the one
-   * message this feature was careful not to send.
+   * The card this tab is deleting. Its event beats the DELETE response, and
+   * must not read as somebody else's delete.
    */
   const deletingRef = useRef<string | null>(null);
   const usageGate = useRef(createRequestGate());
   const usageProjectRef = useRef<string | null>(null);
 
-  /**
-   * Agents are not scoped to a project, so they load independently:
-   * otherwise you could not add one before creating your first project.
-   */
+  /** Agents are not scoped to a project, so they load independently. */
   const refresh = useCallback(async () => {
-    // A failed load must not masquerade as an empty board: "No projects
-    // yet" on a network error invites recreating projects that exist.
+    // A failed load must not look like an empty board.
     const seq = ++refreshSeq.current;
     const forProject = projectId;
     try {
@@ -803,14 +649,11 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         return;
       }
       const [pipeline, featureRows, snapshot, conversations] = await Promise.all([
-        // Remembers the stage count, so this project's next skeleton is its width.
         loadBoardPipeline(client, forProject),
         client.listFeatures(forProject),
-        // The run status behind every card's face. Seeding it here
-        // rather than only from live board events: a run that started
-        // before this page opened (or while its stream was down) never
-        // emits into a fresh session, so the card used to read
-        // "not started" while its agent worked.
+        // Run status is seeded from the snapshot, not only from live events:
+        // a run that started before this page opened never emits into a fresh
+        // stream.
         client.getBoardSnapshot(forProject),
         beta && screen === "sessions" ? client.listSessions(forProject) : Promise.resolve(null),
       ]);
@@ -822,13 +665,13 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       setRunStatus(snapshot.statuses);
       setLastOutput(snapshot.outputs);
       setLoadedFor(forProject);
-      // A listProjects failure leaves `projects` null; clearing the
-      // error here would hide it under an infinite skeleton.
+      // A listProjects failure leaves `projects` null, and clearing the error
+      // would hide it under an endless skeleton.
       if (projectsHeld.current !== null) setLoadError("");
     } catch (err) {
       if (seq !== refreshSeq.current) return;
-      // Mark this project attempted so the skeleton does not spin
-      // forever over a banner that already said the load failed.
+      // Mark this project attempted so the skeleton does not spin under the
+      // failure banner.
       setLoadedFor(forProject);
       setLoadError(err instanceof Error ? err.message : String(err));
     }
@@ -840,10 +683,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       .listProjects()
       .then(async (rows) => {
         setProjects(rows);
-        // The selection is rebuilt rather than kept: after an
-        // organization switch the project it names belongs to a tenant
-        // this session can no longer see, and every panel keyed on it
-        // would go on describing that one.
+        // The selection is rebuilt: after an organization switch the stored
+        // project may belong to a tenant this session cannot see.
         setProjectId((current) =>
           current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? null),
         );
@@ -882,9 +723,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       return;
     }
     let cancelled = false;
-    // Only a different project forgets the count. Opening a panel used
-    // to clear it first, so the warning vanished and a board with no
-    // agents flashed "No coding agents yet" until the refetch returned.
+    // Only a different project forgets the count, so opening a panel does not
+    // drop the warning.
     if (repoCountFor.current !== projectId) {
       repoCountFor.current = projectId;
       setRepoCount(null);
@@ -895,23 +735,21 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         if (!cancelled && repoCountFor.current === projectId) setRepoCount(rows.length);
       })
       .catch(() => {
-        // Keep the last count for this project. A failed read must not
-        // claim there are no repositories, and must not drop a warning
-        // that was already on screen. The start routes still refuse.
+        // Keep the last count on a failed read: it must neither claim there
+        // are no repositories nor drop a warning already shown. The start
+        // routes still refuse.
       });
     return () => {
       cancelled = true;
     };
-    // Closing the Repositories panel is when a repository just added
-    // should clear the warning. The count stays up while that refetch
-    // is in flight.
+    // Refetched when the Repositories panel closes. The old count stays up
+    // meanwhile.
   }, [projectId, panel]);
 
   useEffect(() => {
     if (panel !== "agents") setAgentsIntent(null);
   }, [panel]);
 
-  // Wait until the list confirms this tenant can see the selected project.
   useEffect(() => {
     if (projects === null || (projectId && !projects.some(project => project.id === projectId))) return;
     rememberProjectSelection(projectId, Boolean(desktop));
@@ -927,9 +765,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   }, [projectId, projects, screen]);
 
   useEffect(() => {
-    // Drop the previous project's cards immediately: leaving them up
-    // under the next project's name is the same class of lie as the
-    // empty-board flash, and the skeleton covers the gap.
+    // Drop the previous project's cards at once. The skeleton covers the gap.
     setStages([]);
     setFeatures([]);
     setRunStatus({});
@@ -938,13 +774,9 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     void refresh();
   }, [refresh]);
 
-  // Spend is shown, never enforced: the figure comes from whatever the
-  // agent CLI printed, and most print nothing, so it is not a number to
-  // make decisions on behalf of anyone.
-  //
-  // Only the newest fetch may write. Board snapshots refetch this on
-  // every coalesced event, and a slower older reply used to overwrite
-  // a newer one, so a completed card dropped from $4.20 back to $1.10.
+  // Spend is shown, never enforced: it is whatever the agent CLI printed.
+  // Only the newest fetch may write, or a slower older reply overwrites a
+  // newer figure.
   useEffect(() => {
     const gate = usageGate.current;
     if (!projectId) {
@@ -966,16 +798,12 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       })
       .catch(() => {
         if (!gate.isCurrent(seq)) return;
-        // Keep last-known figures for this project. A blip must not
-        // blank every completed card.
+        // Keep the last known figures on a failed fetch.
       });
   }, [projectId, features]);
 
-  // Board events tell us a card moved or a run changed state. Status
-  // lands optimistically; the refetch is coalesced so a burst of events
-  // costs one round trip instead of one per event. The shared Board
-  // and Sessions workspace uses one subscription. Legacy Sessions
-  // still owns its stream, so it must not subscribe here as well.
+  // Status lands optimistically, and the refetch is coalesced. Legacy
+  // Sessions owns its own stream and must not subscribe here.
   useEffect(() => {
     if (!projectId || !workScreen) return;
     let timer: number | null = null;
@@ -984,27 +812,19 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       (event) => {
         const e = event as { featureId?: string; status?: string; type?: string; text?: string };
         /*
-         * The other board's, on the same channel. Ignored here rather
-         * than handled: nothing on this screen renders a swarm, and
-         * falling through to the refresh below re-fetched stages,
-         * features and usage several times a second for every viewer
-         * of the Pipeline while a swarm ran.
+         * Swarm events share the channel. Refreshing on them refetched the
+         * board several times a second.
          */
         if (isSwarmEvent(event)) return;
         if (e.type === "run_updated" && e.featureId && e.status) {
           setRunStatus((prev) => ({ ...prev, [e.featureId!]: e.status }));
-          // The drawer refetches its runs list on this tick, so a run
-          // started elsewhere (another tab, the API, an auto-start) still
-          // surfaces its Stop button and its row without reopening.
+          // The drawer refetches its runs on this tick, so a run started
+          // elsewhere shows up without reopening.
           setRunTicks((prev) => ({ ...prev, [e.featureId!]: (prev[e.featureId!] ?? 0) + 1 }));
         }
         /*
-         * A removal, not an update: the card has to be dropped rather
-         * than refetched and redrawn. Only a viewer with that very
-         * card open is told, and only when somebody else did it: the
-         * tab that pressed Delete has its own message. Anybody else
-         * gets the card leaving its lane, which is the whole story of
-         * a colleague tidying.
+         * A removal. Only a viewer with that card open is told, and only when
+         * somebody else deleted it.
          */
         if (e.type === "feature_deleted" && e.featureId && deletingRef.current !== e.featureId) {
           if (selectedIdRef.current === e.featureId) {
@@ -1012,8 +832,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
             toast.note("The card you had open was deleted.");
           }
         }
-        // What the agent last said, shown on the card face so a board of
-        // running agents reads as work rather than as spinners.
+        // What the agent last said, shown on the card face.
         if (e.type === "run_output" && e.featureId && e.text) {
           setLastOutput((prev) => ({ ...prev, [e.featureId!]: e.text }));
           return;
@@ -1023,9 +842,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
           void refresh();
         }, 250);
       },
-      // Board events are not persisted, so whatever fired while the
-      // stream was down (a deploy, a dropped connection) is lost.
-      // Coming back up is the signal to resync from the snapshot.
+      // Board events are not persisted, so a reconnect resyncs from the
+      // snapshot.
       () => void refresh(),
     );
     return () => {
@@ -1034,12 +852,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     };
   }, [projectId, workScreen, refresh, toast]);
 
-  /**
-   * A deleted card takes its drawer and its Delete button with it, so
-   * focus has nowhere to be restored to. It goes to the card that took
-   * its place in the lane, and to the lane's own control when the
-   * board is empty.
-   */
+  /** Focus moves to the card that took the deleted one's place, or to the lane. */
   useEffect(() => {
     if (!focusAfterDelete) return;
     if (features.some((f) => f.id === focusAfterDelete.deletedId)) return;
@@ -1059,28 +872,18 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   }, []);
 
   const selected = useMemo(() => features.find((f) => f.id === selectedId) ?? null, [features, selectedId]);
-  /** The agent behind the newest session, which the composer starts on. */
   const newestSessionRun = sessions[0]?.latestRun;
   const recentSessionProfile =
     newestSessionRun?.agentCli && newestSessionRun.agentModel
       ? { cli: newestSessionRun.agentCli, model: newestSessionRun.agentModel }
       : profiles.find((p) => p.id === newestSessionRun?.agentProfileId);
 
-  /**
-   * Claimed before the request, so this tab knows its own event, and
-   * released when the delete was refused: the card is still there for
-   * somebody else to remove, and this tab should hear about it.
-   */
+  /** Claimed before the request, and released if the delete was refused. */
   const handleDeleting = useCallback((featureId: string | null) => {
     deletingRef.current = featureId;
   }, []);
 
-  /**
-   * The card is gone. The neighbour is worked out from the board as it
-   * still stands, because the row is only dropped by the refetch that
-   * follows; the drawer closes on its own once the list no longer
-   * holds the card.
-   */
+  /** The neighbour is read from the board before the refetch drops the row. */
   const handleDeleted = useCallback(
     (featureId: string) => {
       const visible = query.trim() ? features.filter((f) => matchesQuery(f, query)) : features;
@@ -1091,10 +894,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     [features, query, stages, refresh],
   );
 
-  /**
-   * A board with no agent cannot run anything, and the cards give no
-   * hint why. Name the missing step and offer the panel that fixes it.
-   */
+  /** Names the missing setup step and offers the panel that fixes it. */
   const setupNeeded = useMemo(() => {
     if (repoCount === 0) {
       return {
@@ -1121,11 +921,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     return null;
   }, [profiles, stages, repoCount]);
 
-  /**
-   * Both fields in one dialog. As two browser prompts in a row there
-   * was no way back from the second: cancelling it discarded the name
-   * already typed.
-   */
+  /** Both fields in one dialog, so cancelling the second does not discard the first. */
   async function addProject(
     name: string,
     repositories: { localPath?: string; githubRepoId?: string; repoUrl?: string; name?: string; defaultBranch?: string }[],
@@ -1173,8 +969,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       {dialog === "project" && (
         <NewProjectDialog client={client} onClose={() => setDialog("none")} onSubmit={addProject} />
       )}
-      {/* Steps aside while the panel or dialog one of its steps opened
-          is up, and comes back on the same step when that closes. */}
+      {/* Steps aside while a panel or dialog one of its steps opened is up,
+          and returns on the same step. */}
       {onboardingOpen && projects !== null && projects.length === 0 && intro !== "played" && (
         <Suspense fallback={null}>
           <OnboardingIntro
@@ -1223,14 +1019,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   );
 
   /*
-   * Their own boundary, with nothing to show.
-   *
-   * These are lazy too, and without a boundary here they would suspend
-   * to the one around the whole app: opening a drawer would blank the
-   * board behind it for as long as the chunk took. A null fallback
-   * because the board is still there and still readable; a spinner
-   * over it would be a worse answer than a drawer that arrives a frame
-   * later.
+   * Their own boundary with a null fallback, so a lazy panel does not blank
+   * the board behind it.
    */
   const panels = (
     <Suspense fallback={null}>
@@ -1282,12 +1072,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     </a>
   ) : null;
 
-  /*
-   * Rendered on the board screen, where it switches the slab in place,
-   * and on Analytics, where it is the way back to either board: each
-   * segment is a link to the board, and neither reads as open. Sessions
-   * is the card board's own tab, so it leaves the toggle out.
-   */
+  /* On the board screen and on Analytics, where each segment links back. */
   const boardToggle =
     screen === "analytics" ? (
       <BoardModeToggle
@@ -1312,7 +1097,6 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       />
     ) : undefined;
 
-  /** What the Swarms tab shows in place of the board, or null when it opens. */
   const swarmGatePage =
     swarmGateState === "loading" ? (
       <SwarmPageSkeleton />
@@ -1325,40 +1109,14 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
     ) : null;
 
   const hasProjects = (projects?.length ?? 0) > 0;
-  /**
-   * The list has not answered, or this project's stages have not. Either
-   * way the board is not ready to claim it is empty.
-   */
+  /** Still loading, so the board must not claim to be empty. */
   const boardPending = projects === null || (projectId !== null && loadedFor !== projectId);
 
+  /* The board's tools as one list, for both the row and the menu. */
+  /* Board, Sessions and Pipeline are about cards, so a swarm leaves them out. */
   /*
-   * The board's tools, as one list.
-   *
-   * The topbar renders them as a row and the hamburger renders them as
-   * a menu, and this is why the two cannot disagree about what exists.
-   * The order is the row's order, which is the order they were in
-   * before the menu existed.
-   */
-  /*
-   * The swarm board's tools are not the card board's.
-   *
-   * Board, Sessions and Pipeline are all about cards: a swarm has no
-   * stage to configure, no session list of its own, and the board
-   * button would point at the board already open. So on the swarm
-   * board they are left out. A swarm's agents and how it is run are
-   * chosen in the New swarm dialog and changed in its own settings.
-   */
-  /*
-   * And only where the swarm board is the thing actually on screen.
-   *
-   * `swarming` is true from the moment the mode is remembered, but the
-   * swarm board renders under `swarming && projectId` and the two
-   * early returns below (no project list yet, no projects at all) draw
-   * a skeleton (the swarm page's while `swarming`, else the card
-   * board's) without the board toggle. Keyed on
-   * `swarming` alone, somebody whose remembered mode is swarms and
-   * whose project list fails to load got a topbar with no Board, no
-   * Sessions and no toggle: nothing but the URL bar to get out with.
+   * Only where the swarm board is on screen: `swarming` alone left a failed
+   * project list with no way out.
    */
   const onSwarmBoard = swarming && projectId !== null && hasProjects && swarmGateState === "open";
   const actions: NavAction[] = onSwarmBoard
@@ -1511,12 +1269,9 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         }
       />
 
-      {/* Ahead of the setup prompt: a team with no compute left cannot
-          act on any advice below it either. The banner links to
-          Settings, Billing, so a phone does not land on Appearance
-          with that tab off the right edge of the strip. */}
-      {/* The swarm page carries its own, above its own header, so a
-          swarm does not stack two identical banners. */}
+      {/* Ahead of the setup prompt: a team with no compute left cannot act on
+          the advice below it. */}
+      {/* The swarm page carries its own banner. */}
       {!swarming && <OutOfCompute />}
       <LowDiskSpace />
 
@@ -1546,8 +1301,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
 
       <div className="board-workspace">
       {screen === "sessions" && !beta ? (
-        // Its own boundary, like the panels and the drawer: without one
-        // the chunk load suspends to the app root and blanks the chrome.
+        // Its own boundary, so the chunk load does not blank the chrome.
         <Suspense fallback={<SessionsListSkeleton framed />}>
           <SessionsPage client={client} projectId={projectId} profiles={profiles} />
         </Suspense>
@@ -1562,9 +1316,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       ) : swarming && swarmGatePage ? (
         swarmGatePage
       ) : swarming && projectId ? (
-        /* A second board of the same project. Its own boundary, like
-           the panels: the chunk arrives without blanking the chrome. A
-           swarm has no lanes, so its skeleton is the swarm page's own. */
+        /* Its own boundary, with the swarm page's skeleton. */
         <Suspense fallback={<SwarmPageSkeleton />}>
           <SwarmBoard
             projectId={projectId}
@@ -1607,16 +1359,15 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         mascots={mascots}
         onDismissMascots={dismissMascots}
         onMove={(featureId, stageId) => {
-          // Optimistic: the card lands in the lane it was dropped on,
-          // and the refetch settles the truth. Waiting for the server
-          // makes a drop feel like it bounced.
+          // Optimistic: the card lands where it was dropped, and the refetch
+          // settles the truth.
           const card = features.find((feature) => feature.id === featureId);
           const fromIndex = card?.currentStageId
             ? stages.findIndex((stage) => stage.id === card.currentStageId)
             : -1;
           const toIndex = stageId ? stages.findIndex((stage) => stage.id === stageId) : -1;
-          // Forward is the drop that would have started an agent. The
-          // move still happens; the note is why that agent did not.
+          // A forward drop would have started an agent. The move still
+          // happens; the note says why the agent did not start.
           const movingForward = toIndex > fromIndex;
           setFeatures((current) =>
             current.map((f) => (f.id === featureId ? { ...f, currentStageId: stageId, status: "active" } : f)),
@@ -1627,8 +1378,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
               setLoadError("");
               if (movingForward && repoCount === 0) toast.note(REPOSITORY_SETUP_MESSAGE);
             })
-            // The refetch will snap the card back; without a reason the
-            // bounce reads as a glitch rather than a refusal.
+            // The refetch snaps the card back, so say why.
             .catch((err: unknown) =>
               setLoadError(`The move was refused: ${err instanceof Error ? err.message : String(err)}`),
             )
@@ -1661,8 +1411,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
           setPanel("agents");
         }}
         onFinish={(featureId) => {
-          // Optimistic like a move, and the card keeps its stage: that
-          // is what the server does, and what reopening reads.
+          // Optimistic like a move. The card keeps its stage, as on the
+          // server.
           setFeatures((current) =>
             current.map((f) => (f.id === featureId ? { ...f, status: "done" } : f)),
           );
@@ -1677,8 +1427,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       />
       )}
 
-      {/* Same reason as the panels: the board stays put while the
-          drawer's code arrives. */}
+      {/* Its own boundary, like the panels. */}
       {workScreen && selected && focusedReview && wideReview && (
         <section className="review-chat" aria-label="Card conversation">
           <header className="review-chat-heading">
@@ -1733,17 +1482,8 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
 }
 
 /**
- * The console's chrome.
- *
- * Above 720px every control is one row. Below it the row is two lines
- * on purpose, in the same order. The project picker takes the first
- * line, so its name stays readable. The board switch, Spend, the gear,
- * and Sign out share the second, so Sign out is not left on a line by
- * itself. Letting the wide row wrap instead squeezed the project name
- * down to its caret and dropped Sign out onto the line under it.
- *
- * The board's other tools stay in the menu behind the hamburger. The
- * search field and the primary action stay out, on the toolbar.
+ * The console's chrome. One row above 720px. Below it, two lines on purpose:
+ * the project picker, then the board switch, Spend, the gear and Sign out.
  */
 function TopBar({
   actions = [],
@@ -1756,7 +1496,6 @@ function TopBar({
   onContact,
   showSignOut,
 }: {
-  /** The board's tools. Rendered as a row, and as menu entries. */
   actions?: NavAction[];
   /** The one button that stays out of the menu at every width. */
   primary?: React.ReactNode;
@@ -1766,23 +1505,14 @@ function TopBar({
   /** The swarm board mounts its live switcher here, before Configure. */
   showSwarmSwitcher?: boolean;
   search?: React.ReactNode;
-  /** The spend chip. It stays out of the menu at every width. */
   meta?: React.ReactNode;
   onContact: () => void;
   showSignOut: boolean;
 }) {
   const beta = useBetaTesters();
   /*
-   * What the row spells out in controls the menu has to spell out in
-   * words. The gear is a gear because the row has no space for a word
-   * and every console puts settings behind one; a menu is a list of
-   * labels, and an unlabelled gear in it would be the only entry you
-   * had to recognise rather than read.
-   *
-   * Contact and the changelog live in the bottom bar, and are repeated
-   * here: on a phone the bottom bar is a thumb's reach away, but the
-   * menu is where somebody goes looking for "everything else", and the
-   * cost of answering that twice is two lines.
+   * Labelled in words where the row uses icons. Contact and the changelog
+   * repeat the bottom bar's links.
    */
   const entries: NavAction[] = [
     ...actions,
@@ -1799,8 +1529,7 @@ function TopBar({
         <BrandLockup />
         {picker && <div className="workspace-project">{picker}</div>}
       </div>
-      {/* Beside the picker it qualifies: which project, then which of
-          its boards. The row's own gap separates them. */}
+      {/* Beside the picker: which project, then which of its boards. */}
       {boardToggle}
       <span className="topbar-spacer" />
       {meta}

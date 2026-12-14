@@ -5,13 +5,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Everything a call can fail with, split by what the caller can do about it.
 #[derive(Debug, Clone)]
 pub enum Error {
-    /// The base URL could not be used.
     Url(String),
     /// No answer: the connection was refused, dropped, or timed out.
     Transport(String),
-    /// The server answered with a status outside 2xx. `message` is the
-    /// sentence inside the server's `{"error": ...}` body, or the raw body
-    /// when it had no such field.
+    /// A status outside 2xx. `message` is the sentence in the server's
+    /// `{"error": ...}` body, or the raw body when it had none.
     Api {
         status: u16,
         message: String,
@@ -46,7 +44,6 @@ impl Error {
         matches!(self.status(), Some(401 | 403))
     }
 
-    /// Builds an `Api` error from a non-2xx response body.
     pub fn from_response(status: u16, body: String) -> Self {
         let (message, code) = unwrap_error_body(&body);
         Error::Api {
@@ -77,10 +74,9 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The sentence and code inside a refusal body. Handlers answer
-/// `{"error": "a sentence", "code"?: "..."}`; a request the validator
-/// rejects answers with the ZodError object under the same key, which is
-/// summarised the way the console's `unwrapError` does it.
+/// The sentence and code inside a refusal body: `{"error": "a sentence",
+/// "code"?: "..."}`. A validator rejection puts the ZodError object under the
+/// same key, summarised as the console's `unwrapError` does.
 fn unwrap_error_body(body: &str) -> (Option<String>, Option<String>) {
     let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(body) else {
         return (None, None);

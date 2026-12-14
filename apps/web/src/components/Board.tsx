@@ -14,19 +14,10 @@ const REDUCED_MOTION =
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Moves every card that changed position to where it used to be, then
- * lets it travel back.
- *
- * A card that advances a stage was previously removed from one lane and
- * mounted in another, which reads as a teleport: the thing this board
- * exists to show, work moving through a pipeline, was the one thing it
- * did not show. React has already committed the new layout by the time
- * this runs, so the card is put back with a transform and animated to
- * none, which costs no layout at any point.
- *
- * Positions are measured against the board's own content, not the
- * viewport, or scrolling a lane between renders would read as every
- * card in it having moved.
+ * Puts every card that changed position back where it was with a transform,
+ * then animates to none, so a stage change reads as travel. Positions are
+ * measured against the board's content, not the viewport, so scrolling a lane
+ * is not a move.
  */
 function useCardTravel(board: React.RefObject<HTMLDivElement | null>, deps: unknown) {
   const previous = useRef(new Map<string, { x: number; y: number }>());
@@ -51,8 +42,7 @@ function useCardTravel(board: React.RefObject<HTMLDivElement | null>, deps: unkn
       if (!was || REDUCED_MOTION) continue;
       const dx = was.x - at.x;
       const dy = was.y - at.y;
-      // Sub-pixel drift is not a move, and animating it would make the
-      // board twitch on every unrelated re-render.
+      // Sub-pixel drift is not a move.
       if (Math.abs(dx) < 4 && Math.abs(dy) < 4) continue;
 
       // The mount fade would otherwise play on top of the travel.
@@ -69,12 +59,7 @@ function useCardTravel(board: React.RefObject<HTMLDivElement | null>, deps: unkn
   }, [board, deps]);
 }
 
-/**
- * Layout position rather than rendered position. offsetLeft and
- * offsetTop ignore transforms, and the travel animation starts a moved
- * card back at its old lane, so getBoundingClientRect would reveal
- * where the card used to be instead of where it is.
- */
+/** offsetLeft and offsetTop ignore the travel animation's transform. */
 function layoutOffset(el: HTMLElement): { x: number; y: number } {
   let x = 0;
   let y = 0;
@@ -87,43 +72,33 @@ function layoutOffset(el: HTMLElement): { x: number; y: number } {
   return { x, y };
 }
 
-/** How much of the board's right edge the open drawer covers. */
 function drawerReserve(board: HTMLElement): number {
   if (!board.hasAttribute("data-drawer-open")) return 0;
   const panel = document.querySelector<HTMLElement>(".feature-drawer");
-  // In a focused review the panel occupies its own grid column.
   if (panel && getComputedStyle(panel).position === "static") return 0;
-  // The CSS declares it; older WebKit has returned the unresolved
-  // calc() for a computed scroll-padding, and right after the
-  // attribute lands the recalc has not happened yet, so the docked
-  // panel itself is the cross-check.
+  // Older WebKit can return the unresolved calc() for scroll-padding, and the
+  // recalc may not have happened yet, so the docked panel is the cross-check.
   const declared = parseFloat(getComputedStyle(board).scrollPaddingRight);
   if (Number.isFinite(declared) && declared > 0) return declared;
   const drawer = document.querySelector<HTMLElement>(".drawer");
   if (drawer) {
     const box = drawer.getBoundingClientRect();
-    // Docked on the right only: on small screens it is a bottom sheet,
-    // which covers nothing horizontally.
+    // Docked on the right only: on small screens it is a bottom sheet.
     return box.top === 0 ? box.width + 24 : 0;
   }
   // The panel's code is still arriving: fall back to the rule the CSS
-  // declares for the side-panel layout rather than read a style that
-  // has not settled.
+  // declares for the side-panel layout.
   return window.innerWidth > 720 ? Math.min(560, window.innerWidth) + 24 : 0;
 }
 
 /** Time constant of the reveal's approach. */
 const REVEAL_EASE_MS = 55;
-/** The drawer's runway padding can lag the attribute that asks for it
-    (and the drawer chunk can lag further), so the reveal retries for a
-    short while rather than trusting the first layout it reads. */
+/** The drawer's padding can lag its attribute, so the reveal retries. */
 const REVEAL_GIVE_UP_MS = 800;
 
 /** Latest reveal per card wins, so a retarget never fights itself. */
 const revealRuns = new WeakMap<HTMLElement, number>();
 
-/** Move a scroll position a fraction of the way to its target.
-    Returns true once there is nothing left to do. */
 function approach(scroller: HTMLElement, prop: "scrollLeft" | "scrollTop", target: number, step: number): boolean {
   const gap = target - scroller[prop];
   if (Math.abs(gap) < 0.5) return true;
@@ -133,15 +108,10 @@ function approach(scroller: HTMLElement, prop: "scrollLeft" | "scrollTop", targe
 }
 
 /**
- * Bring a freshly selected card out from under the drawer.
- *
- * No one-shot variant of this survives contact with the engines:
- * scrollIntoView ignores the board's scroll-padding in WebKit, smooth
- * scrollBy is not applied to overflow containers on the iPad at all,
- * and the drawer's runway padding reaches layout a beat after the
- * attribute that asks for it, so an early scroll clamps to nothing.
- * Instead the target is recomputed from live layout and the scroll
- * rewritten every frame until it holds, which each engine gets right.
+ * Brings a selected card out from under the drawer. The scroll is rewritten
+ * every frame until it holds, because scrollIntoView ignores scroll-padding
+ * in WebKit, smooth scrollBy fails on iPad overflow containers, and the
+ * drawer's padding lands late.
  */
 function revealCard(card: HTMLElement) {
   const run = (revealRuns.get(card) ?? 0) + 1;
@@ -149,7 +119,6 @@ function revealCard(card: HTMLElement) {
   const t0 = performance.now();
 
   const board = card.closest<HTMLElement>(".board");
-  // A gesture means the person has taken over the scroll; stop driving.
   const yieldToGesture = () => revealRuns.set(card, run + 1);
   board?.addEventListener("wheel", yieldToGesture, { passive: true, once: true });
   board?.addEventListener("touchstart", yieldToGesture, { passive: true, once: true });
@@ -161,7 +130,6 @@ function revealCard(card: HTMLElement) {
     prev = now;
     let settled = true;
 
-    // Sideways: the board is the only horizontal scroller.
     if (board) {
       const reserve = drawerReserve(board);
       const cardX = layoutOffset(card).x - layoutOffset(board).x;
@@ -173,8 +141,7 @@ function revealCard(card: HTMLElement) {
       settled = approach(board, "scrollLeft", target, step) && settled;
     }
 
-    // Up and down: each lane scrolls its own cards; the page itself
-    // does not scroll.
+    // Up and down: each lane scrolls its own cards.
     const laneCards = card.closest<HTMLElement>(".lane-cards") ?? (board?.classList.contains("work-list") ? board : null);
     if (laneCards) {
       const cardY = layoutOffset(card).y - layoutOffset(laneCards).y;
@@ -191,11 +158,9 @@ function revealCard(card: HTMLElement) {
   requestAnimationFrame(tick);
 }
 
-/** The visual state a card reports: its run, or its gate if it is held. */
 export type CardState = "idle" | "running" | "succeeded" | "failed" | "gated" | "done" | "cancelled";
 
 export interface CardPulse {
-  /** Recent event kinds, oldest first. */
   ticks: string[];
 }
 
@@ -204,82 +169,46 @@ interface BoardProps {
   features: Feature[];
   profiles: AgentProfile[];
   runStatusByFeature: Record<string, string | undefined>;
-  /** The agent's latest spoken line per card, while it runs. */
   lastOutputByFeature: Record<string, string | undefined>;
   pulses: Record<string, CardPulse | undefined>;
   selectedId: string | null;
   onSelect: (featureId: string) => void;
-  /** Called when a card is dropped on a lane. Null means the backlog. */
+  /** Null means the backlog. */
   onMove: (featureId: string, stageId: string | null) => void;
-  /** Called when a card is dropped on the Done lane, from any stage. */
   onFinish: (featureId: string) => void;
-  /** Opens the new-card dialog; the empty backlog offers it inline. */
   onNewCard: () => void;
-  /** Switch which agent a stage runs. Null means start runs by hand. */
+  /** Null means start runs by hand. */
   onAssignAgent: (stageId: string, profileId: string | null) => Promise<void>;
-  /** Open the Agents panel on this profile's editor. */
   onEditAgent: (profileId: string) => void;
-  /** Open the Agents panel on the create form. */
   onNewAgent: () => void;
-  /** The drawer covers the right edge; the board makes room for it. */
   drawerOpen: boolean;
-  /**
-   * Per-card spend from the same usage payload the topbar chip reads.
-   * Finished cards print the figure in their existing meta row.
-   */
+  /** Per-card spend from the same usage payload the topbar chip reads. */
   spendByFeature?: Record<string, FeatureSpend>;
-  /**
-   * What the topbar's search field holds. Empty shows every card.
-   *
-   * The board filters rather than the caller, so the unfiltered list
-   * stays the one every other part of the console counts, spends
-   * against, and refetches on.
-   */
+  /** The search text. The board filters, so callers keep the full list. */
   query?: string;
-  /** A card opened from the command menu must be visible in context. */
   onClearQuery?: () => void;
   onFocusedReviewChange?: (focused: boolean) => void;
-  /** Board and Sessions are the two routes into this shared workspace. */
   view?: "board" | "list";
   sessions?: ProjectSession[];
-  /**
-   * Whether this person keeps the quiet board's mascots, from their
-   * account. False until it is known, so they never show and then vanish.
-   */
+  /** False until known, so the mascots never show and then vanish. */
   mascots?: boolean;
-  /** The mascots' circled x: put them away. */
   onDismissMascots?: () => void;
 }
 
-/** A card whose work is over: finished or abandoned, either way not moving. */
 function isFinished(feature: Feature): boolean {
   return feature.status === "done" || feature.status === "cancelled";
 }
 
 /**
- * Whether a card answers a search.
- *
- * Both fields, because a ticket id is written wherever the person
- * pasting it happened to be: "ENG-441" as a title prefix on one card
- * and buried in the description of the next.
- *
- * Every whitespace-separated term has to land somewhere, so "auth
- * ENG-441" narrows rather than widens. Each term is tried twice: once
- * against the text as written, and once against the text with its
- * punctuation removed, which is what makes "eng441" and "eng 441" find
- * a card titled "ENG-441" instead of quietly returning nothing. A
- * search that misses the id someone read off a Linear tab is worse
- * than no search, because it reads as "that card does not exist".
+ * Whether a card answers a search, by title or description. Every
+ * whitespace-separated term must match, tried against the text as written and
+ * with punctuation removed, so "eng441" and "eng 441" find "ENG-441".
  */
 export function matchesQuery(feature: Pick<Feature, "title" | "description">, query: string): boolean {
   /*
-   * A term carrying no letters or digits is dropped rather than
-   * searched. It is punctuation left over from typing an id, and both
-   * ways of honouring it are wrong: matched literally, a stray "-"
-   * filters the board down to the cards whose titles happen to be
-   * hyphenated; squashed to nothing, it matches everything, because
-   * "" is a substring of every string. Neither is what somebody
-   * halfway through typing ENG-441 meant.
+   * A term with no letters or digits is dropped: matched literally a stray
+   * "-" filters to hyphenated titles, and squashed to "" it matches
+   * everything.
    */
   const terms = query
     .toLowerCase()
@@ -292,13 +221,9 @@ export function matchesQuery(feature: Pick<Feature, "title" | "description">, qu
 }
 
 /**
- * Which lane is about to receive something.
- *
- * A run finishing on an automatic stage queues the evaluation that
- * moves the card, so for a moment the board knows where to look before
- * there is anything to see. The next lane's header breathes in the gate
- * hue, which is the honest colour: the requirements have not passed
- * yet, and if they fail the card stays put and the cue simply fades.
+ * Which lane is about to receive a card. A run finishing on an automatic
+ * stage queues the evaluation that moves the card, so the next lane's header
+ * breathes in the gate hue until it passes or fails.
  */
 function useExpectedArrivals(
   stages: Stage[],
@@ -320,9 +245,8 @@ function useExpectedArrivals(
       const stage = stages[index];
       const next = stages[index + 1];
       if (stage?.gateType !== "auto") continue;
-      // Past the last stage there is nowhere further to go, so what is
-      // pending is the card finishing: the Done lane is the one about
-      // to receive it.
+      // Past the last stage, what is pending is the card finishing, so the
+      // Done lane expects it.
       arriving.push(next ? next.id : DONE_LANE);
     }
     if (arriving.length === 0) return;
@@ -337,28 +261,20 @@ function useExpectedArrivals(
   return expecting;
 }
 
-/**
- * The Done lane's key. Not a stage id: "done" is one step past the last
- * stage rather than a stage of its own, which is why the server records
- * it as a status and leaves the card's stage where it finished.
- */
+/** Not a stage id: done is a status, and the card keeps its stage. */
 const DONE_LANE = "done";
 
-/* Which lane a card is in, written once. The delete's focus rule walks
-   the same order the board draws, and two copies of these predicates
-   would be two orders the moment one of them changed. */
+/*
+ * Which lane a card is in, defined once: the delete's focus rule walks the
+ * same order the board draws.
+ */
 const inBacklog = (feature: Feature) => !feature.currentStageId && !isFinished(feature);
 const inLane = (feature: Feature, stageId: string) => feature.currentStageId === stageId && !isFinished(feature);
 
 /**
- * Where focus goes when a card is deleted: the card that took its
- * place in the board's order, or the one before it when it was last.
- * Null means the board has no cards left, and the caller falls back to
- * the lane's own control.
- *
- * Modal restores focus to whatever opened the dialog, and after a
- * delete that button no longer exists, so without this a keyboard user
- * lands on <body> and loses their place on the board.
+ * Where focus goes when a card is deleted: the card that took its place in
+ * board order, or the one before it. Null means no cards are left. Without
+ * it, Modal restores focus to a button that no longer exists.
  */
 export function neighbourCardId(features: Feature[], stages: Stage[], deletedId: string): string | null {
   const order = [
@@ -396,12 +312,7 @@ export function Board({
   mascots: keepMascots = false,
   onDismissMascots = () => {},
 }: BoardProps) {
-  /**
-   * Groups are unfinished product, so the badge and the ring are only
-   * drawn for people on the beta flag. Read here rather than passed
-   * in, because both are derived from cards the board already holds:
-   * there is nothing for a caller to supply.
-   */
+  /** Groups are beta: badge and ring only for people on the beta flag. */
   const showGroups = useBetaTesters();
   const [focus, setFocus] = useState<BoardFocus>(() => {
     try { return readBoardFocus(localStorage.getItem("bento.board.focus")); } catch { return "all"; }
@@ -426,23 +337,15 @@ export function Board({
     if (previousSelection.current === selectedId) return;
     previousSelection.current = selectedId;
     if (!showGroups || !selectedId || !features.some((f) => f.id === selectedId) || shown.some((f) => f.id === selectedId)) return;
-    // Explicit navigation wins over a filter, but a live update or a
-    // filter click must not silently change the person's chosen view.
+    // Explicit navigation wins over a filter.
     setFocus("all");
     try { localStorage.setItem("bento.board.focus", "all"); } catch { /* Storage is optional. */ }
     onClearQuery?.();
   }, [selectedId, showGroups, features, shown, onClearQuery]);
   /**
-   * Which cards were split, and how their parts are doing.
-   *
-   * Derived from the board's own cards rather than fetched. Every part
-   * of a card is a card in the same project, so they are all already
-   * here, and deriving keeps the badge live off the same board stream
-   * everything else repaints from, at no request.
-   *
-   * Counted over every card, not the ones a search left visible: a
-   * parent that claimed two parts because a filter hid the third would
-   * be worse than no count.
+   * Which cards were split, and how their parts are doing. Derived from the
+   * board's own cards, and counted over every card, not only the ones a
+   * search left visible.
    */
   const childStats = useMemo(() => {
     const stats = new Map<string, ChildStats>();
@@ -451,47 +354,25 @@ export function Board({
     for (const parentId of parents) stats.set(parentId, childStatsFrom(parentId, features, runStatusByFeature));
     return stats;
   }, [features, runStatusByFeature, showGroups]);
-  /**
-   * The selected card's group, so the board can ring it.
-   *
-   * Selecting one card of a split rings the card it came from and the
-   * rest of the parts, wherever they sit, and dims everything else.
-   * That is the only thing the board itself does about groups: the
-   * arrows live in the related view, and lanes stay lanes of cards.
-   */
+  /** The selected card's group is ringed and everything else dims. */
   const relatedIds = useMemo(() => {
     if (!showGroups || !selectedId) return null;
     const card = features.find((f) => f.id === selectedId);
     if (!card) return null;
     const rootId = relatedRootId(card, features);
     const group = features.filter((f) => f.id === rootId || f.parentId === rootId);
-    // A card with no parent and no parts is not a group, and dimming
-    // the whole board around an ordinary selection would be noise.
+    // A card with no parent and no parts is not a group.
     return group.length > 1 ? new Set(group.map((f) => f.id)) : null;
   }, [features, selectedId, showGroups]);
-  /**
-   * Finished cards leave their stage lane for the Done lane.
-   *
-   * They keep the stage they finished in, because reopening one puts it
-   * back there, but a shipped card sitting in Review alongside work
-   * still being reviewed made the lane counts lie about the load: a
-   * five-card Review lane where four were finished read as a queue.
-   */
+  /** Finished cards move to the Done lane but keep their stage for reopening. */
   const finished = shown.filter(isFinished);
   const backlog = shown.filter(inBacklog);
-  /**
-   * The lane a drag is hovering, so it can say it accepts the drop.
-   * Board state rather than lane state: the highlight has to move OFF
-   * a lane when the drag moves to the next one, and dragleave alone
-   * fires unreliably when the pointer crosses child elements.
-   */
+  /** Board state: dragleave fires unreliably across child elements. */
   const [dropLane, setDropLane] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   /*
-   * Re-measured whenever a card's lane could have changed, which
-   * includes finishing: a card marked done leaves for the Done lane
-   * without its stage changing, so the status has to be part of the key
-   * or that one move is the only one that does not travel.
+   * Status is part of the key: a card marked done moves to the Done lane
+   * without its stage changing.
    */
   useCardTravel(
     boardRef,
@@ -519,17 +400,12 @@ export function Board({
     return () => document.removeEventListener("keydown", navigate);
   }, [showGroups, selectedId, onSelect]);
 
-  /**
-   * A lane's drop behaviour. The lane's key and what a drop does are
-   * separate arguments because the Done lane is not a stage: it takes
-   * drops like any other lane, but what it calls is finishing rather
-   * than moving.
-   */
+  /** Key and drop action are separate: the Done lane finishes, not moves. */
   const laneDropProps = (laneKey: string, drop: (featureId: string) => void) => ({
     over: dropLane === laneKey,
     onDragOver: (e: React.DragEvent) => {
-      // Only card drags are welcome; without this the browser refuses
-      // the drop and animates the card flying back.
+      // Only card drags are accepted; without this the browser refuses the
+      // drop.
       if (!e.dataTransfer.types.includes("application/x-bento-feature")) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
@@ -567,11 +443,10 @@ export function Board({
     />
   );
 
-  /* An empty lane means two different things, and saying the wrong one
-     sends someone looking for a card that is simply filtered out. */
+  /* An empty lane and a lane with no matches say different things. */
   const nothingFound = <p className="lane-empty">No matches</p>;
 
-  /* New, so behind the beta flag like the rest of what is drawn here. */
+  /* Behind the beta flag. */
   const mascots = showGroups && keepMascots && showBoardMascots({ cards: features.length, drawerOpen, narrowed: searching || activeFocus !== "all" });
 
   return (
@@ -629,10 +504,7 @@ export function Board({
           searching ? (
             nothingFound
           ) : (
-            /* "Add your first card" to somebody who has made five and
-               deleted one is a lie. It is true again on a board with
-               nothing in any lane, which is a screen indistinguishable
-               from a fresh install. */
+            /* "Add your first card" only on a board with nothing in any lane. */
             <button className="lane-cta" onClick={onNewCard}>
               {features.length === 0 ? "Add your first card" : "Add a card"}
             </button>
@@ -673,18 +545,9 @@ export function Board({
         );
       })}
 
-      {/*
-        Where the work ends up.
-
-        It takes drops from any lane, because plenty of cards are
-        finished before the pipeline says so and approving through four
-        stages to record that was four decisions nobody was making. The
-        card keeps the stage it was dropped from, so reopening it from
-        the drawer puts it back there. Cards are not draggable out
-        again: leaving is reopening, which is a decision with a
-        consequence (the stage's verdicts are discarded) rather than a
-        rearrangement.
-      */}
+      {/* The Done lane takes drops from any lane, and the card keeps the stage
+          it was dropped from. Cards are not draggable out: leaving is
+          reopening, which discards the stage's verdicts. */}
       <Lane
         name="Completed"
         ordinal={String(stages.length + 1).padStart(2, "0")}
@@ -722,20 +585,14 @@ function Lane({
   children,
 }: {
   name: string;
-  /** The stage's position in the pipeline; the backlog is 00. */
   ordinal: string;
   count: number;
-  /** Replaces the read-only pill on a stage that can change its agent. */
   agentMenu?: React.ReactNode;
-  /** Said in the agent's place, for a lane no agent works. */
   note?: string;
   kind?: "backlog" | "stage" | "completed";
   gateType?: string;
-  /** Shown in place of the default empty slot when the lane has no cards. */
   empty?: React.ReactNode;
-  /** True while a card is being dragged over this lane. */
   over?: boolean;
-  /** A run upstream just succeeded and this lane is next in line. */
   expecting?: boolean;
   onDragOver?: (e: React.DragEvent) => void;
   onDragLeave?: (e: React.DragEvent) => void;
@@ -761,8 +618,7 @@ function Lane({
           <span className="lane-count">{count}</span>
         </div>
         {agentMenu ?? (
-          // Backlog and Completed carry no agent. Stage lanes pass the
-          // menu, which is the pill and the way to change it.
+          // Backlog and Completed carry no agent. Stage lanes pass the menu.
           <span className="lane-agent lane-agent-empty">{note ?? "no agent assigned"}</span>
         )}
       </header>
@@ -775,11 +631,7 @@ function Lane({
   );
 }
 
-/**
- * Memoized: a pulse tick on one card re-renders that card alone, not
- * every card on the board. Live boards emit several events a second.
- */
-/** Run statuses with an agent actively at work. */
+/** Memoized: a pulse tick on one card re-renders that card alone. */
 const RUN_ACTIVE = new Set(["queued", "starting", "running"]);
 
 const Card = memo(function Card({
@@ -799,16 +651,13 @@ const Card = memo(function Card({
 }: {
   feature: Feature;
   state: CardState;
-  /** The newest run's status, which the card reads for itself. */
   runStatus: string | undefined;
   lastOutput: string | undefined;
   pulse: CardPulse | undefined;
   spend: FeatureSpend | undefined;
   selected: boolean;
   onSelect: (id: string) => void;
-  /** Present only on a card that was split, which is what draws the badge. */
   childStats: ChildStats | undefined;
-  /** This card is in the selected card's group, so it keeps its ring. */
   inGroup: boolean;
   attentionLabel?: string;
   session?: ProjectSession;
@@ -817,23 +666,15 @@ const Card = memo(function Card({
   const finished = feature.status === "done" || feature.status === "cancelled";
   const spendLabel = finished && !session ? formatCardSpend(spend) : null;
   const runActive = RUN_ACTIVE.has(runStatus ?? "");
-  // A card started as a session waits in the backlog while its agent works: it is in no stage,
-  // and says so, so a running card in the backlog does not read as one that missed its move.
+  // A session card waits in the backlog while its agent works, in no stage,
+  // and says so.
   const stageless = !finished && isSessionCard(feature);
   const self = useRef<HTMLButtonElement>(null);
-  // A card in a right lane opens under the drawer; bring it out.
   useEffect(() => {
     if (selected && self.current) revealCard(self.current);
   }, [selected]);
 
-  /*
-   * The moment the agent stops.
-   *
-   * The running halo used to simply cease, so the effect that says
-   * "working" had no counterpart saying "done". Held for as long as the
-   * closing sweep runs, then dropped: this is a gesture about a moment,
-   * not a state the card should keep wearing.
-   */
+  /* The moment the agent stops: held while the closing sweep runs, then dropped. */
   const [finishing, setFinishing] = useState<"succeeded" | "failed" | null>(null);
   const wasActive = useRef(runActive);
   useEffect(() => {
@@ -841,21 +682,16 @@ const Card = memo(function Card({
     wasActive.current = runActive;
     if (!stopped || REDUCED_MOTION) return;
     /*
-     * The run's own outcome, not the card's state. A run that ends on a
-     * card its gate is still holding leaves the card reading "gated",
-     * and the sweep is a gesture about the run that just stopped.
+     * The run's own outcome, not the card's state: a run can end on a card
+     * its gate still holds.
      */
     if (runStatus !== "succeeded" && runStatus !== "failed") return;
     setFinishing(runStatus);
     const timer = setTimeout(() => setFinishing(null), 900);
     /*
-     * The sweep is dropped here as well as on the timer, because a run
-     * starting inside those 900ms cancels the timer and leaves nothing
-     * to drop it: the card would wear data-finish from then on, and the
-     * finish rule sits after the running one at equal weight and ends
-     * at opacity 0, so the next agent would work behind a dead card.
-     * The card an agent is working glows; the closing gesture gives way
-     * to it.
+     * Dropped here as well as on the timer: a run starting inside the 900ms
+     * cancels the timer, and a card left wearing data-finish would hide the
+     * next agent's glow.
      */
     return () => {
       clearTimeout(timer);
@@ -874,9 +710,8 @@ const Card = memo(function Card({
       aria-pressed={selected}
       onClick={() => onSelect(feature.id)}
       /*
-       * Cards drag between lanes. A finished card does not: the server
-       * refuses to move one until it is reopened, so offering the drag
-       * would end in a refusal toast rather than a move.
+       * A finished card does not drag: the server refuses to move one until
+       * it is reopened.
        */
       draggable={!finished}
       onDragStart={(e) => {
@@ -890,9 +725,7 @@ const Card = memo(function Card({
           <span className="dot" data-state={state} />
           {attentionLabel ?? stateLabel(state)}
         </span>
-        {/* Spend sits with the PR chip in the existing meta row, not
-            in a section of its own. Only a finished card prints it,
-            and only when a CLI actually reported a figure. */}
+        {/* Only a finished card prints spend, and only when a CLI reported a figure. */}
         {(spendLabel || feature.prNumber || childStats || stageless) && (
           <span className="card-meta-end">
             {stageless && (
@@ -900,18 +733,8 @@ const Card = memo(function Card({
                 No stage
               </span>
             )}
-            {/*
-              A card that was split says so where it stands, so a group
-              can be spotted without opening anything. It sits with the
-              spend and the pull request because it is the same kind of
-              fact about the card, and a card that was never split
-              renders nothing here at all.
-
-              A chip and not a control: the card is itself a button, and
-              a second button inside it is invalid and steals the click
-              a keyboard user aimed at the card. Selecting the card is
-              what opens the parts, in the drawer.
-            */}
+            {/* A split card's badge. A chip and not a control: the card is
+                itself a button, and a button inside it is invalid. */}
             {childStats && (
               <span
                 className="chip chip-parts"
@@ -933,9 +756,7 @@ const Card = memo(function Card({
                 {spendLabel}
               </span>
             )}
-            {/* A pull request is worth reaching, not just counting. The
-                number alone left people with an identifier and no route to
-                it once the run's notes scrolled away. */}
+            {/* The pull request number links to it. */}
             {feature.prNumber &&
               (feature.prUrl ? (
                 <a
@@ -960,15 +781,9 @@ const Card = memo(function Card({
           {session.totalCostUsd !== null && <span title="Reported cost across agent runs. Some agents do not report cost, so this is a minimum."> · ${session.totalCostUsd.toFixed(2)}+</span>}
         </span>
       </span>}
-      {/*
-        The agent's own words while it works, and its last words when it
-        fails, which is why the run ended where it did. Keyed on the run
-        rather than the card state: a run that fails under a gate still
-        holding the card leaves the card reading "gated", and the reason
-        it failed is exactly what a person needs at that point. Hidden
-        once everything settles: yesterday's sentence on an idle card
-        reads as though something is still happening.
-      */}
+      {/* The agent's words while it works, and its last words when it fails.
+          Keyed on the run, not the card state, and hidden once everything
+          settles. */}
       {lastOutput && (runActive || runStatus === "failed") && (
         <span className="card-line" title={lastOutput}>
           {lastOutput}
@@ -979,18 +794,13 @@ const Card = memo(function Card({
   );
 });
 
-/**
- * One tick per recent agent event. A card that is "running" but emitting
- * nothing looks different from one actively working, which is the thing
- * a status label alone cannot tell you.
- */
+/** One tick per recent agent event: a silent run looks different. */
 function Pulse({ pulse }: { pulse: CardPulse | undefined }) {
-  // Ticks only accumulate while this page is open, so their absence
-  // means "quiet now", not "nothing has ever happened". A card that
-  // finished five runs yesterday was claiming "no activity yet".
+  // Ticks accumulate only while this page is open, so none means "quiet now"
+  // and nothing is drawn.
   if (!pulse || pulse.ticks.length === 0) return null;
-  // Keys track each tick's position in the full history, so an arriving
-  // tick mounts (and animates) alone instead of re-keying the row.
+  // Keys track each tick's position in the full history, so an arriving tick
+  // mounts alone.
   const start = Math.max(0, pulse.ticks.length - 28);
   return (
     <span className="pulse" aria-hidden="true">
@@ -1002,20 +812,13 @@ function Pulse({ pulse }: { pulse: CardPulse | undefined }) {
 }
 
 export function cardState(feature: Feature, runStatus: string | undefined): CardState {
-  // A card's own status outranks its last run: work that is over is over,
-  // and reporting a shipped card by the run that finished it made "done"
-  // and "never started" the same word.
+  // A card's own status outranks its last run.
   if (feature.status === "done") return "done";
   if (feature.status === "cancelled") return "cancelled";
   /*
-   * An agent at work outranks the gate holding the card. A card sits at
-   * "gated" for as long as its requirements are unmet, and plenty of
-   * work happens in that time: an agent_judge gate starts its judge
-   * while the card is gated, and re-running a held card (or sending it
-   * a message) starts an agent without clearing the gate. The card
-   * reported "waiting at gate" through all of it, with no halo, so a
-   * live agent read as a card nobody was touching. The gate is not
-   * forgotten: it comes back the moment the run stops.
+   * An agent at work outranks the gate holding the card: a judge, a re-run or
+   * a message starts an agent without clearing the gate. The gate shows again
+   * when the run stops.
    */
   if (RUN_ACTIVE.has(runStatus ?? "")) return "running";
   if (feature.status === "gated") return "gated";

@@ -150,7 +150,6 @@ test("release installers pin their version and upgrades replace the installation
   assert.equal(await installedVersion(), tag);
   await assert.rejects(stat(path.join(env.BENTO_INSTALL_DIR, "obsolete")), { code: "ENOENT" });
   assert.ok(!requests.includes("/latest"));
-  // A release script still permits an explicit version override.
   await assert.rejects(install(["v99.99.99"], {}, pinned));
   assert.ok(requests.some((url) => url.startsWith("/v99.99.99/")));
   assert.equal(await installedVersion(), tag);

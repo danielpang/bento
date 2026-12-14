@@ -4,7 +4,6 @@ import { terminalText } from "../terminal.js";
 import { cliVersion } from "../version.js";
 import { BentoBrand } from "./BentoBrand.js";
 
-/** Startup status stays live; the artwork never holds up a ready board. */
 export function Startup({ message }: { message: string }) {
   const [version] = useState(() => cliVersion());
   const { columns, rows } = useWindowSize();

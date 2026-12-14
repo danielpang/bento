@@ -292,7 +292,6 @@ test("waking a hibernated sandbox boots it from its image and arms a new hiberna
   assert.equal(row?.status, "ready");
   assert.equal(jobsFor(card.sandboxId).length, 1);
 
-  // A row that is not hibernated is left exactly as it is.
   await wakeHibernatedSandbox(ctx, row!, {});
   assert.deepEqual(booted, ["im-hibernated"]);
   assert.equal(jobsFor(card.sandboxId).length, 1);
@@ -602,9 +601,7 @@ test("the orphan sweep spares a sandbox that is still being provisioned", async 
   assert.deepEqual(terminated, [oldName]);
 });
 
-/* ------------------------------------------------------------------ */
 /* Waking a swarm's machine finds out whether it is there at all.      */
-/* ------------------------------------------------------------------ */
 
 /** What wakeSwarmSandbox reads off the swarm: where the network comes from. */
 function swarmOf(projectId: string) {
@@ -616,11 +613,7 @@ async function sandboxRow(id: string) {
   return row!;
 }
 
-/**
- * Modal ends every sandbox at its 24 hour cap, and a box can be
- * terminated outside Bento. The row said ready forever, and every
- * export from it failed as "not running".
- */
+/** Modal's 24 hour cap, or an outside termination, stops a box whose row says ready. */
 test("a ready Modal row whose box stopped is booted again from its snapshot", async () => {
   const card = await seed({ title: "stopped under a ready row", sandboxStatus: "ready", imageRef: "im-stored" });
   const booted: string[] = [];
@@ -671,10 +664,7 @@ test("a Modal provider that fails to answer is not a machine that is gone", asyn
   assert.equal((await sandboxRow(card.sandboxId)).status, "ready");
 });
 
-/**
- * A sprite wakes on its own when exec'd into, so it is only asked
- * whether it exists. Only a definite no marks the row.
- */
+/** A sprite is only asked whether it exists. Only a definite no marks the row. */
 test("a sprite row whose sprite is gone is marked gone, and a failed lookup is not", async () => {
   const gone = await seed({ title: "sprite gone", sandboxStatus: "ready", provider: "sprite" });
   const blip = await seed({ title: "sprite blip", sandboxStatus: "ready", provider: "sprite" });
@@ -705,10 +695,7 @@ test("a sprite row whose sprite is gone is marked gone, and a failed lookup is n
   assert.equal((await sandboxRow(here.sandboxId)).status, "ready");
 });
 
-/**
- * The row is the swarm's, reused by an upsert when its machine is made
- * again. A gone answer about the old machine must not mark the new one.
- */
+/** The swarm's row is reused for a new machine, which a stale "gone" must not mark. */
 test("a machine found gone does not mark a row that has moved on to another", async () => {
   const card = await seed({ title: "row moved on", sandboxStatus: "ready", provider: "sprite" });
   const stale = await sandboxRow(card.sandboxId);
@@ -722,9 +709,7 @@ test("a machine found gone does not mark a row that has moved on to another", as
   assert.equal((await sandboxRow(card.sandboxId)).status, "ready", "the rebuilt machine's row is left alone");
 });
 
-/* ------------------------------------------------------------------ */
 /* Hibernation does not stop a machine somebody is reading from.        */
-/* ------------------------------------------------------------------ */
 
 test("a read that starts during the snapshot keeps the machine running", async () => {
   const card = await seed({ title: "read during snapshot", sandboxStatus: "ready", imageRef: "im-old" });
@@ -740,8 +725,8 @@ test("a read that starts during the snapshot keeps the machine running", async (
         terminated = true;
       },
       onSnapshot: async () => {
-        // A worker start reads the swarm's branch while the snapshot
-        // is being taken. Its wake stamps the row as it begins.
+        // A worker start reads the swarm's branch during the snapshot. Its
+        // wake stamps the row as it begins.
         await wakeSwarmSandbox(ctx, await sandboxRow(card.sandboxId), swarmOf(card.projectId), null);
         return { imageId: "im-during-read" };
       },
@@ -777,11 +762,7 @@ test("a reader holding a row read just before it hibernated wakes the machine", 
   assert.equal((await sandboxRow(card.sandboxId)).status, "ready");
 });
 
-/**
- * A busy row whose run is over was re-armed every five minutes and
- * never hibernated: the finish that would have made it ready never
- * ran, and nothing else would.
- */
+/** A busy row whose run is over must be made ready, not re-armed forever. */
 test("a busy Modal row with no run in it is made ready and given a warm window", async () => {
   const card = await seed({ title: "stuck busy", sandboxStatus: "busy", imageRef: "im-old" });
   let snapshots = 0;
@@ -803,7 +784,6 @@ test("a busy Modal row with no run in it is made ready and given a warm window",
   assert.ok(armed?.startAfter);
   assert.ok(armed.startAfter.getTime() > Date.now() + MODAL_WARM_WINDOW_MS - 10_000);
 
-  // A busy row whose run is still going keeps the old behavior.
   const working = await seed({ title: "busy and working", sandboxStatus: "busy" });
   await ctx.db.insert(agentRuns).values({
     featureId: working.featureId,
@@ -819,12 +799,7 @@ test("a busy Modal row with no run in it is made ready and given a warm window",
   assert.equal(jobsFor(working.sandboxId).length, 1);
 });
 
-/**
- * A swarm machine is tagged with its workspace key, `swarm-<id>`, and
- * comparing that with the feature id column threw "invalid input
- * syntax for type uuid". The sweep ended there every night, and the
- * swarm reaper after it in the nightly job never ran.
- */
+/** A swarm machine's tag `swarm-<id>` is not a uuid, and must not end the sweep. */
 test("the orphan sweep judges a swarm machine by its row, and one failure does not end it", async () => {
   const swarmName = `bento-swarm-${randomUUID()}`;
   const brokenName = `bento-${randomUUID()}`;

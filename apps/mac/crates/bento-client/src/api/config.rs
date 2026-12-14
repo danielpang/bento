@@ -1,5 +1,5 @@
-//! Routes behind the config part of Settings: the agents file and a project's pipeline file,
-//! each exported and imported as YAML.
+//! Settings, Config: the agents file and a project's pipeline file, exported
+//! and imported as YAML.
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -25,7 +25,6 @@ pub struct ConfigPipelineImport {
 }
 
 impl Client {
-    /// Every named agent as a YAML document.
     pub fn export_agents(&self) -> Result<String> {
         self.send(self.request("GET", "/api/profiles/export").set("accept", "application/yaml"), None)
     }
@@ -35,7 +34,6 @@ impl Client {
         self.post_yaml("/api/profiles/import", yaml)
     }
 
-    /// The project's whole pipeline as a YAML document: stages, agents, commands.
     pub fn export_pipeline(&self, project_id: &str) -> Result<String> {
         self.send(self.request("GET", &format!("/api/projects/{}/pipeline/export", encode(project_id))).set("accept", "application/yaml"), None)
     }

@@ -38,26 +38,10 @@ import {
 import { DropdownMark } from "./DropdownMark.js";
 
 /**
- * Starting a swarm, as one composer in the middle of the board.
- *
- * The goal is the only thing a person has to write. The name is taken
- * from its first words, and Swarm settings renames the swarm once it
- * exists; the planner, the worker and how many run at once sit on the
- * composer's own toolbar, already set to what most swarms want;
- * everything else waits behind Defaults, whose gear and link carry a
- * dot when any of it was changed. Attachments go inside the card,
- * because they are part of what the person is saying, and the switch
- * right under it says whether they are the plan itself or material to
- * plan from.
- *
- * It asks for what the create route takes and nothing else. A field
- * the server has no home for is a promise the console cannot keep, so
- * the branch is a preview of the one the server will name rather than
- * a choice, and there is no plan only box: a swarm always plans first
- * and waits for Start.
- *
- * Also what a project with no swarms shows, so the first thing a
- * person sees on the Swarms tab is the thing they came to do.
+ * Starting a swarm. Only the goal is required. It asks only for what the
+ * create route takes: the branch is a preview of the server's name, and a
+ * swarm always plans first and waits for Start. Also what a project with no
+ * swarms shows.
  */
 export function SwarmComposer({
   projectId,
@@ -77,30 +61,21 @@ export function SwarmComposer({
   projectId: string;
   agents: SwarmAgent[];
   surfaces: ModeSurfaces;
-  /** The project's swarms, for the recent list under the composer. */
   swarms?: SwarmSummary[];
   busy?: boolean;
-  /** Create stays disabled until the project has a repository. */
   repositoriesMissing?: boolean;
-  /** Opens Repositories. */
   onAddRepository?: () => void;
-  /** Opens the Agents panel on a new agent. */
   onNewAgent?: () => void;
-  /** Opens the Agents panel. */
   onManageAgents?: () => void;
   onSelectSwarm?: (swarmId: string) => void;
-  /** Leaves the composer for the swarm that was open. Absent when there is none to go back to. */
   onCancel?: () => void;
   onCreate: (input: NewSwarmInput) => Promise<void>;
-  /** The clock the recent list's ages are read against. */
   now?: number;
 }) {
   /*
    * The install's own Swarm Planner and Swarm Worker when they exist,
-   * and otherwise the empty choice, which the server answers by making
-   * them. Never "the first agent in the list": that is whichever one
-   * somebody happened to create first, and a person who did not look
-   * would get it as their planner.
+   * otherwise the empty choice, which the server answers by making them.
+   * Never the first agent in the list.
    */
   const [plannerChoice, setPlannerChoice] = useState<string | null>(null);
   const [workerChoice, setWorkerChoice] = useState<string | null>(null);
@@ -110,47 +85,32 @@ export function SwarmComposer({
   const workerProfileId = workerChoice ?? workerDefault;
 
   const [goal, setGoal] = useState("");
-  /** Named from the goal; Swarm settings renames it once it exists. */
   const name = swarmNameFor(goal);
   const [error, setError] = useState("");
   const defaultWorkers = clampWorkers(surfaces.defaultSwarmWorkers, MAX_SWARM_WORKERS);
   const [budget, setBudget] = useState("");
   const [timeLimit, setTimeLimit] = useState("");
   const [workers, setWorkers] = useState(defaultWorkers);
-  /**
-   * A branch that already exists, to continue.
-   *
-   * Empty is the ordinary case and means a new branch cut from the
-   * repository's default branch. A name here says the work carries on
-   * somebody's feature branch, and the planner's first turn then
-   * carries what is on it and what its pull request is still being
-   * asked about.
-   */
+  /** A branch to continue. Empty cuts a new one from the default branch. */
   const [startBranch, setStartBranch] = useState("");
   const [deliverable, setDeliverable] = useState<"code" | "document">("code");
   const [runSettings, setRunSettings] = useState<RunSettingsDraft>(DEFAULT_RUN_SETTINGS);
   /**
-   * The plan the person already has, and whether it is the plan.
-   *
-   * Files are read in the browser, so what travels is what the planner
-   * reads, and a file that cannot be a plan source is refused here,
-   * with a sentence, rather than after the request. Addresses travel
-   * as addresses: the server fetches them, through the same guarded
-   * fetch every other tenant chosen URL goes through.
+   * The plan sources. Files are read in the browser and one that cannot be a
+   * plan source is refused here. Addresses travel as addresses: the server
+   * fetches them through its guarded fetch.
    */
   const [planSources, setPlanSources] = useState<NewPlanSource[]>([]);
   const [existingPlan, setExistingPlan] = useState(false);
   const [addingSite, setAddingSite] = useState(false);
   const [siteUrl, setSiteUrl] = useState("");
   const [planRefusal, setPlanRefusal] = useState("");
-  /** Files still being read. Create waits for them. */
   const [reading, setReading] = useState(0);
   const [defaultsOpen, setDefaultsOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const siteInput = useRef<HTMLInputElement>(null);
   /** Set while the attach menu closes onto the website field, so the menu does not take focus back. */
   const siteFieldNext = useRef(false);
-  /** A create in flight, so a second press cannot send the same swarm twice. */
   const sending = useRef(false);
   const goalInput = useRef<HTMLTextAreaElement>(null);
   const gear = useRef<HTMLButtonElement>(null);
@@ -165,15 +125,9 @@ export function SwarmComposer({
   }, [addingSite]);
 
   /*
-   * The placeholder walks through sample goals while the field is
-   * empty, and stops once there is anything in it to read instead.
-   *
-   * Written to the field itself rather than through state: a tick that
-   * re-rendered the composer redrew its toolbar, its menus and the
-   * recent swarms under it every few seconds to change one attribute.
-   * React leaves the attribute alone because the prop below never
-   * changes while this runs. Somebody who asked for reduced motion
-   * gets the first example and keeps it.
+   * The placeholder cycles through sample goals while the field is empty.
+   * Written to the field itself, not through state, so a tick does not
+   * re-render the composer. Reduced motion keeps the first example.
    */
   const suggesting = goal === "" && !existingPlan;
   useEffect(() => {
@@ -191,8 +145,7 @@ export function SwarmComposer({
     };
   }, [suggesting]);
 
-  // The server names the branch after the swarm, so this is a preview
-  // of what it will be rather than a choice.
+  // The server names the branch after the swarm, so this is a preview.
   const branchName = suggestBranch(name);
   const continuing = startBranch.trim();
   const branchRefusal = continuing && !isBranchName(continuing) ? branchNameRefusal : null;
@@ -215,10 +168,8 @@ export function SwarmComposer({
   const agentsAreDefault = plannerProfileId === plannerDefault && workerProfileId === workerDefault;
 
   /*
-   * Enter is a newline: a goal is a paragraph or two, and a swarm is
-   * not something to start by accident at the end of a line. The
-   * modifier and Enter, or the send button, creates it. Escape in an
-   * empty field goes back to the swarm that was open.
+   * Enter is a newline. The modifier and Enter, or the send button, creates
+   * it. Escape in an empty field goes back to the swarm that was open.
    */
   const onGoalKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -319,8 +270,7 @@ export function SwarmComposer({
           <div className="swarm-composer-notes" data-empty={reading > 0 || planRefusal || goalTooLong ? undefined : ""}>
             {reading > 0 && <span className="muted" role="status">Reading {reading === 1 ? "a file" : `${reading} files`}.</span>}
             {planRefusal && <span className="swarm-reopen-refusal" role="alert">{planRefusal}</span>}
-            {/* Always in the document, so the field's description points at
-                something; it says nothing until the goal is too long. */}
+            {/* Always in the document, so the field's aria description has a target. */}
             <span id={`${ids}-goal-length`} className="error" role={goalTooLong ? "alert" : undefined}>
               {goalTooLong
                 ? `${goalLength.toLocaleString()} / ${MAX_SWARM_GOAL_CHARS.toLocaleString()} characters. Shorten the goal to create this swarm.`
@@ -351,9 +301,9 @@ export function SwarmComposer({
                   align="start"
                   sideOffset={6}
                   data-portal-layer=""
-                  // Radix gives focus back to the trigger a tick after the
-                  // menu closes, which would take it off the website field
-                  // the item just opened. The field keeps it instead.
+                  // Radix returns focus to the trigger a tick after the menu
+                  // closes, which would take it off the website field the
+                  // item just opened.
                   onCloseAutoFocus={(event) => {
                     if (!siteFieldNext.current) return;
                     siteFieldNext.current = false;
@@ -520,9 +470,7 @@ export function SwarmComposer({
               <span id={`${ids}-plan-help`} className="visually-hidden">{existingPlanHelp(existingPlan, planSources.length)}</span>
             </span>
           </label>
-          {/* On the right, under the send button it presses. */}
           <span className="swarm-composer-hint">{modifier}+Enter to send</span>
-          {/* A line of its own under that: what the branch will be, and the rest of the settings. */}
           <span className="swarm-composer-under-end">
             {(continuing || branchName) && (
               <span className="swarm-composer-branch swarm-mono" title={continuing ? "The branch this swarm continues" : "The branch the server will create"}>
@@ -544,11 +492,7 @@ export function SwarmComposer({
           </span>
         </div>
 
-        {/*
-          * Why Create is disabled, said beside it. The board's own
-          * banner says the same at the top of every board, so this is
-          * one line with the way to fix it rather than a second banner.
-          */}
+        {/* Why Create is disabled, with the way to fix it. */}
         {repositoriesMissing && (
           <div className="swarm-composer-blocked" role="status">
             <span>A swarm needs a repository to work in. Add one to this project to create a swarm.</span>
@@ -569,15 +513,9 @@ export function SwarmComposer({
 
 
   /**
-   * Reads each chosen file and adds it, refusing what cannot be a
-   * plan source with a sentence under the chips.
-   *
-   * One file at a time, in the order chosen, so the chips read in the
-   * order the person picked and the refusal names the file it is
-   * about. Each file is added against the list as it is at that
-   * moment, not as it was when the picker closed: reading a large PDF
-   * takes long enough for a person to add a website or remove a chip
-   * meanwhile, and a write made from a stale copy would undo that.
+   * Reads each chosen file in order and adds it, refusing what cannot be a
+   * plan source. Each is added against the list as it is at that moment,
+   * because a slow read must not undo a change made meanwhile.
    */
   async function addFiles(files: File[]) {
     setPlanRefusal("");
@@ -603,7 +541,6 @@ export function SwarmComposer({
     }
   }
 
-  /** Adds the typed address, or says why not. */
   function addWebsite() {
     const url = siteUrl.trim();
     if (!url) return;
@@ -620,11 +557,6 @@ export function SwarmComposer({
     });
   }
 
-  /**
-   * What the create route takes, unchanged from the dialog this
-   * replaced. A swarm always plans first and waits for Start, so plan
-   * only is how every swarm begins rather than a box to tick.
-   */
   function submit() {
     if (!ready || busy || sending.current) {
       if (defaultsInvalid) setDefaultsOpen(true);
@@ -656,10 +588,9 @@ export function SwarmComposer({
 }
 
 /**
- * Whether anything behind Defaults is set to other than what a new
- * swarm starts with, so the gear and the Defaults link can carry a dot
- * once the popover closes. The workers count is left out: it is on
- * the toolbar already, in plain sight.
+ * Whether anything behind Defaults differs from a new swarm's values, for the
+ * dot on the gear and the link. The workers count is left out: it is on the
+ * toolbar.
  */
 export function defaultsDiffer(input: {
   budget: string;
@@ -682,7 +613,6 @@ export function defaultsDiffer(input: {
   );
 }
 
-/** A tool as people call it: "Claude Code" rather than its id. */
 export function toolName(cli: string): string {
   return MODEL_GUIDANCE.find((tool) => tool.cli === cli)?.label ?? cli;
 }
@@ -693,13 +623,9 @@ function agentName(agents: SwarmAgent[], id: string, fallback: string): string {
 }
 
 /**
- * The planner's or the worker's agent, picked from a menu.
- *
- * A search field over the agents, one radio item each with its tool
- * and model, the install's default marked, and the way to the Agents
- * panel at the bottom. When the install has no Swarm Planner yet the
- * first item is the empty choice, which the server answers by making
- * one, so the default is always somewhere in the list.
+ * The planner's or worker's agent, picked from a searchable menu. When the
+ * install has no Swarm Planner yet the first item is the empty choice, which
+ * the server answers by making one.
  */
 export function SwarmAgentPicker({
   role,
@@ -761,7 +687,6 @@ export function SwarmAgentPicker({
               aria-label="Search agents"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                // The menu's own typeahead would take every letter.
                 if (event.key === "Escape") return;
                 event.stopPropagation();
                 if (event.key === "ArrowDown") {
@@ -830,10 +755,7 @@ interface AgentChoice {
   onChange: (id: string) => void;
 }
 
-/**
- * Both agents in one menu, for a phone's toolbar, where two pickers
- * and a workers count do not fit beside the attach and send buttons.
- */
+/** Both agents in one menu, for a phone's toolbar. */
 function SwarmAgentsMenu({
   label,
   agents,
@@ -893,18 +815,10 @@ function SwarmAgentsMenu({
 }
 
 /**
- * Everything about how the swarm runs that a person rarely changes,
- * in a popover under the composer: the ceilings, what it produces,
- * where it starts, the final check, planning, and instructions.
- *
- * The ceilings and the branch are this popover's own fields, checked
- * by the settings dialog's rules (`parseBudget`, `parseTimeLimit`,
- * `isBranchName`); what it produces, the final check, planning and
- * the instructions are `SwarmRunSettingsFields`, the dialog's own
- * fields, so a value refused or described here is the one the swarm's
- * settings would refuse or describe too. Each field is used for
- * this swarm only; what can change after it exists is changed in the
- * swarm's own settings.
+ * The rarely changed settings, in a popover. The ceilings and the branch are
+ * checked by the settings dialog's rules (`parseBudget`, `parseTimeLimit`,
+ * `isBranchName`); the rest is `SwarmRunSettingsFields`, the dialog's own
+ * fields. Each applies to this swarm only.
  */
 function SwarmDefaultsPopover({
   id,
@@ -1031,8 +945,8 @@ function SwarmDefaultsPopover({
         {branchRefusal && <span className="swarm-reopen-refusal">{branchRefusal}</span>}
       </label>
 
-      {/* The rest is the settings dialog's own fields, so the two
-          cannot describe one setting differently. */}
+      {/* The settings dialog's own fields, so the two cannot describe one
+          setting differently. */}
       <SwarmRunSettingsFields
         draft={draft}
         onChange={onDraft}
@@ -1054,13 +968,6 @@ function SwarmDefaultsPopover({
   );
 }
 
-/**
- * The project's swarms under the composer, newest first.
- *
- * A row is a way back to a swarm, so it says what the switcher would:
- * its status, how far along it is, and how old it is. Five at first,
- * and the rest one click away.
- */
 export function RecentSwarms({
   swarms,
   now,

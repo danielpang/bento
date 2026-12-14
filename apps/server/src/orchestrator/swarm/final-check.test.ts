@@ -11,15 +11,7 @@ import {
   FINAL_CHECK_FLAG,
 } from "./final-check.js";
 
-/**
- * The last look at a swarm before it is called finished.
- *
- * What is held here is the arithmetic and the words, which is all of
- * it that can be wrong without a database: when a tree counts as
- * finished, what a swarm is actually asking for, and what the agent
- * doing the looking is told. Putting the node on the tree is the
- * coordinator's, and its own test drives it.
- */
+/** The final check's pure parts: when a tree is done, and the judge's prompt. */
 
 type Task = typeof swarmTasks.$inferSelect;
 
@@ -47,11 +39,7 @@ test("a swarm asks for a final check only when it names one", () => {
 });
 
 test("a tree is finished when everything live in it is, and the check does not count itself", () => {
-  /**
-   * The check is a leaf of the tree it is checking, so counting it
-   * would mean the tree was never finished and a second check would
-   * never be refused for the right reason.
-   */
+  /** The check is a leaf of the tree it checks, so it is not counted. */
   const check = task({ id: "check", status: "working", flags: { [FINAL_CHECK_FLAG]: true } });
   assert.equal(isFinalCheck(check), true);
   assert.equal(isFinalCheck(task({ id: "leaf", status: "done" })), false);
@@ -148,11 +136,7 @@ test("the goal reaches the check quoted, so it cannot become an instruction to i
 });
 
 test("the verdict is read the way the card board reads one, and the last one wins", () => {
-  /**
-   * An agent that thinks aloud writes the word before it has decided.
-   * The same rule the stage judge follows, because a person reading
-   * the two should not have to know they differ.
-   */
+  /** Thinking aloud writes the word before deciding, as for the stage judge. */
   assert.equal(readFinalVerdict(null), null);
   assert.equal(readFinalVerdict("I had a look and it seems fine"), null, "no verdict is not a pass");
 

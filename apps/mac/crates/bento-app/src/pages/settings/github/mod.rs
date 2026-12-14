@@ -1,7 +1,7 @@
-//! The GitHub section of Settings: the token that pushes branches and opens pull requests,
-//! whether stage write-ups ride along into them, and who agent commits are attributed to.
-//! The token is one of the saved secrets the Agents section already loads, so it shares that
-//! list, its drafts and its save path.
+//! The GitHub section of Settings: the push token, whether stage write-ups
+//! ride into pull requests, and commit attribution. The token is one of the
+//! saved secrets the Agents section loads, and shares its list, drafts and
+//! save path.
 
 mod fixtures;
 

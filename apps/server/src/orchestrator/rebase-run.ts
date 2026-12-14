@@ -25,10 +25,8 @@ export type StartRebaseResult =
   | { ok: false; status: 400 | 404 | 409 | 402; error: string; code?: string };
 
 /**
- * Starts a follow-up run on the card's work agent: rebase, CI fixes,
- * or anything else that continues the same conversation. The server
- * publishes when the run finishes; the agent never receives push
- * credentials.
+ * Starts a follow-up run (rebase, CI fixes) on the card's work agent. The
+ * server publishes when it finishes.
  */
 export async function startFeatureFollowUpRun(
   ctx: AppContext,
@@ -78,8 +76,8 @@ export async function startFeatureFollowUpRun(
     };
   }
 
-  // Host drivers share a checkout and only see what was last fetched.
-  // Clone drivers clone the base branch themselves.
+  // Host drivers share a checkout and see only what was last fetched. Clone
+  // drivers clone the base branch themselves.
   let driver: SandboxDriver;
   try {
     driver = await driverForProvision(db, ctx, feature.id, startedBy);
@@ -98,8 +96,8 @@ export async function startFeatureFollowUpRun(
     await refreshBaseBranches(repos);
   }
 
-  // A rebase is not a message to the agent held open on this card, so
-  // that agent is let go first; the rebase run continues its session.
+  // A rebase is not a message to the agent held open on this card, so that
+  // agent is released first and the rebase run continues its session.
   await releaseHeldRuns(ctx, feature.id);
   const run = await startRunIfIdle(
     db,
@@ -127,7 +125,6 @@ export async function startFeatureFollowUpRun(
   return { ok: true, run };
 }
 
-/** Starts a rebase run on the card's work agent. */
 export async function startFeatureRebaseRun(
   ctx: AppContext,
   db: Db,
@@ -146,9 +143,8 @@ export async function startFeatureRebaseRun(
 }
 
 /**
- * When publish failed only because the feature branch is not based on
- * the current default branch, start a rebase run instead of leaving
- * the card stuck. Returns the run when one was queued.
+ * Starts a rebase run when publish failed only on ancestry. Returns the run
+ * when queued.
  */
 export async function tryRebaseAfterAncestryPublishFailures(
   ctx: AppContext,
@@ -184,10 +180,8 @@ export interface RecoverAncestryPublishResult {
 }
 
 /**
- * When publish failed because the branch is not based on the current
- * default branch, try a rebase run first. If one cannot be queued,
- * push the branch anyway and open a draft pull request so the work is
- * visible on GitHub even with merge conflicts.
+ * Tries a rebase run after an ancestry publish failure, else pushes anyway
+ * and opens a draft pull request.
  */
 export async function recoverAncestryPublishFailures(
   ctx: AppContext,

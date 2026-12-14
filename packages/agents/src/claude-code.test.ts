@@ -44,11 +44,7 @@ test("claude-code adapter fails on error result", () => {
   assert.equal(outcome.error, "boom");
 });
 
-/**
- * error_during_execution and error_max_turns results arrive with no
- * `result` field at all. The subtype names the failure so the run does
- * not read "no reason reported"; runAgent appends the stderr tail.
- */
+/** error_during_execution and error_max_turns arrive with no `result` field. */
 test("claude-code adapter names a reasonless error result by its subtype", () => {
   const event = claudeCodeAdapter.parseEvent(
     `{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"abc"}`,
@@ -60,11 +56,7 @@ test("claude-code adapter names a reasonless error result by its subtype", () =>
   assert.equal(outcome.error, "Claude Code reported error during execution");
 });
 
-/**
- * Verbatim shape from a live failure: a resume against a conversation
- * the sandbox no longer holds puts the reason in `errors`, not
- * `result`.
- */
+/** A resume of a lost conversation puts the reason in `errors`, not `result`. */
 test("claude-code adapter reads the errors array on error results", () => {
   const event = claudeCodeAdapter.parseEvent(
     `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: 48a12654-2d0e-4e07-a4c5-21960fad25de"],"session_id":"48a12654-2d0e-4e07-a4c5-21960fad25de"}`,
@@ -92,11 +84,7 @@ test("claude-code buildCommand shape", () => {
   assert.ok(cmd.includes("--resume") && cmd.includes("s1"));
 });
 
-/**
- * The stream_event lines below are verbatim from claude 2.1.221 with
- * --include-partial-messages. The field asymmetry is the API's own:
- * text_delta carries `text`, thinking_delta carries `thinking`.
- */
+/** Verbatim from claude 2.1.221 with --include-partial-messages. */
 test("claude-code recognizes partial message fragments and consumes the chatter", () => {
   const text = claudeCodeAdapter.parseDelta?.(
     '{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hello world"}},"session_id":"s"}',
@@ -108,8 +96,6 @@ test("claude-code recognizes partial message fragments and consumes the chatter"
   );
   assert.deepEqual(thinking, { channel: "thinking", text: "The user is asking" });
 
-  // Block boundaries and signatures are streaming chatter: consumed as
-  // empty fragments so they stay out of a failing run's stderr tail.
   assert.deepEqual(
     claudeCodeAdapter.parseDelta?.('{"type":"stream_event","event":{"type":"content_block_stop","index":0},"session_id":"s"}'),
     { channel: "text", text: "" },
@@ -121,7 +107,6 @@ test("claude-code recognizes partial message fragments and consumes the chatter"
     { channel: "text", text: "" },
   );
 
-  // Whole message lines belong to parseEvent, not the fragment path.
   assert.equal(
     claudeCodeAdapter.parseDelta?.('{"type":"assistant","message":{"role":"assistant","content":[]}}'),
     null,
@@ -145,10 +130,7 @@ test("fake adapter round trips through its own parser", () => {
   assert.equal(outcome.sessionId, "fake-session-1");
 });
 
-/**
- * A long Bash call streams tool_progress heartbeats. Left to fall into
- * the stderr tail, they were the whole "reason" a timed out run showed.
- */
+/** tool_progress heartbeats must not fall into the stderr tail. */
 test("claude-code adapter consumes tool_progress heartbeats without a delta or event", () => {
   const line = `{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-16","tool_name":"Bash","parent_tool_use_id":"toolu_1","elapsed_time_seconds":510,"heartbeat":true,"session_id":"s","uuid":"u"}`;
   assert.deepEqual(claudeCodeAdapter.parseDelta?.(line), { channel: "text", text: "" });

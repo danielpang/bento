@@ -49,8 +49,6 @@ export function App({ options }: { options: CliOptions }) {
   const [bootMessage, setBootMessage] = useState("Starting...");
   const [bootError, setBootError] = useState("");
 
-  // Embedded mode brings up the database, orchestrator, and API in this
-  // process before the board can talk to anything.
   useEffect(() => {
     if (options.mode !== "local") return;
     let cancelled = false;
@@ -73,8 +71,7 @@ export function App({ options }: { options: CliOptions }) {
     };
   }, []);
 
-  // Nothing has started, so there is no board to drive: the only key
-  // worth binding is the one that leaves.
+  // Nothing has started, so only quit is bound.
   useInput(
     (input) => {
       if (input === "q") exit();
@@ -102,12 +99,7 @@ export function App({ options }: { options: CliOptions }) {
   return <Console baseUrl={baseUrl} options={options} embedded={embedded} />;
 }
 
-/**
- * The fix for a failure to start, matched on the error the driver
- * threw. Local mode brings up a database and a container runtime, and
- * both fail in ways whose remedy is a flag away but nowhere in the
- * message the underlying tool produced.
- */
+/** The fix for a failure to start, matched on the error the driver threw. */
 function startupRemedy(error: string): string {
   const lower = error.toLowerCase();
   if (lower.includes("docker") || lower.includes("/var/run/docker.sock")) {
@@ -130,11 +122,10 @@ function startupRemedy(error: string): string {
 function describeEvent(event: FeatureEvent, stages: Stage[]): string {
   const name = (id: string | null) => (id ? (stages.find((s) => s.id === id)?.name ?? "removed") : "Backlog");
   if (event.kind === "stage_moved") {
-    // The trigger tells the two null-destination stories apart: a
-    // backward move went to the backlog, a forward one finished.
+    // A null destination is the backlog after a backward move, and finished
+    // after a forward one.
     if (!event.toStageId && event.fromStageId && !event.trigger.endsWith("_back")) {
-      // Off the last stage is finishing it; off an earlier one is a card
-      // marked done with stages left, which finished nothing.
+      // Only a move off the last stage finished the pipeline.
       const last = stages[stages.length - 1];
       return last && event.fromStageId !== last.id
         ? `done from ${name(event.fromStageId)}`
@@ -151,23 +142,15 @@ function triggerLabel(event: FeatureEvent): string {
 }
 
 /**
- * Tools that hold a live session, and what a message means there. pi
- * steers the agent it is in the middle of; Claude Code queues behind
- * the current turn. Anything absent takes messages between runs. The
- * adapters decide this; the list is repeated here because the board
- * has to name it before the message is sent.
+ * Live tools: pi steers the running agent, Claude Code queues behind the
+ * turn. Mirrors the adapters.
  */
 const LIVE_TOOLS: Record<string, "steer" | "queue" | undefined> = {
   pi: "steer",
   "claude-code": "queue",
 };
 
-/**
- * What will happen to the text being typed. Saying it above the field
- * is the difference between taking over and hoping: the same keystroke
- * changes an agent's course, waits a turn, or waits for the run to end,
- * depending only on which tool is working.
- */
+/** What will happen to the text being typed, shown above the field. */
 export function takeoverTitle(cli: string | undefined, active: boolean, name: string): string {
   if (!active) return `Nothing is running. Enter starts ${name} again with your instructions.`;
   switch (LIVE_TOOLS[cli ?? ""]) {
@@ -182,16 +165,12 @@ export function takeoverTitle(cli: string | undefined, active: boolean, name: st
   }
 }
 
-/**
- * The live log line for a tool that prints nothing until it exits.
- * The words live in `quietRunMessage` so the console cannot drift.
- */
+/** For a tool that prints nothing until it exits. Words: `quietRunMessage`. */
 export function quietRunStatus(cli: string | undefined, active: boolean): string | null {
   if (!active || !cli || !hasNoLiveTranscript(cli)) return null;
   return quietRunMessage(modelGuidanceFor(cli)?.label ?? cli);
 }
 
-/** The requirements standing between this card and the next stage. */
 function describeGateWait(gate: GateState, profiles: AgentProfile[]): string {
   const failed = gate.checks.filter((check) => check.status === "failed");
   const outstanding = failed.length > 0 ? failed : gate.checks.filter((check) => check.status === "pending");
@@ -211,14 +190,14 @@ export function Console({
   embedded: EmbeddedHandle | null;
 }) {
   const { exit } = useApp();
-  // Keyboard input needs a TTY. Without one (piped output, CI) the board
-  // still renders and refreshes; it just cannot be driven by keys.
+  // Keyboard input needs a TTY. Without one the board still renders and
+  // refreshes.
   const { isRawModeSupported } = useStdin();
   const [tokens] = useState(() => new FileTokenStore(baseUrl));
   const [client] = useState(() => new BentoClient({ baseUrl, tokens }));
   const [screen, setScreen] = useState<Screen>("loading");
-  // The bundled snapshot answers until the server's list arrives. The
-  // stamp forces the picker to redraw once that list is installed.
+  // The bundled snapshot answers until the server's list arrives. The epoch
+  // forces the picker to redraw then.
   const [catalogEpoch, setCatalogEpoch] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -250,28 +229,24 @@ export function Console({
   const [features, setFeatures] = useState<Feature[]>([]);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [runStatus, setRunStatus] = useState<Record<string, string | undefined>>({});
-  // By id, not index: a board event can move a card between lanes, and
-  // lanes would silently move the highlight to a different card.
+  // By id, not index: a board event can move a card between lanes.
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [history, setHistory] = useState<FeatureEvent[]>([]);
   const [setupHint, setSetupHint] = useState("");
   const [notice, setNotice] = useState("");
   const [offline, setOffline] = useState(false);
 
-  // Notices expire: "Approved X" from an hour ago reads as new news.
-  // Standing conditions (no projects, no agents) are re-set by every
-  // periodic refresh, so they survive the expiry without special cases.
+  // Notices expire. Standing conditions (no projects, no agents) are set
+  // again by every periodic refresh.
   useEffect(() => {
     if (!notice) return;
-    // The sign in screen's notice says why that screen is up at all,
-    // so it lasts as long as the screen does.
+    // The sign in screen's notice lasts as long as the screen does.
     if (screen === "login") return;
     const timer = setTimeout(() => setNotice(""), 6000);
     return () => clearTimeout(timer);
   }, [notice, screen]);
   const [runnerStatus, setRunnerStatus] = useState("Waiting for work");
-  // A second D confirms. One press that removed a card (and its
-  // sandbox) would be the wrong moment to learn there is no undo.
+  // A second D confirms: deleting a card and its sandbox has no undo.
   const mutationPending = useRef(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<Feature | null>(null);
@@ -293,17 +268,15 @@ export function Console({
     }
   }, [workbench]);
 
-  // Where to land once the server is reachable and, in multi mode,
-  // signed in: the board normally, the credentials wizard for `setup`.
+  // Where to land once connected and signed in: the board, or the credentials
+  // wizard for `setup`.
   const landing: Screen = options.command === "setup" ? "setup" : "board";
 
-  /** Leaving, with the embedded stack stopped first when there is one. */
   const quit = () => {
     void embedded?.stop().finally(() => exit());
     if (!embedded) exit();
   };
 
-  // Local mode needs no sign in; multi mode requires a stored token.
   const connect = async () => {
     try {
       setConnectionFailed(false);
@@ -323,8 +296,8 @@ export function Console({
         setNotice("Your session expired. Sign in again.");
         return;
       }
-      // A wrong server URL often returns an entire HTML page. Keep response
-      // bodies out of the connection screen and show an actionable message.
+      // A wrong server URL often returns a whole HTML page. Keep response
+      // bodies off the connection screen.
       setConnectionFailed(true);
     }
   };
@@ -358,9 +331,8 @@ export function Console({
       client.getPipeline(project.id),
       client.listFeatures(project.id),
       client.listProfiles(),
-      // Every card's run, not only the selected one's. Replaced whole
-      // rather than merged, so a run that ended stops being reported
-      // as running the moment the board next refreshes.
+      // Every card's run, replaced whole rather than merged, so an ended run
+      // stops reading as running.
       client.getRunStatuses(project.id).catch(() => ({})),
     ]);
     if (serial !== refreshSerial.current || projectRef.current !== project.id) return;
@@ -369,9 +341,8 @@ export function Console({
     setProfiles(profileRows);
     setRunStatus(statuses);
 
-    // A board with no agent cannot run anything, and the reason is not
-    // visible from the cards, so say it here rather than let a person
-    // press start and watch nothing happen.
+    // A board with no agent cannot run anything, and the cards do not show
+    // why.
     if (profileRows.length === 0) {
       setSetupHint("No coding agents yet. Press comma to choose a tool and model.");
     } else if (!pipeline.stages.some((stage) => stage.defaultAgentProfileId)) {
@@ -382,8 +353,8 @@ export function Console({
   };
 
   const onRefreshError = (err: unknown) => {
-    // An expired token is a login problem, not an outage; anything else
-    // is said as an outage instead of freezing the board silently.
+    // An expired token is a login problem; anything else is reported as an
+    // outage.
     if (err instanceof ApiError && err.status === 401) {
       setScreen("login");
       setNotice("Your session expired. Sign in again.");
@@ -425,8 +396,7 @@ export function Console({
     };
   }, [client, projectId, screen]);
 
-  // In runner mode this machine executes the agent runs the server holds
-  // for it, so the board is shared but the containers are local.
+  // In runner mode this machine executes the runs the server holds for it.
   useEffect(() => {
     if (options.mode !== "runner" || (screen !== "board" && screen !== "setup")) return;
     const runner = new LocalRunner({
@@ -484,8 +454,7 @@ export function Console({
     },
   });
 
-  // Said out loud, and the id written back, so the selection is a card
-  // that exists rather than one the board is quietly pretending about.
+  // The id is written back, so the selection is always a card that exists.
   useEffect(() => {
     if (!selectedFeatureId || features.some((f) => f.id === selectedFeatureId)) return;
     setSelectedFeatureId(current?.id ?? null);
@@ -501,10 +470,8 @@ export function Console({
   const canResolveConflicts = hasConflicts && current?.status !== "done" && current?.status !== "cancelled";
 
   /**
-   * Merge state on its own cadence: when the selected card changes, and
-   * again when a run settles. The board refresh must not ask GitHub;
-   * that is a round trip per pull request per viewer. No pull requests
-   * answers [] without a GitHub call.
+   * Merge state is fetched on selection and when a run settles, never on the
+   * board refresh: it costs a GitHub call per pull request.
    */
   useEffect(() => {
     if (!current) {
@@ -534,7 +501,6 @@ export function Console({
     setDeleteConfirm(null);
   }, [current?.id]);
 
-  // Read the selected card's run state for board actions. Conversation owns transcript streaming.
   useEffect(() => {
     if (!current || screen !== "board" || workbench) return;
     let cancelled = false;
@@ -548,7 +514,6 @@ export function Console({
       const detail = await client.getFeature(current.id);
       if (cancelled) return;
       setCardRuns(detail.runs);
-      // The server sends runs newest first.
       const latest = detail.runs[0];
       if (cancelled) return;
       if (!latest) {
@@ -587,8 +552,7 @@ export function Console({
   });
 
   const handleInput = (input: string, key: Partial<import("ink").Key> = {}) => {
-    // The connection screen has no board to drive, and leaving is the
-    // only thing it can offer.
+    // The connection screen binds only quit.
     if (connectionFailed) {
       if (input === "q") quit();
       if (input === "r") void connect();
@@ -816,8 +780,6 @@ export function Console({
         selectedProjectId={projectId ?? options.project}
         serverMode={serverMode}
         onSection={setWorkbench}
-        // Setup is a screen, not a program: everything it configures is
-        // for the board, which is already running behind it.
         onDone={() => setScreen("board")}
       />
     );
@@ -957,11 +919,8 @@ export function Console({
           {terminalText(notice)}
         </Text>
       )}
-      {/*
-        Two lines, grouped by what they do. One line of every key ran
-        past eighty columns and wrapped mid-word, which is where the
-        shift on reject was getting lost.
-      */}
+      {/* Two lines, grouped by purpose: one line of every key wraps past
+          eighty columns. */}
       {isRawModeSupported ? (
         <Box flexDirection="column">
           <Text color="gray" wrap="truncate-end">

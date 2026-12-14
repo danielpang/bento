@@ -1,4 +1,4 @@
-//! Agents: the profiles themselves, the tools and models they can pair, this machine's
+//! Agents: profiles, the tools and models they can pair, this machine's
 //! Claude login, and personal subscription connections.
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +7,6 @@ use crate::client::{Client, encode};
 use crate::error::Result;
 use crate::types::AgentProfile;
 
-/// A coding agent the server knows, and whether its sandbox has it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTool {
@@ -37,8 +36,8 @@ pub struct CatalogProvider {
     pub models: Vec<CatalogModel>,
 }
 
-/// `/api/catalog/models/:cli`: one tool's models, from its own CLI on a local server (`source`
-/// "cli"), else the catalog's providers for it.
+/// `/api/catalog/models/:cli`: one tool's models, from its own CLI on a local
+/// server (`source` "cli"), else the catalog's.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AgentModels {
     pub source: String,
@@ -68,8 +67,8 @@ pub struct ClaudeLogin {
     pub email: Option<String>,
 }
 
-/// `GET /api/settings`: the machine the server runs on. A shared server says "multi" and
-/// nothing else.
+/// `GET /api/settings`: the machine the server runs on. A shared server says
+/// only "multi".
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineSettings {
@@ -100,8 +99,8 @@ pub struct AgentAccounts {
     pub accounts: Vec<AgentAccount>,
 }
 
-/// A login in progress. Claude hands back a code to paste; ChatGPT shows a user code
-/// and is polled until approved.
+/// A login in progress. Claude hands back a code to paste. ChatGPT shows a
+/// user code and is polled until approved.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountLogin {

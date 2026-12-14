@@ -178,7 +178,7 @@ export function AgentEditor({
     title = "Choose harness";
     choices = MODEL_GUIDANCE.map((tool) =>
       choice(tool.cli, `${tool.label}${tool.cli === draft.cli ? " (current)" : ""}`, () => {
-        // Changing harness starts at its default model. Other draft fields stay intact.
+        // A new harness starts at its default model. Other draft fields stay.
         setDraft({
           ...draft,
           cli: tool.cli as AgentCli,

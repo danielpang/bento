@@ -3,20 +3,12 @@ import type { AskQuestion, LiveAsk } from "@bento/agents";
 import { runQuestions, type Db } from "@bento/db";
 
 /**
- * Questions an agent asked a person, over the run_questions table.
- *
- * The lifecycle mirrors a card's messages. The process holding the run
- * records a question as it arrives (pending). A person answers it
- * through the route, which validates the choice against what was asked
- * and stores the exact answer the agent will read (answered), then
- * nudges the holder. The holder claims answered rows, writes each into
- * the agent, and marks it delivered. A question the agent stops waiting
- * for (an interrupt, or its run ended) is withdrawn, and its card goes
- * away. Claims take FOR UPDATE SKIP LOCKED, so two doors pumping the
- * same run never write one answer twice.
+ * Questions an agent asked a person, over run_questions: pending, answered by
+ * the route (which nudges the holder), delivered once the holder writes it
+ * into the agent, or withdrawn. Claims take FOR UPDATE SKIP LOCKED, so two
+ * pumps never write one answer twice.
  */
 
-/** What the console shows for a question waiting on a person. */
 export interface OpenQuestion {
   id: string;
   runId: string;
@@ -24,10 +16,9 @@ export interface OpenQuestion {
   createdAt: Date;
 }
 
-/** One question's choice, as the console sends it. */
 export interface QuestionChoice {
   question: string;
-  /** Labels of the options picked. One at most for a single choice question. */
+  /** Labels of the options picked. At most one for a single choice question. */
   selected: string[];
   /** Free text in place of, or beside, the options. */
   other?: string | undefined;
@@ -36,9 +27,8 @@ export interface QuestionChoice {
 export const MAX_OTHER_ANSWER_CHARS = 2000;
 
 /**
- * Records a question the agent is now blocked on. Idempotent on the
- * agent's request id, so a request seen again after a reattach is one
- * row. Returns the row's id, or null when it was already recorded.
+ * Records a question the agent is blocked on. Idempotent on the agent's
+ * request id. Null when already recorded.
  */
 export async function recordQuestion(db: Db, runId: string, ask: LiveAsk): Promise<string | null> {
   const [row] = await db
@@ -49,7 +39,6 @@ export async function recordQuestion(db: Db, runId: string, ask: LiveAsk): Promi
   return row?.id ?? null;
 }
 
-/** The run's questions still waiting on a person, oldest first. */
 export async function openQuestions(db: Db, runId: string): Promise<OpenQuestion[]> {
   return db
     .select({ id: runQuestions.id, runId: runQuestions.runId, questions: runQuestions.questions, createdAt: runQuestions.createdAt })
@@ -59,13 +48,9 @@ export async function openQuestions(db: Db, runId: string): Promise<OpenQuestion
 }
 
 /**
- * Turns a person's choices into the answers the agent reads, or says
- * what is wrong with them. Every question needs an answer; a single
- * choice question takes exactly one (an option or the free text); a
- * multiple choice one takes at least one. Options are matched by label,
- * so nothing the agent did not offer can be selected, and the answer is
- * the labels in the order they were offered, comma separated, as
- * AskUserQuestion expects, with the free text last.
+ * Turns a person's choices into the answers the agent reads, or says what is
+ * wrong. Options match by label. The answer is the labels in offered order,
+ * comma separated, free text last, as AskUserQuestion expects.
  */
 export function answersFor(
   questions: AskQuestion[],
@@ -91,11 +76,7 @@ export function answersFor(
   return { answers };
 }
 
-/**
- * Stores a person's answer, if the question is still waiting. False when
- * it is not: answered already, or withdrawn because the agent stopped
- * waiting. The caller then nudges whichever process holds the run.
- */
+/** Stores a person's answer. False when the question is no longer waiting. */
 export async function storeAnswer(
   db: Db,
   questionId: string,
@@ -110,7 +91,6 @@ export async function storeAnswer(
   return updated.length > 0;
 }
 
-/** An answered question the holder has yet to write into the agent. */
 export interface ClaimedAnswer {
   id: string;
   ask: LiveAsk;
@@ -118,10 +98,8 @@ export interface ClaimedAnswer {
 }
 
 /**
- * Takes the run's answered questions for writing, oldest answer first,
- * and marks them delivered in the same statement, so two pumps on one
- * run never write one answer twice. A write that then fails (the
- * process lost its stdin) puts them back with requeueAnswers.
+ * Claims the run's answered questions and marks them delivered in one
+ * statement. A failed write puts them back with requeueAnswers.
  */
 export async function claimAnswers(db: Db, runId: string): Promise<ClaimedAnswer[]> {
   const result = await db.execute(sql`
@@ -141,7 +119,6 @@ export async function claimAnswers(db: Db, runId: string): Promise<ClaimedAnswer
     .map((row) => ({ id: row.id, ask: { id: row.request_id, questions: row.questions, input: row.input }, answers: row.answers }));
 }
 
-/** Answers that were claimed but could not be written, back to answered for the next pump. */
 export async function requeueAnswers(db: Db, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await db
@@ -150,12 +127,7 @@ export async function requeueAnswers(db: Db, ids: string[]): Promise<void> {
     .where(and(inArray(runQuestions.id, ids), eq(runQuestions.status, "delivered")));
 }
 
-/**
- * The agent stopped waiting: for the named requests (it withdrew them),
- * or for every question the run still had open (its run ended). An
- * answer stored but never written is withdrawn too: there is no process
- * left to take it.
- */
+/** Withdraws the named requests, or every open question when the run ended. */
 export async function withdrawQuestions(db: Db, runId: string, requestIds?: string[]): Promise<void> {
   if (requestIds && requestIds.length === 0) return;
   await db

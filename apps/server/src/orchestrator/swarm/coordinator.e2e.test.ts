@@ -36,14 +36,7 @@ import { performTaskStartOver } from "./start-over.js";
 import { requeueUndeliveredNodeMessages } from "./node-messages.js";
 import { MAX_USAGE_LIMIT_WAITS } from "../usage-limit.js";
 
-/**
- * The coordinator, against a real database and a stubbed run starter.
- *
- * The arithmetic and the ordering are what is worth pinning here, so
- * the runs are stubbed: whether an agent actually starts is
- * startRunIfIdle's own test, and driving a sandbox to prove that a
- * group's cost is the sum of its children's would prove nothing extra.
- */
+/** The coordinator against a real database, with a stubbed run starter. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_coordinator_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -75,8 +68,7 @@ before(async () => {
     `insert into projects (id,owner_id,organization_id,name,default_branch) values ($1,'u1',null,'P','main')`,
     [PROJECT],
   );
-  // A tick will not start a planner, a worker, or a resolver on a
-  // project with no checkout. These tests are about that start.
+  // A tick starts nothing on a project with no checkout.
   await pool.query(
     `insert into repositories (project_id,name,local_path,position) values ($1,'app','/tmp/app',0)`,
     [PROJECT],
@@ -96,24 +88,15 @@ before(async () => {
     pool,
     bus,
     userId: "u1",
-    /**
-     * The queue, recorded rather than stubbed away.
-     *
-     * A run row is not a run: startRunIfIdle writes it queued, and only
-     * a `run.execute` job makes anything pick it up. These tests used to
-     * assert the row alone, which is exactly why a coordinator that
-     * never queued anything passed them while every swarm it started
-     * deadlocked.
-     */
+    /** Recorded, not stubbed: a run starts only once a `run.execute` job names it. */
     boss: {
       send: async (queue: string, data: unknown) => {
         queued.push({ queue, data: data as { runId?: string } });
         return "job";
       },
       notifyWorker: (id: string) => notified.push(id),
-      // The tick registers the landing worker lazily, the way it
-      // registers its own: a stub that cannot be worked would make
-      // every tick that promotes a landing throw.
+      // The tick registers the landing worker lazily, so the stub is
+      // workable.
       work: async () => "worker",
       offWork: async () => {},
       createQueue: async () => {},
@@ -136,7 +119,6 @@ beforeEach(async () => {
   notified.length = 0;
 });
 
-/** The runs this tick actually handed to the `run.execute` workers. */
 const queuedRunIds = () =>
   queued.filter((job) => job.queue === "run.execute").map((job) => job.data.runId);
 
@@ -199,12 +181,7 @@ async function makeTask(
   return task!;
 }
 
-/**
- * A leaf the planner accepted, waiting for its landing: still working,
- * told, and accepted. A merge queue row stands only while its leaf is
- * that (see landingStillWanted), so a fixture with a "done" leaf in the
- * queue now reads as a person having finished it.
- */
+/** An accepted leaf waiting for its landing (see landingStillWanted). */
 const ACCEPTED = { accepted: true, plannerToldAt: "2026-01-01T00:00:00.000Z" };
 
 const read = async (taskId: string) =>
@@ -212,22 +189,18 @@ const read = async (taskId: string) =>
 const readSwarm = async (swarmId: string) =>
   (await db.select().from(swarms).where(eq(swarms.id, swarmId)))[0]!;
 
-/* ---------------------------------------------------------------- */
-
 test("a plan node's status is a summary of its children", () => {
   assert.equal(rollUpStatus("open", ["done", "done"]), "done");
   assert.equal(rollUpStatus("open", ["done", "working"]), "working");
   assert.equal(rollUpStatus("open", ["failed", "done"]), "failed");
-  // A failure below a node that is still working is not the node's
-  // outcome yet: something is moving, so the node is working.
+  // A failure under a node still working is not that node's outcome yet.
   assert.equal(rollUpStatus("open", ["failed", "working"]), "working");
   // A landed branch is not finished with until the planner says so.
   assert.equal(rollUpStatus("open", ["landed", "done"]), "working");
   assert.equal(rollUpStatus("open", ["blocked", "open"]), "blocked");
   assert.equal(rollUpStatus("open", ["open", "open"]), "open");
   assert.equal(rollUpStatus("open", ["assigned", "open"]), "working");
-  // Cancelled children are left out entirely, so a node whose only
-  // live child finished reads as done.
+  // Cancelled children are left out of the rollup.
   assert.equal(rollUpStatus("open", ["cancelled", "done"]), "done");
   assert.equal(rollUpStatus("working", ["cancelled", "cancelled"]), "cancelled");
   // A node with no children keeps whatever it has: nothing to summarize.
@@ -246,23 +219,14 @@ test("the states a person owns are never recomputed from the tree", () => {
   assert.equal(swarmStatusFrom("running", []), "running");
 });
 
-/**
- * Who owns the cost rollup.
- *
- * A row's three figures are the charges recorded against that one
- * task, and the subtree sum is derived from them by whoever is drawing
- * the subtree. This tick used to write the children's sum onto the
- * group row instead, which the console then added the children into a
- * second time, and which threw away any charge the group itself had.
- */
+/** A row holds its own task's charges. The subtree sum is never stored. */
 test("a node keeps its own charges, and the swarm's spend is not the tree's sum", async () => {
   const swarm = await makeSwarm();
   const group = await makeTask(swarm.id, {
     nodeType: "plan",
     title: "G",
     status: "open",
-    // A charge of the group's own: what a sub planner's turn on it
-    // costs. It is a figure the rollup must not overwrite or drop.
+    // The group's own charge, which the rollup must not overwrite or drop.
     costMeasuredUsd: "0.40",
   });
   await makeTask(swarm.id, {
@@ -291,17 +255,7 @@ test("a node keeps its own charges, and the swarm's spend is not the tree's sum"
   assert.equal(Number(rolled.costAssumedUsd), 0);
   assert.equal(rolled.status, "done", "both children finished, so the group did");
 
-  /*
-   * And the swarm's own spend is untouched by any of that.
-   *
-   * It used to be written here as the sum of the tree, which is a
-   * smaller number than the bill: a planner turn and a merge queue
-   * resolver hang off no node at all, and a budget checked against a
-   * total that leaves out the two most expensive roles in a swarm is a
-   * budget that never refuses anything. The ledger adds each run's
-   * charge to these columns as the run ends, so the tick recomputing
-   * them from the tree would erase every charge that has no node.
-   */
+  /* The ledger owns the swarm's spend: some charges have no node. */
   const after = await readSwarm(swarm.id);
   assert.equal(Number(after.spentMeasuredUsd), 0, "the tick does not write the swarm's spend; the ledger does");
   assert.equal(Number(after.spentEstimatedUsd), 0);
@@ -310,14 +264,7 @@ test("a node keeps its own charges, and the swarm's spend is not the tree's sum"
   assert.equal(result.status, "done");
 });
 
-/**
- * The charge that proves who owns the swarm's total.
- *
- * A planner's turn belongs to the swarm and to no node in it, so it is
- * the whole difference between the two possible owners: read off the
- * tree it is invisible, and the budget would be checked against a
- * figure missing the role that usually costs the most.
- */
+/** A planner's charge belongs to the swarm and to no node. */
 test("a planner's charge reaches the swarm even though it hangs off no node", async () => {
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, { title: "one", status: "done" });
@@ -424,7 +371,6 @@ test("the planner is not woken while one is already running", async () => {
   const [sent] = await db.select().from(swarmMessages).where(eq(swarmMessages.swarmId, swarm.id));
   assert.equal(sent!.status, "sent");
   assert.equal(sent!.runId, delivered.plannerRunId);
-  // The row is queued; only the job makes anything run it.
   assert.deepEqual(queuedRunIds(), [delivered.plannerRunId], "the planner was handed to the run workers");
 
   // Folded once: a third tick has nothing left to tell it.
@@ -434,16 +380,7 @@ test("the planner is not woken while one is already running", async () => {
   assert.equal((await read(task.id)).status, "done");
 });
 
-/**
- * A failed swarm keeps its machine.
- *
- * The swarm's branch has never been pushed, so its machine is the only
- * copy of every leaf that landed, and a failed swarm is the one a
- * person picks up again by retrying a leaf or a landing. Production
- * reaped it the moment the planner finished, and the landing retry
- * that followed found no swarm branch to land onto. Archiving or
- * deleting the swarm is what reaps it.
- */
+/** A failed swarm keeps its machine for a retry. Archive or delete reaps it. */
 test("a failed swarm does not reap its sandbox, during the planner's run or after it", async () => {
   const swarm = await makeSwarm({ status: "running" });
   await makeTask(swarm.id, { title: "broken", status: "failed", report: "it broke" });
@@ -489,14 +426,7 @@ test("everything waiting for the planner arrives as one wake, not one each", asy
   assert.ok(result?.plannerRunId);
 });
 
-/**
- * The wake is about leaves.
- *
- * A group's status is this tick's own rollup of the children it is
- * telling the planner about in the same message, so folding the group
- * in spends a turn on a node the planner cannot work, and stamps
- * plannerToldAt on a row that will never report.
- */
+/** The wake carries leaves only: a group's status is this tick's own rollup. */
 test("the planner hears about the leaves that ended, not the groups rolled up around them", async () => {
   const swarm = await makeSwarm();
   const group = await makeTask(swarm.id, { nodeType: "plan", title: "Checkout group" });
@@ -532,9 +462,6 @@ test("workers spawn up to the ceiling, and a plan limit stops the loop on the le
   const second = await makeTask(swarm.id, { title: "second", status: "assigned", position: 1 });
   const third = await makeTask(swarm.id, { title: "third", status: "assigned", position: 2 });
 
-  // The first starts; the second is refused for compute; the third is
-  // never asked about, because there is no reason to think it would go
-  // any better.
   const deps = starter([
     "run",
     { outOfCompute: "This team has used its agent hours for the month.", cap: "plan" },
@@ -548,21 +475,13 @@ test("workers spawn up to the ceiling, and a plan limit stops the loop on the le
   const started = await read(first.id);
   assert.equal(started.status, "working");
   assert.equal(started.assignedRunId, result!.workerRunIds[0]);
-  /*
-   * The point of the spawn: a `run.execute` job naming that run. A row
-   * without one stays queued forever, and because queued counts as
-   * active the next tick reads the swarm as busy and the swarm stops
-   * for good. The workers poll every thirty seconds, so the nudge is
-   * what makes it start now rather than then.
-   */
+  /* Without a `run.execute` job the row stays queued and stalls the swarm. */
   assert.deepEqual(queuedRunIds(), [result!.workerRunIds[0]], "the spawned worker was queued");
   assert.deepEqual(notified, ["worker-1"], "and this process's workers were woken");
 
   const refused = await read(second.id);
   assert.equal(refused.status, "assigned", "a refused leaf keeps its place in the queue");
-  // Which ceiling, not just that there was one: agent hours come back
-  // on their own, and a dollar budget waits for a person, so the two
-  // are different sentences and different next steps on the board.
+  // Which ceiling: hours come back on their own, a budget waits for a person.
   assert.equal(refused.attention, "plan_limit", "and says on the board which ceiling it is waiting on");
   assert.equal(
     (refused.flags as { spawnRefusal?: string }).spawnRefusal,
@@ -570,8 +489,7 @@ test("workers spawn up to the ceiling, and a plan limit stops the loop on the le
   );
 
   assert.equal((await read(third.id)).attention, null, "the leaf behind it is untouched");
-  // A refusal is not a failed tick: pg-boss retrying into the same
-  // refusal would say nothing new and would keep saying it.
+  // A refusal is not a failed tick, so pg-boss does not retry into it.
   assert.equal((await readSwarm(swarm.id)).status, "blocked", "attention holds the swarm's headline");
 });
 
@@ -645,15 +563,7 @@ test("a finished plan node does not finish the swarm while a dependent check is 
   assert.equal((await readSwarm(swarm.id)).status, "running");
 });
 
-/**
- * "Busy" is two different answers, and only one of them is about the
- * swarm.
- *
- * A leaf that already has a run on it says nothing about its siblings;
- * a swarm at its worker ceiling says there is no room for any of them.
- * While both were the word "busy", one leaf in the first state stopped
- * the tick, and every other ready leaf waited for the next one.
- */
+/** "Busy" on one leaf must not stop the walk. Only the worker ceiling does. */
 test("a leaf that already has an agent does not hold up the leaves behind it", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const first = await makeTask(swarm.id, { title: "first", status: "assigned", position: 0 });
@@ -694,11 +604,6 @@ test("no worker is spawned before somebody starts the swarm", async () => {
   assert.deepEqual(queuedRunIds(), [], "and nothing was queued");
 });
 
-/**
- * The rule the two assertions above are instances of, said once
- * against the rows: every run this swarm has that is waiting to start
- * was handed to the `run.execute` workers by the tick that started it.
- */
 test("every run a tick starts is queued for the executor, and none is left sitting", async () => {
   const swarm = await makeSwarm({ status: "running" });
   await makeTask(swarm.id, { title: "first", status: "assigned", position: 0 });
@@ -791,18 +696,13 @@ test("a conflict whose resolver has finished is tried again, rather than holding
   const landed: string[] = [];
   const deps = { ...starter(), startLanding: async (_tx: unknown, id: string) => void landed.push(id) };
 
-  // While the resolver works, nothing moves: the queue is held on
-  // purpose, because the branch it is holding has not been reconciled.
+  // The queue is held while the resolver works on the unreconciled branch.
   await tickSwarm(ctx, swarm.id, deps as unknown as SwarmTickDeps);
   assert.deepEqual(landed, []);
   const held = await db.select().from(swarmLandings).where(eq(swarmLandings.id, landing!.id));
   assert.equal(held[0]!.status, "conflicted");
 
-  /**
-   * And once it ends, the row goes back to the queue. Without this the
-   * swarm's first conflict is the last thing it ever does: the row
-   * holds everything behind it and nothing anywhere moves it.
-   */
+  /** The row goes back to the queue, or the conflict holds it for good. */
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, resolver!.id));
   const result = await tickSwarm(ctx, swarm.id, deps as unknown as SwarmTickDeps);
   assert.deepEqual(landed, [landing!.id], "the reconciled branch is tried again");
@@ -814,23 +714,9 @@ test("a conflict whose resolver has finished is tried again, rather than holding
 });
 
 test("a conflict with nobody on it has an agent put on it, every pass until one is", async () => {
-  /**
-   * The state a swarm's queue used to end in.
-   *
-   * A conflict holds the queue on purpose, and the row is marked
-   * conflicted before a resolver is started because a resolver refuses
-   * to start with no conflict waiting. So the start can fail: a team at
-   * its plan limit is the routine way, and busy is another. The row
-   * then said "conflicted" with no resolver named, this step skipped it
-   * (`if (!landing.resolverRunId) continue`) and returned nothing while
-   * any conflict stood, and nothing else in the swarm moves a
-   * conflicted row. One conflict and the swarm's whole queue was over,
-   * with cancelling the swarm the only way out.
-   */
+  /** A resolver's start can be refused. The conflict must then be asked again. */
   const swarm = await makeSwarm({ status: "running" });
-  // Told about already, the way a leaf whose branch the planner
-  // accepted always has been, so the only run either pass could start
-  // is the resolver.
+  // Already told, so the only run either pass could start is the resolver.
   const stuck = await makeTask(swarm.id, {
     title: "stuck",
     status: "working",
@@ -870,13 +756,7 @@ test("a conflict with nobody on it has an agent put on it, every pass until one 
 });
 
 test("a conflict nothing could ever resolve fails the leaf and lets the queue move", async () => {
-  /**
-   * The other half. A swarm with no worker agent has
-   * nothing that could be put on a conflict, this pass or any other, so
-   * asking again for ever would be the same wedge one step along. The
-   * leaf fails with a sentence a person can act on, which frees the
-   * queue and puts the leaf in front of the planner.
-   */
+  /** No worker agent means no resolver, ever: the leaf fails and frees the queue. */
   const swarm = await makeSwarm({ status: "running", workerProfileId: null });
   const stuck = await makeTask(swarm.id, { title: "stuck", status: "working", report: "did it", position: 0, flags: ACCEPTED });
   const waiting = await makeTask(swarm.id, { title: "waiting", status: "working", report: "r", position: 1, flags: ACCEPTED });
@@ -910,14 +790,7 @@ test("a conflict nothing could ever resolve fails the leaf and lets the queue mo
 });
 
 test("a promotion whose job could not be sent gives the claim back", async () => {
-  /**
-   * A row that says "landing" with no job behind it is the one state
-   * the queue cannot leave on its own: the partial unique index refuses
-   * every other landing in that swarm, this tick is retried and
-   * deliberately does not re-enqueue a landing already in flight,
-   * nothing sweeps a claimed row, and the boot time sweep is the next
-   * restart. So a send that throws puts the row back.
-   */
+  /** A send that throws puts the row back: nothing else frees a "landing" row. */
   const swarm = await makeSwarm({ status: "running" });
   const done = await makeTask(swarm.id, { title: "ready to land", status: "working", report: "r", flags: ACCEPTED });
   const [landing] = await db
@@ -989,11 +862,8 @@ test("status changes are announced on the project's board, after the writes", as
   assert.equal((await read(leaf.id)).status, "done");
 });
 
-/* ------------------------------------------------------------------ *
- * A worker that stopped, and what the planner is told about it.
- * ------------------------------------------------------------------ */
+/* A worker that stopped, and what the planner is told about it. */
 
-/** A run row on a leaf, in whatever state the case needs. */
 async function runOn(
   swarmId: string,
   taskId: string,
@@ -1033,11 +903,7 @@ test("a leaf whose worker stopped without reporting fails, rather than waiting f
 const NO_MACHINE = `sandbox provisioning failed: ${SANDBOX_UNAVAILABLE_MESSAGE}`;
 
 test("a leaf whose machine could not be made is started again, without waking the planner", async () => {
-  /**
-   * Every worker of one swarm died this way on October 8th, at the
-   * checkout, and each death was a planner turn spent on "try again".
-   * A machine that was never made is not a worker that stopped.
-   */
+  /** A machine that was never made is not a worker that stopped. */
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "no machine", status: "working" });
   const dead = await runOn(swarm.id, leaf.id, "failed", NO_MACHINE);
@@ -1140,11 +1006,7 @@ const RESET = new Date("2026-10-15T19:30:00Z");
 const at = (iso: string) => () => new Date(iso);
 
 test("a worker stopped by its usage limit waits in the queue, and the swarm pauses until the reset", async () => {
-  /**
-   * A swarm on October 15th: every agent hit the limit, the planner was
-   * started nine times in two minutes, the leaves were handed on as
-   * failures, and nothing moved after the reset until a person wrote.
-   */
+  /** A usage limit pauses the swarm: no planner restarts, no failed leaves. */
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "limited", status: "working" });
   const dead = await runOn(swarm.id, leaf.id, "failed", LIMITED);
@@ -1339,7 +1201,6 @@ test("a run whose agent never started gives back the node messages its prompt to
   assert.equal((await byId(heard!.id)).status, "delivered", "an agent that started had it in its prompt");
 });
 
-/** A planner run the executor finished, as its row reads afterwards. */
 async function plannerRun(
   swarmId: string,
   status: (typeof agentRuns.$inferInsert)["status"],
@@ -1353,12 +1214,7 @@ async function plannerRun(
 }
 
 test("a planner whose machine could not be made is started again with the same prompt", async () => {
-  /**
-   * The first planner run after a deploy on October 8th died at the
-   * checkout with its exec socket, and the swarm sat in planning until
-   * a person pressed retry. A wake dies the same way: its news is
-   * latched as told, and nobody would ever tell the planner again.
-   */
+  /** A planner whose sandbox died before it started is started again. */
   const planning = await makeSwarm({ status: "planning" });
   await plannerRun(planning.id, "failed", { error: NO_MACHINE, startedBy: "u1" });
   let deps = starter();
@@ -1427,15 +1283,7 @@ test("a successful worker's final message reaches the planner when it missed rep
 });
 
 test("a leaf failed for a worker that stopped is news to the planner, even once", async () => {
-  /**
-   * The latch, and why it is not a caller's to remember.
-   *
-   * plannerToldAt is set once per leaf, when its news is folded into a
-   * wake, and the wake's query requires it empty. A leaf failed without
-   * it being cleared is therefore filtered out of every wake there will
-   * ever be: this leaf had already been through the planner once, and
-   * the second time it fails nothing tells anybody.
-   */
+  /** A leaf failing again needs plannerToldAt cleared, or no wake carries it. */
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, {
     title: "abandoned twice",
@@ -1475,12 +1323,7 @@ test("a leaf that reported wakes the planner, and only once its worker has finis
   const leaf = await makeTask(swarm.id, { title: "reported", status: "working", report: "did the thing" });
   const run = await runOn(swarm.id, leaf.id, "running");
 
-  /**
-   * report is a tool call, not the end of a turn: the worker can go on
-   * committing after it. A planner woken now could accept the leaf, and
-   * the merge queue would land the branch half way through the last
-   * commit.
-   */
+  /** report is a tool call, not the end of a turn: the wake waits for the run. */
   const early = await tickSwarm(ctx, swarm.id, starter());
   assert.equal(early?.plannerRunId, null, "nothing is told while the worker is still running");
   assert.equal((await read(leaf.id)).status, "working", "and the leaf is not failed for having reported");
@@ -1500,12 +1343,7 @@ test("a leaf that reported wakes the planner, and only once its worker has finis
 });
 
 test("a report handed to a planner that never finished its turn is handed to the next one", async () => {
-  /**
-   * The case that found this: a planner stranded in its sandbox was
-   * handed a leaf's report, the latch was set, the run was then closed,
-   * and every later tick read the leaf as told. The leaf sat "working"
-   * with its report and the swarm never moved again.
-   */
+  /** A planner closed after a handover must not leave the leaf latched as told. */
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, { title: "reported", status: "working", report: "commit 60db246" });
 
@@ -1526,7 +1364,6 @@ test("a report handed to a planner that never finished its turn is handed to the
   const midTurn = await tickSwarm(ctx, swarm.id, starter());
   assert.equal(midTurn?.plannerRunId, null, "a planner still working keeps its news");
 
-  // The planner ends without deciding.
   await db.update(agentRuns).set({ status: "failed" }).where(eq(agentRuns.id, firstPlanner!));
   const deps = starter();
   const second = await tickSwarm(ctx, swarm.id, deps);
@@ -1542,11 +1379,7 @@ test("a report handed to a planner that never finished its turn is handed to the
   assert.equal(interrupted[0]!.runId, firstPlanner);
   assert.equal(log.filter((event) => event.kind === "review_requested").length, 2);
 
-  /*
-   * A planner that finished its turn and decided is not told again. (One
-   * that finished without deciding is: see "a planner that finished its
-   * turn without deciding a report is told again".)
-   */
+  /* A planner that finished its turn and decided is not told again. */
   const decided = await read(leaf.id);
   await db
     .update(swarmTasks)
@@ -1558,11 +1391,7 @@ test("a report handed to a planner that never finished its turn is handed to the
 });
 
 test("lost news is handed over at most MAX_PLANNER_RETELLS times", async () => {
-  /**
-   * A planner that fails every time (a refused key, a provider that
-   * stays down) settles into a tick that would read its leaves as not
-   * told again. Unbounded, that is a billed planner per tick, forever.
-   */
+  /** Re-tells are bounded, or a failing planner is a billed run per tick. */
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, { title: "reported", status: "working", report: "r" });
 
@@ -1581,11 +1410,7 @@ test("lost news is handed over at most MAX_PLANNER_RETELLS times", async () => {
 });
 
 test("a stopped planner's news waits for the next wake instead of starting one", async () => {
-  /**
-   * A person who stops a planner chose to. A planner started on the
-   * stop's own tick would make it impossible to stop; the news is not
-   * lost either, it goes out with whatever wakes the planner next.
-   */
+  /** A stopped planner is not restarted. Its news rides with the next wake. */
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, { title: "reported", status: "working", report: "commit aaa" });
   const first = await tickSwarm(ctx, swarm.id, starter());
@@ -1606,11 +1431,7 @@ test("a stopped planner's news waits for the next wake instead of starting one",
 });
 
 test("a planner restarted after its machine failed takes over the leaves it was told about", async () => {
-  /**
-   * The restart reruns the failed run's prompt, so its leaves are this
-   * run's news. Left pointing at the failed run, they would be handed
-   * to a third planner after this one had already decided.
-   */
+  /** The restarted run takes over the failed run's leaves as its own news. */
   const swarm = await makeSwarm();
   const [dead] = await db
     .insert(agentRuns)
@@ -1637,8 +1458,7 @@ test("a planner restarted after its machine failed takes over the leaves it was 
   assert.equal(row.flags.plannerToldBy, restarted.plannerRunId, "the leaf now names the restarted run");
   assert.equal(row.flags.plannerRetells, undefined, "a restart is not a re-tell");
 
-  // The restarted planner decides; the failed run it replaced is not
-  // read as a lost handover.
+  // The restarted planner decides. The failed run is not a lost handover.
   await db.update(swarmTasks).set({ flags: { ...row.flags, accepted: true } }).where(eq(swarmTasks.id, leaf.id));
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, restarted.plannerRunId));
   const after = await tickSwarm(ctx, swarm.id, starter());
@@ -1646,11 +1466,7 @@ test("a planner restarted after its machine failed takes over the leaves it was 
 });
 
 test("a leaf already accepted or marked done is not handed to a planner again", async () => {
-  /**
-   * The re-tell is for a decision still owed. An accepted leaf's branch
-   * is in the merge queue, and a second planner could reject work that
-   * is already landing; a leaf a person marked done needs nothing.
-   */
+  /** No re-tell for a leaf already accepted or marked done by a person. */
   const swarm = await makeSwarm();
   const [failedPlanner] = await db
     .insert(agentRuns)
@@ -1665,13 +1481,7 @@ test("a leaf already accepted or marked done is not handed to a planner again", 
 });
 
 test("the tick that finishes a swarm pushes its branch once, and opens no pull request", async () => {
-  /**
-   * The pull requests are a person's choice once the swarm is done (one
-   * for the swarm, or one per task), so finishing only pushes the
-   * branch. Keyed on the transition rather than on the status, because
-   * a tick runs again for all sorts of reasons and a job per tick on a
-   * finished swarm is a push per tick.
-   */
+  /** Finishing pushes once, on the transition, and opens no pull request. */
   const swarm = await makeSwarm();
   const leaf = await makeTask(swarm.id, { status: "working" });
   const pushes = () =>
@@ -1695,18 +1505,9 @@ test("the tick that finishes a swarm pushes its branch once, and opens no pull r
   assert.equal(pushes().length, 1, "a second tick on a finished swarm does not push it a second time");
 });
 
-/* ---------------------------------------------------------------- *
- * Money, and the two ceilings that stop a spawn.
- * ---------------------------------------------------------------- */
+/* Money, and the two ceilings that stop a spawn. */
 
-/**
- * Out of budget is an ending, and it waits for the agents to stop.
- *
- * Nothing is killed for money: an agent stopped mid edit leaves a
- * branch nobody chose, and its time is spent either way. So the
- * refusal stops the next spawn, and the swarm ends only once the last
- * worker has finished, which is the same rule a card follows.
- */
+/** Out of budget stops the next spawn and ends once the agents have stopped. */
 test("a budget refusal ends the swarm once nothing is running", async () => {
   const swarm = await makeSwarm({ status: "running", budgetUsd: "10" });
   const leaf = await makeTask(swarm.id, { title: "leaf", status: "assigned" });
@@ -1738,14 +1539,7 @@ test("a budget refusal ends the swarm once nothing is running", async () => {
   assert.equal(after.pausedReason, "budget");
 });
 
-/**
- * Out of agent hours is a pause, because it comes back on its own.
- *
- * The period rolls over, or somebody allows overage, and neither is an
- * event this server hears about: the swarm has to ask again. So it is
- * paused with the reason recorded, and a tick that manages to start
- * something takes it straight back out.
- */
+/** Out of agent hours is a pause that a later tick can lift by starting work. */
 test("a plan limit pauses the swarm, and a later tick that can spawn resumes it", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "leaf", status: "assigned" });
@@ -1769,7 +1563,6 @@ test("a plan limit pauses the swarm, and a later tick that can spawn resumes it"
   assert.equal((await read(leaf.id)).attention, null, "and the leaf stops saying it is waiting");
 });
 
-/** A swarm a person paused is not a swarm a ceiling paused. */
 test("a swarm somebody paused by hand is left alone", async () => {
   const swarm = await makeSwarm({ status: "paused", pausedReason: "manual" });
   await makeTask(swarm.id, { title: "leaf", status: "assigned" });
@@ -1781,13 +1574,7 @@ test("a swarm somebody paused by hand is left alone", async () => {
   assert.equal((await readSwarm(swarm.id)).pausedReason, "manual");
 });
 
-/**
- * The planner is told the money is nearly gone, once.
- *
- * Told in time it can spend the remainder on the leaf that matters.
- * Told every tick it would spend a turn a minute reading the same
- * sentence, which is itself money.
- */
+/** The planner is told the money is nearly gone once, not every tick. */
 test("the planner is warned once when less than one run's worth of budget is left", async () => {
   const swarm = await makeSwarm({ status: "running", budgetUsd: "10", spentMeasuredUsd: "9.80" });
   await makeTask(swarm.id, { title: "leaf", status: "open" });
@@ -1813,22 +1600,13 @@ test("the planner is warned once when less than one run's worth of budget is lef
 
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.swarmId, swarm.id));
   await tickSwarm(ctx, swarm.id, starter());
-  // The open leaf now earns its own notice once nothing is running;
-  // only the budget's are counted here.
+  // Only the budget's notices are counted: the open leaf earns its own.
   const after = (await db.select().from(swarmMessages).where(eq(swarmMessages.swarmId, swarm.id)))
     .filter((message) => /budget/.test(message.text));
   assert.equal(after.length, 1, "one budget, one warning");
 });
 
-/**
- * A ceiling stops a swarm starting work. It does not stop the work
- * that was already going from finishing the plan.
- *
- * The workers that were running when the budget was reached are never
- * killed, so their landings can be the last work the tree had. Without
- * this the swarm would sit at "out of budget" over a finished tree,
- * publish nothing, and wait for somebody to notice.
- */
+/** A swarm out of budget still finishes when its running work lands. */
 test("a swarm that ran out of budget still finishes when its last worker lands", async () => {
   const swarm = await makeSwarm({ status: "budget_exhausted", pausedReason: "budget", budgetUsd: "10" });
   const leaf = await makeTask(swarm.id, { title: "the last one", status: "working" });
@@ -1842,18 +1620,10 @@ test("a swarm that ran out of budget still finishes when its last worker lands",
   const finished = await tickSwarm(ctx, swarm.id, starter());
   assert.equal(finished?.status, "done", "a swarm whose every task is done is done");
   assert.equal(finished?.becameDone, true, "and it publishes, rather than waiting for a person");
-  /*
-   * One spend event per swarm, which is what the event's own contract
-   * promises: the dashboard sums cost_usd rather than counting events.
-   * This swarm has ended twice now, once on its budget and once on its
-   * tree, and the budget's ending is the one that was reported. A
-   * second report here would double every figure on that dashboard,
-   * and it is the designed path rather than an exotic one.
-   */
+  /* One spend event per swarm: the dashboard sums cost_usd. */
   assert.equal(finished?.becameFinal, null, "a swarm that already reported what it spent does not report again");
 });
 
-/** A swarm with no worker does not hold up a leaf that has its own. */
 test("a leaf with its own agent starts even when the swarm names no worker", async () => {
   const swarm = await makeSwarm({ status: "running", workerProfileId: null });
   await makeTask(swarm.id, { title: "the swarm's", status: "assigned", position: 0 });
@@ -1871,16 +1641,7 @@ test("a leaf with its own agent starts even when the swarm names no worker", asy
   assert.equal((await read(chosen.id)).status, "working");
 });
 
-/**
- * What a restart picks back up.
- *
- * A swarm's state is in its rows, so a deploy loses only the jobs that
- * were in flight, and this is what puts them back. The one that has to
- * be here and is easiest to leave out is the swarm paused on a plan
- * limit: it has nothing running, so it looks like nothing to do, and
- * it is the only state that cannot wake itself. Ticking it is also
- * what registers the watchdog that is the only thing still asking.
- */
+/** A restart must tick the plan limit pause too: it cannot wake itself. */
 test("a restart picks up the swarm that cannot wake itself", async () => {
   const running = await makeSwarm({ status: "running" });
   const onHours = await makeSwarm({ status: "paused", pausedReason: "plan_limit" });
@@ -1896,21 +1657,11 @@ test("a restart picks up the swarm that cannot wake itself", async () => {
   assert.equal(ticked, 2);
 });
 
-/**
- * The three ceilings, once the tree underneath them has finished.
- *
- * Nothing is killed for a ceiling, so the workers that were going when
- * one bit go on to land their branches, and those landings can be the
- * last work the plan had. All three stops have to let that tree finish
- * and publish. The plan limit is the one that matters most, because it
- * is the only one nobody can lift from here: a swarm left sitting on a
- * finished tree waits for a person who was never told to come.
- */
+/** A tree that finished under any of the three ceilings is done and publishes. */
 test("a tree that finished under a ceiling is done, whichever ceiling stopped it", () => {
   assert.equal(swarmStatusFrom("budget_exhausted", ["done", "done"]), "done");
   assert.equal(swarmStatusFrom("timed_out", ["done", "done"]), "done");
-  // The plan's hours are a ceiling like the other two. It wears
-  // "paused" only because it is the one that comes back on its own.
+  // The plan's hours are a ceiling too, shown as "paused".
   assert.equal(swarmStatusFrom("paused", ["done", "done"], "plan_limit"), "done");
   // Still open underneath, so all three hold where they are.
   assert.equal(swarmStatusFrom("budget_exhausted", ["open", "done"]), "budget_exhausted");
@@ -1919,14 +1670,7 @@ test("a tree that finished under a ceiling is done, whichever ceiling stopped it
   assert.equal(swarmStatusFrom("paused", ["done", "done"], "manual"), "paused");
 });
 
-/**
- * And a swarm the clock stopped, once somebody raised the clock.
- *
- * The budget's ending could always spawn again, because raising a
- * budget is the only way that ending ever lifts. The clock's ending is
- * exactly the same shape and was left out of the same list, so a swarm
- * whose time limit had been raised ticked and started nothing.
- */
+/** A clock ending spawns again once the time limit is raised. */
 test("a swarm whose time limit was raised starts work again", async () => {
   const swarm = await makeSwarm({ status: "timed_out", pausedReason: "time_limit", timeLimitMin: 240 });
   const leaf = await makeTask(swarm.id, { title: "still to do", status: "assigned" });
@@ -1939,15 +1683,7 @@ test("a swarm whose time limit was raised starts work again", async () => {
   assert.equal(after.pausedReason, null);
 });
 
-/**
- * A swarm held on a plan limit, whose last worker landed.
- *
- * The whole path rather than the arithmetic: the tick has to notice,
- * write "done", clear the reason it was paused for, and ask for the
- * publish. Without that the branch is never pushed and no pull request
- * is ever opened, and the only thing still looking at the swarm is a
- * watchdog re-ticking it once a minute for good.
- */
+/** The tick writes "done", clears the pause reason, and asks for the publish. */
 test("a plan limit pause whose tree finished publishes rather than waiting for nobody", async () => {
   const swarm = await makeSwarm({ status: "paused", pausedReason: "plan_limit" });
   await makeTask(swarm.id, { title: "landed and accepted", status: "done" });
@@ -1960,14 +1696,7 @@ test("a plan limit pause whose tree finished publishes rather than waiting for n
   assert.equal(after.pausedReason, null, "nothing is paused any more, so no reason survives");
 });
 
-/**
- * The mark a ceiling leaves on a leaf, once that leaf is running.
- *
- * The attention comes off already. The flag it was written beside did
- * not, so a leaf with an agent on it went on telling the drawer that
- * this team was out of agent hours, and kept telling it through every
- * later retry: the drawer prints the flags verbatim.
- */
+/** A started leaf drops the ceiling flag: the drawer prints flags verbatim. */
 test("a leaf that starts drops the ceiling it was refused for", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "refused once", status: "assigned" });
@@ -1993,18 +1722,10 @@ test("a leaf that starts drops the ceiling it was refused for", async () => {
   );
 });
 
-/* ---------------------------------------------------------------- *
- * Planners on part of a plan.
- * ---------------------------------------------------------------- */
+/* Planners on part of a plan. */
 
 test("a plan node that was handed over gets a planner of its own, before the leaves", async () => {
-  /**
-   * Before the leaves, because a sub planner produces leaves and a
-   * leaf takes a worker slot for as long as an agent is on it:
-   * starting the planner of a subtree first is what lets the leaves it
-   * writes be picked up on the next tick rather than a tick after
-   * every other leaf has finished.
-   */
+  /** Sub planners start before leaves, so their leaves are picked up next tick. */
   const swarm = await makeSwarm();
   const group = await makeTask(swarm.id, { nodeType: "plan", title: "Payments", status: "assigned", position: 0 });
   const leaf = await makeTask(swarm.id, { title: "Elsewhere", status: "assigned", position: 1 });
@@ -2019,27 +1740,18 @@ test("a plan node that was handed over gets a planner of its own, before the lea
       ["worker", leaf.id],
     ],
   );
-  // It runs as the swarm's planner agent, not the worker's: what is
-  // being asked for is a plan.
+  // It runs as the swarm's planner agent, not the worker's.
   assert.equal(deps.calls[0]!.agentProfileId, PROFILE);
 
   const [after] = await db.select().from(swarmTasks).where(eq(swarmTasks.id, group.id));
   assert.equal(after!.status, "working");
   assert.ok(after!.assignedRunId, "and the node names the run planning it");
 
-  // And the run is queued, because a run that is not queued never
-  // starts.
   assert.equal(queued.filter((job) => job.queue === "run.execute").length, 2);
 });
 
 test("a plan node whose planner stopped without writing anything is failed, not left hanging", async () => {
-  /**
-   * A sub planner finishes by having written children, and then the
-   * rollup owns the node. One that stopped without writing any leaves
-   * the node working with no agent on it and no children to roll up,
-   * which nothing else in the swarm notices: the subtree simply never
-   * happens.
-   */
+  /** A sub planner that wrote no children leaves a node nothing else notices. */
   const swarm = await makeSwarm();
   const group = await makeTask(swarm.id, { nodeType: "plan", title: "Payments", status: "assigned" });
 
@@ -2065,8 +1777,6 @@ test("a plan node with children is the rollup's, not the settle step's", async (
 
   await tickSwarm(ctx, swarm.id, starter());
   const [working] = await db.select().from(swarmTasks).where(eq(swarmTasks.id, group.id));
-  // The planner wrote a leaf and then its run ended, which is what a
-  // sub planner finishing looks like.
   await makeTask(swarm.id, { parentId: group.id, title: "Card tokens", status: "working" });
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, working!.assignedRunId!));
 
@@ -2076,11 +1786,8 @@ test("a plan node with children is the rollup's, not the settle step's", async (
   assert.equal(rolled!.attention, null);
 });
 
-/* ---------------------------------------------------------------- *
- * The last look before a swarm is finished.
- * ---------------------------------------------------------------- */
+/* The last look before a swarm is finished. */
 
-/** A swarm that asks for a final check. */
 async function swarmWithFinalCheck(
   over: { judgeProfileId?: string | null; completionCommand?: string | null } = {},
 ): Promise<typeof swarms.$inferSelect> {
@@ -2091,12 +1798,7 @@ async function swarmWithFinalCheck(
 }
 
 test("a finished tree gets a final check, and the swarm is not done until it is", async () => {
-  /**
-   * The check is a leaf of the tree it checks, which is the whole
-   * design: the root cannot be done while a leaf under it is not, so
-   * the gate holds by construction rather than by a rule somebody has
-   * to remember to apply before publishing.
-   */
+  /** The check is a leaf of the tree it checks, so the root waits for it. */
   const swarm = await swarmWithFinalCheck({ completionCommand: "pnpm test" });
   const leaf = await makeTask(swarm.id, { title: "Line item totals", status: "done" });
 
@@ -2112,8 +1814,7 @@ test("a finished tree gets a final check, and the swarm is not done until it is"
   assert.equal(check!.agentProfileId, PROFILE, "run by the judge the swarm names");
   assert.match(check!.description, /pnpm test/, "and it says what it will do");
 
-  // It is worked by a judge rather than a worker: an agent told to
-  // make a change makes one, and a check must not.
+  // It is worked by a judge, not a worker: a check must not make changes.
   const judgeRun = (await db.select().from(agentRuns).where(eq(agentRuns.swarmTaskId, check!.id)))[0];
   assert.equal(judgeRun?.role, "judge");
 
@@ -2121,7 +1822,6 @@ test("a finished tree gets a final check, and the swarm is not done until it is"
   await tickSwarm(ctx, swarm.id, starter());
   assert.equal((await db.select().from(swarmTasks).where(eq(swarmTasks.swarmId, swarm.id))).length, 2);
 
-  // And once the check is accepted, the swarm finishes and publishes.
   await db.update(swarmTasks).set({ status: "done", report: "VERDICT: COMPLETE" }).where(eq(swarmTasks.id, check!.id));
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, judgeRun!.id));
   const last = await tickSwarm(ctx, swarm.id, starter());
@@ -2204,11 +1904,7 @@ test("a document assembly lease prevents two ticks from touching git and recover
 });
 
 test("a check that failed is not replaced by another, it is the planner's to decide about", async () => {
-  /**
-   * It has reported, the planner has been woken about it, and what
-   * happens next is a decision. A swarm that quietly spawned a second
-   * judge over the same change would spend money arguing with itself.
-   */
+  /** A check that has reported gets no second judge. */
   const swarm = await swarmWithFinalCheck();
   await makeTask(swarm.id, { title: "Line item totals", status: "done" });
   await tickSwarm(ctx, swarm.id, starter());
@@ -2253,16 +1949,9 @@ test("a check is not added to a tree that is still being worked", async () => {
   assert.ok(!titles.includes("Final check"));
 });
 
-/* ------------------------------------------------------------------ *
- * Stalls that had no event to end them.
- * ------------------------------------------------------------------ */
+/* Stalls that had no event to end them. */
 
-/**
- * A planner that finished its turn and neither accepted nor rejected a
- * report left the leaf "working" with its report, and every later tick
- * read it as told. It is handed over again, said as undecided, and past
- * the bound the board asks a person.
- */
+/** An undecided report is told again, then past the bound flagged for a person. */
 test("a planner that finished its turn without deciding a report is told again, and then a person is asked", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "reported", status: "working", report: "commit abc" });
@@ -2316,11 +2005,7 @@ test("a report the planner asked a person about is not handed over again", async
   assert.equal(after?.plannerRunId, null, "waiting on a person is a decision");
 });
 
-/**
- * create_task and split_task make open leaves, and nothing starts an
- * open leaf. A started swarm whose planner left one open sat "running"
- * with nothing that would ever start it.
- */
+/** Nothing starts an open leaf, so the planner is told about any it left. */
 test("open leaves a planner left behind are put to it once the swarm is idle, once", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const busy = await makeTask(swarm.id, { title: "busy", status: "working" });
@@ -2342,16 +2027,11 @@ test("open leaves a planner left behind are put to it once the swarm is idle, on
   assert.equal((await read(open.id)).status, "open", "an open leaf is not approved by the tick");
   assert.equal(deps.calls.filter((call) => call.role === "worker").length, 0);
 
-  // The planner ends its turn leaving it open, deliberately.
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, idle.plannerRunId));
   const later = await tickSwarm(ctx, swarm.id, starter());
   assert.equal(later?.plannerRunId, null, "told once per leaf");
 });
 
-/**
- * A ceiling that refused the planner, a sub planner or a resolver used
- * to say nothing: only a worker's refusal paused the swarm.
- */
 test("a planner the plan limit refused pauses the swarm, and the next wake takes it out of the pause", async () => {
   const swarm = await makeSwarm({ status: "running" });
   await makeTask(swarm.id, { title: "reported", status: "working", report: "r" });
@@ -2401,10 +2081,6 @@ async function swarmMessage(swarmId: string, text: string) {
   return message!;
 }
 
-/**
- * A message handed to a planner that then failed or was stopped was
- * marked sent to it and never read by anybody.
- */
 test("a message handed to a planner that failed goes to the next one", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const message = await swarmMessage(swarm.id, "please also cover the empty cart");
@@ -2468,11 +2144,6 @@ test("a planner restarted after its machine failed carries the messages it was h
   assert.equal(row!.runId, restarted.plannerRunId);
 });
 
-/**
- * A task starting over is "assigned" with nothing allowed to start it
- * until its old machine is gone. Beside a failed sibling, the rollup
- * called that "failed", and a failed swarm spawns nothing.
- */
 test("a task starting over beside a failed sibling keeps the swarm running", async () => {
   const swarm = await makeSwarm({ status: "running" });
   await makeTask(swarm.id, {
@@ -2524,11 +2195,7 @@ test("a start over Bento began by itself does not resume a swarm a person paused
   assert.equal((await readSwarm(swarm.id)).status, "paused");
 });
 
-/**
- * A merge queue row is the planner's acceptance of a branch. A leaf a
- * person retried or marked done is no longer that, and its old branch
- * must not land over the person.
- */
+/** A leaf retried or marked done by a person must not have its old branch land. */
 test("a merge queue row whose leaf is no longer accepted is dropped rather than landed", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const retried = await makeTask(swarm.id, { title: "retried", status: "assigned", position: 0 });
@@ -2551,7 +2218,6 @@ test("a merge queue row whose leaf is no longer accepted is dropped rather than 
   assert.equal((await read(finished.id)).status, "done");
 });
 
-/** A tick a moment early, by one clock or the other, still promotes a landing whose wait is over. */
 test("a landing whose backoff ends within the grace is promoted", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "backing off", status: "working", report: "r", flags: ACCEPTED });
@@ -2562,10 +2228,7 @@ test("a landing whose backoff ends within the grace is promoted", async () => {
   assert.equal(landed.length, 1);
 });
 
-/**
- * A landing whose job pg-boss gave up on stayed "landing", and the
- * partial unique index held the whole queue behind it until a reboot.
- */
+/** Otherwise the partial unique index holds the queue behind it. */
 test("a landing whose job is gone is sent again once its claim is stale", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "landing", status: "working", report: "r", flags: ACCEPTED });
@@ -2620,10 +2283,6 @@ test("a landing whose job keeps dying fails once its attempts are spent, and the
   assert.ok(told?.plannerRunId, "the planner is told");
 });
 
-/**
- * A resolver whose machine was never made did not try the conflict, and
- * used to count as its one try: the leaf failed on the next landing.
- */
 test("a resolver whose machine was never made is not the conflict's one try", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const leaf = await makeTask(swarm.id, { title: "conflicted", status: "working", report: "r", flags: ACCEPTED });
@@ -2678,17 +2337,7 @@ test("a resolver whose machine keeps failing is counted as the try once its rest
   assert.equal(row!.resolverRunId, dead!.id);
 });
 
-/**
- * A planner held open between turns hears the wake in its own process.
- *
- * The live session registers a handle under the run's id (swarm/live.ts
- * through the executor), and the tick writes the folded wake into it
- * instead of starting a run: the same bookkeeping, the same run id on
- * the messages and the leaf's latch, and nothing queued for the run
- * workers, because the run is already executing. Only while the
- * session is between turns: a planner mid turn still holds the wake,
- * and so does a planner some other process holds.
- */
+/** A held planner between turns gets the wake live: no run is queued. */
 test("a planner held open between turns is told live, and nothing is queued for it", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const task = await makeTask(swarm.id, { status: "working", report: "did it" });
@@ -2740,14 +2389,13 @@ test("a wake the held planner could not take waits for the next tick", async () 
   const refused = await tickSwarm(ctx, swarm.id, { ...starter(), liveInputs });
   assert.equal(refused?.plannerToldLiveId, null);
   assert.equal(refused?.plannerRunId, null);
-  // The rows are written before the planner is, so a write it could not
-  // take is put back: no latch, no handover line on the leaf's log.
+  // A write the planner could not take is put back: no latch, no handover
+  // line.
   const [leaf] = await db.select().from(swarmTasks).where(eq(swarmTasks.swarmId, swarm.id));
   assert.equal(leaf!.flags.plannerToldBy, undefined, "the leaf is not marked told");
   const handovers = await db.select().from(swarmTaskEvents).where(eq(swarmTaskEvents.taskId, leaf!.id));
   assert.deepEqual(handovers.map((event) => event.kind), [], "and no handover is logged");
 
-  // The run ends, and the ordinary path starts a planner on the same news.
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, held.id));
   const started = await tickSwarm(ctx, swarm.id, starter());
   assert.ok(started?.plannerRunId, "the news reached a new planner");
@@ -2755,14 +2403,7 @@ test("a wake the held planner could not take waits for the next tick", async () 
   assert.match(run!.prompt, /did it/);
 });
 
-/**
- * A planner held open on another server. This process cannot see whether
- * it is between turns and cannot write into its stdin, so the tick names
- * it and tickSwarm asks that server, over the bus, to run the tick where
- * the session is. Nothing is started and nothing is latched here. A
- * planner whose owner's lease has lapsed is nobody's, and the wake
- * waits for its run to end (or for adoption) as it always did.
- */
+/** Held on another server: the tick names it and tickSwarm asks over the bus. */
 test("a planner held open on another server is asked for over the bus", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const task = await makeTask(swarm.id, { status: "working", report: "did it" });
@@ -2778,8 +2419,8 @@ test("a planner held open on another server is asked for over the bus", async ()
     assert.deepEqual(controls, [{ runId: held.id, action: "tick" }], "and its holder is asked to tick");
     assert.equal((await read(task.id)).flags.plannerToldBy, undefined, "nothing is latched here");
 
-    // The same planner once its server has gone quiet past the lease:
-    // no process can be asked, so the wake waits as before.
+    // Once that server's lease has lapsed nobody can be asked: the wake
+    // waits.
     controls.length = 0;
     await db.update(agentRuns).set({ ownerHeartbeatAt: new Date(Date.now() - 10 * 60_000) }).where(eq(agentRuns.id, held.id));
     const stale = await tickSwarm(ctx, swarm.id, deps);
@@ -2787,8 +2428,7 @@ test("a planner held open on another server is asked for over the bus", async ()
     assert.equal(stale?.plannerRunId, null);
     assert.deepEqual(controls, []);
 
-    // And a planner this very process drives, on an adapter with no live
-    // mode, is not "elsewhere": it is simply mid turn.
+    // On an adapter with no live mode it is not "elsewhere", only mid turn.
     await db.update(agentRuns).set({ ownerId: "this-server", ownerHeartbeatAt: new Date() }).where(eq(agentRuns.id, held.id));
     const mine = await tickSwarm(ctx, swarm.id, deps);
     assert.equal(mine?.plannerHeldElsewhereId, null);
@@ -2798,12 +2438,7 @@ test("a planner held open on another server is asked for over the bus", async ()
   }
 });
 
-/**
- * Another turn of a held planner costs what a new run costs, so it is
- * refused for the same reasons. Refused, the wake is not written, the
- * swarm records the refusal the way a refused run does, and the held
- * planner is closed so the run ends and the ceiling decides what is next.
- */
+/** A held planner's next turn is refused like a new run, and it is closed. */
 test("a held planner refused for budget is closed, and its news waits", async () => {
   const swarm = await makeSwarm({ status: "running" });
   const task = await makeTask(swarm.id, { status: "working", report: "did it" });

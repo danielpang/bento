@@ -1,5 +1,5 @@
-//! What a person does with a card, beside its conversation: the actions bar, pull requests, the
-//! agent's questions, Stop, and the dialogs behind Reject, Delete, Undo and Move.
+//! What a person does with a card beside its conversation: the actions bar,
+//! pull requests, the agent's questions, Stop, and the dialogs.
 
 mod actions;
 pub mod pulls;
@@ -56,7 +56,6 @@ impl Default for StartNow {
 
 #[derive(Default)]
 pub struct CardState {
-    /// The card everything below is about.
     pub feature: Option<String>,
     pub detail: Option<CardDetail>,
     pub stages: Vec<Stage>,
@@ -71,7 +70,6 @@ pub struct CardState {
     pub ended: Vec<PullRequestState>,
     pub questions: Questions,
     pub turn: Turn,
-    /// The run whose stream this holds, for its turns and questions.
     pub streaming: Option<String>,
     pub stopping: bool,
     pub publishing: bool,
@@ -115,8 +113,8 @@ impl CardState {
         self.repos.as_ref().is_some_and(Vec::is_empty) && !self.load_failed
     }
 
-    /// Whether a card is waiting on a person's answer: its question is known here, or its
-    /// running agent's latest line says it asked.
+    /// Whether a card waits on a person's answer: its question is known here,
+    /// or its running agent's latest line says it asked.
     pub fn asks(&self, c: &Card) -> bool {
         c.status == Status::Running && (self.asking.contains(&c.id) || c.note.starts_with(ASKING))
     }
@@ -150,7 +148,6 @@ impl From<Msg> for data::Msg {
     }
 }
 
-/// The drawer opened on a card, or opened again.
 pub fn select(s: &mut State) {
     let Some(id) = s.selected.clone() else { return };
     if s.card.feature.as_deref() != Some(&id) {
@@ -373,8 +370,7 @@ pub fn stop(s: &mut State, now: f64) {
     }
 }
 
-/// The panels between the drawer's head and its conversation: the agent's questions, and the
-/// pull requests.
+/// The panels between the drawer's head and its conversation.
 pub fn panels(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut c = rune::col().key("card-panels").w_full().gap(10.0);
     if s.card.feature != s.selected {

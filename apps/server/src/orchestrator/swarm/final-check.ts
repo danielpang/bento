@@ -3,66 +3,32 @@ import { swarmTaskEvents, swarmTasks, swarms, type Db } from "@bento/db";
 import { quoteUntrusted } from "./planner-prompt.js";
 
 /**
- * The last thing a swarm does before it is finished.
- *
- * A swarm can name two of them: an agent that reads the whole
- * change, and a command that has to pass. Both answer a question no
- * leaf can, because every leaf only ever saw its own part: is this,
- * all of it together, actually the thing that was asked for.
- *
- * **It is a node in the tree, not a step beside it.** That is the
- * whole design, and everything else follows from it. A gate held
- * outside the plan would need its own state, its own retry, its own
- * way of being seen on a board, and its own answer to "what happens
- * when the judge itself fails"; as a leaf it has all four already. The
- * root cannot be done while a leaf under it is not, so the check gates
- * completion by construction rather than by a rule somebody has to
- * remember. A person watching sees it in the tree with everything
- * else, can read what it said, and can retry it, cancel it, or mark it
- * done by hand, which are exactly the moves they would want.
- *
- * **The planner rules on it, as it rules on every other leaf.** The
- * check reports, the planner reads the report, and it accepts or
- * rejects. A verdict that bypassed the planner would be a second
- * authority over the tree, and the swarm would have two things able to
- * decide it was finished.
- *
- * **The command runs where the code is, which is the sandbox.** Run on
- * the server instead it would run against a checkout the swarm may not
- * have (a driver whose repository lives inside the machine has none
- * here), with none of the toolchain the setup command installed. So it
- * is part of what the check is told to do, and the report says what
- * happened. That makes it an agent reporting a command's result rather
- * than the server observing it, which is weaker, and is the honest
- * trade for it running in the only place it can.
+ * A swarm's final check: an agent that reads the whole change, a command that
+ * must pass, or both. It is a leaf in the tree, so it gates the root and gets
+ * retry, cancel and the board for free. The planner rules on its report like
+ * any leaf's. The command runs in the sandbox, where the code and toolchain
+ * are.
  */
 
-/** The flag that marks a node as the swarm's final check. */
 export const FINAL_CHECK_FLAG = "finalCheck";
 
-/** The title the check node is given. Plain, because it is on a board. */
 export const FINAL_CHECK_TITLE = "Final check";
 
 type Task = typeof swarmTasks.$inferSelect;
 type Swarm = typeof swarms.$inferSelect;
 
-/** Whether a node is the final check rather than ordinary work. */
 export function isFinalCheck(task: Pick<Task, "flags">): boolean {
   return task.flags?.[FINAL_CHECK_FLAG] === true;
 }
 
-/** What a swarm asks of itself once finished, or null when it asks nothing. */
 export interface FinalCheck {
   judgeProfileId: string | null;
   completionCommand: string | null;
 }
 
 /**
- * Read off the swarm fresh on every tick rather than fixed when it
- * started, unlike the deliverable. That is what a swarm is producing
- * and must not change beneath it; this is a question asked once, at
- * the end, and a judge somebody added this morning is meant to apply
- * to the swarm finishing this afternoon.
+ * Read fresh on every tick, so a judge added today applies to a swarm
+ * finishing today.
  */
 export function finalCheckFor(swarm: Pick<Swarm, "judgeProfileId" | "completionCommand">): FinalCheck | null {
   const command = swarm.completionCommand?.trim() || null;
@@ -71,33 +37,22 @@ export function finalCheckFor(swarm: Pick<Swarm, "judgeProfileId" | "completionC
 }
 
 /**
- * Whether the tree is finished apart from the check itself.
- *
- * Cancelled nodes are left out, the way they are left out of every
- * rollup: work somebody withdrew is not work outstanding. An empty
- * tree is not finished, it is a swarm that has not been planned.
+ * Whether the tree is finished apart from the check. Cancelled nodes are left
+ * out; an empty tree is not finished.
  */
 export function treeIsDone(tasks: Task[]): boolean {
   const live = tasks.filter((task) => task.status !== "cancelled" && !isFinalCheck(task));
   return live.length > 0 && live.every((task) => task.status === "done");
 }
 
-/** What one pass decided, for the tick's result and for the tests. */
 export interface FinalCheckResult {
-  /** The node this pass created, if it created one. */
   created: Task | null;
 }
 
 /**
- * Puts the final check on the tree once everything else is done.
- *
- * Once, and only once per attempt: a check that is open, assigned,
- * working or done is the check for this tree, and a second would be
- * two agents ruling on one change. A failed one is different, and is
- * deliberately not replaced here: it has reported, the planner has
- * been woken about it, and what happens next is the planner's to
- * decide. Retrying it is a person's move or the planner's, through the
- * controls every other leaf has.
+ * Puts the final check on the tree once everything else is done. A failed
+ * check is not replaced: what happens next is the planner's or a person's
+ * call.
  */
 export async function ensureFinalCheck(
   tx: Pick<Db, "select" | "insert">,
@@ -133,10 +88,8 @@ export async function ensureFinalCheck(
       title: FINAL_CHECK_TITLE,
       description: finalCheckDescription(wanted),
       /*
-       * The judge, when the swarm names one. Null falls back to the
-       * swarm's worker, which is right for a swarm that asks only
-       * for a command: what is wanted then is somebody to run it and
-       * say what happened, not a second opinion.
+       * Null falls back to the swarm's worker, for a swarm that asks only for
+       * a command.
        */
       agentProfileId: wanted.judgeProfileId,
       flags: { [FINAL_CHECK_FLAG]: true, reopenCount: swarm.reopenCount },
@@ -154,7 +107,6 @@ export async function ensureFinalCheck(
   return { created };
 }
 
-/** What the check node says on the board, which is what it is for. */
 export function finalCheckDescription(check: FinalCheck): string {
   const lines = ["Everything in this plan is finished. This is the last look at the change as a whole."];
   if (check.completionCommand) {
@@ -167,23 +119,14 @@ export function finalCheckDescription(check: FinalCheck): string {
 }
 
 /**
- * What the agent working the final check is told.
- *
- * Deliberately not the worker prompt with a paragraph added. A worker
- * is told to make a change and commit it, and an agent told that will
- * make one: the single most useful property of a judge is that it
- * changes nothing, so that is said first and said plainly.
- *
- * The verdict line is the card board's own convention, word for word.
- * A second spelling of it would be a second thing to parse, and the
- * one a person reads in two places should read the same in both.
+ * Not the worker prompt: a judge must change nothing, so that is said first.
+ * The verdict line is the card board's convention.
  */
 export function buildFinalCheckPrompt(input: {
   swarm: Pick<typeof swarms.$inferSelect, "title" | "goal" | "branchName" | "deliverable">;
   check: FinalCheck;
   agent?: { name: string; skill: string | null } | undefined;
   repositories: { name: string; mountPath: string }[];
-  /** The plan, so the check knows what was meant to have happened. */
   tasks: Pick<Task, "title" | "status">[];
 }): string {
   const { swarm, check, agent, repositories } = input;
@@ -248,13 +191,8 @@ export function buildFinalCheckPrompt(input: {
 }
 
 /**
- * The verdict a final check reported, or null.
- *
- * The card board's judge convention, read the same way: the last
- * VERDICT line wins, because an agent that thinks aloud may write the
- * word before it has decided. Nothing here acts on it; the planner
- * does. It is read so the board and the transcript can say what the
- * check concluded without a person opening the run.
+ * The last VERDICT line wins, as on the card board. Read for display only;
+ * the planner acts on the report.
  */
 export function readFinalVerdict(report: string | null): { verdict: "complete" | "incomplete"; reason: string } | null {
   if (!report) return null;
@@ -269,7 +207,6 @@ export function readFinalVerdict(report: string | null): { verdict: "complete" |
   return found;
 }
 
-/** Every task of a swarm, in tree order. Read where the tick has none in hand. */
 export async function tasksOf(tx: Pick<Db, "select">, swarmId: string): Promise<Task[]> {
   return tx
     .select()

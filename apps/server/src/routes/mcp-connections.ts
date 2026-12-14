@@ -10,17 +10,10 @@ import { getBetaTester } from "../feature-flags.js";
 import { mintConnectionToken } from "../mcp/connections.js";
 
 /**
- * Management of inbound MCP connections: the tokens outside agents
- * present to Bento's own MCP server at /api/mcp-server.
- *
- * A connection acts as its creator, so any member may authorize one,
- * scoped to the whole organization or to a selection of projects they
- * can see. Members manage their own; owners and admins additionally see
- * and revoke everyone's, the personal-server governance model. The raw
- * token is returned once from the create and never again.
- *
- * Beta: these routes answer 404 to anyone with beta features off, the
- * getBetaTester convention.
+ * Inbound MCP connections: tokens outside agents present at /api/mcp-server.
+ * A connection acts as its creator. Members manage their own; owners and
+ * admins see and revoke everyone's. The raw token is returned once. Beta: 404
+ * otherwise (getBetaTester).
  */
 
 const createConnection = z.object({
@@ -43,14 +36,11 @@ export function mcpConnectionRoutes(ctx: AppContext) {
       .leftJoin(user, eq(user.id, mcpConnections.ownerId))
       .where(orgFilter(access.organizationId))
       .orderBy(desc(mcpConnections.createdAt));
-    // A member sees their own connections; admins see everyone's,
-    // because a standing credential into the team's board is theirs to
-    // govern the way teammates' personal MCP servers are.
+    // A member sees their own connections. Admins see everyone's.
     const visible = rows.filter((row) => row.connection.ownerId === me || access.canManage);
 
-    // Names for the pinned projects, so the UI can say what a selection
-    // reaches without a request per row. A project no longer in the
-    // organization simply has no name here, which reads as out of scope.
+    // Names for the pinned projects, so the UI needs no request per row. A
+    // project no longer in the organization has no name here.
     const pinnedIds = [...new Set(visible.flatMap((row) => row.connection.projectIds))];
     const named = pinnedIds.length
       ? await db(c, ctx)
@@ -85,8 +75,8 @@ export function mcpConnectionRoutes(ctx: AppContext) {
       return c.json({ error: "pick at least one project, or grant the whole team" }, 400);
     }
 
-    // Every pinned project must be one the caller's organization holds
-    // right now. An id from the body is a claim, not a fact.
+    // Every pinned project must be one the caller's organization holds now:
+    // an id from the body is a claim, not a fact.
     const projectIds = body.scope === "projects" ? [...new Set(body.projectIds)] : [];
     if (projectIds.length > 0) {
       const held = await db(c, ctx)
@@ -110,8 +100,7 @@ export function mcpConnectionRoutes(ctx: AppContext) {
       })
       .returning();
     if (!row) return c.json({ error: "something went wrong saving the connection; try again" }, 500);
-    // The one time the raw token exists in a response. It is the
-    // caller's to store; only the hash survives here.
+    // The one time the raw token is in a response. Only the hash is stored.
     return c.json(
       {
         id: row.id,
@@ -141,11 +130,7 @@ export function mcpConnectionRoutes(ctx: AppContext) {
     return c.json({ ok: true });
   });
 
-  /**
-   * The mcp.ts requireAccess shape, plus the beta gate: inbound
-   * connections are unfinished product, so a non-tester hears 404
-   * before anything else is learned.
-   */
+  /** requireAccess as in mcp.ts, plus the beta gate, which answers 404 first. */
   async function requireAccess(
     ctx_: AppContext,
     c: Context,
@@ -173,10 +158,9 @@ function orgFilter(organizationId: string | null) {
 }
 
 /**
- * The projects a connection made here may pin: the organization's, or
- * in local mode (and for an org-less caller) the caller's own. The
- * connectionProjectFilter in mcp/connections.ts applies the same rule
- * at serve time.
+ * Projects a connection may pin: the organization's, or the caller's own with
+ * no organization. connectionProjectFilter in mcp/connections.ts applies the
+ * same rule at serve time.
  */
 function orgProjectFilter(organizationId: string | null, ownerId: string) {
   return organizationId

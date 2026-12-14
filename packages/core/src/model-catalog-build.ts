@@ -1,61 +1,36 @@
 import type { CatalogProvider } from "./models.js";
 
-/**
- * The two public lists a refresh reads. The committed snapshots in
- * model-catalog.generated.ts and model-catalog.gateway.ts are what a
- * server uses until one of these fetches has succeeded.
- */
+/** The lists a refresh reads. The committed snapshots serve until a fetch succeeds. */
 export const MODELS_DEV_API = "https://models.dev/api.json";
 export const GATEWAY_MODELS_API = "https://ai-gateway.vercel.sh/v1/models";
 
 export const modelsDevLogoUrl = (id: string): string => `https://models.dev/logos/${id}.svg`;
 
-/**
- * Official Vercel triangle. models.dev has no vercel logo for us to
- * inherit, so the mark is drawn here and copied into the snapshot.
- */
+/** Official Vercel triangle, drawn here: models.dev has no vercel logo. */
 export const VERCEL_LOGO =
   "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBmaWxsPSJjdXJyZW50Q29sb3IiIGQ9Ik0xMiAzLjIgMjIuNCAyMS4ySDEuNkwxMiAzLjJ6Ii8+PC9zdmc+";
 
-/**
- * Providers we snapshot. `cursor` is listed so a later models.dev
- * entry is picked up automatically; today it is absent and skipped.
- */
+/** Providers to snapshot. `cursor` is absent from models.dev today and skipped. */
 export const CATALOG_INCLUDE = ["anthropic", "openai", "google", "openrouter", "xai", "cursor"] as const;
 
 /** Providers whose public catalog must carry at least one usable rate. */
 const PRICED_REQUIRED = new Set<string>(["anthropic", "openai", "google", "openrouter", "xai"]);
 
-/**
- * Per-provider overrides the snapshot cannot express.
- *
- * Bento stores no XAI_API_KEY. Grok is reachable here only through the
- * Cursor CLI, which pays for it with the Cursor key.
- */
+/** Bento stores no XAI_API_KEY: Grok runs only through the Cursor CLI's key. */
 const OPTIONS: Record<string, { env: string[] }> = {
   xai: { env: ["CURSOR_API_KEY"] },
 };
 
 /**
- * Words in an id that mark a model an agent cannot write code with:
- * image, video, music, and speech generators, realtime voice,
- * embeddings, moderation. Whole segments of the id only, so
- * `gpt-image-2` and `gemini-3.1-flash-live-preview` go and nothing whose
- * name merely contains the letters does. models.dev also says what a
- * model outputs and whether it calls tools; the id catches what it
- * describes loosely, and is all the Gateway gives.
+ * Whole id segments marking a model that cannot code: image, video, speech,
+ * embeddings, moderation. The id is all the Gateway gives.
  */
 const NOT_FOR_CODING = new Set([
   "audio", "dall", "embed", "embedding", "embeddings", "image", "images", "imagen", "live", "lyria",
   "moderation", "realtime", "rerank", "sora", "speech", "transcribe", "transcription", "tts", "veo", "whisper",
 ]);
 
-/**
- * Models to lift to the top of a provider's list.
- *
- * OpenRouter's auto router picks a model per request, which is the entry
- * most people want first and the one alphabetical order buries deepest.
- */
+/** Models lifted to the top of a provider's list (OpenRouter's auto router). */
 const PINNED: Record<string, readonly string[]> = {
   openrouter: ["openrouter/auto"],
   xai: ["grok-4.6", "grok-4.5"],
@@ -102,12 +77,8 @@ function isCodingModel(id: string): boolean {
 }
 
 /**
- * What a model lists at, in dollars per million tokens.
- *
- * models.dev quotes `cost.input` and `cost.output` in exactly those
- * units, so the figures are copied rather than converted. Only the two
- * that price a run are kept. A model the snapshot does not price keeps
- * no `cost` key at all. A zero would read as free.
+ * Dollars per million tokens, as models.dev quotes. An unpriced model keeps
+ * no `cost` key: zero would read as free.
  */
 function listPrice(model: ModelsDevModel): { cost?: { input: number; output: number } } {
   const input = model.cost?.input;
@@ -117,10 +88,7 @@ function listPrice(model: ModelsDevModel): { cost?: { input: number; output: num
   return { cost: { input, output } };
 }
 
-/**
- * Reads text, writes text, calls tools, not deprecated. A field
- * models.dev leaves out is not held against the model.
- */
+/** Text in, text out, calls tools, not deprecated. Missing fields pass. */
 function agentCapable(model: ModelsDevModel): boolean {
   if (model.status === "deprecated") return false;
   if (model.tool_call === false) return false;
@@ -131,11 +99,7 @@ function agentCapable(model: ModelsDevModel): boolean {
   return true;
 }
 
-/**
- * The models.dev half of the catalog. `logos` maps a provider id to a
- * data URI already fetched. A missing logo is an empty string, the same
- * as a provider whose mark the script could not download.
- */
+/** The models.dev half. `logos` maps provider id to a data URI, empty if missing. */
 export function buildModelsDevCatalog(
   api: Record<string, ModelsDevProvider | undefined>,
   logos: Readonly<Record<string, string>> = {},
@@ -222,10 +186,8 @@ export function catalogModelCount(providers: readonly { models: readonly unknown
 }
 
 /**
- * Whether a freshly fetched pair may replace the list the process is
- * serving. A provider that came back empty, or a list that shrank by
- * half, is a bad response rather than a sunset, and the previous list
- * stays up.
+ * Whether a fetched pair may replace the served list. An empty provider or a
+ * list that shrank by half is a bad response.
  */
 export function refuseFreshCatalog(
   previousCount: number,
@@ -238,7 +200,6 @@ export function refuseFreshCatalog(
   return null;
 }
 
-/** A catalog payload from the API or from the snapshot row, checked before it replaces the live list. */
 export function isCatalogProviderList(value: unknown): value is CatalogProvider[] {
   if (!Array.isArray(value)) return false;
   return value.every((provider) => {

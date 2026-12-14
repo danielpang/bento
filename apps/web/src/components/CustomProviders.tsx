@@ -71,7 +71,6 @@ export function CustomProviderKeyField({ client, provider, canManage, onChanged 
   </div>;
 }
 
-/** Key management in the Agents panel, alongside built-in provider keys. */
 export function CustomProviderKeys({ client }: { client: BentoClient }) {
   const { providers, canManage, error, reload } = useProviders(client);
   if (!providers) return error ? <p className="error">Could not load custom providers.</p> : <SettingsCardSkeleton rows={2} />;
@@ -86,7 +85,6 @@ export function CustomProviderKeys({ client }: { client: BentoClient }) {
 
 const empty: CustomModelProviderInput = { slug: "", name: "", protocol: "openai", baseUrl: "", models: [] };
 
-/** Organization provider definitions and keys, under Settings. */
 export function CustomProvidersSettings({ client }: { client: BentoClient }) {
   const toast = useToast();
   const { providers, canManage, error, reload } = useProviders(client);

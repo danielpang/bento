@@ -25,26 +25,14 @@ export type RunStatus = z.infer<typeof runStatus>;
 export const TERMINAL_RUN_STATUSES = ["succeeded", "failed", "cancelled"] as const;
 export type TerminalRunStatus = (typeof TERMINAL_RUN_STATUSES)[number];
 
-/**
- * Whether a run belongs on a spend rollup.
- *
- * Judges are the gate talking to itself, and a run that is still
- * queued or working has not printed a figure. Sessions already drops
- * both; spend has to, or a Claude card wears "$4.20+" after a silent
- * judge, and the topbar chip grows a plus while an agent is still
- * running.
- */
+/** Whether a run counts in a spend rollup: not a judge, and only once finished. */
 export function isSpendRun(run: { status: string; role?: string | null }): boolean {
   return (TERMINAL_RUN_STATUSES as readonly string[]).includes(run.status) && run.role !== "judge";
 }
 
 /**
- * What a project's sandbox_provider column can hold. "auto" is the
- * server's own order, a Fly sprite then a Modal sandbox when the
- * sprite cannot be provisioned, and is what every project holds. The
- * named providers pin a project to one of them, which only an
- * operator does, by hand. A sandbox row never carries "auto": by the
- * time a machine exists, one provider made it.
+ * "auto" (a Fly sprite, then Modal) is on every project. A named provider is
+ * a pin only an operator sets by hand. A sandbox row never carries "auto".
  */
 export const sandboxProvider = z.enum(["auto", "docker", "sprite", "modal"]);
 export type SandboxProvider = z.infer<typeof sandboxProvider>;

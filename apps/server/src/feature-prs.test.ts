@@ -3,10 +3,8 @@ import { test } from "node:test";
 import { pullRequestStateOf } from "./feature-prs.js";
 
 /**
- * The history list says "Merged" or "Open" beside each pull request a
- * card has opened, and the difference between them is the difference
- * between shipped and waiting. GitHub reports a merged pull request as
- * closed, so reading state alone would call every merge a close.
+ * GitHub reports a merged pull request as closed, so state alone cannot tell
+ * merged from closed.
  */
 test("a merged pull request is not just a closed one", () => {
   assert.equal(pullRequestStateOf({ state: "closed", merged: true }), "merged");

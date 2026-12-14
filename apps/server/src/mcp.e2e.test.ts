@@ -25,12 +25,7 @@ const testUrl = baseUrl.replace(/\/[^/]+$/, `/${testDbName}`);
 let ctx: AppContext;
 let app: ReturnType<typeof createApp>;
 
-/**
- * A real MCP server, not a stub: it listens on a loopback port, answers
- * the initialize handshake, and rejects any request without the right
- * key. The api-key route's validate-before-store either survives
- * contact with it or fails honestly.
- */
+/** A real MCP server on loopback that rejects requests without the right key. */
 let upstream: Server;
 let upstreamUrl: string;
 let catalogRegistry: Server;
@@ -122,8 +117,8 @@ before(async () => {
       try {
         id = (JSON.parse(body) as { id?: unknown }).id ?? 1;
       } catch {
-        // The handshake test sends valid JSON; anything else still
-        // answers so a broken client sees a response, not a hang.
+        // Anything that is not valid JSON still gets an answer, so a broken
+        // client does not hang.
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
@@ -258,7 +253,6 @@ test("renaming keeps credentials, repointing the origin wipes them", async () =>
   let rows = await ctx.db.select().from(mcpCredentials).where(eq(mcpCredentials.serverId, server!.id));
   assert.equal(rows.length, 1, "a rename must not lose the credential");
 
-  // Same origin, different path: still no wipe.
   const samePath = await jsonRequest(`/api/mcp/${server!.id}`, "PATCH", {
     url: upstreamUrl.replace("/mcp", "/mcp/v2"),
   });
@@ -321,9 +315,8 @@ test("a personal server is owned by its creator and its key is stored under them
   assert.equal(row.userCredential?.connected, true, "the owner sees their personal server as connected");
 });
 
-// A fake authorization server: 401 challenge, protected resource
-// metadata, RFC 8414 metadata, dynamic registration, and a token
-// endpoint. Lets the OAuth flow run end to end with no real provider.
+// A fake authorization server: 401 challenge, protected resource metadata,
+// RFC 8414 metadata, dynamic registration, and a token endpoint.
 let authServer: Server;
 let authBase: string;
 let issuedCode = "the-auth-code";
@@ -405,7 +398,6 @@ test("connect discovers the authorization server and returns an authorize URL", 
   assert.equal(url.searchParams.get("resource"), `${authBase}/oauth-mcp`);
   assert.ok(url.searchParams.get("state"), "the authorize URL carries a signed state");
 
-  // The discovered endpoints and the registered client are cached.
   const [server] = await ctx.db.select().from(mcpServers).where(eq(mcpServers.id, id));
   assert.equal(server!.tokenEndpoint, `${authBase}/token`);
   assert.equal(server!.clientId, "flow-client");
@@ -491,8 +483,8 @@ test("the callback rejects a tampered state, a wrong issuer, and a mismatched se
   );
   assert.match(wrongIss.headers.get("location") ?? "", /mcp=invalid/, "a mismatched issuer is rejected");
 
-  // The state was minted for `id`; arriving at another server's callback
-  // path must fail the serverId cross-check (mix-up defense).
+  // The state was minted for `id`; another server's callback path must fail
+  // the serverId check (mix-up defense).
   const otherId = await makeOAuthServer("user");
   const wrongPath = await app.request(
     `/api/mcp/callback/${otherId}?state=${encodeURIComponent(state)}&code=the-auth-code&iss=${encodeURIComponent(authBase)}`,
@@ -506,8 +498,8 @@ test("the callback rejects a missing iss when the authorization server advertise
   const { url } = (await connect.json()) as { url: string };
   const state = new URL(url).searchParams.get("state")!;
 
-  // The fake AS advertises authorization_response_iss_parameter_supported,
-  // so a response with no iss must be refused (RFC 9207).
+  // The fake AS advertises authorization_response_iss_parameter_supported, so
+  // a response with no iss must be refused (RFC 9207).
   const [server] = await ctx.db.select().from(mcpServers).where(eq(mcpServers.id, id));
   assert.equal(server!.issParamSupported, true, "discovery persisted the iss support flag");
   const noIss = await app.request(`/api/mcp/callback/${id}?state=${encodeURIComponent(state)}&code=the-auth-code`);
@@ -523,12 +515,10 @@ test("the catalog lists only remote servers, and marks what is already added", a
     entries: { name: string; slug: string; url: string; transport: string; added: boolean; featured: boolean }[];
   };
   assert.equal(body.reachable, true);
-  // The stdio-only fixture entry must not be offered.
   assert.ok(
     !body.entries.some((e) => e.name === "io.github.x/stdio"),
     "a stdio-only server is not offered",
   );
-  // Browsing leads with the curated set; the registry's entries follow.
   assert.ok(body.entries.length > 1, "the curated set is offered alongside the registry");
   assert.ok(body.entries[0]!.featured, "the curated set leads the browse view");
   const entry = body.entries.find((e) => e.name === "com.fixture/docs");
@@ -537,8 +527,7 @@ test("the catalog lists only remote servers, and marks what is already added", a
   assert.equal(entry!.transport, "http");
   assert.equal(entry!.added, false, "not added yet");
 
-  // Add it, and the same entry now reads as added rather than offering
-  // a second copy of the same server.
+  // Once added, the same entry reads as added.
   const created = await jsonRequest("/api/mcp", "POST", {
     name: "Fixture Docs",
     slug: "docs",
@@ -593,8 +582,8 @@ test("adding without an auth type asks the server, and lands as the member's own
 });
 
 test("a server that demands a credential without naming an authorization server wants a key", async () => {
-  // The upstream fixture 401s with no WWW-Authenticate, which is what a
-  // key-based server looks like.
+  // The upstream fixture answers 401 with no WWW-Authenticate, as a key-based
+  // server does.
   const created = await jsonRequest("/api/mcp", "POST", {
     name: "Keyed",
     slug: "keyed",

@@ -1,42 +1,25 @@
 import type pg from "pg";
 
 /**
- * Rows moved per committed transaction.
- *
- * pg-boss archive is one statement: delete every job past the archive
- * window and insert those rows into the archive table, with no limit.
- * The pool's query_timeout is 30s. The script pg-boss sends also sets
- * lock_timeout to 30s inside that same client timer, which starts when
- * the script is submitted. A lock wait or a large backlog therefore
- * fails the whole script with "Query read timeout". node-pg rejects
- * the query and leaves it in flight, pool.query then destroys the
- * connection, and the move rolls back. The next supervise tries the
- * same backlog. A batch this size finishes inside the timer, and each
- * batch commits, so a later failure keeps what already moved.
+ * Rows per committed transaction. pg-boss's archive is one unbounded move
+ * that times out on a backlog (30s query_timeout), rolls back, and repeats. A
+ * batch fits the timer and commits.
  */
 export const ARCHIVE_BATCH_SIZE = 100;
 
 /**
- * Batches one supervise pass will run. Whatever is left waits for the
- * next maintenance interval (two minutes, by pg-boss's default), so a
- * large backlog cannot hold a boss-pool connection for the whole table.
+ * Batches per supervise pass. The rest waits for the next maintenance
+ * interval, so a backlog cannot hold a boss-pool connection.
  */
 export const ARCHIVE_MAX_BATCHES = 50;
 
 /**
- * Server-side cancel for one batch. It stays under the pool
- * query_timeout (30s) so Postgres aborts the statement and the
- * connection can roll back, instead of node-pg giving up on the socket
- * with "Query read timeout".
+ * Server-side cancel per batch, under the pool's 30s query_timeout so
+ * Postgres aborts and the connection can roll back.
  */
 export const ARCHIVE_STATEMENT_TIMEOUT_MS = 20_000;
 
-/**
- * How long one batch waits for the maintenance advisory lock.
- * pg-boss waits 30s inside the same client timer as the move. This
- * wait is its own query, and it is short enough that the client timer
- * still belongs to the batch.
- */
+/** Maintenance lock wait, short so the client timer belongs to the batch. */
 export const ARCHIVE_LOCK_TIMEOUT_MS = 2_000;
 
 export type PgBossArchivePlan = {
@@ -52,11 +35,9 @@ const ARCHIVE_REFUSAL =
   "pg-boss archive script was not rewritten. Refusing to run it as one statement.";
 
 /**
- * The archive script from pg-boss 10 (`plans.archive` wrapped in
- * `plans.locked`). Anything else, including the sibling drop and
- * expire scripts, is left alone. A script that looks like archive but
- * does not match is refused: forwarding it would run the unbounded
- * move this module exists to replace.
+ * Matches pg-boss 10's archive script (`plans.archive` in `plans.locked`). A
+ * script that looks like archive but does not match is refused, never run
+ * unbounded.
  */
 export function parsePgBossArchive(sql: string): PgBossArchivePlan | null {
   if (!sql.includes("WITH archived_rows AS")) return null;
@@ -84,9 +65,8 @@ export function looksLikePgBossArchive(sql: string): boolean {
 }
 
 /**
- * The plan for an archive script, or null when the SQL is something
- * else pg-boss runs. Throws when the SQL is archive-shaped and cannot
- * be batched, including a script that carries parameters.
+ * The archive plan, or null for other SQL. Throws on archive-shaped SQL it
+ * cannot batch, parameters included.
  */
 export function matchPgBossArchive(sql: string, values?: unknown[]): PgBossArchivePlan | null {
   if (!looksLikePgBossArchive(sql)) return null;
@@ -125,10 +105,8 @@ export function isLockTimeout(err: unknown): err is Error {
 }
 
 function batchSql(plan: PgBossArchivePlan): string {
-  // candidates is one pass over the predicate, capped at the batch.
-  // doomed then locks those rows and skips any another session holds.
-  // seen versus moved is how a short batch tells "drained" from "the
-  // rest are locked", without a second scan of job.
+  // doomed locks the capped candidates, skipping rows another session holds.
+  // seen versus moved tells "drained" from "the rest are locked".
   return `
     WITH candidates AS MATERIALIZED (
       SELECT name, id
@@ -192,21 +170,10 @@ async function runBatch(
 }
 
 /**
- * Run one pg-boss archive script as a series of committed batches.
- *
- * A "Query read timeout" means the socket was given up on while the
- * statement was still in flight. ROLLBACK cannot be sent until that
- * statement ends, so the client is destroyed immediately and the batch
- * is retried once on a new connection. Postgres ends the open
- * transaction when the socket closes. A second timeout, or any other
- * error, is thrown for pg-boss to report.
- *
- * A statement timeout (the batch exceeded its server-side budget) rolls
- * back that attempt and retries a smaller batch, down to one row. A
- * maintenance lock that is still held after the short lock timeout is
- * thrown. So is a batch that saw eligible rows it could not lock.
- * pg-boss then reports the pass instead of treating it as a finished
- * archive.
+ * Runs an archive script as committed batches. A "Query read timeout"
+ * destroys the client and retries once. A statement timeout retries a smaller
+ * batch. A held lock or unlockable rows throw, so pg-boss does not count the
+ * pass as finished.
  */
 export async function archivePgBossJobs(
   pool: pg.Pool,
@@ -231,9 +198,8 @@ export async function archivePgBossJobs(
         outcome = await runBatch(client, plan, batchSize);
       } catch (err) {
         if (isQueryReadTimeout(err)) {
-          // Destroy the socket before any other query. A ROLLBACK would
-          // sit behind the statement that is still in flight and wait
-          // out another query_timeout.
+          // Destroy the socket first: a ROLLBACK would wait behind the
+          // in-flight statement.
           release(err);
           client = await pool.connect();
           released = false;
@@ -263,9 +229,8 @@ export async function archivePgBossJobs(
       moved += outcome.moved;
       batches += 1;
       if (outcome.moved < outcome.seen && (outcome.seen < batchSize || outcome.moved === 0)) {
-        // The rows this batch could lock are already committed. The
-        // ones it skipped stay until the next pass, and the pass is
-        // not reported as a finished archive.
+        // Locked rows are committed. Skipped ones wait, so the pass is not
+        // reported finished.
         throw new Error("pg-boss archive left eligible jobs locked. They stay until the next pass.");
       }
       if (outcome.seen < batchSize) break;

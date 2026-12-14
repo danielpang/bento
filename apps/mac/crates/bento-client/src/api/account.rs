@@ -1,12 +1,11 @@
-//! The signed in person's own preferences (`/api/account`). Keyed by the caller alone, so a
-//! request can only ever read or change its own row.
+//! The signed in person's own preferences (`/api/account`), keyed by the
+//! caller alone.
 
 use serde::{Deserialize, Serialize};
 
 use crate::client::Client;
 use crate::error::Result;
 
-/// Whether the board opens the onboarding walkthrough for this person.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Onboarding {
     #[serde(default)]
@@ -14,7 +13,6 @@ pub struct Onboarding {
 }
 
 impl Client {
-    /// Whether the board should open the onboarding walkthrough.
     pub fn onboarding(&self) -> Result<Onboarding> {
         self.get("/api/account/onboarding")
     }

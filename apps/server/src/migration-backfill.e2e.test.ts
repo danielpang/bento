@@ -6,19 +6,9 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 /**
- * The two backfills in 0033, replayed against rows they have to move.
- *
- * Every other suite starts from an empty database, so a migration's
- * UPDATE runs over nothing and its assertion passes by having no rows
- * to disagree with. That is the state a backfill is least interesting
- * in: the whole point of one is the database somebody has been running
- * against for a while. So this suite stops one migration short, writes
- * the rows a real database would be holding, and only then applies the
- * migration under test.
- *
- * Files are read and applied here rather than through runMigrations,
- * because drizzle's migrator applies everything pending and there would
- * be no moment in between to seed.
+ * The backfills in 0033, replayed against existing rows: the suite stops one
+ * migration short, seeds, then applies the one under test. Not through
+ * runMigrations, which applies everything pending.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "migration_backfill_test";
@@ -44,7 +34,6 @@ function journal(): JournalEntry[] {
   return (JSON.parse(fs.readFileSync(file, "utf8")) as { entries: JournalEntry[] }).entries;
 }
 
-/** One migration file's statements, split the way drizzle marks them. */
 function statementsOf(tag: string): string[] {
   const sql = fs.readFileSync(path.join(migrationsFolder, `${tag}.sql`), "utf8");
   return sql
@@ -83,7 +72,6 @@ before(async () => {
   assert.ok(upTo > 0, `${UNDER_TEST} must be in the journal, after the migrations it builds on`);
   for (const entry of entries.slice(0, upTo)) await apply(client, entry.tag);
 
-  // The rows a database that has been in use would be holding.
   await client.query(`insert into identity."user" (id,name,email) values ('u1','U','u@x.test')`);
   await client.query(
     `insert into projects (id,owner_id,organization_id,name,default_branch) values ($1,'u1',null,'P','main')`,
@@ -116,7 +104,7 @@ before(async () => {
     [SWARM_RUN, SWARM, PROFILE],
   );
   // A node stuck and wanting nobody, a node wanting somebody, and a node
-  // whose only account of itself is the word this migration removes.
+  // whose only state is the word this migration removes.
   await client.query(
     `insert into swarm_tasks (swarm_id,title,status,attention) values
        ($1,'stuck and said twice','blocked','blocked'),
@@ -167,8 +155,8 @@ test("an artifact that was only implicitly a card's now says so", async () => {
     "each row's board is read off the ids it was already holding",
   );
 
-  // The default exists for the length of the backfill and no longer, or
-  // an insert that forgot its board would file itself as a card's.
+  // The default exists only for the backfill, or an insert that forgot its
+  // board would file itself as a card's.
   const { rows: column } = await client.query<{ column_default: string | null; is_nullable: string }>(
     `select column_default, is_nullable from information_schema.columns
       where table_schema = 'public' and table_name = 'run_artifacts' and column_name = 'type'`,

@@ -128,7 +128,7 @@ test("BENTO_MODEL_PROXY cannot turn the proxy off in multi mode", () => {
   );
   assert.equal(modelProxyEnabled(loadEnv({ BENTO_MODE: "multi" })), true);
   assert.equal(modelProxyEnabled(loadEnv({ BENTO_MODE: "multi", BENTO_MODEL_PROXY: "true" })), true);
-  // And an environment that got past loadEnv some other way (a test
-  // switching modes, a context built by hand) is still always proxied.
+  // An environment that bypassed loadEnv is still always proxied in multi
+  // mode.
   assert.equal(modelProxyEnabled({ BENTO_MODE: "multi", BENTO_MODEL_PROXY: false }), true);
 });

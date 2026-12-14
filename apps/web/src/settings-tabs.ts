@@ -1,12 +1,7 @@
 /**
- * Which settings sections exist in this mode, and which one a link
- * should land on.
- *
- * Billing is late: the tab is omitted until /api/billing/plan answers,
- * so a phone opening `?tab=billing` used to resolve to Appearance with
- * the real tab not yet in the strip. Keep Billing visible while the
- * address still asks for it, then drop it only if the endpoint says
- * this install has no billing.
+ * Which settings sections exist in this mode, and which a link lands on.
+ * Billing joins late (after /api/billing/plan answers): keep it while the
+ * address asks for it, until the endpoint says there is no billing.
  */
 
 export type SettingsTab =
@@ -23,12 +18,7 @@ export type SettingsTab =
   | "billing"
   | "account";
 
-/**
- * Slack is a team surface: it installs an app for an organization, and
- * the panel speaks throughout of owners, admins, and "this Bento team".
- * Local mode has one user and no organization, so the tab offered a
- * section that could only describe something that is not there.
- */
+/** Slack installs an app for an organization, which local mode does not have. */
 const MULTI_ONLY: SettingsTab[] = ["slack"];
 
 const ALWAYS: { id: SettingsTab; label: string }[] = [
@@ -54,8 +44,8 @@ export function settingsSections(
   mode: "local" | "multi",
   opts: { hasBilling: boolean; requested: SettingsTab },
 ): { id: SettingsTab; label: string }[] {
-  // Filtered rather than appended, so a team-only section keeps its
-  // place in the strip instead of being pushed to the end in multi.
+  // Filtered, not appended, so a team-only section keeps its place in the
+  // strip.
   const base = ALWAYS.filter((entry) => mode === "multi" || !MULTI_ONLY.includes(entry.id));
   // Account holds the onboarding walkthrough switch, which local mode
   // has too; the sign in and deletion controls on it are multi only.

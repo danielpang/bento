@@ -37,12 +37,7 @@ import { loadEnv } from "../env.js";
 import { handleSlackInbound } from "./slack-sync.js";
 import { handleSlackNotify, queueSlackNotify, type SlackNotifyJob } from "./slack-notify.js";
 
-/**
- * Slack inbound and notify against a real database. Slack itself is
- * the stub: the email match, the picker, and the approve path are the
- * parts that have been wrong before when only the webhook signature
- * was tested.
- */
+/** Slack inbound and notify against a real database, with Slack stubbed. */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "slack_sync_test";

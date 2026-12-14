@@ -27,7 +27,6 @@ export type FormOptions = {
   successMessage?: string;
 };
 
-/** Shared draft, focus, validation and explicit-submit behavior for terminal forms. */
 export function Form({
   title,
   fields: allFields,

@@ -1,5 +1,5 @@
-//! The inspector for an open swarm: its merge queue, then the selected task (or the planner)
-//! as the console's node drawer draws it.
+//! The inspector for an open swarm: its merge queue, then the selected task
+//! or the planner, as the console's node drawer.
 
 use bento_client::{RunStatus, SwarmDetail, SwarmTask};
 use rune::{El, ScrollSpec, Tx, col, el, row, spacer};
@@ -102,7 +102,6 @@ fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
     }
 }
 
-/// A run's transcript, following the end while it streams.
 fn output(out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> El {
     let Some(out) = out else {
         return label(empty.to_owned(), 12.0, 400.0, t.faint).wrap().key("output-empty");
@@ -168,8 +167,8 @@ fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
     c.child(output(s.swarms.output.as_ref(), "The planner's output appears here once it starts.", t, k))
 }
 
-/// The console's drawer rules for one node: which controls, which is primary, and the
-/// sentence above them.
+/// The console's drawer rules for one node: which controls, which is primary,
+/// and the sentence above them.
 pub struct Controls {
     pub primary: Option<(String, Act)>,
     pub more: Vec<(String, Act)>,
@@ -360,8 +359,8 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         actions = actions.child(label(r, 11.5, 400.0, t.faint).wrap());
     }
     let mut bar = row().w_full().gap(8.0).center_y();
-    // With no primary key, the first ordinary action stays a button, so a person still sees
-    // what can be done without opening the menu.
+    // With no primary key, the first ordinary action stays a button so it is
+    // visible without opening the menu.
     let mut more: Vec<&(String, Act)> = ctl.more.iter().collect();
     if let Some((name, a)) = &ctl.primary {
         bar = bar.child(key(name, t, (!busy).then(|| press(*a, &task.id, ctl.unmerged))).key("task-primary"));

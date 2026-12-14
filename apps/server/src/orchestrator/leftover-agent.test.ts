@@ -6,7 +6,7 @@ import { stopLeftoverAgent } from "./leftover-agent.js";
 const handle: SandboxHandle = { externalId: "bento-swarm-1-task", provider: "modal", workdir: "/workspace" };
 const argv = ["claude", "-p"];
 
-/** An agent process the fake sandbox holds until it is aborted, or forever when `stubborn`. */
+/** A fake agent process held until aborted, or forever when `stubborn`. */
 function sandboxWithAgent(options: { stubborn?: boolean } = {}) {
   let running = true;
   const attaches: string[] = [];

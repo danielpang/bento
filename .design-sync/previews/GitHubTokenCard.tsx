@@ -2,9 +2,8 @@ import { GitHubTokenCard } from "@bento/web";
 import { Surface, client } from "./_fixtures.js";
 
 /**
- * The GitHub section of Settings: the token that lets Bento push a
- * branch and open the pull request, plus the one switch that decides
- * what rides along in it.
+ * The GitHub section of Settings: the token Bento pushes and opens pull
+ * requests with.
  */
 export function Saved() {
   return (

@@ -2,11 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TokenBuckets } from "./rate-limit.js";
 
-/**
- * The regression these exist for: both MCP surfaces shipped a limiter
- * that dropped its own state after every take, so no burst was ever
- * refused. Each test below fails against that version.
- */
+/** Regression: a limiter that dropped its state after every take. */
 
 /** The endpoint's real budget: 30 requests, refilling at 3 a second. */
 function limiter(now: () => number) {
@@ -26,7 +22,6 @@ test("an exhausted bucket keeps refusing until it has refilled", () => {
   for (let i = 0; i < 30; i += 1) assert.equal(buckets.take("conn"), true);
   assert.equal(buckets.take("conn"), false, "the 31st in the same instant is refused");
 
-  // A third of a second buys one token back, and only one.
   clock += 334;
   assert.equal(buckets.take("conn"), true);
   assert.equal(buckets.take("conn"), false);

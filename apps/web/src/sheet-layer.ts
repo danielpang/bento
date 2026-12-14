@@ -1,10 +1,6 @@
 import { useEffect, type RefObject } from "react";
 
-/**
- * A phone keyboard is tall enough that anything shorter is the browser
- * chrome moving, not the keys. Lifting the sheet for the chrome would
- * jump a resting card to the top of the screen.
- */
+/** Shorter than a phone keyboard is browser chrome moving: do not lift the sheet. */
 export const KEYBOARD_INSET_MIN = 140;
 
 const SHEET_MEDIA = "(max-width: 720px)";
@@ -21,12 +17,9 @@ export interface SheetLift {
 }
 
 /**
- * Where a fixed sheet has to sit so its bottom edge is the top of the
- * keyboard. Null leaves the stylesheet's resting size alone.
- *
- * `bottom` is the distance from the layout viewport's bottom to the
- * visual viewport's bottom. `height` is the visual viewport, so the
- * sheet fills exactly the region above the keys.
+ * Where a fixed sheet sits so its bottom edge meets the keyboard, or null.
+ * `bottom` is layout viewport bottom to visual viewport bottom; `height` is
+ * the visual viewport.
  */
 export function sheetLift(box: ViewportBox): SheetLift | null {
   if (box.height < 120) return null;
@@ -42,13 +35,9 @@ export interface ScrollMetrics {
 }
 
 /**
- * Whether a touch drag should be cancelled so it cannot scroll the page
- * behind a sheet.
- *
- * A drag that starts on a field is left alone: cancelling it blocks
- * caret placement and selection. A mostly horizontal drag is left alone
- * so a diff can still pan sideways. Everything else is cancelled unless
- * it is moving a scroller that still has room in that direction.
+ * Whether to cancel a touch drag so it cannot scroll the page behind a sheet.
+ * Not on a field (caret, selection), not when mostly horizontal (a diff), not
+ * while its scroller has room.
  */
 export function shouldBlockSheetScroll(input: {
   inside: boolean;
@@ -95,15 +84,9 @@ function hasRoom(el: HTMLElement, deltaY: number): boolean {
 }
 
 /**
- * The scroller a drag should move, or null when the finger started
- * outside `boundary`.
- *
- * The nearest overflowing box wins while it still has room. Once it is
- * at that edge, the search continues outward, stopping at `boundary`,
- * so a diff inside a form does not trap the rest of the sheet and a
- * drag on the board cannot borrow a scroller behind the sheet. The
- * last overflowing box is returned when every one of them is at its
- * edge, which is what tells the guard to cancel the drag.
+ * The scroller a drag should move, or null outside `boundary`: the nearest
+ * overflowing box with room, searching outward. With all at their edge the
+ * last is returned, and the guard cancels the drag.
  */
 export function nearestVerticalScroller<T>(input: {
   start: T | null;
@@ -174,12 +157,7 @@ function applyLift(el: HTMLElement, lift: SheetLift | null): void {
   el.style.maxHeight = `${lift.height}px`;
 }
 
-/**
- * A dialog is centered on the layout viewport, which the keyboard does
- * not shrink, so the bottom of a tall form sits under the keys. Pin
- * the backdrop to the visible region. The stylesheet then caps the
- * dialog at that height and the form scrolls inside it.
- */
+/** Pins the backdrop to the visible region; the keyboard hides the layout viewport. */
 function fitBackdrops(lift: SheetLift | null, offsetTop: number): void {
   const root = document.documentElement;
   const nodes = document.querySelectorAll<HTMLElement>(".modal-backdrop");
@@ -210,14 +188,8 @@ function revealComposer(el: HTMLElement): void {
 }
 
 /**
- * Keeps a fixed drawer inside the visible region while it is open.
- *
- * Two phone bugs share this hook. A drag on the sheet was scrolling the
- * board behind it, because the sheet's own scroller had nothing to
- * consume once it hit an edge (or had no overflow at all). And focusing
- * the composer opened the keyboard over the field: the sheet is fixed
- * to the layout viewport, which does not shrink for the keys, so the
- * browser panned the page underneath instead of the sheet.
+ * Keeps a fixed drawer in the visible region: a drag on the sheet must not
+ * scroll the board, and the sheet lifts above the keyboard.
  */
 export function useSheetLayer(panel: RefObject<HTMLElement | null>): void {
   useEffect(() => {
@@ -241,9 +213,8 @@ export function useSheetLayer(panel: RefObject<HTMLElement | null>): void {
       // A side panel on a wide screen has no keyboard to clear.
       applyLift(el, fixed ? lift : null);
       fitBackdrops(media.matches ? lift : null, offsetTop);
-      // Only while a field in the sheet is focused. A viewport change
-      // is the keyboard moving; scrolling the transcript must not be
-      // pulled back down afterwards.
+      // Only while a field in the sheet is focused, or scrolling the
+      // transcript would be pulled back down.
       const focused = document.activeElement;
       if (lift && focused instanceof HTMLElement && el.contains(focused) && isEditableTarget(focused)) {
         revealComposer(el);

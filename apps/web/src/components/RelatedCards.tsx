@@ -3,21 +3,11 @@ import type { BentoClient, RelatedCard, RelatedGroup } from "@bento/api-client";
 import { Modal } from "./Modal.js";
 
 /**
- * A card that was split, with an arrow to every part it was split into.
- *
- * The board stays lanes of cards: nothing is ever drawn between them.
- * This is where the shape of a group is visible, opened from either
- * end, and it is deliberately one level deep. The arrows mean "this
- * card spawned these" and nothing else, which is why they carry no
- * labels, no direction of dependency and no ordering.
- *
- * Rows come from the server rather than from the board the viewer has
- * open, so a part that is already finished, or that somebody dragged
- * into another lane, is still in the picture. Missing one of them
- * would be the failure this view exists to prevent.
+ * A split card with an arrow to each of its parts, one level deep. Rows come
+ * from the server, not the open board, so a finished or moved part is still
+ * shown.
  */
 
-/** Geometry, in the coordinate space the SVG and the cards share. */
 const PARENT_W = 232;
 const CHILD_W = 300;
 const CARD_H = 74;
@@ -37,7 +27,6 @@ export interface GroupBox {
 export interface GroupLink {
   /** Path data. Only M, H and V: a diagonal cannot be expressed here. */
   d: string;
-  /** Where the head points, at the child's left edge. */
   tip: { x: number; y: number };
 }
 
@@ -50,13 +39,9 @@ export interface GroupLayout {
 }
 
 /**
- * Where everything sits, from the number of parts alone.
- *
- * Computed rather than measured, so the arrows cannot disagree with
- * the cards: both read these numbers. Orthogonality is a property of
- * the construction, not a rule anybody has to remember. Every segment
- * is emitted as an H or a V, so there is no command in the output that
- * could draw a diagonal even if the arithmetic were wrong.
+ * Where everything sits, computed from the number of parts, so the arrows and
+ * the cards read the same numbers. Every segment is an H or a V, so no
+ * diagonal can be drawn.
  */
 export function layoutGroup(count: number): GroupLayout {
   const stack = count > 0 ? count * CARD_H + (count - 1) * ROW_GAP : 0;
@@ -73,10 +58,8 @@ export function layoutGroup(count: number): GroupLayout {
     const box: GroupBox = { x: childX, y: top + i * (CARD_H + ROW_GAP), w: CHILD_W, h: CARD_H };
     children.push(box);
     const toY = box.y + Math.round(CARD_H / 2);
-    // Out of the parent's right edge, down or up the shared trunk,
-    // then in to the child's left edge. A part level with the parent
-    // gets a zero length V, which draws nothing and stays a straight
-    // line rather than becoming a special case.
+    // Out of the parent's right edge, along the shared trunk, then in to the
+    // child's left edge. A part level with the parent gets a zero length V.
     links.push({
       d: `M ${PARENT_W} ${fromY} H ${trunkX} V ${toY} H ${childX - ARROW_LEN}`,
       tip: { x: childX, y: toY },
@@ -85,7 +68,6 @@ export function layoutGroup(count: number): GroupLayout {
   return { width, height, parent, children, links };
 }
 
-/** The dot the board uses, in the words this view has room for. */
 function cardTone(card: RelatedCard): string {
   if (card.status === "done") return "done";
   if (card.status === "cancelled") return "cancelled";
@@ -125,7 +107,6 @@ function MiniCard({
   card: RelatedCard;
   box: GroupBox;
   role: "parent" | "child";
-  /** The card the view was opened from, so it is findable in its own group. */
   current: boolean;
   onSelect: (featureId: string) => void;
 }) {
@@ -155,10 +136,7 @@ function MiniCard({
   );
 }
 
-/**
- * The drawn group. Split out from the fetching so a test can render a
- * known group without a client, which is how the arrows are checked.
- */
+/** Split from the fetching so a test can render a known group. */
 export function RelatedGraph({
   group,
   currentId,
@@ -171,10 +149,7 @@ export function RelatedGraph({
   const layout = layoutGroup(group.children.length);
   return (
     <div className="related-graph" style={{ width: layout.width, height: layout.height }}>
-      {/*
-        Under the cards, and inert. The arrows are the relationship
-        drawn, not a control: everything clickable in here is a card.
-      */}
+      {/* Under the cards, and inert: everything clickable here is a card. */}
       <svg
         className="related-links"
         width={layout.width}
@@ -186,8 +161,7 @@ export function RelatedGraph({
         {layout.links.map((link, i) => (
           <g key={group.children[i]?.id ?? i}>
             <path className="related-link" d={link.d} />
-            {/* A polygon rather than a path, so the only path data in
-                this view stays free of anything but M, H and V. */}
+            {/* A polygon, so the path data stays M, H and V only. */}
             <polygon
               className="related-arrowhead"
               points={`${link.tip.x - ARROW_LEN},${link.tip.y - 5} ${link.tip.x},${link.tip.y} ${link.tip.x - ARROW_LEN},${link.tip.y + 5}`}
@@ -225,7 +199,6 @@ export function RelatedCardsDialog({
   client: BentoClient;
   featureId: string;
   onClose: () => void;
-  /** Selects a card on the board behind, and closes this. */
   onSelect: (featureId: string) => void;
 }) {
   const [group, setGroup] = useState<RelatedGroup | null>(null);

@@ -10,16 +10,9 @@ import { swarmAccessFor } from "../swarm-access.js";
 export const SWARM_WAITLIST_EMAIL = "waitlist@usebento.ai";
 
 /**
- * Asks to be let in to swarms on hosted Bento, by mail to the waitlist
- * inbox with the person's email and GitHub username.
- *
- * No entity and no tenant data, so there is no access helper here; the
- * actor middleware is the whole check. The sender is looked up rather
- * than taken from a body, so a request cannot sign someone else up.
- * Refused without SMTP, because the console says the person was added
- * only when the mail really went. Asked again, it says so and sends no
- * second mail. Somebody already let in has nothing to wait for, and is
- * refused.
+ * Asks to join the hosted swarms waitlist, by mail. The sender is looked up,
+ * never taken from the body. Refused without SMTP; a repeat sends no second
+ * mail.
  */
 export function swarmWaitlistRoutes(ctx: AppContext, mailer: Mailer = createMailer(ctx.env)) {
   return new Hono().post("/", async (c) => {

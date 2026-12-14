@@ -7,12 +7,7 @@ export interface EmbeddedHandle {
   stop(): Promise<void>;
 }
 
-/**
- * Runs the whole stack inside the TUI process: database, queue,
- * orchestrator, sandboxes, and API. Same code path a self-hosted
- * deployment uses, just bound to a loopback port nobody else needs to
- * know about.
- */
+/** Runs the whole stack inside the TUI process, bound to a loopback port. */
 export async function startEmbedded(
   options: CliOptions,
   onProgress: (message: string) => void,

@@ -60,7 +60,7 @@ test("stop restores the exact console functions, aliasing included", async () =>
   assert.notEqual(console.log, originals.log, "console must be wrapped while the export is live");
   await logExport.stop();
   // Identity, not equivalence: a bound copy would break anything that
-  // compares console methods, including Node's own aliasing.
+  // compares console methods.
   assert.equal(console.debug, originals.debug);
   assert.equal(console.log, originals.log);
   assert.equal(console.info, originals.info);
@@ -71,11 +71,10 @@ test("stop restores the exact console functions, aliasing included", async () =>
 test("a second start while one is live is refused, not stacked", async () => {
   const logExport = startLogExport(loadEnv(FAKE_ENV));
   assert.ok(logExport);
-  // Nested wrappers cannot be restored in any order without one export
-  // clobbering the other, so the second caller gets nothing.
+  // Nested wrappers cannot be restored safely, so the second caller gets
+  // nothing.
   assert.equal(startLogExport(loadEnv(FAKE_ENV)), null);
   await logExport.stop();
-  // Once stopped, a fresh export may start again.
   const again = startLogExport(loadEnv(FAKE_ENV));
   assert.ok(again);
   await again.stop();
@@ -85,8 +84,8 @@ test("stop leaves a wrapper installed on top of ours alone", async () => {
   const original = console.warn;
   const logExport = startLogExport(loadEnv(FAKE_ENV));
   assert.ok(logExport);
-  // Someone else patches console after us, the way another library or
-  // a test harness would.
+  // Something else patches console afterwards, as a library or test harness
+  // would.
   const foreign = (...args: unknown[]) => {
     void args;
   };

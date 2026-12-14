@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { overageCheckoutNote } from "./components/billing-plan.js";
 
-/**
- * The note under the checkout radios has to match the option just
- * picked. "Keep going" used to open with "Agents stop if overage
- * passes...", which is the stop policy in different clothes.
- */
+/** The note under the checkout radios has to match the option just picked. */
 test("stopping agents talks about hours running out, not a dollar cap", () => {
   const note = overageCheckoutNote("stop", 29);
   assert.match(note, /included hours/i);

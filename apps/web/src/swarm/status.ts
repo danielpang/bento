@@ -9,11 +9,6 @@ export function reviewWords(review: LeafReview | null): string {
   return "waiting for review";
 }
 
-/**
- * What happens next to a reported leaf, in a sentence for the drawer
- * and the end of its worker logs, so a finished worker never reads as
- * one nobody is looking at.
- */
 export function reviewNextStep(review: LeafReview | null): string {
   if (review === "reviewing") return "The worker finished. The planner is reviewing its report and will accept it or send it back.";
   if (review === "restarting") {
@@ -29,20 +24,8 @@ export function reviewNextStep(review: LeafReview | null): string {
 }
 
 /**
- * What a status looks like, and what it is called.
- *
- * The console has five reserved hues and no more: blue is running,
- * green succeeded, coral failed, gold wants a person, grey is idle.
- * A swarm introduces no sixth colour, so every swarm and task status
- * resolves to one of those five here, once, and both views read the
- * answer from this module.
- *
- * Attention is deliberately not in that mapping. A worker that has
- * been going for an hour is still `working`, and a leaf asking a
- * question is still whatever it was doing: the yellow is painted over
- * the status rather than instead of it, which is why the two are
- * separate functions and why switching from Tree to Outline cannot
- * lose it.
+ * Every status resolves to one of five hues: running, succeeded, failed,
+ * attention, idle. Attention is painted over the status, never instead of it.
  */
 export type Tone = "running" | "succeeded" | "failed" | "gated" | "idle";
 
@@ -56,8 +39,7 @@ export function taskTone(status: TaskStatus): Tone {
   switch (status) {
     case "assigned":
     case "working":
-    // Landed is merged but not finished: the leaf is still in motion,
-    // and only `done` is allowed to be the green that the ring counts.
+    // Landed is merged but not finished: only `done` is green.
     case "landed":
       return "running";
     case "done":
@@ -71,7 +53,6 @@ export function taskTone(status: TaskStatus): Tone {
   }
 }
 
-/** The strip's dot, and the header's chip. */
 export function swarmTone(status: SwarmStatus): Tone {
   switch (status) {
     case "planning":
@@ -81,9 +62,7 @@ export function swarmTone(status: SwarmStatus): Tone {
       return "succeeded";
     case "failed":
       return "failed";
-    // Three different reasons to want a person, one hue: a swarm that
-    // is paused, one holding a question, and one that has spent its
-    // budget all need somebody before anything else happens.
+    // Paused, holding a question, and out of budget all need a person.
     case "paused":
     case "waiting":
     case "budget_exhausted":
@@ -94,7 +73,6 @@ export function swarmTone(status: SwarmStatus): Tone {
   }
 }
 
-/** What a swarm's status is called, in words a person would use. */
 export function swarmWords(status: SwarmStatus): string {
   switch (status) {
     case "planning":
@@ -120,7 +98,6 @@ export function swarmWords(status: SwarmStatus): string {
   }
 }
 
-/** What a task's status is called. */
 export function taskWords(status: TaskStatus): string {
   switch (status) {
     case "open":
@@ -145,13 +122,8 @@ export function taskWords(status: TaskStatus): string {
 }
 
 /**
- * What a node says on the diagram, the outline, and the drawer.
- *
- * "working" is only an agent that is running in a sandbox right now.
- * A task that has not been picked up, including one whose status was
- * rolled up from children or is only queued, reads as pending. A
- * finished task reads as completed. A failed plan is stalled, because
- * retrying the failed descendant can still move it.
+ * "working" is only an agent in a sandbox now; anything not picked up is
+ * pending. A failed plan is stalled: a retry below can still move it.
  */
 export function diagramTaskWords(
   status: TaskStatus,
@@ -160,16 +132,13 @@ export function diagramTaskWords(
   landing: "waiting" | "failed" | "review" | null = null,
   review: LeafReview | null = null,
 ): string {
-  // An agent in the sandbox is working, whatever the row's own status
-  // says. A resolver keeps the leaf landed, and a subplanner keeps a
-  // plan failed, and neither of those words is what is happening.
+  // An active agent is working whatever the row says: a resolver keeps the
+  // leaf landed, a subplanner keeps a plan failed.
   if (agentActive) return "working";
-  // A leaf whose work is finished and accepted is not pending: its
-  // branch is in the merge queue, or failed to land.
+  // Accepted is not pending: it is in the merge queue or failed to land.
   if (landing === "failed") return "merge failed";
   if (landing === "waiting") return "waiting to merge";
-  // Reported and not yet accepted: the worker finished, and the
-  // planner has the report. Not pending, which reads as nobody started.
+  // Reported and not yet accepted: the planner has the report.
   if (landing === "review") return reviewWords(review);
   if (nodeType === "plan" && status === "failed") return "stalled";
   if (status === "done") return "completed";
@@ -177,13 +146,7 @@ export function diagramTaskWords(
   return taskWords(status);
 }
 
-/**
- * The hue beside those words.
- *
- * Pending is idle, so a queued task does not wear the same blue as an
- * agent that is actually running. Landed stays in motion: the branch
- * is in, and the leaf is not finished until it is completed.
- */
+/** Pending is idle, not running's blue. Landed stays in motion. */
 export function diagramTaskTone(
   status: TaskStatus,
   nodeType: NodeType,
@@ -200,13 +163,7 @@ export function diagramTaskTone(
   return taskTone(status);
 }
 
-/**
- * Do not print the same failure twice on a leaf.
- *
- * "Still running" is a statement about an agent that is running. It
- * is not printed on a node whose agent has not started, even when a
- * clock flag is still sitting on the row.
- */
+/** "Still running" is printed only for an agent that has started. */
 export function diagramAttentionWords(
   status: TaskStatus,
   nodeType: NodeType,
@@ -219,14 +176,8 @@ export function diagramAttentionWords(
 }
 
 /**
- * The second axis, in words. Null when nothing is asking for anybody,
- * which is most of the tree most of the time.
- *
- * One sentence per reason, because the reasons are what a person acts
- * on. They all used to read "needs you", which is true of all of them
- * and useful about none: a merge conflict wants a resolver, a question
- * wants an answer, and a swarm out of budget wants a decision about
- * money. The colour stays one colour.
+ * One sentence per reason, since each wants a different action. Null when
+ * nothing asks.
  */
 export function attentionWords(attention: TaskAttention): string | null {
   switch (attention) {
@@ -249,12 +200,6 @@ export function attentionWords(attention: TaskAttention): string | null {
   }
 }
 
-/**
- * The longer sentence, for the drawer and for a node's tooltip.
- *
- * The chip has room for two words and this has room for what to do
- * about it, which is the part somebody opening a yellow node came for.
- */
 export function attentionNote(attention: TaskAttention): string | null {
   switch (attention) {
     case "long_running":
@@ -276,29 +221,14 @@ export function attentionNote(attention: TaskAttention): string | null {
   }
 }
 
-/**
- * Whether this node is drawn yellow.
- *
- * One question, asked the same way by the tree, by the outline, and
- * by the drawer, so a leaf cannot be yellow in one view and plain in
- * the next.
- */
 export function isAttention(attention: TaskAttention): boolean {
   return attention !== "none";
 }
 
-/** Whether a swarm is finished with, for the strip's overflow and the header. */
 export function isSwarmOver(status: SwarmStatus): boolean {
   return status === "done" || status === "stopped" || status === "failed";
 }
 
-/**
- * Why a swarm is not starting anything, in a sentence, or null.
- *
- * The header's own line. A swarm that has stopped moving is the moment
- * a person most needs to be told which of four different things
- * happened, and "paused" on its own says none of them.
- */
 export function pausedWords(
   status: SwarmStatus,
   reason: "manual" | "budget" | "time_limit" | "attention" | "plan_limit" | "error" | "usage_limit" | null,
@@ -333,53 +263,33 @@ export function pausedWords(
   }
 }
 
-/**
- * Whether pausing, stopping, and the worker stepper do anything.
- *
- * A finished swarm keeps its buttons visible and disabled rather than
- * losing them: a control that disappears reads as a console that
- * forgot the swarm, and a disabled one says the swarm is over.
- */
+/** A finished swarm keeps these controls visible and disabled. */
 export function canPause(status: SwarmStatus): boolean {
   return status === "planning" || status === "running" || status === "waiting";
 }
 
 /**
- * Whether Resume is offered: a paused swarm, and only that.
- *
- * Not the two ceilings. Resuming is the start route, which refuses
- * both: starting one used to put it back to running until the next
- * tick ended it again. What moves one is raising the ceiling, which
- * the header offers instead (`ceilingAction`).
+ * A paused swarm only. The start route refuses the two ceilings; the header
+ * offers raising one instead (`ceilingAction`).
  */
 export function canResume(status: SwarmStatus): boolean {
   return status === "paused";
 }
 
-/**
- * What the header offers a swarm stopped by a ceiling: the setting to
- * raise, opened in Settings. Null for any other status.
- */
+/** The setting to raise for a swarm stopped by a ceiling, or null. */
 export function ceilingAction(status: SwarmStatus): string | null {
   if (status === "budget_exhausted") return "Raise budget";
   if (status === "timed_out") return "Raise time limit";
   return null;
 }
 
-/** The node controls whose answer depends on the swarm, named as the drawer offers them. */
 export type TaskAction = "markDone" | "retry" | "retryLanding" | "cancel" | "split" | "add";
 
 /**
- * Why the server refuses this node control on a swarm in this state,
- * or null when it does not.
- *
- * The routes' own rules, mirrored: mark done is refused only on a
- * stopped swarm; retry, start over, fix forward, the merge queue retry,
- * cancel and split on a done or stopped one (a failed swarm is the one
- * a person unsticks by hand); adding a task also on a failed one,
- * because nothing would start it until the swarm is reopened. Edit and
- * reassign are refused nowhere. A change to a route's precondition
- * belongs here too, or the drawer offers a button the route refuses.
+ * Mirrors the routes: mark done is refused only on a stopped swarm; retry,
+ * start over, fix forward, landing retry, cancel and split on a done or
+ * stopped one; adding a task also on a failed one. Keep in step with the
+ * routes' preconditions.
  */
 export function taskActionRefusal(status: SwarmStatus | undefined, action: TaskAction): string | null {
   if (status === "stopped") return "This swarm was stopped, so its tasks do not change.";
@@ -393,20 +303,8 @@ export function taskActionRefusal(status: SwarmStatus | undefined, action: TaskA
 }
 
 /**
- * Whether Start is offered: a swarm that has been planned and not yet
- * set going.
- *
- * Its own question rather than a third value of canResume, because a
- * swarm being planned is also a swarm somebody can pause, so the
- * control sits beside Pause instead of taking its place. Without it a
- * freshly planned swarm had no way to be started at all: every door
- * the console has for starting work was behind canResume, which a
- * planning swarm is not.
- *
- * Offered whether or not the plan has arrived. Whether there is
- * anything to start is the route's answer (it refuses a swarm with an
- * empty tree, in words), and a button that says nothing is worse than
- * a refusal that says why.
+ * Planned and not yet started. Offered before the plan arrives: the route
+ * refuses an empty tree in words.
  */
 export function canStart(status: SwarmStatus): boolean {
   return status === "planning";
@@ -417,18 +315,8 @@ export function canStop(status: SwarmStatus): boolean {
 }
 
 /**
- * Whether Reopen is offered.
- *
- * Every ending, and only an ending. A reopen adds work to a swarm that
- * has finished and published, on the branch its pull request is open
- * on; offering it on a swarm that is still running would be a second
- * way of doing what sending the planner a message already does, with
- * a follow up node nobody asked for as the side effect.
- *
- * The two ceilings are here as well as in canResume, and the two
- * controls mean different things: Resume asks a swarm to carry on with
- * the plan it already has, and Reopen adds something to it. A swarm
- * that ran out of money can want either.
+ * Every ending, and only an ending. Resume carries on with the plan; Reopen
+ * adds to it.
  */
 export function canReopen(status: SwarmStatus): boolean {
   return isSwarmOver(status) || status === "budget_exhausted" || status === "timed_out";

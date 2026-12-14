@@ -4,33 +4,9 @@ import { cappedUsd, formatUsd, spendParts } from "../swarm/money.js";
 import type { Swarm, SwarmLanding, SwarmPullRequest } from "../swarm/types.js";
 
 /**
- * Taking a finished swarm up again.
- *
- * Three things a person has to be able to see before they press it,
- * and the dialog is those three things in order.
- *
- * **What it already cost.** A reopen carries the ledger forward: the
- * money is spent and a follow up spends more on top of it. So the
- * spend is printed the way the header prints it, three figures apart,
- * next to the budget the follow up will run under. A swarm whose whole
- * budget is gone cannot start anything at all, and rather than letting
- * the server say so after the fact the dialog says it here and points
- * at the field that fixes it.
- *
- * **What the follow up will actually do.** Not a second swarm and not
- * a retry: one plan node at the top of the tree, the planner told what
- * was asked for, and the same branch and the same pull requests. That
- * last part is the whole reason a person would choose this over
- * starting a new swarm, so it is said in words rather than implied by
- * the absence of a branch field.
- *
- * **What is already open.** The pull request numbers, when the swarm
- * published any, because "the ones that are already open" means
- * nothing until it names them.
- *
- * The instruction is the only required field. Raising a ceiling is
- * optional, except where leaving it alone would start nothing, and the
- * dialog keeps that rule in one place: `ceilingRefusal`.
+ * Taking a finished swarm up again: shows what it cost, what the follow up
+ * does (one plan node, same branch and pull requests), and the open pull
+ * requests. `ceilingRefusal` says when a ceiling must be raised first.
  */
 export function ReopenDialog({
   swarm,
@@ -69,8 +45,8 @@ export function ReopenDialog({
     if (!ready) return;
     onReopen({
       instruction: instruction.trim(),
-      // Only what the person actually moved. An unchanged field sent
-      // anyway would be the console rewriting a ceiling nobody touched.
+      // Only the fields the person changed are sent, so an untouched ceiling
+      // is not rewritten.
       ...(budgetChanged ? { budgetUsd } : {}),
       ...(timeLimitChanged ? { timeLimitMin } : {}),
     });
@@ -169,15 +145,7 @@ export function ReopenDialog({
   );
 }
 
-/**
- * What reopening actually does, in three sentences.
- *
- * Its own function rather than markup inside the dialog, because it is
- * the part of this screen that is worth holding to: a person choosing
- * between a reopen and a new swarm is choosing on exactly these three
- * facts, and the dialog lives behind a portal that a rendering test
- * cannot see into. The dialog draws what this returns.
- */
+/** A function, because the dialog's portal hides it from rendering tests. */
 export function reopenEffectLines(
   swarm: Pick<Swarm, "branchName">,
   pullRequests: SwarmPullRequest[],
@@ -198,15 +166,7 @@ export function reopenEffectLines(
   ];
 }
 
-/**
- * Why this reopen would start nothing, or null.
- *
- * The same two questions the server asks before it writes anything,
- * asked here so a person is told while they can still do something
- * about it. The wording differs from the server's on purpose: this one
- * is about a field on the screen, and the server's is about a request
- * that has already been sent.
- */
+/** Why this reopen would start nothing: the server's two checks, or null. */
 export function ceilingRefusal(
   swarm: Pick<Swarm, "status" | "budgetUsd" | "timeLimitMin">,
   spentUsd: number,
@@ -223,10 +183,9 @@ export function ceilingRefusal(
     return `This swarm has already spent ${formatUsd(spentUsd)}, so a follow up under a ${formatUsd(budgetUsd)} budget would start nothing. Raise the budget.`;
   }
   /*
-   * The clock counts every minute since the swarm's first agent,
-   * paused ones included, so a swarm that timed out is past its limit
-   * for good. Reopening it on the same limit hands it straight back to
-   * the watchdog.
+   * The clock counts every minute since the swarm's first agent, paused ones
+   * included, so a timed out swarm reopened on the same limit times out again
+   * at once.
    */
   if (swarm.status === "timed_out" && swarm.timeLimitMin !== null) {
     if (timeLimitMin !== null && timeLimitMin <= swarm.timeLimitMin) {
@@ -236,7 +195,6 @@ export function ceilingRefusal(
   return null;
 }
 
-/** A pull request, as one line of a sentence about several. */
 function pullRequestLabel(pr: SwarmPullRequest): string {
   return `${pr.repoUrl.split("/").slice(-2).join("/")} #${pr.number}`;
 }

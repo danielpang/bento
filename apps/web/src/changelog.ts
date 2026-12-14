@@ -1,24 +1,10 @@
 /**
- * What has shipped, newest first.
- *
- * Written by hand rather than generated from git. A commit subject is
- * addressed to whoever maintains this repository; a changelog entry is
- * addressed to whoever uses the console, and the two rarely want the
- * same sentence. "Keep quiet agent runs alive on Sprites" is the honest
- * name of the change and tells a user nothing about what stopped
- * happening to their cards.
- *
- * `id` is the address of the entry: /changelog#<id>. Once an id is
- * published it is a permanent link that somebody may have pasted into
- * an issue, so rename the heading freely and leave the id alone.
- *
- * The console's footer and menu send people to the marketing changelog,
- * not this page. This file still feeds `/changelog` for old bookmarks.
+ * What has shipped, newest first, written by hand. `id` is the entry's
+ * address (/changelog#<id>): never change a published one.
  */
 export const CHANGELOG_URL = "https://usebento.ai/changelog";
 
 export interface ChangelogEntry {
-  /** The anchor this entry answers to. Never change a published one. */
   id: string;
   /** ISO date. Rendered in the reader's locale, sorted as written. */
   date: string;

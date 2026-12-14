@@ -23,18 +23,12 @@ import { captureJobErrors } from "../analytics.js";
 import { QUEUE_POLL_SECONDS } from "./queue.js";
 
 /**
- * Daily refresh of the model list.
- *
- * The committed snapshots are what a process serves until a fetch has
- * succeeded, and what it keeps serving when models.dev or the Gateway
- * answers badly. One fetch per machine per day, stored in one row so a
- * restart does not have to wait for the next morning to catch up. The
- * console and the TUI read the served list, so a model
- * that shipped yesterday is choosable without a deploy.
+ * Daily refresh of the model list. The committed snapshots are served until a
+ * fetch succeeds, and whenever a source answers badly.
  */
 export const MODEL_CATALOG_QUEUE = "model-catalog.refresh";
 
-/** 06:17 UTC, after the morning's releases and before the workday. */
+/** 06:17 UTC. */
 export const MODEL_CATALOG_CRON = "17 6 * * *";
 
 type CatalogDb = Pick<AppContext, "db" | "analytics">;
@@ -65,9 +59,8 @@ async function fetchLogos(fetchImpl: typeof fetch, ids: readonly string[]): Prom
 }
 
 /**
- * Fetches both sources and returns the halves, or a reason the current
- * list should stay. A failure here is the provider's response, not a
- * bug, so the caller logs it and does not retry in a loop.
+ * Fetches both sources, or returns a reason the current list should stay. Not
+ * retried.
  */
 export async function pullModelCatalog(fetchImpl: typeof fetch = fetch): Promise<
   | { ok: true; generated: CatalogProvider[]; gateway: CatalogProvider[] }
@@ -116,11 +109,7 @@ async function storeModelCatalog(
     });
 }
 
-/**
- * Pulls the public lists and, when they are usable, serves them and
- * stores them. A refused refresh leaves both the memory and the row
- * as they were.
- */
+/** Serves and stores the public lists when usable. A refused refresh changes nothing. */
 export async function refreshModelCatalog(
   ctx: CatalogDb,
   fetchImpl: typeof fetch = fetch,
@@ -139,7 +128,6 @@ export async function refreshModelCatalog(
   return { ok: true, models };
 }
 
-/** Serves the last good fetch, if one is stored and still a catalog. */
 export async function loadStoredModelCatalog(ctx: Pick<AppContext, "db">): Promise<boolean> {
   const [row] = await ctx.db.select().from(modelCatalogSnapshots).where(eq(modelCatalogSnapshots.id, "current")).limit(1);
   if (!row) return false;
@@ -147,9 +135,8 @@ export async function loadStoredModelCatalog(ctx: Pick<AppContext, "db">): Promi
     console.warn("stored model catalog is unusable, keeping the committed snapshot");
     return false;
   }
-  // A deploy can ship a snapshot newer than the stored fetch. Serving
-  // the stored row then would hide models the build already has, until
-  // the boot refresh returns. Keep the build when it lists more.
+  // A deploy can ship a snapshot newer than the stored fetch. Keep the build
+  // when it lists more.
   const stored = previewModelCatalog(row.generated, row.gateway);
   if (catalogModelCount(stored) < catalogModelCount(MODEL_CATALOG)) return false;
   const installed = publishModelCatalog(row.generated, row.gateway);

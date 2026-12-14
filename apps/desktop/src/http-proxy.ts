@@ -7,15 +7,10 @@ const DROPPED_RESPONSE_HEADERS = new Set([
 ]);
 
 /**
- * Board and run streams. Chromium caps a host at six HTTP/1.1 sockets.
- * `session.fetch` does not close an HTTP event stream when the page
- * reloads, so Command-R leaves the old stream occupying a socket and the
- * reloaded board's API calls never leave the pending state.
- *
- * Only plain HTTP GET and HEAD take this path. HTTPS stays on Chromium so
- * a remote server still uses the system proxy and certificate store. A
- * POST whose path happens to end in `/events` carries a body this proxy
- * does not forward, so it stays on `session.fetch` too.
+ * Board and run streams. `session.fetch` keeps an HTTP event stream open
+ * across a reload, which fills Chromium's six sockets per host. Only plain
+ * HTTP GET and HEAD qualify: HTTPS keeps Chromium's proxy and certificate
+ * store, and a POST body is not forwarded here.
  */
 export function isLongLivedApiStream(url: URL, headers: Headers): boolean {
   return url.pathname.endsWith("/events") || (headers.get("accept") ?? "").includes("text/event-stream");
@@ -26,9 +21,8 @@ export function shouldProxyApiStream(method: string, url: URL, headers: Headers)
 }
 
 /**
- * Forwards one API stream on a Node socket that is not part of Chromium's
- * pool. Aborting the request, or cancelling the body, destroys that socket
- * so the server sees the client leave.
+ * Forwards one API stream on a Node socket outside Chromium's pool. Aborting
+ * the request or cancelling the body destroys the socket.
  */
 export function proxyApiStream(request: Request): Promise<Response> {
   const url = new URL(request.url);

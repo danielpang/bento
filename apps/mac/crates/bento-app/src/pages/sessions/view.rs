@@ -1,5 +1,3 @@
-//! The Sessions page's panes: the list, an open conversation, the composer, and the inspector.
-
 use bento_client::{FeatureStatus, ProjectSession, PullRequest, RunStatus};
 use rune::{Cx, El, Key, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
@@ -103,7 +101,6 @@ fn dot(c: rune::color::Color) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(c)
 }
 
-/// The coding agent's tile: its maker's mark, or two letters for a harness without one.
 fn avatar(cli: Option<&str>, name: &str, t: &Tokens) -> El {
     let tile = col().size(30.0, 30.0).radius(7.0).fill(t.raised).border(1.0, t.line).center();
     match cli {
@@ -115,7 +112,6 @@ fn avatar(cli: Option<&str>, name: &str, t: &Tokens) -> El {
     }
 }
 
-/// The name a person knows the harness by.
 pub fn harness_name(cli: &str) -> &str {
     HARNESSES.iter().find(|h| h.0 == cli).map_or(cli, |h| h.1)
 }
@@ -160,8 +156,8 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .on_press(move |s: &mut State| super::open_session(s, &id))
         .child(avatar(cli, &agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
-    // The open conversation gets a fill as plain as the sidebar's current page, so it reads
-    // as selected even when the chrome of a working agent rings every row near it.
+    // A plain fill, so the open conversation reads as selected even among
+    // rows ringed by working agents.
     item = if selected { item.fill(t.text.alpha(0.10)) } else { item.hover_fill(t.text.alpha(0.04)) };
     // Chrome flows round a conversation whose agent is working, as round a running card.
     if run.status.is_active() {
@@ -373,7 +369,6 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         .auto_grow(2, 8)
         .disabled(o.busy)
         .on_edit(|s: &mut State| &mut open_mut(s).composer)
-        // Enter sends; Shift+Enter is the newline.
         .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
             if ev.key == Key::Enter && !ev.mods.shift && !ev.mods.alt {
                 super::send(s);
@@ -395,8 +390,8 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
     col().key("session-composer-box").w_full().items_center().border_sides([0.0, 0.0, 0.0, 0.0], t.line).child(c)
 }
 
-/// A harness the machine that runs agents does not have, said before anything is sent rather
-/// than by a run that boots and then cannot start it. The new card chat says the same.
+/// A harness the machine that runs agents does not have, said before anything
+/// is sent.
 pub fn not_installed(tool: &str) -> String {
     format!("{tool} is not installed where Bento runs agents, so it cannot start. Install it, or pick another harness:")
 }
@@ -535,8 +530,8 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
     Some(body.child(files).scroll(ScrollSpec { stick_bottom: false }))
 }
 
-/// The conversation's pull requests, and Create PR when nothing publishes its branch for it: a
-/// session's agent commits, and is told the person opens the pull request.
+/// The conversation's pull requests, and Create PR when nothing publishes its
+/// branch for it.
 fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<El> {
     let offer = o.offers_publish();
     if !offer && prs.is_empty() {
@@ -581,7 +576,6 @@ fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<E
     Some(p)
 }
 
-/// A file picked in the inspector opens the Changes pane at that file.
 fn show_file(s: &mut State, path: &str, tx: &mut Tx) {
     let p = &mut s.sessions;
     if let Some(o) = p.open.as_mut().filter(|o| o.has_diff()) {

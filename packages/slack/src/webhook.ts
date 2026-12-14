@@ -4,9 +4,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const MAX_AGE_SEC = 60 * 5;
 
 /**
- * Verifies Slack's v0 signing secret. Constant time compare so the
- * check cannot be probed byte by byte. Also rejects stale timestamps
- * so a captured request cannot be replayed later.
+ * Verifies Slack's v0 signing secret with a constant time compare, and
+ * rejects stale timestamps so a captured request cannot be replayed.
  */
 export function verifySlackSignature(
   secret: string,
@@ -28,7 +27,6 @@ export function verifySlackSignature(
   return timingSafeEqual(a, b);
 }
 
-/** The title of a card, with the bot mention stripped. */
 export function mentionTitle(text: string, botUserId: string): string {
   const mention = new RegExp(`<@${botUserId}(?:\\|[^>]+)?>`, "g");
   return text.replace(mention, "").replace(/\s+/g, " ").trim();
@@ -37,10 +35,7 @@ export function mentionTitle(text: string, botUserId: string): string {
 /** Slack section text tops out at 3000 characters. */
 export const SLACK_TEXT_LIMIT = 3000;
 
-/**
- * Cuts a stage write-up down to something Slack will accept, at a
- * word boundary, and says so rather than stopping mid sentence.
- */
+/** Cuts a stage write-up to Slack's limit at a word boundary, and says it was cut. */
 export function truncateWriteUp(text: string, limit: number = SLACK_TEXT_LIMIT - 80): string {
   const trimmed = text.trim();
   if (trimmed.length <= limit) return trimmed;
@@ -48,11 +43,7 @@ export function truncateWriteUp(text: string, limit: number = SLACK_TEXT_LIMIT -
   return `${cut}\n\n(truncated. Open the card to read the rest.)`;
 }
 
-/**
- * A few Markdown habits turned into Slack mrkdwn. Agent write-ups are
- * Markdown; Slack is not. This is display only: the card still holds
- * the original.
- */
+/** Markdown to Slack mrkdwn, for display only: the card keeps the original. */
 export function markdownToMrkdwn(text: string): string {
   return text
     .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")

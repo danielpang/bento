@@ -19,10 +19,9 @@ captureWaitlistIntent(window.location);
 // screen paints, but a slow or missing PostHog key must not hold it.
 void startErrorTracking();
 
-// A lazy chunk that fails to load is almost always one the last deploy
-// replaced, so reload once per build; a second failure means something
-// else and reaches the ErrorBoundary as before. Without storage there
-// is no way to stop a loop, so no reload either.
+// A lazy chunk that fails to load is usually one the last deploy replaced:
+// reload once per build. Without storage a loop cannot be stopped, so no
+// reload.
 window.addEventListener("vite:preloadError", (event) => {
   const mark = ownBuild ?? "no-build";
   try {

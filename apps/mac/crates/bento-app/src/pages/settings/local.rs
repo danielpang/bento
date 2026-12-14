@@ -1,5 +1,5 @@
-//! Local Bento: what the server is started with, kept beside `mac-app/last-project` and
-//! read by the sidecar as its environment. Only a restart applies a change.
+//! Local Bento: what the server is started with, read by the sidecar as its
+//! environment. Only a restart applies a change.
 
 use std::path::PathBuf;
 

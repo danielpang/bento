@@ -65,7 +65,7 @@ function harness() {
 
 let tail: Promise<void> = Promise.resolve();
 
-/** The drawer test shares one DOM. Cases take it one at a time. */
+/** The drawer test shares one DOM, so cases run one at a time. */
 function serial(body: () => Promise<void>): Promise<void> {
   const previous = tail;
   let release: () => void = () => {};

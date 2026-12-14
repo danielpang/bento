@@ -1,5 +1,3 @@
-//! Settings endpoints: saved credentials, agents, projects and their stages.
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -35,9 +33,8 @@ pub struct Removed {
     pub deleted_runs: Option<u64>,
 }
 
-/// What `PATCH /api/stages/:id` changes; absent fields stay as they are. The
-/// stage's requirements are never sent from here, so ones this client cannot
-/// read survive an edit.
+/// What `PATCH /api/stages/:id` changes. Requirements are never sent from
+/// here, so ones this client cannot read survive an edit.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagePatch {
@@ -76,7 +73,6 @@ impl Client {
         serde_json::to_string(body).map_err(|e| Error::Decode { message: e.to_string(), body: String::new() })
     }
 
-    /// The caller's saved credentials, masked.
     pub fn list_secrets(&self) -> Result<SecretList> {
         self.get("/api/secrets")
     }
@@ -110,8 +106,8 @@ impl Client {
         self.call("PATCH", &format!("/api/projects/{}", encode(id)), Some(Self::json(&Body { name })?))
     }
 
-    /// Removes the project with its cards, runs, repositories and pipeline. 409
-    /// while an agent is working one of its cards.
+    /// Removes the project with everything in it. 409 while an agent is
+    /// working one of its cards.
     pub fn delete_project(&self, id: &str) -> Result<Removed> {
         self.call("DELETE", &format!("/api/projects/{}", encode(id)), None)
     }

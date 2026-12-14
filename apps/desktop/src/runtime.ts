@@ -18,9 +18,8 @@ let stopping = false;
 async function start(command: Extract<RuntimeCommand, { type: "start" }>): Promise<void> {
   const { settings } = command;
   await mkdir(settings.dataDir, { recursive: true });
-  // Docker sandboxes need Docker, and so does the managed database when
-  // no PostgreSQL URL was given: start OrbStack or Docker Desktop if it
-  // is installed and not running.
+  // Docker sandboxes need Docker, and so does the managed database when no
+  // PostgreSQL URL was given.
   if (settings.sandbox === "docker" || !settings.databaseUrl) {
     await ensureDockerRunning(realDockerStartDeps(), (message) => send({ type: "progress", message }), () => stopping);
     if (stopping) return;
@@ -59,9 +58,9 @@ async function start(command: Extract<RuntimeCommand, { type: "start" }>): Promi
     const databaseUrl = settings.databaseUrl || (await ensureLocalPostgres()).databaseUrl;
     if (stopping) return;
     send({ type: "progress", message: "Almost there. Setting up the database and starting Bento..." });
-    // Keep the origin stable across restarts, so Chromium retains appearance,
-    // project selection, and board preferences. Reserve it before startup to
-    // avoid a port race and give OAuth/MCP the right origin from the beginning.
+    // Keep the origin stable across restarts so Chromium retains its storage.
+    // Reserved before startup to avoid a port race and give OAuth and MCP the
+    // right origin.
     const portFile = path.join(settings.dataDir, "desktop-port");
     const savedPort = Number(await readFile(portFile, "utf8").catch(() => "0"));
     listener = createServer();

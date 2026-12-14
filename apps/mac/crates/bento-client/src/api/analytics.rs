@@ -1,14 +1,11 @@
-//! Analytics endpoints: `impl Client` methods and their types.
-//!
-//! `GET /api/projects/:id/analytics` (apps/server/src/routes/projects.ts, figures from
-//! apps/server/src/project-analytics.ts). Every figure in the answer covers one window.
+//! `GET /api/projects/:id/analytics` (apps/server/src/routes/projects.ts).
+//! Every figure covers one window.
 
 use serde::Deserialize;
 
 use crate::client::{Client, encode};
 use crate::error::Result;
 
-/// The preset windows the Analytics page offers, in the picker's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnalyticsRange {
     ThreeDays,
@@ -20,7 +17,6 @@ pub enum AnalyticsRange {
 impl AnalyticsRange {
     pub const ALL: [AnalyticsRange; 4] = [Self::ThreeDays, Self::OneWeek, Self::TwoWeeks, Self::OneMonth];
 
-    /// The value the route reads.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ThreeDays => "3d",
@@ -48,7 +44,6 @@ impl AnalyticsQuery {
     }
 }
 
-/// How the window is cut into bars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum BucketUnit {
     #[serde(rename = "6h")]
@@ -72,7 +67,6 @@ pub struct AnalyticsWindow {
     pub bucket_unit: BucketUnit,
 }
 
-/// The headline figures for one window.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyticsTotals {
@@ -111,8 +105,8 @@ pub struct StageFlow {
     pub cards_now: u64,
 }
 
-/// A card with a run or a stage move in the window. `cost_usd` is None when no run on it
-/// reported a figure, which is not zero.
+/// A card with a run or a stage move in the window. `cost_usd` is None when
+/// no run reported a figure, which is not zero.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardActivity {
@@ -124,7 +118,6 @@ pub struct CardActivity {
     pub stage_moves: u64,
 }
 
-/// A swarm with a run in the window, and the measured cost of those runs.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmActivity {
@@ -150,7 +143,6 @@ pub struct ProjectAnalytics {
 }
 
 impl Client {
-    /// The Analytics page's figures for one project and one window.
     pub fn analytics(&self, project_id: &str, query: &AnalyticsQuery) -> Result<ProjectAnalytics> {
         self.get(&format!("/api/projects/{}/analytics?{}", encode(project_id), query.to_query()))
     }

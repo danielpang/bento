@@ -11,7 +11,7 @@ test("a dragged list width stays between its minimum and maximum", () => {
 test("the conversation keeps its share of a narrow screen", () => {
   // 60% of 800 is 480, under the 640 maximum.
   assert.equal(clampListWidth(600, 800), 480);
-  // A screen so narrow the share is below the minimum still gets the minimum.
+  // A screen too narrow for the share still gets the minimum.
   assert.equal(clampListWidth(600, 300), SESSIONS_LIST_MIN);
 });
 

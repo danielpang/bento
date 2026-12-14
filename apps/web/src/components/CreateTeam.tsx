@@ -2,14 +2,7 @@ import { useState, type FormEvent } from "react";
 import { authClient } from "../auth-client.js";
 import { BrandLockup } from "./BrandLockup.js";
 
-/**
- * The first thing a fresh account sees: name your team.
- *
- * Boards, agents, and credentials all belong to an organization, so a
- * user without one has nowhere to work. Asking up front, with the name
- * already filled in, beats dropping them on an empty board whose every
- * action fails for a reason they cannot see.
- */
+/** A fresh account has no organization, so nowhere to work until it names one. */
 export function CreateTeam({ userName, onCreated }: { userName: string; onCreated: () => void }) {
   const [name, setName] = useState(userName ? `${userName}'s organization` : "My organization");
   const [busy, setBusy] = useState(false);
@@ -22,9 +15,8 @@ export function CreateTeam({ userName, onCreated }: { userName: string; onCreate
     setBusy(true);
     setError("");
     try {
-      // Slugs are unique across the instance, so a common name can
-      // collide with another team's; retry with a suffix rather than
-      // bouncing the very first thing this account tries to do.
+      // Slugs are unique across the instance, so a collision retries with a
+      // suffix.
       let created = await authClient.organization.create({ name: trimmed, slug: slugify(trimmed) });
       if (created.error) {
         created = await authClient.organization.create({

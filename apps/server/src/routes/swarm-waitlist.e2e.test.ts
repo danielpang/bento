@@ -10,11 +10,7 @@ import { actorMiddleware } from "../middleware/actor.js";
 import { forgetSwarmAccess } from "../swarm-access.js";
 import { SWARM_WAITLIST_EMAIL, swarmWaitlistRoutes } from "./swarm-waitlist.js";
 
-/**
- * Join waitlist, against a real database: one mail per person, the
- * request recorded so the console can say so, and nothing sent for
- * somebody who is already let in.
- */
+/** Join waitlist against a real database. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_waitlist_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);

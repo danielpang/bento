@@ -3,54 +3,37 @@ import { shellQuote, shellQuotePart } from "./shell.js";
 import { fetchStartBundleCommand } from "./start-bundle.js";
 
 /**
- * One shell script of a repository checkout, run on its own so a failure
- * is judged by the step that failed and nothing a step before it said.
- *
- * As one script, the branch fallback (`git checkout B || git checkout -b
- * B`) left git's "error: pathspec 'B' did not match" in stderr on every
- * new branch, and a later failure of the machine read as git refusing
- * the project.
+ * One script of a checkout, run on its own so a failure is judged by the step
+ * that failed.
  */
 export interface CheckoutStep {
   script: string;
   /**
-   * "remote" reads the project's remote, so git refusing it (a repository
-   * that is not there, a credential it would not take) is the project's.
-   * "branch" cuts the run's branch from the checkout, so a start point
-   * git cannot find is the project's. "local" works only on what Bento
-   * put in the machine (a bundle it wrote, the checkout it made), so its
-   * failure is the machine's or Bento's, never the project's.
+   * A "remote" or "branch" failure git explains is the project's. "local"
+   * works only on what Bento put in the machine, so it never is.
    */
   source: "remote" | "branch" | "local";
 }
 
 export interface CheckoutInput {
-  /** Where the checkout lives in the machine. */
   dir: string;
   cloneUrl?: string | undefined;
   branch: string;
   baseBranch: string;
   /**
-   * A seed bundle the driver already wrote into the machine, and the
-   * swarm's starting branch beside it. Present, the checkout is made
-   * from these files and never reads the remote.
+   * A seed bundle already in the machine, with the swarm's start bundle
+   * beside it. When present, the remote is never read.
    */
   seed?: { bundlePath: string; start?: { bundlePath: string; branch: string } | undefined } | undefined;
 }
 
-/**
- * The steps that make or refresh one repository's checkout, the same for
- * every driver that clones inside its machine. Each is safe to run twice,
- * because a driver retries a step whose connection dropped.
- */
+/** Each step is safe to run twice: a driver retries one whose connection dropped. */
 export function checkoutSteps(input: CheckoutInput): CheckoutStep[] {
   const dir = shellQuote(input.dir);
   const branch = shellQuote(input.branch);
   /*
-   * Only where there is a remote to compare against. A seeded checkout
-   * has no origin, and comparing that against an empty string matches
-   * nothing, so the check would delete the workspace on every
-   * re-provision of the same machine.
+   * A seeded checkout has no origin, and comparing against an empty string
+   * would delete the workspace on every re-provision.
    */
   const verifyIdentity = input.cloneUrl
     ? [
@@ -84,10 +67,8 @@ export function checkoutSteps(input: CheckoutInput): CheckoutStep[] {
         ].join("\n"),
       },
       /*
-       * A swarm worker's start point is the swarm's branch, which has
-       * never been pushed. It arrives as a second bundle, is fetched
-       * after the seed (its prerequisite is on the base branch), and the
-       * run's branch is cut from it.
+       * A swarm worker starts from the swarm's unpushed branch: a second
+       * bundle, fetched after the seed that holds its prerequisite.
        */
       ...(start
         ? [{ source: "local" as const, script: ["set -eu", fetchStartBundleCommand(input.dir, start.bundlePath, start.branch)].join("\n") }]
@@ -116,10 +97,8 @@ export function checkoutSteps(input: CheckoutInput): CheckoutStep[] {
 }
 
 /**
- * A checkout step that did not finish, tagged with whose fault it was.
- * `err` carries the script's `exitCode` and `stderr` when the script
- * exited; an error without them (a dropped connection, a provider API
- * call) is the machine's.
+ * `err` carries `exitCode` and `stderr` when the script exited. An error
+ * without them is the machine's.
  */
 export function checkoutStepFailure(provider: SandboxHandle["provider"], step: CheckoutStep, err: unknown): ProvisionFailure {
   if (err instanceof ProvisionFailure) return err;

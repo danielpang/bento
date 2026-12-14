@@ -11,11 +11,7 @@ interface Credentials {
   token: string;
 }
 
-/**
- * Stores the bearer token from the device flow at ~/.bento/credentials.json
- * with owner-only permissions. The file holds a live session token, so
- * it is written 0600 and never logged.
- */
+/** Stores the device flow's token. A live session token: written 0600, never logged. */
 export class FileTokenStore implements TokenStore {
   private cached: string | null | undefined;
 

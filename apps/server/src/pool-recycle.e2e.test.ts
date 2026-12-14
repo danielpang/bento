@@ -8,16 +8,9 @@ import PgBoss from "pg-boss";
 import { createPool, pgBossDatabase, POOL_FROZEN_GAP_MS, postgresPoolConfig } from "@bento/db";
 
 /**
- * What a pooled connection looks like after a Fly machine suspend,
- * against a real Postgres.
- *
- * The machine freezes with its sockets established and resumes hours
- * later; Neon dropped its end long ago, but nothing told this kernel,
- * so the pool still hands the socket out and the query on it hangs
- * until TCP gives up. A proxy in front of Postgres reproduces that:
- * "blackhole" stops forwarding on every live connection without
- * closing the client side, exactly as silent as a forgotten peer, and
- * keeps accepting new connections so a reconnect works.
+ * A pooled connection after a Fly machine suspend. The proxy's "blackhole"
+ * stops forwarding on live connections without closing the client side, and
+ * still accepts new ones.
  */
 const plans = createRequire(import.meta.url)("pg-boss/src/plans.js") as { getTime: () => string };
 
@@ -29,7 +22,6 @@ const upstreamPort = Number(upstream.port || 5432);
 
 let proxy: net.Server;
 let proxyUrl: string;
-/** The same proxy, on a database of its own for pg-boss's schema. */
 let proxyTestDbUrl: string;
 const live = new Set<{ client: net.Socket; server: net.Socket }>();
 
@@ -37,8 +29,7 @@ function blackhole(): void {
   for (const pair of live) {
     pair.client.unpipe(pair.server);
     pair.server.unpipe(pair.client);
-    // Swallow everything the client sends and never answer or close:
-    // the client side stays "established" with a peer that is gone.
+    // Swallow everything the client sends and never answer or close.
     pair.client.removeAllListeners("end");
     pair.client.on("data", () => {});
     pair.client.on("error", () => {});
@@ -60,8 +51,7 @@ before(async () => {
     client.on("error", () => {});
     server.on("error", () => {});
     server.on("close", () => {
-      // A normal upstream close ends the client too; a blackholed one
-      // was unpiped above and must not.
+      // A normal upstream close ends the client. A blackholed one must not.
       if (live.has(pair) && client.listenerCount("data") === 0) client.end();
     });
   });
@@ -103,9 +93,8 @@ test("a pool woken after a suspend retires the sockets it froze with", async (t)
     assert.equal(pool.idleCount, 1, "the first query's client is idle in the pool");
     assert.equal(connects, 1);
 
-    // The machine sleeps: the peer forgets the socket, the process
-    // does not run, and on resume the wall clock is hours ahead while
-    // the idle timer has not fired.
+    // The machine sleeps: the peer forgets the socket, and on resume the wall
+    // clock is hours ahead while the idle timer has not fired.
     blackhole();
     mock.timers.enable({ apis: ["Date"], now: Date.now() });
     mock.timers.tick(POOL_FROZEN_GAP_MS);
@@ -138,9 +127,9 @@ test("a pool that was never suspended keeps reusing its idle client", async () =
 });
 
 test("pg-boss cron and workers come back after a suspend without an error", async (t) => {
-  // The path from the PostHog stack: Timekeeper.onCron -> executeSql
-  // -> pool.query, on a pool that slept with warm connections. The
-  // intervals are shortened so a tick lands during the test.
+  // The path seen in PostHog: Timekeeper.onCron, executeSql, pool.query, on a
+  // pool that slept warm. Intervals are shortened so a tick lands in the
+  // test.
   const pool = createPool(proxyTestDbUrl, { max: 4 });
   const boss = new PgBoss({
     db: pgBossDatabase(pool),
@@ -160,8 +149,7 @@ test("pg-boss cron and workers come back after a suspend without an error", asyn
     await boss.work<{ tag: string }>("wake", { pollingIntervalSeconds: 1 }, async (jobs) => {
       for (const job of jobs) handled.push(job.data.tag);
     });
-    // Let cron and the worker settle into polling, then catch the pool
-    // between polls: what a suspend freezes is idle connections.
+    // Let polling settle, then catch the pool idle between polls.
     await sleep(1500);
     while (pool.idleCount !== pool.totalCount || pool.idleCount === 0) await sleep(10);
     const warm = pool.totalCount;
@@ -187,10 +175,9 @@ test("pg-boss cron and workers come back after a suspend without an error", asyn
 });
 
 test("a pg-boss poll on a wake the clock missed retries on a fresh connection", async () => {
-  // Fly can leave the wall clock at the suspend for seconds after
-  // resume, so the freeze check sees no gap and hands out an idle
-  // socket that died while the machine slept. Two warm clients, both
-  // dead: the retry must not draw the second one.
+  // Fly can leave the wall clock at the suspend for seconds after resume,
+  // hiding the gap. Both warm clients are dead: the retry must not draw the
+  // second.
   const pool = createPool(proxyUrl, { max: 4 });
   const retired: string[] = [];
   let connects = 0;
@@ -223,9 +210,8 @@ test("a pg-boss poll on a wake the clock missed retries on a fresh connection", 
 });
 
 test("without recycling, a query on a dead socket is bounded by query_timeout", async () => {
-  // A plain pg.Pool with the shared options, the timeout shortened so
-  // the test does not wait thirty seconds: this is the backstop for a
-  // socket that was checked out before the clock caught up.
+  // A plain pg.Pool with the shared options and a shortened timeout: the
+  // backstop for a socket checked out before the clock caught up.
   const pool = new pg.Pool({ ...postgresPoolConfig(proxyUrl, { max: 4 }), query_timeout: 1_000 });
   pool.on("error", () => {});
   let connects = 0;

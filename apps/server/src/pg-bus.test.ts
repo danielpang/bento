@@ -5,20 +5,14 @@ import type { AgentEvent } from "@bento/core";
 import { EventBus } from "./events.js";
 import { attachPgBus, type PgBus } from "./pg-bus.js";
 
-/**
- * Two buses against one real Postgres, standing in for two server
- * processes. This is the test that would have caught the production
- * bug where a viewer's SSE stream landed on the machine that was not
- * executing the run and heard nothing.
- */
+/** Two buses on one Postgres: the process not running the run must hear it. */
 
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "pg_bus_test";
 const testUrl = baseUrl.replace(/\/[^/]+$/, `/${testDbName}`);
 
-// The events run_events would hold, keyed by "runId:seq". A table is
-// not needed: the bus fetches through this callback, and what is
-// under test is the wire, not the schema.
+// The events run_events would hold, keyed by "runId:seq". The bus fetches
+// through this callback, so no table is needed.
 const storedEvents = new Map<string, AgentEvent>();
 
 let poolA: pg.Pool;
@@ -104,8 +98,7 @@ test("a run event is not fetched for a process with no subscriber", async () => 
   });
   try {
     storedEvents.set(`${runId}:1`, event);
-    // Subscribed on B, so B fetches; the spy process has no viewer
-    // for the run and must not.
+    // Subscribed on B, so B fetches. The spy has no viewer and must not.
     const onB = waitFor<unknown>((resolve) => busB.onRunEvent(runId, resolve));
     busA.emitRunEvent({ runId, seq: 1, event });
     await onB;
@@ -160,8 +153,7 @@ test("the emitting process does not receive its own notification twice", async (
   });
   const onB = waitFor<unknown>((resolve) => busB.onRunEvent(runId, resolve));
   busA.emitRunEvent({ runId, seq: 1, event });
-  // B receiving proves the notification round-tripped through
-  // Postgres; A must still have seen exactly the local delivery.
+  // B receiving proves the round trip. A saw exactly the local delivery.
   await onB;
   unsubscribe();
   assert.equal(deliveries, 1);
@@ -176,8 +168,8 @@ test("an oversized delta is dropped, not sent broken", async () => {
     }),
   );
   busA.emitRunDelta(runId, { channel: "text", text: big, offset: 0 });
-  // A later, small delta still arrives: the drop affected one
-  // fragment, not the channel.
+  // A later small delta still arrives: one fragment was dropped, not the
+  // channel.
   busA.emitRunDelta(runId, { channel: "text", text: "small", offset: big.length });
   assert.equal((await small).text, "small");
 });

@@ -1,16 +1,9 @@
 import type { AskedQuestion, QuestionChoice } from "@bento/api-client";
 
 /**
- * The question carousel's rules, kept apart from the card so they can be
- * tested without a DOM.
- *
- * One question shows at a time. Picking an option of a single choice
- * question moves on by itself; a multiple choice question, or an answer
- * in the person's own words, moves on with Next. With more than one
- * question the last step is a review of every answer, where any of them
- * can be opened again, and Send is only there. A step can be visited
- * once every question before it has an answer, so going back never
- * loses what was picked and going forward never skips a question.
+ * The question carousel's rules, without a DOM. A single choice pick moves on
+ * by itself; several questions end in a review step that holds Send; a step
+ * opens once every question before it is answered.
  */
 
 /** What a person has said so far, keyed by question text. */
@@ -47,21 +40,14 @@ export function nextStep(questions: AskedQuestion[], step: number): number {
   return Math.min(step + 1, last);
 }
 
-/**
- * Where a tap on a single choice option leads: the next question still
- * without an answer, or the review once every one has one. A person who
- * went back to change one answer is not walked through the rest again.
- */
+/** After a single choice tap: the next unanswered question, or the review. */
 export function afterAnswer(questions: AskedQuestion[], draft: Draft, step: number): number {
   const open = questions.findIndex((q, index) => index > step && answerText(q, draft) === null);
   if (open !== -1) return open;
   return reviewStep(questions) ?? step;
 }
 
-/**
- * The draft after a person ticks or clears an option. A single choice
- * question holds one answer, so picking an option clears its words.
- */
+/** Ticks or clears an option; a single choice pick clears typed words. */
 export function pick(draft: Draft, q: AskedQuestion, label: string, on: boolean): Draft {
   const current = draft.picked[q.question] ?? [];
   const picked = q.multiSelect

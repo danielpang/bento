@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 const POLL_MS = 5 * 60_000;
 
 /**
- * Local mode only: the route 404s on a shared server, and this renders
- * nothing. A full disk stops Docker and stalls every agent without an
- * error anywhere else, so it is said before it happens.
+ * Local mode only: the route 404s on a shared server and this renders
+ * nothing. A full disk stops Docker and stalls every agent without an error
+ * elsewhere.
  */
 export function LowDiskSpace() {
   const [warning, setWarning] = useState<string | null>(null);

@@ -1,20 +1,8 @@
 /**
- * Rewrites the committed model catalog from models.dev and the AI Gateway.
- *
- * The catalog is committed rather than fetched at runtime, so a board
- * that cannot reach the internet still has a list, and a fetch that
- * fails leaves the last good snapshot in place. Run this and ship the
- * diff when that fallback should move: `pnpm models:update`. The server
- * also refetches both sources once a day and serves the result without
- * a deploy. Each run rewrites the snapshot wholesale, which is also how
- * a model a provider has sunset drops out of the fallback.
- *
- * Only providers whose credentials Bento can actually store are
- * included. Offering a model that no stored key can authenticate would
- * be a dropdown entry that always fails at run time.
- *
- * Usage: pnpm models:update
- *        pnpm models:update -- --gateway-only
+ * Rewrites the committed model catalog, the offline fallback, from models.dev
+ * and the AI Gateway. Each run rewrites it wholesale, so a sunset model drops
+ * out. Only providers whose credentials Bento can store are included.
+ * Usage: pnpm models:update, or pnpm models:update -- --gateway-only
  */
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -93,11 +81,7 @@ export const GATEWAY_CATALOG: readonly CatalogProvider[] = ${JSON.stringify(buil
   await writeIfChanged(gatewayOut, body);
 }
 
-/**
- * Writes a snapshot only when its models changed. The header carries
- * the date it was taken, so rewriting an unchanged list would still
- * leave a diff that is nothing but the date.
- */
+/** Writes a snapshot only when its models changed, since the header carries the date. */
 async function writeIfChanged(file: string, body: string): Promise<void> {
   const withoutDate = (text: string) => text.replace(/^\/\/ Snapshot taken .*$/m, "");
   const current = await readFile(file, "utf8").catch(() => "");

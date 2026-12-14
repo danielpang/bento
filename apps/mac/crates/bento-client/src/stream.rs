@@ -1,10 +1,7 @@
-//! SSE readers, each on its own thread.
-//!
-//! The request is written over a plain `TcpStream` rather than through ureq
-//! because a reader blocked in `read` has to stop the moment its handle is
-//! dropped: the handle keeps a clone of the socket and shuts it down, which
-//! returns the blocked read at once. ureq does not expose its socket. Local
-//! mode serves http only, so this transport speaks http only.
+//! SSE readers, each on its own thread. The request goes over a plain
+//! `TcpStream`, not ureq, so a dropped handle can shut the socket down and
+//! return a blocked read at once. Local mode serves http only, so this
+//! transport speaks http only.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
@@ -21,8 +18,8 @@ use crate::sse::{Frame, SseParser};
 use crate::types::{AgentDelta, AgentEvent, BoardEvent, RunStatus, TurnState};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// The server writes a keepalive every 25 seconds, so a silence this long
-/// is a dead connection.
+/// The server writes a keepalive every 25 seconds, so a silence this long is
+/// a dead connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(70);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_ERROR_BODY: u64 = 64 * 1024;
@@ -32,7 +29,7 @@ const MAX_BACKOFF_MS: u64 = 8_000;
 pub enum BoardUpdate {
     Event(BoardEvent),
     /// The stream opened again after a drop. Events emitted meanwhile are
-    /// gone (the server keeps none), so refetch the board.
+    /// gone, so refetch the board.
     Reconnected,
     /// The stream stopped for good: the server refused it (401, 403, 404).
     Ended(Error),
@@ -40,8 +37,8 @@ pub enum BoardUpdate {
 
 #[derive(Debug, Clone)]
 pub enum RunUpdate {
-    /// A persisted transcript line. `seq` is strictly increasing; replays
-    /// after a reconnect are dropped before they reach here.
+    /// A persisted transcript line. `seq` is strictly increasing, and replays
+    /// after a reconnect are dropped before here.
     Event {
         seq: u64,
         event: AgentEvent,
@@ -86,8 +83,8 @@ impl Shared {
     }
 }
 
-/// Owns a stream's thread. Dropping it stops the stream promptly without
-/// waiting; `stop` also waits for the thread, and so for the last callback.
+/// Owns a stream's thread. Dropping it stops the stream without waiting.
+/// `stop` also waits for the thread, and so for the last callback.
 pub struct StreamHandle {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -153,7 +150,6 @@ enum Framing {
     Close,
 }
 
-/// A response body read straight off the socket.
 struct Body {
     reader: BufReader<TcpStream>,
     framing: Framing,
@@ -307,8 +303,8 @@ pub(crate) enum Flow {
     Stop,
 }
 
-/// One kind of event stream: `spawn` reconnects, backs off, and stops on a final refusal; the
-/// consumer names the path (again on each reconnect) and turns frames into updates.
+/// One kind of event stream. `spawn` reconnects, backs off, and stops on a
+/// final refusal. The consumer names the path and turns frames into updates.
 pub(crate) trait Consumer: Send + 'static {
     fn path(&self) -> String;
     fn opened(&mut self, reconnect: bool);

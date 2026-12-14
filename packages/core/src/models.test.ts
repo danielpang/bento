@@ -91,13 +91,7 @@ test("dsh offers DeepSeek and Ollama, and requires bare DeepSeek ids", () => {
   });
 });
 
-/**
- * Antigravity's slugs name a model tier and a reasoning effort
- * together, so they are its own provider's ids rather than Google's.
- * The pairing that has to be refused is the provider-prefixed one: it
- * is what somebody used to pi or opencode types first, and agy takes
- * only the bare slug.
- */
+/** Antigravity takes only its bare slugs: the provider-prefixed form is refused. */
 test("antigravity only offers its own slugs and requires them bare", () => {
   assert.deepEqual(providersForCli("antigravity").map((provider) => provider.id), ["antigravity"]);
   assert.equal(modelStringFor("antigravity", "antigravity", "gemini-3.1-pro-high"), "gemini-3.1-pro-high");
@@ -109,8 +103,7 @@ test("antigravity only offers its own slugs and requires them bare", () => {
     detail:
       "Antigravity CLI takes a bare model id, for example gemini-3.1-pro-high, without a provider prefix.",
   });
-  // A slug the hand-maintained list has not caught up with stays
-  // typeable, the same as any other unlisted id.
+  // An unlisted slug stays typeable.
   assert.equal(checkAgentPairing("antigravity", "gemini-3.8-flash-high").status, "unknown");
 });
 
@@ -126,14 +119,7 @@ test("muse only offers Muse Spark and requires its bare model ids", () => {
   assert.equal(checkAgentPairing("muse", "muse-spark-1.4").status, "unknown");
 });
 
-/**
- * fx reaches Vercel AI Gateway and nothing else here. Slugs carry a
- * vendor prefix (`moonshotai/kimi-k3`), which is what the Gateway
- * takes, not a Bento provider name. A slash is therefore Gateway the
- * way a slash on Codex is OpenRouter, so an unlisted slug stays
- * typeable and still resolves to Vercel rather than to Anthropic or
- * OpenAI.
- */
+/** fx reaches only the Gateway: any slash slug is Vercel's, listed or not. */
 test("fx built-in catalog offers Vercel AI Gateway, and a slash is a Gateway slug", () => {
   assert.deepEqual(providersForCli("fx").map((provider) => provider.id), ["vercel"]);
   assert.equal(modelStringFor("fx", "vercel", "moonshotai/kimi-k3"), "moonshotai/kimi-k3");
@@ -144,17 +130,12 @@ test("fx built-in catalog offers Vercel AI Gateway, and a slash is a Gateway slu
   assert.equal(checkAgentPairing("fx", "anthropic/claude-sonnet-5").provider?.id, "vercel");
   assert.equal(checkAgentPairing("fx", "acme/unreleased").provider?.id, "vercel");
   assert.equal(checkAgentPairing("fx", "kimi-k3").status, "unknown");
-  // A vercel/ prefix is Bento's catalog selection. Pairing allows it;
-  // the fx adapter strips it before FX_MODEL reaches Gateway.
+  // Pairing allows vercel/. The fx adapter strips it before FX_MODEL.
   assert.equal(checkAgentPairing("fx", "vercel/moonshotai/kimi-k3").status, "ok");
   assert.equal(checkAgentPairing("fx", "vercel/moonshotai/kimi-k3").provider?.id, "vercel");
 });
 
-/**
- * pi, opencode, and Codex pick Gateway the way they pick OpenRouter:
- * an explicit vercel/ prefix. A slash without that prefix is still
- * whatever it was (OpenRouter on Codex, the named vendor on pi).
- */
+/** pi, opencode, and Codex select the Gateway only by an explicit vercel/ prefix. */
 test("pi, opencode, and Codex reach Vercel AI Gateway through a vercel/ prefix", () => {
   for (const cli of ["pi", "opencode"]) {
     assert.ok(providersForCli(cli).some((provider) => provider.id === "vercel"));
@@ -162,8 +143,7 @@ test("pi, opencode, and Codex reach Vercel AI Gateway through a vercel/ prefix",
     assert.equal(providerForProfile(cli, "vercel/moonshotai/kimi-k3")?.id, "vercel");
     assert.equal(checkAgentPairing(cli, "vercel/moonshotai/kimi-k3").status, "ok");
     assert.equal(providerForProfile(cli, "anthropic/claude-sonnet-5")?.id, "anthropic");
-    // OpenRouter lists the same slug. Without vercel/ it stays OpenRouter,
-    // which is why the prefix is the selection and not the id alone.
+    // OpenRouter lists the same slug: without vercel/ it stays OpenRouter.
     assert.equal(providerForProfile(cli, "moonshotai/kimi-k3")?.id, "openrouter");
   }
   assert.equal(modelStringFor("codex", "vercel", "moonshotai/kimi-k3"), "vercel/moonshotai/kimi-k3");
@@ -173,11 +153,7 @@ test("pi, opencode, and Codex reach Vercel AI Gateway through a vercel/ prefix",
   assert.equal(providerForProfile("codex", "acme/unreleased")?.id, "openrouter");
 });
 
-/**
- * The picker has to offer what the Gateway actually serves, not only
- * the two slugs fx's docs name. Image and embedding ids are not agent
- * models. Kimi K3 stays first: it is fx's default.
- */
+/** Language models only, no image or embedding ids. Kimi K3 first: fx's default. */
 test("Vercel AI Gateway lists language models from the Gateway snapshot", () => {
   const vercel = providersForCli("fx")[0];
   assert.ok(vercel, "fx has no Gateway provider");
@@ -199,11 +175,7 @@ test("a bare model id is resolved against the tool's own providers", () => {
   assert.equal(providerForProfile("claude-code", "claude-sonnet-5")?.id, "anthropic");
 });
 
-/**
- * The catalog snapshot trails the tools it describes, so a tool's own
- * default can be absent from it. codex ships gpt-5-codex, which is
- * OpenAI's regardless, and it is the model most codex profiles carry.
- */
+/** The snapshot trails the tools: codex's default gpt-5-codex may be absent. */
 test("a tool's default model resolves even when the snapshot lacks it", () => {
   for (const tool of MODEL_GUIDANCE) {
     const resolved = providerForProfile(tool.cli, tool.defaultModel);
@@ -215,12 +187,7 @@ test("a tool's default model resolves even when the snapshot lacks it", () => {
   }
 });
 
-/**
- * Round trip against the function that composed the string, for every
- * tool and its own providers. This is the property that matters: a
- * profile created through the console must resolve back to the provider
- * whose logo was shown when it was created.
- */
+/** A profile made in the console resolves back to the provider it was shown. */
 test("every string modelStringFor composes resolves back to its provider", () => {
   for (const cli of ["claude-code", "codex", "cursor", "opencode", "pi", "dsh", "antigravity", "muse", "fx"]) {
     for (const provider of providersForCli(cli)) {
@@ -228,9 +195,7 @@ test("every string modelStringFor composes resolves back to its provider", () =>
       if (!model) continue;
       const composed = modelStringFor(cli, provider.id, model.id);
       const resolved = providerForProfile(cli, composed);
-      // A bare id served by more than one of the tool's providers can
-      // only resolve to the first that serves it, which is the same
-      // choice the picker offers first.
+      // A bare id on several providers resolves to the first.
       const ambiguous = providersForCli(cli).filter((p) => p.models.some((m) => m.id === model.id));
       const acceptable = ambiguous.length > 1 ? ambiguous.map((p) => p.id) : [provider.id];
       assert.ok(
@@ -241,22 +206,13 @@ test("every string modelStringFor composes resolves back to its provider", () =>
   }
 });
 
-/**
- * The case that decides whether a logo can be trusted. Every tool can
- * reach several providers, so an unrecognised id must not be attributed
- * to one of them: "opencode running GLM" is not Anthropic's, and a mark
- * saying otherwise would misstate who is being billed.
- */
+/** An unknown id is nobody's: a wrong mark would misstate who is billed. */
 test("an unrecognised model is attributed to nobody", () => {
   assert.equal(providerForProfile("claude-code", "some-unreleased-model"), undefined);
   assert.equal(providerForProfile("opencode", "GLM-5.2"), undefined);
 });
 
-/**
- * Cursor bills every model it runs through the Cursor plan, so its
- * picker is not limited to the companies Bento holds a key for. These
- * are the ids that were typeable but unlisted before.
- */
+/** Cursor bills every model itself, so its picker goes beyond Bento's keys. */
 test("Cursor reaches the models that are only its own", () => {
   assert.equal(providerForProfile("cursor", "composer-1")?.id, "cursor");
   assert.equal(providerForProfile("cursor", "composer-2")?.id, "cursor");
@@ -266,17 +222,11 @@ test("Cursor reaches the models that are only its own", () => {
   assert.equal(checkAgentPairing("cursor", "composer-2").status, "ok");
   assert.equal(checkAgentPairing("cursor", "composer-2.5").status, "ok");
   assert.equal(checkAgentPairing("cursor", "grok-4.5").status, "ok");
-  // And still reaches the two it always did.
   assert.equal(providerForProfile("cursor", "claude-sonnet-5")?.id, "anthropic");
   assert.equal(providerForProfile("cursor", "gpt-5.4")?.id, "openai");
 });
 
-/**
- * The Cursor provider list is hand maintained and has gone stale
- * before: Composer 2 and 2.5 shipped, the picker still offered 1.
- * Assert the ids the CLI actually takes so a missing one is a test
- * failure rather than a blank dropdown.
- */
+/** The hand-kept Cursor list went stale before, so assert the CLI's ids. */
 test("Cursor's picker lists Composer 2 and Composer 2.5", () => {
   const cursor = providersForCli("cursor").find((p) => p.id === "cursor");
   const ids = cursor?.models.map((m) => m.id) ?? [];
@@ -285,11 +235,7 @@ test("Cursor's picker lists Composer 2 and Composer 2.5", () => {
   }
 });
 
-/**
- * Grok for Cursor is generated from models.dev, billed through the
- * Cursor key, not a hand list that misses grok-4.6 the way Composer 2
- * was missed. Image and video Grok models are not agent models.
- */
+/** Grok for Cursor comes from models.dev, billed on the Cursor key. No image ids. */
 test("Cursor's xAI list comes from models.dev and bills through Cursor", () => {
   const xai = providersForCli("cursor").find((p) => p.id === "xai");
   assert.ok(xai, "Cursor CLI should offer the xAI provider");
@@ -303,10 +249,7 @@ test("Cursor's xAI list comes from models.dev and bills through Cursor", () => {
   );
 });
 
-/**
- * Manual ids fill gaps on a generated provider rather than replacing it,
- * so Composer stays listed if models.dev later grows a Cursor provider.
- */
+/** Manual ids fill gaps on a generated provider and never replace it. */
 test("manual catalog ids append onto a generated provider of the same id", () => {
   const merged = mergeCatalogs(
     [{ id: "cursor", name: "Cursor", env: ["CURSOR_API_KEY"], logo: "", models: [{ id: "composer-2.5", name: "Composer 2.5" }] }],
@@ -330,11 +273,7 @@ test("manual catalog ids append onto a generated provider of the same id", () =>
   );
 });
 
-/**
- * The other half of listing them: a provider in the catalog is a
- * provider every tool is checked against, so Composer is now refused
- * where it could only have failed inside a sandbox before.
- */
+/** Once cataloged, Composer is refused on every tool but Cursor. */
 test("a Cursor only model is impossible for the other tools", () => {
   const verdict = checkAgentPairing("claude-code", "composer-1");
   assert.equal(verdict.status, "impossible");
@@ -347,12 +286,7 @@ test("the fake agent has no provider", () => {
   assert.equal(providerForProfile("fake", "fake-1"), undefined);
 });
 
-/**
- * The pairing check. Picking the tool first narrows the models on offer,
- * which is what stops a bad pairing being chosen; this is the backstop
- * for the paths that bypass the picker, namely a hand typed model and
- * the API.
- */
+/** The backstop for paths that bypass the picker: a typed model and the API. */
 test("a tool paired with its own provider's model is fine", () => {
   assert.equal(checkAgentPairing("claude-code", "claude-opus-5").status, "ok");
   assert.equal(checkAgentPairing("claude-code", "claude-opus-5-5").status, "ok");
@@ -370,7 +304,6 @@ test("a model the tool cannot reach is impossible", () => {
   const verdict = checkAgentPairing("claude-code", "gpt-5-pro");
   assert.equal(verdict.status, "impossible");
   assert.match(verdict.detail, /cannot run OpenAI models/);
-  // The prefixed form is refused for the same reason.
   assert.equal(checkAgentPairing("claude-code", "google/gemini-3-pro").status, "impossible");
 });
 
@@ -385,14 +318,8 @@ test("OpenRouter through a provider naming tool needs no base URL", () => {
 });
 
 /**
- * Codex takes bare OpenAI ids natively, so an openai/ slug from the
- * OpenRouter catalog is OpenRouter's, not OpenAI's. Treating the
- * prefix as a provider would mark the pairing as a plain OpenAI run
- * and never select Codex's OpenRouter provider.
- *
- * A slash on Codex is that selection even when the snapshot has not
- * listed the slug yet: the picker and a typed id use the same shape,
- * and the adapter reads this answer to pass model_provider=openrouter.
+ * On Codex an openai/ slug, or any slash, is OpenRouter's, listed or not. The
+ * adapter reads this to pass model_provider=openrouter.
  */
 test("Codex OpenRouter slugs belong to OpenRouter, not OpenAI", () => {
   assert.equal(providerForProfile("codex", "openai/gpt-5-mini")?.id, "openrouter");
@@ -407,10 +334,7 @@ test("Codex OpenRouter slugs belong to OpenRouter, not OpenAI", () => {
   assert.equal(checkAgentPairing("codex", "acme/unreleased").provider?.id, "openrouter");
 });
 
-/**
- * The catalog trails the tools, so an unrecognised model must not be
- * called impossible: that would block a model released this week.
- */
+/** An unknown model is not impossible, or this week's release would be blocked. */
 test("an unrecognised model is unprovable, not impossible", () => {
   assert.equal(checkAgentPairing("claude-code", "claude-opus-9").status, "unknown");
   assert.equal(checkAgentPairing("opencode", "GLM-5.2").status, "unknown");
@@ -420,7 +344,6 @@ test("the fake agent accepts anything, because it calls nothing", () => {
   assert.equal(checkAgentPairing("fake", "fake-1").status, "ok");
 });
 
-/** Nothing the picker can offer may be refused by the check. */
 test("every pairing the pickers offer passes", () => {
   for (const tool of MODEL_GUIDANCE) {
     for (const provider of providersForCli(tool.cli)) {
@@ -438,11 +361,7 @@ test("every pairing the pickers offer passes", () => {
   }
 });
 
-/**
- * pool reaches one provider, and the id it takes carries the vendor
- * prefix, so the same string is both what the picker composes and what
- * Poolside's inference API accepts.
- */
+/** pool's id keeps the vendor prefix, as Poolside's inference API takes it. */
 test("pool resolves Poolside's own prefixed ids", () => {
   assert.equal(providerForProfile("pool", "poolside/laguna-s-2.1")?.id, "poolside");
   assert.equal(modelStringFor("pool", "poolside", "poolside/laguna-s-2.1"), "poolside/laguna-s-2.1");
@@ -455,44 +374,25 @@ test("pool cannot run another company's model, and an unlisted Laguna is unprova
   assert.equal(verdict.status, "impossible");
   assert.match(verdict.detail, /cannot run Anthropic models/);
   assert.match(verdict.detail, /It reaches Poolside/);
-  // The Laguna ids Poolside has not published stay typeable: the
-  // catalog carries one because one is documented, not because the
-  // others are wrong.
+  // Undocumented Laguna ids stay typeable.
   assert.equal(checkAgentPairing("pool", "poolside/laguna-m.1").status, "ok");
   assert.equal(checkAgentPairing("pool", "laguna-xl-9").status, "unknown");
 });
 
-/**
- * The OpenRouter route to the same weights, which this feature does not
- * replace: prefixed with openrouter/ it is that provider's model on a
- * provider naming tool, and pool is not offered it.
- */
+/** With openrouter/, Laguna is OpenRouter's model, and pool is not offered it. */
 test("Laguna through OpenRouter still belongs to pi and opencode", () => {
   assert.equal(checkAgentPairing("pi", "openrouter/poolside/laguna-s-2.1").status, "ok");
   assert.equal(providerForProfile("opencode", "openrouter/poolside/laguna-s-2.1")?.id, "openrouter");
-  // Unprefixed, the same string is an OpenRouter id (that is how the
-  // snapshot lists these weights), so a provider naming tool is told
-  // OpenRouter rather than Poolside. Poolside's own endpoint is
-  // reachable through pool, and only through pool.
+  // Unprefixed, the string is an OpenRouter id. Poolside's endpoint is pool's
+  // alone.
   assert.equal(providerForProfile("pi", "poolside/laguna-s-2.1")?.id, "openrouter");
   assert.equal(providersForCli("pool").map((p) => p.id).join(), "poolside");
 });
 
 /**
- * The other route to the same weights, and the ordering that decides
- * which one a stored profile means.
- *
- * OpenRouter's own catalog namespaces these ids ("deepseek/deepseek-v3.2"),
- * so before pi and opencode reached DeepSeek directly, every
- * `deepseek/...` string on those tools resolved to OpenRouter. Adding
- * the native provider ahead of `openrouter` in BY_CLI flips that: the
- * prefix now names DeepSeek, and the explicit `openrouter/` form is the
- * only way to ask for the OpenRouter route.
- *
- * This is the property BY_CLI's order carries and nothing else states.
- * Move "deepseek" after "openrouter" and pi would bill OpenRouter for a
- * key the organization saved with DeepSeek, wearing OpenRouter's mark,
- * with every other test still green.
+ * BY_CLI's order decides what `deepseek/...` means on pi and opencode:
+ * "deepseek" before "openrouter" names DeepSeek, and only `openrouter/` asks
+ * for OpenRouter. Reordered, pi would bill OpenRouter for a DeepSeek key.
  */
 test("a deepseek prefixed model is DeepSeek's own, and OpenRouter needs saying so", () => {
   for (const cli of ["pi", "opencode"]) {
@@ -504,7 +404,6 @@ test("a deepseek prefixed model is DeepSeek's own, and OpenRouter needs saying s
     }
     assert.equal(providerForProfile(cli, "openrouter/deepseek/deepseek-v3.2")?.id, "openrouter");
     assert.equal(checkAgentPairing(cli, "openrouter/deepseek/deepseek-v3.2").status, "ok");
-    // The order is the mechanism, so assert the order itself.
     const ids = providersForCli(cli).map((p) => p.id);
     assert.ok(
       ids.indexOf("deepseek") < ids.indexOf("openrouter"),
@@ -513,53 +412,36 @@ test("a deepseek prefixed model is DeepSeek's own, and OpenRouter needs saying s
   }
 });
 
-/**
- * The half that stops a DeepSeek model being chosen where it cannot
- * run. Cursor and pool reach neither DeepSeek nor OpenRouter, so a
- * DeepSeek id there is refused where it is picked rather than inside a
- * sandbox.
- */
+/** Cursor and pool reach neither DeepSeek nor OpenRouter, so the id is refused. */
 test("a DeepSeek model is refused by the tools that cannot reach DeepSeek", () => {
   for (const cli of ["cursor", "pool"]) {
     const verdict = checkAgentPairing(cli, "deepseek/deepseek-v4-pro");
     assert.equal(verdict.status, "impossible", `${cli} accepted a DeepSeek model`);
     assert.match(verdict.detail, /cannot run DeepSeek models/);
   }
-  // The bare id is refused for the same reason on every tool without
-  // the provider, including the two that could only reach it routed.
+  // The bare id is refused on every tool without the provider.
   for (const cli of ["claude-code", "codex", "cursor", "pool"]) {
     assert.equal(checkAgentPairing(cli, "deepseek-v4-pro").status, "impossible", `${cli} accepted a bare DeepSeek id`);
   }
-  // Claude Code can still be pointed at OpenRouter, which is
-  // what the prefixed form means to a tool that names no provider.
-  // Codex configures OpenRouter as its own provider, so the same
-  // slug is a first class pairing rather than a base URL redirect.
+  // On Claude Code the prefix means a base URL at OpenRouter. On Codex it is
+  // a provider.
   assert.equal(checkAgentPairing("claude-code", "deepseek/deepseek-v4-pro").credential, "ANTHROPIC_BASE_URL");
   assert.equal(checkAgentPairing("codex", "deepseek/deepseek-v4-pro").status, "ok");
   assert.equal(checkAgentPairing("codex", "deepseek/deepseek-v4-pro").provider?.id, "openrouter");
 });
 
-/**
- * Ollama is named only by Bento's prefix. The three tools that reach it
- * take the prefixed string, DeepSeek Harness's bare ids included, and
- * the picker composes it for them.
- */
+/** The three tools that reach Ollama take Bento's ollama/ prefix. */
 test("the tools that reach Ollama take its prefixed model string", () => {
   for (const cli of ["claude-code", "opencode", "dsh"]) {
     assert.equal(modelStringFor(cli, "ollama", "glm-5.1"), "ollama/glm-5.1");
     assert.equal(providerForProfile(cli, "ollama/glm-5.1")?.id, "ollama");
     assert.equal(checkAgentPairing(cli, "ollama/glm-5.1").status, "ok", `${cli} refused an Ollama model`);
-    // A model pulled onto a server of the organization's own is in no
-    // catalog, and still belongs to Ollama by its prefix.
+    // A model on a team's own server is in no catalog and still Ollama's.
     assert.equal(checkAgentPairing(cli, "ollama/my-team/coder:7b").status, "ok");
   }
 });
 
-/**
- * A bare id Ollama serves is still allowed: Claude Code with its base URL
- * pointed at an Ollama server runs glm-5.1 exactly that way, which is
- * Ollama's own documented setup. The prefix is offered, not demanded.
- */
+/** A bare id Ollama serves stays allowed: Claude Code can reach it by base URL. */
 test("a bare Ollama id stays unknown, with the prefix as a hint", () => {
   const verdict = checkAgentPairing("claude-code", "glm-5.1");
   assert.equal(verdict.status, "unknown");
@@ -569,12 +451,7 @@ test("a bare Ollama id stays unknown, with the prefix as a hint", () => {
   assert.notEqual(providerForProfile("claude-code", "glm-5.1")?.id, "ollama");
 });
 
-/**
- * Listing Ollama must not refuse an agent that saved before it was
- * listed. These were "unknown" then: Codex on an Ollama server of
- * its own through OPENAI_BASE_URL, and pi with an ollama provider in its
- * own models.json, among them.
- */
+/** Agents saved before Ollama was listed must still save. */
 test("agents that saved before Ollama was listed still save", () => {
   for (const [cli, model] of [
     ["codex", "gpt-oss:20b"],
@@ -584,7 +461,6 @@ test("agents that saved before Ollama was listed still save", () => {
   ] as const) {
     assert.equal(checkAgentPairing(cli, model).status, "unknown", `${cli} on ${model}`);
   }
-  // Tools that take bare ids refuse any prefix, as they always did.
   for (const cli of ["antigravity", "muse"]) {
     assert.match(checkAgentPairing(cli, "ollama/glm-5.1").detail, /takes a bare model id/);
   }

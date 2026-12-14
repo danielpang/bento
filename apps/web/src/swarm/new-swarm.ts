@@ -12,38 +12,23 @@ import {
 import type { NewPlanSource } from "./types.js";
 
 /**
- * The pure half of starting a swarm: what the composer checks before
- * the request, and the names it suggests.
- *
- * Kept out of the component so the rules can be tested without a DOM,
- * and so the composer and anything else that starts a swarm ask the
- * same questions. The server decides every one of these again; these
- * are here so a person is told at the moment they act.
+ * What the composer checks before the request, and the names it suggests. The
+ * server decides each again.
  */
 
 /** The longest name the composer suggests from a goal. The route takes up to 200. */
 export const SUGGESTED_NAME_MAX = 60;
 
-/** Small words a suggested name should not end on. */
 const TRAILING_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with"]);
 
 /**
- * A name for the swarm from the first words of its goal.
- *
- * The route needs a name and most people would rather not invent one,
- * so the composer names the swarm this way, and the swarm's settings
- * rename it later. The first line that says anything, without a
- * heading, list mark or leading punctuation, up to five words and
- * never past a sentence's end, trimmed of a dangling "for" or "the",
- * with its first letter capitalised. Empty when nothing in the goal is
- * a word; `swarmNameFor` covers that case.
+ * A name from the goal's first line with words: up to five words, within one
+ * sentence, no list mark or dangling small word. Empty when there is no word.
  */
 export function nameFromGoal(goal: string, maxWords = 5): string {
   const line = goal
     .split("\n")
-    // A list mark, then any punctuation before the first word, so ". Fix
-    // the build" is named from "Fix" rather than from the empty sentence
-    // the leading full stop ends.
+    // Strips a list mark, then punctuation before the first word.
     .map((part) => part.trim().replace(/^(?:[#>*+-]+|\d+[.)])\s*/, "").replace(/^[\s.!?;:,]+/, "").trim())
     .find((part) => part !== "") ?? "";
   const sentence = line.split(/[.!?;:](?:\s|$)/)[0] ?? "";
@@ -58,20 +43,14 @@ export function nameFromGoal(goal: string, maxWords = 5): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-/** The name a goal with no word to name it from is created under. */
 export const UNTITLED_SWARM = "Untitled swarm";
 
-/**
- * The name the composer creates the swarm under: from the goal, or
- * UNTITLED_SWARM when the goal has text but no word to name it from,
- * so a goal is never refused for its name. Empty only while the goal is.
- */
+/** From the goal, or UNTITLED_SWARM when it has text but no word. */
 export function swarmNameFor(goal: string): string {
   if (goal.trim() === "") return "";
   return nameFromGoal(goal) || UNTITLED_SWARM;
 }
 
-/** What the switch says it does, in its current position. */
 export function existingPlanHelp(on: boolean, sources: number): string {
   if (on) {
     return sources > 0
@@ -83,10 +62,7 @@ export function existingPlanHelp(on: boolean, sources: number): string {
     : "Off: the planner reads the goal and the code and writes the plan itself.";
 }
 
-/**
- * One chosen file as the route takes it: a PDF or an image as its
- * bytes with its type, anything else as the text the browser reads.
- */
+/** A PDF or image as bytes with its type, anything else as text. */
 export async function readPlanFile(file: Pick<File, "type" | "arrayBuffer" | "text">, name: string): Promise<NewPlanSource> {
   const mime = planFileMime(name, file.type);
   return planFileIsBinary(mime)
@@ -94,25 +70,13 @@ export async function readPlanFile(file: Pick<File, "type" | "arrayBuffer" | "te
     : { kind: "file", name, content: await file.text() };
 }
 
-/**
- * The list with one more source on it, or the same list and the
- * reason it did not grow. Pure, so an add decided from inside a state
- * updater sees the list as it is now.
- */
+/** Pure, so it is safe inside a state updater. */
 export function withPlanSource(current: NewPlanSource[], candidate: NewPlanSource): { sources: NewPlanSource[]; refusal: string | null } {
   const refusal = planSourceRefusal(current, candidate);
   return refusal ? { sources: current, refusal } : { sources: [...current, candidate], refusal: null };
 }
 
-/**
- * Why a source cannot be added to this list, or null when it can.
- *
- * The same rules the route applies, asked before the request so the
- * refusal is a sentence under the list rather than a failed Create:
- * how many sources, how big each, how big all of them, and whether a
- * file is text at all. The server decides; this is here so a person
- * is told at the moment they pick the file.
- */
+/** Why a source cannot be added, or null. Mirrors the route's limits. */
 export function planSourceRefusal(current: NewPlanSource[], candidate: NewPlanSource): string | null {
   if (current.length >= MAX_SWARM_PLAN_SOURCES) {
     return `A swarm takes up to ${MAX_SWARM_PLAN_SOURCES} plan sources. Remove one to add another.`;
@@ -164,12 +128,10 @@ export function planSourceRefusal(current: NewPlanSource[], candidate: NewPlanSo
   return null;
 }
 
-/** A character count as a person reads one. */
 export function formatChars(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? "character" : "characters"}`;
 }
 
-/** Bytes as base64, in pieces small enough for the string builder. */
 export function toBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = "";
@@ -179,24 +141,17 @@ export function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-/** How many bytes a base64 string decodes to, without decoding it. */
 export function base64Bytes(data: string): number {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
   return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
 }
 
-/** What the dialog says about a branch name git would refuse. */
 export const branchNameRefusal =
   "A branch name has no spaces and no colons in it. Check what the branch is called, or leave this empty for a new one.";
 
 /**
- * Whether this is a branch name, asked before the request is sent.
- *
- * The server asks the same question and is the one that decides; this
- * is here so a typo is a sentence under the field rather than a
- * refusal after the form has been submitted. Git's own rules, stated
- * positively: letters, digits, and the four characters branch names
- * use, in segments that do not start with a dot or end in ".lock".
+ * Git's rules: letters, digits and four punctuation characters, in segments
+ * that do not start with a dot or end in ".lock". The server decides.
  */
 export function isBranchName(value: string): boolean {
   if (value.length === 0 || value.length > 200) return false;
@@ -208,7 +163,6 @@ export function isBranchName(value: string): boolean {
     .every((segment) => segment.length > 0 && !segment.startsWith(".") && !segment.endsWith(".lock"));
 }
 
-/** A branch name from the swarm's name, as a placeholder and a default. */
 export function suggestBranch(name: string): string {
   const slug = name
     .toLowerCase()
@@ -223,14 +177,7 @@ export function clampWorkers(value: number, max: number): number {
   return Math.min(Math.max(1, Math.round(value)), Math.max(1, max));
 }
 
-/**
- * How big an attachment is, in bytes, for its chip.
- *
- * A chip has room for "4.2 KB" and not for "4,213 characters", so a
- * text file is measured by the bytes it takes as UTF-8. The size the
- * route checks is still the character count `planSourceRefusal` asks
- * about; this is only what the chip prints.
- */
+/** Bytes (UTF-8 for text) for the chip. The route checks characters. */
 export function attachmentSize(source: NewPlanSource): string | null {
   if (source.kind === "website") return null;
   if ("data" in source) return formatBytes(base64Bytes(source.data));
@@ -243,11 +190,7 @@ export function attachmentName(source: NewPlanSource): string {
   return source.url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
 }
 
-/**
- * Goals the empty composer cycles through as its placeholder, so the
- * field shows the size of job a swarm is for rather than asking an
- * abstract question.
- */
+/** Placeholder goals the empty composer cycles through. */
 export const GOAL_SUGGESTIONS = [
   "Rewrite the whole app in Rust",
   "Migrate the database to Postgres",
@@ -257,10 +200,8 @@ export const GOAL_SUGGESTIONS = [
   "Upgrade PHP to fix vulnerabilities",
 ] as const;
 
-/** How long each suggestion stays up. */
 export const GOAL_SUGGESTION_MS = 3500;
 
-/** The suggestion for a tick of the rotation, wrapping round the list. */
 export function goalSuggestion(tick: number): string {
   const at = ((Math.trunc(tick) % GOAL_SUGGESTIONS.length) + GOAL_SUGGESTIONS.length) % GOAL_SUGGESTIONS.length;
   return GOAL_SUGGESTIONS[at] ?? GOAL_SUGGESTIONS[0];

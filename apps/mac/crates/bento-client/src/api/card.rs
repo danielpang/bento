@@ -15,7 +15,6 @@ fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<f6
     })
 }
 
-/// One of the card's runs, with what the drawer's actions need.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardRunRow {
@@ -38,7 +37,6 @@ pub struct CardRunRow {
     pub error: Option<String>,
 }
 
-/// A pull request the card has opened, live or merged.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardPullRequest {
@@ -65,9 +63,9 @@ pub struct CardDetail {
     pub pull_request_history: Vec<CardPullRequest>,
 }
 
-/// What GitHub says about one pull request: its merge ("clean", "conflicted", "unknown"), its
-/// checks ("passed", "pending", "failed", "unknown"), or how it ended ("merged", "open",
-/// "closed", "unknown").
+/// What GitHub says about one pull request: its merge ("clean", "conflicted",
+/// "unknown"), its checks ("passed", "pending", "failed", "unknown"), or how
+/// it ended ("merged", "open", "closed", "unknown").
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestState {
@@ -108,7 +106,6 @@ pub struct PublishFailure {
     pub reason: String,
 }
 
-/// What `POST /api/features/:id/publish` did.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Published {
@@ -132,7 +129,6 @@ pub struct QuestionOption {
 #[serde(rename_all = "camelCase")]
 pub struct AskedQuestion {
     pub question: String,
-    /// A short label for the question.
     #[serde(default)]
     pub header: Option<String>,
     #[serde(default)]
@@ -172,33 +168,29 @@ impl Client {
         self.get(&format!("/api/projects/{}/repositories", encode(project_id)))
     }
 
-    /// Whether each live pull request merges cleanly.
     pub fn merge_status(&self, feature_id: &str) -> Result<Vec<PullRequestState>> {
         self.get(&format!("/api/features/{}/merge-status", encode(feature_id)))
     }
 
-    /// How CI is doing on each live pull request's head.
     pub fn check_status(&self, feature_id: &str) -> Result<Vec<PullRequestState>> {
         self.get(&format!("/api/features/{}/check-status", encode(feature_id)))
     }
 
-    /// How each pull request the card has opened ended.
     pub fn pull_request_status(&self, feature_id: &str) -> Result<Vec<PullRequestState>> {
         self.get(&format!("/api/features/{}/pull-request-status", encode(feature_id)))
     }
 
-    /// Pushes the branch and opens (or updates) its pull requests. 409 with the server's
-    /// sentence when there is no branch, no GitHub connection, or no repository.
+    /// Pushes the branch and opens or updates its pull requests. 409 with the
+    /// server's sentence when there is no branch, GitHub connection or
+    /// repository.
     pub fn publish_feature(&self, feature_id: &str) -> Result<Published> {
         self.post_empty(&format!("/api/features/{}/publish", encode(feature_id)))
     }
 
-    /// Starts the stage agent rebasing the branch onto its base and resolving the conflicts.
     pub fn resolve_conflicts(&self, feature_id: &str) -> Result<AgentRun> {
         self.post_empty(&format!("/api/features/{}/resolve-conflicts", encode(feature_id)))
     }
 
-    /// Starts the stage agent fixing the failing CI checks.
     pub fn fix_ci_tests(&self, feature_id: &str) -> Result<AgentRun> {
         self.post_empty(&format!("/api/features/{}/fix-ci-tests", encode(feature_id)))
     }
@@ -208,7 +200,6 @@ impl Client {
         self.send(self.request("DELETE", &format!("/api/features/{}", encode(feature_id))), None).map(drop)
     }
 
-    /// Restores the sandbox to the snapshot taken before the run.
     pub fn rollback_run(&self, run_id: &str) -> Result<()> {
         self.post_empty::<Value>(&format!("/api/runs/{}/rollback", encode(run_id))).map(drop)
     }

@@ -5,14 +5,9 @@ export const ACTOR_KEY = "bentoUserId";
 export const ORG_KEY = "bentoOrgId";
 
 /**
- * Resolves who is making the request, and which organization they are
- * acting in.
- *
- * Local mode: always the auto-provisioned local user, no sign in, no org.
- * Multi mode: the better-auth session, from either the session cookie
- * (browser) or a bearer token (Mac app, TUI). Unauthenticated requests
- * are rejected; health and the auth routes are mounted outside this
- * middleware.
+ * Resolves the acting user and organization. Local mode: the local user, no
+ * org. Multi mode: the better-auth session (cookie or bearer token), else
+ * rejected.
  */
 export function actorMiddleware(ctx: AppContext): MiddlewareHandler {
   return async (c, next) => {
@@ -27,14 +22,13 @@ export function actorMiddleware(ctx: AppContext): MiddlewareHandler {
       return c.json({ error: "sign in required" }, 401);
     }
     c.set(ACTOR_KEY, session.user.id);
-    // activeOrganizationId is set by the organization plugin when the
-    // user switches orgs. Null means they have not picked one yet.
+    // Set by the organization plugin when the user switches orgs. Null means
+    // none picked yet.
     c.set(ORG_KEY, (session.session as { activeOrganizationId?: string | null }).activeOrganizationId ?? null);
     return next();
   };
 }
 
-/** The acting user for this request. */
 export function actor(c: Context): string {
   const userId = c.get(ACTOR_KEY) as string | undefined;
   if (!userId) throw new Error("actor middleware did not run");
@@ -46,12 +40,7 @@ export function activeOrg(c: Context): string | null {
   return (c.get(ORG_KEY) as string | null | undefined) ?? null;
 }
 
-/**
- * The acting user when the middleware ran, or null outside it. For
- * paths that observe rather than authorize (the error handler), where
- * throwing over a missing actor would replace the error being
- * reported.
- */
+/** The acting user, or null outside the middleware. For the error handler. */
 export function maybeActor(c: Context): string | null {
   return (c.get(ACTOR_KEY) as string | undefined) ?? null;
 }

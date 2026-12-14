@@ -2,13 +2,9 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { safeFetch, SafeFetchRefused, type SafeFetchPolicy } from "./safe-fetch.js";
 
 /**
- * OAuth for MCP servers: PKCE, a stateless signed state blob, and the
- * form-encoded token and refresh exchanges.
- *
- * The state carries the PKCE verifier encrypted so the whole flow needs
- * no server-side row between authorize and callback, the way the Slack
- * install flow stays stateless. The HMAC is keyed the same way Slack's
- * is (BENTO_SECRET_KEY, or BETTER_AUTH_SECRET as a fallback).
+ * OAuth for MCP servers: PKCE, form-encoded token exchanges, and a signed
+ * state blob that carries the encrypted verifier, so the flow needs no
+ * server-side row. The HMAC key is BENTO_SECRET_KEY, else BETTER_AUTH_SECRET.
  */
 
 const STATE_TTL_MS = 10 * 60_000;
@@ -133,7 +129,6 @@ export interface RefreshInput {
   resource: string;
 }
 
-/** Refresh token for a new access token; the endpoint may rotate the refresh token. */
 export async function refreshTokens(
   input: RefreshInput,
   policy: SafeFetchPolicy,

@@ -1,7 +1,7 @@
-//! The Swarms page: the project's swarms, then one swarm live (its planner, its task tree and
-//! its merge queue), with the selected task in the inspector. Everything after the first fetch
-//! arrives over the swarm's event stream, the project's board stream (for the list) and the
-//! selected run's stream; nothing polls the server.
+//! The Swarms page: the project's swarms, then one swarm live with the
+//! selected task in the inspector. After the first fetch everything arrives
+//! over the swarm's, the board's and the selected run's streams. Nothing
+//! polls.
 
 mod create;
 mod drawer;
@@ -46,7 +46,6 @@ pub enum Selection {
     Task(String),
 }
 
-/// One run's transcript in the inspector: the selected task's worker, or the planner.
 #[derive(Default)]
 pub struct Output {
     pub run_id: String,
@@ -86,7 +85,6 @@ pub struct PageState {
     creating: Option<create::Form>,
     busy: bool,
     confirm: Option<Confirm>,
-    /// The task whose ⋯ menu is open.
     more: Option<String>,
     /// The publish started here: the swarm, the mode still in flight, then what it opened.
     publish: Option<Publish>,
@@ -94,7 +92,6 @@ pub struct PageState {
     ticked: f64,
 }
 
-/// A publish this person started from the swarm's page, as the console keeps one.
 pub struct Publish {
     pub swarm: String,
     pub in_flight: Option<PublishMode>,
@@ -127,7 +124,6 @@ pub enum Msg {
     Profiles(Result<Vec<AgentProfile>, String>),
     Acted { swarm: String, act: Act, result: Result<(), String> },
     Messaged { swarm: String, task: Option<String>, result: Result<MessageReceipt, String> },
-    /// The new swarm's id.
     Created(Result<String, String>),
     Published { swarm: String, result: Result<SwarmPublishOutcome, String> },
 }
@@ -262,8 +258,8 @@ pub fn select(s: &mut State, sel: Option<Selection>) {
     restart_output(s);
 }
 
-/// The run whose transcript the inspector shows for the selection: the agent working the task
-/// now, else its last worker attempt; the planner's newest run for the planner.
+/// The run the inspector shows: the agent working the task now, else its last
+/// worker attempt. For the planner, its newest run.
 fn output_run(s: &State) -> Option<String> {
     let d = open_detail(s)?;
     match s.swarms.selected.as_ref()? {
@@ -322,7 +318,6 @@ pub fn act(s: &mut State, act: Act, task: Option<String>) {
     s.swarms.busy = started;
 }
 
-/// Opens the swarm's pull requests, combined or stacked, and keeps what came back to show.
 pub fn publish(s: &mut State, mode: PublishMode) {
     let Some(swarm) = s.swarms.open.clone() else { return };
     if s.swarms.busy {
@@ -335,7 +330,6 @@ pub fn publish(s: &mut State, mode: PublishMode) {
     }
 }
 
-/// The publish to show on the open swarm, if it was started there.
 pub fn publish_shown(s: &State) -> Option<&Publish> {
     s.swarms.publish.as_ref().filter(|p| s.swarms.open.as_deref() == Some(p.swarm.as_str()))
 }

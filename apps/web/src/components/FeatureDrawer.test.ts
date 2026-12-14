@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BentoClient, Feature, Stage } from "@bento/api-client";
 
-// The drawer imports the GitHub connect dialog, and that module reads
-// window while it loads. A test process has none until this.
+// The drawer imports the GitHub connect dialog, whose module reads window
+// while it loads.
 Object.assign(globalThis, {
   window: {
     location: { origin: "http://localhost" },
@@ -42,7 +42,6 @@ function card(overrides: Partial<Feature> = {}): Feature {
   };
 }
 
-/** The next-step actions, before More actions. That is where Create PR belongs. */
 function nextStep(html: string): string {
   const start = html.indexOf('class="section feature-next-step"');
   const end = html.indexOf('class="feature-more-actions"');

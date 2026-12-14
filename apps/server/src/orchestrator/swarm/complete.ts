@@ -21,67 +21,29 @@ import { driverForSandbox } from "../sandbox-driver.js";
 import { SandboxGone, wakeSwarmSandbox } from "../hibernate-sandbox.js";
 
 /**
- * What happens when a swarm is finished.
- *
- * The merge queue has already put every leaf's work on the swarm's
- * branch, one branch at a time, so by the time the root is done the
- * branch is the whole change and nothing is left to merge. What is
- * left is to take it out of Bento: push the branch and open a pull
- * request in every repository the swarm committed in, and record them
- * so the swarm's header can link to them.
- *
- * Through publish.ts rather than beside it. The card board has pushed
- * agent-written branches to GitHub for a year, and everything that
- * makes that safe (the server holds the credential and the agent never
- * does, the bundle leaves the sandbox without a remote configured, the
- * push holds a lease against the commit Bento itself last pushed) is
- * exactly as necessary here. A swarm's publish is the card's publish
- * with different rows and a different body.
- *
- * **The write-up is the planner's, and it is not a new agent turn.**
- * The plan calls for "the planner's write-up, then publish". The
- * planner already writes one: `write_design` is how it records what it
- * decided and why, every agent in the swarm reads it, and it is the
- * only prose in a swarm that is about the change as a whole. It goes
- * into the body as written. Waking the planner one more time to
- * compose a second write-up, and holding the publish until that run
- * settled, would put the swarm's one chance at a pull request behind
- * an agent turn that can fail, run out of budget, or never call a
- * tool, and a finished swarm that never publishes is worse than a
- * pull request whose summary is the design note.
+ * Publishing a swarm: push its branch and open a pull request in every
+ * repository it committed in, through publish.ts like a card. The body uses
+ * the planner's design note rather than a new agent turn.
  */
 
-/** What one publish did, for the person who asked and for the tests. */
 export interface SwarmPublishResult {
   published: PublishedPullRequest[];
   failures: { name: string; reason: string }[];
-  /** Why nothing was attempted, when nothing was. */
   skipped: string | null;
   /**
-   * The machine was lost after a task landed and before that landing
-   * reached GitHub, so the pull request was opened over a branch that
-   * is missing it. Never true when Bento reaped the machine, which it
-   * does only once GitHub has the branch.
+   * The machine was lost after a task landed and before that landing reached
+   * GitHub, so the pull request is missing it.
    */
   behind?: boolean;
 }
 
 /**
- * The two ways a finished swarm becomes pull requests, which a person
- * picks once the swarm is done: one pull request of the swarm's branch,
- * every task merged in the order it landed, or one per task, stacked,
- * each against the task that landed before it.
+ * "combined" is one pull request of the swarm's branch; "stacked" is one per
+ * landed task, each against the task before it.
  */
 export type SwarmPublishMode = "combined" | "stacked";
 
-/**
- * Pushes a finished swarm's branch and opens its pull requests.
- *
- * Safe to run twice, which is what a second click is: the rows are
- * an upsert keyed by swarm and repository, and `ensurePullRequest`
- * finds the pull request it opened the first time rather than opening
- * a second.
- */
+/** Pushes a swarm's branch and opens its pull requests. Safe to run twice. */
 export async function publishFinishedSwarm(
   ctx: AppContext,
   swarmId: string,
@@ -89,12 +51,7 @@ export async function publishFinishedSwarm(
 ): Promise<SwarmPublishResult | null> {
   const [swarm] = await ctx.db.select().from(swarms).where(eq(swarms.id, swarmId)).limit(1);
   if (!swarm) return null;
-  /**
-   * A person may publish at any point once something landed, so the
-   * work is on GitHub before the sandbox holding it can be reaped. A
-   * pull request opened mid swarm is over an unfinished change, which
-   * is what the person asked for.
-   */
+  /** Publishing is allowed as soon as anything has landed. */
   const [landed] = await ctx.db
     .select({ id: swarmLandings.id })
     .from(swarmLandings)
@@ -125,18 +82,8 @@ type StackFlags = {
 };
 
 /**
- * One pull request per landed task, each against the one before it.
- *
- * Every landing pushed the task's branch as the swarm's head at that
- * moment, so task N's branch is task N-1's plus task N, and a pull
- * request of N against N-1 shows exactly what task N changed. Merging
- * them bottom up merges the swarm. A repository a task did not touch
- * is not part of that repository's stack.
- *
- * A landed branch whose push never happened is pushed first, from the
- * swarm's machine, so a stack is never opened against a branch GitHub
- * does not have. Safe to run twice: ensurePullRequest finds the pull
- * request it opened the first time.
+ * One pull request per landed task, each against the one before it. A landed
+ * branch not yet on GitHub is pushed first. Safe to run twice.
  */
 export async function publishStackedPullRequests(
   ctx: AppContext,
@@ -167,7 +114,6 @@ export async function publishStackedPullRequests(
   const published: PublishedPullRequest[] = [];
   const failures: { name: string; reason: string }[] = [];
 
-  // Anything landed and not yet on GitHub goes there first.
   for (const task of landedTasks) {
     const flags = task.flags as StackFlags;
     const missing = repoRows.some(
@@ -238,15 +184,8 @@ function stackedPullRequestBody(input: {
 }
 
 /**
- * The work, with the GitHub connection already resolved.
- *
- * Split from the job above because the two halves fail for different
- * reasons and are worth exercising apart: whether this deployment has
- * a credential at all is a question about the organization's settings,
- * and everything below this line is git and rows. A test drives this
- * with a publisher of its own against a bare repository on disk, the
- * way the card path's publish test does, which is the only way any of
- * it gets run outside a deployment that has GitHub.
+ * The publish with the GitHub connection already resolved, so tests can drive
+ * it with their own publisher.
  */
 export async function publishSwarmCompletion(
   ctx: AppContext,
@@ -269,14 +208,10 @@ export async function publishSwarmCompletion(
   const publishDriver = located?.driver ?? null;
   const workspace = swarmWorkspaceKey(swarm.id);
   const body = await combinedPullRequestBody(ctx, swarm);
-  // Unfinished work opens as a draft, so nobody merges half a swarm.
+  // Unfinished work opens as a draft.
   const draft = swarm.status !== "done";
 
-  /*
-   * The machine is gone, so there is no checkout to push from. Every
-   * landing already pushed the swarm's branch, so the pull request is
-   * opened on what GitHub holds.
-   */
+  /* The machine is gone, so the pull request opens on the branch GitHub already holds. */
   if (!located && ctx.drivers.default.workspace === "clone") {
     const result = await publishPushedSwarmBranch(ctx, swarm, publisher, repoRows, branch, body, draft);
     await refreshSwarmPullRequests(ctx, swarm.id, publisher);
@@ -291,14 +226,8 @@ export async function publishSwarmCompletion(
       githubRepoId: Number.isSafeInteger(githubRepoId) ? githubRepoId! : null,
       defaultBranch: row.defaultBranch,
       /**
-       * Where the branch is read from, which is the one thing a swarm
-       * publishes differently from a card.
-       *
-       * On a driver whose checkouts live on this host, the swarm's own
-       * worktree is the branch: the merge queue fast forwards it, so it
-       * holds every leaf that landed. On a driver that keeps the
-       * repository inside the machine, the bundle has to come back out
-       * of the swarm's sandbox, which is what exportRepository is for.
+       * On a host driver the swarm's worktree is the branch; on a clone
+       * driver the bundle comes out of the swarm's sandbox.
        */
       ...(handle && publishDriver?.exportRepository
         ? { exportBundle: () => publishDriver.exportRepository!(handle, row.name, row.defaultBranch) }
@@ -312,12 +241,11 @@ export async function publishSwarmCompletion(
     { swarmId: swarm.id, title: swarm.title, body, branch, repositories: publishables, draft },
     options,
   );
-  // An open pull request is found rather than opened, and keeps its old text without this.
+  // An existing pull request keeps its old text without this.
   await refreshSwarmPullRequests(ctx, swarm.id, publisher);
 
   for (const failure of result.failures) {
-    // Returned rather than thrown: a repository that could not be
-    // published does not undo the ones that were.
+    // Returned, not thrown: one failed repository does not undo the others.
     console.error(`swarm ${swarm.id}: could not publish ${failure.name}: ${failure.reason}`);
   }
   if (result.published.length > 0) {
@@ -326,11 +254,7 @@ export async function publishSwarmCompletion(
   return { ...result, skipped: null };
 }
 
-/**
- * The machine holding this swarm's checkouts, woken when it is
- * hibernated (a swarm can be published mid run, between turns), or
- * null when none is recorded or it is gone.
- */
+/** The machine holding this swarm's checkouts, woken if hibernated, or null. */
 async function swarmSandbox(
   ctx: AppContext,
   swarm: typeof swarms.$inferSelect,
@@ -353,7 +277,6 @@ async function swarmSandbox(
   };
 }
 
-/** A combined pull request over the swarm's branch as Bento last pushed it. */
 async function publishPushedSwarmBranch(
   ctx: AppContext,
   swarm: typeof swarms.$inferSelect,
@@ -450,12 +373,8 @@ async function combinedPullRequestBody(ctx: AppContext, swarm: typeof swarms.$in
 }
 
 /**
- * Rewrites the swarm's combined pull requests to say what is on the
- * branch now, and takes them out of draft once the swarm is done. Run
- * after every push of the swarm's branch, so a pull request opened
- * mid swarm does not keep the task list it was opened with. Best
- * effort: a pull request GitHub will not update is logged, never
- * thrown, because the push it follows already happened.
+ * Rewrites the swarm's combined pull requests after every push and takes them
+ * out of draft once the swarm is done. Best effort.
  */
 export async function refreshSwarmPullRequests(
   ctx: AppContext,
@@ -481,19 +400,9 @@ export async function refreshSwarmPullRequests(
 }
 
 /**
- * What the pull request says.
- *
- * A reviewer opening this has not watched the swarm, so the body has
- * to answer three questions in order: what was asked for, what the
- * planner decided, and what actually landed. The tree is the third
- * answer's shape rather than a flat list, because a swarm's leaves
- * only make sense under the plan node that grouped them.
- *
- * Every line that came from an agent or from the person who started
- * the swarm is written as text under a heading of its own, never
- * joined into a sentence of Bento's. Nothing here executes, so this is
- * legibility rather than safety, but a goal containing a heading
- * should read as part of the goal and not as a section of this body.
+ * The pull request body: what was asked for, what the planner decided, and
+ * what landed, as a tree. Text from agents or people sits under its own
+ * heading.
  */
 export function swarmPullRequestBody(input: {
   title: string;
@@ -501,9 +410,7 @@ export function swarmPullRequestBody(input: {
   writeUp: string | null;
   tasks: (typeof swarmTasks.$inferSelect)[];
   landedTaskIds: string[];
-  /** The assembled document, on a swarm whose deliverable is one. */
   documentPath?: string | null;
-  /** The planner's summary, which replaces the goal when it wrote one. */
   description?: string | null;
 }): string {
   const lines: string[] = [`Opened by Bento for the swarm "${input.title}".`, ""];
@@ -515,11 +422,7 @@ export function swarmPullRequestBody(input: {
     lines.push("## Goal", "", input.goal.trim() || "(none given)", "");
   }
 
-  /*
-   * Named first, under the goal, on a swarm whose deliverable is a
-   * document. It is the thing the reviewer is here to read, and the
-   * sections underneath it are the working that produced it.
-   */
+  /* A document deliverable is named first. */
   if (input.documentPath) {
     lines.push(
       "## The document",
@@ -565,7 +468,6 @@ export function swarmPullRequestBody(input: {
   return lines.join("\n");
 }
 
-/** This swarm's pull requests, newest write first, for the console's header. */
 export async function swarmPullRequestRows(ctx: Pick<AppContext, "db">, swarmId: string) {
   return ctx.db
     .select({

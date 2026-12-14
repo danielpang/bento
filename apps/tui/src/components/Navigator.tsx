@@ -15,7 +15,10 @@ export interface Choice {
   select: () => void;
 }
 
-/** Exact option names win over incidental substrings, such as OAuth in "No authentication". */
+/**
+ * Exact option names beat incidental substrings, such as OAuth in "No
+ * authentication".
+ */
 export function filterChoices(choices: Choice[], query: string): Choice[] {
   const normalize = (value: string) => value.normalize("NFKD").toLowerCase().trim();
   const needle = normalize(query);

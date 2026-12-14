@@ -34,27 +34,16 @@ import { shellQuote } from "./shell.js";
 import { checkoutStepFailure, checkoutSteps, type CheckoutStep } from "./checkout-steps.js";
 
 /**
- * The machine one workspace's work happens on. Exported because a test
- * that provisions a real sprite has to be able to delete it by name
- * even when provisioning threw halfway, and guessing the convention in
- * two places is how a leaked machine goes on being billed.
- *
- * Sprite names are DNS-ish; a uuid with dashes is fine.
+ * Exported so the real-sprite test can delete the machine by name even when
+ * provisioning threw halfway.
  */
 export function spriteName(workspaceKey: string): string {
   return `bento-${workspaceKey}`;
 }
 
 /**
- * Whether the machine is still there.
- *
- * Deliberately not "any failure means gone". A lookup that fails for
- * some reason other than "no such sprite" has not answered the
- * question, and reporting "gone" would turn an unreachable API, or a
- * token that has expired, into a clean bill of health. `destroy`
- * swallows whatever `deleteSprite` says, so this is the only way to
- * know a machine really went, and a wrong answer is a machine that goes
- * on being billed with nobody looking for it.
+ * Only "no such sprite" means gone. Any other lookup failure throws, because
+ * a wrong "gone" is a machine billed with nobody looking for it.
  */
 export async function spriteExists(client: SpritesClient, name: string): Promise<boolean> {
   try {
@@ -71,29 +60,13 @@ export async function spriteExists(client: SpritesClient, name: string): Promise
 }
 
 /**
- * Pauses between repeated lookups after the Sprites API aborts one.
- *
- * The e2e client and the cleanup script time a single getSprite out
- * at a minute. One abort used to fail the suite before a machine
- * existed: the request never returned, the SDK reported a network
- * error, and spriteExists refused to call that "gone". A missing
- * sprite answers 404 at once, so these waits only run when the API
- * never answered. Three tries, then the same error propagates.
- *
- * The driver's own client waits fifteen minutes because it covers
- * install scripts. This helper is for the short control-plane client.
- * Retrying the long one would park a reaper for the better part of
- * an hour on a single stalled lookup.
+ * Waits between lookups the Sprites API aborted: three tries, then the error
+ * propagates. For the short control-plane client only, since retrying the
+ * driver's fifteen minute client would park a reaper for most of an hour.
  */
 export const SPRITE_LOOKUP_RETRY_DELAYS_MS = [2_000, 8_000];
 
-/**
- * spriteExists, tried again when Fly aborts the lookup.
- *
- * A timeout is still not "the sprite is gone". After the delays are
- * spent, the error reaches the caller, which is what keeps an
- * unreachable API from reading as a deleted machine.
- */
+/** A timeout is still not "gone": after the delays, the error reaches the caller. */
 export async function spriteExistsWithRetry(
   client: SpritesClient,
   name: string,
@@ -116,26 +89,16 @@ export async function spriteExistsWithRetry(
 }
 
 /**
- * Pauses after a transient Sprites control-plane failure while a
- * machine is being acquired.
- *
- * Four tries. A 500 or a dropped connection waits a few seconds, and
- * a lookup that has to confirm a failed create did not make the
- * machine spends one of these too.
+ * Waits after a transient control-plane failure while acquiring a machine:
+ * four tries. A lookup confirming a failed create made nothing spends one
+ * too.
  */
 export const SPRITE_ACQUIRE_RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
 
 /**
- * How many times a creation rate limit is waited out.
- *
- * Separate from the budget above, on purpose. The limit is ten
- * creates a minute for the whole account, and the API says exactly
- * when the next one will be accepted. One cold provision spent all
- * three short waits on a 500 and a lookup that hung, and then met a
- * 429 with nothing left, so it failed on the one error whose retry
- * was guaranteed to be answered a minute later. Two waits cover a
- * window that is still busy when the first one ends. A limit that
- * never clears still ends the provision.
+ * Rate limit waits, separate from the budget above: the limit is ten creates
+ * a minute per account and the API says when the next is accepted, so short
+ * waits spent on a 500 must not cancel it.
  */
 export const SPRITE_ACQUIRE_RATE_LIMIT_WAITS = 2;
 
@@ -143,26 +106,15 @@ export const SPRITE_ACQUIRE_RATE_LIMIT_WAITS = 2;
 const SPRITE_ACQUIRE_RATE_LIMIT_CAP_MS = 90_000;
 
 /**
- * Pauses between repeated deletes after the control plane fails one.
- *
- * Shorter than the acquire ladder: a delete runs from the feature
- * delete route and from the e2e teardown, both of which have someone
- * waiting. The teardown once threw "service temporarily unavailable,
- * please retry" out of deleteSprite, and a machine that was there to
- * be deleted went on being billed until the workflow's cleanup step
- * caught it. A 404 is still "already gone". A 4xx other than 408 or
- * 429 is still answered once.
+ * Shorter than the acquire ladder, because a delete has someone waiting. A
+ * 404 is "already gone"; a 4xx other than 408 or 429 is answered once.
  */
 export const SPRITE_DESTROY_RETRY_DELAYS_MS = [2_000, 8_000];
 
 /**
- * Whether another try might get a machine.
- *
- * A 404 is an answer (it is not there) and a 4xx other than 408 or 429
- * is an answer (the request was refused). A 500, including the HTML
- * error page Fly sometimes returns in place of JSON, is not: the same
- * response has been seen from createSprite for a machine that did get
- * created. A dropped connection is the SDK's `Network error:` wrapper.
+ * A 404 and a 4xx other than 408 or 429 are answers. A 500 is not:
+ * createSprite has returned one (sometimes an HTML page) for a machine it did
+ * create. Nor is the SDK's `Network error:` wrapper.
  */
 function spriteControlIsRetriable(err: unknown): boolean {
   if (err instanceof APIError) {
@@ -182,16 +134,10 @@ function isSpriteRateLimit(err: unknown): boolean {
 }
 
 /**
- * Why a provision failed, in words an alert can filter on.
- *
- * `capacity` is the account's concurrent sprite limit: every machine
- * the plan allows is running, and nothing clears it but a sprite being
- * reaped or the plan being raised. It arrives as a 429 like the
- * creation rate limit, so the error code is what tells them apart.
- * `rate_limited` is the ten creates a minute, which clears on its own.
- * `control_plane` is Fly failing to answer (5xx, 408, a dropped
- * connection). `other` is everything else, including failures inside
- * a machine that was acquired.
+ * For alerts. `capacity` is the account's concurrent sprite limit, a 429 told
+ * from `rate_limited` (ten creates a minute, clears by itself) by its error
+ * code. `control_plane` is Fly not answering (5xx, 408, a dropped
+ * connection).
  */
 export type SandboxErrorKind = "capacity" | "rate_limited" | "control_plane" | "other";
 
@@ -207,10 +153,8 @@ export function sandboxErrorKind(err: unknown): SandboxErrorKind {
 }
 
 /**
- * How long to wait before the next try, or undefined when there is
- * none left. A rate limit draws on its own budget and waits as long
- * as the API asked, so the short waits a 500 spent earlier do not
- * decide whether the one wait that is sure to be answered happens.
+ * Undefined when no try is left. A rate limit draws on its own budget and
+ * waits as long as the API asked.
  */
 function spriteAcquireDelay(err: unknown, failureIndex: number, rateLimitIndex: number): number | undefined {
   if (!spriteControlIsRetriable(err)) return undefined;
@@ -229,10 +173,8 @@ function isSpriteConflict(err: unknown): boolean {
 }
 
 /**
- * The SDK wraps a failed fetch as `Network error: <message>` and drops
- * the cause. An abort and a dropped connection arrive as ordinary
- * Errors with that prefix. An APIError already carries a status, so
- * it is answered once.
+ * The SDK wraps a failed fetch or abort as an Error `Network error:
+ * <message>`. An APIError carries a status and is answered once.
  */
 function spriteLookupIsRetriable(err: unknown): boolean {
   return (
@@ -243,12 +185,9 @@ function spriteLookupIsRetriable(err: unknown): boolean {
 }
 
 /**
- * One command's sprite info lookup needed more than the first try.
- *
- * `retries` is the number of failed lookups. A first try that works
- * is not reported. `recovered` means a later lookup saw the sprite.
- * `addressed_by_name` means every lookup said it was missing, so the
- * command went on by name. `failed` means the lookup gave up.
+ * `retries` counts failed lookups. `recovered`: a later lookup saw the
+ * sprite. `addressed_by_name`: every lookup said missing, so the command went
+ * on by name. `failed`: the lookup gave up.
  */
 export interface SpriteLookupRetry {
   name: string;
@@ -258,15 +197,10 @@ export interface SpriteLookupRetry {
 }
 
 /**
- * Whether an exec failed in the WebSocket upgrade, before the command
- * was running.
- *
- * undici reports every failed upgrade as "Received network error or
- * non-101 status code", and the SDK prefixes that and appends the exec
- * URL. A 503 or a dropped connection during the handshake both arrive
- * as that one sentence. A keepalive timeout, a real process exit, and
- * an HTTP error from getSprite do not. A command that reports the
- * sandbox is missing is not one of these either: that answer is final.
+ * Whether an exec failed in the WebSocket upgrade, before the command ran.
+ * undici reports every failed upgrade (a 503, a dropped connection) as
+ * "Received network error or non-101 status code". "The sandbox is missing"
+ * is final and not one of these.
  */
 export function execHandshakeIsRetriable(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -288,47 +222,26 @@ export interface SpriteDriverOptions {
   ramMB?: number;
   cpus?: number;
   region?: string;
-  /** Where repositories are checked out inside the sprite. */
   workdir?: string;
   /** Request timeout. Long by default, because provisioning installs. */
   timeoutMs?: number;
-  /**
-   * Told when a command's info lookup had to be tried again.
-   *
-   * A rising count is the info endpoint lagging or 404ing sprites
-   * that still run commands. The notice must not change the command:
-   * a throw here is swallowed.
-   */
+  /** For watching the info endpoint lag. A throw here is swallowed. */
   onLookupRetry?: (info: SpriteLookupRetry) => void;
 }
 
 /**
- * The Sprites exec socket closed before an exit frame.
- *
- * WSCommand starts `exitCode` at -1 and `handleClose` emits that
- * sentinel when the socket ends without a StreamID.Exit byte. A real
- * process exit is an unsigned byte, so a negative or missing code is
- * never the script. The agent exec path already treats it as a dropped
- * connection. Provisioning used to call it "exit code -1", and a
- * checkout then blamed the project, which skipped the other provider.
+ * WSCommand emits its -1 sentinel when the socket closes before an exit
+ * frame. A real exit is an unsigned byte, so a negative or missing code is a
+ * dropped connection, never the script.
  */
 function provisionConnectionClosed(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { connectionClosed?: unknown }).connectionClosed === true;
 }
 
 /**
- * Whose fault a sprite provision failure is, by the phase it died in.
- *
- * Getting the machine, installing the CLIs and sweeping old checkouts
- * only talk to Fly and to installers, so a failure there is the
- * provider's. A checkout is where the project's own facts enter (its
- * clone URL, its branch, its access), so a checkout that git refused
- * is the project's, which another provider would refuse the same way.
- * A checkout that died because the sandbox stopped answering, or
- * because the sandbox could not reach the remote at all, is still
- * Fly's: the control plane, the exec socket and the machine's network
- * are its, and git's "could not resolve host" says the machine, not
- * the repository.
+ * Acquire, install and cleanup only talk to Fly and installers, so they are
+ * the provider's. A checkout git refused is the project's; one that died on
+ * the sandbox or its network is still Fly's.
  */
 export function spriteBlame(phase: ProvisionPhase, err: unknown): ProvisionBlame {
   if (phase !== "checkout") return "provider";
@@ -349,16 +262,10 @@ export function spriteBlame(phase: ProvisionPhase, err: unknown): ProvisionBlame
 }
 
 /**
- * Runs agents in Fly Sprites: persistent Linux machines that hibernate
- * when idle and wake on demand.
- *
- * One sprite per feature, not per run. The filesystem survives
- * hibernation, so a feature keeps its checkouts, installed dependencies,
- * and caches between stages, and the second stage starts warm.
- *
- * Unlike the Docker driver there is no host filesystem to bind mount, so
- * repositories are cloned inside the sprite. Callers pass clone URLs
- * through ProvisionSpec.repositories.
+ * Fly Sprites: persistent machines that hibernate when idle. One per feature,
+ * so checkouts, dependencies and caches survive between stages. No host
+ * filesystem, so repositories are cloned inside from
+ * ProvisionSpec.repositories.
  */
 export class SpriteDriver implements SandboxDriver {
   provider = "sprite" as const;
@@ -371,13 +278,7 @@ export class SpriteDriver implements SandboxDriver {
     hibernation: "provider-managed",
   } as const;
   readonly workspace = "clone" as const;
-  /**
-   * Which row of the price list an hour here belongs to.
-   *
-   * Derived from the configuration rather than hardcoded, so a
-   * deployment that raises `cpus` starts recording the size it is
-   * actually paying Fly for instead of the one it used to.
-   */
+  /** The price list row, derived from the configured size. */
   get sandboxSize(): string {
     return spriteSize(this.options.cpus ?? 2, this.options.ramMB ?? 4096);
   }
@@ -387,10 +288,8 @@ export class SpriteDriver implements SandboxDriver {
   private workdir: string;
 
   constructor(private options: SpriteDriverOptions) {
-    // The default request timeout is thirty seconds, which is fine for
-    // every call except the first: installing the agent CLIs into a
-    // fresh sprite takes minutes, and a timeout there would leave a
-    // half-installed machine behind and fail the run.
+    // Thirty seconds by default, too short for installing CLIs into a fresh
+    // sprite.
     this.client = new SpritesClient(options.token, { timeout: options.timeoutMs ?? 15 * 60_000 });
     this.workdir = options.workdir ?? "/workspace";
   }
@@ -406,12 +305,8 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * Every failure out of here says which phase it died in and whose
-     * fault it was. Getting the machine, installing the CLIs and
-     * sweeping old checkouts are Fly's business; a checkout that git
-     * itself refused is the project's, unless the sandbox stopped
-     * answering in the middle of it. The caller asks another provider
-     * only for Fly's failures: the project's would fail there too.
+     * Tags every failure with its phase and blame, so the caller asks another
+     * provider only for Fly's.
      */
     const tagged = async <T>(phaseName: ProvisionPhase, work: () => Promise<T>): Promise<T> => {
       try {
@@ -430,31 +325,15 @@ export class SpriteDriver implements SandboxDriver {
 
     const { sprite, created } = await phase("acquire", () => this.acquireSprite(name, say));
     await spec.onAcquired?.({ externalId: name, provider: "sprite", workdir: this.workdir, createdSandbox: created });
-    // One short line per step of a boot, and only for a step that does
-    // something: the transcript is a person's, and the machine's name,
-    // the tools it already has and how long each step took are not
-    // what they opened the card to read. A step that went wrong still
-    // says so in full.
+    // One short line per step that does something: no machine name, tool list
+    // or timings.
     await say("Starting sandbox.", true);
 
-    /**
-     * The CLIs this run can spawn, which the caller narrows to the
-     * agent it is about to start. A caller that names none asks for
-     * all of them.
-     */
     const binaries = spec.agentBinaries ?? AGENT_BINARIES;
 
     /**
-     * One round trip prepares the workspace and settles the toolchain
-     * on a machine that already has this run's CLI, which is every
-     * stage of a card after the first that used the agent: the check
-     * is the top of the toolchain script, so "ready" means the script
-     * itself would have had nothing to do. It used to be a probe and
-     * then the whole script, two execs and two session listings, on
-     * every warm start.
-     *
-     * Otherwise the check names what is missing, so the wait that
-     * follows is said before it happens rather than discovered after.
+     * On a machine that has this run's CLI, the check is the only toolchain
+     * round trip. Otherwise it names what is missing.
      */
     const installStarted = performance.now();
     const check = await tagged("install", async () =>
@@ -469,24 +348,14 @@ export class SpriteDriver implements SandboxDriver {
     );
 
     /**
-     * A sprite is a bare machine, not an image: there is nowhere to bake
-     * the agent CLIs the way the Docker driver does, so they are
-     * installed on the way in. Only the one this run spawns, which is
-     * what keeps a card's first stage down to a single installer.
-     *
-     * A CLI that is missing, whether because its installer had a bad
-     * minute, because this stage runs a different agent than the last
-     * one did, or because the stage's agent was changed after this
-     * sandbox was built, is installed here, and only that one.
+     * A sprite is a bare machine, so a missing CLI is installed on the way
+     * in: only the one this run spawns.
      */
     const install = async () => {
       await say("Installing tools.", true);
       const toolchain = await runScript(sprite, agentToolchainScript(binaries));
 
-      // A CLI whose installer was unreachable is said in the run's own
-      // transcript, rather than left for the agent to fail on with a
-      // shell's "not found". The script reports only what is genuinely
-      // absent from the PATH afterwards.
+      // A CLI whose installer was unreachable is named in the transcript.
       const missing = toolchainMissing(toolchain.stdout);
       if (missing.length > 0) await reportToolchainMissing(spec, say, { missing, output: toolchain.stderr }, name);
     };
@@ -494,19 +363,13 @@ export class SpriteDriver implements SandboxDriver {
       reportProvisionPhase(spec, "install", installStarted, { installed: !check.ready }),
     );
     /**
-     * An install and a checkout are both waits on the network and
-     * neither needs the other, so on a machine that has work to do in
-     * both they run side by side: a new card's first stage waits for
-     * the longer of the two instead of their sum. Only when git and
-     * the script's other base packages are already on the machine.
-     * Without them the script runs a package manager, certificates
-     * included, and a clone beside that can fail for a reason that is
-     * only this machine's, so the two run in order as before.
+     * Side by side only when git and the other base packages are present.
+     * Otherwise the script runs a package manager, certificates included,
+     * under the clone.
      */
     const alongside = !check.ready && check.git;
-    // Awaited below either way; this only keeps a failure that lands
-    // while the checkout is still running from being reported as
-    // unhandled before then.
+    // Awaited below. This only stops an early failure being reported as
+    // unhandled.
     installing.catch(() => {});
     if (!alongside) await installing;
 
@@ -522,10 +385,8 @@ export class SpriteDriver implements SandboxDriver {
     if ((spec.repositories ?? []).some((repo) => repo.cloneUrl || repo.seedBundle)) await say("Preparing repositories.", true);
     for (const repo of spec.repositories ?? []) {
       /*
-       * A repository with neither a remote nor a seed has nothing to
-       * make a checkout from. A worker seeded from bundles has no
-       * remote at all, and skipping it here left its machine with an
-       * empty workspace and no sign of why.
+       * A repository with only a seed (a worker seeded from bundles) must not
+       * be skipped.
        */
       if (!repo.cloneUrl && !repo.seedBundle) continue;
       const dir = `${this.workdir}/${repo.name}`;
@@ -561,22 +422,9 @@ export class SpriteDriver implements SandboxDriver {
         }
         try {
           /**
-           * Where this repository's branch is cut from.
-           *
-           * The seed carries the remote's base branch and nothing
-           * else, so ordinarily that is the only starting point there
-           * is. A swarm's worker is the exception: the branch it must
-           * start from is the swarm's, which lives only inside the
-           * machine that has been landing onto it and has never been
-           * pushed anywhere. That branch arrives as a second bundle,
-           * is fetched into a real ref here, and becomes the start
-           * point, so a worker on this driver begins where the leaves
-           * before it finished rather than at the repository's
-           * default branch.
-           *
-           * Incremental, so it is fetched after the seed: its
-           * prerequisite is a commit on the base branch, which the
-           * seed is what brings in.
+           * A swarm worker starts from the swarm's unpushed branch: a second,
+           * incremental bundle fetched after the seed that holds its
+           * prerequisite.
            */
           await runSteps(
             checkoutSteps({
@@ -613,11 +461,8 @@ export class SpriteDriver implements SandboxDriver {
     });
     if (alongside) {
       /**
-       * Both are waited for, so nothing is still writing to the machine
-       * when this returns or throws. The install's failure is reported
-       * first: it is always the provider's, which is what lets another
-       * provider be asked, and a checkout the project broke fails there
-       * the same way.
+       * Both are awaited, so nothing is still writing when this returns or
+       * throws. The install's failure wins: it is always the provider's.
        */
       const [installed, checkedOut] = await Promise.allSettled([installing, checkingOut]);
       if (installed.status === "rejected") throw installed.reason;
@@ -627,36 +472,21 @@ export class SpriteDriver implements SandboxDriver {
     }
 
     await phase("cleanup", async () => {
-    // A Sprite persists for the life of a feature. Removing a repository
-    // from the project must remove its old checkout too, otherwise every
-    // later agent can still read and modify it. The artifacts directory
-    // is kept the same way the checkouts are: it is Bento's own, named
-    // to the agent by the prompt and read back by capture, and the
-    // repository routes reserve the name so no checkout can claim it.
+    // A repository removed from the project loses its checkout, or later
+    // agents could still read it. The artifacts directory is Bento's own and
+    // is kept.
     const keep = new Set([WORKSPACE_ARTIFACT_DIR, ...(spec.repositories ?? []).map((repo) => repo.name)]);
     const filesystem = sprite.filesystem("/");
     /**
-     * An empty workspace is not an error, though the SDK makes it look
-     * like one: the API answers a directory with nothing in it by
-     * setting entries to null, and readdir maps that without looking,
-     * so it throws `Cannot read properties of null` rather than
-     * returning nothing.
-     *
-     * A project with no repositories has exactly that workspace, so
-     * every run of one failed here, in provisioning, with a TypeError
-     * from inside a vendor's SDK and no hint that the cause was a
-     * project without a repository. Narrow on purpose: an API that is
-     * unreachable or refusing still travels, and the bound around the
-     * call still applies. A transient "service temporarily unavailable"
-     * is retried first (see callFilesystem); it is not an empty workspace.
+     * The API answers an empty directory with entries null and the SDK's
+     * readdir throws on it. That is an empty workspace, not an error. Narrow
+     * on purpose: an unreachable API still throws.
      */
     const entries = await callFilesystem(
       () =>
         filesystem.readdir(this.workdir, { withFileTypes: true }).catch((err: unknown) => {
-          // Only the SDK's own null dereference; undici reports a
-          // transport failure as TypeError("fetch failed") too, but that
-          // one carries the underlying error as its cause and an outage
-          // must not read as an empty workspace with nothing to sweep.
+          // Only the SDK's own null dereference. undici's TypeError carries a
+          // cause, and an outage is not an empty workspace.
           if (err instanceof TypeError && err.cause === undefined) return [];
           throw err;
         }),
@@ -667,14 +497,10 @@ export class SpriteDriver implements SandboxDriver {
       if (!entry.isDirectory() || keep.has(entry.name)) continue;
       const candidate = `${this.workdir}/${entry.name}`;
       /**
-       * exists() is not to be trusted with a missing path: the SDK only
-       * maps a structured ENOENT to false, and the live API answers a
-       * missing path with the OS's own words and no code, which the
-       * SDK rethrows. The first artifacts directory a reused sprite
-       * grew failed every later provision of its card exactly there.
-       * A path shown to be missing is not a checkout; see
-       * pathWasMissing for why the error class alone is not trusted.
-       * The catch sits inside the bounded call so its timeout still travels.
+       * exists() cannot be trusted with a missing path: the live API answers
+       * with the OS's words and no code, which the SDK rethrows. See
+       * pathWasMissing. The catch sits inside the bounded call so its timeout
+       * still travels.
        */
       const isCheckout = await callFilesystem(
         () =>
@@ -698,17 +524,9 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * Gets the feature's sprite, creating it only when the API says it
-   * is not there.
-   *
-   * A create that answers 500 can still have created the machine. One
-   * cold provision threw that HTML page and the cleanup step then
-   * found the sprite and deleted it, so the next try looks the name up
-   * before creating again. A second create spends the account's
-   * ten-a-minute budget and can leave a second billed machine behind.
-   *
-   * A lookup that times out or 500s is retried. It is not treated as
-   * "missing", which is what used to fall through into createSprite.
+   * Creates the sprite only when the API says it is not there. A create that
+   * 500s may still have made it, so the next try looks the name up first. A
+   * lookup that fails is retried, never read as "missing".
    */
   private async acquireSprite(
     name: string,
@@ -724,9 +542,8 @@ export class SpriteDriver implements SandboxDriver {
     let rateLimits = 0;
     let created = false;
     /**
-     * After a create that did not hand back the sprite, one 404 is not
-     * yet a reason to create another. The machine can exist before the
-     * lookup sees it.
+     * After a failed create, one 404 is not yet a reason to create another:
+     * the machine can exist before the lookup sees it.
      */
     let confirmAbsence = false;
     let lastErr: unknown;
@@ -772,10 +589,8 @@ export class SpriteDriver implements SandboxDriver {
       } catch (err) {
         lastErr = err;
         created = true;
-        // A rate limit refused the request before anything was made,
-        // so there is no machine to look for and no reason to spend a
-        // short wait confirming that. Every other failure might have
-        // created one.
+        // A rate limit refused the request before anything was made. Every
+        // other failure might have created a machine.
         confirmAbsence = !isSpriteRateLimit(err);
         if (isSpriteConflict(err)) continue;
         await pause(
@@ -790,54 +605,23 @@ export class SpriteDriver implements SandboxDriver {
     throw lastErr instanceof Error ? lastErr : new Error(`could not acquire sprite ${name}`);
   }
 
-  /**
-   * Every CLI is available on a sprite, so the answer is known without
-   * asking: there is no machine to inspect until a card has one, and
-   * provisioning installs whatever that card's agents turn out to be.
-   * Picking any agent in the form is therefore never the mistake this
-   * probe exists to catch, including one no sandbox has installed yet.
-   */
+  /** Always yes: provisioning installs whatever the card's agents turn out to be. */
   async checkTools(binaries: readonly string[]): Promise<Record<string, boolean> | null> {
     const installed = new Set<string>(AGENT_BINARIES);
     return Object.fromEntries(binaries.map((binary) => [binary, installed.has(binary)]));
   }
 
   /**
-   * One WebSocket used to carry an entire agent run, and any blip on it
-   * used to end the run: the SDK surfaces a dropped socket as an exit
-   * with no code, which read as the agent dying ("stopped before
-   * reporting a result, exit code -1") half an hour into a task the
-   * process inside the sprite was still working on. The socket is not
-   * the process. Every exec now asks the server to keep the command
-   * running for a grace period after a disconnect, and a socket that
-   * closes without a real exit is answered by reattaching to the still
-   * running session rather than by failing the run. The same machinery,
-   * entered through attach below, lets a freshly booted server pick up
-   * a command a previous process left running.
+   * The socket is not the process: every exec asks for a disconnect grace,
+   * and a socket that closes without a real exit is answered by reattaching
+   * to the running session. attach uses the same machinery after a server
+   * restart.
    */
   /**
-   * The sprite a command is about to run on.
-   *
-   * The name is already known: provision chose it, and the sandbox row
-   * stores it. getSprite is only a metadata read of that name. The
-   * sprites API answers that read with "sprite not found" in two cases
-   * that are not "this run has no machine": the record lags a create
-   * by a moment, and the info endpoint 404s while exec on the same
-   * name still works. The first command after provision is the MCP
-   * config write, so one of those 404s used to throw out of executeRun
-   * before the agent started, and the run stayed in "starting".
-   *
-   * Not-found and a briefly unreachable API are retried. A lookup that
-   * still says the sprite is gone falls back to a local handle.
-   * client.sprite does not create a machine and does not ask the info
-   * endpoint; every command addresses the sprite by name. Creating
-   * here would start an empty machine: a missing sprite is created
-   * by acquireSprite, at provision. Any other failure is thrown: an
-   * expired token must not be hidden behind a handle that fails the
-   * same way inside the command.
-   *
-   * Each lookup that needed a retry is reported. The count is how a
-   * deployment sees the info endpoint getting worse.
+   * getSprite can answer "sprite not found" while the record lags a create,
+   * or while exec on the same name still works. Not-found and a brief outage
+   * are retried, then a local handle by name is used. Never create here
+   * (acquireSprite does). Any other failure throws.
    */
   private async openSprite(name: string): Promise<Sprite> {
     const attempts = SPRITE_LOOKUP_DELAYS_MS.length + 1;
@@ -849,9 +633,7 @@ export class SpriteDriver implements SandboxDriver {
     for (let attempt = 0; attempt < attempts; attempt++) {
       if (attempt > 0) await sleep(SPRITE_LOOKUP_DELAYS_MS[attempt - 1]!);
       try {
-        // The client timeout does not cover a socket that never answers,
-        // and a lookup that sits there parks the run before the agent
-        // starts. A miss is transient, so the retries below still run.
+        // The client timeout does not cover a socket that never answers.
         const sprite = await bounded(this.client.getSprite(name), SPRITE_LOOKUP_TIMEOUT_MS, "looking up the sprite");
         report("recovered");
         return sprite;
@@ -874,11 +656,7 @@ export class SpriteDriver implements SandboxDriver {
     return this.client.sprite(name);
   }
 
-  /**
-   * A first lookup that works is the ordinary case and is not an
-   * event. A listener that throws is logged and dropped: the command
-   * is already decided.
-   */
+  /** A listener that throws is logged and dropped. */
   private noteLookupRetries(
     name: string,
     notFound: number,
@@ -907,12 +685,8 @@ export class SpriteDriver implements SandboxDriver {
         await callFilesystem(() => sprite.filesystem("/").writeFile(path, script, { mode: 0o600 }), "staging the command");
       } catch (err) {
         /**
-         * Reported the way every other "the command never started"
-         * ends: in the stream, with exit code -1, so the executor
-         * reads a staging failure and a refused upgrade as the same
-         * thing and bills neither. A thrown error here would have
-         * been an "exec failed" nobody classifies, and whether a dead
-         * sprite was billed would have depended on the prompt's size.
+         * Ends in the stream with exit code -1 like every "never started", so
+         * the executor bills neither a staging failure nor a refused upgrade.
          */
         const detail = scrubExecUrl(err instanceof Error ? err.message : String(err));
         const gone = /sprite not found/i.test(detail);
@@ -944,15 +718,9 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * Picks up a command a previous server process started and left
-   * running in the sandbox. Only argv's first word is used, to find the
-   * session; the live process already carries its environment and
-   * working directory, so cwd and env in opts are ignored. Resolves
-   * null when the sandbox answers but no such command is running, which
-   * is conclusive: the process ended while nobody was attached, and its
-   * exit code went with it. A rejection means the question could not be
-   * answered (the sandbox or its API was unreachable), which is not
-   * conclusive. timeoutMs, signal, and stdin behave exactly as on exec.
+   * Finds the session by argv's first word; cwd and env are ignored. Null
+   * means the sandbox answered and the process is gone; a rejection means
+   * unanswered.
    */
   async attach(
     handle: SandboxHandle,
@@ -979,12 +747,9 @@ export class SpriteDriver implements SandboxDriver {
       throw err;
     }
     /**
-     * No await between the connection opening and adoptAttached:
-     * openSession arms its machinery synchronously, so an exit frame
-     * arriving right after the open still lands on wired listeners
-     * even though the caller has not started iterating yet. This is
-     * why the session is built eagerly here while exec builds it
-     * lazily inside its generator.
+     * No await between the open and adoptAttached: openSession arms its
+     * listeners synchronously, so an exit frame right after the open still
+     * lands.
      */
     const session = this.openSession(handle, launch, { ...opts, execution: { provider: "sprite", id: mine.id } }, sprite);
     session.adoptAttached(child, guard);
@@ -992,11 +757,9 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * The shared machinery of one live command stream: connections come
-   * and go (drops, reattaches), the machinery stays. exec enters it
-   * with a fresh spawn; attach enters it with a connection to a session
-   * that already exists. Everything arms at call time, not at first
-   * iteration.
+   * One live command stream across connections (drops, reattaches). exec
+   * enters with a fresh spawn, attach with an existing session. Everything
+   * arms at call time.
    */
   private openSession(handle: SandboxHandle, launch: ExecLaunch, opts: ExecOptions | undefined, sprite: Sprite, before?: Set<string>): OpenSession {
     let executionId = opts?.execution?.id;
@@ -1019,20 +782,14 @@ export class SpriteDriver implements SandboxDriver {
     const { command } = launch.spawn;
 
     /**
-     * A command that goes quiet is not an idle machine, but the
-     * platform cannot tell the difference, and a pause kills every
-     * process exec started. Held from here rather than around the
-     * agent's argv so the command the sandbox runs stays exactly what
-     * the caller asked for: the reattach below finds its session by
-     * the command line it was started with (see planExecLaunch), and
-     * wrapping it in a shell here would have every reattach hunting
-     * for `sh`. Released in stream()'s finally, with the task's own
-     * expiry as the backstop.
+     * Held here rather than by wrapping argv in a shell, because a reattach
+     * finds the session by its command line (see planExecLaunch). Released in
+     * stream()'s finally.
      */
     const awake = holdSpriteAwake(sprite, launch.label);
     /**
-     * When this stream began, so a sandbox that paused mid command can
-     * be told apart from one that never did. See reattach.
+     * To tell a sandbox that paused mid command from one that never did. See
+     * reattach.
      */
     const startedAt = Date.now();
 
@@ -1045,35 +802,26 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * Which connection carries the run right now. `latest` is the last
-     * connection made, open or not, and is where kills go; `active` is
-     * only set while its socket is open, so stdin lines are never
-     * written into a closed connection.
+     * `latest` is the last connection made and is where kills go. `active` is
+     * set only while its socket is open, so stdin never goes to a closed one.
      */
     let latest: SpriteCommand | null = null;
     let active: SpriteCommand | null = null;
     let stopKeepaliveGuard: () => void = () => {};
     let killed = false;
     /**
-     * Set once any connection reaches "spawn". A handshake that never
-     * gets there is retried; a socket that opened and then died is the
-     * reattach path, because the process may still be running.
+     * Set once any connection reaches "spawn". Before it, a failed handshake
+     * is retried; after, a dead socket is the reattach path.
      */
     let connectionOpened = false;
     let handshakeRetries = 0;
     let handshakeRecovery: Promise<void> | null = null;
 
     /**
-     * The live conversation outlives any single connection: the pump
-     * below writes each line to whichever connection is open, waiting
-     * out the gap a reattach leaves. `stdinDone` records that the
-     * conversation is over, so every later connection passes the
-     * end-of-input frame on to the process. The SDK holds the process's
-     * stdin open until this side ends it, and an agent CLI reads a
-     * piped stdin to EOF before starting, so a run whose stdin never
-     * closed produced not a single event, indefinitely. Writes wait for
-     * "spawn" because lines and the EOF frame are dropped or refused
-     * while a socket is still connecting.
+     * The pump writes each line to whichever connection is open. `stdinDone`
+     * makes later connections pass end-of-input on: the SDK holds stdin open
+     * until this side ends it, and an agent CLI reads a piped stdin to EOF
+     * first. Writes wait for "spawn".
      */
     let stdinDone = !opts?.stdin;
     const stdinWaiters: (() => void)[] = [];
@@ -1095,7 +843,6 @@ export class SpriteDriver implements SandboxDriver {
           target.stdin.write(line.endsWith("\n") ? line : `${line}\n`);
         }
       } catch {
-        // The conversation source failed; the exit chunk tells the story.
       } finally {
         stdinDone = true;
         active?.stdin.end();
@@ -1113,10 +860,9 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * The socket went away without a process exit. When the stopping
-     * was ours the process is meant to die with the socket, so the run
-     * ends here; otherwise the process is presumed alive inside the
-     * grace window and the run follows it through a reattach.
+     * The socket went away without a process exit. If the stop was ours the
+     * run ends here. Otherwise the process is presumed alive inside the grace
+     * window and the run follows it through a reattach.
      */
     const lost = (code: number | null) => {
       if (done) return;
@@ -1129,20 +875,10 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * The upgrade failed before this command was known to be running.
-     *
-     * A non-101 from the control plane does not start the process, so
-     * the reattach path below would look, find nothing, and blame a
-     * process that never existed. Try the upgrade again. If a listing
-     * shows the server did start it (the response was lost after the
-     * process began), attach to that session instead of starting a
-     * second copy. Only a session created with this stream counts: an
-     * older command with the same name is a previous run, not this one.
-     *
-     * The lookup is openSprite, the same one reattach uses. A 404 from
-     * the info endpoint is not the machine being gone. The command
-     * itself saying the sandbox is missing is answered before this
-     * retry starts.
+     * The upgrade failed before the command was known to be running. A
+     * non-101 does not start the process, so the upgrade is tried again. If a
+     * listing shows a session created with this stream, attach to it instead
+     * of starting a second copy. An older session is a previous run.
      */
     const recoverInitialHandshake = () => {
       if (handshakeRecovery || done || killed || connectionOpened) return;
@@ -1182,12 +918,10 @@ export class SpriteDriver implements SandboxDriver {
               return;
             }
             /**
-             * The listing is proof the command started, so this is no
-             * longer a refused start: it is a running process whose
-             * connection will not open, which is the reattach ladder's
-             * case. Concluding here as "never started" would have the
-             * executor say the agent never ran, and not bill a run
-             * whose agent was still committing in the sprite.
+             * The listing proves the command started, so this is a running
+             * process whose connection will not open: the reattach ladder's
+             * case, not "never started", which would leave a working agent
+             * unbilled.
              */
             push({
               kind: "stderr",
@@ -1218,13 +952,10 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * Finds the surviving session and picks the stream back up.
-     *
-     * A listSessions answer without the session is conclusive, the
-     * process ended while the socket was down, and its exit code and
-     * final output are gone with it; retrying would not bring it back.
-     * Only transport failures retry, because the same outage that took
-     * the socket usually takes the next few API calls too.
+     * Finds the surviving session and picks the stream back up. A
+     * listSessions answer without the session is conclusive: the process
+     * ended and its exit code and output are gone. Only transport failures
+     * retry.
      */
     const reattach = async () => {
       for (let attempt = 0; ; attempt++) {
@@ -1236,16 +967,10 @@ export class SpriteDriver implements SandboxDriver {
           const mine = selectSpriteSession(sessions, launch.commandLines, executionId);
           if (!mine) {
             /**
-             * Why the process is gone, when the sandbox can say so.
-             *
-             * A sandbox that went to sleep during the command reports a
-             * warming transition after this stream began, and sleep is
-             * the one cause the operator can act on: it means the
-             * keep-awake hold above never took, so every long quiet run
-             * on this machine is losing the same way. Left as the plain
-             * wording when the API does not carry the timestamps,
-             * because a guess here would send somebody after the wrong
-             * thing.
+             * A warming transition after this stream began means the sandbox
+             * slept mid command, so the keep-awake hold never took. The plain
+             * wording stays when the API carries no timestamps, rather than a
+             * guess.
              */
             const pausedMidRun = (fresh.lastWarmingAt?.getTime() ?? 0) > startedAt;
             conclude(
@@ -1275,7 +1000,6 @@ export class SpriteDriver implements SandboxDriver {
           push({ kind: "stderr", data: "reattached to the running command" });
           return;
         } catch {
-          // The sandbox is still unreachable; the next attempt decides.
         }
         const delay = REATTACH_DELAYS_MS[attempt];
         if (delay === undefined) break;
@@ -1297,13 +1021,10 @@ export class SpriteDriver implements SandboxDriver {
         if (active === child) active = null;
       };
       /**
-       * The SDK's connect has no bound of its own: a connection that
-       * blackholes emits neither open nor error, and the run would sit
-       * silent until its own limit. Generous, because a hibernated
-       * sprite wakes on demand and the wake rides this same connect.
-       * Ending through lost() rather than a plain failure, because the
-       * server may have started the command even though the answer
-       * never arrived; the session listing settles which.
+       * The SDK's connect has no bound: a blackholed connection emits neither
+       * open nor error. Generous, because a hibernated sprite wakes on this
+       * connect. Ends through lost(), since the server may have started the
+       * command anyway and the session listing settles it.
        */
       if (!alreadyOpen) {
         connectDeadline = setTimeout(() => {
@@ -1340,15 +1061,13 @@ export class SpriteDriver implements SandboxDriver {
       child.on("error", (err: Error) => {
         if (retired) return;
         push({ kind: "stderr", data: scrubExecUrl(String(err)) });
-        // A connection that never opened has no exit event coming, so
-        // the error is its ending; an open one ends through exit.
+        // A connection that never opened has no exit event coming, so the
+        // error is its ending.
         if (!open) {
           retire();
-          // The info lookup can 404 for a sprite that is still there,
-          // which is why openSprite falls through to a handle. A
-          // command that then fails the same way is the machine itself
-          // being gone. Reattaching cannot bring it back, and waiting
-          // out that ladder used to hold the run for minutes.
+          // The info lookup can 404 for a live sprite, so openSprite falls
+          // through to a handle. A command that then fails the same way means
+          // the machine is gone, and reattaching cannot bring it back.
           if (/sprite not found/i.test(err.message)) {
             conclude(
               -1,
@@ -1358,8 +1077,7 @@ export class SpriteDriver implements SandboxDriver {
             return;
           }
           // A refused upgrade is not a dropped run: the command was not
-          // running, and blaming a missing session would fail it for a
-          // 503 the control plane asks us to retry.
+          // running, and the control plane asks for a retry.
           if (!connectionOpened && execHandshakeIsRetriable(err)) {
             recoverInitialHandshake();
             return;
@@ -1371,10 +1089,9 @@ export class SpriteDriver implements SandboxDriver {
         if (retired) return;
         retire();
         stopKeepaliveGuard();
-        // A real process exit arrives as an unsigned byte, so a negative
-        // or missing code here always means the socket closed without
-        // one. Said out loud, because "exit code -1" reads as the agent
-        // failing when the agent was never heard from at all.
+        // A real exit is an unsigned byte, so a negative or missing code
+        // means the socket closed without one. Said in words, because "exit
+        // code -1" reads as the agent failing.
         if (code === null || code < 0) {
           lost(code);
           return;
@@ -1384,12 +1101,9 @@ export class SpriteDriver implements SandboxDriver {
     };
 
     /**
-     * The WebSocket kill only works while the socket does, so a stop is
-     * also delivered over HTTP, which reaches the process no matter
-     * what state the socket is in. Best effort: when even this cannot
-     * land, the disconnect grace period is what finally reaps the
-     * process. TERM first with a short escalation to KILL, so a CLI
-     * that ignores the polite signal still dies.
+     * The WebSocket kill only works while the socket does, so a stop also
+     * goes over HTTP. Best effort: the disconnect grace reaps the process
+     * otherwise. TERM first, then KILL for a CLI that ignores it.
      */
     const killOverHttp = async () => {
       try {
@@ -1399,17 +1113,13 @@ export class SpriteDriver implements SandboxDriver {
         const stream = await fresh.killSession(mine.id, "SIGTERM", "10s");
         await stream.processAll(() => {});
       } catch {
-        // The socket kill and the disconnect grace still bound the process.
       }
     };
 
     /**
-     * A kill travels over the same WebSocket as the output, so a kill
-     * sent on a dead connection is sent into the void and no exit event
-     * ever comes back. Without a bound, the stream then waits forever
-     * and the run holds its worker slot until the server restarts. The
-     * reaper turns that into a failed run; the HTTP kill above and the
-     * disconnect grace period bound the orphaned process itself.
+     * A kill sent on a dead socket brings no exit event back, so the stream
+     * is bounded: the reaper fails the run instead of holding its worker
+     * slot. The HTTP kill and the disconnect grace bound the process.
      */
     let reap: NodeJS.Timeout | null = null;
     const kill = () => {
@@ -1426,9 +1136,7 @@ export class SpriteDriver implements SandboxDriver {
     const onAbort = () => kill();
     opts?.signal?.addEventListener("abort", onAbort, { once: true });
 
-    // Named in the stream because a SIGTERM'd CLI exits without saying
-    // why, and "stopped before reporting a result" hides that the
-    // stopping was ours.
+    // Named in the stream because a SIGTERM'd CLI exits without saying why.
     const timeout = opts?.timeoutMs
       ? setTimeout(() => {
           push({ kind: "stderr", data: execTimeoutMessage(opts.timeoutMs!) });
@@ -1475,16 +1183,14 @@ export class SpriteDriver implements SandboxDriver {
         done = true;
         wakeStdin();
         stopKeepaliveGuard();
-        // The machine is free to pause again the moment this command
-        // is over; holding it awake past that is billed time nobody
-        // asked for.
+        // Released as soon as the command is over: holding the machine awake
+        // longer is billed time.
         awake.release();
         /**
-         * A launcher that ran removed itself (see launcherScript); this
-         * is for one the sandbox never started, whose credentials would
-         * otherwise sit on a disk that outlives the run and goes into
-         * every checkpoint. Best effort: a file left behind is a
-         * hygiene miss, not a failed run.
+         * A launcher that ran removed itself (see launcherScript). This
+         * removes one the sandbox never started, whose credentials would
+         * otherwise stay on a disk that goes into every checkpoint. Best
+         * effort.
          */
         if (launch.launcher) {
           const stale = launch.launcher.path;
@@ -1502,20 +1208,10 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * Point-in-time snapshot, taken before a run so a bad change can be
-   * rolled back without losing the warm filesystem.
-   *
-   * createCheckpoint returns a progress stream rather than the
-   * checkpoint, so the stream is drained first and the newest checkpoint
-   * read back afterwards.
-   *
-   * The stream reports failure as an error message rather than a
-   * rejection, and draining it blind made a failed checkpoint look
-   * exactly like a finished one: listCheckpoints would then hand back
-   * the previous snapshot, and a later rollback would quietly restore
-   * the wrong filesystem. The drain is also bounded, because the
-   * checkpoint fetch carries no timeout at any layer and a stalled
-   * stream parked the run in "starting" holding its worker slot.
+   * Snapshot before a run, for rollback. createCheckpoint returns a progress
+   * stream that reports failure as an error message, not a rejection, so it
+   * is watched, then the newest checkpoint read back. Bounded: the checkpoint
+   * fetch has no timeout at any layer.
    */
   async snapshot(handle: SandboxHandle, label: string): Promise<string> {
     const sprite = await this.openSprite(handle.externalId);
@@ -1534,10 +1230,7 @@ export class SpriteDriver implements SandboxDriver {
     }
     if (failures.length > 0) throw new Error(`checkpoint failed: ${failures.join("; ")}`);
 
-    // The stream above is bounded. This listing is a separate call, and
-    // the SDK documents it as having no timeout either. Left to sit, it
-    // parked the run in "starting" with the snapshot never failing,
-    // until the stall reaper closed it half an hour later.
+    // A separate call, which the SDK also leaves without a timeout.
     const checkpoints = await bounded(sprite.listCheckpoints(), CHECKPOINT_TIMEOUT_MS, "listing checkpoints");
     let newest: { id: string; createTime: Date } | undefined;
     for (const checkpoint of checkpoints) {
@@ -1548,10 +1241,8 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * Restores the sandbox filesystem to a checkpoint. Watched and
-   * bounded the same way snapshot is: a restore that failed or stalled
-   * while reporting nothing left the caller believing the rollback
-   * happened.
+   * Restores the filesystem to a checkpoint. Watched and bounded the way
+   * snapshot is, so a failed or stalled restore is not read as done.
    */
   async restore(handle: SandboxHandle, snapshotId: string): Promise<void> {
     const sprite = await this.openSprite(handle.externalId);
@@ -1585,19 +1276,10 @@ export class SpriteDriver implements SandboxDriver {
     const bundlePath = `/tmp/bento-export-${id}.bundle`;
     const metaPath = `/tmp/bento-export-${id}.meta`;
     /**
-     * The sprite lists a session by the foreground process. While
-     * `git bundle create` runs, that line is `git bundle create <path>`,
-     * not `sh`, and a reattach that only looks for `sh` reports the
-     * process gone. Production lost a swarm branch push that way: the
-     * socket dropped during the export, the listing showed git rather
-     * than sh, and the bundle (base64 on that same socket) went with it.
-     *
-     * The bundle now stays on the sprite's disk, the way Modal reads
-     * it, and the exec only prints the two commit ids. A drop while git
-     * is the foreground process reattaches to that git line. A drop
-     * after git has finished, whose exit frame never arrived, reads the
-     * files. A drop that killed the process starts the script again: it
-     * removes its own files first, so a second run is the same export.
+     * The sprite lists a session by its foreground process: `git bundle
+     * create <path>` during the export, not `sh`. A drop while git runs
+     * reattaches to that line, one after git finished reads the files on
+     * disk, and one that killed the process reruns the script.
      */
     const gitLine = `git bundle create ${bundlePath}`;
     const script = [
@@ -1611,14 +1293,13 @@ export class SpriteDriver implements SandboxDriver {
       `bundle=${shellQuote(bundlePath)}`,
       `meta=${shellQuote(metaPath)}`,
       'rm -f "$bundle" "$meta"',
-      // HEAD, not the branch name. The checkout fetches whichever
-      // ref the bundle lists (HEAD, or refs/heads/<branch> for a
-      // range bundle). Asking this one for the branch ref is exit 128.
+      // HEAD, not the branch name: the checkout fetches whichever ref the
+      // bundle lists, and asking this bundle for the branch ref is exit 128.
       options.selfContained
         ? 'git bundle create "$bundle" HEAD >/dev/null'
         : 'git bundle create "$bundle" HEAD "^$base_sha" >/dev/null',
-      // After git returns, so a reader that finds the meta file knows
-      // the bundle beside it is complete.
+      // After git returns, so the meta file means the bundle beside it is
+      // complete.
       'printf "%s\\n%s\\n" "$base_sha" "$head_sha" > "$meta"',
       'printf "%s\\n%s\\n" "$base_sha" "$head_sha"',
     ].join("\n");
@@ -1643,12 +1324,11 @@ export class SpriteDriver implements SandboxDriver {
           const recovered = await readExportIfReady(sprite, bundlePath, metaPath, options.signal);
           options.signal?.throwIfAborted();
           if (recovered) return recovered;
-          // The listing can miss git for a moment and then show it.
-          // Starting another copy would delete the file that git is
-          // writing. The queue tries the whole push again later.
+          // The listing can miss git for a moment. Another copy would delete
+          // the file git is writing, so the queue retries the whole push
+          // later.
           if (await exportSessionListed(sprite, gitLine, bundlePath)) break;
-          // Unreachable already walked the reattach ladder. Walking it
-          // twice more would hold the push job for minutes.
+          // Unreachable already walked the reattach ladder once.
           if (!result.stderr.includes("stayed unreachable") && attempt < EXPORT_ATTEMPTS - 1) continue;
         }
         break;
@@ -1660,14 +1340,10 @@ export class SpriteDriver implements SandboxDriver {
   }
 
   /**
-   * Moves a branch held only inside a Sprite after the server has
-   * reconciled a worker bundle in a disposable trusted checkout.
-   *
-   * The bundle is uploaded through the filesystem API, never through
-   * argv. The shell then verifies the branch, its clean working tree,
-   * and the exact old head before doing a fast-forward merge. Those
-   * checks are the same compare-and-swap the host landing path gets
-   * from `git merge --ff-only` in the swarm worktree.
+   * Moves a branch held only inside a sprite. The bundle is uploaded through
+   * the filesystem API, never argv. The shell verifies the branch, a clean
+   * working tree and the exact old head before a fast-forward merge, the
+   * compare-and-swap of `git merge --ff-only` on the host path.
    */
   async importRepository(
     handle: SandboxHandle,
@@ -1731,11 +1407,8 @@ export class SpriteDriver implements SandboxDriver {
 
 
   /**
-   * A sprite is a billed machine, so a failure to delete one has to
-   * reach the caller. This swallowed every error, which meant a Fly
-   * API refusal read as a machine destroyed while it kept running.
-   * Only "it is already gone" is tolerated, which is the Docker
-   * driver's rule too.
+   * A sprite is a billed machine, so a failed delete must reach the caller.
+   * Only "already gone" is tolerated, as in the Docker driver.
    */
   async destroy(handle: SandboxHandle): Promise<void> {
     for (let attempt = 0; ; attempt++) {
@@ -1763,13 +1436,10 @@ export class SpriteDriver implements SandboxDriver {
 }
 
 /**
- * Whether a delete failed because the sprite was not there.
- *
- * Both shapes the SDK can throw: an APIError carrying the status, and
- * the plain Error it falls back to, which has the status only in the
- * sentence it wrote. Anything unrecognised counts as a real failure,
- * which is the safe direction here: a machine reported destroyed while
- * it goes on billing is the outcome this check exists to prevent.
+ * Whether a delete failed because the sprite was not there. Covers the SDK's
+ * APIError with a status and its plain Error with the status only in the
+ * message. Anything unrecognised is a real failure, so a billing machine is
+ * never reported destroyed.
  */
 export function isSpriteNotFound(err: unknown): boolean {
   if (err instanceof APIError) return err.statusCode === 404;
@@ -1777,11 +1447,9 @@ export function isSpriteNotFound(err: unknown): boolean {
 }
 
 /**
- * A lookup that failed because the API blinked, not because it answered.
- *
- * 404 is not in here. That answer has its own path (retry, then address
- * the sprite by name). An expired token or a rejected body is not in
- * here either: retrying those only delays the failure.
+ * A lookup that failed because the API did not answer. A 404 has its own path
+ * (retry, then address by name), and an expired token or rejected body is not
+ * retried.
  */
 function isTransientSpriteError(err: unknown): boolean {
   if (isSpriteNotFound(err)) return false;
@@ -1794,69 +1462,39 @@ function isTransientSpriteError(err: unknown): boolean {
 const TRANSIENT_SPRITE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 /**
- * Waits between sprite info lookups. Short on purpose: this sits on
- * the path that writes MCP config before the agent starts, and the
- * lag it covers is a moment, not an outage. Past the last wait the
- * caller addresses the sprite by name instead of failing the run.
+ * Waits between sprite info lookups. Short, because this is on the path that
+ * writes MCP config before the agent starts. Past the last wait the caller
+ * addresses the sprite by name.
  */
 const SPRITE_LOOKUP_DELAYS_MS = [200, 500, 1_000, 2_000];
 
 /**
- * How long one sprite info lookup may sit before it counts as a miss.
- *
- * The SDK client's own timeout does not fire when the socket never
- * answers, and this lookup is on the path that writes MCP config and
- * takes the pre-agent snapshot. Five attempts of this, which is what
- * openSprite does with a transient miss, still finish well inside the
- * stall reaper's half hour.
+ * How long one sprite info lookup may sit before it counts as a miss. The SDK
+ * client's timeout does not fire when the socket never answers. Five attempts
+ * (openSprite's count for a transient miss) still finish inside the stall
+ * reaper's half hour.
  */
 export const SPRITE_LOOKUP_TIMEOUT_MS = 2 * 60_000;
 
 /**
- * Runs a script through a shell inside the sprite.
- *
- * `sprite.exec(string)` reads like a shell and is not one: the SDK
- * splits the string on whitespace and execs the first word with the
- * rest as arguments. A provisioning script handed to it arrives as a
- * command named `set` carrying a hundred arguments, and every quote,
- * `&&`, `$VAR`, and `if` in it means nothing. Provisioning failed on
- * its first real attempt with `ExecError: exit code 1` because of it.
- *
- * The scripts here are sh, so they go to sh. `-c` rather than `-lc`:
- * the installers put binaries in /usr/local/bin precisely so nothing
- * has to depend on a login shell's profile.
- *
- * spawn rather than execFile: execFile hides its connection inside a
- * promise, and these scripts need defuseKeepalive on that connection.
- * An installer that downloads quietly for 45 seconds would otherwise
- * be cut off the same way agent runs were.
- *
- * Bounded, because defuseKeepalive removes the SDK's only half open
- * socket detector: without a deadline of its own, a connection that
- * died silently mid install left the promise unsettled and the run
- * parked in "starting" holding its worker slot until a restart.
- * Generous, for the same reason repo-setup's bound is: a cold
- * toolchain install is minutes, not seconds.
+ * Bound for a script run through `sh -c` (`sprite.exec(string)` is not a
+ * shell: the SDK splits on whitespace). spawn, not execFile, so
+ * defuseKeepalive reaches the connection. Bounded because that removes the
+ * SDK's only half open socket detector.
  */
 const PROVISION_SCRIPT_TIMEOUT_MS = 20 * 60_000;
 
 /**
- * How long the sprite keeps an exec'd process running after its socket
- * disconnects, passed on every exec so a reattach has something to
- * reattach to. Well past the reattach deadline below, and short enough
- * that a process nobody could reclaim does not run to the run limit:
- * this same window is what finally stops a process whose kill was sent
- * into a dead socket.
+ * How long the sprite keeps an exec'd process after its socket disconnects,
+ * so a reattach has something to find. Well past the reattach deadline, and
+ * what finally stops a process whose kill went into a dead socket.
  */
 const EXEC_DISCONNECT_GRACE = "10m";
 
 /**
- * Waits between reattach attempts. Only transport failures walk this
- * ladder; a sandbox that answers but no longer lists the session is
- * conclusive on the first try. Roughly two minutes in total, chosen to
- * ride out the restarts and routing blips that take a socket down
- * without taking the sprite down, while staying well inside the
- * disconnect grace period.
+ * Waits between reattach attempts, about two minutes in all and well inside
+ * the disconnect grace. Only transport failures walk this ladder: a sandbox
+ * that answers without the session is conclusive.
  */
 const REATTACH_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000];
 
@@ -1864,64 +1502,28 @@ const REATTACH_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000];
 const ATTACH_TIMEOUT_MS = 30_000;
 
 /**
- * Pauses after an exec WebSocket upgrade failed before the command was
- * running.
- *
- * Four tries in all, the same shape as acquiring a sprite. The failure
- * this covers is undici's handshake error ("Received network error or
- * non-101 status code"): the socket never opened, and the SDK cannot
- * say whether the proxy returned 503, 404, or dropped the TCP
- * connection, because a WebSocket client does not expose the HTTP
- * status. Those are the same control-plane answers getSprite and
- * deleteSprite already retry. A command that reported a real exit
- * is not in this ladder.
- *
- * The upgrade URL carries the whole command and environment, and
- * Fly's edge answers 414 once it passes roughly 64KB. A command that
- * long never reaches this ladder: planExecLaunch stages it in a
- * launcher file instead, so a refused upgrade here is the control
- * plane's and retrying it is the answer.
- *
- * The same waits cover a socket that opened and then closed without
- * an exit frame. That is not a script failure either: the SDK reports
- * it as exit code -1, and the process may still be running for the
- * disconnect grace. runScript spends these waits on both.
+ * Pauses after an exec upgrade failed before the command ran: four tries.
+ * undici cannot say whether it was a 503, a 404 or a dropped connection. A
+ * command too long for the URL is staged first (planExecLaunch). Also covers
+ * a socket closed without an exit frame (exit code -1).
  */
 export const EXEC_HANDSHAKE_RETRY_DELAYS_MS = [2_000, 8_000, 20_000];
 
 /**
- * The most an exec upgrade URL may carry before the command is staged
- * on the sprite instead.
- *
- * The SDK puts every argv entry and every environment variable on the
- * upgrade URL as query parameters, form-encoded, and Fly's edge refuses
- * the request with 414 somewhere past 64KB of URL. undici reports that
- * refusal as the same "non-101 status code" a 503 gets, so before this
- * limit existed a swarm planner whose prompt quoted 50KB of plan text
- * (67KB once encoded) was retried through the whole handshake ladder
- * and then failed with a sentence about the sandbox not accepting the
- * connection, which was true and explained nothing. Half of the
- * observed line, because the limit is Fly's and unpublished, and a
- * staged command costs one small file write.
+ * The most an exec upgrade URL may carry before the command is staged on the
+ * sprite. The SDK puts argv and the environment on the URL, and Fly's edge
+ * answers 414 somewhere past 64KB, which undici reports like a 503. Half the
+ * observed line, since the limit is unpublished.
  */
 export const EXEC_URL_MAX_BYTES = 32 * 1024;
 
 /**
- * What one exec asks the sprite to run, and how to find it again.
- *
- * Ordinarily `spawn` is the caller's argv and environment verbatim.
- * When those would not fit the upgrade URL, `spawn` is `sh` with the
- * launcher's path, and the launcher (written to the sprite before the
- * spawn, removed when the stream ends) exports the environment and
- * execs the real command, so the process the session holds is still
- * the agent. `commandLines` are what listSessions may report for
- * either shape (the sprite names a session by its running process,
- * so a staged one reads as the command once the launcher has exec'd
- * into it), which is how a reattach, a handshake retry and the HTTP
- * kill find this session and not another.
+ * What one exec asks the sprite to run. `spawn` is the caller's argv and
+ * environment, or `sh <launcher>` when those do not fit the upgrade URL.
+ * `commandLines` are what listSessions may report for either shape, for a
+ * reattach, a handshake retry and the HTTP kill.
  */
 interface ExecLaunch {
-  /** argv's first word, for logs and the keep-awake task's label. */
   label: string;
   spawn: { command: string; args: string[]; env: Record<string, string> | undefined };
   commandLines: string[];
@@ -1929,9 +1531,8 @@ interface ExecLaunch {
 }
 
 /**
- * How many times an export whose socket dropped, and whose process was
- * gone, is started again. The script deletes its own files first, so
- * the second run is the same export. A git failure is not in this.
+ * Restarts of an export whose socket dropped and whose process was gone. The
+ * script deletes its own files first. A git failure is not retried.
  */
 const EXPORT_ATTEMPTS = 3;
 
@@ -2014,11 +1615,8 @@ async function readExportIfReady(
 }
 
 /**
- * Whether the export's git is still the foreground process.
- *
- * A listing that fails is treated as yes: that is not "no such
- * process", and another copy would race the one the listing could
- * not see.
+ * Whether the export's git is still the foreground process. A listing that
+ * fails counts as yes: another copy would race the one it could not see.
  */
 async function exportSessionListed(sprite: Sprite, gitLine: string, bundlePath: string): Promise<boolean> {
   try {
@@ -2037,21 +1635,18 @@ async function removeExportFiles(sprite: Sprite, bundlePath: string, metaPath: s
 }
 
 /**
- * IS_SANDBOX says the sandbox is the security boundary, which a sprite
- * is. Claude Code checks it before accepting
- * --dangerously-skip-permissions as root, and sprites run commands as
- * root; without it every claude-code run died at exit 1 with no
- * output. The Docker driver learned this the same way (see docker.ts).
+ * IS_SANDBOX says the sandbox is the security boundary. Claude Code requires
+ * it before accepting --dangerously-skip-permissions as root, and sprites run
+ * commands as root.
  */
 function execEnvironment(opts: ExecOptions | undefined): Record<string, string> {
   return { IS_SANDBOX: "1", ...opts?.env };
 }
 
 /**
- * Command lines a reattach may find this process under.
- *
- * The first is argv's first word. `sessionCommands` are the foreground
- * processes a shell may be listed as instead (see ExecOptions).
+ * Command lines a reattach may find this process under: argv's first word,
+ * then `sessionCommands`, the foreground processes a shell may be listed as
+ * (see ExecOptions).
  */
 function sessionCommandLines(command: string, opts: ExecOptions | undefined): string[] {
   const lines = [command];
@@ -2074,13 +1669,9 @@ export function planExecLaunch(argv: string[], opts: ExecOptions | undefined): E
     label: command,
     spawn: { command: "sh", args: [path], env: undefined },
     /**
-     * Both lines, because the sprite lists a session by the process
-     * that is running, not by the argv it was given: the real-sprite
-     * test saw a staged command listed as what the launcher had
-     * exec'd into. The launcher's line covers the moment before the
-     * exec; the command's line is the rule an unstaged run already
-     * lives by. sessionCommands covers a shell whose foreground
-     * process is something else again.
+     * The sprite lists a session by the running process, not the argv given.
+     * The launcher's line covers the moment before its exec, the command's
+     * line the time after.
      */
     commandLines: [launcherCommandLine(path), ...lines],
     launcher: { path, script: launcherScript(command, args, env) },
@@ -2088,10 +1679,8 @@ export function planExecLaunch(argv: string[], opts: ExecOptions | undefined): E
 }
 
 /**
- * An attach only has to find the session. The command may have been
- * started either way (the environment on a reattach is not the one the
- * run started with, so the size cannot be recomputed), so both command
- * lines are candidates when a session key names the launcher.
+ * An attach cannot recompute the size (its environment is not the run's), so
+ * both command lines are candidates when a session key names the launcher.
  */
 function planAttachLaunch(argv: string[], opts: ExecOptions | undefined): ExecLaunch {
   const [command, ...args] = argv;
@@ -2106,10 +1695,8 @@ function planAttachLaunch(argv: string[], opts: ExecOptions | undefined): ExecLa
 
 /**
  * The upgrade URL's query, measured the way the SDK builds it
- * (buildWebSocketURL in @fly/sprites: cmd per argv entry, path, stdin,
- * env per variable, dir, max_run_after_disconnect). URLSearchParams
- * encodes to ASCII, so the string's length is its byte count. The
- * host and path are a few dozen bytes on top, well inside the margin.
+ * (buildWebSocketURL in @fly/sprites). URLSearchParams encodes to ASCII, so
+ * length is bytes. Host and path fit inside the margin.
  */
 export function execUrlBytes(command: string, args: string[], env: Record<string, string>, cwd?: string): number {
   const params = new URLSearchParams();
@@ -2123,10 +1710,8 @@ export function execUrlBytes(command: string, args: string[], env: Record<string
 }
 
 /**
- * Where a staged command's launcher lives. Named by the run when the
- * caller gave one, so an attach after a server restart can name the
- * same file; /tmp, which the sprite keeps for itself and is nowhere
- * near a checkout.
+ * Named by the run when the caller gave a key, so an attach after a server
+ * restart names the same file. /tmp is nowhere near a checkout.
  */
 function launcherPath(key: string): string {
   return `/tmp/bento-exec-${key.replace(/[^A-Za-z0-9._-]/g, "-")}.sh`;
@@ -2137,22 +1722,10 @@ function launcherCommandLine(path: string): string {
 }
 
 /**
- * The launcher: the environment exported, then exec into the command,
- * so the shell is gone and the session's process is the agent itself.
- *
- * Its first act is to remove itself. It carries the organization's
- * keys, the sprite's disk outlives the run and is captured into every
- * checkpoint, and no process on this side is guaranteed to be around
- * when the command ends: a deploy mid-run hands the session to a
- * reattach that knows nothing of the file. The shell has the script
- * open by then, so the unlink costs it nothing. A reattach after a
- * refused upgrade never needs the file either: it joins the session
- * the first start made.
- *
- * Single quotes carry every byte of a value, newlines included; the
- * only character they cannot hold is the quote, which closes, escapes
- * and reopens. A name no shell can export is a bug in the caller and
- * is said so, rather than written as a line sh would refuse.
+ * Exports the environment, then execs the command, so the session's process
+ * is the agent. Removes itself first: it carries the organization's keys, the
+ * disk goes into every checkpoint, and no process on this side is sure to
+ * outlast the command. A name no shell can export throws.
  */
 export function launcherScript(command: string, args: string[], env: Record<string, string>): string {
   const lines = ["#!/bin/sh", "# Written by Bento for one command that did not fit the exec URL.", 'rm -f -- "$0"'];
@@ -2165,13 +1738,9 @@ export function launcherScript(command: string, args: string[], env: Record<stri
 }
 
 /**
- * The driver's own words for a command the sandbox never ran: the exec
- * connection was refused and stayed refused, the launcher could not be
- * written, or the machine was gone. The executor reads them off the
- * stream's tail to tell a sandbox that never started the agent from an
- * agent that started and failed, and the two kinds get different
- * advice: a refused connection is worth another try on the same
- * machine, a missing machine needs a new one.
+ * The driver's wording for a command the sandbox never ran: refused through
+ * the retries, launcher not written, or machine gone. A refused connection is
+ * worth another try on the same machine. A missing machine needs a new one.
  */
 export const EXEC_REFUSED_AFTER_RETRIES =
   "the sandbox did not accept the exec connection, and it stayed that way through the retries";
@@ -2185,54 +1754,36 @@ export function stagedCommandLine(sessionKey: string): string {
   return launcherCommandLine(launcherPath(sessionKey));
 }
 
-/**
- * How long the first connection of an exec may sit connecting. Longer
- * than an attach attempt, because a hibernated sprite wakes on demand
- * and the wake rides this connect.
- */
+/** Longer than an attach attempt, because a hibernated sprite wakes on this connect. */
 const EXEC_CONNECT_TIMEOUT_MS = 2 * 60_000;
 
 /**
- * Bounds for SDK calls that carry no timeout of their own. The
- * checkpoint and restore fetches say so outright ("No timeout"), and
- * the filesystem calls simply never set one, so any of them could hang
- * a provision or snapshot forever with the run parked in "starting".
+ * Bound for SDK calls with no timeout of their own: checkpoint, restore and
+ * the filesystem calls.
  */
 const FILESYSTEM_TIMEOUT_MS = 5 * 60_000;
 const CHECKPOINT_TIMEOUT_MS = 5 * 60_000;
 
 /**
- * How long a session listing may sit. The same class of call as a
- * checkpoint: the SDK sets no timeout, and attach, the exec handshake,
- * and a provision's "is the script still running" check all wait on it
- * before the agent has said anything. Two minutes matches the connect
- * budget a hibernated sprite already gets.
+ * How long a session listing may sit: the SDK sets no timeout, and attach,
+ * the exec handshake and the provision's running check all wait on it.
+ * Matches the connect budget of a hibernated sprite.
  */
 export const SESSION_LIST_TIMEOUT_MS = 2 * 60_000;
 const RESTORE_TIMEOUT_MS = 10 * 60_000;
 
 /**
- * Waits between retries of a filesystem call the sprites API asked us
- * to repeat. About fourteen seconds in total: long enough for a proxy
- * or a waking sprite to start answering, short enough that a provision
- * still fails while the person is watching when the outage holds.
- * Exported so the provision tests can advance the same clock.
+ * Waits between retries of a filesystem call the API asked to repeat, about
+ * fourteen seconds in all. Exported so the provision tests advance the same
+ * clock.
  */
 export const FILESYSTEM_RETRY_DELAYS_MS = [500, 1_500, 4_000, 8_000];
 
 /**
- * Whether a filesystem call failed because the path is not there, as
- * opposed to the API failing to answer.
- *
- * Being a FilesystemError proves nothing: the SDK wraps every non-ok
- * response in that class, so an expired token or a 503 arrives wearing
- * it too, and forgiving the class would let an API outage silently
- * cancel the sweep that removes dropped repositories. Only the shapes
- * that name a missing path are forgiven: a structured ENOENT, the live
- * API's unmapped "no such file or directory" (code UNKNOWN), and the
- * SDK's own null dereference when /list answers with entries: null,
- * the same quirk the readdir workaround above absorbs. undici's
- * transport TypeError carries a cause and still travels.
+ * Whether a filesystem call failed because the path is not there. The SDK
+ * wraps a 503 or an expired token in FilesystemError too, so only a
+ * structured ENOENT, the live API's "no such file or directory", and the
+ * SDK's null dereference on entries: null count.
  */
 function pathWasMissing(err: unknown): boolean {
   if (err instanceof TypeError) return err.cause === undefined;
@@ -2242,18 +1793,10 @@ function pathWasMissing(err: unknown): boolean {
 }
 
 /**
- * Whether a filesystem call failed because the sprites API could not
- * answer just now.
- *
- * The live failure is a FilesystemError whose message is "service
- * temporarily unavailable, please retry". The SDK copies that sentence
- * off the JSON body and drops the HTTP status, and the code stays
- * UNKNOWN, the same code an expired token and a missing path wear. The
- * class is therefore not a signal. Only that sentence is, plus the
- * SDK's non-JSON fallback ("readdir failed with status 503"), which
- * still names a 408, 429, or 5xx. Anything else fails the provision on
- * the first try: retrying an expired token or a missing path would only
- * delay the sweep that removes dropped repositories.
+ * Whether the sprites API could not answer just now. Only the message tells:
+ * "service temporarily unavailable, please retry", or the SDK's non-JSON
+ * fallback naming a 408, 429 or 5xx. The class and code are the same for an
+ * expired token or a missing path, which are not retried.
  */
 function filesystemCallIsRetriable(err: unknown): boolean {
   if (!(err instanceof FilesystemError)) return false;
@@ -2265,14 +1808,10 @@ function filesystemCallIsRetriable(err: unknown): boolean {
 }
 
 /**
- * One filesystem call, bounded, and repeated when the API says to retry.
- *
- * The bound stays inside the attempt: a hung call still ends at
- * FILESYSTEM_TIMEOUT_MS, and that timeout is not itself retried. The
- * work closure runs again from scratch, which is safe for the calls
- * provisioning makes (list, stat, overwrite, delete). onRetry runs once,
- * before the first wait, and a failure there must not replace the
- * filesystem error that caused the retry.
+ * One filesystem call, bounded per attempt and repeated when the API says to
+ * retry. A timeout is not retried. The work runs again from scratch, so it
+ * must be safe to repeat. onRetry runs once, before the first wait, and its
+ * failure must not replace the filesystem error.
  */
 async function callFilesystem<T>(
   work: () => Promise<T>,
@@ -2292,10 +1831,8 @@ async function callFilesystem<T>(
 }
 
 /**
- * Races unbounded SDK work against a deadline. The underlying request
- * cannot be aborted from here (the SDK exposes no signal), so a bound
- * that fires abandons it: that costs a socket, where the hang it
- * replaces cost a worker slot until a server restart.
+ * Races unbounded SDK work against a deadline. The SDK exposes no abort
+ * signal, so a bound that fires abandons the request.
  */
 /** A session listing that fails the run closed, rather than parking it. */
 function sessionsOf(sprite: Pick<Sprite, "listSessions">): Promise<SpriteSession[]> {
@@ -2323,9 +1860,9 @@ function bounded<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 /**
- * One live command stream, separated from any particular connection.
- * exec adopts a fresh spawn; attach adopts a connection to a session
- * that already exists; stream() is what the caller iterates either way.
+ * One live command stream, apart from any one connection. exec adopts a fresh
+ * spawn, attach an existing session, and the caller iterates stream() either
+ * way.
  */
 interface OpenSession {
   adoptInitial(sprite: Sprite): void;
@@ -2336,15 +1873,13 @@ interface OpenSession {
 type SpriteSession = Awaited<ReturnType<Sprite["listSessions"]>>[number];
 
 /**
- * Finds the session carrying a command. Matched by the command's first
- * word rather than by substring: the full command line carries the
- * whole prompt, which contains almost any text one could match on. One
- * feature has one sprite and one running agent (startRunIfIdle enforces
- * it), so the newest match is the run's own session.
+ * Finds the session carrying a command, by its first word: the full line
+ * carries the prompt, which could match anything. One sprite has one running
+ * agent (startRunIfIdle), so the newest match is the run's own.
  */
 /**
- * The newest non-tty session whose command line is one of the given
- * lines, or starts with one followed by its arguments.
+ * The newest non-tty session whose command line is one of the given lines,
+ * alone or followed by arguments.
  */
 /** A known native ID is authoritative, including when it is absent. */
 export function selectSpriteSession(sessions: SpriteSession[], commandLines: string[], executionId?: string): SpriteSession | undefined {
@@ -2358,17 +1893,10 @@ function newestSessionFor(sessions: SpriteSession[], commandLines: string[]): Sp
 }
 
 /**
- * Whether a listed session is the command a line describes.
- *
- * The sprite lists a session by the process that is running, and for a
- * command spawned straight from the exec URL it names the executable by
- * its resolved path: `sleep 12` is listed as `/usr/bin/sleep 12`, and
- * `claude -p ...` as wherever the toolchain put claude. A command the
- * launcher exec'd from a shell is listed as typed. The real-sprite test
- * saw both. So the first word is compared by its basename and the rest
- * of the line as before: the line is either the whole command or the
- * command's head, never a word that merely begins another (`sleep` is
- * not `sleeper`).
+ * Whether a listed session is the command a line describes. A command spawned
+ * from the exec URL is listed by its executable's resolved path (`sleep 12`
+ * as `/usr/bin/sleep 12`), so the first word is compared by basename. The
+ * line is the whole command or its head, never a prefix of another word.
  */
 export function sessionCommandMatches(listed: string, line: string): boolean {
   if (listed === line || listed.startsWith(`${line} `)) return true;
@@ -2405,10 +1933,9 @@ function openedWithin(child: SpriteCommand, ms: number): Promise<void> {
 }
 
 /**
- * Closes a connection the run no longer wants without signaling the
- * process behind it: kill() would deliver SIGTERM to the very process a
- * reattach was trying to keep. Reached by duck type like the keepalive
- * clock; the pin test covers the name.
+ * Closes a connection without signaling the process: kill() would SIGTERM the
+ * process a reattach is keeping. Reached by duck type, and the pin test
+ * covers the name.
  */
 function closeQuietly(child: unknown): void {
   const ws = (child as { wsCmd?: { close?: () => void } }).wsCmd;
@@ -2416,14 +1943,10 @@ function closeQuietly(child: unknown): void {
 }
 
 /**
- * `keepAlive` holds the timer on the event loop.
- *
- * A reattach backoff must not pin a server that is already exiting, so
- * that timer is unref'd. A lookup or create retry is the work a short
- * script is waiting on. Unref there lets the process exit while the
- * promise is still pending, which is the "unsettled top-level await"
- * the cleanup script died with, and the sprite it was about to delete
- * stays billed.
+ * `keepAlive` holds the timer on the event loop. A reattach backoff is
+ * unref'd so it cannot pin an exiting server. A lookup or create retry is
+ * not, or a short script exits with the promise pending and its sprite stays
+ * billed.
  */
 function sleep(ms: number, keepAlive = false): Promise<void> {
   return new Promise((resolve) => {
@@ -2433,23 +1956,10 @@ function sleep(ms: number, keepAlive = false): Promise<void> {
 }
 
 /**
- * A copy of this provisioning script still running on the machine,
- * matched by a prefix of the script body so a different `sh` on the
- * machine is left alone.
- *
- * Only a live session counts. A finished one is history the listing
- * may still carry, and attaching there would collect the wrong
- * process. A live one is joined whoever started it: the run before
- * this one, whose socket dropped under a clone the grace then kept
- * alive, is still writing the same `.git`, and a second copy of the
- * script beside it is the race this exists to avoid. That is why the
- * first attempt asks too, not only the retries.
- *
- * `"unknown"` means the listing itself failed. That is not "no such
- * session". A refused upgrade retries the spawn anyway, because the
- * command may never have started. A socket that dropped after the
- * command started must not: another `sh -c` would race the one still
- * writing.
+ * A live copy of this provisioning script, matched by a prefix of its body. A
+ * finished session does not count. A live one is joined whoever started it,
+ * since a second copy would race it on the same `.git`. "unknown" means the
+ * listing failed, which is not "no such session".
  */
 async function findProvisionSession(sprite: Sprite, script: string): Promise<{ id: string } | null | "unknown"> {
   try {
@@ -2472,20 +1982,12 @@ async function findProvisionSession(sprite: Sprite, script: string): Promise<{ i
 }
 
 /**
- * One attempt to run a provisioning script, or to collect one the
- * server already started (sessionId).
- *
- * The hold that keeps the machine awake lives with the caller, across
- * the retries: releasing it during the pause between upgrades would
- * invite the sleep the hold exists to prevent.
+ * One attempt to run a provisioning script, or to collect one already started
+ * (sessionId). The keep-awake hold stays with the caller, across the retries.
  */
 /**
- * A script that exited.
- *
- * stdout and stderr stay on the error for the run record. The message
- * quotes the last line of that output, because that is the only part
- * of the error captureException sends, and a git fatal was filed as
- * "exit code 128" with the reason only in the server log.
+ * stdout and stderr stay on the error for the run record. The message quotes
+ * the last output line, because captureException sends only the message.
  */
 function provisioningScriptError(exitCode: number, stdout: string, stderr: string): Error {
   const output = (stderr.trim() !== "" ? stderr : stdout).trim();
@@ -2505,10 +2007,9 @@ function collectProvisionSpawn(
   options?: { sessionId: string },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   /**
-   * A fresh exec dies with its socket unless the server is asked to
-   * keep the process. The grace is what a later attempt attaches to.
-   * An attach joins a process that already has its own grace from the
-   * spawn that started it, so it does not set another.
+   * A fresh exec asks the server to keep the process past its socket, which
+   * is what a later attempt attaches to. An attach joins a process that
+   * already has that grace.
    */
   const child = sprite.spawn(
     command,
@@ -2529,8 +2030,8 @@ function collectProvisionSpawn(
       finish();
     };
     const deadline = setTimeout(() => {
-      // The kill may be going to a dead socket, so nothing waits for
-      // it to be confirmed; the reject is the bound.
+      // The kill may go to a dead socket, so nothing waits on it. The reject
+      // is the bound.
       void child.kill();
       settle(() =>
         reject(
@@ -2557,13 +2058,9 @@ function collectProvisionSpawn(
     child.on("exit", (code: number | null) => {
       settle(() => {
         /**
-         * A real process exit arrives as an unsigned byte. The SDK
-         * leaves its exit code at -1 until that byte arrives, and
-         * handleClose emits the sentinel when the socket closes
-         * first. The close code and reason stay inside the SDK, so
-         * the only signal on this side is the missing exit. stdout
-         * and stderr still ride on the error: describeSandboxError
-         * reads them into the run record.
+         * The SDK emits its -1 sentinel when the socket closes before the
+         * exit byte, so a negative or missing code is a dropped connection.
+         * stdout and stderr ride on the error for describeSandboxError.
          */
         if (code === null || code < 0) {
           reject(
@@ -2575,9 +2072,6 @@ function collectProvisionSpawn(
           return;
         }
         if (code !== 0) {
-          // The message quotes the last line too: captureException
-          // reads the message, not the output fields, and a git fatal
-          // was filed as "exit code 128".
           reject(provisioningScriptError(code, stdout, stderr));
           return;
         }
@@ -2592,19 +2086,15 @@ function runScript(
   script: string,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   /**
-   * Provisioning is the other place a command goes quiet for minutes:
-   * an installer downloading, a clone of a large repository. The
-   * sandbox pausing under one of those ends it the same way it ended
-   * agent runs, and here it would surface as a half installed toolchain
-   * rather than as a lost run.
+   * Provisioning also goes quiet for minutes (an installer, a large clone),
+   * and a sandbox pausing under it would leave a half installed toolchain.
    */
   const awake = holdSpriteAwake(sprite, "provision");
   const run = (async () => {
     /**
-     * Set once a socket closed after the script was running, and kept
-     * until a listing answers: a reattach whose own upgrade was then
-     * refused has not learned that the process is gone. While it is
-     * set, a listing that fails means wait, never a second copy.
+     * Set once a socket closed after the script was running, and kept until a
+     * listing answers. While set, a failed listing means wait, never a second
+     * copy.
      */
     let reattachOnly = false;
     let carriedClose: Error | null = null;
@@ -2620,19 +2110,13 @@ function runScript(
     for (let attempt = 0; ; attempt++) {
       try {
         /**
-         * A copy already running is joined, on the first attempt as on
-         * a retry. After a refused upgrade the server may still have
-         * started the script (the 101 was what got lost); after a
-         * socket that closed without an exit frame the disconnect
-         * grace keeps the process; and the run before this one may
-         * have left its own copy alive on the same machine. Starting
-         * another `sh -c` beside any of them would race it.
+         * A copy already running is joined, on the first attempt too: after a
+         * refused upgrade, a dropped socket, or a previous run, the script
+         * may still be alive, and another `sh -c` would race it.
          */
         const existing = await findProvisionSession(sprite, script);
-        // The latch is not cleared here: a listing that found the
-        // process and an attach that is then refused leave it exactly
-        // where it was, and only a listing that says it is gone (the
-        // spawn below) says otherwise.
+        // The latch stays set here: only a listing that says the process is
+        // gone clears it.
         if (existing && existing !== "unknown") {
           return await collectProvisionSpawn(sprite, "sh", [], { sessionId: existing.id });
         }
@@ -2668,12 +2152,8 @@ function runScript(
 }
 
 /**
- * An error that leaves runScript, which the executor captures whole.
- *
- * The SDK appends the exec URL, and that URL is the script. A handshake
- * failure used to land in PostHog as the entire toolchain. The URL is
- * removed here, and a refused upgrade is described as what it is: the
- * command had not started.
+ * The SDK appends the exec URL, which is the script, so it is removed here. A
+ * refused upgrade is described as the command not having started.
  */
 function presentExecFailure(err: unknown, attempts: number): Error {
   if (!(err instanceof Error)) return new Error(scrubExecUrl(String(err)));
@@ -2702,24 +2182,10 @@ function presentExecFailure(err: unknown, attempts: number): Error {
 }
 
 /**
- * Ends the spawned process's stdin once the connection is open, so the
- * process sees end-of-input.
- *
- * The SDK asks the server to open the command's stdin on every exec
- * (stdin=true on the URL) and only sends the end-of-input frame when
- * this side ends the stdin stream. An agent CLI treats a piped stdin
- * as input it must read before starting (opencode's run awaits stdin
- * to EOF), so a run whose stdin never closed produced not a single
- * event, indefinitely. The SDK's keepalive used to cut exactly those
- * runs off after 45 quiet seconds, which read as a websocket failure;
- * once defuseKeepalive turned that off, the same hang simply ran until
- * the run limit.
- *
- * On "spawn" rather than immediately, because the EOF frame is dropped
- * or refused while the socket is still connecting, and "spawn" fires
- * once it is open. Live agent sessions do not come through here: exec's
- * own stdin pump feeds them, because their lines must survive a
- * reattach and this binds to a single connection.
+ * Ends the process's stdin once the connection is open. The SDK sends EOF
+ * only when this side ends the stream, and an agent CLI reads a piped stdin
+ * to EOF before starting. On "spawn", because EOF is dropped while
+ * connecting. Live sessions use exec's own stdin pump.
  */
 function feedStdin(child: SpriteCommand): void {
   child.on("spawn", () => {
@@ -2728,35 +2194,21 @@ function feedStdin(child: SpriteCommand): void {
 }
 
 /**
- * The SDK appends the exec URL to its connection errors, and that URL
- * carries the process's entire environment as query parameters,
- * credentials included. These strings end up in run transcripts, so
- * the URL must never survive into one.
+ * The SDK appends the exec URL to connection errors, and it carries the whole
+ * environment, credentials included. These strings reach run transcripts, so
+ * the URL must never survive.
  */
 function scrubExecUrl(message: string): string {
-  // Stop before a closing parenthesis. The SDK wraps the URL in
-  // "(url: ...)", and a greedy match would swallow that paren and
-  // leave the sentence unclosed.
+  // Stops before a closing parenthesis: the SDK wraps the URL in "(url:
+  // ...)".
   return message.replace(/wss?:\/\/[^\s)]+/g, "[sandbox exec url]");
 }
 
 /**
- * Stops the SDK's own keepalive from killing a quiet command.
- *
- * @fly/sprites never sends a ping: its WSCommand only stamps an
- * activity clock when output arrives, and after 45 seconds without
- * any it declares the connection dead ("WebSocket keepalive timeout")
- * and closes it. A coding agent inside a long tool call or a long
- * model turn is exactly that quiet, so every run died the first time
- * its CLI spent 45 seconds working in silence. The process itself was
- * fine; only the client gave up.
- *
- * Resetting the clock from outside turns the fabricated timeout off
- * while leaving real failure signals alone: a connection that
- * actually breaks still surfaces through the socket's error and close
- * events. The clock lives on a private property of a private object,
- * reached by duck type; the pin test in sprite.test.ts fails against
- * the installed SDK if either name changes.
+ * Stops the SDK's keepalive from killing a quiet command: @fly/sprites never
+ * pings and closes a connection after 45 seconds without output. Real error
+ * and close events still surface. The clock is private, reached by duck type,
+ * and pinned by a test in sprite.test.ts.
  */
 function defuseKeepalive(child: unknown): () => void {
   const timer = setInterval(() => {
@@ -2768,13 +2220,9 @@ function defuseKeepalive(child: unknown): () => void {
 }
 
 /**
- * Names a sprite's shape for the meter.
- *
- * The four names are the price list's, and a configuration that misses
- * all of them is named after its own dimensions rather than rounded
- * into the nearest one. Rounding would quietly bill an unusual machine
- * at a familiar rate, and a name nobody recognises is a better signal
- * than a number nobody checks.
+ * Names a sprite's shape for the meter, using the price list's four names. A
+ * configuration matching none is named by its own dimensions, never rounded
+ * into a familiar rate.
  */
 export function spriteSize(cpus: number, ramMB: number): string {
   const gb = ramMB / 1024;

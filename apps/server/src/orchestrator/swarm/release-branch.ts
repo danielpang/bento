@@ -13,7 +13,6 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
-/** The worktree holding a branch, if Git still has one registered. */
 export async function branchCheckoutPath(repoPath: string, branch: string): Promise<string | null> {
   const list = await git(repoPath, "worktree", "list", "--porcelain");
   for (const entry of list.split(/\n\s*\n/)) {
@@ -26,9 +25,9 @@ export async function branchCheckoutPath(repoPath: string, branch: string): Prom
 }
 
 /**
- * Release only the swarm's clean checkout. Git keeps the branch and all
- * commits. Preflight every repository before removing any worktree so a
- * dirty second repository cannot leave a multi-repo project half freed.
+ * Releases only clean checkouts; git keeps the branch and its commits. Every
+ * repository is checked before any worktree is removed, so a dirty one cannot
+ * leave the project half freed.
  */
 export async function releaseSwarmBranch(
   worktrees: WorktreeManager,
@@ -40,8 +39,7 @@ export async function releaseSwarmBranch(
   for (const repo of repos) {
     const worktree = worktrees.worktreePath(swarmWorkspaceKey(swarmId), repo.name);
     if (!(await stat(worktree).then((entry) => entry.isDirectory(), () => false))) {
-      // A previous attempt may have removed one repository before a
-      // later removal failed. A retry can finish the remaining ones.
+      // A previous attempt may have removed some repositories already.
       await git(repo.localPath, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
       const checkout = await branchCheckoutPath(repo.localPath, branch);
       if (checkout) {
@@ -63,7 +61,7 @@ export async function releaseSwarmBranch(
   for (const { repo, worktree } of paths) {
     await git(repo.localPath, "worktree", "unlock", worktree);
     try {
-      // No --force: Git must refuse if anything changed since preflight.
+      // No --force: git must refuse if anything changed since the preflight.
       await git(repo.localPath, "worktree", "remove", worktree);
     } catch (error) {
       await git(repo.localPath, "worktree", "lock", "--reason", "Bento workspace", worktree).catch(() => {});
@@ -73,16 +71,9 @@ export async function releaseSwarmBranch(
 }
 
 /**
- * Why removing a host checkout would lose work, or null when it would
- * not.
- *
- * A Docker or local machine works in a worktree of the project's own
- * repository, so its commits are the repository's: removing the
- * worktree keeps every branch. What it does not keep is a file nobody
- * committed, or a commit no local branch reaches (a detached HEAD), and
- * `git worktree remove --force` deletes both without a word. A checkout
- * that cannot be read is answered as unsaved, because the safe mistake
- * is keeping a directory.
+ * Why removing a host checkout would lose work, or null: an uncommitted file,
+ * or a commit no local branch reaches. A checkout that cannot be read counts
+ * as unsaved.
  */
 export async function hostCheckoutUnsaved(worktree: string, repoPath: string, repoName: string): Promise<string | null> {
   if (!(await stat(worktree).then((entry) => entry.isDirectory(), () => false))) return null;

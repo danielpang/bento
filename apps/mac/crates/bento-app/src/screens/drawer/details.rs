@@ -1,5 +1,5 @@
-//! The drawer's Details tab: the branch, the stage's requirements and a re-check, what the card
-//! cost, its runs, and every move it made, in the console's words.
+//! The drawer's Details tab: the branch, requirements, cost, runs and
+//! history, in the console's words.
 
 use bento_client::{AgentRun, FeatureEvent, FeatureStatus, GateCheck, RunStatus};
 use rune::{El, ScrollSpec, col, el, row, spacer};
@@ -44,7 +44,6 @@ fn trigger_label(e: &FeatureEvent) -> String {
     }
 }
 
-/// The pipeline's stages, in order, by id and name.
 fn stages(s: &State) -> Vec<(&str, &str)> {
     s.lanes
         .iter()

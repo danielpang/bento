@@ -16,7 +16,7 @@ const createSecret = z.object({
   scope: z.enum(["user", "org"]).default("user"),
 });
 
-/** Provider keys default to the authenticated person. GitHub remains a team integration. */
+/** Provider keys default to the authenticated person. GitHub stays a team integration. */
 export function secretRoutes(ctx: AppContext) {
   return new Hono()
     .get("/", async (c) => {

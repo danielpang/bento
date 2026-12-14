@@ -32,20 +32,12 @@ export interface AppConfig {
 
 export type GitHubAppConfig = Omit<AppConfig, "installationId">;
 
-/**
- * Server-side GitHub App. Installations are selected per organization,
- * never once for the whole Bento process.
- */
+/** Server-side GitHub App. Installations are per organization, never global. */
 export class GitHubApp {
   private octokit: Octokit;
   /**
-   * One client per installation, kept. Octokit's app auth caches the
-   * installation token inside the client, so a fresh client per call
-   * minted a fresh token per call: every gate evaluation of every
-   * gated card, every five minutes, began with a token request before
-   * it asked GitHub anything. That is the kind of traffic that walks a
-   * busy organization into its installation rate limit. Bounded by the
-   * number of installations this server has ever been asked about.
+   * One kept client per installation: Octokit caches the installation token
+   * in it, and a fresh client per call would mint a token per call.
    */
   private clients = new Map<string, GitHubAppClient>();
 
@@ -107,15 +99,8 @@ interface OpenThreadsResponse {
 }
 
 /**
- * The same threads as REVIEW_THREADS_QUERY, with what is in them.
- *
- * Its own query rather than a widening of that one, because the two
- * are read on different paths and for different reasons: a gate asks
- * how many are open on every evaluation and wants the cheapest
- * possible answer, and this is asked once, when a swarm starts, and
- * wants the words. Ten comments per thread, because a thread longer
- * than that has usually turned into a conversation and its first ten
- * are what the conclusion was reached from.
+ * REVIEW_THREADS_QUERY with contents, ten comments per thread. Separate so
+ * the gate's count stays cheap.
  */
 const OPEN_THREADS_QUERY = `
   query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
@@ -137,16 +122,8 @@ const OPEN_THREADS_QUERY = `
 `;
 
 /**
- * The unresolved review threads on one pull request, as written.
- *
- * Unresolved only: a thread somebody has marked resolved is a
- * conversation that ended, and handing it to an agent asked to address
- * the review would have it redo work the reviewer already accepted.
- *
- * Capped, and the cap is the point. A pull request that has been
- * argued over for a month can carry hundreds of threads, and every one
- * of them would go into a prompt. The first `limit` in GitHub's own
- * order is what a person reading the pull request would see first.
+ * Unresolved threads only, as written, capped at `limit` in GitHub's order
+ * because each goes into a prompt.
  */
 export async function openReviewThreadsVia(
   octokit: Octokit,
@@ -185,14 +162,7 @@ export async function openReviewThreadsVia(
   return threads;
 }
 
-/**
- * The pull request open on one branch, or null.
- *
- * The same lookup ensurePullRequestVia makes before it opens one, read
- * rather than written: a swarm starting from an existing branch wants
- * to know what is already being asked about it, and the pull request
- * is where that is.
- */
+/** The open pull request on a branch, or null. */
 export async function pullRequestForBranchVia(
   octokit: Octokit,
   input: { owner: string; repo: string; branch: string },
@@ -229,11 +199,7 @@ const REVIEW_THREADS_QUERY = `
   }
 `;
 
-/**
- * The read and write operations, over any authenticated Octokit. The
- * app client and the token client differ only in how they authenticate,
- * so the calls themselves live here once.
- */
+/** Reads and writes over any authenticated Octokit, shared by both clients. */
 export async function reviewThreadsVia(octokit: Octokit, ref: PullRequestRef): Promise<ReviewThreadSummary> {
   let total = 0;
   let unresolved = 0;
@@ -283,11 +249,8 @@ export async function mergeStateVia(octokit: Octokit, ref: PullRequestRef): Prom
       pull_number: ref.prNumber,
     });
   let pr = await read();
-  // GitHub computes mergeability lazily, and the read itself is what
-  // starts the computation, so the first answer after a push is
-  // reliably null. One short re-read is GitHub's own documented
-  // pattern; anything still null after that stays "unknown" and the
-  // caller asks again later.
+  // GitHub computes mergeability lazily and the read starts it, so the first
+  // answer after a push is null. One re-read, then "unknown".
   if (pr.data.state === "open" && !pr.data.merged && pr.data.mergeable === null) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     pr = await read();
@@ -300,10 +263,8 @@ export async function mergeStateVia(octokit: Octokit, ref: PullRequestRef): Prom
 }
 
 export async function ensurePullRequestVia(octokit: Octokit, input: PullRequestInput): Promise<OpenPullRequest> {
-  // Every stage of a card commits to the same branch, so this runs
-  // once per stage and must find the pull request the first one
-  // opened. GitHub would refuse a duplicate anyway, with an error
-  // that reads like a failure rather than the no-op it is.
+  // Every stage commits to one branch, so find the pull request the first
+  // stage opened.
   const open = await octokit.pulls.list({
     owner: input.owner,
     repo: input.repo,
@@ -420,7 +381,6 @@ export interface CheckRunLike {
   conclusion: string | null;
 }
 
-/** Exported for testing: maps check run states onto pass/pending/fail counts. */
 export function summarizeChecks(runs: CheckRunLike[]): CheckSummary {
   let pending = 0;
   let failed = 0;
@@ -444,7 +404,6 @@ export interface PullRequestMergeLike {
   mergeable: boolean | null;
 }
 
-/** Exported for testing: maps GitHub's lazy mergeable flag onto an answer. */
 export function summarizeMergeState(pr: PullRequestMergeLike): MergeStateSummary {
   // Closed and merged pull requests have nothing left to resolve, so
   // they can never answer "conflicted".
@@ -453,7 +412,6 @@ export function summarizeMergeState(pr: PullRequestMergeLike): MergeStateSummary
   return { state: pr.mergeable ? "clean" : "conflicted" };
 }
 
-/** Parses "owner/repo" out of the common GitHub remote URL shapes. */
 export function parseRepoUrl(url: string): { owner: string; repo: string } | null {
   // The repo group allows dots (acme/design.system is a real name);
   // only a literal trailing ".git" is stripped, non-greedily.

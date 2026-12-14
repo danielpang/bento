@@ -1,25 +1,13 @@
 import { useEffect, useState } from "react";
 
 /**
- * The team's plan and the price ladder behind it.
- *
- * Everything here comes from /api/billing, which only exists when the
- * deployment loads the cloud module. On an open source install the
- * fetch 404s and every consumer renders nothing, which is the boundary:
- * the console carries the surface, the closed module carries every
- * decision about money. Nothing in this file knows a price; it asks.
+ * The team's plan, from /api/billing. Without the cloud module the fetch 404s
+ * and consumers render nothing. Nothing here knows a price.
  */
 import type { PlanPricing, PlanOffer, PlanState } from "@bento/api-client";
 export type { PlanPricing, PlanOffer, PlanState } from "@bento/api-client";
 
-/**
- * Reads the plan.
- *
- * `absent` and `null` mean different things and both render nothing:
- * absent is an install without billing at all, null is a load still in
- * flight or a request that failed. Latching the two together hid the
- * whole card until a full page reload the first time a fetch dropped.
- */
+/** `absent` is an install without billing; null is loading or a failed fetch. */
 export function useBillingPlan(reloadKey?: unknown): { plan: PlanState | null; absent: boolean } {
   const [plan, setPlan] = useState<PlanState | null>(null);
   const [absent, setAbsent] = useState(false);
@@ -40,25 +28,12 @@ export function useBillingPlan(reloadKey?: unknown): { plan: PlanState | null; a
   return { plan, absent };
 }
 
-/**
- * Whether this team's runs are being refused right now.
- *
- * Reads the server's own answer rather than re-deriving it from the
- * cap. Re-deriving is how the ceiling stop went silent: the cap is
- * null on the allow policy, so a team stopped by its own overage
- * ceiling had every surface stay quiet while every run was refused.
- */
+/** Reads the server's answer; the cap is null on the allow policy, so not derived. */
 export function outOfCompute(state: PlanState): boolean {
   return state.stopped !== null;
 }
 
-/**
- * When the allowance comes back, as a date.
- *
- * "Next month" is wrong for all but a thirtieth of teams: every
- * organization's period runs from its own anniversary, a paying one
- * from Stripe's period start and a free one from the day it signed up.
- */
+/** The allowance's reset date: each period runs from the team's own anniversary. */
 export function resetsOn(state: PlanState): string {
   return new Date(state.agentHours.periodEnd).toLocaleDateString(undefined, {
     day: "numeric",
@@ -66,13 +41,7 @@ export function resetsOn(state: PlanState): string {
   });
 }
 
-/**
- * When this billing month began, as a date.
- *
- * The ranking is hours since this instant, not since the first of the
- * calendar month. Printing it next to "By card" is what keeps those
- * two from being mistaken for each other.
- */
+/** When this billing month began; the ranking counts hours since then. */
 export function startedOn(periodStart: string): string {
   return new Date(periodStart).toLocaleDateString(undefined, {
     day: "numeric",
@@ -80,11 +49,7 @@ export function startedOn(periodStart: string): string {
   });
 }
 
-/**
- * A hours figure as people read it: whole when the tenth is zero,
- * one decimal otherwise. The meter and the per-card rows have to
- * agree, and 12.00 on a billing card looks like a bug.
- */
+/** Whole hours when the tenth is zero, one decimal otherwise. */
 export function formatHours(n: number): string {
   if (!Number.isFinite(n)) return "0";
   const rounded = Math.round(n * 10) / 10;
@@ -105,14 +70,7 @@ export type HoursUsage = {
   fillRatio: number;
 };
 
-/**
- * The allowance broken into the numbers the hours card prints.
- *
- * Remaining and overage are mutually exclusive: a team still inside
- * the pool has leftover hours, and a team past it has overage, never
- * both. The fill is capped at the included hours so a paying overage
- * does not blow the meter past the track.
- */
+/** The hours card's numbers. Remaining and overage are exclusive; fill caps at 1. */
 export function hoursUsage(hours: PlanState["agentHours"]): HoursUsage {
   const included = Math.max(0, hours.included);
   const used = Math.max(0, hours.used);
@@ -125,13 +83,7 @@ export function hoursUsage(hours: PlanState["agentHours"]): HoursUsage {
   };
 }
 
-/**
- * How the hours meter should colour.
- *
- * Stopped is the wall the gate already hit. Overage is a team that
- * chose to pay past the pool. Warn is the same three-quarters line
- * the usage email already sends, so the card and the inbox agree.
- */
+/** Stopped, overage (paying past the pool), or warn at the email's three quarters. */
 export function hoursMeterState(
   usage: HoursUsage,
   stopped: PlanState["stopped"],
@@ -157,15 +109,7 @@ export type RankedHoursEntries = {
   restHours: number;
 };
 
-/**
- * Who spent hours, heaviest first, with the card's preview cut.
- *
- * Zero-hour rows are dropped: a board of forty cards would otherwise
- * be a directory, and Billing is answering which cards used the pool,
- * not which ones could have. The rest are summarised, not listed,
- * because mounting every title (even behind a "show all") is what
- * fails to scale.
- */
+/** Spenders, heaviest first, cut to the preview. Zero-hour rows are dropped. */
 export function rankHoursEntries(entries: HoursEntry[], preview = HOURS_PREVIEW): RankedHoursEntries {
   const ranked = [...entries]
     .filter((entry) => entry.agentHours > 0)
@@ -179,7 +123,6 @@ export function rankHoursEntries(entries: HoursEntry[], preview = HOURS_PREVIEW)
   };
 }
 
-/** A title filter over the ranked spenders. */
 export function filterHoursEntries(ranked: HoursEntry[], query: string): HoursEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return ranked;
@@ -196,14 +139,7 @@ export function hoursEntriesFromFeatures(
   }));
 }
 
-/**
- * Width of a row's bar, 0 to 1, against the heaviest spender.
- *
- * Scaling to the included pool draws a 12 hour row as a sliver on a
- * 500 hour Business allowance, which is exactly when a team is large
- * enough to need the breakdown. The heaviest row is full; everyone
- * else is relative to them.
- */
+/** A row's bar, 0 to 1, against the heaviest spender, not the included pool. */
 export function hoursBarFill(hours: number, heaviest: number): number {
   if (heaviest <= 0 || hours <= 0) return 0;
   return Math.min(1, hours / heaviest);
@@ -217,12 +153,7 @@ export function formatHoursShare(part: number, whole: number): string | null {
   return `${pct}%`;
 }
 
-/**
- * The collapsed tail of the hours list, in one sentence.
- *
- * Naming the count and the hours is what makes the preview honest:
- * the top five are not "the team".
- */
+/** The collapsed tail of the hours list: its count and hours in one sentence. */
 export function hoursRestCopy(
   count: number,
   hours: number,
@@ -240,13 +171,7 @@ export function money(usd: number): string {
   return `$${usd % 1 === 0 ? usd.toFixed(0) : usd.toFixed(2)}`;
 }
 
-/**
- * The note under the checkout overage choice.
- *
- * Each option's note has to describe that option. The old allow copy
- * opened with "Agents stop if overage passes...", which is what a
- * person who just picked "keep going" would take for the stop policy.
- */
+/** The note under the checkout overage choice; each describes its own option. */
 export function overageCheckoutNote(policy: "stop" | "allow" | null, monthlyTotalUsd: number | null): string {
   if (policy === "stop") {
     return "New agents will not start once the included hours are used. You can change this later under Billing.";
@@ -257,16 +182,7 @@ export function overageCheckoutNote(policy: "stop" | "allow" | null, monthlyTota
   return "You can change this later under Billing.";
 }
 
-/**
- * The comparison list people read, after dropping claims this product
- * does not keep.
- *
- * Highlights arrive from the cloud module with the prices. A few of
- * those lines still describe a concurrent-agent cap, a 30 day
- * transcript window we never close, and Enterprise extras that are
- * not on the contract. The console is what a person compares, so the
- * rewrite lives here rather than waiting for the module.
- */
+/** Plan highlights, minus claims the product does not keep (agent caps, extras). */
 export function displayHighlights(highlights: string[]): string[] {
   const out: string[] = [];
   for (const raw of highlights) {
@@ -285,10 +201,7 @@ export function displayHighlights(highlights: string[]): string[] {
   return out;
 }
 
-/**
- * The per-user figure on a paid plan, without the "per user" that the
- * label already says. Null when there is no rate to put in that slot.
- */
+/** The per-user figure on a paid plan, or null when there is no rate. */
 export function seatRate(pricing: PlanPricing): string | null {
   if (pricing.perSeatUsd === null || pricing.perSeatUsd === 0) return null;
   const amount = `${money(pricing.perSeatUsd)} a month`;
@@ -302,13 +215,7 @@ export type MonthlyTotalParts = {
   seats: string | null;
 };
 
-/**
- * What a team pays on a plan, as the figures the card prints.
- *
- * Amount and seats are separate so the Plan card can label them
- * rather than packing both into one sentence beside the name. The
- * seat minimum is named whenever it is what decides the number.
- */
+/** A plan's price as amount and seats. The seat minimum is named when it decides. */
 export function monthlyTotalParts(offer: PlanOffer, held: number): MonthlyTotalParts | null {
   if (offer.monthlyTotalUsd === null) return null;
   if (offer.monthlyTotalUsd === 0) return { amount: "Free", seats: null };
@@ -319,16 +226,7 @@ export function monthlyTotalParts(offer: PlanOffer, held: number): MonthlyTotalP
   };
 }
 
-/**
- * What changing the headcount by one does to the bill, in words, or
- * null when it does nothing.
- *
- * Said before the click rather than after, because the seat is billed
- * the moment the invitation exists. A team on a plan with a seat
- * minimum often finds that the answer is "nothing", and that is worth
- * saying too: it is the difference between hesitating over an invite
- * and sending it.
- */
+/** What one more or fewer seat does to the bill, said before the click, or null. */
 export function seatChangeNote(state: PlanState, direction: 1 | -1): string | null {
   const offer = state.catalog.find((entry) => entry.plan === state.plan);
   const perSeat = offer?.pricing.perSeatUsd ?? null;

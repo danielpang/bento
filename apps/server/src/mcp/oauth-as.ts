@@ -1,12 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Context } from "hono";
 
-/**
- * Helpers for Bento as an MCP authorization server: the origin the
- * client typed, PKCE, and which redirect URIs a desktop host may
- * register. The routes own storage and HTTP; this file is the bits
- * that must not drift between authorize, consent, and token.
- */
+/** Helpers shared by authorize, consent and token: origin, PKCE, redirect URIs. */
 
 /** The grant lives until disconnect. Clients that require expires_in get a long number. */
 export const ACCESS_TOKEN_EXPIRES_IN = 315_360_000;
@@ -14,21 +9,10 @@ export const ACCESS_TOKEN_EXPIRES_IN = 315_360_000;
 export const AUTH_TTL_MS = 10 * 60_000;
 
 /**
- * The origin this deployment answers on, for the issuer, the resource
- * identifier, the resource-metadata pointer and the consent redirect.
- *
- * Configuration decides, not the caller. This used to prefer
- * X-Forwarded-Host (then Host) over BETTER_AUTH_URL, which made it the
- * one origin in the server a request header could choose: a forged Host
- * put an attacker's hostname into the 401's resource_metadata pointer
- * and into the authorization and token endpoints a client discovers
- * from it, which is a redirect to somewhere else wearing Bento's name.
- *
- * Headers still get a say, because a deployment legitimately answers on
- * more than one name and local development answers on a port the Host
- * header drops. They only get to select among origins the operator has
- * already named: BETTER_AUTH_URL and BENTO_TRUSTED_ORIGINS. Anything
- * else falls back to the configured URL rather than being honoured.
+ * The origin this deployment answers on (issuer, resource, metadata pointer,
+ * consent redirect). Headers may only select among BETTER_AUTH_URL and
+ * BENTO_TRUSTED_ORIGINS; anything else gets the configured URL, so a forged
+ * Host never picks the issuer.
  */
 export interface OriginConfig {
   BETTER_AUTH_URL: string;
@@ -45,7 +29,6 @@ export function requestOrigin(c: Context, env: OriginConfig): string {
   return allowed.has(claimed) ? claimed : configured;
 }
 
-/** The origin the request says it reached, before it is checked. */
 function claimedOrigin(c: Context, configured: string): string | null {
   let url: URL;
   try {
@@ -59,9 +42,8 @@ function claimedOrigin(c: Context, configured: string): string | null {
   const proto = protoHeader || url.protocol.replace(":", "") || "http";
   if (proto !== "http" && proto !== "https") return null;
   if (!host || /[\s/]/.test(host)) return null;
-  // Fetch and Hono's app.request often send Host without a port even
-  // when the URL has one. Keep the URL's port so local /mcp OAuth
-  // metadata is not issued for http://localhost/mcp.
+  // Fetch and Hono's app.request often send Host without a port. Keep the
+  // URL's port so local metadata is not issued for http://localhost/mcp.
   if (!host.includes(":") && url.port && url.hostname === host.split(":")[0]) {
     host = url.host;
   }
@@ -69,8 +51,8 @@ function claimedOrigin(c: Context, configured: string): string | null {
   try {
     const built = new URL(origin);
     const known = new URL(configured);
-    // Relative app.request paths also lose the listen port. If the
-    // hostname still matches the public URL, take that URL's port.
+    // Relative app.request paths also lose the listen port; take the public
+    // URL's port when the hostname matches.
     if (!built.port && known.port && built.hostname === known.hostname && built.protocol === known.protocol) {
       return configured;
     }
@@ -104,11 +86,7 @@ export function pkceMatches(verifier: string, challenge: string): boolean {
 
 const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "file:", "about:", "blob:", "vbscript:"]);
 
-/**
- * Redirect URIs a dynamically registered client may use. HTTPS everywhere,
- * loopback HTTP for CLI hosts, and custom schemes for desktop apps
- * (Cursor's cursor:// callback, VS Code, and similar).
- */
+/** Allowed redirect URIs: HTTPS, loopback HTTP, and desktop custom schemes. */
 export function isAllowedRedirectUri(uri: string): boolean {
   if (!uri || uri.length > 2048) return false;
   let parsed: URL;

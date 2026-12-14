@@ -6,32 +6,24 @@ export interface ExecChunk {
   data?: string;
   exitCode?: number;
   cursor?: number;
-  /** On the exit, when the sandbox never started the command at all. */
   neverStarted?: "refused" | "gone";
 }
 
 export interface RunAgentInput {
   adapter: AgentAdapter;
   argv: string[];
-  /** Yields the process output, whichever sandbox it runs in. */
   exec: () => AsyncIterable<ExecChunk>;
-  /** Called for each parsed event, for persistence or streaming. */
   onEvent?: (event: AgentEvent, cursor?: number) => void | Promise<void>;
-  /** Events already persisted before a durable sandbox stream was reattached. */
   initialEvents?: AgentEvent[];
   /**
-   * Called for each streaming fragment of the message being composed.
-   * Fragments are display-only: they are never collected, persisted,
-   * or considered by extractOutcome, so this is synchronous on
-   * purpose. A consumer that needs durability wants onEvent.
+   * Fragments are display-only and never persisted, so this is synchronous.
+   * Use onEvent for durability.
    */
   onDelta?: (delta: AgentDelta) => void;
   /**
-   * Shown every stdout line before it is parsed, for a live session
-   * whose protocol has to answer the process or keep state across lines
-   * (see LiveProtocol.read). Events it returns are emitted in place of
-   * what parseEvent would make of the line; undefined leaves the line to
-   * the adapter. A streaming fragment is forwarded either way.
+   * Sees every stdout line first, for a live protocol (LiveProtocol.read).
+   * Returned events replace parseEvent's; undefined leaves the line to the
+   * adapter.
    */
   readLine?: (line: string) => AgentEvent[] | undefined;
 }
@@ -40,26 +32,14 @@ export interface RunAgentResult {
   events: AgentEvent[];
   exitCode: number;
   outcome: ReturnType<AgentAdapter["extractOutcome"]>;
-  /**
-   * Set when the sandbox said it never started the command: it refused
-   * the connection that starts it, or the machine was gone. Taken from
-   * the driver's exit, never from the output, which the agent writes.
-   */
+  /** From the driver's exit, never from the output, which the agent writes. */
   neverStarted?: "refused" | "gone";
 }
 
 /**
- * Drives one agent process: reads its output line by line, parses each
- * line into an event, and derives the run's outcome.
- *
- * Shared because agents run in two places with the same semantics: the
- * server's orchestrator, and a local runner executing work a server
- * holds. Keeping one copy means a parsing fix cannot land in one and be
- * missed in the other.
- *
- * Buffering matters here: adapters emit newline-delimited JSON and a
- * chunk boundary can fall mid-line, so lines are only parsed once
- * complete, with any trailing partial line parsed at the end.
+ * Drives one agent process, for the orchestrator and the local runner alike.
+ * Only complete lines are parsed; a trailing partial line is parsed at the
+ * end.
  */
 export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   const { adapter, exec, onEvent, onDelta } = input;
@@ -69,41 +49,26 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   let neverStarted: "refused" | "gone" | undefined;
   const textOutput = createBoundedText(256 * 1024);
   /**
-   * Whatever the process said outside the event stream: stderr, and
-   * stdout lines that parse as nothing. Usually noise, but when a CLI
-   * dies before emitting events it is the only place the reason lives.
-   * "claude refuses this flag as root" spent weeks as an unreadable
-   * "stopped before reporting a result" because this was discarded.
+   * Output outside the event stream. When a CLI dies before emitting events,
+   * the reason is only here.
    */
   let tail = "";
   const keep = (text: string) => {
     tail = (tail + " " + text.replaceAll(/\s+/g, " ").trim()).trimStart().slice(-600);
   };
 
-  // One session-start marker per run. claude-code, codex, cursor, and
-  // pi each emit it once and pass straight through; opencode emits a
-  // step_start before every agent loop step (each tool call and the
-  // final answer), so without collapsing, a 2-tool run printed
-  // "[session started]" three times. extractOutcome already takes the
-  // first init via events.find, so dropping the rest is safe for every
-  // adapter.
+  // Keeps the first init: opencode emits one before every loop step.
   let initialized = events.some((event) => event.type === "init");
   let lastCursor: number | undefined;
 
-  /**
-   * Where each channel's current message stands, so every forwarded
-   * fragment carries its offset. Adapters see one line at a time; only
-   * this loop sees enough of the stream to count. Reset when a message
-   * arrives, because that is when composition starts over.
-   */
+  /** Per channel offsets of the message being composed, reset when a message arrives. */
   const streamed = { text: 0, thinking: 0 };
 
   const record = async (event: AgentEvent, cursor?: number) => {
     if (event.type === "init" && initialized) return;
     if (event.type === "init") initialized = true;
-    // Assistant messages and results end the composition; a user line
-    // echoed into the stream mid turn does not, and resetting on it
-    // desynchronized these counters from every draft downstream.
+    // Only assistant messages and results reset the offsets, not an echoed
+    // user line.
     if (event.type === "result" || (event.type === "message" && event.role === "assistant")) {
       streamed.text = 0;
       streamed.thinking = 0;
@@ -114,22 +79,17 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 
   const emit = async (line: string, cursor?: number) => {
     /**
-     * A live protocol sees the line first. What it says comes before
-     * the line's own fragment, because the message it closes (one
-     * assembled from earlier fragments) precedes the text this line
-     * starts, and closing it is what resets the fragment offsets.
+     * A live protocol's events come before the line's own fragment: closing
+     * the earlier message resets the offsets.
      */
     const owned = input.readLine?.(line);
     if (owned) for (const event of owned) await record(event, cursor);
     /**
-     * Deltas first, and unconditionally: a per token line is neither a
-     * transcript event nor stray output, and before this check pi's
-     * message_update lines fell through parseEvent into the stderr
-     * tail, so a failing run's "reason" was a page of token JSON.
+     * Deltas first: a per token line must never reach the transcript or the
+     * stderr tail.
      */
     const fragment = adapter.parseDelta?.(line);
     if (fragment) {
-      // Empty means recognized chatter: consumed, never forwarded.
       if (fragment.text) {
         onDelta?.({ ...fragment, offset: streamed[fragment.channel] });
         streamed[fragment.channel] += fragment.text.length;
@@ -182,17 +142,9 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   }
 
   const outcome = adapter.extractOutcome(events, exitCode);
-  // Only when the agent never got to explain itself: an agent that
-  // reported a result already said what went wrong in it. A result
-  // that itself points at logs ("check server logs") has not explained
-  // anything either; opencode wraps every internal failure that way,
-  // and the actual reason is in the stderr tail.
-  // A failed result with no error text explained nothing either:
-  // claude-code's error_during_execution arrives exactly that way, and
-  // the reason sits in the stderr tail.
+  // The tail is appended only when the result explained nothing: missing,
+  // pointing at logs (opencode), or without error text (claude-code).
   const explained = events.some((event) => event.type === "result" && (event.ok || Boolean(event.error)));
-  // A subtype name ("Claude Code reported during execution") is a
-  // shape, not a reason; the tail still carries the substance.
   const unexplained =
     !explained ||
     /check server logs/i.test(outcome.error ?? "") ||

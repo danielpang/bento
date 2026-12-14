@@ -3,16 +3,7 @@ import test from "node:test";
 import type { Feature } from "@bento/api-client";
 import { cardState } from "./components/Board.js";
 
-/**
- * What a card's face reports, given the card and its newest run.
- *
- * The case these exist for: a card is gated for as long as its
- * requirements are unmet, and agents work during that time. An
- * agent_judge gate starts its judge while the card is gated, and
- * re-running a held card or sending it a message starts an agent
- * without clearing the gate. Reporting only the gate showed a still
- * card with no halo while a CLI agent was working it.
- */
+/** A card stays gated while agents work on it, so the face reports the agent. */
 const card = (status: Feature["status"]): Feature => ({
   id: "f1",
   projectId: "p1",

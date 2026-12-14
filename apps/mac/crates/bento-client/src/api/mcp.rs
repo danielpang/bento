@@ -1,5 +1,5 @@
-//! Routes behind the mcp part of Settings: the outside tool servers agents can call during a
-//! run. Credentials are write-only; the server returns masked hints and never a stored secret.
+//! Settings, MCP: the outside tool servers agents can call during a run.
+//! Credentials are write-only.
 
 use serde::{Deserialize, Serialize};
 

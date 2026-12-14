@@ -1,10 +1,7 @@
-//! One app per data folder. A second server on the same folder stops the first one's Postgres
-//! as a leftover and takes it over, so a second launch (a binary started twice, `open -n`)
-//! brings the first window forward instead and exits. macOS sends a plain second `open` of the
-//! bundle to the running app on its own; this covers the launches it does not.
-//!
-//! The first process holds an exclusive lock on `<data>/mac-app/instance.lock` for as long as it
-//! runs and listens on a socket; a later one finds the lock taken and asks over the socket.
+//! One app per data folder: a second server on the same folder would stop the
+//! first one's Postgres, so a second launch brings the first window forward
+//! and exits. The first process holds an exclusive lock on
+//! `<data>/mac-app/instance.lock` and listens on a socket.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -13,8 +10,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a launch waits for a first process that holds the lock but does not answer, which
-/// is one that is quitting (its server can take twenty seconds to stop) or just starting.
+/// How long a launch waits for a lock holder that does not answer: one
+/// quitting (its server can take twenty seconds to stop) or just starting.
 const WAIT_FOR_FIRST: Duration = Duration::from_secs(30);
 
 pub struct Instance {
@@ -58,7 +55,6 @@ pub fn claim(data_dir: &Path) -> Claim {
 }
 
 impl Instance {
-    /// Calls `open` on a thread of its own each time a later launch asks.
     pub fn listen(&mut self, open: impl Fn() + Send + 'static) {
         let Some(listener) = self.listener.take() else { return };
         std::thread::spawn(move || {
@@ -84,9 +80,9 @@ fn ask_to_open(socket: &Path) -> bool {
     BufReader::new(&stream).read_line(&mut answer).is_ok() && answer.trim() == "ok"
 }
 
-/// A socket path must fit in 104 bytes, which a data folder often does not, so the socket lives
-/// in a folder of this user's under `/tmp`, named by a hash of the data folder. None when that
-/// folder belongs to someone else or others can reach it: the lock alone still holds.
+/// A socket path must fit in 104 bytes, so it lives in this user's folder
+/// under `/tmp`, named by a hash of the data folder. None when others can
+/// reach that folder: the lock alone still holds.
 fn socket_path(data_dir: &Path, uid: u32) -> Option<PathBuf> {
     let dir = PathBuf::from(format!("/tmp/bento-mac-{uid}"));
     let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);

@@ -1,9 +1,5 @@
-/**
- * How wide the Sessions tab's conversation list is beside an open
- * conversation, which a person sets by dragging the line between them.
- */
+/** The width of the Sessions tab's conversation list, set by dragging. */
 
-/** The width a list starts at before anybody drags it. */
 export const SESSIONS_LIST_DEFAULT = 340;
 /** Narrower than this and a row's title and status stop fitting. */
 export const SESSIONS_LIST_MIN = 240;
@@ -16,21 +12,14 @@ export const SESSIONS_LIST_STEP = 16;
 
 const STORAGE_KEY = "bento:sessionsListWidth";
 
-/**
- * A width the list may take on a screen this wide: between the minimum
- * and the maximum, and never so wide that the conversation is squeezed
- * below its share. Whole pixels, so a saved width reads back the same.
- */
+/** Clamps to min and max and the conversation's share, in whole pixels. */
 export function clampListWidth(width: number, screenWidth: number): number {
   const ceiling = Math.max(SESSIONS_LIST_MIN, Math.min(SESSIONS_LIST_MAX, screenWidth * LIST_MAX_SHARE));
   if (!Number.isFinite(width)) return Math.min(SESSIONS_LIST_DEFAULT, ceiling);
   return Math.round(Math.min(ceiling, Math.max(SESSIONS_LIST_MIN, width)));
 }
 
-/**
- * The width this person last left the list at. Per browser, and a
- * convenience only: storage that is blocked or empty means the default.
- */
+/** The last width, per browser; blocked or empty storage means the default. */
 export function savedListWidth(): number {
   try {
     const raw = Number(localStorage.getItem(STORAGE_KEY));

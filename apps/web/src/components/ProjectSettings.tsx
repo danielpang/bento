@@ -10,16 +10,9 @@ import { useToast } from "./Toasts.js";
 import { SettingsCardSkeleton } from "./Skeleton.js";
 
 /**
- * One project's own settings, opened from the Projects tab. Today that
- * is what happens either side of the Linear boundary: where this
- * project's cards come from and whether they start the pipeline, and
- * where a card made here files its issue. Anything else a project decides for itself belongs here
- * too.
- *
- * The connection status and team list are loaded once here and shared by both cards,
- * with "failed" kept distinct from "not connected": a failed fetch
- * rendered as disconnected invites reconnecting a workspace that is
- * already there.
+ * One project's own settings, opened from the Projects tab. The Linear
+ * connection status and team list load once here for both cards, with
+ * "failed" kept distinct from "not connected".
  */
 export function ProjectSettings({
   client,
@@ -30,7 +23,6 @@ export function ProjectSettings({
   client: BentoClient;
   project: Project;
   onBack: () => void;
-  /** The parent owns the project rows, so edits ask it to reload them. */
   onChanged: () => void;
 }) {
   const [status, setStatus] = useState<LinearConnection | null>(null);
@@ -65,12 +57,9 @@ export function ProjectSettings({
             Back
           </button>
         </div>
-        {/* A project can exist before its code does, so this is often absent. */}
         {project.localPath && <p className="muted">{project.localPath}</p>}
       </section>
-      {/* Hidden rather than disabled when Linear is not connected:
-          nothing arrives from Linear without a connection, so the
-          toggle would be a switch that does nothing. */}
+      {/* Hidden when Linear is not connected: the toggle would do nothing. */}
       {status?.connected && (
         <InboundCard
           client={client}
@@ -93,9 +82,8 @@ export function ProjectSettings({
 }
 
 /**
- * The inbound direction: the Linear project this project's cards come
- * from, and whether an arriving issue enters the first stage instead of
- * waiting in the backlog.
+ * Inbound: which Linear project feeds this one, and whether issues start the
+ * pipeline.
  */
 function InboundCard({
   client,
@@ -218,11 +206,7 @@ function InboundCard({
   );
 }
 
-/**
- * The options with the stored choice first when Linear did not list it,
- * because a select whose value matches none of its options renders
- * blank, and blank reads as "nothing is set" when something is.
- */
+/** Stored choice first when Linear omits it: an unmatched select is blank. */
 function withSaved<T extends { id: string }>(
   options: T[],
   savedId: string | null,
@@ -233,12 +217,9 @@ function withSaved<T extends { id: string }>(
 }
 
 /**
- * The outbound direction: where this project's cards go in Linear.
- * Each project decides for itself: on unless someone turns it off, so a
- * connected workspace sees the work either way round.
- *
- * Both selects fall back to the name stored with the project when
- * Linear cannot be reached (`withSaved`).
+ * Outbound: where this project's cards go in Linear, on unless turned off.
+ * Both selects fall back to the name stored with the project when Linear
+ * cannot be reached (`withSaved`).
  */
 function CreateIssuesCard({
   client,
@@ -314,7 +295,6 @@ function CreateIssuesCard({
     );
   }
 
-  /** The mapped team wins over the one picked here; see the field copy. */
   const mapped = status.mappings.some((m) => m.projectId === project.id);
 
   const teamOptions = withSaved(teams, teamId, {

@@ -1,6 +1,6 @@
-//! Response and request shapes. Only the fields the app plausibly needs are
-//! modelled; serde ignores the rest, so a field added on the server never
-//! breaks a decode. Enums keep an `Unknown` or `Other` arm for the same reason.
+//! Response and request shapes. Only fields the app needs are modelled, and
+//! enums keep an `Unknown` or `Other` arm, so a server addition never breaks
+//! a decode.
 
 use std::collections::HashMap;
 
@@ -66,8 +66,8 @@ pub struct Project {
 }
 
 /// The body of `POST /api/projects`. In local mode `local_path` is a git
-/// checkout on this machine; the server expands `~` and refuses a path that
-/// does not exist.
+/// checkout on this machine. The server expands `~` and refuses a missing
+/// path.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewProject {
@@ -111,13 +111,12 @@ pub enum GateCriterion {
     Unknown,
 }
 
-/// How a card leaves a stage, as the board's lane shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdvanceRule<'a> {
     /// A person approves or rejects ("Review before advancing").
     Manual,
-    /// Advances once every criterion passes ("Advances automatically").
-    /// An empty list means the stage's own run succeeding.
+    /// Advances once every criterion passes. An empty list means the stage's
+    /// own run succeeding.
     Automatic(&'a [GateCriterion]),
 }
 
@@ -181,7 +180,6 @@ impl FeatureStatus {
     }
 }
 
-/// A card.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Feature {
@@ -194,7 +192,7 @@ pub struct Feature {
     pub description: String,
     pub status: FeatureStatus,
     /// None is the backlog, unless the card is finished (a done card keeps
-    /// the stage it finished in).
+    /// its last stage).
     #[serde(default)]
     pub current_stage_id: Option<String>,
     /// A decimal string; lexical order is not numeric order.
@@ -386,8 +384,7 @@ pub struct ConversationBlock {
     #[serde(default)]
     pub queued_at: Option<String>,
     pub status: RunStatus,
-    /// Whether this run carries on the conversation of the run before it,
-    /// so it reads as the next message rather than a new run.
+    /// Whether this run carries on the conversation of the run before it.
     #[serde(default)]
     pub continues: bool,
     pub events: Vec<AgentEvent>,
@@ -454,7 +451,6 @@ pub fn parse_board_plain(text: &str) -> HashMap<String, CardRun> {
     out
 }
 
-/// A project's board: lanes in order, the cards, and each card's newest run.
 #[derive(Debug, Clone)]
 pub struct Board {
     pub pipeline: Pipeline,
@@ -463,7 +459,6 @@ pub struct Board {
 }
 
 impl Board {
-    /// Cards with no stage that are not finished, as the Backlog lane shows them.
     pub fn backlog(&self) -> impl Iterator<Item = &Feature> {
         self.features.iter().filter(|f| f.current_stage_id.is_none() && !f.status.is_finished())
     }
@@ -474,7 +469,6 @@ impl Board {
             .filter(move |f| f.current_stage_id.as_deref() == Some(stage_id) && !f.status.is_finished())
     }
 
-    /// Done and cancelled cards, as the Completed lane shows them.
     pub fn completed(&self) -> impl Iterator<Item = &Feature> {
         self.features.iter().filter(|f| f.status.is_finished())
     }
@@ -499,8 +493,8 @@ pub enum ToolPhase {
     Other,
 }
 
-/// One normalized agent event (`packages/core/src/events.ts`). An event type
-/// this client does not know arrives as `Unknown` with its JSON intact.
+/// One normalized agent event (`packages/core/src/events.ts`). An unknown
+/// event type arrives as `Unknown` with its JSON intact.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentEvent {
     Init {
@@ -615,8 +609,8 @@ pub struct AgentDelta {
     /// "text" or "thinking".
     pub channel: String,
     pub text: String,
-    /// Characters of this channel's message that streamed before this one;
-    /// a viewer whose draft is shorter than this holds a torn draft.
+    /// Characters of this channel's message streamed before this one. A
+    /// viewer whose draft is shorter holds a torn draft.
     pub offset: u64,
 }
 
@@ -629,8 +623,9 @@ pub enum TurnState {
     Other,
 }
 
-/// What `GET /api/board/:projectId/events` delivers (`apps/server/src/events.ts`).
-/// The frames say what changed; the app refetches what it needs.
+/// What `GET /api/board/:projectId/events` delivers
+/// (`apps/server/src/events.ts`). Frames say what changed, and the app
+/// refetches.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BoardEvent {
     FeatureUpdated {
@@ -751,7 +746,6 @@ impl BoardEvent {
         }
     }
 
-    /// The card this event is about, for the card kinds.
     pub fn feature_id(&self) -> Option<&str> {
         match self {
             BoardEvent::FeatureUpdated { feature_id, .. }
@@ -773,8 +767,8 @@ impl<'de> Deserialize<'de> for BoardEvent {
 mod tests {
     use super::*;
 
-    // Every sample below was captured from a local mode server (BENTO_MODE=local,
-    // local-process driver) on 2026-11-27 and trimmed.
+    // Samples below were captured from a local mode server (local-process
+    // driver) and trimmed.
 
     #[test]
     fn health() {

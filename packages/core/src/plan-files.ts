@@ -1,12 +1,7 @@
 /**
- * What a plan file is, decided from its name or its declared type.
- *
- * One table, read by the console when a person picks a file, by the
- * TUI when it reads one off the disk, and by the server when it
- * stores one, so the three cannot disagree about what a `.svg` is.
- * They did: the server called it an image and the clients sent it as
- * text. It is markup an agent reads as text and a browser must never
- * draw inline, so it is text here, with its own type kept for display.
+ * A plan file's type, from its name or declared type: one table for the
+ * console, the TUI and the server. An SVG is text here: a browser must never
+ * draw it inline.
  */
 
 /** How a plan source is read: as text, as a PDF, or as an image an agent looks at. */
@@ -50,13 +45,7 @@ const BY_MIME: Record<string, string> = {
   "application/toml": ".toml",
 };
 
-/**
- * The media type of a plan file.
- *
- * A declared type wins when it is one this table knows (a browser
- * knows a PDF when it sees one), else the name decides, else it is
- * plain text: a plan.txt and a Makefile are both something to read.
- */
+/** A declared type this table knows wins, then the name, then plain text. */
 export function planFileMime(name: string, declared?: string | null): string {
   const type = declared?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (type && (type === "application/pdf" || PLAN_IMAGE_MIMES.includes(type))) return type;
@@ -78,12 +67,10 @@ export function planFileIsBinary(mime: string): boolean {
   return planMediaOf(mime) !== "text";
 }
 
-/** The extension a file of this type gets when its name has none. */
 export function planFileExtension(mime: string): string {
   return BY_MIME[mime] ?? ".txt";
 }
 
-/** A byte count as a person reads one. */
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;

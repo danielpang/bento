@@ -1,5 +1,3 @@
-//! Routes behind the requirements part of Settings.
-
 use serde::Serialize;
 use serde_json::Value;
 
@@ -34,8 +32,9 @@ impl Client {
     }
 }
 
-/// The list to send for `draft`. A requirement this client cannot read goes back exactly as the
-/// server sent it: the `n`th unreadable entry of the draft is the `n`th of `stored`.
+/// The list to send for `draft`. A requirement this client cannot read goes
+/// back exactly as the server sent it: the `n`th unreadable entry of the
+/// draft is the `n`th of `stored`.
 pub fn requirements_payload(draft: &[GateCriterion], stored: &[Value]) -> Result<Vec<Value>> {
     let mut unknown = stored.iter().filter(|v| serde_json::from_value::<GateCriterion>((*v).clone()).is_ok_and(|c| c == GateCriterion::Unknown));
     draft

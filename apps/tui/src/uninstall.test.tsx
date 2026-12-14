@@ -30,7 +30,7 @@ function uninstall(root: string, answer: string, beforeAnswer?: () => Promise<vo
       catch (error) { console.error(error.message); process.exitCode = 1; }
     `, root], {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
-      // Stale installer overrides must never redirect what gets removed.
+      // Stale installer overrides must not redirect what gets removed.
       env: { ...process.env, BENTO_INSTALL_DIR: "/wrong-install", BENTO_BIN_DIR: "/wrong-bin" },
       stdio: "pipe",
       timeout: 15_000,

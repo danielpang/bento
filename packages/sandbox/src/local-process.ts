@@ -4,10 +4,9 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { execTimeoutMessage, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
 
 /**
- * Runs commands as plain host processes in the workspace's worktree.
- * NO isolation: intended for tests (fake adapter) and for users who
- * explicitly opt out of Docker. Never pair with skip-permissions flags
- * on real agent CLIs outside CI.
+ * NO isolation: plain host processes in the worktree, for tests and users who
+ * opt out of Docker. Never pair with skip-permissions flags on real agent
+ * CLIs outside CI.
  */
 export class LocalProcessDriver implements SandboxDriver {
   provider = "local-process" as const;
@@ -30,16 +29,7 @@ export class LocalProcessDriver implements SandboxDriver {
     };
   }
 
-  /**
-   * There is no sandbox here, so the question is simply whether the
-   * agent's executable is on the PATH `exec` will spawn it with: this
-   * server's own. It used to ask a login shell, which could disagree
-   * with the process in either direction, and a "yes" from it was
-   * followed by a spawn that could not find the CLI. Local Bento's
-   * launchers (the Mac app's sidecar, the desktop app) already start the
-   * server with the login shell's PATH, so this is the same answer a
-   * terminal gives, read without starting a shell per tool.
-   */
+  /** Checks this server's own PATH, the one `exec` spawns with, not a login shell's. */
   async checkTools(binaries: readonly string[]): Promise<Record<string, boolean>> {
     const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
     const entries = await Promise.all(binaries.map(async (binary) => [binary, await onPath(binary, dirs)] as const));
@@ -55,8 +45,7 @@ export class LocalProcessDriver implements SandboxDriver {
       stdio: [opts?.stdin ? "pipe" : "ignore", "pipe", "pipe"] as ["pipe" | "ignore", "pipe", "pipe"],
     });
 
-    // Live sessions: executor-pushed lines flow into the process, and
-    // the iterable ending closes stdin, which ends the conversation.
+    // Live sessions: the iterable ending closes stdin.
     if (opts?.stdin && child.stdin) {
       const input = child.stdin;
       void (async () => {
@@ -95,8 +84,7 @@ export class LocalProcessDriver implements SandboxDriver {
       notify?.();
     });
 
-    // Cancelling a run aborts here, which kills the child the same way a
-    // timeout does.
+    // A cancel kills the child the same way a timeout does.
     const onAbort = () => child.kill("SIGTERM");
     opts?.signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -128,7 +116,6 @@ export class LocalProcessDriver implements SandboxDriver {
   }
 
   async destroy(): Promise<void> {
-    // Nothing persistent to clean up.
   }
 }
 

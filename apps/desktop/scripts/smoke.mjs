@@ -181,9 +181,8 @@ try {
   await page.getByText("Arrived over SSE", { exact: true }).first().waitFor({ timeout: 15_000 });
   console.log("PASS: live board updates through the streaming protocol proxy");
 
-  // The board stream is open. Reloading must drop it. One leaked HTTP
-  // stream is enough to fill Chromium's per-host cap after a few tries,
-  // and the next document then paints with no API data behind it.
+  // Reloading must drop the open board stream: leaked streams fill Chromium's
+  // per-host cap and the next document paints with no API data.
   for (let attempt = 1; attempt <= 7; attempt += 1) {
     await page.reload();
     await page.getByText("Arrived over SSE", { exact: true }).first().waitFor({ timeout: 15_000 });

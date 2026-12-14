@@ -10,16 +10,8 @@ import { ACTOR_KEY, ORG_KEY } from "./middleware/actor.js";
 import { deferAfterCommit, deferOnRollback, tenantDb, tenantMiddleware } from "./middleware/tenant.js";
 
 /**
- * Work deferred to after the tenant transaction, checked in multi mode
- * against a real database.
- *
- * The reason this is worth a test of its own: in multi mode a request
- * runs entirely inside one transaction, and anything queued from inside
- * it is visible to the queue before the rows it refers to are visible to
- * anyone. A worker that claims such a job finds nothing and acks, which
- * looks exactly like a job whose subject was deleted. Nothing in a type
- * check or a local mode test can see that, because local mode has no
- * transaction to be inside of.
+ * In multi mode a job queued inside the request's transaction is visible to a
+ * worker before the rows it refers to.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "tenant_defer_test";
@@ -42,7 +34,6 @@ before(async () => {
   await pool.query(`insert into identity.organization (id,name,slug) values ('org-a','A','org-a')`);
   await pool.query(`insert into identity."user" (id,name,email) values ('u1','U','u@x.test')`);
 
-  // Only env and db are reached on this path.
   ctx = {
     env: loadEnv({ BENTO_MODE: "multi", DATABASE_URL: testUrl } as NodeJS.ProcessEnv),
     db,
@@ -68,7 +59,7 @@ test("deferred work runs after the tenant transaction commits", async () => {
     await tenantDb(c, ctx)
       .insert(projects)
       .values({ ownerId: "u1", organizationId: "org-a", name: "Deferred" });
-    // Another connection, which is what a worker is.
+    // Another connection, as a worker is.
     seenDuring = (await db.select().from(projects).where(eq(projects.name, "Deferred"))).length;
     deferAfterCommit(c, async () => {
       seenAfter = (await db.select().from(projects).where(eq(projects.name, "Deferred"))).length;

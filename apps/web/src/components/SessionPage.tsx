@@ -10,10 +10,9 @@ import { isSessionCard } from "./ui.js";
 import { needsSendBackPrompt, SEND_BACK_NOTICE } from "@bento/core";
 
 /**
- * A card's agent conversation in its own tab, for when the drawer's
- * pane is too small a window on the work. Same component as the
- * drawer's session, with room to breathe. The sessions tab's split
- * view seats this same page in its right pane.
+ * A card's agent conversation in its own tab, the same component as the
+ * drawer's session. The sessions tab's split view seats this page in its
+ * right pane.
  */
 export function SessionPage({
   client,
@@ -23,37 +22,20 @@ export function SessionPage({
 }: {
   client: BentoClient;
   featureId: string;
-  /**
-   * Present when the page is a pane inside the sessions split rather
-   * than a tab of its own: closing hands control back to the list
-   * without a navigation, so the list keeps its scroll and its rows.
-   */
+  /** Set when this is a pane in the sessions split, not its own tab. */
   onClose?: () => void;
-  /**
-   * Bumped by a parent that already holds this project's board stream.
-   * Its presence is what says "do not open a second one": in the split
-   * the list and this pane were both subscribed to the same project,
-   * which is two connections and two refetch storms for one viewer,
-   * the pair the board itself dropped for the same reason.
-   */
+  /** Set by a parent holding the board stream: do not open a second one. */
   refreshSignal?: number;
 }) {
   const toast = useToast();
   const [feature, setFeature] = useState<(Feature & { runs: AgentRun[] }) | null>(null);
-  /** Whether the load failed, so the page says so instead of sitting blank. */
   const [loadFailed, setLoadFailed] = useState(false);
-  /**
-   * The card is gone rather than unreachable. Its own state, because
-   * "check that the server is reachable" sends somebody to check a
-   * connection that is fine, and this tab is often the last thing left
-   * open on a card deleted from the board behind it.
-   */
+  /** The card is gone rather than unreachable, which gets its own message. */
   const [deleted, setDeleted] = useState(false);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [stages, setStages] = useState<Stage[]>([]);
   const [changes, setChanges] = useState<FeatureChanges | null>(null);
   const [quote, setQuote] = useState<LineQuote | null>(null);
-  /** Which pane a one-column screen shows; side by side ignores it. */
   const [pane, setPane] = useState<"chat" | "changes">("chat");
   const [history, setHistory] = useState<FeatureEvent[]>([]);
 
@@ -65,9 +47,8 @@ export function SessionPage({
         client.getChanges(featureId).catch(() => null),
         client.getHistory(featureId).catch(() => [] as FeatureEvent[]),
       ]);
-      // After the feature, not alongside it: the pipeline is keyed by
-      // project, which is only known once the card has loaded. Absent
-      // stages degrade the run picker's labels, not the page.
+      // After the feature, because the pipeline is keyed by project. Absent
+      // stages only degrade the run picker's labels.
       const pipeline = await client.getPipeline(detail.projectId).catch(() => null);
       setFeature(detail);
       setProfiles(profileRows);
@@ -76,14 +57,14 @@ export function SessionPage({
       setHistory(events);
       setLoadFailed(false);
     } catch (err) {
-      // A 404 is the card being gone, or never this tenant's; the
-      // server answers both the same way on purpose, and so does this.
+      // A 404 is the card being gone, or never this tenant's; the server
+      // answers both the same way on purpose.
       if (err instanceof ApiError && err.status === 404) {
         setDeleted(true);
         return;
       }
-      // Both: the toast carries what went wrong, and the flag keeps the
-      // page from rendering as a blank screen that explains nothing.
+      // The toast says what went wrong, and the flag keeps the page from
+      // rendering blank.
       toast.fail(err);
       setLoadFailed(true);
     }
@@ -93,12 +74,9 @@ export function SessionPage({
     void refresh();
   }, [refresh]);
 
-  // Run state changes arrive on the project's board stream, which is
-  // what keeps the run list and the stop button honest in this tab too.
-  // A reconnect means events fired while the stream was down are gone
-  // (they are not persisted), so resync instead of trusting the gap.
-  // Only when nobody above is already listening, or the split would
-  // hold two streams on one project for one viewer.
+  // Run state changes arrive on the project's board stream. Events during a
+  // reconnect are not persisted, so resync. Only when no parent is already
+  // listening.
   useEffect(() => {
     if (refreshSignal !== undefined) return;
     if (!feature?.projectId) return;
@@ -116,8 +94,8 @@ export function SessionPage({
     };
   }, [client, feature?.projectId, refresh, refreshSignal]);
 
-  // The parent's stream, relayed. The value it starts on is the one
-  // the load above already answered, so only changes to it refetch.
+  // The parent's stream, relayed. Only changes from its starting value
+  // refetch.
   const seenSignal = useRef(refreshSignal);
   useEffect(() => {
     if (refreshSignal === undefined) return;
@@ -126,13 +104,7 @@ export function SessionPage({
     void refresh();
   }, [refreshSignal, refresh]);
 
-  /**
-   * The way out, which every state needs including the ones that never
-   * loaded. The two branches below used to return above the header, so
-   * a card that failed to load left the split pane with no Close; on a
-   * narrow window, where the list is hidden behind that pane, it took
-   * the whole tab with it and only a reload got out.
-   */
+  /** The way out, rendered in every state, even a failed load. */
   const exit = onClose ? (
     <button type="button" className="btn btn-ghost" onClick={onClose}>
       Close
@@ -199,7 +171,6 @@ export function SessionPage({
     runs: feature.runs,
   });
 
-  // Newest first, as AgentSession reads them.
   const latestRun = feature.runs[0];
   const latestProfile = latestRun ? profiles.find((p) => p.id === latestRun.agentProfileId) : undefined;
 
@@ -233,21 +204,17 @@ export function SessionPage({
           </button>
         </div>
       )}
-      {/*
-        With committed changes this page reads like a pull request:
-        the diff on the left, the agent on the right, and any line can
-        be quoted straight into the conversation. On one column the
-        toggle above picks which of the two is on screen.
-      */}
+      {/* With committed changes: the diff on the left, the agent on the right,
+          and any line can be quoted into the conversation. On one column the
+          toggle picks one. */}
       <div className={hasDiff ? "session-body review-grid" : "session-body"} data-pane={hasDiff ? pane : undefined}>
         {hasDiff && changes && (
           <div className="review-diff">
             <span className="label">Changes</span>
             <DiffReview
               changes={changes}
-              // The chip and composer live in the conversation pane, so
-              // on one column a quote must also bring that pane back;
-              // otherwise the tap lands in a pane CSS has hidden.
+              // On one column a quote must also bring the conversation pane
+              // back.
               onQuote={(q) => {
                 setQuote(q);
                 setPane("chat");
@@ -260,8 +227,8 @@ export function SessionPage({
           featureId={feature.id}
           runs={feature.runs}
           profiles={profiles}
-          // A session's runs name the first stage only as bookkeeping,
-          // so its picker names the agent instead.
+          // A session's runs name the first stage only as bookkeeping, so its
+          // picker names the agent instead.
           {...(isSessionCard(feature) ? {} : { stages })}
           finished={finished}
           onChanged={() => void refresh()}

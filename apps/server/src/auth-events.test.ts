@@ -10,7 +10,6 @@ import {
 } from "./auth-events.js";
 import { recordingAnalytics } from "./test-analytics.js";
 
-/** A better-auth hook context, as the after hook sees one. */
 function hook(input: {
   path: string;
   params?: Record<string, unknown>;
@@ -88,13 +87,11 @@ test("a fault the server or its configuration caused reaches error tracking, gro
 });
 
 test("a sign up is counted by its user row, not by the session it may also have minted", () => {
-  // Without the verification gate a sign up signs the person in too.
-  // That session is not a second event: auth.ts reports the sign up
-  // from the database hook, where a hosted duplicate cannot pass for
-  // a real one.
+  // A sign up that also signs the person in is not a second event: auth.ts
+  // reports the sign up from the database hook.
   assert.equal(describeAuthEvent(hook({ path: "/sign-up/email", newSession: session, returned: { token: "t", user: session.user } })), null);
-  // A hosted deployment answers a duplicate exactly like a real sign
-  // up, on purpose, so the after hook sees nothing to count either.
+  // A hosted deployment answers a duplicate exactly like a real sign up, so
+  // the after hook counts nothing either.
   assert.equal(describeAuthEvent(hook({ path: "/sign-up/email", returned: { token: null, user: { id: "synthetic" } } })), null);
 
   const refusal = describeAuthEvent(hook({ path: "/sign-up/email", returned: refused("UNPROCESSABLE_ENTITY", 422, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") }));
@@ -110,8 +107,8 @@ test("a social start is a start, named for a configured provider only", () => {
   const started = describeAuthEvent(hook({ path: "/sign-in/social", body: { provider: "github", callbackURL: "/" }, returned: { url: "https://github.com/login/oauth/authorize?...", redirect: true } }));
   assert.deepEqual(started, { flow: "sign in", outcome: "started", properties: { method: "github", route: "/sign-in/social" } });
 
-  // The provider name is caller-supplied. One that is not configured
-  // must not become a property value of its own.
+  // The provider name is caller-supplied. An unconfigured one must not become
+  // a property value.
   const unknown = describeAuthEvent(hook({ path: "/sign-in/social", body: { provider: "evil-corp" }, returned: refused("NOT_FOUND", 404, "PROVIDER_NOT_FOUND") }));
   assert.equal(unknown?.properties.method, "unknown");
 
@@ -162,8 +159,8 @@ test("an OAuth callback that redirected with an error is a sign in failure, unde
 });
 
 test("the account-link flow shares the callback and is not a sign in", () => {
-  // Connecting GitHub from Settings: better-auth links and redirects
-  // back without minting a session.
+  // Connecting GitHub from Settings links and redirects back without minting
+  // a session.
   const linked = describeAuthEvent(hook({
     path: "/callback/:id",
     params: { id: "github" },
@@ -171,7 +168,6 @@ test("the account-link flow shares the callback and is not a sign in", () => {
     returned: redirected("/settings?tab=github&github=identity-connected"),
   }));
   assert.equal(linked, null);
-  // A refused link is not a failed sign in either.
   const refusedLink = describeAuthEvent(hook({
     path: "/callback/:id",
     params: { id: "github" },
@@ -179,7 +175,6 @@ test("the account-link flow shares the callback and is not a sign in", () => {
     returned: redirected("/settings?tab=github&github=identity-failed&error=account_already_linked_to_different_user"),
   }));
   assert.equal(refusedLink, null);
-  // Without a session in hand the same refusal is a failed sign in.
   const refusedSignIn = describeAuthEvent(hook({
     path: "/callback/:id",
     params: { id: "github" },
@@ -220,7 +215,6 @@ test("confirming an address and the device flow are sign ins; their protocol noi
 });
 
 test("sessions minted elsewhere, and every other route, are left alone", () => {
-  // A page load past the session's update age mints a fresh session.
   assert.equal(describeAuthEvent(hook({ path: "/get-session", newSession: session, returned: { session: {}, user: session.user } })), null);
   assert.equal(describeAuthEvent(hook({ path: "/organization/set-active", newSession: session, returned: {} })), null);
   assert.equal(describeAuthEvent(hook({ path: "/update-user", newSession: session, returned: {} })), null);

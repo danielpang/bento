@@ -1,7 +1,6 @@
-//! The Linear section of Settings: connect a workspace with an API key, decide which teams
-//! feed which projects, and pull issues in by hand. A failed status load stays distinct from
-//! "not connected", because a failed fetch shown as disconnected invites pasting a key that is
-//! already saved. Which projects sync, and in which direction, is set per project.
+//! The Linear section of Settings. A failed status load stays distinct from
+//! "not connected", so nobody pastes a key that is already saved. Which
+//! projects sync, and in which direction, is set per project.
 
 mod scenes;
 mod view;

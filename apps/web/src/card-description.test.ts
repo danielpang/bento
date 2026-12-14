@@ -2,17 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptionText, hasDescription, needsClamp } from "./card-description.js";
 
-/**
- * The two decisions the drawer's Description section makes: whether
- * there is a section at all, and whether it opens cut off.
- *
- * Both are about text nobody typed for this purpose. A description
- * arrives from the create dialog, from a Linear import (issue body plus
- * the issue URL), or from Slack ("Created from Slack: <permalink>"), so
- * blank, multi line and very long are all ordinary inputs. Getting the
- * first one wrong grows an empty bordered box on every title-only card,
- * which reads as a drawer that failed to load.
- */
+/** Descriptions arrive from the create dialog, Linear, or Slack. */
 
 const linearBody = `${"The chrome wraps below 720px and the tab row overlaps the title. ".repeat(20)}\n\nhttps://linear.app/acme/issue/ENG-441/rework-the-mobile-topbar`;
 

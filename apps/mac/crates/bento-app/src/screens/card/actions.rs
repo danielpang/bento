@@ -28,8 +28,8 @@ fn open(d: fn() -> Dialog) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, _: &mut Tx| s.card.dialog = Some(d())
 }
 
-/// Runs `work` against the server like any card action: the board refetches and the
-/// conversation reloads when it answers.
+/// Runs `work` like any card action: the board refetches and the conversation
+/// reloads when it answers.
 fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + Send + 'static) {
     let Some(feature) = s.card.feature.clone() else { return };
     s.busy = true;
@@ -40,8 +40,8 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
 }
 
 
-/// The most text buttons the bar holds before the rest move into the ⋯ menu: fewer in a narrow
-/// window, where the drawer is at its narrowest. The icons stay on the first line, at its end.
+/// The most text buttons the bar holds before the rest move into the menu.
+/// Fewer in a narrow window.
 fn bar_room(s: &State) -> usize {
     if s.narrow() { 2 } else { 3 }
 }
@@ -71,8 +71,8 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
             }
         }
     }
-    // Create PR and Run, each as a button and as the menu row it becomes when the bar is full.
-    // Running the stage's agent is how work starts, so it keeps its place longest.
+    // Create PR and Run, each as a button and as a menu row. Run keeps its
+    // place longest.
     let mut extra: Vec<(El, menu::Action)> = Vec::new();
     if s.card.feature.as_deref() == Some(&c.id)
         && let Some(pr) = pulls::create_pr_action(s, k)
@@ -126,8 +126,7 @@ fn stop_button(s: &State, k: &Kit) -> El {
         .key("stop")
 }
 
-/// What the ⋯ menu holds: the moves a person makes by hand, undoing the last run, and deleting
-/// the card last.
+/// The menu: manual moves, undoing the last run, and deleting the card last.
 fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let busy = s.busy;
     let finished = lane.kind == LaneKind::Completed;
@@ -146,9 +145,9 @@ fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     if !finished && s.card.latest_run().is_some_and(|r| r.checkpoint_id.is_some()) {
         more.push(menu::Action::new("rollback", "Undo this run", open(|| Dialog::Rollback)).disabled(busy));
     }
-    // An agent on the card does not block a delete: the dialog says so, and Delete ends the run
-    // first. After Stop, a live agent waits for the next message and its run stays active for
-    // that window, so blocking here left a stopped card undeletable for a minute and a half.
+    // An agent on the card does not block a delete: Delete ends the run
+    // first. A stopped live agent keeps its run active while it waits for a
+    // message.
     let blocked = if s.card.load_failed {
         Some("Reopen the card first. This cannot be done while its details are missing.")
     } else {
@@ -159,9 +158,9 @@ fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     more
 }
 
-/// Ends the card's active run, then deletes the card. The server refuses to delete a card with an
-/// active run, and cancelling marks the run cancelled before it answers. A run that ended on its
-/// own in between answers 409, which is what we wanted anyway.
+/// Ends the card's active run, then deletes the card, because the server
+/// refuses to delete a card with an active run. A run that ended meanwhile
+/// answers 409, which is fine.
 fn delete_card(c: &Client, feature: &str, active: Option<&str>) -> bento_client::Result<()> {
     if let Some(run) = active {
         match c.cancel_run(run) {
@@ -173,7 +172,6 @@ fn delete_card(c: &Client, feature: &str, active: Option<&str>) -> bento_client:
     c.delete_feature(feature)
 }
 
-/// What goes with the card, and what does not, in the console's words.
 pub fn delete_consequences(branch: Option<&str>, runs: &[CardRunRow], prs: &[u64]) -> String {
     let finished: Vec<&CardRunRow> = runs.iter().filter(|r| r.status.is_terminal() && r.role.as_deref() != Some("judge")).collect();
     let measured: Vec<f64> = finished.iter().filter_map(|r| r.cost_usd).collect();

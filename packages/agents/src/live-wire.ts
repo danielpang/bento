@@ -1,13 +1,6 @@
 import type { BuildCommandInput, LiveProtocol, LiveSession } from "./adapter.js";
 
-/**
- * The live session of one process, whichever shape its tool speaks.
- *
- * The executor and the live conversation only ever talk to this. A tool
- * that reads one line per message and answers nothing is wrapped into the
- * same four methods a JSON-RPC protocol implements, so neither caller
- * has to know which kind of process it is feeding.
- */
+/** The live session of one process, whichever shape its tool speaks. */
 export type LiveWire = LiveProtocol;
 
 const NOTHING: { write: string[] } = Object.freeze({ write: [] }) as { write: string[] };
@@ -25,12 +18,8 @@ export function openLiveWire(live: LiveSession, input: BuildCommandInput, how: {
 }
 
 /**
- * One line of a JSON-RPC 2.0 stream, sorted by what it asks of us.
- *
- * Codex's app-server omits the "jsonrpc" member and opencode's ACP
- * server sends it, so its presence decides nothing: an `id` with a
- * `method` is a request to answer, an `id` alone is the answer to one
- * of ours, and a `method` alone is a notification.
+ * Codex omits "jsonrpc" and opencode sends it. An `id` with a `method` is a
+ * request, an `id` alone an answer, a `method` alone a notification.
  */
 export type RpcLine =
   | { kind: "response"; id: string; result?: unknown; error?: { code?: number; message?: string } }
@@ -60,12 +49,8 @@ export function readRpcLine(line: string): RpcLine | null {
 }
 
 /**
- * Request ids and their pending answers, for one process.
- *
- * Ids carry a prefix fresh for every connection. A server that
- * reattaches to a running agent opens a new connection to a process
- * whose last life already used `1`, `2`, `3`, and a replayed answer to
- * one of those must not be taken for the answer to this life's request.
+ * Ids carry a prefix fresh per connection, so an answer replayed after a
+ * reattach is not taken for this connection's.
  */
 export class RpcCalls<Tag extends string> {
   // Unique, not secret: it only has to differ from the last connection's.
@@ -93,7 +78,6 @@ export class RpcCalls<Tag extends string> {
     return this.line({ id, error: { code, message } });
   }
 
-  /** What a response answers, taken off the pending list. Undefined for an id this connection never sent. */
   settle(id: string): Tag | undefined {
     const tag = this.pending.get(id);
     this.pending.delete(id);
@@ -105,5 +89,4 @@ export class RpcCalls<Tag extends string> {
   }
 }
 
-/** The JSON-RPC code for a method this side does not implement. */
 export const METHOD_NOT_FOUND = -32601;

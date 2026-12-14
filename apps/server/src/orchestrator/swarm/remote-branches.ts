@@ -14,49 +14,30 @@ import { refreshSwarmPullRequests } from "./complete.js";
 import { swarmBranchName, swarmTaskWorkspaceKey, swarmWorkspaceKey } from "./sandbox.js";
 
 /**
- * A swarm's branches leave their machines as soon as there is
- * something on them.
- *
- * Before this, a swarm's work existed only inside sandboxes until the
- * swarm finished: a worker's branch in the worker's machine, every
- * landed task in the swarm's. A swarm lost three landed tasks when its
- * machine was reaped, and nothing anywhere else held a copy. Now a
- * worker's branch is pushed to GitHub when its run ends, and after
- * every landing the swarm's branch is pushed, along with the landed
- * task's branch set to the swarm's head at that moment. That last push
- * is what makes stacked pull requests possible at the end: task N's
- * branch is exactly task N-1's plus task N.
- *
- * No pull request is opened here; that is a person's choice once the
- * swarm is done. A project with no GitHub connection or no remote is
- * left as it was.
+ * Pushes a swarm's branches to GitHub as work appears: a worker's branch when
+ * its run ends, and after every landing the swarm's branch plus the landed
+ * task's branch set to the swarm's head at that landing (so task N's branch
+ * is task N-1's plus task N). No pull request is opened here.
  */
 
-/** The queue every push of a swarm's branches goes through. */
 export const SWARM_PUSH_QUEUE = "swarm.push";
 
 export type SwarmPushJob =
-  /** A worker's (or a resolver's) run ended: push the task's branch as it is. */
+  /** A worker's or resolver's run ended: push the task's branch. */
   | { kind: "task"; taskId: string }
   /**
-   * The swarm's branch moved: push it, and when a task just landed, set
-   * that task's branch to the swarm's head at its landing.
+   * The swarm's branch moved: push it, and set a just-landed task's branch to
+   * the swarm's head.
    */
   | { kind: "swarm"; swarmId: string; landedTaskId?: string };
 
-/**
- * What a test puts in place of GitHub: a publisher of its own and a
- * bare repository on disk. Production passes nothing.
- */
+/** Test seam: a publisher and a bare repository in place of GitHub. */
 export interface PushOptions {
   publisher?: GitHubPublisher;
   remoteUrl?: (owner: string, repo: string) => string;
 }
 
-/**
- * The swarm's branch (or one task's) could not be put on GitHub, so its
- * machine is still the only copy of it.
- */
+/** The branch could not be put on GitHub, so its machine is still the only copy. */
 export class SwarmBranchNotSaved extends Error {
   constructor(id: string, reason: string, owner: "swarm" | "swarm task" = "swarm") {
     super(`${owner} ${id}'s branch is not on GitHub: ${reason}`);
@@ -66,7 +47,7 @@ export class SwarmBranchNotSaved extends Error {
 
 const pushWorkers = new WeakSet<object>();
 
-/** Started on first use, for the reason the landing worker is. */
+/** Started on first use, like the landing worker. */
 export async function ensureSwarmPushWorker(ctx: AppContext): Promise<void> {
   if (pushWorkers.has(ctx.boss)) return;
   pushWorkers.add(ctx.boss);
@@ -84,11 +65,7 @@ export async function ensureSwarmPushWorker(ctx: AppContext): Promise<void> {
   }
 }
 
-/**
- * Asks for a push. Retried with backoff, because GitHub and the
- * sandbox providers both have bad minutes, and a push that never
- * happens is a branch that exists in one place.
- */
+/** Retried with backoff. */
 export async function enqueueSwarmPush(ctx: AppContext, job: SwarmPushJob): Promise<void> {
   await ensureSwarmPushWorker(ctx);
   const key = job.kind === "task" ? `task:${job.taskId}` : `swarm:${job.swarmId}:${job.landedTaskId ?? "-"}`;
@@ -110,7 +87,6 @@ type TaskFlags = {
   landedHeads?: Record<string, string>;
 };
 
-/** A task's branch as its worker left it. */
 export async function pushTaskBranch(
   ctx: AppContext,
   taskId: string,
@@ -119,8 +95,8 @@ export async function pushTaskBranch(
   const [task] = await ctx.db.select().from(swarmTasks).where(eq(swarmTasks.id, taskId)).limit(1);
   if (!task) return;
   const flags = task.flags as TaskFlags;
-  // Landed: the swarm's push owns this branch now, set to the landed
-  // form. A retried push of the worker's form must not undo it.
+  // Landed: the swarm's push owns this branch now, and a retried push of the
+  // worker's form must not undo it.
   if (flags.landedHeads && Object.keys(flags.landedHeads).length > 0) return;
   const [swarm] = await ctx.db.select().from(swarms).where(eq(swarms.id, task.swarmId)).limit(1);
   if (!swarm) return;
@@ -135,8 +111,8 @@ export async function pushTaskBranch(
   const source = await branchSource(ctx, row, swarmTaskWorkspaceKey(swarm.id, task.id), () =>
     wakeSwarmSandbox(ctx, row!, swarm, task.agentProfileId ?? swarm.workerProfileId),
   );
-  // The machine is gone: whatever it held was pushed before it went,
-  // or the task is starting over and there is nothing of it to keep.
+  // The machine is gone: its branch was pushed before, or the task is
+  // starting over.
   if (!source) {
     if (options.required) throw new SwarmBranchNotSaved(task.id, "its machine cannot export the branch", "swarm task");
     return;
@@ -157,20 +133,11 @@ export async function pushTaskBranch(
 }
 
 /**
- * Pushes the swarm's branch from its machine, and returns only once
- * GitHub holds what the machine holds: the reap's precondition for
- * destroying it. A push job can lose the race with the reap, fail every
- * retry, or skip a project whose GitHub connection was removed, and
- * each of those used to leave the machine as the only copy of the work
- * when the reap destroyed it. Throws SwarmBranchNotSaved instead.
- *
- * A machine on a host driver is not asked: its checkout is the host's
- * worktree, which outlives the machine. One that is already gone has
- * nothing left to save.
- *
- * The push is skipped when GitHub already contains the machine's
- * commit. A notes commit on top of that commit is a different sha, and
- * pushing another one is what the lease rejects as stale info.
+ * Pushes the swarm's branch from its machine and returns only once GitHub
+ * holds it, which is the reap's precondition; throws SwarmBranchNotSaved
+ * otherwise. A host driver's checkout outlives the machine and is not asked.
+ * Skipped when GitHub already contains the machine's commit, since another
+ * notes commit is what the lease rejects.
  */
 export async function saveSwarmBranch(ctx: AppContext, swarmId: string, options: PushOptions = {}): Promise<void> {
   const [swarm] = await ctx.db.select().from(swarms).where(eq(swarms.id, swarmId)).limit(1);
@@ -188,16 +155,8 @@ export async function saveSwarmBranch(ctx: AppContext, swarmId: string, options:
 }
 
 /**
- * The same promise for one leaf's machine: returns only once GitHub
- * holds what the worker's machine holds, so the machine can go.
- *
- * Nothing to save, and so no push, when the leaf's work is somewhere
- * else already or never existed: a leaf that landed is on the swarm's
- * branch, which the swarm's own reap saves; a machine no worker or
- * resolver ever started an agent in (a judge's, or one whose checkout
- * failed) holds no branch of its own; and a
- * machine on a host driver is the host's worktree, which the reap
- * checks against the repository itself before it removes anything.
+ * The same for one leaf's machine. Nothing to save for a landed leaf, a
+ * machine no worker or resolver started an agent in, or a host driver.
  */
 export async function saveSwarmTaskBranch(ctx: AppContext, taskId: string, options: PushOptions = {}): Promise<void> {
   const [task] = await ctx.db.select().from(swarmTasks).where(eq(swarmTasks.id, taskId)).limit(1);
@@ -214,9 +173,8 @@ export async function saveSwarmTaskBranch(ctx: AppContext, taskId: string, optio
     if (err instanceof SandboxDriverUnavailable) return;
     throw err;
   }
-  // An agent that never started (its checkout failed, its machine
-  // never came up) committed nothing, and a machine with no checkout
-  // cannot export one: requiring a push there would keep it forever.
+  // An agent that never started committed nothing, and requiring a push would
+  // keep the machine forever.
   const [worked] = await ctx.db
     .select({ id: agentRuns.id })
     .from(agentRuns)
@@ -238,7 +196,6 @@ export async function saveSwarmTaskBranch(ctx: AppContext, taskId: string, optio
   }
 }
 
-/** The swarm's branch, and the branch of the task that just landed on it. */
 export async function pushSwarmBranch(
   ctx: AppContext,
   swarmId: string,
@@ -268,10 +225,10 @@ export async function pushSwarmBranch(
 
   const repoRows = await projectRepositories(ctx, swarm.projectId);
   if (options.required) requireRemotes(repoRows, swarm.id, "swarm");
-  // One export per repository, shared by both pushes below.
   const exports = new Map<string, ReturnType<NonNullable<PublishableRepository["exportBundle"]>>>();
   const swarmBranch = swarm.branchName ?? swarmBranchName(swarm.slug);
-  // The landed task's commit is inside the swarm's branch, so one export serves both pushes.
+  // The landed task's commit is inside the swarm's branch, so one export
+  // serves both pushes.
   const shared = (repo: (typeof repoRows)[number]): PublishableRepository => {
     const base = publishable(ctx, repo, source, swarmBranch);
     if (!base.exportBundle) return base;
@@ -295,8 +252,7 @@ export async function pushSwarmBranch(
       repositories: repoRows.map(shared),
       lease: async (repo) => swarm.pushedHeads?.[repo.repoUrl] ?? null,
       record: (repo, headSha) => recordPushedHead(ctx.db, { swarmId: swarm.id }, repo.repoUrl, headSha),
-      // The reap only needs the commit to be on GitHub. A normal push
-      // still updates the branch, notes commit included.
+      // The reap only needs the commit to be on GitHub.
       skipIfHeadContained: options.required === true,
       ...(options.remoteUrl ? { remoteUrl: options.remoteUrl } : {}),
     })
@@ -324,11 +280,8 @@ export async function pushSwarmBranch(
 }
 
 /**
- * A branch Bento pushed, read back from GitHub, per repository: what a
- * machine that is gone is rebuilt from. The swarm's own machine is made
- * again on its branch from these, and a worker whose swarm machine is
- * gone starts from them rather than from the base branch. Empty when
- * there is no GitHub connection or nothing was ever pushed.
+ * A branch Bento pushed, read back from GitHub per repository, to rebuild a
+ * machine that is gone. Empty with no GitHub connection or nothing pushed.
  */
 export async function remoteBranchBundles(
   ctx: AppContext,
@@ -366,10 +319,8 @@ export async function remoteBranchBundles(
 }
 
 /**
- * Where a branch is read from: the machine, through its driver, when
- * the checkouts live in one (woken first if it is hibernated), or the
- * host worktree when they live on this host. Null when the machine
- * that held it is gone.
+ * The machine (woken first if hibernated) on a clone driver, the host
+ * worktree otherwise. Null when the machine is gone.
  */
 async function branchSource(
   ctx: AppContext,
@@ -412,7 +363,6 @@ async function projectRepositories(ctx: AppContext, projectId: string) {
   return ctx.db.select().from(repositories).where(eq(repositories.projectId, projectId)).orderBy(asc(repositories.position));
 }
 
-/** A branch that must reach GitHub cannot from a repository with no GitHub remote. */
 function requireRemotes(
   repoRows: (typeof repositories.$inferSelect)[],
   id: string,
@@ -424,7 +374,7 @@ function requireRemotes(
   }
 }
 
-/** A push that failed is thrown, so the queue tries it again and error tracking hears of it. */
+/** Thrown, so the queue retries and error tracking hears of it. */
 function failLoudly(failures: { name: string; reason: string }[], what: string): void {
   if (failures.length === 0) return;
   throw new Error(`could not push the branches of ${what}: ${failures.map((f) => `${f.name}: ${f.reason}`).join("; ")}`);

@@ -60,12 +60,9 @@ export interface RunnerOptions {
 }
 
 /**
- * Executes agent runs that a server is holding for this machine.
- *
- * This is the middle deployment option: the board, history, and team live
- * on the server, while agents run here in local containers against local
- * checkouts. Built-in provider credentials stay on this machine. A custom
- * provider key saved in Bento is delivered only with its claimed run.
+ * Executes runs a server holds for this machine. Built-in provider
+ * credentials stay here; a custom provider key arrives only with its claimed
+ * run.
  */
 class AuthError extends Error {
   constructor(readonly status: number) {
@@ -107,8 +104,8 @@ export class LocalRunner {
           continue;
         }
       } catch (err) {
-        // Retrying a 401 every 3 seconds cannot fix a missing login;
-        // say the fix and slow way down so the message stays readable.
+        // Retrying a 401 every 3 seconds cannot fix a missing login: say the
+        // fix and slow down.
         if (err instanceof AuthError) {
           this.options.onStatus(
             `Signed out (${err.status}). Run: bento login --server ${this.options.baseUrl}  (retrying every 60s)`,
@@ -169,9 +166,8 @@ export class LocalRunner {
 
     let handle: SandboxHandle;
     let workdir: string;
-    // How long the driver alone took, told to the server with the
-    // first batch of events so this run's sandbox wait is counted
-    // like a server-executed one.
+    // How long the driver alone took, sent with the first batch of events so
+    // the sandbox wait is counted like a server run's.
     let provisionStarted = performance.now();
     let provisionMs = 0;
     try {
@@ -187,12 +183,8 @@ export class LocalRunner {
       }
       const branch = feature.branchName ?? `feature/${feature.id.slice(0, 8)}`;
       /**
-       * The new branch starts at origin/<base>, and this machine's
-       * checkout only knows what it last fetched: without this the
-       * "fresh start off the base branch" would be cut from a base
-       * that predates the merge that caused it. Best effort, because a
-       * checkout that cannot fetch is still a checkout the run can
-       * work in.
+       * Fetch first, so the new branch is cut from a current origin/<base>.
+       * Best effort.
        */
       if (feature.startFromBase) {
         for (const repo of repositories) {
@@ -216,11 +208,8 @@ export class LocalRunner {
         workspaceKey: feature.id,
         hostWorkspacePath: this.worktrees.workspacePath(feature.id),
         /**
-         * A worktree's .git is a file naming the source repository's
-         * .git directory, and commits write there too. Without these
-         * the agent can edit files but git cannot even report status,
-         * so nothing it does can be committed or handed to the next
-         * stage.
+         * A worktree's .git is a file naming the source repository's .git
+         * directory, where commits are written, so both are mounted.
          */
         mounts:
           this.driver.provider === "docker"
@@ -255,13 +244,9 @@ export class LocalRunner {
       ...(run.role ? { role: run.role } : {}),
     });
 
-    // Built-in provider credentials come from this machine. Custom
-    // provider credentials arrive with the claimed run from Bento.
-    // Same names the server forwards: requiredEnvFor replaces requiredEnv,
-    // so a Codex OpenRouter run does not also pick up OPENAI_API_KEY here.
-    // A run on Ollama is given Ollama's credentials only, as on the server,
-    // with the same loopback rewrite for a Docker sandbox and the same
-    // refusal to start Ollama Cloud without a key.
+    // Built-in credentials come from this machine; custom ones arrive with
+    // the run. requiredEnvFor replaces requiredEnv, and an Ollama run gets
+    // only Ollama's credentials, as on the server.
     if (onOllama) {
       credentials = ollamaCredentialsOnly(credentials);
       if (credentials.OLLAMA_BASE_URL) {
@@ -290,8 +275,8 @@ export class LocalRunner {
     };
     const argv = adapter.buildCommand(commandInput);
 
-    // Files the tool reads settings from, written before every run
-    // because the sandbox outlives it.
+    // Settings files are written before every run, because the sandbox
+    // outlives it.
     for (const file of adapter.files?.(commandInput) ?? []) {
       // No sandbox: the agent's home is this machine's.
       if (this.driver.provider === "local-process" && isSandboxHomePath(file.path)) {
@@ -306,13 +291,13 @@ export class LocalRunner {
     }
 
     // The adapter's own variables go under the credentials: pool's model
-    // travels this way, since `pool exec` has no flag for it, and an
-    // exported base URL still wins over the default.
+    // travels this way (`pool exec` has no flag for it), and an exported base
+    // URL still wins over the default.
     const env: Record<string, string> = { ...(adapter.env?.(commandInput) ?? {}), ...credentials, ...(claimed.customProvider?.env ?? {}) };
 
     let pending: AgentEvent[] = [];
-    // The sandbox travels with the first batch only: the server reads
-    // it when the run turns from starting to running, which is once.
+    // The sandbox travels with the first batch only: the server reads it
+    // once, as the run turns from starting to running.
     let sandboxReported = false;
 
     const flush = async () => {
@@ -329,8 +314,8 @@ export class LocalRunner {
             },
           };
       sandboxReported = true;
-      // Losing transcript events silently would leave the board showing
-      // a run that never spoke, so failures are retried and then logged.
+      // Lost transcript events would show a run that never spoke, so failures
+      // are retried and then logged.
       await this.postWithRetry(`/api/runner/runs/${run.id}/events`, {
         runnerId: this.options.runnerId,
         events: batch,
@@ -364,8 +349,8 @@ export class LocalRunner {
     runId: string,
     result: { ok: boolean; sessionId?: string; costUsd?: number; numTurns?: number; error?: string; exitCode?: number },
   ): Promise<void> {
-    // A lost completion strands the run until the server reaps it, so
-    // this retries harder than an event batch does.
+    // A lost completion strands the run until the server reaps it, so this
+    // retries harder than an event batch.
     const ok = await this.postWithRetry(`/api/runner/runs/${runId}/complete`, {
       runnerId: this.options.runnerId,
       ...result,
@@ -388,7 +373,6 @@ export class LocalRunner {
         // The server rejecting us will not improve by asking again.
         if (res.status >= 400 && res.status < 500) return false;
       } catch {
-        // Network failure; fall through to the backoff.
       }
       await sleep(500 * 2 ** attempt);
     }
@@ -396,10 +380,7 @@ export class LocalRunner {
   }
 }
 
-/**
- * The server builds the stage prompt without knowing this machine's
- * paths, so the layout is appended here.
- */
+/** The server does not know this machine's paths, so the layout is appended. */
 function withRepositories(stagePrompt: string, repos: { name: string; mountPath: string }[]): string {
   if (repos.length === 0) return stagePrompt;
   const layout =

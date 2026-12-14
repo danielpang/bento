@@ -6,11 +6,8 @@ import type { BusWirePayload, EventBus } from "./events.js";
 const CHANNEL = "bento_bus";
 
 /**
- * NOTIFY rejects payloads near 8000 bytes. Only deltas can grow past
- * that (a huge pasted fragment), and a delta is loss-tolerant by
- * contract: the persisted message follows, and the client's offset
- * check tears down a draft with a hole in it rather than rendering
- * it. So an oversized delta is dropped, not split.
+ * NOTIFY rejects payloads near 8000 bytes. Only a delta can grow past that,
+ * and a delta is loss-tolerant, so an oversized one is dropped, not split.
  */
 const MAX_PAYLOAD_BYTES = 7500;
 
@@ -21,10 +18,8 @@ export interface PgBusOptions {
   /** For the dedicated LISTEN connection. */
   connectionString: string;
   /**
-   * Resolves a replicated run event's payload from run_events. The
-   * row is persisted before the emit that produced the notification,
-   * so a miss means the run was deleted in between, and the event is
-   * dropped with it.
+   * Loads a replicated run event's payload from run_events. The row is
+   * persisted before the emit, so a miss means the run was deleted.
    */
   loadRunEvent: (runId: string, seq: number) => Promise<RecordedRunEvent | null>;
 }
@@ -34,15 +29,10 @@ export interface PgBus {
 }
 
 /**
- * Replicates the in-process EventBus across server processes with
- * Postgres LISTEN/NOTIFY, so an SSE viewer on one machine sees a run
- * executing on another. Durability comes from run_events, not from
- * here: notifications carry coordinates for persisted events and the
- * payload itself only for ephemeral, loss-tolerant ones.
- *
- * Each process tags what it publishes with a boot-scoped origin id
- * and drops its own notifications on receipt (local delivery already
- * happened at emit), which also makes republication loops impossible.
+ * Replicates the in-process EventBus across processes with LISTEN/NOTIFY.
+ * Durability comes from run_events: notifications carry coordinates, and
+ * payloads only for ephemeral events. Each process drops its own
+ * notifications by origin id.
  */
 export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
   const { bus, pool, connectionString, loadRunEvent } = options;
@@ -51,29 +41,23 @@ export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
   let client: pg.Client | null = null;
   let reconnectTimer: NodeJS.Timeout | null = null;
   /**
-   * Notifications are handled strictly in arrival order. Dispatch is
-   * async (a run_event fetches its payload), and two fetches racing
-   * can resolve out of order; the stream's seq guard would then
-   * discard the earlier event as stale and the viewer would lose it
-   * until a resync that only fires on connection loss.
+   * Handled strictly in arrival order: dispatch is async, and an event that
+   * resolved late would be discarded as stale by the stream's seq guard.
    */
   let dispatchChain: Promise<void> = Promise.resolve();
 
   bus.setPublisher((payload: BusWirePayload) => {
     const body = JSON.stringify({ origin, ...payload });
-    // Bytes, not code units: NOTIFY's limit is a byte count, and a
-    // multibyte delta can double its length on the wire.
+    // Bytes, not code units: NOTIFY's limit is a byte count.
     if (Buffer.byteLength(body) > MAX_PAYLOAD_BYTES) {
       if (payload.kind === "run_delta") return;
-      // Nothing else should ever get here: run events travel as
-      // coordinates and the rest is small by construction.
+      // Nothing else should get here: run events travel as coordinates.
       console.error(`pg bus: dropping oversized ${payload.kind} notification (${body.length} bytes)`);
       return;
     }
-    // Fire and forget: the emit paths have already persisted their
-    // event and must not fail after the fact. A lost notification
-    // degrades to the pre-replication behaviour for remote viewers,
-    // and the resync on reconnect is the recovery for outages.
+    // Fire and forget: the emit paths have already persisted their event and
+    // must not fail afterwards. The resync on reconnect recovers a lost
+    // notification.
     pool.query("select pg_notify($1, $2)", [CHANNEL, body]).catch((err) => {
       console.error("pg bus: publish failed:", err);
     });
@@ -97,16 +81,15 @@ export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
         return;
       }
       case "run_delta":
-        // Delivered even with no listener: the draft bookkeeping is
-        // what serves a viewer who subscribes here mid message.
+        // Delivered even with no listener: a viewer may subscribe mid
+        // message.
         bus.deliverRunDelta(message.runId, message.delta);
         return;
       case "run_done":
         bus.deliverRunDone(message.runId, message.status);
         return;
       case "run_turn":
-        // Delivered even with no listener, like a delta: the last state
-        // is what a viewer subscribing here later starts from.
+        // Delivered even with no listener: a later viewer starts from it.
         bus.deliverRunTurn(message.runId, message.state);
         return;
       case "run_control":
@@ -117,8 +100,8 @@ export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
         bus.deliverBoardEvent(message.event);
         return;
       case "grant_changed":
-        // From the database's triggers (origin "database"), so every
-        // process, the one whose write fired them included, hears it.
+        // From the database's triggers, so every process hears it, the writer
+        // too.
         bus.deliverGrantChanged(message.runId);
         return;
     }
@@ -144,9 +127,8 @@ export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
           console.error("pg bus: dispatch failed:", err);
         });
     });
-    // A dead LISTEN connection makes this process deaf, not fine:
-    // reconnect, and then tell local streams to re-query what they
-    // may have missed while the ear was down.
+    // A dead LISTEN connection makes this process deaf: reconnect, then tell
+    // local streams to re-query what they may have missed.
     const onLost = (err?: Error) => {
       if (err) console.error("pg bus: listen connection lost:", err.message);
       next.removeAllListeners();
@@ -171,8 +153,7 @@ export async function attachPgBus(options: PgBusOptions): Promise<PgBus> {
     }, delay);
   };
 
-  // The first connect is awaited so a boot with an unreachable
-  // database fails loudly instead of serving deaf.
+  // Awaited, so a boot with an unreachable database fails loudly.
   await connect(0);
 
   return {

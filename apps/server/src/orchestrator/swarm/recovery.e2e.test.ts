@@ -40,14 +40,7 @@ import {
   tickAllLiveSwarms,
 } from "./coordinator.js";
 
-/**
- * What a restart does to a swarm.
- *
- * A deploy drops the server's stream while the row still says running.
- * Durable sandboxes let the next server reattach and settle the same
- * run. When a sandbox cannot return the run, recovery closes it so the
- * swarm's reconciler can decide what to do next.
- */
+/** What a restart does to a swarm: reattach and settle the run, or close it. */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_recovery_test";
 const testUrl = adminUrl.replace(/\/[^/]+$/, `/${testDbName}`);
@@ -126,8 +119,8 @@ beforeEach(async () => {
   workers.length = 0;
   stopped.length = 0;
   emitted.length = 0;
-  // The worker registry is keyed by the boss, and this file has one:
-  // clear it so each test sees a process that has not started it.
+  // The worker registry is keyed by the boss, and this file has one: cleared
+  // so each test sees a process that has not started it.
   await stopSwarmTickWorker(ctx);
   stopped.length = 0;
 });
@@ -214,7 +207,6 @@ test("a swarm run a restart cut off before its agent started is not billed, and 
   assert.equal(infraFailureReason(closed!.error)?.id, "restart-before-agent", "so the coordinator restarts it like any sandbox failure");
 });
 
-/** A server run that started `minutesAgo`, with these transcript lines, each that long ago too. */
 async function stalledRun(
   swarmId: string,
   minutesAgo: number,
@@ -255,11 +247,8 @@ const system = (text: string) => ({ type: "message", role: "system", text });
 
 test("a run that stalled before its agent started is closed, and its swarm is told", async () => {
   /**
-   * The shape that found this: a planner whose sandbox answered every
-   * provisioning step, then never answered the agent start. pg-boss
-   * expired its job, the retry rightly did nothing, and the row said
-   * running for the whole run timeout while holding the swarm's one
-   * planner slot.
+   * A planner whose sandbox never answered the agent start: pg-boss expired
+   * the job, and the row held the planner slot for the whole run timeout.
    */
   const swarm = await makeSwarm();
   const stalled = await stalledRun(swarm.id, 46, [
@@ -316,10 +305,8 @@ test("a run whose agent has spoken, or that is not yet stalled, is left alone", 
 
 test("a text-mode agent that was launched is working, and a person's prompt is not the agent speaking", async () => {
   /**
-   * dsh prints nothing until it exits, so its launch line is the last
-   * line for as long as it works; agentStartedAt says it was exec'd. And the executor opens a stage run's
-   * transcript with the person's prompt as a user line, which says
-   * nothing about whether the agent ever started.
+   * dsh prints nothing until it exits, so agentStartedAt says it was exec'd.
+   * The prompt written as a user line does not count as the agent starting.
    */
   const DSH = "33333333-3333-3333-3333-333333333333";
   await pool.query(
@@ -505,16 +492,7 @@ test("every swarm still working gets one tick at boot", async () => {
   }
 });
 
-/**
- * What an idle deployment pays for swarms.
- *
- * The tick worker polls every two seconds, which is the pace a person
- * watching a board needs and a pure waste on a deployment that has
- * never started a swarm. Most have not, and pg-boss has no push, so an
- * always-registered worker is a query every two seconds forever on
- * every install, which is the shape of cost this codebase has been
- * billed for before.
- */
+/** pg-boss has no push: an idle deployment must not poll for swarm ticks. */
 test("a deployment with nothing in flight registers no tick worker", async () => {
   for (const status of ["paused", "done", "failed", "cancelled", "draft"] as const) await makeSwarm(status);
 
@@ -556,15 +534,8 @@ test("the worker stops once the last swarm settles", async () => {
 });
 
 /**
- * The window between deciding to stop and having stopped.
- *
- * Starting the worker and stopping it are two steps each: mark the
- * boss, then talk to pg-boss. A tick that arrived in between saw a
- * mark that no longer had a worker behind it, or registered one the
- * stop then took away, and either way the job sat in the queue until
- * something else started a swarm. Driven rather than argued about: the
- * stop is held open, a tick is enqueued into the gap, and the order
- * the boss was actually called in is the assertion.
+ * A tick enqueued between the stop's two steps (mark the boss, then pg-boss)
+ * must not be stranded. Asserted on the order the boss was called in.
  */
 test("a tick enqueued while the worker is stopping waits for the stop rather than racing it", async () => {
   const calls: string[] = [];
@@ -612,11 +583,7 @@ test("a tick enqueued while the worker is stopping waits for the stop rather tha
   );
 });
 
-/**
- * And the same window from the other side: the worker's own handler
- * asks whether anything is left before it stops, so the question is
- * asked in the turn that does the stopping rather than before it.
- */
+/** The worker's handler checks for live swarms in the turn that stops it. */
 test("a worker does not stop while a swarm is still live", async () => {
   const swarm = await makeSwarm("running");
   await enqueueSwarmTick(ctx, swarm.id);
@@ -628,11 +595,7 @@ test("a worker does not stop while a swarm is still live", async () => {
   assert.deepEqual(stopped, ["swarm.tick"]);
 });
 
-/**
- * A queued row is only a run once a job carries it. One whose job was
- * lost waited for the next boot, and a swarm whose planner or worker it
- * was waited with it.
- */
+/** A queued row whose job was lost is sent again. */
 test("a run left queued with its job lost is sent again, and a run just queued is not", async () => {
   const swarm = await makeSwarm();
   const [stranded] = await db
@@ -665,7 +628,6 @@ test("a run left queued with its job lost is sent again, and a run just queued i
   );
 });
 
-/** A cancel is a terminal path too, and not every caller of it settles. */
 test("a swarm run that is cancelled ticks its swarm", async () => {
   const swarm = await makeSwarm();
   const [run] = await db
@@ -680,15 +642,10 @@ test("a swarm run that is cancelled ticks its swarm", async () => {
   );
 });
 
-/**
- * Closing an interrupted run reads its subject, and a subject that
- * could not be read used to end the path there: the run closed and the
- * swarm never heard.
- */
+/** A subject that cannot be read must not stop the swarm from hearing. */
 test("an interrupted run whose subject cannot be read still ticks its swarm", async () => {
   const swarm = await makeSwarm();
-  // A run describeRunSubject refuses: its agent has since moved to
-  // another organization than its swarm's.
+  // describeRunSubject refuses it: its agent moved to another organization.
   await pool.query(
     `insert into identity.organization (id,name,slug) values ('org-elsewhere','E','org-elsewhere') on conflict do nothing`,
   );
@@ -708,7 +665,6 @@ test("an interrupted run whose subject cannot be read still ticks its swarm", as
   );
 });
 
-/** A Docker-shaped driver whose machines are up unless named here. */
 function machineDriver(stopped: Set<string>, unreachable = new Set<string>()): SandboxDriver {
   const driver = new LocalProcessDriver() as unknown as SandboxDriver & { provider: string };
   driver.provider = "docker";
@@ -736,11 +692,7 @@ async function runInMachine(swarmId: string, externalId: string, quietMinutes: n
 }
 
 test("a quiet run whose machine stopped is closed, and its swarm is told", async () => {
-  /**
-   * The shape that found this: OrbStack's VM froze and restarted under a
-   * held planner, the container exited, and the run said running for
-   * fifteen hours while three workers' reports waited for it.
-   */
+  /** The machine under a held planner stopped: the run must not stay "running". */
   const swarm = await makeSwarm();
   const dead = await runInMachine(swarm.id, "bento-sbx-dead", 20);
   const controller = new AbortController();
@@ -785,11 +737,9 @@ test("a run whose machine is up, is unreachable, or spoke recently is left alone
 });
 
 /**
- * A planner is one conversation: each planner run resumes the session
- * the one before it left, whichever door starts it, so a wake is the
- * next message rather than a cold start with the opening prompt. Only
- * for the same agent, on a tool whose session record can be looked for
- * in the machine first, and never a session a run already failed to open.
+ * A planner run resumes the previous one's session: same agent only, on a
+ * tool whose session record can be checked, and never a session that failed
+ * to open.
  */
 test("a planner run continues the session of the planner run before it", async () => {
   const CLAUDE = "66666666-6666-6666-6666-666666666666";

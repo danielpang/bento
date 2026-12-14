@@ -11,7 +11,10 @@ export interface DraftAttachment {
 }
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
-/** Finder and terminals quote or backslash-escape dropped filenames. This never evaluates shell input. */
+/**
+ * Finder and terminals quote or backslash-escape dropped filenames. Never
+ * evaluates shell input.
+ */
 export function pastedPaths(text: string): string[] | null {
   const words: string[] = [];
   let word = "",

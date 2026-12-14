@@ -34,8 +34,9 @@ export async function acquireSandboxUsage(ctx: AppContext, sandboxId: string, pu
 }
 
 export async function renewSandboxUsage(ctx: AppContext, id: string): Promise<boolean> {
-  // Lock in the same order as acquisition/cleanup. A statement snapshot taken
-  // before a lock wait must not renew a claim that expired during that wait.
+  // Lock in the same order as acquisition and cleanup. A statement snapshot
+  // taken before a lock wait must not renew a claim that expired during the
+  // wait.
   return ctx.db.transaction(async (tx) => {
     const [lease] = await tx.select().from(sandboxUsageLeases).where(eq(sandboxUsageLeases.id, id));
     if (!lease) return false;
@@ -103,8 +104,8 @@ export async function withSandboxUsage<T>(ctx: AppContext, sandboxId: string, pu
 export function usingSandboxDriver(ctx: AppContext, driver: SandboxDriver, sandboxId: string): SandboxDriver {
   const signals = (opts: ExecOptions | undefined, signal: AbortSignal): ExecOptions => {
     const combined = opts?.signal ? AbortSignal.any([opts.signal, signal]) : signal;
-    // Cancellation may arrive while acquiring the lease. Some drivers listen
-    // only for future abort events, so never start them with an aborted signal.
+    // Some drivers listen only for future abort events, so never start one
+    // with an already aborted signal.
     combined.throwIfAborted();
     return { ...opts, signal: combined };
   };
@@ -129,9 +130,9 @@ export function usingSandboxDriver(ctx: AppContext, driver: SandboxDriver, sandb
           const stream = await target.attach!(handle, argv, signals(opts, lease.signal));
           if (!stream) { await lease.release(); return null; }
           const iterator = stream[Symbol.asyncIterator]();
-          // An attach is already live before its first next(). A generator's
-          // finally does not run when return() precedes next(), and consumers
-          // may stop on an exit chunk without asking for a final done result.
+          // An attach is live before its first next(). A generator's finally
+          // does not run when return() precedes next(), and consumers may
+          // stop on an exit chunk without asking for done.
           const close = async () => {
             try { await iterator.return?.(); }
             finally { await lease.release(); }

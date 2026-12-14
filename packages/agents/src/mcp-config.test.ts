@@ -49,7 +49,6 @@ test("cursor writes the global mcp.json under the sandbox home", () => {
   assert.equal(files[0]!.path, "~/.cursor/mcp.json");
   const parsed = JSON.parse(files[0]!.content) as { mcpServers: Record<string, { url: string }> };
   assert.equal(parsed.mcpServers.docs!.url, servers[0]!.url);
-  // Cursor autoruns MCP tools with the sandbox flags, so no extra argv.
   assert.equal(cursorAdapter.mcp!.extraArgs, undefined);
 });
 

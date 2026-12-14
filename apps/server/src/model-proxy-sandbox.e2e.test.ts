@@ -50,59 +50,12 @@ import { modelProxyCacheFor, modelProxyRoutes, resetRefusalReports } from "./rou
 import { SecretBox } from "./secrets.js";
 
 /**
- * Bento's model proxy, called from inside a real sandbox.
- *
- * model-proxy.e2e.test.ts proves the route on loopback, and
- * model-proxy-cli.e2e.test.ts the real CLIs on this machine. Neither
- * sends a request from where an agent actually is: a Fly Sprite or a
- * Modal sandbox, across the internet, through whatever network that
- * machine was given. This does. The proxy runs here, with a real
- * database, the organization's keys stored encrypted as in production,
- * and the run tokens minted by the real proxyModelCredentials path; the
- * sandbox gets exactly the environment that path built, and curl in the
- * sandbox makes every call. The provider is a stand-in on this machine's
- * loopback, which the proxy reaches by pointing each vendor's default
- * upstream at it (the way the local e2e does; a saved base URL would be
- * refused by safeFetch as a private address in multi mode, which is
- * right). So only the proxy is public, and only for as long as this
- * process runs.
- *
- * Reachability. A sprite or a Modal box cannot reach a GitHub runner, so
- * the proxy is put behind a Cloudflare quick tunnel: `cloudflared tunnel
- * --url` against the proxy's local port, which needs no account and
- * prints a public https address. The process serving it mounts the
- * model proxy and one readiness route, nothing else of Bento's. The
- * tunnel is this process's child and ends with it (and the runner ends
- * every process with the job). To use a tunnel you started yourself,
- * set BENTO_PROXY_E2E_PUBLIC_URL to its address and point it at
- * BENTO_PROXY_E2E_PORT (4499 by default). cloudflared is found as
- * BENTO_CLOUDFLARED or on PATH. The tunnel's address becomes
- * BENTO_MCP_GATEWAY_URL, so the sandbox's base URLs and the Modal
- * allowlist are built from it by Bento's own code.
- *
- * Three suites, one case list:
- *
- *   local   always on, part of `pnpm test`. The "sandbox" is the local
- *           process driver running the same shell script against the
- *           proxy on loopback, so the case list and its assertions run
- *           on every push.
- *   sprite  BENTO_PROXY_SPRITE_E2E=1 and SPRITES_TOKEN. Sprites cannot
- *           restrict egress (a locked network never goes to one), so the
- *           network allowlist is not checked there.
- *   modal   BENTO_PROXY_MODAL_E2E=1, MODAL_TOKEN_ID and
- *           MODAL_TOKEN_SECRET. The box is provisioned with the
- *           restricted network modalNetworkForProject computes for a
- *           locked team with one allowed site, so every proxy call also
- *           proves the gateway is on the list, and the box is then shown
- *           to reach the allowed site and not the proxied provider's own
- *           host or a host nobody listed.
- *
- * Each remote suite also drives Claude Code, as installed by the
- * toolchain, through the proxy for one turn against the stand-in.
- *
- * One machine per suite, the smallest size, reused for every case, and
- * destroyed in the test's own teardown; the workflow deletes it by name
- * afterwards for a job that was cancelled first. See
+ * Bento's model proxy, called by curl from inside a real sandbox. Suites:
+ * local (always on), sprite (BENTO_PROXY_SPRITE_E2E=1, SPRITES_TOKEN), modal
+ * (BENTO_PROXY_MODAL_E2E=1, MODAL_TOKEN_ID, MODAL_TOKEN_SECRET, under a
+ * restricted network). Remote suites reach the proxy through a Cloudflare
+ * quick tunnel (BENTO_CLOUDFLARED or PATH), or one you started:
+ * BENTO_PROXY_E2E_PUBLIC_URL pointed at BENTO_PROXY_E2E_PORT. See
  * .github/workflows/model-proxy-e2e.yml.
  */
 
@@ -124,9 +77,8 @@ const modalSkip = !process.env.BENTO_PROXY_MODAL_E2E
     : false;
 
 /**
- * The machines' names, derived from the run the way the workflow
- * derives them, so its cleanup step can delete a machine whose test was
- * killed. Pinned by the test at the bottom of this file.
+ * Machine names as the workflow derives them, so its cleanup can delete a
+ * machine whose test was killed. Pinned by the last test in this file.
  */
 const runTag = process.env.GITHUB_RUN_ID
   ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? "1"}`
@@ -146,14 +98,10 @@ const KEYS = {
   OPENAI_API_KEY: "sk-openai-org-key-proxy-sandbox",
   GEMINI_API_KEY: "AIza-org-key-proxy-sandbox",
 } as const;
-/** The site the locked team allowed itself (#286), as a wildcard. */
+/** The site the locked team allowed itself, as a wildcard. */
 const ALLOWED_SITE = "*.wikipedia.org";
 const ALLOWED_SITE_URL = "https://www.wikipedia.org/";
-/**
- * Public hosts the restricted box must not reach: the proxied provider's
- * own host, which is off the list because the proxy carries its key, and
- * a host nobody listed.
- */
+/** Public hosts the restricted box must not reach. */
 const UNLISTED_URLS = ["https://api.anthropic.com/v1/models", "https://example.com/"];
 
 let ctx: AppContext;
@@ -166,7 +114,7 @@ let featureId = "";
 let stageId = "";
 let profileId = "";
 const readyNonce = randomBytes(12).toString("hex");
-/** Every proxied provider's default upstream, before it was pointed at the stand-in. */
+/** Each provider's default upstream, saved before pointing it at the stand-in. */
 const vendorUpstreams = new Map<ModelProxyRoute, string>();
 
 interface ProviderCall {
@@ -175,7 +123,6 @@ interface ProviderCall {
   url: string;
   headers: IncomingHttpHeaders;
 }
-/** What the stand-in provider was sent. */
 const providerCalls: ProviderCall[] = [];
 /** The endpoints the proxy refused a live token, from its reports to error tracking. */
 const refusalReports: Record<string, unknown>[] = [];
@@ -192,8 +139,7 @@ before(async () => {
   const db = createDb(pool);
   const userId = await ensureLocalUser(db);
   const env = loadEnv({ BENTO_MODE: "local", DATABASE_URL: testUrl, BENTO_SANDBOX_DRIVER: "local-process" } as NodeJS.ProcessEnv);
-  // The substitution is multi mode's (local mode hands a sandbox its
-  // keys), and this context serves nothing else.
+  // The substitution happens only in multi mode.
   env.BENTO_MODE = "multi";
   ctx = {
     env,
@@ -214,9 +160,8 @@ before(async () => {
     },
     async shutdown() {},
   };
-  // Replicated through Postgres as in production: the database's
-  // announcement of a run's end (migration 0068) is what evicts the
-  // proxy's cached grant.
+  // Replicated through Postgres as in production: the database's announcement
+  // of a run's end (migration 0068) evicts the proxy's cached grant.
   pgBus = await attachPgBus({ bus: ctx.bus, pool, connectionString: testUrl, loadRunEvent: async () => null });
 
   provider = createServer(async (req, res) => {
@@ -237,8 +182,8 @@ before(async () => {
     (entry.proxy as { upstream: string }).upstream = `${providerUrl}/vendor/${entry.proxy.segment}`;
   }
 
-  // The proxy and a readiness route, and nothing else of Bento's: this
-  // is what the tunnel makes public.
+  // Only the proxy and a readiness route: this is what the tunnel makes
+  // public.
   const app = new Hono();
   app.get("/proxy-e2e/ready", (c) => c.text(readyNonce));
   app.route("/api/model-proxy", modelProxyRoutes(ctx));
@@ -260,7 +205,6 @@ before(async () => {
   featureId = feature!.id;
   stageId = stage!.id;
   profileId = profile!.id;
-  // A locked team that allowed itself one site.
   await db.insert(organizationPolicies).values({ organizationId: ORG, restrictNetwork: true, allowedHosts: [ALLOWED_SITE] });
   for (const [name, value] of Object.entries(KEYS)) {
     await db.insert(secrets).values({ ownerId: userId, organizationId: ORG, name, ciphertext: ctx.secretBox.encrypt(value), hint: "" });
@@ -318,8 +262,7 @@ function anthropicReply(res: ServerResponse, request: { stream?: boolean; model?
   res.end();
 }
 
-// ---------------------------------------------------------------------------
-// Reaching the proxy from outside
+// Reaching the proxy from outside.
 
 let tunnel: ChildProcess | undefined;
 let publicUrl: Promise<string> | undefined;
@@ -343,8 +286,7 @@ function publicProxyUrl(): Promise<string> {
 
 async function openQuickTunnel(): Promise<string> {
   const bin = process.env.BENTO_CLOUDFLARED || "cloudflared";
-  // http2 rather than the QUIC default: TCP to the edge, which every
-  // runner allows.
+  // http2, not the QUIC default: TCP to the edge, which every runner allows.
   const child = spawn(bin, ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", proxyLocalUrl], {
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -354,8 +296,8 @@ async function openQuickTunnel(): Promise<string> {
     const timer = setTimeout(() => reject(new Error(`cloudflared opened no quick tunnel within 90s:\n${log.slice(-2000)}`)), 90_000);
     const read = (chunk: Buffer) => {
       log = (log + chunk.toString()).slice(-20_000);
-      // The banner names the tunnel; api.trycloudflare.com is the
-      // service it asks, which an error line can name too.
+      // Skips api.trycloudflare.com, the service the tunnel asks, which an
+      // error line can name too.
       const found = log.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
       if (found) {
         clearTimeout(timer);
@@ -375,12 +317,12 @@ async function openQuickTunnel(): Promise<string> {
   });
 }
 
-/** Waits until the public address answers with this process's nonce, so it is this proxy and not an edge error page. */
+/** Waits for this process's nonce at the public address, not an edge error page. */
 async function reachable(url: string): Promise<void> {
   const deadline = Date.now() + 120_000;
   let last = "";
-  // A quick tunnel's name can take a few seconds to resolve, and a
-  // lookup made too early may be cached as missing.
+  // A quick tunnel's name can take seconds to resolve, and an early lookup
+  // may be cached as missing.
   await new Promise((resolve) => setTimeout(resolve, 5_000));
   while (Date.now() < deadline) {
     try {
@@ -396,11 +338,9 @@ async function reachable(url: string): Promise<void> {
   assert.fail(`the proxy never answered at its public address (${last})`);
 }
 
-// ---------------------------------------------------------------------------
-// Run tokens, made the way a multi mode run makes them
+// Run tokens, made the way a multi mode run makes them.
 
 interface Fixture {
-  /** The sandbox's environment: what proxyModelCredentials gave each run, plus the tokens the refusals need. */
   env: Record<string, string>;
   /** Every credential the provider must never see. */
   tokens: string[];
@@ -440,9 +380,9 @@ async function mintFixture(gatewayBase: string, driver: SandboxDriver): Promise<
     assert.ok(out.grantToken, `no token was minted: ${notes.join(" ")}`);
     return { runId, env: out.env, token: out.grantToken };
   };
-  // Claude Code's run, from the organization's secrets exactly as the
-  // executor resolves them; then a run on a tool that proxies OpenAI
-  // and Gemini, for the bearer and query parameter styles.
+  // Claude Code's run, resolved as the executor does, then a run on a tool
+  // that proxies OpenAI and Gemini, for the bearer and query parameter
+  // styles.
   const resolved = await resolveAgentEnv(ctx, ORG, claudeCodeAdapter, MODEL, driver);
   assert.deepEqual(resolved.env, { ANTHROPIC_API_KEY: KEYS.ANTHROPIC_API_KEY });
   const claude = await viaProxy(claudeCodeAdapter, resolved.env);
@@ -468,23 +408,19 @@ async function mintFixture(gatewayBase: string, driver: SandboxDriver): Promise<
 }
 
 /**
- * On Actions, the tokens are masked in the job's log. Nothing here
- * prints one; this is for an assertion that would. Only for the remote
- * suites, run with the spec reporter: under TAP the line would be
- * printed as a comment and the command never read.
+ * Masks the tokens in the Actions log. Remote suites only, under the spec
+ * reporter: TAP prints the command as a comment.
  */
 function maskInActions(values: readonly string[]) {
   if (!process.env.GITHUB_ACTIONS) return;
   for (const value of values) console.log(`::add-mask::${value}`);
 }
 
-// ---------------------------------------------------------------------------
-// The case list
+// The case list.
 
 /**
- * One curl from inside the sandbox. `url` and `headers` are written
- * inside double quotes, so `$NAME` is the sandbox's own variable (the
- * tokens never appear in the script); `body` inside single quotes.
+ * One curl from inside the sandbox. `url` and `headers` are double quoted, so
+ * `$NAME` expands in the sandbox and no token appears in the script.
  */
 interface SandboxRequest {
   id: string;
@@ -497,7 +433,6 @@ interface SandboxRequest {
 }
 
 interface CurlResult {
-  /** curl's own exit code. */
   rc: number;
   /** The HTTP status, or 000 when no response came back. */
   status: string;
@@ -638,10 +573,8 @@ const DOUBLE_QUOTE_SAFE = /^[^"`\\]*$/;
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
- * One shell script for a batch: each request's id, curl's exit code,
- * the status, and the body and curl's error (base64), one line apiece.
- * A batch is one exec, which is what keeps a remote machine's round
- * trips to a handful.
+ * One shell script, and one exec, per batch: id, curl exit code, status, and
+ * base64 body and error per request.
  */
 function curlScript(requests: readonly SandboxRequest[]): string {
   const lines = ["d=$(mktemp -d)"];
@@ -695,20 +628,17 @@ function parseCurlOutput(stdout: string): Map<string, CurlResult> {
   return results;
 }
 
-/** Where a suite runs its requests. */
 interface Target {
   label: string;
   driver: SandboxDriver;
   handle: SandboxHandle;
   /** How the sandbox reaches the proxy: loopback here, the tunnel for a real machine. */
   gatewayBase: string;
-  /** Variables of the sandbox itself, under the run's. */
   baseEnv?: Record<string, string>;
   /** A real machine: its tokens are masked, and Claude Code takes a turn in it. */
   remote: boolean;
 }
 
-/** Runs a batch inside the sandbox, through the driver's own exec. */
 async function inSandbox(target: Target, requests: readonly SandboxRequest[], env: Record<string, string>): Promise<Map<string, CurlResult>> {
   const result = await collectExec(
     target.driver.exec(target.handle, ["sh", "-c", curlScript(requests)], {
@@ -812,7 +742,6 @@ function assertModalNetwork(network: Awaited<ReturnType<typeof computedModalNetw
   );
 }
 
-/** The whole case list, run from inside one sandbox. */
 async function proxySuite(t: TestContext, target: Target) {
   let fixture!: Fixture;
   await t.test("the sandbox's environment is the token and the proxy's address, built by proxyModelCredentials", async () => {
@@ -888,7 +817,6 @@ async function claudeTurn(t: TestContext, target: Target, suite: Awaited<ReturnT
     const credentials = suite.claudeEnv();
     const input: BuildCommandInput = { prompt: "Say hello.", model: MODEL, cwd: target.handle.workdir, credentials };
     const argv = claudeCodeAdapter.buildCommand(input);
-    // As mergeAgentExecEnv layers it: the tool's own variables, then the credentials.
     const env = { ...(claudeCodeAdapter.env?.(input) ?? {}), ...credentials };
     providerCalls.length = 0;
     refusalReports.length = 0;
@@ -912,8 +840,7 @@ async function claudeTurn(t: TestContext, target: Target, suite: Awaited<ReturnT
   });
 }
 
-// ---------------------------------------------------------------------------
-// The suites
+// The suites.
 
 test("from a local stand-in sandbox, the case list and the allowlist Bento computes", { timeout: 2 * 60_000 }, async (t) => {
   const driver = new LocalProcessDriver();
@@ -957,9 +884,8 @@ test("from a real Fly Sprite", { skip: spriteSkip, timeout: 35 * 60_000 }, async
   });
   const target: Target = { label: "sprite", driver, handle, gatewayBase, remote: true };
   const suite = await proxySuite(t, target);
-  // No network allowlist here: a sprite cannot restrict egress, so a
-  // locked team's runs never go to one (provisionWorkspace sends them
-  // straight to Modal). The Modal suite checks the allowlist.
+  // No network allowlist here: a sprite cannot restrict egress, so a locked
+  // team's runs never go to one.
   await claudeTurn(t, target, suite);
 });
 
@@ -994,8 +920,8 @@ test("from a real Modal sandbox on the restricted network Bento computes", { ski
     },
   });
   const target: Target = { label: "modal", driver, handle, gatewayBase, remote: true };
-  // Every call in here goes out through the restricted network, so the
-  // case list also proves the gateway is on it.
+  // Every call goes out through the restricted network, which also proves the
+  // gateway is on the list.
   const suite = await proxySuite(t, target);
 
   await t.test("the restricted network reaches the allowed site, and neither the proxied provider's host nor a host nobody listed", async () => {

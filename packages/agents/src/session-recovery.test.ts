@@ -5,10 +5,8 @@ import { claudeCodeAdapter } from "./claude-code.js";
 import { opencodeAdapter } from "./opencode.js";
 
 /**
- * The fixtures mirror the real formats, verified by hand: `opencode
- * export` output from opencode 1.18, and ~/.claude/projects session
- * files from claude 2.x. A format drift breaks these tests before it
- * silently breaks recovery.
+ * Fixtures mirror real formats: `opencode export` from opencode 1.18 and
+ * claude 2.x session files.
  */
 
 const opencodeExport = JSON.stringify({
@@ -44,17 +42,12 @@ test("opencode recovery reads assistant text parts out of an export", () => {
     "user turns, step markers, and tool parts stay out",
   );
 
-  // A message with one text part is named by its message id alone: a
-  // live (ACP) session never learns part ids, and the message id is
-  // exact when there is only one part.
   const first = held[0]!;
   const ids = recovery.persistedIds({ type: "message", role: "assistant", text: first.text, raw: first.raw });
   assert.deepEqual(ids, ["msg_a1"]);
 
-  // Round trip: `opencode run` persists the part id and message id on
-  // every "text" line, and every id of the recovered message is among
-  // them, so a later recovery sees it as already delivered (the rule
-  // isPersisted applies: all of an event's ids, not any).
+  // Every id of the recovered message is among the streamed line's, so
+  // isPersisted (all ids, not any) sees it as delivered.
   const streamed: AgentEvent = {
     type: "message",
     role: "assistant",
@@ -131,7 +124,6 @@ test("claude-code recovery reads its session file and groups by message id", () 
   const ids = recovery.persistedIds({ type: "message", role: "assistant", text: held[0]!.text, raw: held[0]!.raw });
   assert.deepEqual(ids, ["msg_A"], "recovered messages carry the API message id");
 
-  // The live stream's persisted shape carries the same id.
   const streamed: AgentEvent = {
     type: "message",
     role: "assistant",
@@ -143,12 +135,7 @@ test("claude-code recovery reads its session file and groups by message id", () 
   assert.deepEqual(recovery.persistedIds({ type: "message", role: "user", text: "hi" }), [], "user lines have no recovery identity");
 });
 
-/**
- * A reattaching server drops what the sandbox replays by these ids, so
- * tool lines need an identity too, and one that cannot collide with
- * the text that shares their message or with the result that answers
- * them.
- */
+/** Tool lines need ids that cannot collide with their message's text or their result. */
 test("claude-code tool events carry the tool call id in their own namespaces", () => {
   const recovery = claudeCodeAdapter.sessionRecovery!;
   const message = { id: "msg_A", role: "assistant" };

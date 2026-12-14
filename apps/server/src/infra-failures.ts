@@ -1,18 +1,9 @@
 import { SANDBOX_CAPACITY_MESSAGE } from "@bento/core";
 /**
- * Failures of the machinery rather than the work, recognised from the
- * sentence a run record opens with: a machine that never ran the agent,
- * one that stopped under it, or a restart of this server before it ran.
- * The swarm coordinator reads this to decide whether a run deserves
- * another try without the planner hearing about it, and node messages
- * read it to decide whether a run ever heard what it was handed.
- *
- * Billing does not read this list. Whether a run is billed is decided
- * where its failure is caught, from what threw (run-fault.ts), so a new
- * row here changes what is restarted, never what is charged.
- *
- * Matches inspect only the first error line. Later lines are command
- * output and must not decide anything.
+ * Failures of the machinery, recognised from how a run record opens. The
+ * swarm coordinator reads this to decide on a restart. Billing does not (see
+ * run-fault.ts). Matches inspect only the first error line: later lines are
+ * command output.
  */
 export type InfraFailureMatch =
   | { kind: "prefix"; text: string }
@@ -27,59 +18,44 @@ export type InfraFailureReason = {
 };
 
 /**
- * How a run record opens when the sandbox never ran the agent: the
- * connection that starts the CLI was refused and stayed refused (or
- * the command could not be staged), or the machine was gone. The
- * executor writes the sentence and the rules below read it, so they
- * share the opening words. Two sentences because the advice differs:
- * a refused start is worth another try on the same machine, a missing
- * machine needs a new one.
+ * How a run record opens when the sandbox never ran the agent. Two sentences:
+ * a refused start is worth a retry on the same machine, a missing machine
+ * needs a new one. The executor writes them and the rules below match them.
  */
 export const SANDBOX_REFUSED_AGENT_PREFIX = "The sandbox did not accept the command that starts the agent";
 export const SANDBOX_GONE_AGENT_PREFIX = "The sandbox for this run no longer exists";
 /**
- * How a run record opens when its sandbox stopped answering before the
- * agent was launched, and reapStalledRuns closed it. Written by the
- * reaper and read by the rule below, like the two above.
+ * How a run record opens when the sandbox stopped answering before the agent
+ * launched and reapStalledRuns closed it.
  */
 export const SANDBOX_STALLED_AGENT_PREFIX = "The sandbox stopped responding before the agent started";
 /**
- * How a run record opens when an agent from an earlier run of the same
- * task was still running in the task's machine and could not be
- * stopped, so this run's agent was never started beside it.
+ * How a run record opens when an earlier agent of the same task was still
+ * running in the machine and could not be stopped.
  */
 /**
- * How a run record opens when a restart of this server ended it before
- * its agent was exec'd. Nothing ran in the machine, and the restart was
- * Bento's own, so it is neither billed nor the work's failure: the
- * coordinator starts a swarm's run again the way it does any run whose
- * sandbox failed first.
+ * How a run record opens when a restart of this server ended it before its
+ * agent was exec'd. Not billed, and a swarm's run is started again.
  */
 export const RESTART_BEFORE_AGENT_PREFIX = "Bento restarted before the agent started";
 /**
  * How a run record opens when the machine stopped while the agent was
- * working (a Docker VM that restarted, a sprite or box that went away).
- * The provider failed, not the agent, so it is not billed, and a swarm
- * starts the run again the way it does after any sandbox failure.
+ * working. Not billed, and a swarm starts the run again.
  */
 export const SANDBOX_STOPPED_AGENT_PREFIX = "The sandbox stopped while the agent was running";
 export const PREVIOUS_AGENT_RUNNING_PREFIX =
   "An agent from an earlier run of this task is still running in its sandbox and could not be stopped";
 /**
- * How a run record opens when the sandbox never answered the question
- * of whether an earlier agent was still in the machine. Distinct from
- * an agent that was seen and would not stop: the listing itself hung,
- * which is the sandbox, and another try is worth making.
+ * How a run record opens when the sandbox never answered whether an earlier
+ * agent was still in the machine. The listing hung, so a retry is worthwhile.
  */
 export const SANDBOX_SESSION_LIST_PREFIX =
   "The sandbox did not answer when asked which agents were still running";
 
 /**
- * How a run record reads when the swarm's machine was lost with tasks
- * already landed on its branch, and GitHub has no copy to make it
- * again from. The run is refused before any machine is made, because a
- * fresh clone would be a branch without that work, and nothing after
- * it could tell.
+ * How a run record reads when the swarm's machine was lost with tasks landed
+ * on its branch and GitHub has no copy. Refused before any machine is made,
+ * because a fresh clone would lack that work.
  */
 export const SWARM_BRANCH_LOST_MESSAGE =
   "The swarm's branch was lost with its sandbox and is not on GitHub, so its landed tasks cannot be restored. Start the swarm again.";

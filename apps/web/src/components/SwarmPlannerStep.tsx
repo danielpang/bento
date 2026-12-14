@@ -39,8 +39,7 @@ export function SwarmPlannerStep({
       <div className="swarm-planner-step-head">
         <span className="swarm-planner-step-kicker">Planner agent</span>
         <span className="status">
-          {/* The orb while the agent is in its sandbox; a dot for every
-              other state, including the wait for a run slot. */}
+          {/* The orb while the agent is in its sandbox; a dot for every other state. */}
           {run.status === "running"
             ? <AgentOrb label="Planner working" />
             : <span className="dot" data-state={run.status === "failed" ? "failed" : active ? "running" : run.status === "cancelled" ? "idle" : "succeeded"} />}

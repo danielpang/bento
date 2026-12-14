@@ -8,27 +8,10 @@ import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
 import { mintRunGrant, revokeRunGrant, setRunGrantServers } from "../mcp/grants.js";
 
 /**
- * Attaches the organization's MCP servers to one run.
- *
- * The whole point of the gateway is that this function puts no real
- * credential in the sandbox: it mints a run-scoped token, writes each
- * harness's config pointing every server at the gateway with that
- * token, and returns the argv the CLI needs. The gateway attaches the
- * real credential upstream, and the token dies when the run settles.
- *
- * A worker path, so it reads on the owner pool and filters
- * organization_id by hand, the way resolveAgentEnv does. Nothing here
- * ever fails the run: a server that cannot be attached is left out with
- * a line in the transcript.
- *
- * One of the servers is Bento itself (see mcp/bento-tools.ts), which
- * has no row, no upstream and no credential: it is how the agent
- * working a card can file the parts of a task too large for one
- * branch. It rides the same grant as everything else, so a harness
- * with no MCP support, an organization that restricts sandbox network
- * access on a driver other than Modal, and the local-process driver
- * each run without it, which is the same limitation their MCP servers
- * already have.
+ * Attaches the organization's MCP servers, and Bento's own
+ * (mcp/bento-tools.ts), to one run. No real credential enters the sandbox: a
+ * run-scoped token points each config at the gateway. A worker path, so
+ * organization_id is filtered by hand. Nothing here fails the run.
  */
 
 const EXEC_TIMEOUT_MS = 30_000;
@@ -52,26 +35,15 @@ export interface PrepareRunMcpInput {
   /** Absolute container paths mounted read-only, from agentAuthMounts. */
   mountedConfigPaths: string[];
   /**
-   * Bento's own servers, served in process by the gateway.
-   *
-   * They travel the same path as the team's: the same grant, the same
-   * token, the same config file, the same rate limit. What is different
-   * is that there is no row to enable and no credential to attach, so
-   * they are not filtered by either, and a run that gets one gets it
-   * whatever the organization's registry holds.
-   *
-   * Decided by the caller: a fresh run is given the set its board can
-   * have, and a resumed run is given exactly what its grant says its
-   * first life had.
+   * Bento's own servers, on the same grant. No row or credential filters
+   * them. A resumed run gets exactly what its grant says its first life had.
    */
   ownServers?: { id: string; slug: string }[];
   /** Copied onto the grant, so the swarm tools can check it per call. */
   swarmId?: string | null;
   /**
-   * The token of the grant this run already holds, when its model keys
-   * are proxied (see model-proxy-env.ts). The sandbox's environment
-   * carries it in place of each key, so the servers join that grant
-   * rather than minting a second token that would replace it.
+   * The grant token the run already holds when its keys are proxied. A second
+   * mint would replace it.
    */
   grantToken?: string | null;
   say: (text: string) => Promise<void>;
@@ -84,14 +56,12 @@ export async function prepareRunMcp(
   const none = { extraArgs: [] as string[], cardTools: false, env: {} };
   const capability = input.adapter.mcp;
   const own = input.ownServers ?? [];
-  // Whether this run has any server to attach at all: Bento's own, team
-  // servers, plus the acting member's. Decides only whether a skip is
+  // Whether this run has any server to attach. Decides only whether a skip is
   // worth a note.
   const hasServers = async () =>
     own.length > 0 || (await hasEnabledServers(ctx, input.organizationId, input.actingUserId));
   if (!capability) {
-    // No note for tools nobody expected to support MCP, only when there
-    // actually are servers this tool will silently lack.
+    // A note only when there are servers this tool will lack.
     if (await hasServers()) {
       await input.say(
         `${input.adapter.cli} does not support remote MCP servers yet, so this organization's MCP servers are not attached to this run.`,
@@ -99,15 +69,12 @@ export async function prepareRunMcp(
     }
     return none;
   }
-  // A local process agent is the person's own CLI with their own MCP
-  // config, which an attached config would overwrite, so nothing is
-  // attached. Nothing is said either: Bento's own card tools count as
-  // servers, so the note opened every local run's transcript and told
-  // nobody anything they could act on.
+  // A local process agent is the person's own CLI with its own MCP config,
+  // which an attached config would overwrite. Nothing is attached and nothing
+  // is said.
   if (input.driver.provider === "local-process") return none;
-  // A locked Modal sandbox has the gateway on its allowlist, so its
-  // servers attach as usual. Any other locked network (Docker's, named
-  // by the operator) is not known to reach the gateway.
+  // A locked Modal sandbox has the gateway on its allowlist. Any other locked
+  // network is not known to reach it.
   if (input.restrictNetwork && input.driver.provider !== "modal") {
     if (await hasServers()) {
       await input.say(
@@ -127,9 +94,9 @@ export async function prepareRunMcp(
     return none;
   }
 
-  // Writing a config into a path mounted read-only from the host would
-  // fail the exec; skip the adapter rather than half-attach. Mounts
-  // exist only in Docker, so `~` resolves against its home.
+  // Writing a config into a path mounted read-only from the host would fail
+  // the exec, so skip the adapter. Mounts exist only in Docker, so `~`
+  // resolves against its home.
   const renderPaths = capability.renderConfig([]).map((f) => resolveSandboxPath(f.path, CONTAINER_HOME));
   const collision = renderPaths.find((path) => input.mountedConfigPaths.some((m) => pathWithin(path, m)));
   if (collision) {
@@ -141,9 +108,8 @@ export async function prepareRunMcp(
     return none;
   }
 
-  // The run draws from the team registry plus the acting member's own
-  // personal servers. An auto-started run has no acting member, so it
-  // gets team servers only.
+  // Team registry plus the acting member's personal servers. An auto-started
+  // run has no acting member and gets team servers only.
   const servers = await ctx.db
     .select()
     .from(mcpServers)
@@ -157,8 +123,8 @@ export async function prepareRunMcp(
       ),
     );
   if (servers.length === 0 && own.length === 0) {
-    // Overwrite any config a previous run left in this (per-feature,
-    // reused) sandbox, so a removed server does not linger.
+    // Overwrite any config a previous run left in this reused sandbox, so a
+    // removed server does not linger.
     await writeConfigs(input.driver, input.handle, capability.renderConfig([]));
     return none;
   }
@@ -166,10 +132,8 @@ export async function prepareRunMcp(
   const attached: McpRemoteServer[] = [];
   const attachedIds: string[] = [];
 
-  // A personal slug may equal a team slug, and one slug is one tool
-  // name to the harness. The team's server wins: the registry is what
-  // admins govern, and a member's runs saying so in the transcript
-  // beats their config silently shadowing it.
+  // One slug is one tool name to the harness. A team server wins over a
+  // personal one with the same slug, and the transcript says so.
   const teamSlugs = new Set(servers.filter((s) => !s.userId).map((s) => s.slug));
   for (const server of servers) {
     if (server.userId && teamSlugs.has(server.slug)) {
@@ -183,9 +147,8 @@ export async function prepareRunMcp(
       if (usable.note) await input.say(usable.note);
       continue;
     }
-    // An sse-transport server is reached at the gateway's /sse endpoint,
-    // where the endpoint event and message path live; a streamable-HTTP
-    // server is reached at the base path.
+    // An sse-transport server is reached at the gateway's /sse endpoint, a
+    // streamable-HTTP server at the base path.
     const gatewayPath =
       server.transport === "sse"
         ? `${gatewayBase}/api/mcp-gateway/${server.id}/sse`
@@ -200,14 +163,8 @@ export async function prepareRunMcp(
   }
 
   /**
-   * Bento's own servers, which win their slug outright.
-   *
-   * A team server sharing the name of a Bento tool would mean a call
-   * meant for the board (the planner's create_task, a card's split)
-   * reached somebody's own endpoint, which is worse than the
-   * personal-shadows-team case the rule above covers: the agent would
-   * still believe it had changed the board. The team's server is
-   * dropped with a line, rather than silently shadowed.
+   * Bento's own servers win their slug: a team server with the same name is
+   * dropped with a line.
    */
   for (const server of own) {
     const clash = attached.findIndex((s) => s.slug === server.slug);
@@ -227,11 +184,9 @@ export async function prepareRunMcp(
     attachedIds.push(server.id);
   }
 
-  // No server attached (all per-user with no credential, say): clear any
-  // stale config and mint no grant. The resume path keys the MCP flags
-  // off a live grant, so minting one here would make a resumed run add
-  // --mcp-config that the first run never had, and the session would
-  // diverge.
+  // No server attached: clear any stale config and mint no grant. The resume
+  // path keys the MCP flags off a live grant, so a grant here would make a
+  // resumed run add --mcp-config the first run never had.
   if (attached.length === 0) {
     await writeConfigs(input.driver, input.handle, capability.renderConfig([]));
     return none;
@@ -255,10 +210,9 @@ export async function prepareRunMcp(
     server.headers.Authorization = `Bearer ${token}`;
   }
 
-  // If the config could not be written, the agent has no file to read, so
-  // do not hand it the flags. Revoke the grant so a resume does not try
-  // to reattach MCP either; a grant the model proxy also rides only
-  // drops its servers, because revoking it would take the model too.
+  // No config file means no flags. Revoke the grant so a resume does not
+  // reattach MCP either. A grant the model proxy also rides only drops its
+  // servers, because revoking it would take the model too.
   const written = await writeConfigs(input.driver, input.handle, capability.renderConfig(attached));
   if (!written) {
     if (input.grantToken) await setRunGrantServers(ctx, input.runId, []);
@@ -275,7 +229,6 @@ export async function prepareRunMcp(
   };
 }
 
-/** Whether this run has any enabled server: the team's, plus the acting member's own. */
 async function hasEnabledServers(
   ctx: AppContext,
   organizationId: string | null,
@@ -306,16 +259,14 @@ async function credentialUsable(
 ): Promise<CredentialCheck> {
   if (server.authType === "none") return { ok: true };
 
-  // A personal server's credential is always its owner's own row, and
-  // the query above only returns personal servers owned by the acting
-  // user, so the per-user branch covers both shapes.
+  // The query above returns only personal servers owned by the acting user,
+  // so the per-user branch covers both shapes.
   const perUser =
     server.userId !== null || (server.authType === "oauth" && server.credentialScope === "user");
   if (perUser) {
     if (!actingUserId) {
-      // Auto-started runs (a gate evaluator, a judge) have no person to
-      // act as, so a per-user server cannot be attached. Silent: no user
-      // is present to read a note or act on it.
+      // An auto-started run has no person to act as, so a per-user server
+      // cannot be attached. Silent: nobody is there to read a note.
       return { ok: false, note: null };
     }
     const [row] = await ctx.db
@@ -343,23 +294,18 @@ async function credentialUsable(
   return { ok: true };
 }
 
-/** Writes each config file into the sandbox. Returns false if any write failed. */
 async function writeConfigs(
   driver: SandboxDriver,
   handle: SandboxHandle,
   files: { path: string; content: string }[],
 ): Promise<boolean> {
   for (const file of files) {
-    // Shared writer: `~` expands in the sandbox (/home/sprite on a
-    // sprite). The token rides argv, never env, which the sprite
-    // driver leaks into the exec URL.
+    // `~` expands in the sandbox. The token rides argv, never env, which the
+    // sprite driver leaks into the exec URL.
     const argv = writeFileCommand(file);
-    // exec throws before it yields when the sandbox cannot be addressed
-    // at all (the sprites info endpoint answering "sprite not found"
-    // was that throw). Left uncaught, it escaped prepareRunMcp, skipped
-    // finishRun, and left the run stuck in "starting". A config that
-    // cannot be written is the same outcome as a non-zero exit: this
-    // run goes on without MCP.
+    // exec throws before it yields when the sandbox cannot be addressed at
+    // all. Caught, so the run goes on without MCP instead of sticking in
+    // "starting".
     let result: { exitCode: number; stderr: string };
     try {
       result = await collectExec(driver.exec(handle, argv, { timeoutMs: EXEC_TIMEOUT_MS }));
@@ -376,13 +322,9 @@ async function writeConfigs(
 }
 
 /**
- * The gateway base a sandbox writes into its config, and the base of the
- * model proxy's addresses. A Docker sandbox reaches the host loopback as
- * host.docker.internal, so a localhost base is rewritten to it; an agent
- * running as a local process is on the host already, so loopback is
- * what it should use; an explicit BENTO_MCP_GATEWAY_URL is always
- * honored as given. Returns null when the resolved base is one the
- * sandbox cannot reach (a sprite on a loopback base).
+ * The gateway base a sandbox writes into its config. Docker rewrites
+ * localhost to host.docker.internal, and BENTO_MCP_GATEWAY_URL is honored as
+ * given. Null when the sandbox cannot reach it (a sprite on loopback).
  */
 export function resolveGatewayBase(ctx: AppContext, driver: SandboxDriver): string | null {
   const base = (ctx.env.BENTO_MCP_GATEWAY_URL ?? ctx.env.BETTER_AUTH_URL).replace(/\/$/, "");
@@ -399,8 +341,8 @@ export function resolveGatewayBase(ctx: AppContext, driver: SandboxDriver): stri
     return base.replace(/\/\/(localhost|127\.0\.0\.1|\[::1\])/, "//host.docker.internal");
   }
   if (driver.provider === "local-process") return base;
-  // A sprite (or any remote sandbox) cannot reach the server's own
-  // loopback; the caller turns this into a transcript note.
+  // A remote sandbox cannot reach the server's loopback. The caller turns
+  // this into a transcript note.
   return null;
 }
 
@@ -408,7 +350,6 @@ function orgFilter(organizationId: string | null) {
   return organizationId ? eq(mcpServers.organizationId, organizationId) : isNull(mcpServers.organizationId);
 }
 
-/** True when `path` is `mount` itself or sits under it. */
 function pathWithin(path: string, mount: string): boolean {
   const norm = (p: string) => p.replace(/\/+$/, "");
   return norm(path) === norm(mount) || norm(path).startsWith(`${norm(mount)}/`);

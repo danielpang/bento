@@ -55,12 +55,7 @@ test("a value this app did not write is ignored", () => {
   assert.equal(b.values.has("bento:board-stages:q"), false, "nonsense is never written");
 });
 
-/**
- * A skeleton draws at most the default board's five columns. A
- * pipeline with more stages than fit loads as the default shape; only
- * a shorter one draws fewer. The real count is still stored, so a
- * pipeline that shrinks back is drawn at its own width again.
- */
+/** A longer pipeline loads as the default shape, but its real count is stored. */
 test("a pipeline too long for five columns loads as the default shape", () => {
   assert.equal(MAX_SKELETON_LANES, 5);
   const b = browser();
@@ -109,10 +104,7 @@ test("loading a board's pipeline remembers its stage count, and a failed load re
   assert.equal(b.values.has("bento:board-stages:down"), false);
 });
 
-/**
- * The Settings page imports a pipeline without refreshing a board, so
- * the import itself has to leave the new count behind.
- */
+/** Settings imports without refreshing a board, so the import stores the count. */
 test("importing a pipeline file remembers the imported stage count", async () => {
   const b = browser();
   rememberStageCount("p", 3, b);

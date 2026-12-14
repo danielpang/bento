@@ -16,13 +16,8 @@ import type { Entitlements } from "../context.js";
 import { SWARM_FULL, startRunIfIdle } from "./start-run.js";
 
 /**
- * The swarm half of the one door every run start goes through.
- *
- * A swarm is many agents at once on purpose, so "one card, one agent"
- * is the wrong rule and each role gets its own. These are the rules,
- * one test each, against a real database: the refusals are decided
- * under a row lock and by counting rows, and neither survives being
- * stubbed.
+ * The swarm half of startRunIfIdle, against a real database: the refusals
+ * depend on a row lock.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_start_run_test";
@@ -89,7 +84,6 @@ async function makeTask(swarmId: string, title = "T") {
   return task!;
 }
 
-/** Starts a run of one role, with the defaults every case here shares. */
 function start(
   values: {
     swarmId: string;
@@ -135,7 +129,6 @@ test("one planner per swarm", async () => {
   const next = await start({ swarmId: swarm.id, role: "planner" });
   assert.ok(isRun(next), "and allowed again once the first has finished");
 
-  // Another swarm's planner is not this swarm's business.
   const other = await makeSwarm();
   assert.ok(isRun(await start({ swarmId: other.id, role: "planner" })));
 });
@@ -191,7 +184,7 @@ test("the database refuses a second active run on a task even past the lock", as
     assert.equal(cause?.constraint, "agent_runs_one_active_per_swarm_task_idx");
     return true;
   });
-  // A finished run on the same task is history, not a second agent.
+  // A finished run on the same task is not a second agent.
   await db.insert(agentRuns).values({ ...row, status: "failed" });
 });
 
@@ -221,14 +214,7 @@ test("one worker per leaf, and never more at once than the swarm allows", async 
   );
 
   assert.ok(isRun(await start({ swarmId: swarm.id, role: "worker", swarmTaskId: two.id })), "the ceiling is two");
-  /*
-   * A different word from the one above, and the difference is the
-   * point: a leaf with an agent on it says nothing about its siblings,
-   * while a swarm at its ceiling says there is no room for any of
-   * them. The coordinator spawns down a list of ready leaves and reads
-   * these two opposite ways; while both were "busy", one leaf already
-   * being worked stopped the whole tick.
-   */
+  /* Not "busy": busy is about one leaf, the ceiling about the whole swarm. */
   assert.equal(
     await start({ swarmId: swarm.id, role: "worker", swarmTaskId: three.id }),
     SWARM_FULL,
@@ -302,9 +288,8 @@ test("the plan is asked about the team whose swarm it is, and busy is asked firs
   } as unknown as Entitlements;
 
   const answer = await start({ swarmId: swarm.id, role: "planner", agentProfileId: TEAM_PROFILE }, refusing);
-  // The refusal says which ceiling, because the two are different
-  // sentences and different next steps on the board: agent hours come
-  // back on their own, and a dollar budget waits for a person.
+  // The refusal names the ceiling: agent hours come back on their own, a
+  // dollar budget waits for a person.
   assert.deepEqual(answer, {
     outOfCompute: "This team has used its agent hours for the month.",
     cap: "plan",
@@ -313,8 +298,7 @@ test("the plan is asked about the team whose swarm it is, and busy is asked firs
   const rows = await db.select().from(agentRuns).where(eq(agentRuns.swarmId, swarm.id));
   assert.equal(rows.length, 0, "a refused start inserts nothing");
 
-  // Busy is the more specific answer, and a swarm already at work is
-  // not a question about anybody's plan.
+  // Busy is the more specific answer.
   const allowing = {
     canAddMember: async () => null,
     canActivateFeature: async () => null,
@@ -327,8 +311,7 @@ test("the plan is asked about the team whose swarm it is, and busy is asked firs
 });
 
 test("a swarm outside any organization has no plan to ask", async () => {
-  // Local mode, and a personal project in multi mode: there is nothing
-  // to charge and nobody to charge it to.
+  // Local mode, and a personal project in multi mode: nothing to charge.
   const swarm = await makeSwarm();
   const refusing = {
     canAddMember: async () => null,
@@ -338,13 +321,7 @@ test("a swarm outside any organization has no plan to ask", async () => {
   assert.ok(isRun(await start({ swarmId: swarm.id, role: "planner" }, refusing)));
 });
 
-/**
- * The dollar budget, at the same door the plan is asked at.
- *
- * It is the one cap a local install has, so it is checked here rather
- * than behind entitlements: a deployment with no billing module still
- * has a person who typed a number into the creation dialog.
- */
+/** The dollar budget is the one cap a local install has. */
 test("a swarm that has spent its budget starts nothing else", async () => {
   const swarm = await makeSwarm({ budgetUsd: "10", spentMeasuredUsd: "6", spentEstimatedUsd: "4" });
 
@@ -374,27 +351,12 @@ test("a swarm under its budget starts, and one with no budget is never refused",
   assert.ok(isRun(await start({ swarmId: uncapped.id, role: "planner", agentProfileId: LOCAL_PROFILE })));
 });
 
-/**
- * The tier the cap does not count.
- *
- * A local install lending its runs the operator's own logged in agent
- * session is spending nothing at the margin: the tool prints a list
- * price, and the subscription has already paid for the work. Stopping
- * a swarm on that figure would be refusing it over money nobody owes.
- */
 test("a swarm spending a borrowed subscription runs past its cap", async () => {
   const swarm = await makeSwarm({ budgetUsd: "1", spentNotionalUsd: "500" });
   assert.ok(isRun(await start({ swarmId: swarm.id, role: "planner", agentProfileId: LOCAL_PROFILE })));
 });
 
-/**
- * What the cap promises once more than one agent is running.
- *
- * It is a cap on starting, and it reads only what has been charged.
- * A run with no reported cost has no figure to hold against the budget,
- * so the workers already going are not counted, and concurrent agents
- * may take spend past the cap before any one of them finishes.
- */
+/** The cap is on starting and reads only what has been charged. */
 test("the workers already going do not count against the budget, only what they charged", async () => {
   const swarm = await makeSwarm({ budgetUsd: "1", maxWorkers: 5 });
 
@@ -409,7 +371,6 @@ test("the workers already going do not count against the budget, only what they 
     assert.ok(isRun(answer), `worker ${i} starts while nothing has been charged`);
   }
 
-  // Once the charges land at the cap, the next start is refused.
   await db.update(swarms).set({ spentMeasuredUsd: "1" }).where(eq(swarms.id, swarm.id));
   const task = await makeTask(swarm.id, "one more");
   const answer = await start({

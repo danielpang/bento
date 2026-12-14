@@ -41,12 +41,10 @@ pub struct Card {
     pub description: String,
     /// The agent's latest line, or a short note.
     pub note: String,
-    /// Who is working it, for a running card.
     pub agent: String,
     pub status: Status,
     pub run_id: Option<String>,
     pub run_status: Option<RunStatus>,
-    /// The pull request's number, and its link when known.
     pub pr: Option<(u64, Option<String>)>,
     /// A session's card: its agent works while the card waits in the backlog, in no stage.
     pub stageless: bool,
@@ -78,8 +76,8 @@ pub const REVIEW_RULE: &str = "Review before advancing";
 pub const AUTO_RULE: &str = "Advances automatically";
 pub const NO_AGENT: &str = "No agent";
 
-/// A card's status from its feature and its newest run: an active run wins, then a gate,
-/// then how the last run ended.
+/// A card's status: an active run wins, then a gate, then how the last run
+/// ended.
 pub fn status(feature: FeatureStatus, run: Option<&CardRun>) -> Status {
     let run = run.map(|r| r.status);
     if run.is_some_and(RunStatus::is_active) {
@@ -96,9 +94,9 @@ pub fn status(feature: FeatureStatus, run: Option<&CardRun>) -> Status {
     }
 }
 
-/// Whether a card is a session that was never moved into a stage, as the console's
-/// `isSessionCard`. Its runs name the first stage only because every card run must name one, so
-/// nothing should read that stage back as where the card is.
+/// Whether a card is a session never moved into a stage, as the console's
+/// `isSessionCard`. Its runs name the first stage only because every run must
+/// name one.
 pub fn stageless(f: &Feature) -> bool {
     f.standalone && f.current_stage_id.is_none() && !f.status.is_finished()
 }
@@ -164,13 +162,11 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
     out
 }
 
-/// One line of a card's conversation, as the inspector draws it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     User(String),
     Agent(String),
     System(String),
-    /// Consecutive tool calls, in order.
     Tools(Vec<ToolCall>),
     Failed(String),
 }
@@ -280,7 +276,6 @@ mod tests {
         let lanes = lanes(&board, &profiles);
         let names: Vec<&str> = lanes.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["Backlog", "s1", "s2", "s3", "Completed"]);
-        // Numeric order, not lexical: "9" before "10".
         assert_eq!(lanes[0].cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b1", "b2"]);
         assert_eq!((lanes[1].rule.as_str(), lanes[1].agent.as_str()), (REVIEW_RULE, "Engineer"));
         assert_eq!(lanes[1].agent_profile_id.as_deref(), Some("a1"));

@@ -30,15 +30,8 @@ import {
 } from "./pr-sync.js";
 
 /**
- * A personal access token instead of a GitHub App.
- *
- * This is the self-hoster's path: local mode and small deployments have
- * no App to install, but a fine grained token with contents and pull
- * request access on the repositories that matter does the same work.
- * The token is broader than an installation token and never expires on
- * its own, so it stays on the server exactly like the App credential:
- * pushes happen on the trusted host, and nothing here is ever mounted
- * into a sandbox.
+ * A personal access token, for self-hosters without an App. Broader than an
+ * installation token, so it stays on the server and never enters a sandbox.
  */
 export class GitHubTokenClient implements GitHubClient, GitHubPublisher {
   private octokit: Octokit;

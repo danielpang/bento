@@ -1,6 +1,6 @@
-//! Routes behind the github part of Settings. The token itself is a saved secret named
-//! `GITHUB_TOKEN` (`list_secrets`, `save_secret`, `delete_secret`); the server keeps it as
-//! the shared integration token whatever scope is sent.
+//! Settings, GitHub. The token is a saved secret named `GITHUB_TOKEN`
+//! (`list_secrets`, `save_secret`, `delete_secret`), which the server keeps
+//! as the shared integration token whatever scope is sent.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +22,8 @@ fn yes() -> bool {
     true
 }
 
-/// The commit identity half of `GET /api/settings`. Blank stored values fall back to the
-/// server machine's git config, which `git_identity` reflects.
+/// The commit identity half of `GET /api/settings`. Blank stored values fall
+/// back to the server machine's git config, which `git_identity` reflects.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubCommitIdentity {

@@ -2,12 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { account } from "@bento/db";
 import type { AppContext } from "./context.js";
 
-/** The OAuth token of the GitHub account this person linked, or null. */
 export async function linkedGitHubToken(ctx: Pick<AppContext, "db">, userId: string): Promise<string | null> {
   return (await linkedGitHubAccount(ctx, userId))?.token ?? null;
 }
 
-/** The GitHub account this person linked: its numeric id and token, or null. */
 async function linkedGitHubAccount(
   ctx: Pick<AppContext, "db">,
   userId: string,
@@ -20,7 +18,6 @@ async function linkedGitHubAccount(
   return row ? { id: row.accountId, token: row.accessToken } : null;
 }
 
-/** Headers for a GitHub API call made as the person. */
 export function githubUserHeaders(token: string): Record<string, string> {
   return {
     accept: "application/vnd.github+json",
@@ -30,12 +27,10 @@ export function githubUserHeaders(token: string): Record<string, string> {
 }
 
 /**
- * The person's GitHub username. Sign in stores only the numeric account
- * id, so it is read from GitHub: with the person's own token when it
- * still works, and otherwise from the public profile of that id, since
- * a token saved at sign in expires or is revoked long before the
- * account stops being theirs. Null when they never linked GitHub or
- * GitHub would not say.
+ * The person's GitHub username. Sign in stores only the numeric account id,
+ * so it is read from GitHub with the person's token, or from the public
+ * profile of that id when the token no longer works. Null when GitHub is not
+ * linked or would not say.
  */
 export async function githubLogin(ctx: Pick<AppContext, "db">, userId: string): Promise<string | null> {
   const linked = await linkedGitHubAccount(ctx, userId);

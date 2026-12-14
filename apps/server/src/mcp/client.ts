@@ -1,11 +1,6 @@
 import { safeFetch, SafeFetchRefused, type SafeFetchPolicy } from "./safe-fetch.js";
 
-/**
- * The one MCP request Bento makes outside the run gateway: an
- * initialize handshake used to validate a server and its credential
- * before anything is stored, the way the Linear route calls viewer()
- * before keeping an API key.
- */
+/** The initialize handshake that validates a server and credential before storing. */
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -47,9 +42,8 @@ export async function pingMcpServer(
   const signal = AbortSignal.timeout(PING_TIMEOUT_MS);
   try {
     if (target.transport === "sse") {
-      // An sse-transport server answers its stream URL with an event
-      // stream; the endpoint event arrives on it, so a content type
-      // check is the whole handshake.
+      // An sse-transport server answers its stream URL with an event stream,
+      // so a content type check is the whole handshake.
       const response = await safeFetch(target.url, { headers: { ...headers, accept: "text/event-stream" }, signal, headersTimeoutMs: PING_TIMEOUT_MS }, policy);
       const type = response.headers.get("content-type") ?? "";
       response.body?.cancel().catch(() => {});

@@ -3,17 +3,9 @@ import { parseResourceMetadata } from "./discovery.js";
 import { safeFetch, type SafeFetchPolicy } from "./safe-fetch.js";
 
 /**
- * What a server wants before it will talk: nothing, a sign in, or a key.
- *
- * Asking a person to classify a server they have not connected yet is
- * asking them to guess. The server itself knows, and says so on an
- * unauthenticated request: a 401 carrying RFC 9728 resource metadata
- * means OAuth, a plain refusal means it wants a key, and an answer
- * means it wants nothing. So the console offers one button and this
- * decides, rather than offering a menu of auth types.
- *
- * Wrong guesses are recoverable: the auth type is editable afterwards,
- * and an OAuth connect that finds no authorization server says so.
+ * What a server wants, from its answer to an unauthenticated request: a 401
+ * with RFC 9728 resource metadata means OAuth, a plain refusal a key, an
+ * answer nothing. The auth type stays editable.
  */
 
 const PROBE_TIMEOUT_MS = 8_000;
@@ -61,20 +53,18 @@ export async function detectAuthType(
     response.body?.cancel().catch(() => {});
 
     if (response.status === 401 || response.status === 403) {
-      // The spec's own signal: a challenge pointing at resource
-      // metadata is an OAuth server saying so.
+      // A challenge pointing at resource metadata means OAuth.
       if (parseResourceMetadata(challenge)) return "oauth";
       if (/bearer/i.test(challenge)) return "oauth";
       return "api_key";
     }
     if (response.ok) return "none";
-    // Some servers answer an unauthenticated initialize with a plain
-    // error rather than a 401. A key is the safer assumption: it asks
-    // for something rather than silently attaching nothing.
+    // Some servers answer an unauthenticated initialize with a plain error,
+    // not a 401. A key is the safer assumption.
     return "api_key";
   } catch {
-    // Unreachable right now says nothing about how it authenticates.
-    // A key is the recoverable default; the person can change it.
+    // Unreachable says nothing about how it authenticates. A key is the
+    // recoverable default.
     return "api_key";
   }
 }

@@ -28,15 +28,8 @@ import { NO_REPOSITORIES } from "./start-run.js";
 import { tickSwarm } from "./swarm/coordinator.js";
 
 /**
- * A project with no checkout cannot run an agent. The start route says
- * so before a run exists, moving a card onto a stage starts nothing,
- * and a run that was already queued is cancelled rather than failed.
- *
- * The last part is the production failure: executeRun used to throw
- * before it claimed the row, pg-boss retried the job, and every boot
- * requeued the still-queued run. Each attempt was an exception, and
- * the card stayed busy. Failing the run instead made the card say the
- * agent had run and lost.
+ * A project with no checkout: the start route refuses, a card move starts
+ * nothing, and a queued run is cancelled, not failed or retried forever.
  */
 const adminUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "no_repositories_test";
@@ -126,8 +119,6 @@ test("a project with no repositories refuses a new run and cancels one already q
   assert.deepEqual(await refused.json(), { error: NO_REPOSITORIES });
   assert.equal((await db.select({ id: agentRuns.id }).from(agentRuns)).length, 0);
 
-  // Arriving on a stage whose agent would start on its own must not
-  // insert a run. The board warns; there is nothing to fail.
   await startAssignedStageAgent(
     ctx,
     { id: FEATURE, projectId: PROJECT },
@@ -163,12 +154,10 @@ test("a project with no repositories refuses a new run and cancels one already q
     board.filter((event) => event.type === "run_updated").map((event) => event.status),
     ["cancelled"],
   );
-  // Cancelling settles the card. The gate is what would have been
-  // skipped, and a second delivery of the same job must not settle again.
+  // A second delivery of the same job must not settle again.
   assert.deepEqual(jobs, [{ name: "gate.evaluate", data: { featureId: FEATURE } }]);
 
-  // A duplicate job, the shape a retry or a boot requeue would deliver,
-  // finds the run already closed and writes nothing further.
+  // A duplicate job, as a retry or boot requeue would deliver.
   await executeRun(ctx, run!.id);
   const again = await db.select().from(runEvents).where(eq(runEvents.runId, run!.id));
   assert.equal(again.length, 0);
@@ -236,8 +225,8 @@ test("a project with no repositories refuses a new run and cancels one already q
   assert.equal(retry.status, 409, await retry.clone().text());
   assert.deepEqual(await retry.json(), { error: NO_REPOSITORIES });
 
-  // A tick still records a worker that was cancelled, and does not
-  // start the planner a queued message would otherwise wake.
+  // A tick still records the cancelled worker and does not start the planner
+  // a queued message would wake.
   const [worker] = await db
     .insert(agentRuns)
     .values({

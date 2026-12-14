@@ -68,9 +68,8 @@ export function linearRoutes(ctx: AppContext) {
       await db(c, ctx).insert(linearConnections).values(values);
     }
 
-    // Webhook provisioning is best effort: it needs a publicly
-    // reachable server and a key allowed to create webhooks. Without
-    // either, the cron sweep and Sync now cover inbound changes.
+    // Best effort: it needs a public server and a key allowed to create
+    // webhooks. Otherwise the cron sweep and Sync now cover inbound changes.
     let webhook = false;
     const base = webhookBaseUrl(ctx);
     if (base) {
@@ -111,7 +110,7 @@ export function linearRoutes(ctx: AppContext) {
     await db(c, ctx)
       .delete(linearConnections)
       .where(orgFilter(linearConnections.organizationId, access.organizationId));
-    // A source names a team and project in this workspace; another
+    // A source names a team and project in this workspace, so another
     // workspace connected later must not inherit it.
     await db(c, ctx)
       .update(projects)
@@ -161,10 +160,8 @@ export function linearRoutes(ctx: AppContext) {
       if (!connection) return c.json({ error: "connect Linear first" }, 409);
       const team = (await connection.client.teams()).find((t) => t.id === linearTeamId);
       if (!team) return c.json({ error: "not found" }, 404);
-      // Read then write rather than ON CONFLICT: in local mode the
-      // organization is null, and nulls never collide in the composite
-      // unique index, so the conflict clause would miss the partial
-      // local index and a remap would surface as a constraint error.
+      // Read then write, not ON CONFLICT: in local mode the organization is
+      // null, and nulls never collide in the composite unique index.
       const [existing] = await db(c, ctx)
         .select({ id: linearTeamMappings.id })
         .from(linearTeamMappings)
@@ -212,10 +209,7 @@ export function linearRoutes(ctx: AppContext) {
     return c.json({ ok: true });
   });
 
-  /**
-   * The Linear projects of one team, for the picker that says where
-   * issues filed from Bento land.
-   */
+  /** The Linear projects of one team, for the picker. */
   routes.get("/projects", async (c) => {
     const access = await requireAccess(ctx, c);
     if (!access.ok) return c.json({ error: "not found" }, 404);
@@ -230,10 +224,7 @@ export function linearRoutes(ctx: AppContext) {
     }
   });
 
-  /**
-   * Workspace-level settings: only the inbound default is left here.
-   * Whether a card files an issue, and where, is set per project.
-   */
+  /** Workspace-level: only the inbound default. The rest is per project. */
   routes.patch(
     "/settings",
     zValidator(
@@ -269,12 +260,7 @@ export function linearRoutes(ctx: AppContext) {
     },
   );
 
-  /**
-   * One project's outbound settings: whether its cards file issues, the
-   * team they are filed in, and the Linear project they join. Every
-   * field is optional and only what was sent is written, so the panel
-   * can flip one toggle without restating the rest.
-   */
+  /** One project's outbound settings. Only what was sent is written. */
   routes.patch(
     "/projects/:projectId/settings",
     zValidator(
@@ -305,8 +291,8 @@ export function linearRoutes(ctx: AppContext) {
 
       if (body.createIssues !== undefined) values.linearCreateIssues = body.createIssues;
 
-      // The outbound team and project, then the inbound ones: the same
-      // rules on two sets of columns.
+      // The outbound team and project, then the inbound ones, by the same
+      // rules.
       const outbound = await applyTeamAndProject(ctx, access.organizationId, {
         teamId: body.teamId,
         linearProjectId: body.linearProjectId,
@@ -346,9 +332,8 @@ export function linearRoutes(ctx: AppContext) {
         .returning();
       if (!updated) return c.json({ error: "not found" }, 404);
 
-      // A source just named: bring in what is already open there now
-      // rather than at the next sweep. After the commit, so the job
-      // reads the source this request wrote.
+      // A source just named: import what is open there now, after the commit
+      // so the job reads the source this request wrote.
       const sourceChanged =
         updated.linearImportTeamId !== project.linearImportTeamId ||
         updated.linearImportProjectId !== project.linearImportProjectId;
@@ -466,11 +451,8 @@ interface TeamAndProjectChange {
 }
 
 /**
- * Checks a team and Linear project pair against Linear and says what to
- * store. Shared by the outbound and inbound settings, which follow the
- * same rules: a Linear project belongs to a team, so clearing or
- * replacing the team clears the project, and a project is only taken
- * from the team it will be stored with.
+ * Checks a team and project pair against Linear. A project belongs to a team,
+ * so replacing or clearing the team clears the project.
  */
 async function applyTeamAndProject(
   ctx: AppContext,
@@ -482,8 +464,8 @@ async function applyTeamAndProject(
   },
 ): Promise<TeamAndProjectChange | { error: string; status: 400 | 404 | 409 | 502 }> {
   const result: TeamAndProjectChange = {};
-  // The team a Linear project is checked against: the one this request
-  // sets, or the stored one when it leaves the team alone.
+  // The team a Linear project is checked against: this request's, or the
+  // stored one.
   let teamId = input.storedTeamId;
 
   if (input.teamId !== undefined) {
@@ -535,9 +517,8 @@ function orgFilter(column: any, organizationId: string | null) {
 }
 
 /**
- * Resolves the caller's tenant. Multi mode requires a live membership
- * (re-read per request, so removal takes effect immediately); local
- * mode has one trusted user and no organizations.
+ * The caller's tenant. Multi mode re-reads membership per request, so removal
+ * takes effect at once. Local mode has one trusted user.
  */
 async function requireAccess(
   ctx: AppContext,
@@ -557,7 +538,6 @@ async function requireAccess(
   return { ok: true, organizationId: null, canManage: true };
 }
 
-/** A base URL Linear can actually reach, or null to skip provisioning. */
 function webhookBaseUrl(ctx: AppContext): string | null {
   const base = ctx.env.BETTER_AUTH_URL;
   if (!base) return null;

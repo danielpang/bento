@@ -20,16 +20,7 @@ import {
   swarmKey,
 } from "./swarm/view-state.js";
 
-/**
- * Which board, which swarm, which view, and where each answer is
- * kept.
- *
- * The address is what a person sends to somebody else, so it wins.
- * localStorage is what a person comes back to, so it answers when the
- * address says nothing. These assert both halves of that round trip,
- * including the case that has bitten this console before: a
- * remembered id belonging to something this session cannot see.
- */
+/** The address wins; localStorage answers when the address says nothing. */
 
 const swarms = [
   { id: "sw-1", archivedAt: null, createdAt: "2026-01-01T00:00:00.000Z" },

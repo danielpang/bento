@@ -5,13 +5,7 @@ import { SwarmAgentSelect } from "./SwarmAgentSelect.js";
 import type { SwarmAgent } from "../swarm/client.js";
 import type { Swarm, SwarmSettings, SwarmSettingsChange } from "../swarm/types.js";
 
-/**
- * How a swarm is run, beyond its agents and ceilings, as a form edits it.
- *
- * Strings rather than nulls, because that is what inputs hold: an empty
- * judge is "no judge" and an empty command or instruction is "none".
- * `settingsFrom` turns it back into what the route takes.
- */
+/** Run settings as form strings; empty means none. `settingsFrom` converts back. */
 export interface RunSettingsDraft {
   judgeProfileId: string;
   completionCommand: string;
@@ -20,7 +14,6 @@ export interface RunSettingsDraft {
   workerInstructions: string;
 }
 
-/** What a swarm does when nobody changes anything. */
 export const DEFAULT_RUN_SETTINGS: RunSettingsDraft = {
   judgeProfileId: "",
   completionCommand: "",
@@ -49,19 +42,13 @@ export function settingsFrom(draft: RunSettingsDraft): Omit<SwarmSettings, "plan
   };
 }
 
-/** The planning choices, in words, from the one the planner does alone. */
 export const PLAN_DEPTHS: { depth: number; label: string }[] = [
   { depth: 1, label: "The planner writes the whole plan" },
   { depth: 2, label: "The planner may hand a large part to a sub planner" },
   { depth: 3, label: "Sub planners may hand parts on once more" },
 ].filter((option) => option.depth <= MAX_PLAN_DEPTH);
 
-/**
- * One line saying what the collapsed section is set to.
- *
- * So a person who never opens it still reads what the swarm will do,
- * and one who changed something sees it without opening it again.
- */
+/** One line saying what the collapsed section is set to. */
 export function runSettingsSummary(
   draft: RunSettingsDraft,
   agents: SwarmAgent[],
@@ -84,13 +71,7 @@ export function runSettingsSummary(
   return line.charAt(0).toUpperCase() + line.slice(1) + ".";
 }
 
-/**
- * The fields themselves, shared by the New swarm dialog and a swarm's
- * settings so the two cannot describe the same setting differently.
- *
- * Grouped by the question each answers, with a sentence under each
- * group, because none of these mean much from the label alone.
- */
+/** The fields, shared by the New swarm dialog and a swarm's settings. */
 export function SwarmRunSettingsFields({
   draft,
   onChange,
@@ -214,15 +195,7 @@ export function SwarmRunSettingsFields({
 export const MAX_BUDGET_USD = 100_000;
 export const MAX_TIME_LIMIT_MIN = 60 * 24 * 7;
 
-/**
- * A typed budget: a number of dollars, null for no cap, or undefined
- * when it is neither.
- *
- * One rule for both dialogs. Empty is no cap; anything else has to be
- * an amount above zero, and a typo is refused in words rather than
- * quietly read as "no cap", which is the one reading that can spend
- * without limit. A cap of nothing is what pausing is for.
- */
+/** Dollars, null when empty (no cap), undefined for a typo: never "no cap". */
 export function parseBudget(raw: string): number | null | undefined {
   const trimmed = raw.trim().replace(/^\$/, "");
   if (trimmed === "") return null;
@@ -248,16 +221,7 @@ export const timeLimitHelp = (value: number | null | undefined) =>
     ? `Enter whole minutes, up to ${MAX_TIME_LIMIT_MIN.toLocaleString()}, or leave it empty for no limit.`
     : "In minutes. Leave empty for no limit.";
 
-/**
- * A swarm's settings, changed after it exists.
- *
- * Its name, which the composer took from the goal, and everything the
- * New swarm dialog asked, except the goal and what it produces, which
- * are what the swarm is and are changed by a follow up rather than in
- * place. A rename alone never waits on the hosted waitlist: the route
- * spares it, because a name puts no agent to work. Saves only what was changed, so opening this
- * and pressing Save changes nothing.
- */
+/** Edits a swarm's settings; saves only what changed. A rename skips the waitlist. */
 export function SwarmSettingsDialog({
   swarm,
   agents,
@@ -271,14 +235,7 @@ export function SwarmSettingsDialog({
   onClose: () => void;
   onSave: (change: SwarmSettingsChange) => Promise<void>;
 }) {
-  /*
-   * What the swarm was set to when the dialog opened, held still.
-   *
-   * Save compares against this rather than against the swarm as it is
-   * now, because the page refetches while the dialog is open: a
-   * teammate's change arriving mid edit would otherwise count as
-   * something this person changed back, and Save would undo it.
-   */
+  /* Save compares against this snapshot, so a teammate's mid-edit change survives. */
   const [opened] = useState(() => ({
     name: swarm.name,
     settings: swarm.settings,

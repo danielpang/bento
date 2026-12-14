@@ -1,6 +1,5 @@
-//! The console's `analytics-format.ts` and `spend-format.ts`, ported: windows, deltas, the
-//! chart's scale and labels, and how a dollar figure is written. Dates are UTC throughout,
-//! because the server cuts buckets on UTC boundaries.
+//! Port of the console's `analytics-format.ts` and `spend-format.ts`. Dates
+//! are UTC throughout, because the server cuts buckets on UTC boundaries.
 
 use std::cmp::Ordering;
 
@@ -20,8 +19,8 @@ pub const WINDOWS: [(AnalyticsRange, &str, &str); 4] = [
 
 pub const DEFAULT_RANGE: AnalyticsRange = AnalyticsRange::OneMonth;
 
-/// What the page is looking at. A custom window is the two strings the fields hold, so a half
-/// typed date is state without being a request.
+/// What the page is looking at. A custom window is the two field strings, so
+/// a half typed date is not a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowChoice {
     Preset(AnalyticsRange),
@@ -60,8 +59,8 @@ fn utc_day(value: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d) * DAY_MS)
 }
 
-/// Why a custom window cannot be asked for yet, or None when it can. Empty fields are not a
-/// problem to announce: the person has not finished.
+/// Why a custom window cannot be asked for yet, or None. Empty fields are not
+/// a problem.
 pub fn custom_range_problem(from: &str, to: &str, now_ms: i64) -> Option<&'static str> {
     if from.is_empty() || to.is_empty() {
         return None;
@@ -94,8 +93,8 @@ fn days_phrase(days: i64) -> String {
     if days == 1 { "day".into() } else { format!("{days} days") }
 }
 
-/// The line beside the picker: which days the figures cover and what the deltas compare
-/// against. The window is half open, so the last day it covers is the day before `to`.
+/// The line beside the picker. The window is half open, so the last day
+/// covered is the day before `to`.
 pub fn describe_window(window: &AnalyticsWindow) -> String {
     let from = parse_iso(&window.from).unwrap_or(0);
     let last = parse_iso(&window.to).unwrap_or(0) - 1;
@@ -115,8 +114,7 @@ pub struct Delta {
     pub tone: Tone,
 }
 
-/// The line under a tile's figure: the change against the previous window of the same length,
-/// which the page's range line names once for every tile.
+/// The change against the previous window of the same length.
 pub fn describe_delta(current: u64, previous: u64) -> Delta {
     let diff = current as i64 - previous as i64;
     let text = if diff == 0 { "No change".to_owned() } else { format!("{} {}", if diff > 0 { "▲" } else { "▼" }, diff.abs()) };
@@ -128,7 +126,6 @@ pub fn describe_delta(current: u64, previous: u64) -> Delta {
     Delta { text, tone }
 }
 
-/// The chart's series, one at a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Series {
     #[default]
@@ -180,8 +177,8 @@ impl Series {
     }
 }
 
-/// The y-axis ceiling: the smallest clean number at or above the tallest bar. Even below ten
-/// so the midpoint gridline is a whole number, then tens, then fifties.
+/// The y-axis ceiling: the smallest clean number at or above the tallest bar.
+/// Even below ten so the midpoint gridline is whole, then tens, then fifties.
 pub fn chart_scale(max: u64) -> u64 {
     if max <= 1 {
         1
@@ -194,7 +191,6 @@ pub fn chart_scale(max: u64) -> u64 {
     }
 }
 
-/// A bucket's full name, for the tip.
 pub fn bucket_label(start: &str, unit: BucketUnit) -> String {
     let ms = parse_iso(start).unwrap_or(0);
     match unit {
@@ -208,7 +204,6 @@ pub fn bucket_label(start: &str, unit: BucketUnit) -> String {
     }
 }
 
-/// The short form that fits under a bar on the x-axis.
 pub fn axis_label(start: &str, unit: BucketUnit) -> String {
     let ms = parse_iso(start).unwrap_or(0);
     match unit {
@@ -219,7 +214,6 @@ pub fn axis_label(start: &str, unit: BucketUnit) -> String {
     }
 }
 
-/// Whether a bucket opens at a UTC midnight.
 pub fn at_midnight(start: &str) -> bool {
     parse_iso(start).is_some_and(|ms| ms.rem_euclid(DAY_MS) == 0)
 }
@@ -237,8 +231,6 @@ pub fn chart_headline(totals: &AnalyticsTotals, series: Series) -> Option<String
     let total = series.total(totals);
     (total == 0).then(|| format!("No {} in this window.", series.noun(total)))
 }
-
-// Spend.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpendSort {
@@ -258,14 +250,14 @@ impl SpendSort {
     }
 }
 
-/// `String.prototype.localeCompare` closely enough for titles: case folded first, and lower
-/// case ahead of upper case when that is all that differs.
+/// `String.prototype.localeCompare` closely enough for titles: case folded
+/// first, lower case ahead of upper on a tie.
 pub fn locale_compare(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| b.cmp(a))
 }
 
-/// Highest measured first, unmeasured last. A None is a tool that printed nothing, not a cheap
-/// card, so it must not sort as zero.
+/// Highest measured first, unmeasured last. None is a tool that printed
+/// nothing, so it must not sort as zero.
 pub fn compare_spend(a: (&str, Option<f64>), b: (&str, Option<f64>), sort: SpendSort) -> Ordering {
     let titles = locale_compare(a.0, b.0);
     match sort {
@@ -302,7 +294,6 @@ pub fn spend_figure(usd: f64) -> String {
     if usd > 0.0 && usd < 0.005 { "<$0.01".into() } else { format!("${}", to_fixed2(usd)) }
 }
 
-/// What a spend column says, including how much of it is actually known.
 pub fn format_spend(runs: u64, cost: Option<f64>, runs_without_cost: u64) -> String {
     if runs == 0 {
         return "$0".into();
@@ -312,8 +303,7 @@ pub fn format_spend(runs: u64, cost: Option<f64>, runs_without_cost: u64) -> Str
     if runs_without_cost > 0 { format!("{figure}+") } else { figure }
 }
 
-/// A total as the spend column formats it: when every run reported nothing it is "Not
-/// reported", never $0.00.
+/// A total where every run reported nothing is "Not reported", never $0.00.
 pub fn format_total_spend(runs: u64, runs_without_cost: u64, usd: f64) -> String {
     let cost = if runs > 0 && runs_without_cost == runs { None } else { Some(usd) };
     format_spend(runs, cost, runs_without_cost)

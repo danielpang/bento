@@ -28,11 +28,10 @@ import { checksFailedAfterLanding } from "../swarm/waiting.js";
 import type { SwarmNodeDetail, SwarmStatus, SwarmTask, SwarmTaskEvent, SwarmTaskRun } from "../swarm/types.js";
 
 /**
- * The quiet check: how long since the worker's last transcript line.
- * A sandbox that died under its agent (Docker or OrbStack restarting)
- * leaves the run "running" but silent, so past this the drawer offers
- * both retries. Separate from the watchdog's long-running check, which
- * counts total run time and cannot tell busy from dead.
+ * How long since the worker's last transcript line before the drawer offers
+ * both retries. A sandbox that died under its agent leaves the run "running"
+ * but silent. Separate from the watchdog's long-running check, which counts
+ * total run time.
  */
 export const WORKER_QUIET_HINT_MS = 10 * 60_000;
 
@@ -42,18 +41,10 @@ export function workerQuietMs(run: SwarmTaskRun | undefined, readAt: number, now
 }
 
 /**
- * One node, opened.
- *
- * The same drawer whichever view was showing when it was opened, and
- * the same selection behind it, so switching between Tree and Outline
- * with a node open keeps the node open.
- *
- * Everything here except the figures was written by an agent, and an
- * agent reads untrusted input all day. Titles, descriptions,
- * criteria and flags render as text. The report renders through the
- * console's markdown path, which has raw HTML off, so an injected
- * payload in a report is a paragraph that reads oddly and never a
- * script running as the console.
+ * One node, opened, the same drawer in Tree and Outline. Everything except
+ * the figures is agent written: titles, descriptions, criteria and flags
+ * render as text, and the report through the console's markdown path, which
+ * has raw HTML off.
  */
 export function SwarmNodeDrawer({
   task,
@@ -84,87 +75,53 @@ export function SwarmNodeDrawer({
   onOpenTask,
 }: {
   task: SwarmTask;
-  /** The rolled up figures for this node, from the shared model. */
   node: SwarmNode;
   /**
-   * This node's commits and its history, once the board has fetched
-   * them.
-   *
-   * Absent while the request is in flight, and absent for a caller
-   * that does not fetch them at all, which is what the fixtures do.
-   * The commits then fall back to whatever the plan row carried.
+   * This node's commits and history, once fetched. Absent while in flight or
+   * for a caller that does not fetch them; the commits then fall back to the
+   * plan row's.
    */
   detail?: SwarmNodeDetail;
-  /** How many repositories the project spans, which decides one chip. */
   repositoriesNamed?: number;
   onClose: () => void;
-  /**
-   * Marks a leaf done by hand.
-   *
-   * Still optional, because a caller that has no swarm selected has
-   * nothing to send it to. A drawer given no handler omits the action.
-   */
   onMarkDone?: (taskId: string) => void;
-  /**
-   * The node controls.
-   *
-   * Each one optional, because a caller with no swarm selected has
-   * nowhere to send it, and a button wired to nothing is worse than no
-   * button: the drawer omits actions that have no handler.
-   */
+  /** Each control is optional: the drawer omits actions with no handler. */
   onRetry?: (taskId: string) => void;
   onRetryLanding?: (taskId: string) => void;
   /**
-   * Starts a failed leaf over in a new sandbox with a new agent, its
-   * old sandbox and branch discarded. Offered for every failure, a
-   * merge queue failure included.
+   * Starts a failed leaf over in a new sandbox with a new agent, discarding
+   * its old sandbox and branch. Offered for every failure, a merge queue
+   * failure included.
    */
   onStartOver?: (taskId: string) => void;
   onFixForward?: (taskId: string, reason: string) => void;
   onOpenRun?: (runId: string) => void;
   onCancel?: (taskId: string) => void;
   onSplit?: (taskId: string, children: { title: string }[]) => void;
-  /**
-   * Adds work below this node. Under a worker leaf, it starts after
-   * that leaf finishes. The planner is told and may object.
-   */
+  /** Adds work below this node; under a leaf, it starts after the leaf. */
   onAddTask?: (parentId: string, task: { title: string; description?: string }) => void;
   onReassign?: (taskId: string, agentProfileId: string | null) => void;
   onEdit?: (taskId: string, edit: { description: string }) => void;
   /**
-   * Sends a message to the agent working this leaf. The answer says
-   * whether a running worker heard it now (a live session, queued
-   * behind its current turn) or whether the next agent on the leaf is
-   * handed it in its prompt, and the composer says which happened.
+   * Sends a message to the agent working this leaf. The answer says whether a
+   * running worker heard it now or the next agent on the leaf gets it in its
+   * prompt.
    */
   onMessage?: (taskId: string, text: string) => Promise<{ live: boolean }>;
-  /** Stops the agent on this leaf, beside the composer while one is working. */
   onStopWorker?: (taskId: string) => void;
-  /** The agents this project can put on a leaf, for Reassign. */
   agents?: { id: string; name: string }[];
   /**
-   * Read-only output from the worker run assigned to this task. A
-   * function is handed the setter for the working row above the
-   * composer, so the activity lives in this drawer: one is mounted per
-   * leaf, and a leaf that never had an agent starts with no working row
-   * rather than the last leaf's.
+   * Read-only output from the task's worker run. A function is handed the
+   * setter for the working row above the composer, so the activity is per
+   * drawer and per leaf.
    */
   transcript?: ReactNode | ((onActivity: (activity: RunActivity) => void) => ReactNode);
   busy?: boolean;
   actionError?: string;
-  /**
-   * The swarm's own status, which decides some of what the routes
-   * accept: a done or stopped swarm's tasks change only through a
-   * reopen. Absent reads as a swarm at work, which is what a fixture
-   * that builds a node by hand means.
-   */
+  /** A done or stopped swarm's tasks change only through a reopen. */
   swarmStatus?: SwarmStatus;
-  /**
-   * Why an assigned leaf has not started, when the board can tell (a
-   * prerequisite, a paused swarm, no worker agent). See `leafStartBlocker`.
-   */
+  /** Why an assigned leaf has not started. See `leafStartBlocker`. */
   startBlocker?: string | null;
-  /** The task this one replaced, and the one that replaced it, by the planner's create_task. */
   related?: { replaces?: RelatedTask; replacedBy?: RelatedTask };
   onOpenTask?: (taskId: string) => void;
 }) {
@@ -176,23 +133,21 @@ export function SwarmNodeDrawer({
   const capacityBlocked = !["cancelled", "done", "landed"].includes(task.status) &&
     !node.agentActive && runs[0]?.status === "failed" && isSandboxCapacityError(runs[0].error);
   const mergeQueueFailure = task.nodeType === "leaf" && typeof task.flags.landingError === "string";
-  // A conflict the resolver could not settle fails the leaf with the
-  // conflict on it and no landing error: the resolver already had its
-  // turn, so "an agent will try to resolve it" is no longer true.
+  // A conflict the resolver could not settle fails the leaf with the conflict
+  // on it and no landing error, so no resolver is coming.
   const conflictFailed = task.nodeType === "leaf" && task.status === "failed" && !mergeQueueFailure &&
     typeof (task.flags as { conflict?: unknown }).conflict === "string";
-  // Sent back because the swarm's branch failed its checks after this
-  // branch landed: the worker did not fail, and nobody has to retry it.
+  // Sent back because the swarm's branch failed its checks after this branch
+  // landed: the worker did not fail.
   const checksFailed = checksFailedAfterLanding(task);
   const failedPlan = task.nodeType === "plan" && task.status === "failed" && !node.agentActive;
   const attention = isAttention(node.attention);
   const note = capacityBlocked || failedPlan ? null
     : diagramAttentionWords(task.status, task.nodeType, node.attention, node.agentActive);
   /*
-   * The sentence under the header. The cases above are said whatever
-   * the attention flag holds, because each of them is the one thing a
-   * person opening this node needs to know and the flag's own sentence
-   * (a worker failed, a resolver will try) would be wrong about it.
+   * The sentence under the header. The cases above are said whatever the
+   * attention flag holds, because the flag's own sentence would be wrong
+   * about them.
    */
   const statusNote = failedPlan
     ? node.childIds.length === 0
@@ -220,17 +175,15 @@ export function SwarmNodeDrawer({
   const [messageNote, setMessageNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const flags = Object.entries(task.flags).filter(([key]) => !HIDDEN_FLAGS.has(key));
   const cancelNotice = <CancelNotice task={task} related={related} onOpenTask={onOpenTask} />;
-  // The fetched list when there is one, and the plan row's otherwise.
-  // A fetched empty list is an answer, not a missing one, so the
-  // fallback is on the detail being absent rather than on it being
-  // empty.
+  // The fetched list when the detail is present, even if empty; the plan
+  // row's only when the detail is absent.
   const commits = detail ? detail.commits : task.commits;
   const events = detail?.events ?? [];
   const readAt = useMemo(() => Date.now(), [detail]);
   const [now, setNow] = useState(() => Date.now());
   /*
-   * What the swarm's own state allows, as the routes decide it. Hidden
-   * rather than offered and refused, with the reason said once below.
+   * What the swarm's state allows, as the routes decide it. Hidden rather
+   * than offered and refused, with the reason said once below.
    */
   const hiddenBySwarm: string[] = [];
   const allowed = (action: TaskAction, offered: boolean): boolean => {
@@ -241,32 +194,30 @@ export function SwarmNodeDrawer({
   };
   const canFixForward = allowed("retry", !!onFixForward && task.nodeType === "leaf" && task.status === "failed" && !mergeQueueFailure);
   const canMarkDone = allowed("markDone", !!onMarkDone && task.nodeType === "leaf" && task.status !== "done");
-  // Starting over is already under way: nothing else is offered until it is done.
+  // Starting over is under way: nothing else is offered until it is done.
   const startingOver = (task.flags as { startingOver?: unknown }).startingOver === true;
   const canRetry = allowed("retry", !!onRetry && task.nodeType === "leaf" && !mergeQueueFailure && !startingOver &&
     !["cancelled", "done", "landed"].includes(task.status));
-  // Only what the landing retry route would take, by its own predicate,
-  // which the server answers per task. A drawer rule of its own offered
-  // the button on leaves the route then refused.
+  // Only what the landing retry route would take, by the server's own
+  // per-task answer.
   const canRetryLanding = allowed("retryLanding", !!onRetryLanding && task.canRetryLanding === true);
   const onGitHub = Object.keys((task.flags as { pushedHeads?: Record<string, string> }).pushedHeads ?? {}).length > 0;
   const landingFailure = landingFailureWords(task.flags.landingErrorCode) ?? MERGE_QUEUE_FAILURE;
-  // Starting over is the way out of anything that went wrong with a
-  // leaf, so it is offered whatever state the leaf is stuck in. Only a
-  // finished or withdrawn leaf has nothing to start over.
+  // Starting over is offered whatever state the leaf is stuck in, except
+  // finished or withdrawn.
   const canStartOver = allowed("retry", !!onStartOver && task.nodeType === "leaf" && !startingOver &&
     !["cancelled", "done"].includes(task.status));
   const canEdit = !!onEdit;
-  // The route's own refusals (splitLeaf): a plan node, a leaf an agent
-  // is on or whose branch is in the queue, a finished one, and one that
-  // already has dependent work under it.
+  // The route's own refusals (splitLeaf): a plan node, a leaf with an agent
+  // on it or its branch in the queue, a finished one, and one with dependent
+  // work under it.
   const canSplit = allowed("split", !!onSplit && task.nodeType === "leaf" && node.childIds.length === 0 &&
     !["done", "working", "landed"].includes(task.status));
   const canAdd = allowed("add", !!onAddTask && task.status !== "done" && task.status !== "cancelled");
   const canCancel = allowed("cancel", !!onCancel && task.status !== "cancelled");
-  // A leaf that reported, or whose branch was accepted, is "working" on
-  // the row while no worker is: its agent finished. One whose agent is
-  // still in the sandbox is working whatever else is on it.
+  // A leaf that reported, or whose branch was accepted, is "working" on the
+  // row with no worker. One whose agent is still in the sandbox is working
+  // regardless.
   const workerActive = task.nodeType === "leaf" && task.status === "working" && (node.agentActive || node.landing === null);
   useEffect(() => {
     if (!workerActive) return;
@@ -278,7 +229,6 @@ export function SwarmNodeDrawer({
     : null;
   const workerQuiet = quietMs !== null && quietMs >= WORKER_QUIET_HINT_MS && (canRetry || canStartOver);
   const quietMinutes = quietMs === null ? 0 : Math.floor(quietMs / 60_000);
-  // A branch that has not landed, which marking the task done gives up.
   const unlandedBranch = task.nodeType === "leaf" && (node.landing !== null || task.status === "landed");
   const assignedWaiting = task.nodeType === "leaf" && task.status === "assigned" && !task.assignedRunId && !startingOver;
   const reviewNote = task.nodeType === "leaf" && node.landing === "review" && !node.agentActive ? reviewNextStep(node.review) : null;
@@ -313,8 +263,8 @@ export function SwarmNodeDrawer({
     setEditing((open) => !open);
   }
 
-  // A leaf still has somebody to talk to until it is finished or
-  // withdrawn: a message to a leaf with no agent waits for the next one.
+  // A leaf can be messaged until it is finished or withdrawn: with no agent,
+  // the message waits for the next one.
   const canMessage = !!onMessage && task.nodeType === "leaf" && !["done", "cancelled"].includes(task.status);
 
   async function sendMessage() {
@@ -388,12 +338,7 @@ export function SwarmNodeDrawer({
       </Tabs.List>
       <div className="drawer-body feature-drawer-body swarm-node-body">
         <Tabs.Content value="overview" forceMount hidden={tab !== "overview"} className="feature-pane swarm-node-pane">
-        {/*
-         * Why this node is yellow, in a sentence with what to do about
-         * it. The chip above has room for two words; this is the part
-         * somebody who clicked a yellow node actually came for, and
-         * without it every reason reads the same.
-         */}
+        {/* Why this node is yellow, with what to do about it. */}
         {longNote && (
           <p className="swarm-attention-note" role="status">
             {longNote}
@@ -429,7 +374,6 @@ export function SwarmNodeDrawer({
               </div>
             </div>
           )}
-          {/* What the swarm's state takes off this list, said once. */}
           {hiddenBySwarm.length > 0 && <p className="muted swarm-node-swarm-note">{hiddenBySwarm[0]}</p>}
           {primaryAction && (
             <div className="action-grid">
@@ -738,8 +682,7 @@ export function SwarmNodeDrawer({
               {commits.map((commit) => (
                 <li key={`${commit.repository ?? ""}${commit.sha}`}>
                   <span className="chip swarm-sha">{commit.sha.slice(0, 7)}</span>
-                  {/* Named only when a project spans more than one, so
-                      the ordinary case is not a column of the same word. */}
+                  {/* Named only when the project spans more than one repository. */}
                   {commit.repository && repositoriesNamed > 1 && (
                     <span className="chip chip-clip">{commit.repository}</span>
                   )}
@@ -782,13 +725,9 @@ export function SwarmNodeDrawer({
         {events.length > 0 && (
           <section className="section">
             <span className="label">History</span>
-            {/*
-             * What has happened to this node, resolver runs included: a
-             * conflict puts a second agent on a leaf, and this is the
-             * only place on the node that says so. Every value here is
-             * rendered as text, because a `detail` is written by the
-             * coordinator and by agents alike.
-             */}
+            {/* The node's history, resolver runs included. Every value renders
+                as text, because a `detail` is written by the coordinator and
+                by agents. */}
             <ul className="swarm-events">
               {events.map((event, index) => {
                 const at = new Date(event.at);
@@ -885,10 +824,7 @@ interface RelatedTask {
 
 const HIDDEN_FLAGS = new Set(["landingError", "cancelReason", "cancelledBy", "replaces", "replacedBy"]);
 
-/**
- * Why a task was withdrawn and what took its place, said where a person
- * looks first. The reason is the planner's own words, so it is text.
- */
+/** Why a task was withdrawn. The reason is the planner's words, as text. */
 export function CancelNotice({ task, related, onOpenTask }: {
   task: SwarmTask;
   related: { replaces?: RelatedTask; replacedBy?: RelatedTask };
@@ -916,7 +852,7 @@ export function CancelNotice({ task, related, onOpenTask }: {
   return null;
 }
 
-/** The provider an attempt ran on, for beta testers: an operator's detail, see sandbox-provider.ts. */
+/** For beta testers only (see sandbox-provider.ts). */
 function SandboxProviderNote({ provider }: { provider: string | null | undefined }) {
   const words = sandboxProviderWords(provider);
   if (!words) return null;
@@ -927,12 +863,7 @@ function SandboxProviderNote({ provider }: { provider: string | null | undefined
   );
 }
 
-/**
- * What confirming Mark done says. A leaf whose branch has not landed
- * (reported, accepted and queued, or failed to land) is told so: the
- * route takes the branch out of the merge queue, and a person who read
- * "counts it as finished" could fairly expect the work to arrive.
- */
+/** An unlanded branch is told Mark done takes it out of the merge queue. */
 export function markDoneConfirmText(unlandedBranch: boolean): string {
   const counts = "Marking this done counts its weight towards every plan above it, and towards the swarm's own ring.";
   return unlandedBranch
@@ -940,7 +871,6 @@ export function markDoneConfirmText(unlandedBranch: boolean): string {
     : counts;
 }
 
-/** The heading for one node event, in words rather than in its enum. */
 export function eventWords(event: SwarmTaskEvent): string {
   switch (event.kind) {
     case "created":
@@ -948,9 +878,9 @@ export function eventWords(event: SwarmTaskEvent): string {
     case "assigned":
       return "Worker started";
     case "status_changed":
-      // The planner's reject says so on the event. A failed leaf the
-      // planner assigns again with a reason writes the same status
-      // change and rejection text, and is not a report sent back.
+      // The planner's reject says so on the event. A failed leaf reassigned
+      // with a reason writes the same status change and is not a report sent
+      // back.
       if (event.toStatus === "assigned" && event.detail?.rejected === true) {
         return "Planner sent it back";
       }
@@ -964,8 +894,7 @@ export function eventWords(event: SwarmTaskEvent): string {
     case "review_interrupted":
       return "Planner review interrupted";
     case "attention_raised":
-      // The one an agent other than this node's worker produces: a
-      // conflict, with a resolver put on it.
+      // A conflict, with a resolver (not this node's worker) put on it.
       return event.detail?.resolver === "started" ? "Resolver started" : "Needs attention";
     case "landed":
       return "Committed";
@@ -976,12 +905,7 @@ export function eventWords(event: SwarmTaskEvent): string {
   }
 }
 
-/**
- * The note under one event's heading.
- *
- * Agent written and coordinator written values alike, so it is text.
- * A run id is printed separately so repeated attempts are easy to scan.
- */
+/** Rendered as text: values are agent and coordinator written. */
 export function eventNote(event: SwarmTaskEvent): string {
   const detail = event.detail ?? {};
   const said =
@@ -1002,14 +926,7 @@ export function eventNote(event: SwarmTaskEvent): string {
   return firstLine;
 }
 
-/**
- * A flag's value as text.
- *
- * Coordinator bookkeeping is loosely typed by design, and an agent
- * decides what goes in it. Stringified rather than rendered, so a
- * flag holding an object is a readable line instead of React
- * refusing to draw the drawer.
- */
+/** Flags are loosely typed and agent decided, so they are stringified. */
 export function describeFlag(value: unknown): string {
   if (value === null || value === undefined) return "none";
   if (typeof value === "string") return value;

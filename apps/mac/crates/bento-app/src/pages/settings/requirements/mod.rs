@@ -22,7 +22,6 @@ pub struct Page {
     pub judge: Option<String>,
 }
 
-/// A stage editor opening starts with nothing typed.
 pub fn reset(s: &mut State) {
     s.settings.requirements = Page::default();
 }

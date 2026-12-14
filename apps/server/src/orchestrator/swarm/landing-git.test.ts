@@ -11,15 +11,7 @@ import type { RepositoryBundle } from "@bento/sandbox";
 
 const exec = promisify(execFile);
 
-/**
- * Real repositories, real rebases, real conflicts.
- *
- * Landing is the one part of a swarm that can lose somebody's work, and
- * the failure it has to get right is the one a stub cannot produce: two
- * branches that touch the same lines. So every case here is a git
- * repository on disk with commits in it, and the assertions are what
- * `git log` says afterwards.
- */
+/** Real repositories and conflicts: a stub cannot produce overlapping branches. */
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Test",
@@ -43,11 +35,8 @@ interface Fixture {
 }
 
 /**
- * A repository with a swarm branch checked out in its own worktree, the
- * way a real swarm has one, plus whatever worker branches the test
- * needs. The worker's checkout is a worktree of the same repository,
- * which is what makes its commits reachable from the landing without a
- * remote.
+ * The swarm branch in its own worktree, plus worker branches as worktrees of
+ * the same repository, so their commits are reachable without a remote.
  */
 async function fixture(): Promise<Fixture> {
   const root = await mkdtemp(path.join(tmpdir(), "bento-landtest-"));
@@ -111,9 +100,8 @@ test("self-contained sandbox bundles reconcile without access to either source r
     assert.ok(landed.ok && landed.bundle, `expected a bundle, got ${JSON.stringify(landed)}`);
     assert.equal(landed.commits, 1);
 
-    // Apply the returned incremental bundle to a checkout built only
-    // from the exported swarm snapshot. This is the same object graph a
-    // Sprite has and proves no hidden access to fx.repo is required.
+    // Applies the incremental bundle to a checkout built only from the
+    // exported snapshot, as on a Sprite: no hidden access to fx.repo.
     const target = path.join(fx.root, "target");
     const resultPath = path.join(fx.root, "result.bundle");
     await writeFile(resultPath, landed.bundle.data);
@@ -124,9 +112,8 @@ test("self-contained sandbox bundles reconcile without access to either source r
     await git(target, ["merge", "--ff-only", "refs/bento/landing"]);
     assert.equal(await git(target, ["show", "HEAD:remote.txt"]), "from a remote sandbox");
 
-    // Model a crash after import but before the database status write.
-    // Reconciliation must recognize the already-applied patch and
-    // return no second bundle even when rebase changed the commit sha.
+    // A crash after import, before the status write: reconciliation must see
+    // the applied patch and return no second bundle, even if the sha changed.
     const movedSwarm = await fullBundle(target, path.join(fx.root, "moved.bundle"));
     const retried = await landWorkerBundles({
       swarm: movedSwarm,
@@ -169,9 +156,7 @@ describe("landing a worker's branch", () => {
     assert.equal(result.base, before);
     assert.equal(result.commits, 1);
 
-    // The branch moved, and so did the files in the checkout: a ref
-    // that moved without its working tree would leave the planner
-    // looking at code the branch no longer has.
+    // The checkout's files must move with the ref.
     assert.equal(await git(fx.swarmWorktree, ["rev-parse", "HEAD"]), result.head);
     assert.equal(await git(fx.swarmWorktree, ["rev-parse", "swarm/demo"]), result.head);
     assert.equal(await git(fx.swarmWorktree, ["show", "HEAD:a.txt"]), "from a");
@@ -192,8 +177,7 @@ describe("landing a worker's branch", () => {
     });
     assert.ok(result.ok, `expected a landing, got ${JSON.stringify(result)}`);
 
-    // Both leaves' files are present, which is the point of a queue
-    // rather than of each worker pushing its own branch.
+    // Both leaves' files are present.
     assert.equal(await git(fx.swarmWorktree, ["show", "HEAD:a.txt"]), "from a");
     assert.equal(await git(fx.swarmWorktree, ["show", "HEAD:b.txt"]), "from b");
   });
@@ -203,8 +187,8 @@ describe("landing a worker's branch", () => {
     assert.equal(commits.length, 1);
     assert.match(commits[0]!.subject, /work on a\.txt/);
 
-    // The sha on the swarm's branch is not the sha the worker made:
-    // that is exactly why a stored list of shas could not do this job.
+    // The sha on the swarm's branch is not the worker's sha, so shas cannot
+    // attribute it.
     const onBranch = commits[0]!.sha;
     const others = await commitsForTask(fx.repo, "swarm/demo", TASK_B);
     assert.equal(others.length, 1);
@@ -245,8 +229,7 @@ describe("landing a worker's branch", () => {
   });
 
   test("two leaves editing the same lines conflict, and the swarm's branch does not move", async () => {
-    // Both branch off the same swarm head and rewrite the same file, so
-    // whichever lands second cannot be replayed onto the first.
+    // Both rewrite the same file from the same swarm head.
     await workerCommit(fx, "swarm/demo-cccc3333", TASK_A, "shared.txt", "one\nCHANGED BY C\nthree\n", "c edits shared");
     await workerCommit(fx, "swarm/demo-dddd4444", TASK_B, "shared.txt", "one\nCHANGED BY D\nthree\n", "d edits shared");
 
@@ -274,19 +257,16 @@ describe("landing a worker's branch", () => {
     assert.equal(second.ok, false);
     assert.equal(second.ok === false && second.reason, "conflict");
 
-    // The whole reason the work happens in a throwaway checkout: a
-    // conflict leaves the swarm exactly where it was, with no rebase in
-    // progress and nothing half applied.
+    // A conflict leaves the swarm's checkout as it was: no rebase in
+    // progress.
     assert.equal(await git(fx.swarmWorktree, ["rev-parse", "HEAD"]), afterFirst);
     assert.equal(await git(fx.swarmWorktree, ["status", "--porcelain"]), "");
     assert.equal(await git(fx.swarmWorktree, ["show", "HEAD:shared.txt"]), "one\nCHANGED BY C\nthree");
   });
 
   test("a conflicted branch lands once a resolver has merged the swarm's branch into it", async () => {
-    // What a resolver run does: it works in its own checkout of the
-    // leaf's branch, merges the swarm's branch in, and resolves. The
-    // landing that follows is a merge rather than a rebase, because the
-    // branch now already contains the swarm's head.
+    // What a resolver does: merge the swarm's branch into the leaf's and
+    // resolve. The landing that follows is then a merge, not a rebase.
     const tree = path.join(fx.root, "swarm_demo-dddd4444");
     await git(tree, ["merge", "--no-commit", "swarm/demo"]).catch(() => {});
     await writeFile(path.join(tree, "shared.txt"), "one\nCHANGED BY C AND D\nthree\n");
@@ -305,19 +285,15 @@ describe("landing a worker's branch", () => {
     assert.ok(result.ok, `expected the resolved branch to land, got ${JSON.stringify(result)}`);
     assert.equal(await git(fx.swarmWorktree, ["show", "HEAD:shared.txt"]), "one\nCHANGED BY C AND D\nthree");
 
-    // The merge commit carries the trailer, so the console can still
-    // attribute the landing to the leaf that caused it.
+    // The merge commit carries the trailer, so the leaf is still credited.
     const commits = await commitsForTask(fx.repo, "swarm/demo", TASK_B);
     assert.ok(commits.length >= 1);
   });
 
   test("a clean detached swarm checkout at the branch head is reattached before landing", async () => {
     /**
-     * `git merge --ff-only` in a detached checkout succeeds and moves
-     * nothing but HEAD, so this is checked before anything is built.
-     *
-     * Reattaching is safe here because HEAD still equals the branch and
-     * the checkout is clean. The landing must move the branch too.
+     * `git merge --ff-only` in a detached checkout moves only HEAD. The
+     * landing must move the branch too.
      */
     await workerCommit(fx, "swarm/demo-eeee5555", TASK_A, "e.txt", "from e\n");
     const moved = fx.swarmWorktree;
@@ -365,15 +341,9 @@ describe("landing a worker's branch", () => {
 
   test("a swarm checkout with uncommitted changes is an error, not a retry", async () => {
     /**
-     * The case that made the requeue loop real.
-     *
-     * The planner's sandbox mounts the swarm's own checkout, and a
-     * landing runs each repository's test command in it, so a file left
-     * modified there is ordinary rather than exotic. Git refuses the
-     * fast forward with words that match no conflict pattern, which the
-     * catch around it used to answer with "the branch moved": the row
-     * went back to the queue, the next tick promoted it, and it said
-     * the same thing again, for as long as the file stayed dirty.
+     * A dirty swarm checkout makes git refuse the fast forward in words that
+     * match no conflict pattern. It must not read as "the branch moved" and
+     * loop.
      */
     await workerCommit(fx, "swarm/demo-ffff6666", TASK_A, "shared.txt", "one\nFROM F\nthree\n", "f edits shared");
     const head = await git(fx.swarmWorktree, ["rev-parse", "HEAD"]);
@@ -401,12 +371,7 @@ describe("landing a worker's branch", () => {
   });
 
   test("a locked swarm checkout is worth trying again", async () => {
-    /**
-     * The other half of the classification: a git process in the
-     * swarm's sandbox holding the index lock is exactly the failure a
-     * retry is for, and it has to stay retryable now that the dirty
-     * case does not.
-     */
+    /** A held index lock is the failure a retry is for, and stays retryable. */
     await workerCommit(fx, "swarm/demo-ffff6666", TASK_A, "g.txt", "from g\n", "g adds a file");
     const gitDir = await git(fx.swarmWorktree, ["rev-parse", "--absolute-git-dir"]);
     const lock = path.join(gitDir, "index.lock");
@@ -429,8 +394,7 @@ describe("landing a worker's branch", () => {
   });
 
   test("the classification is git's own words, not a guess about them", () => {
-    // Collected from git itself, which is the only place these strings
-    // are defined; a stub would have whatever wording we imagined.
+    // Collected from git itself, the only place these strings are defined.
     assert.equal(isRetryableFastForward("fatal: Not possible to fast-forward, aborting."), true);
     assert.equal(isRetryableFastForward("hint: Diverging branches can't be fast-forwarded"), true);
     assert.equal(

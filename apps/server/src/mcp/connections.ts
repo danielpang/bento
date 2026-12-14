@@ -5,12 +5,9 @@ import { hasBetaFeatures } from "../feature-flags.js";
 import type { AppContext } from "../context.js";
 
 /**
- * Inbound MCP connections: the tokens outside agents present to Bento's
- * own MCP server. The mirror image of mcp/grants.ts, and it keeps the
- * same discipline: only the sha256 is stored, every refusal is the same
- * null so a probe cannot tell missing from revoked, and membership is
- * re-read live per request so a departed member's tokens stop serving
- * immediately.
+ * Inbound MCP connections: tokens outside agents present to Bento's MCP
+ * server. Only the sha256 is stored, every refusal is the same null, and
+ * membership is re-read per request.
  */
 
 const TOKEN_PREFIX = "bmcp_";
@@ -52,10 +49,9 @@ export interface ResolvedConnection {
 }
 
 /**
- * The MCP endpoint's authentication: one indexed read by token hash,
- * then the live membership re-read every route check does. Runs on the
- * owner pool because the caller is an agent, not a session; every query
- * that follows must filter by the connection's own scope.
+ * Authenticates the MCP endpoint by token hash, then re-reads membership.
+ * Runs on the owner pool, so every later query must filter by the
+ * connection's scope.
  */
 export async function resolveConnection(ctx: AppContext, rawToken: string): Promise<ResolvedConnection | null> {
   if (!rawToken.startsWith(TOKEN_PREFIX)) return null;
@@ -83,13 +79,9 @@ export async function resolveConnection(ctx: AppContext, rawToken: string): Prom
 }
 
 /**
- * Which projects this connection reaches, as a WHERE clause.
- *
- * Organization scope is the organization's projects, now and later; in
- * local mode (no organizations) it is the owner's own. Project scope
- * narrows that same set to the ids pinned at authorization, so a
- * project that leaves the organization drops out of reach even though
- * its id is still on the row.
+ * The projects this connection reaches, as a WHERE clause: the organization's
+ * (the owner's in local mode), narrowed to the pinned ids under project
+ * scope.
  */
 export function connectionProjectFilter(conn: ResolvedConnection): SQL {
   const base = conn.organizationId
@@ -100,7 +92,6 @@ export function connectionProjectFilter(conn: ResolvedConnection): SQL {
   return and(base, inArray(projects.id, conn.projectIds))!;
 }
 
-/** The project row when the connection may act on it, else null (404 upstream). */
 export async function projectForConnection(ctx: AppContext, conn: ResolvedConnection, projectId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(projectId)) return null;
   const [project] = await ctx.db
@@ -111,10 +102,7 @@ export async function projectForConnection(ctx: AppContext, conn: ResolvedConnec
   return project ?? null;
 }
 
-/**
- * Usage without a write per request: the counter flushes at most every
- * few seconds per connection, the recordGrantUse pattern.
- */
+/** Usage counters flush at most once per interval, as recordGrantUse does. */
 const USAGE_FLUSH_MS = 5_000;
 const pendingUsage = new Map<string, { count: number; timer: NodeJS.Timeout }>();
 
@@ -142,14 +130,8 @@ export function recordConnectionUse(ctx: AppContext, connectionId: string): void
 }
 
 /**
- * Whether Bento's own MCP server is on for the member a connection acts
- * as, in the connection's own team.
- *
- * The console hides the section and the management routes answer 404,
- * so a member without beta cannot create a connection. This is the
- * other half: the tool calls themselves. Without it a token minted
- * while its owner had beta on would keep serving after they turned it
- * off. A primary key read per call, so nothing is cached.
+ * Whether Bento's MCP server is on for the connection's member. Checked per
+ * call and never cached, so turning beta off stops an existing token.
  */
 export async function connectionOwnerIsBetaTester(ctx: AppContext, ownerId: string, organizationId: string | null): Promise<boolean> {
   return hasBetaFeatures(ctx, ownerId, organizationId);

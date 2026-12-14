@@ -39,8 +39,8 @@ interface SlackOk {
 }
 
 /**
- * Minimal Slack Web API client. Bot tokens go in the Authorization
- * header; nothing here is part of an agent's environment.
+ * Minimal Slack Web API client. Bot tokens go in the Authorization header and
+ * never into an agent's environment.
  */
 export class SlackClient {
   constructor(
@@ -95,9 +95,8 @@ export class SlackClient {
 
   async usersInfo(userId: string): Promise<SlackUserInfo | null> {
     /**
-     * users.info is a GET method. Posting JSON (the way chat.postMessage
-     * works) leaves `user` unset, and Slack answers user_not_found even
-     * for a member of the workspace.
+     * users.info is a GET method. Posting JSON leaves `user` unset, and Slack
+     * answers user_not_found.
      */
     try {
       const result = await this.get<{
@@ -147,8 +146,8 @@ export class SlackClient {
 }
 
 /**
- * Exchanges an OAuth code for a bot token. Uses the app credentials,
- * not a workspace token, so this lives outside SlackClient.
+ * Exchanges an OAuth code for a bot token, with the app credentials, not a
+ * workspace token.
  */
 export async function exchangeOAuthCode(
   input: {
@@ -189,10 +188,8 @@ export async function exchangeOAuthCode(
 export const SLACK_BOT_SCOPES = [
   "app_mentions:read",
   "chat:write",
-  // Swarm threads begin in the creator's App Home conversation. Slack
-  // does not send app_mention events for direct messages, even when a
-  // person explicitly mentions the app, so replies arrive through the
-  // message.im subscription and require this scope.
+  // Slack sends no app_mention events for direct messages, so replies in the
+  // App Home conversation arrive through message.im and need this scope.
   "im:history",
   "users:read",
   "users:read.email",

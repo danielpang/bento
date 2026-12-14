@@ -19,7 +19,6 @@ type HeadlessEvent =
   | "status"
   | "error";
 
-/** One status line for the person running a headless command. */
 function emit(event: HeadlessEvent, detail = ""): void {
   const spoken: Record<HeadlessEvent, string> = {
     verify_url: `Open this page to sign in: ${detail}`,
@@ -37,10 +36,7 @@ function emit(event: HeadlessEvent, detail = ""): void {
   else console.log(spoken[event]);
 }
 
-/**
- * Runs the whole stack with no terminal UI, for a machine that serves
- * the API over HTTP without anyone watching a board in it.
- */
+/** Runs the whole stack with no terminal UI, serving the API over HTTP. */
 export async function runServe(options: CliOptions): Promise<void> {
   try {
     const handle = await startEmbedded(options, (message) => emit("status", message));
@@ -63,10 +59,7 @@ export async function runServe(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Runs only the claim loop: agents execute here while a server holds the
- * board. Nothing is served locally, so there is no port to connect to.
- */
+/** Runs only the claim loop. Nothing is served locally. */
 export async function runRunner(options: CliOptions): Promise<void> {
   if (!options.server) {
     emit("error", "runner needs --server <url>");
@@ -97,18 +90,12 @@ export async function runRunner(options: CliOptions): Promise<void> {
   await runner.start();
 }
 
-/**
- * Lists, adds and removes the repositories a project spans.
- *
- * The interactive setup screen can already do this, but a screen cannot
- * be scripted: connecting a project's three repositories in a
- * provisioning script, or in CI, needs a command.
- */
+/** Lists, adds and removes a project's repositories, for scripts and CI. */
 export async function runRepos(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
 
-  // Local mode has no server to talk to until one is running, so this
-  // starts the same embedded stack the board does and stops it after.
+  // Local mode has no server until one runs, so this starts the embedded
+  // stack and stops it after.
   let embedded: { url: string; stop(): Promise<void> } | undefined;
   let baseUrl = options.server;
   if (!baseUrl) {
@@ -125,7 +112,6 @@ export async function runRepos(options: CliOptions): Promise<void> {
       return;
     }
 
-    // A name or an id, and the only project when neither is given.
     const wanted = options.project;
     const project = wanted
       ? projects.find((p) => p.id === wanted || p.name === wanted)
@@ -147,9 +133,8 @@ export async function runRepos(options: CliOptions): Promise<void> {
       case undefined:
       case "list": {
         const repos = await client.listRepositories(project.id);
-        // Tab separated, so cut(1) still works now that a row can carry
-        // commands with spaces in them. The base branch came later, so it
-        // is last and the columns scripts already cut keep their places.
+        // Tab separated, so cut(1) works on commands with spaces. The base
+        // branch is last so existing columns keep their places.
         for (const repo of repos) {
           console.log(
             [repo.name, repo.localPath, repo.setupCommand ?? "", repo.testCommand ?? "", repo.defaultBranch].join("\t"),
@@ -188,8 +173,7 @@ export async function runRepos(options: CliOptions): Promise<void> {
           ...(options.setupCommand !== undefined ? { setupCommand: options.setupCommand } : {}),
           ...(options.testCommand !== undefined ? { testCommand: options.testCommand } : {}),
           // Sent even when blank, which asks the checkout for its default
-          // again: how a repository recorded against the wrong trunk is
-          // put right without knowing the right name.
+          // again.
           ...(options.baseBranch !== undefined ? { defaultBranch: options.baseBranch } : {}),
         });
         console.log(
@@ -216,15 +200,7 @@ export async function runRepos(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Reads and writes a project's pipeline as a YAML file.
- *
- * A pipeline is the part of Bento a team tunes for weeks: six stages,
- * what each one must satisfy, and the agent and instructions behind
- * each. Without a file it lives in one database and is rebuilt by hand
- * anywhere else, so this puts it beside the code it describes and into
- * whatever review the rest of that repository gets.
- */
+/** Reads and writes a project's pipeline as a YAML file. */
 export async function runPipeline(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
   const { readFile, writeFile } = await import("node:fs/promises");
@@ -246,7 +222,7 @@ export async function runPipeline(options: CliOptions): Promise<void> {
       case "export": {
         const yaml = await client.exportPipeline(project.id);
         // A path writes a file and says so on stderr; without one the
-        // document goes to stdout, so it can be piped.
+        // document goes to stdout.
         if (argument) {
           await writeFile(argument, yaml, "utf8");
           console.error(`bento: wrote ${argument}`);
@@ -260,8 +236,8 @@ export async function runPipeline(options: CliOptions): Promise<void> {
         const result = await client.importPipeline(project.id, await readFile(argument, "utf8"));
         console.log(`${result.stages} stages, ${result.agents} agents`);
         for (const name of result.removedStages) console.log(`removed stage\t${name}`);
-        // Named rather than swallowed: a file written for another
-        // project can carry commands for checkouts this one lacks.
+        // Named rather than swallowed: a file written for another project can
+        // carry commands for repositories this one lacks.
         for (const name of result.skippedRepositories) {
           console.error(`bento: no repository called "${name}" here, so its commands were skipped`);
         }
@@ -278,11 +254,7 @@ export async function runPipeline(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Agent spend for a project, one line per card. The figure is what the
- * agent CLI printed, not a token price Bento computed, so a dash means
- * nothing reported rather than zero.
- */
+/** Spend per card, as the agent CLI printed it. A dash means nothing reported. */
 export async function runSpend(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
   const { spendCoverageNote } = await import("@bento/core");
@@ -323,10 +295,7 @@ export async function runSpend(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Conversations in a project, newest activity first. Judge runs are
- * left out: they are the gate talking to itself.
- */
+/** Conversations in a project, newest activity first. Judge runs are left out. */
 export async function runSessions(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
 
@@ -364,11 +333,7 @@ export async function runSessions(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Lists, adds, and removes MCP servers the organization's agents can
- * call. OAuth connect lives in the web console: there is no browser
- * here to finish the dance.
- */
+/** Manages the organization's MCP servers. OAuth connect needs the web console. */
 export async function runMcp(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
 
@@ -443,10 +408,7 @@ function slugifyName(name: string): string {
   return slug || "server";
 }
 
-/**
- * The project a command acts on: the only one, or the one named. Prints
- * the reason and leaves a non-zero exit when there is no answer.
- */
+/** The only project, or the one named. Otherwise sets a non-zero exit. */
 async function resolveProject(
   client: { listProjects: () => Promise<{ id: string; name: string }[]> },
   options: CliOptions,
@@ -476,41 +438,27 @@ async function resolveProject(
 }
 
 /**
- * Where the local stack's startup lines go.
- *
- * They are progress, not failure, so they are prefixed: a script
- * capturing stderr was collecting "Starting the local database..." as
- * error output. Silencing them entirely is what --quiet is for, and it
- * has to be asked for, because dropping them turns a slow database
- * start into a command that appears to hang.
+ * Startup lines are progress on stderr, so they are prefixed. Only --quiet
+ * drops them.
  */
 function bootProgress(options: CliOptions): (message: string) => void {
   if (options.quiet) return () => {};
   return (message: string) => console.error(`bento: ${message}`);
 }
 
-/**
- * The API client throws with the response body as its message, so a
- * refusal arrives as `{"error":"..."}`. A person reading a terminal
- * wants the sentence, not the envelope it came in.
- */
+/** Shows the sentence inside the API's `{"error":"..."}` envelope. */
 function readableError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   // A 401 has one fix, so name it instead of printing "Unauthorized".
   if (err instanceof ApiError && err.status === 401) {
     return `${message}. Sign in first: bento login --server <url>`;
   }
-  // ApiError has already done this, but an error from anywhere else
-  // can still arrive carrying a response body, and unwrapping is the
-  // same job either way: one implementation, not two that can drift.
+  // An error from elsewhere can also carry a response body, so unwrap it the
+  // same way.
   return unwrapError(message);
 }
 
-/**
- * The skill as one field: a dash, or its opening words. The whole text
- * is a paragraph and would swamp the line, but its absence is the
- * thing worth being able to see at a glance.
- */
+/** The skill as one field: a dash, or its opening words. */
 function skillColumn(skill: string | null | undefined): string {
   if (!skill) return "-";
   const oneLine = skill.replaceAll(/\s+/g, " ").trim();
@@ -518,14 +466,8 @@ function skillColumn(skill: string | null | undefined): string {
 }
 
 /**
- * Lists, adds, edits, removes, and reads and writes coding agents as a
- * YAML file.
- *
- * Editing exists as its own verb because replacing an agent is not the
- * same thing: stages point at an agent by id, so deleting one and
- * adding another leaves every stage that used it pointing at nothing,
- * while editing carries them all along. The file is the same write:
- * matched by name, so importing twice edits rather than duplicating.
+ * Manages coding agents, also as a YAML file matched by name. Edit keeps the
+ * agent's id, which stages point at; delete and add would orphan them.
  */
 export async function runAgents(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
@@ -555,24 +497,21 @@ export async function runAgents(options: CliOptions): Promise<void> {
     switch (action) {
       case undefined:
       case "list": {
-        // The skill is what tells two agents on the same tool and model
-        // apart, so it earns a column; a dash keeps the shape stable
-        // for anything reading these lines with cut.
+        // The skill tells two agents on the same tool and model apart. A dash
+        // keeps the columns stable for cut.
         for (const p of await client.listProfiles()) {
           console.log(`${p.name}\t${p.cli}\t${p.model}\t${skillColumn(p.skill)}`);
         }
         return;
       }
       case "add": {
-        // bento agents add <name> --tool <cli> --model <model>
         if (!subject) throw new Error("agents add needs a name: bento agents add Reviewer --tool claude-code");
         if (!options.tool || !options.model) {
           const missing = [!options.tool && "--tool", !options.model && "--model"].filter(Boolean).join(" and ");
           throw new Error(`agents add needs ${missing}: bento agents add Reviewer --tool claude-code --model claude-sonnet-5`);
         }
-        // The same check the console makes, in the same words: a tool
-        // that cannot reach a model fails thirty seconds into a run,
-        // long after the command that chose the pairing has returned.
+        // The same pairing check the console makes: a tool that cannot reach
+        // a model would otherwise fail only once a run starts.
         const pairing = checkAgentPairing(options.tool, options.model);
         if (pairing.status === "impossible") throw new Error(pairing.detail);
         const made = await client.createProfile({
@@ -597,8 +536,8 @@ export async function runAgents(options: CliOptions): Promise<void> {
           throw new Error("nothing to change. Pass --name, --tool or --model.");
         }
         const target = await find(subject);
-        // Checked against the merged result, so changing only the model
-        // is judged against the tool the agent already has.
+        // Checked against the merged result, so changing only the model is
+        // judged against the agent's existing tool.
         const pairing = checkAgentPairing(changes.cli ?? target.cli, changes.model ?? target.model);
         if (pairing.status === "impossible") throw new Error(pairing.detail);
         const updated = await client.updateProfile(target.id, changes);
@@ -641,12 +580,7 @@ export async function runAgents(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Signs this machine in.
- *
- * The token is written to the shared credentials file, so the TUI and
- * runner pick it up too.
- */
+/** Signs this machine in. The TUI and runner share the stored token. */
 export async function runLogin(options: CliOptions): Promise<void> {
   if (!options.server) {
     emit("error", "login needs --server <url>");
@@ -656,9 +590,8 @@ export async function runLogin(options: CliOptions): Promise<void> {
   const tokens = new FileTokenStore(options.server);
   const existing = await tokens.get();
   if (existing) {
-    // A stored token proves a login happened, not that it still works:
-    // one that has been revoked reported "Signed in." while every
-    // other command answered 401. One authenticated call settles it.
+    // A stored token may have been revoked, so one authenticated call checks
+    // it.
     if (await stillAccepted(options.server, tokens)) {
       emit("token");
       return;
@@ -686,12 +619,7 @@ export async function runLogin(options: CliOptions): Promise<void> {
   }
 }
 
-/**
- * Whether the stored token still opens the door. Only a refusal counts
- * as an answer: a server that cannot be reached says nothing about the
- * token, and starting a device flow against one would fail the same
- * way, more slowly.
- */
+/** Only a refusal counts: an unreachable server says nothing about the token. */
 async function stillAccepted(server: string, tokens: FileTokenStore): Promise<boolean> {
   const { BentoClient } = await import("@bento/api-client");
   try {

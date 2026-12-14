@@ -3,24 +3,14 @@ import { agentRuns, featureEvents, stages } from "@bento/db";
 import type { AppContext } from "../context.js";
 
 /**
- * Fired when a card leaves a stage, with the reported agent cost of
- * that visit. The PostHog dashboard sums `cost_usd`; counting the
- * events would report completions, not spend.
- *
- * A floor, not a bill: only some tools print a cost, and a run that
- * fails before finishing prints none. Re-entering a stage starts a new
- * visit, so a card sent back and completed again does not recount the
- * earlier runs.
+ * Fired when a card leaves a stage, with that visit's reported agent cost. A
+ * floor, not a bill: only some tools print a cost.
  */
 export const AGENT_STAGE_SPEND_EVENT = "agent stage spend";
 
 export type StageSpendTrigger = "manual" | "gate_auto" | "linear_auto";
 
-/**
- * Sums the figures the tools actually printed. Unreported rows stay in
- * `runCount` so a dashboard can tell a free visit from an unmeasured
- * one, but they add nothing to `costUsd`.
- */
+/** Sums the printed figures. Unreported rows count in `runCount` only. */
 export function tallyStageSpend(rows: Array<{ costUsd: string | number | null }>): {
   costUsd: number;
   runCount: number;
@@ -38,21 +28,15 @@ export function tallyStageSpend(rows: Array<{ costUsd: string | number | null }>
   return { costUsd, runCount: rows.length, runsWithCost };
 }
 
-/**
- * Runs queued on this stage since the card last entered it. No entry
- * timestamp means this visit has no history row (legacy data, tests),
- * so every run on the stage is counted.
- */
+/** Runs queued on this stage since the card last entered it. */
 export function runsInVisit<T extends { queuedAt: Date }>(rows: T[], enteredAt: Date | null): T[] {
   if (!enteredAt) return rows;
   return rows.filter((row) => row.queuedAt >= enteredAt);
 }
 
 /**
- * Records what the visit cost now that the card has left the stage.
- * Awaited so the event is queued before the caller moves on, the same
- * reason `captureRunFinished` is awaited. Failures stay in a warning:
- * a PostHog outage must not fail an advance that already committed.
+ * Records the visit's cost. Awaited so the event is queued, and failures are
+ * only warned.
  */
 export async function captureStageSpend(
   ctx: Pick<AppContext, "db" | "analytics">,

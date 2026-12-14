@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Modal } from "./Modal.js";
 
-/** Confirms removal and keeps a refusal beside the action that caused it. */
 export function DeleteSwarmDialog({
   name,
   onClose,

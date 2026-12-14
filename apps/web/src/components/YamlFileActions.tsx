@@ -1,12 +1,6 @@
 import { useRef } from "react";
 
-/**
- * Export and import buttons for a YAML config file, with the hidden
- * file picker the Import button opens.
- *
- * Shared by the Agents panel, the Pipeline panel, and Settings, so the
- * same two operations do not grow three slightly different pickers.
- */
+/** Export and import buttons for a YAML config file, with the file picker. */
 export function YamlFileActions({
   busy,
   disabled,
@@ -37,9 +31,8 @@ export function YamlFileActions({
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];
-            // Cleared before the read, so choosing the same file
-            // twice fires again: the second import is usually the
-            // one after a fix.
+            // Cleared before the read, so choosing the same file twice fires
+            // again.
             e.target.value = "";
             if (file) onImport(file);
           }}

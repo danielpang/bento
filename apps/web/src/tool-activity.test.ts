@@ -39,11 +39,6 @@ test("Poolside thoughts appear in an agent bubble while Bento notices remain not
   ]);
 });
 
-/**
- * A boot is one row that changes. Each step is still an event; the
- * console draws the latest, and the row keeps its key so it updates in
- * place rather than being replaced.
- */
 test("a boot's steps are one row whose text moves on", () => {
   const boot = ["Starting sandbox.", "Installing tools.", "Preparing repositories.", "Starting agent."].map((text) => ({
     type: "message" as const,
@@ -57,7 +52,6 @@ test("a boot's steps are one row whose text moves on", () => {
   assert.deepEqual(rows(3), [["run-0", "Preparing repositories."]]);
   assert.deepEqual(rows(4), [["run-0", "Starting agent."]]);
 
-  // A notice between steps is not folded away, and neither is the step before it.
   const withNotice = toChatItems(
     [boot[0]!, { type: "message", role: "system", text: "Failed to provision sandbox, retrying." }, boot[0]!, boot[1]!],
     "Claude",
@@ -284,12 +278,7 @@ test("Cursor call IDs are not presented as output when a result was not recorded
   assert.doesNotMatch(toolDetail(tool), /internal-id/);
 });
 
-/**
- * A finished turn ends the way the agent's own CLI ends one: a quiet
- * "Worked for 1m 12s", not a "finished · $0.01" chip. The boot is not
- * work, so the clock starts at the agent's init; after a wait it
- * starts at the message that woke the agent, not at the wait.
- */
+/** The clock starts at the agent's init, or at the message that woke it after a wait. */
 test("a finished turn says how long the agent worked, and nothing about cost", () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
   const events = [

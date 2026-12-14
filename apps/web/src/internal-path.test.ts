@@ -11,12 +11,8 @@ test("a path inside the app is kept whole", () => {
 });
 
 /**
- * The escapes a prefix check misses. Browsers fold a backslash into a
- * slash for http and https, so `/\evil.com` is another origin however
- * much it looks like a path; the tab and newline forms are stripped
- * before resolution and land in the same place. Each of these was
- * accepted by the `startsWith("/") && !startsWith("//")` guard this
- * function replaced.
+ * Escapes a prefix check misses: `/\evil.com` (browsers fold the backslash
+ * for http and https), and tab or newline forms, stripped before resolution.
  */
 test("anything that resolves off this origin falls back to the board", () => {
   for (const raw of [

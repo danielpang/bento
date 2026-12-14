@@ -16,8 +16,7 @@ test("resolveIssueTarget files into the project's team and Linear project", () =
 });
 
 test("resolveIssueTarget prefers the team mapped to the card's project", () => {
-  // And drops the Linear project: it belongs to the project's own team,
-  // so it is not somewhere an issue in another team can be filed.
+  // And drops the Linear project, which belongs to the project's own team.
   assert.deepEqual(resolveIssueTarget(project, "team-mapped"), {
     teamId: "team-mapped",
     projectId: null,

@@ -7,7 +7,7 @@ export interface CapacityAttempt {
   reason: unknown;
 }
 
-/** A concurrency ceiling is different from a request rate limit or an outage. */
+/** A concurrency ceiling, as distinct from a request rate limit or an outage. */
 export function isCapacityAttempt(attempt: CapacityAttempt): boolean {
   if (attempt.blame === "project") return false;
   if (attempt.phase && !["acquire", "create"].includes(attempt.phase)) return false;
@@ -19,7 +19,8 @@ export function isCapacityAttempt(attempt: CapacityAttempt): boolean {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
     if (attempt.provider === "sprite" && /concurrent_sprite_limit_exceeded|max sprites per org exceeded/i.test(message)) return true;
     // Modal's SDK exposes service errors as messages. RESOURCE_EXHAUSTED
-    // alone also covers API throttling, so require the actual resource ceiling.
+    // alone also covers API throttling, so the resource ceiling itself is
+    // required.
     if (attempt.provider === "modal" &&
       !/rate.?limit|requests? per|billing|payment|budget/i.test(message) &&
       /(?:sandbox|container|concurr)/i.test(message) &&

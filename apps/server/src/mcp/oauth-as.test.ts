@@ -34,8 +34,7 @@ test("requestOrigin keeps a non-default port that Host omitted", async () => {
   const app = new Hono();
   const env = {
     BETTER_AUTH_URL: "http://localhost:4400",
-    // The proxy in front of a hosted deployment terminates TLS on this
-    // name, so the operator names it; that is what makes it trusted.
+    // The operator names the proxy's host, which is what makes it trusted.
     BENTO_TRUSTED_ORIGINS: ["http://localhost:4400", "https://app.usebento.ai"],
   };
   app.get("/", (c) => c.text(requestOrigin(c, env)));
@@ -44,9 +43,7 @@ test("requestOrigin keeps a non-default port that Host omitted", async () => {
   const relative = await app.request("/", { headers: { host: "localhost" } });
   assert.equal(await relative.text(), "http://localhost:4400");
 
-  // A forwarded host is still honoured, but only because the operator
-  // configured it. This assertion used to pass for any host at all,
-  // which let a forged header pick the issuer clients discover.
+  // A forwarded host is honoured only because the operator configured it.
   const forwarded = await app.request("http://127.0.0.1:4400/", {
     headers: { host: "127.0.0.1:4400", "x-forwarded-host": "app.usebento.ai", "x-forwarded-proto": "https" },
   });
@@ -59,12 +56,7 @@ test("requestOrigin keeps a non-default port that Host omitted", async () => {
 });
 
 
-/**
- * requestOrigin decides the OAuth issuer, the resource identifier and
- * the resource-metadata pointer a client discovers. It used to prefer
- * the Host header over configuration, so a forged header put an
- * attacker's hostname into all three. These pin that shut.
- */
+/** A forged Host header must not choose the issuer, resource or metadata pointer. */
 const ENV = {
   BETTER_AUTH_URL: "https://app.usebento.ai",
   BENTO_TRUSTED_ORIGINS: ["https://app.usebento.ai", "https://alt.usebento.ai"],

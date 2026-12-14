@@ -1,14 +1,9 @@
 import { safeFetch, SafeFetchRefused, type SafeFetchPolicy } from "./safe-fetch.js";
 
 /**
- * OAuth server discovery for an MCP server URL.
- *
- * The MCP authorization spec chains three documents: the MCP server
- * names its authorization server via RFC 9728 protected resource
- * metadata (pointed to by the WWW-Authenticate header on a 401, or at a
- * well-known path), that names the authorization server, and RFC 8414
- * metadata on the authorization server gives the endpoints. When no
- * client is pre-registered, RFC 7591 dynamic registration mints one.
+ * OAuth discovery for an MCP server URL: RFC 9728 protected resource metadata
+ * names the authorization server, RFC 8414 metadata gives its endpoints, and
+ * RFC 7591 registers a client when none exists.
  */
 
 const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -48,22 +43,14 @@ export async function discoverOAuth(serverUrl: string, policy: SafeFetchPolicy):
     issParameterSupported: metadata.authorization_response_iss_parameter_supported === true,
     scopesSupported: Array.isArray(metadata.scopes_supported) ? metadata.scopes_supported.join(" ") : null,
     /**
-     * The canonical resource identifier the protected resource declares,
-     * not the URL that was typed. RFC 8707 wants the value from the
-     * metadata document, and the two differ routinely: a server at
-     * https://host/mcp usually names https://host as its resource. An
-     * authorization server that checks the indicator refuses the token
-     * request with invalid_request when they disagree.
+     * The resource the metadata declares, not the typed URL (RFC 8707). A
+     * mismatch is refused with invalid_request.
      */
     resource: resourceMetadata?.resource ?? serverUrl,
   };
 }
 
-/**
- * The MCP server's 401 names its resource metadata in a WWW-Authenticate
- * header (RFC 9728). Falls back to the well-known path on the server's
- * own origin when there is no header.
- */
+/** The resource metadata URL: the 401's WWW-Authenticate, else the well-known path. */
 async function findResourceMetadataUrl(serverUrl: string, policy: SafeFetchPolicy): Promise<string | null> {
   try {
     const probe = await safeFetch(
@@ -78,7 +65,7 @@ async function findResourceMetadataUrl(serverUrl: string, policy: SafeFetchPolic
   } catch (err) {
     if (err instanceof SafeFetchRefused) throw new DiscoveryError(err.message);
     // A server that would not answer the probe may still publish the
-    // well-known document; fall through.
+    // well-known document.
   }
   // No challenge: probe the well-known PRM, path-aware first (RFC 9728).
   const url = new URL(serverUrl);
@@ -92,13 +79,11 @@ async function findResourceMetadataUrl(serverUrl: string, policy: SafeFetchPolic
       await readJson(candidate, policy);
       return candidate;
     } catch {
-      // Try the next location.
     }
   }
   return null;
 }
 
-/** Pulls the resource_metadata URL out of a Bearer challenge. */
 export function parseResourceMetadata(header: string): string | null {
   const match = /resource_metadata\s*=\s*"([^"]+)"/i.exec(header);
   return match ? match[1]! : null;
@@ -116,10 +101,7 @@ async function readResourceMetadata(
   return { authorizationServer: servers[0], resource: str(doc.resource) };
 }
 
-/**
- * RFC 8414 metadata, trying the path-aware well-known location first,
- * then the OpenID Connect location, both derived from the issuer.
- */
+/** RFC 8414 metadata: the path-aware location first, then OpenID Connect's. */
 async function readAuthServerMetadata(
   authServer: string,
   policy: SafeFetchPolicy,
@@ -136,9 +118,8 @@ async function readAuthServerMetadata(
   for (const candidate of candidates) {
     try {
       const doc = await readJson(candidate, policy);
-      // RFC 8414: the document's issuer must match, string-identical,
-      // the issuer we built the URL from. A metadata document that
-      // claims a different issuer is not to be trusted.
+      // RFC 8414: the document's issuer must be string-identical to the
+      // issuer the URL was built from.
       const claimed = str(doc.issuer);
       if (claimed && claimed !== authServer) {
         throw new DiscoveryError("the authorization server metadata claims a different issuer");
@@ -159,11 +140,7 @@ export interface RegistrationResult {
   clientSecret: string | null;
 }
 
-/**
- * RFC 7591 dynamic client registration. Bento registers a public client
- * that authenticates with PKCE (token_endpoint_auth_method "none"), so
- * there is usually no client secret to store.
- */
+/** RFC 7591 dynamic registration, as a public PKCE client (auth method "none"). */
 export async function registerClient(
   registrationEndpoint: string,
   redirectUri: string,

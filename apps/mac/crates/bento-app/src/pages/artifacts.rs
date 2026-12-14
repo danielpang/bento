@@ -1,8 +1,6 @@
-//! The Artifacts page: what agents produced in the open project, by card, and a reader for one.
-//!
-//! Agent bytes are untrusted. Markdown renders with raw HTML dropped (rune-kit's parser ignores
-//! HTML events), images are decoded into pixels, text is text, and HTML or SVG is never fetched
-//! here: the browser console renders it sandboxed.
+//! The Artifacts page. Agent bytes are untrusted: Markdown renders with raw
+//! HTML dropped, images are decoded into pixels, and HTML or SVG is never
+//! fetched here (the browser console renders it sandboxed).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -54,7 +52,6 @@ pub enum Body {
     Image(Image),
 }
 
-/// Who made an artifact, for the inspector.
 pub struct RunInfo {
     pub status: RunStatus,
     pub agent: Option<String>,
@@ -65,7 +62,6 @@ pub struct PageState {
     cards: Load<Vec<ProjectArtifactCard>>,
     files: HashMap<String, Load<Vec<RunArtifact>>>,
     expanded: HashSet<String>,
-    /// The card and the artifact the reader shows.
     selected: Option<(String, String)>,
     query: TextEdit,
     body: Option<(String, Load<Body>)>,
@@ -171,7 +167,6 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// An artifact's bytes as the reader shows them: pixels for an image, text for the rest.
 pub(crate) fn decode(cache: &ImageCache, image: bool, result: Result<Vec<u8>, bento_client::Error>) -> Load<Body> {
     match result {
         Ok(bytes) if image => Load::Ready(Body::Image(cache.load(bytes))),
@@ -244,8 +239,8 @@ fn load_run(s: &mut State, run: &str) {
     }
 }
 
-/// What the reader fetches: text for the kinds it renders, bytes for a raster image, and
-/// nothing for HTML, SVG or any other file that could carry script.
+/// What the reader fetches: text, raster image bytes, and nothing for HTML,
+/// SVG or any file that could carry script.
 pub(crate) fn fetches(a: &RunArtifact) -> Option<bool> {
     match a.kind.as_str() {
         "image" => Some(true),
@@ -287,8 +282,6 @@ fn selected_card(s: &State) -> Option<&ProjectArtifactCard> {
     let (feature, _) = s.artifacts.selected.as_ref()?;
     s.artifacts.cards.ready()?.iter().find(|c| c.feature_id == *feature)
 }
-
-// Formatting, after the console's artifacts-format.ts.
 
 pub(crate) fn base_name(path: &str) -> &str {
     path.rsplit('/').next().filter(|b| !b.is_empty()).unwrap_or(path)
@@ -384,13 +377,10 @@ pub(crate) fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-// Search, after artifacts-search.ts.
-
 fn needle(s: &State) -> String {
     s.artifacts.query.text.trim().to_lowercase()
 }
 
-/// The cards the query leaves, each with the file names that matched.
 fn results<'a>(cards: &'a [ProjectArtifactCard], q: &str) -> Vec<(&'a ProjectArtifactCard, Vec<&'a str>)> {
     cards
         .iter()
@@ -417,7 +407,6 @@ fn shown_files<'a>(card: &ProjectArtifactCard, files: &'a [RunArtifact], q: &str
     files.iter().filter(|a| base_name(&a.path).to_lowercase().contains(q)).collect()
 }
 
-/// Every file in the list as it stands, in order, for the arrow keys.
 fn visible_files(s: &State) -> Vec<(String, String)> {
     let q = needle(s);
     let Some(cards) = s.artifacts.cards.ready() else { return Vec::new() };
@@ -433,13 +422,10 @@ fn visible_files(s: &State) -> Vec<(String, String)> {
     out
 }
 
-// The view.
-
 pub(crate) fn note(text: impl Into<String>, t: &Tokens) -> El {
     label(text, 12.5, 400.0, t.faint).wrap()
 }
 
-/// A note in a centered panel.
 fn cnote(text: impl Into<String>, t: &Tokens) -> El {
     note(text, t).align(Align::Center)
 }
@@ -688,12 +674,11 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
         head = head.child(open);
     }
     let body = s.artifacts.body.as_ref().filter(|(id, _)| *id == a.id).map(|(_, b)| b);
-    // The inspector beside the reader names the run and its agent.
     frame.child(head).child(el().w_full().h(1.0).fill(t.line)).child(preview(a, body, "", client, t, k))
 }
 
-/// HTML gets the copper key in its own panel; everything else can open the console's page, or
-/// download what has no preview.
+/// HTML gets the copper key in its own panel. Everything else opens the
+/// console's page, or downloads what has no preview.
 pub(crate) fn open_button(a: &RunArtifact, client: Option<&Client>, k: &Kit) -> Option<El> {
     let c = client.filter(|_| a.kind != "html")?;
     let url = if fetches(a).is_some() { c.artifact_console_url(&a.id) } else { c.artifact_content_url(&a.id) };
@@ -754,12 +739,10 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
     }
 }
 
-/// HTML is never fetched or drawn here: the console renders it in a sandboxed frame.
 fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {
     let url = client.map(|c| c.artifact_console_url(&a.id));
     let open = crate::screens::parts::key("Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
     let mut parts = vec![ext_badge("HTML".into(), t, 52.0)];
-    // Agent HTML never runs in the app: the console shows it in a sandboxed frame.
     parts.push(label("HTML pages open in your browser, where Bento shows them in a sandbox.", 12.5, 400.0, t.dim).wrap().align(rune::Align::Center).max_w(320.0));
     // Where no inspector sits beside it (the card drawer), say who made it here.
     if !made_by.is_empty() {
@@ -846,8 +829,6 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn poll(_s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
     false
 }
-
-// Fixture scenes.
 
 fn fixture_artifact(id: &str, run: &str, stage: &str, path: &str, kind: &str, mime: &str, size: u64) -> RunArtifact {
     RunArtifact {

@@ -8,12 +8,9 @@ import { SignIn } from "./SignIn.js";
 type Phase = "checking" | "ready" | "accepting" | "accepted" | "declined" | "error";
 
 /**
- * Who an invitation is for, readable before sign in.
- *
- * better-auth's own get-invitation needs a session, which is exactly
- * what a new invitee does not have, so the server exposes this much
- * against the invitation id alone. userExists is what decides whether
- * the page opens on sign up or sign in.
+ * Who an invitation is for, readable before sign in (better-auth's
+ * get-invitation needs a session). userExists decides whether the page opens
+ * on sign up or sign in.
  */
 interface InvitationPreview {
   email: string;
@@ -21,13 +18,7 @@ interface InvitationPreview {
   userExists: boolean;
 }
 
-/**
- * The preview request's answers, as one value: still asking, a live
- * invitation, a dead one (404), or a request that failed. The last two
- * are deliberately distinct states: a deploy-window 502 told as "your
- * invitation is no longer valid" sends people asking for a reissue of
- * a link that was fine.
- */
+/** "missing" is a 404; "failed" is a request that failed, not a verdict. */
 type PreviewState = "loading" | "missing" | "failed" | InvitationPreview;
 
 const MISSING_CODE_MESSAGE = "This link is missing its invitation code. Ask for a new invitation.";
@@ -39,31 +30,17 @@ const ACTION_FAILED_MESSAGE = "Could not finish that just now. Check the connect
 /** better-auth's answer when the session's address is not the invited one. */
 const NOT_THE_RECIPIENT = "YOU_ARE_NOT_THE_RECIPIENT_OF_THE_INVITATION";
 
-/**
- * A dead end, and what can be done about it.
- *
- * The affordances ride here as flags. They used to be inferred by
- * comparing the message against the copy constant above, which made a
- * user facing sentence into control flow: rewording it would have
- * silently removed the retry button, and any error whose text happened
- * to match would have grown one.
- */
+/** The affordances are flags, never inferred from the message text. */
 interface Problem {
   message: string;
-  /** A failure that may not repeat, as opposed to a verdict on the invitation. */
   canRetry?: boolean;
-  /** Signed in as somebody this invitation is not for, so offer the way out. */
   canSignOut?: boolean;
 }
 
 /**
- * What went wrong, told apart by code and status rather than by the
- * sentence better-auth wrote.
- *
- * The client answers with { error } for every non-2xx instead of
- * throwing, so a deploy window 502 arrived in the same branch as a
- * spent invitation and was reported as "no longer valid" to people
- * whose link was perfectly good.
+ * Tells failures apart by code and status, not by better-auth's sentence. The
+ * client answers { error } for every non-2xx instead of throwing, so a 502
+ * must not read as a spent invitation.
  */
 function invitationProblem(
   error: { code?: string; status?: number; message?: string },
@@ -77,8 +54,8 @@ function invitationProblem(
       canSignOut: true,
     };
   }
-  // Nothing here is a verdict on the invitation: the server either
-  // failed, was busy, or never answered at all.
+  // Not a verdict on the invitation: the server failed, was busy, or never
+  // answered.
   const status = error.status ?? 0;
   if (status === 0 || status === 408 || status === 429 || status >= 500) {
     return { message: LOOKUP_FAILED_MESSAGE, canRetry: true };
@@ -86,12 +63,6 @@ function invitationProblem(
   return { message: DEAD_INVITATION_MESSAGE };
 }
 
-/**
- * Landing page for the link in an invitation email.
- *
- * Accepting requires a signed-in account, so an invitee who is new signs
- * up first and lands back here with the invitation still pending.
- */
 export function AcceptInvitation() {
   const { data: session, isPending } = useSession();
   const invitationId = new URLSearchParams(window.location.search).get("id") ?? "";
@@ -99,15 +70,12 @@ export function AcceptInvitation() {
   const [organizationName, setOrganizationName] = useState("this team");
   const [problem, setProblem] = useState<Problem | null>(null);
   const [preview, setPreview] = useState<PreviewState>("loading");
-  /** Bumped by the Try again button; the preview effect keys on it. */
   const [attempt, setAttempt] = useState(0);
   const [social, setSocial] = useState<{ github: boolean; google: boolean } | undefined>(undefined);
   /**
-   * Whether the session has ever resolved. Same latch as the console's:
-   * the session hook goes pending again on every refetch, including the
-   * one that follows signing up, and blanking the screen for those
-   * unmounts SignIn and throws away the "confirm your email" step it
-   * was showing.
+   * Whether the session has ever resolved. The session hook goes pending on
+   * every refetch, and blanking the screen then unmounts SignIn and loses its
+   * "confirm your email" step.
    */
   const [sessionSettled, setSessionSettled] = useState(false);
 
@@ -115,10 +83,8 @@ export function AcceptInvitation() {
     if (!isPending) setSessionSettled(true);
   }, [isPending]);
 
-  // The preview is public and keyed by the URL alone, so it starts at
-  // mount instead of waiting behind the session request: this page is
-  // the first thing an invitee ever sees, and every serial round trip
-  // here is a blank screen.
+  // The preview is public and keyed by the URL alone, so it starts at mount
+  // instead of waiting behind the session request.
   useEffect(() => {
     if (!invitationId) return;
     let cancelled = false;
@@ -138,9 +104,8 @@ export function AcceptInvitation() {
     };
   }, [invitationId, attempt]);
 
-  // Which social logins exist, fetched here in parallel with the
-  // preview rather than by SignIn after it, so the OAuth buttons do
-  // not pop in a round trip late.
+  // Fetched in parallel with the preview so the OAuth buttons do not pop in
+  // late.
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/health")
@@ -156,10 +121,9 @@ export function AcceptInvitation() {
 
   useEffect(() => {
     if (isPending || !session) return;
-    // Only the first look. Accepting triggers a session refetch, which
-    // reruns this effect against an invitation that is now spent, and
-    // reading that 400 as "no longer valid" replaced the success screen
-    // with an error about the invitation just accepted.
+    // Only the first look. Accepting triggers a session refetch, which would
+    // rerun this against a spent invitation and replace the success screen
+    // with an error.
     if (phase !== "checking") return;
     if (!invitationId) {
       setPhase("error");
@@ -179,8 +143,8 @@ export function AcceptInvitation() {
         setOrganizationName((result.data as { organizationName?: string })?.organizationName ?? "the organization");
         setPhase("ready");
       } catch {
-        // A thrown lookup is a connection problem, not a verdict on
-        // the invitation, and must not strand the page on "checking".
+        // A thrown lookup is a connection problem and must not strand the
+        // page on "checking".
         if (!cancelled) {
           setPhase("error");
           setProblem({ message: LOOKUP_FAILED_MESSAGE, canRetry: true });
@@ -206,9 +170,7 @@ export function AcceptInvitation() {
         social={social}
         initialMode={preview.userExists ? "in" : "up"}
         initialEmail={preview.email}
-        // The invitation is only acceptable by the invited address, so
-        // an edited or autofilled other address could only end in a
-        // refusal after the account already exists.
+        // Only the invited address can accept, so the field is locked.
         lockEmail
         callbackURL={`/accept-invitation?id=${encodeURIComponent(invitationId)}`}
         note={`You were invited to join "${teamDisplayName(preview.organizationName)}".`}
@@ -231,40 +193,34 @@ export function AcceptInvitation() {
         setPhase("declined");
         return;
       }
-      // Land the new member on the board they just joined. Best effort
-      // on purpose: the membership already exists by now, and failing
-      // to make it the active organization is not a failed join. Told
-      // as one, it sent people back to an invitation they had in fact
-      // accepted, which then answered that it was no longer valid.
+      // Best effort: the membership already exists, so failing to make it the
+      // active organization is not a failed join.
       const orgId = (result.data as { invitation?: { organizationId?: string } })?.invitation?.organizationId;
       if (orgId) {
         await authClient.organization.setActive({ organizationId: orgId }).catch(() => undefined);
       }
       setPhase("accepted");
     } catch {
-      // A throw is the connection, not an answer. Without this the
-      // page sat on "Joining..." with both buttons disabled and
-      // nothing said, and only a reload got out of it.
+      // A throw is the connection, not an answer, and must not leave the page
+      // on "Joining...".
       setPhase("error");
       setProblem({ message: ACTION_FAILED_MESSAGE, canRetry: true });
     }
   }
 
-  /** Back to the lookup, which settles what the invitation is now. */
   async function signOutAndRetry() {
     try {
       await authClient.signOut();
     } finally {
-      // Reloaded rather than re-rendered: with the session gone this
-      // page reopens on the invitation itself, which puts the sign in
-      // form back with the invited address filled in.
+      // Reloaded so the page reopens on the invitation with the sign in form
+      // and the invited address filled in.
       window.location.reload();
     }
   }
 
   if (phase === "error") {
-    // Never an empty card: an error with no detail set is still an
-    // error, and the dead invitation reading is the safe one.
+    // Never an empty card: an error with no detail reads as a dead
+    // invitation.
     const shown = problem ?? { message: DEAD_INVITATION_MESSAGE };
     return (
       <InvitationProblem
@@ -329,11 +285,6 @@ export function AcceptInvitation() {
   );
 }
 
-/**
- * The dead ends, in the same card the rest of the page uses, with a way
- * out: a person whose invitation is spent may still hold an account and
- * a board here, and a card with no doors strands them.
- */
 function InvitationProblem({
   message,
   onRetry,
@@ -342,11 +293,9 @@ function InvitationProblem({
   message: string;
   onRetry?: () => void;
   /**
-   * Offered when the session is the problem. Social sign in carries no
-   * address constraint, so an invitee can arrive here authenticated as
-   * somebody else entirely, and with a session in hand this page never
-   * shows a sign in form again: without this button the only exits
-   * were the board and the back button.
+   * Offered when the session is the problem: social sign in carries no
+   * address constraint, so an invitee can arrive signed in as somebody else
+   * and never see a sign in form.
    */
   onSignOut?: () => void;
 }) {

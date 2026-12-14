@@ -7,30 +7,10 @@ import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sand
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /**
- * A planner is one conversation for the length of its swarm.
- *
- * Every wake used to start the planner cold: a new CLI session, the
- * whole opening prompt again, the tree listed back to it, and none of
- * what it had read or reasoned about the turn before. The only thing
- * that kept a planner's thread was the hold between turns, which is
- * three minutes on a hosted machine and far shorter than a worker
- * takes. A planner run now resumes the session the planner run before
- * it left, so a wake is the next message in a conversation the planner
- * still has, the way a card's follow-up is.
- *
- * Carried only where the session can be found again and checked:
- *
- * - The same agent. A swarm whose planner was changed starts the new
- *   one fresh, with the opening prompt and the saved tree.
- * - A tool whose session record Bento can read back
- *   (`sessionRecovery`). The record is a file in the swarm's machine,
- *   and a machine made again from GitHub does not have it. A card
- *   answers a lost session by starting a fresh run in its place; a
- *   swarm's failed planner is the coordinator's to decide about, so
- *   here the file is looked for before the CLI is asked to resume it
- *   (`plannerSessionStillThere`). A tool with no readable record
- *   cannot be checked and starts fresh, as it always has.
- * - Not a session a run has already failed to open.
+ * The session a planner run resumes: the previous planner run's, so a wake
+ * continues one conversation. Only for the same agent, a tool whose session
+ * record Bento can read back (`sessionRecovery`), and a session no run has
+ * already failed to open.
  */
 export async function plannerSessionToCarry(
   db: Db | Tx,
@@ -64,20 +44,14 @@ export async function plannerSessionToCarry(
   return getAdapter(profile.cli).sessionRecovery ? previous.cliSessionId : null;
 }
 
-/** What a CLI says when it is asked to resume a session it does not hold. */
 const LOST_SESSION = /No conversation found with session ID/i;
 
 const PROBE_TIMEOUT_MS = 30_000;
 
 /**
- * Whether the machine still holds the session a planner run is about
- * to resume. False sends the run in fresh, with the opening prompt,
- * which is what every planner run did before sessions were carried.
- *
- * Only "the file is not there" is a no. A probe that could not be run
- * (a timeout, a driver error) is read as yes: the session was there a
- * moment ago in the ordinary case, and starting the planner cold on a
- * slow exec would throw away its conversation for nothing.
+ * Whether the machine still holds the session file; false sends the run in
+ * fresh. A probe that could not run reads as yes, so a slow exec does not
+ * throw the conversation away.
  */
 export async function plannerSessionStillThere(args: {
   driver: SandboxDriver;
@@ -88,7 +62,7 @@ export async function plannerSessionStillThere(args: {
 }): Promise<boolean> {
   const recovery = args.adapter.sessionRecovery;
   if (!recovery) return false;
-  // The id came from the CLI's own output and reaches a shell command.
+  // The id came from the CLI's output and reaches a shell command.
   if (!/^[A-Za-z0-9_.-]+$/.test(args.sessionId)) return false;
   try {
     const read = await collectExec(
@@ -97,7 +71,7 @@ export async function plannerSessionStillThere(args: {
         timeoutMs: PROBE_TIMEOUT_MS,
       }),
     );
-    // A negative code is a connection that dropped, not the command's answer.
+    // A negative code is a dropped connection, not an answer.
     return read.exitCode === 0 ? read.stdout.trim().length > 0 : read.exitCode < 0;
   } catch {
     return true;

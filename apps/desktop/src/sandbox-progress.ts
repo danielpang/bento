@@ -1,11 +1,8 @@
 /**
- * Turns the sandbox image build into messages a person can follow. The
- * first build downloads a base system and every agent CLI, which is
- * several minutes of one unchanging line unless the launcher says which
- * part it is on and that time is passing.
+ * Turns the sandbox image build into messages a person can follow, since the
+ * first build takes several minutes.
  */
 
-/** What a Dockerfile step does, in the launcher's words. */
 export function describeStep(instruction: string): string {
   if (/^FROM\b/i.test(instruction)) return "Downloading the base system";
   if (/apt-get/.test(instruction)) return "Installing git and search tools";
@@ -15,9 +12,9 @@ export function describeStep(instruction: string): string {
 }
 
 /**
- * Reads one event from Docker's build stream. The classic builder reports
- * each step as "Step 3/9 : RUN ..."; anything else is output from inside
- * the step and returns null.
+ * Reads one event from Docker's build stream. The classic builder reports a
+ * step as "Step 3/9 : RUN ..."; anything else is step output and returns
+ * null.
  */
 export function parseBuildStep(event: { stream?: string }): { step: number; total: number; label: string } | null {
   const match = /^Step (\d+)\/(\d+) : (.*)/.exec(event.stream ?? "");

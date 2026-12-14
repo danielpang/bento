@@ -5,14 +5,8 @@ const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
 /**
- * Envelope encryption for organization secrets (agent API keys).
- *
- * Values are encrypted at rest with a key held only by the server, and
- * are never returned by any route: the UI shows names and a masked hint,
- * and plaintext leaves the database only on its way into a sandbox.
- *
- * AES-256-GCM is authenticated, so a tampered ciphertext fails to
- * decrypt rather than yielding attacker-chosen plaintext.
+ * Envelope encryption for stored secrets. No route returns a value.
+ * AES-256-GCM is authenticated, so a tampered ciphertext fails to decrypt.
  */
 export class SecretBox {
   private key: Buffer;
@@ -21,12 +15,12 @@ export class SecretBox {
     if (secret.length < 32) {
       throw new Error("BENTO_SECRET_KEY must be at least 32 characters. Generate one with: openssl rand -hex 32");
     }
-    // Hashing accepts a passphrase of any length while giving AES the
-    // exact 32 bytes it needs.
+    // Hashing accepts a passphrase of any length and gives AES exactly 32
+    // bytes.
     this.key = createHash("sha256").update(secret).digest();
   }
 
-  /** Returns iv:tag:ciphertext, base64 each, so rotation can be detected. */
+  /** Returns iv:tag:ciphertext, base64 each. */
   encrypt(plaintext: string): string {
     const iv = randomBytes(IV_LENGTH);
     const cipher = createCipheriv(ALGORITHM, this.key, iv);
@@ -47,10 +41,7 @@ export class SecretBox {
   }
 }
 
-/**
- * A non-reversible hint, so someone can tell which key is stored without
- * the value being recoverable. Short values show nothing at all.
- */
+/** A non-reversible hint. Short values show nothing at all. */
 export function maskSecret(plaintext: string): string {
   if (plaintext.length <= 8) return "•".repeat(8);
   return `${"•".repeat(8)}${plaintext.slice(-4)}`;

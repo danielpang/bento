@@ -6,10 +6,7 @@ export const USAGE_LIMIT_MIN_WAIT_MS = 15 * 60_000;
 /** Limits waited out in a row before the run is handled as an ordinary failure. */
 export const MAX_USAGE_LIMIT_WAITS = 5;
 
-/**
- * Anchored at the start of the error, which is the CLI's own result text;
- * an agent's stderr only ever follows another opening.
- */
+/** Anchored at the start, the CLI's own result text: agent stderr comes later. */
 export const USAGE_LIMIT_OPENING =
   /^\s*(?:You(?:'|\u2019)ve hit your (?:[\w-]+ )*limit\b|(?:Claude AI )?[Uu]sage limit reached\b|(?:[Ss]ession|[Ww]eekly|[Dd]aily|\d+-hour) limit reached\b)/;
 

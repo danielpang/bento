@@ -327,7 +327,6 @@ test("pg-boss archive moves eligible jobs in committed batches on postgres", asy
     assert.ok(plan);
 
     // A failure on a later batch must leave the earlier batch committed.
-    // The unbounded script rolls the whole move back, which is the bug.
     await admin.query(`
       CREATE FUNCTION ${schema}.stop_after_two() RETURNS trigger AS $$
       BEGIN

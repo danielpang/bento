@@ -10,7 +10,6 @@ export interface DesktopUpdateNotice {
   busy: boolean;
 }
 
-/** What the launcher's sign in card passes to the browser page, so it opens ready for this person. */
 export interface LoginHint {
   email?: string;
   provider?: "github";
@@ -26,9 +25,8 @@ export interface DesktopSettings {
   /** The local user's beta features switch, written to the local server on each start. */
   betaFeatures: boolean;
   /**
-   * Whether local Bento keeps model API keys out of agent sandboxes, by
-   * sending their model calls through its model proxy. Written to the
-   * local server on each start; on unless the user turned it off.
+   * Whether model calls go through the local model proxy so API keys stay out
+   * of agent sandboxes. On unless the user turned it off.
    */
   modelProxy: boolean;
   /** Used for one sign in only, never saved. */
@@ -41,10 +39,7 @@ export interface DesktopStatus {
   serverUrl?: string;
   userCode?: string;
   verificationUrl?: string;
-  /**
-   * The settings local Bento is running with, while it runs. The launcher
-   * shows them, and Start with different ones restarts local Bento.
-   */
+  /** The settings local Bento is running with, while it runs. */
   local?: LocalSettings;
 }
 

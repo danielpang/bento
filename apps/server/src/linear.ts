@@ -11,7 +11,6 @@ export function linearOrgFilter(organizationId: string | null) {
     : isNull(linearConnections.organizationId);
 }
 
-/** The stored connection row for one tenant, or null. */
 export async function linearConnectionRow(
   ctx: AppContext,
   organizationId: string | null,
@@ -24,11 +23,7 @@ export async function linearConnectionRow(
   return row ?? null;
 }
 
-/**
- * The Linear client for one tenant, from its stored API key. Mirrors
- * githubConnectionFor: the key is a server credential, decrypted here
- * and never part of an agent's environment.
- */
+/** The Linear client for one tenant. The key never enters an agent's environment. */
 export async function linearConnectionFor(
   ctx: AppContext,
   organizationId: string | null,
@@ -50,20 +45,9 @@ export type ProjectLinearSettings = Pick<
 >;
 
 /**
- * Where a card created in Bento files its issue, or null for "file
- * nothing". The settings are the card's project's own: each project
- * decides whether its cards file issues and into which team.
- *
- * The team mapped to the card's project wins, so both directions agree
- * about which team a project belongs to, and the project's default
- * covers it when nothing is mapped. Without either there is no team,
- * and Linear cannot create an issue without one, so the card simply
- * stays Bento only.
- *
- * The Linear project rides along only with the project's default team,
- * because a Linear project belongs to the team it was created under:
- * attaching it to an issue filed in a mapped team would either be
- * refused or file the work somewhere that project does not cover.
+ * Where a card files its issue, or null. The team mapped to the project wins,
+ * then the project's default. The Linear project is attached only with the
+ * default team, which it belongs to.
  */
 export function resolveIssueTarget(
   project: ProjectLinearSettings,
@@ -81,11 +65,7 @@ export type LinearImportSource = Pick<
   "id" | "linearImportTeamId" | "linearImportProjectId"
 >;
 
-/**
- * The project that follows the issue's Linear project, or null. A team
- * alone is never a source, and among projects following the same Linear
- * project the oldest wins, so callers pass sources oldest first.
- */
+/** The project following the issue's Linear project. Pass sources oldest first. */
 export function pickImportProject(
   sources: LinearImportSource[],
   issue: { teamId: string; projectId?: string | null | undefined },
@@ -98,7 +78,6 @@ export function pickImportProject(
   );
 }
 
-/** Every project of one tenant that follows a Linear project, oldest first. */
 export async function linearImportSources(
   ctx: AppContext,
   organizationId: string | null,
@@ -125,7 +104,6 @@ export async function linearImportSources(
   );
 }
 
-/** Bento lifecycle to Linear workflow state type. */
 export function stateTypeForStatus(status: string): string | null {
   switch (status) {
     case "backlog":
@@ -142,10 +120,7 @@ export function stateTypeForStatus(status: string): string | null {
   }
 }
 
-/**
- * Fallback order when a team's workflow lacks a state of the wanted
- * type. Reaching the end means skip the state update and comment only.
- */
+/** Fallbacks when a team lacks the wanted state type. None left: comment only. */
 const STATE_TYPE_FALLBACKS: Record<string, string[]> = {
   backlog: ["backlog", "unstarted"],
   started: ["started", "unstarted"],
@@ -153,7 +128,6 @@ const STATE_TYPE_FALLBACKS: Record<string, string[]> = {
   canceled: ["canceled"],
 };
 
-/** Picks the team's first workflow state of the wanted type, if any. */
 export async function resolveTeamState(
   client: LinearClient,
   teamId: string,
@@ -170,11 +144,9 @@ export async function resolveTeamState(
 }
 
 /**
- * Imports one Linear issue as a backlog feature plus its link row.
- * Shared by the manual import route, the backlog sweep, and the webhook
- * worker, so all three dedupe the same way: the unique issue index makes
- * a repeat import a no-op. Returns the feature id, or null when the
- * issue was already imported or the project has no pipeline.
+ * Imports one Linear issue as a backlog feature plus its link row; the unique
+ * issue index makes a repeat a no-op. Returns null when already imported or
+ * the project has no pipeline.
  */
 export async function importLinearIssue(
   ctx: AppContext,
@@ -244,8 +216,8 @@ export async function importLinearIssue(
     .where(eq(linearIssueLinks.linearIssueId, issue.id))
     .limit(1);
   if (link && link.featureId !== feature.id) {
-    // onConflictDoNothing swallowed a concurrent duplicate: this
-    // feature has no link, so it must not stay on the board.
+    // onConflictDoNothing swallowed a concurrent duplicate: the feature has
+    // no link, so remove it.
     await ctx.db.delete(features).where(eq(features.id, feature.id));
     return null;
   }

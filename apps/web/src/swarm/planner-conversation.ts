@@ -19,10 +19,8 @@ export function plannerMessageRun(
 }
 
 /**
- * Message rows are the person's words, keyed by id. User events on a
- * planner are generated wake envelopes, including worker reports and
- * instructions, not additional messages from the person. Replace them
- * with the persisted message rows rather than deduplicating by text.
+ * User events on a planner are generated wake envelopes. Replace them with
+ * the persisted message rows, never dedupe by text.
  */
 export function plannerConversationEvents(events: RecordedRunEvent[], messages: SwarmPlannerMessage[]): {
   events: RecordedRunEvent[];

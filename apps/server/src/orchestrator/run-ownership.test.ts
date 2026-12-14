@@ -4,10 +4,6 @@ import { coalesced } from "./run-ownership.js";
 
 const settle = () => new Promise((r) => setImmediate(r));
 
-/**
- * A burst of release controls is one sweep in flight and one more after
- * it, never one per control.
- */
 test("coalesced runs a burst as one pass plus one confirming pass", async () => {
   let runs = 0;
   const releases: (() => void)[] = [];
@@ -45,12 +41,7 @@ test("coalesced surfaces a failing pass to its callers and recovers after", asyn
   assert.equal(attempt, 2, "the next request runs a fresh pass");
 });
 
-/**
- * The web half of a split deployment drives no runs, orphans included.
- * But the reap schedule it shares with the workers can land on it, so
- * a pass there announces every orphan it finds as a release, which the
- * workers adopt on, and takes none itself.
- */
+/** A web role pass announces each orphan as a release and adopts none. */
 test("a web role process announces orphans and adopts none", async () => {
   const { adoptOrphanedRuns } = await import("./run-executor.js");
   const announced: Array<{ runId: string; action: string }> = [];

@@ -12,10 +12,6 @@ export type OnboardingStep = "repository" | "github" | "providers" | "agents" | 
 
 export const ONBOARDING_STEPS: readonly OnboardingStep[] = ["repository", "github", "providers", "agents", "pipeline"];
 
-/**
- * What the board already knows about this workspace, so each step can
- * say whether it is done rather than asking somebody to check.
- */
 export interface OnboardingState {
   hasProjects: boolean;
   /** Null until the selected project's repositories have been read. */
@@ -25,16 +21,13 @@ export interface OnboardingState {
   stagesWithAgents: number;
   /**
    * Steps whose panel was opened from the walkthrough. Agents and the
-   * pipeline arrive filled in with Bento's defaults, so they only count
-   * as the person's own once they have looked.
+   * pipeline arrive with Bento's defaults, so they count as the person's own
+   * only once looked at.
    */
   reviewed: { agents: boolean; pipeline: boolean };
 }
 
-/**
- * True is done, "defaults" is done by Bento's seeding but not yet
- * looked at, null is still being read.
- */
+/** "defaults" is seeded by Bento but not yet looked at; null is unread. */
 type StepDone = boolean | "defaults" | null;
 
 function reviewedOr(ready: boolean, reviewed: boolean): StepDone {
@@ -43,25 +36,10 @@ function reviewedOr(ready: boolean, reviewed: boolean): StepDone {
 }
 
 /**
- * The first run walkthrough: a repository, GitHub, a model provider
- * key, agents, and the pipeline, in the order a card needs them.
- *
- * A guide rather than a form. Every step opens the panel or page that
- * already does the job, so there is one place to add a repository and
- * one place to edit an agent, and the walkthrough cannot drift from
- * them. The board hides the dialog while one of those is open and
- * brings it back on the same step when it closes.
- *
- * The provider key step is the exception, and embeds the keys card
- * itself (the same component the Agents panel shows, so it still cannot
- * drift). Under Agents the card sits below every agent, and people set
- * up agents without ever scrolling to it, then watched every run fail
- * for want of a key.
- *
- * Shown while the person's `onboarding_walkthrough` flag is on. Skip
- * and Finish both turn it off on the server, so it stays away on every
- * device and in the Mac app; Settings, Account turns it back on.
- * Escape only puts it away for this page load.
+ * The first run walkthrough. Each step opens the panel that already does the
+ * job; the key step embeds the keys card. Shown while
+ * `onboarding_walkthrough` is on: Skip and Finish turn it off on the server,
+ * Escape only for this page load.
  */
 export function OnboardingWalkthrough({
   client,
@@ -79,16 +57,13 @@ export function OnboardingWalkthrough({
   client: BentoClient;
   mode: "local" | "multi";
   state: OnboardingState;
-  /** Held by the board, so the dialog reopens on the step it left from. */
   step: OnboardingStep;
   onStep: (step: OnboardingStep) => void;
   onNewProject: () => void;
   onOpenRepositories: () => void;
   onOpenAgents: () => void;
   onOpenPipeline: () => void;
-  /** Put away for this page load, without saving anything. */
   onDismiss: () => void;
-  /** Saved as off. */
   onDone: () => void;
 }) {
   const toast = useToast();
@@ -100,7 +75,6 @@ export function OnboardingWalkthrough({
   const onSecrets = useCallback((names: string[]) => setHasKey(hasProviderKey(names)), []);
   /** Connected subscriptions that need no reconnect; null until read. */
   const [subscriptions, setSubscriptions] = useState<number | null>(null);
-  /** Skip or Finish was pressed with the essentials missing, and the warning asks first. */
   const [warning, setWarning] = useState(false);
 
   useEffect(() => {
@@ -118,7 +92,6 @@ export function OnboardingWalkthrough({
     };
   }, [client]);
 
-  // Read here too, so the step's check is right before it is opened.
   useEffect(() => {
     let cancelled = false;
     void client
@@ -134,8 +107,8 @@ export function OnboardingWalkthrough({
     };
   }, [client]);
 
-  // Read each time the dialog mounts, which includes coming back from
-  // the settings page or a panel where the connection was just made.
+  // Read each time the dialog mounts, including on return from a settings
+  // page or panel.
   useEffect(() => {
     let cancelled = false;
     void client
@@ -155,7 +128,6 @@ export function OnboardingWalkthrough({
     onboardingMissing({ hasProjects: state.hasProjects, repoCount: state.repoCount, hasKey, subscriptions }),
   );
 
-  /** Skip and Finish: with a repository or a way to run missing, ask first. */
   function requestFinish() {
     if (warningText) setWarning(true);
     else void finish();
@@ -181,7 +153,6 @@ export function OnboardingWalkthrough({
     body: string;
     action: { label: string; run: () => void } | null;
     hint?: string;
-    /** Shown in place of an action, for a step done inside the walkthrough. */
     content?: ReactNode;
   }[] = [
     {

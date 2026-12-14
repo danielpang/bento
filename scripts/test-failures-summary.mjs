@@ -1,12 +1,8 @@
-// Prints the failures test-failures-reporter.mjs recorded, as the last
-// lines of a failed test step:
-//
-//   node scripts/test-failures-summary.mjs <dir>
-//
-// Each failure is printed with its file, line, full test name and error,
-// raised as an error annotation (which GitHub shows on the run's page
-// and beside the line in the pull request), and written to the job
-// summary. It always exits 0: the step's own exit code is the verdict.
+// Prints the failures test-failures-reporter.mjs recorded, as the last lines
+// of a failed test step: file, line, test name and error, each also a GitHub
+// error annotation and a job summary entry. Always exits 0: the step's own
+// exit code is the verdict.
+// node scripts/test-failures-summary.mjs <dir>
 
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";

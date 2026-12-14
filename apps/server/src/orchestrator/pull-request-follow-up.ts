@@ -9,22 +9,9 @@ import { publishFeatureBranches, type PublishableRepository } from "./publish.js
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
 
 /**
- * Follow-up commits on a card that already has a pull request.
- *
- * A run publishes when its stage is set to create a pull request, and a
- * session card publishes only when its person presses Create PR. Both
- * rules are about opening one. Once a pull request is open, the person
- * has already chosen to publish this branch, and every commit the agent
- * makes after that belongs on it: a session card whose pull request
- * was opened by hand used to keep every later commit in the sandbox,
- * while its agent, told that Bento publishes, said "the server will push
- * it to update the PR" and nothing did.
- *
- * So the commits go to the pull requests the card has on this branch,
- * and only those (no new pull request is opened in a repository that has
- * none): when a turn ends and the agent waits for the next message, and
- * again when the run ends. The push holds the same lease as every other
- * publish of the card.
+ * Follow-up commits on a card that already has a pull request are pushed to
+ * it when a turn ends and when the run ends, under the card's usual lease. No
+ * new pull request is opened.
  */
 export interface CardPublishTarget {
   feature: { id: string; title: string; organizationId: string | null };
@@ -37,7 +24,6 @@ export interface CardPublishTarget {
   say: (text: string) => Promise<unknown>;
 }
 
-/** The repositories as publishing reads them: a host checkout's worktree, or a bundle the driver exports. */
 export function publishableRepositories(
   target: Pick<CardPublishTarget, "repoRows" | "prepared" | "handle" | "driver">,
 ): PublishableRepository[] {
@@ -59,7 +45,6 @@ export function publishableRepositories(
   });
 }
 
-/** The pull requests this card has from `branch`, keyed by repository URL. */
 async function openPullRequests(
   db: AppContext["db"],
   featureId: string,
@@ -72,16 +57,13 @@ async function openPullRequests(
   return new Map(rows.map((r) => [r.repoUrl, { number: r.number, headSha: r.headSha }]));
 }
 
-/** Whether the card has a pull request from this branch, which is what makes its commits publish. */
 export async function hasOpenPullRequest(db: AppContext["db"], featureId: string, branch: string): Promise<boolean> {
   return (await openPullRequests(db, featureId, branch)).size > 0;
 }
 
 /**
- * Pushes the branch to the pull requests the card already has from it.
- * Says one line per pull request that received new commits and one per
- * failure; a push with nothing new says nothing, because a turn that
- * only answered a question should not leave a line in the transcript.
+ * Pushes the branch to the card's existing pull requests. A push with nothing
+ * new says nothing.
  */
 export async function pushToOpenPullRequests(
   ctx: AppContext,
@@ -128,23 +110,16 @@ export async function pushToOpenPullRequests(
   }
 }
 
-/**
- * The push each finished turn started, per run, so the run's own
- * publish waits for it rather than racing it for the same lease.
- */
+/** The push each finished turn started, so the run's own publish waits for it. */
 const turnPushes = new Map<string, Promise<void>>();
 
-/** Waits for any push a finished turn of this run started. */
 export async function settleTurnPushes(runId: string): Promise<void> {
   await turnPushes.get(runId);
   turnPushes.delete(runId);
 }
 
 /**
- * A card conversation that, each time its agent finishes a turn and
- * waits, pushes the new commits to the card's open pull requests. The
- * hold is not delayed by it: the push runs beside the wait, one at a
- * time per run, and a failure is said in the transcript and logged,
+ * Pushes new commits after each turn, beside the hold. A failure is logged,
  * never thrown into the hold.
  */
 export function pushAfterEachTurn(

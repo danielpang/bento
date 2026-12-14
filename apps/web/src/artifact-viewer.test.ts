@@ -4,7 +4,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ArtifactHeadActions, ZoomPane } from "./components/ArtifactViewer.js";
 
-/** Every tag stripped: what is left is what a sighted user would read. */
 function visibleText(html: string): string {
   return html.replace(/<[^>]*>/g, "").trim();
 }

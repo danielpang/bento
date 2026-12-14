@@ -16,8 +16,8 @@ async function workspace() {
 
 test("files larger than a pipe buffer arrive byte for byte, private to the owner", async () => {
   const { dir, driver, handle } = await workspace();
-  // The swarm that hung handed over about 50KB of plan, 67KB as base64:
-  // past the 64KB a pipe holds, so the script has to read as it goes.
+  // 67KB as base64 is past the 64KB a pipe holds, so the script has to read
+  // as it goes.
   const big = randomBytes(96 * 1024);
   const small = Buffer.from("<p>hub</p>\n", "utf8");
   const target = path.join(dir, ".bento", "plan");

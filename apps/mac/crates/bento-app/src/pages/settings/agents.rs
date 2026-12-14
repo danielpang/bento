@@ -1,5 +1,5 @@
-//! Agents: the saved agents, and the model provider keys they spend. A saved key is never shown
-//! again; the server returns only that one is saved, with a masked hint.
+//! Agents: the saved agents and the model provider keys they spend. A saved
+//! key is never shown again, only a masked hint.
 
 use std::collections::{HashMap, HashSet};
 
@@ -86,8 +86,8 @@ pub struct Agents {
     /// Which tools the server's sandbox has; only read to warn about a missing one.
     pub tools: Load<Vec<AgentTool>>,
     pub catalog: Load<Vec<CatalogProvider>>,
-    /// Each tool's providers and models as the server lists them for it: its own CLI's list on a
-    /// local server. A tool missing here falls back to the catalog.
+    /// Each tool's providers and models as the server lists them. A tool
+    /// missing here falls back to the catalog.
     pub listed: HashMap<String, Vec<CatalogProvider>>,
     pub form: Option<Form>,
     pub connections: Connections,
@@ -105,8 +105,8 @@ pub fn enter(s: &mut State) {
     connections::enter(s);
 }
 
-/// Asks which agent CLIs the machine that runs agents has. The composers ask as they open and
-/// as their harness changes, so a tool installed a moment ago reads as there.
+/// Asks which agent CLIs the machine that runs agents has. Asked again as
+/// composers open, so a fresh install shows.
 pub fn load_tools(s: &mut State) {
     s.conn.spawn(|c| Msg::Tools(c.agent_tools().map_err(data::err)));
 }

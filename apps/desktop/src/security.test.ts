@@ -52,8 +52,8 @@ test("settings reject unrequested runner mode and relative local directories", (
   for (const modelProxy of [true, false]) {
     const docker = validateSettings({ ...settings, sandbox: "docker", modelProxy });
     assert.equal(docker.modelProxy, modelProxy, `docker with the box ${modelProxy ? "on" : "off"}`);
-    // A local process has no sandbox, and the server ignores the box
-    // there; the stored choice is kept so choosing Docker again restores it.
+    // The server ignores the box for a local process, but the stored choice
+    // is kept for when Docker is chosen again.
     const local = validateSettings({ ...settings, sandbox: "local-process", modelProxy });
     assert.equal(local.modelProxy, modelProxy, `local process keeps the stored ${modelProxy}`);
     assert.equal(validateSettings({ ...local, sandbox: "docker" }).modelProxy, modelProxy, "and Docker gets it back");

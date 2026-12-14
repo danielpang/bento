@@ -1,6 +1,6 @@
-//! The Providers section of Settings: custom model providers, a person's own endpoint (a base
-//! URL, a protocol and its models) and the key agents spend on it. Beta only, as in the
-//! console. A saved key is never shown again; the server returns a masked hint.
+//! The Providers section of Settings: custom model providers (a base URL, a
+//! protocol and its models) and the key agents spend on each. Beta only, as
+//! in the console. A saved key is never shown again.
 
 mod fixtures;
 
@@ -24,7 +24,6 @@ const PROTOCOLS: [(&str, &str); 3] = [("openai", "OpenAI Chat Completions"), ("o
 
 const SELECT: &str = "provider-protocol";
 
-/// Which dialog is asking: a provider, or its key.
 pub enum Removing {
     Provider { id: String, name: String },
     Key { id: String, name: String },
@@ -34,7 +33,6 @@ pub enum Removing {
 pub struct Page {
     pub list: Load<Vec<CustomProvider>>,
     pub can_manage: bool,
-    /// The add dialog is open.
     pub adding: bool,
     /// The provider in the edit dialog; none adds a new one.
     pub editing: Option<String>,
@@ -46,7 +44,6 @@ pub struct Page {
     pub models: TextEdit,
     pub busy: bool,
     pub removing: Option<Removing>,
-    /// Key drafts per provider id.
     pub keys: HashMap<String, TextEdit>,
     pub revealed: HashSet<String>,
 }
@@ -112,8 +109,7 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// The routes answer only with beta on, so the flag is asked first and nothing else is
-/// called without it.
+/// The routes answer only with beta on, so the flag is asked first.
 pub fn enter(s: &mut State) {
     let p = page(s);
     p.list = Load::Loading;
@@ -269,7 +265,6 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     c
 }
 
-/// Opens the add dialog with an empty form.
 fn open_new(s: &mut State) {
     reset(s);
     let p = page(s);
@@ -335,7 +330,6 @@ fn definitions(s: &State, list: &[CustomProvider], t: &Tokens, k: &Kit) -> El {
     panel
 }
 
-/// The add or edit dialog, while one is open.
 fn form(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let p = &s.settings.providers;
     if !p.can_manage || !(p.adding || p.editing.is_some()) {

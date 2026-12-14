@@ -37,8 +37,9 @@ export function accountSettings(
       try {
         org = await client.getOrganization(session.session.activeOrganizationId);
       } catch (error) {
-        // A removed membership can leave the session pointing at an inaccessible team.
-        // Keep organization switching and sign out reachable, but never hide an outage.
+        // A removed membership can leave the session on an inaccessible team.
+        // Keep organization switching and sign out reachable, but never hide
+        // an outage.
         if (!(error instanceof ApiError) || ![403, 404].includes(error.status)) throw error;
       }
     }

@@ -10,11 +10,7 @@ import type { AppContext } from "./context.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { loadEnv } from "./env.js";
 
-/**
- * The console as the server serves it: the shell, its build id, and
- * the cache rules a stale tab depends on. Needs only a database that
- * answers the health ping.
- */
+/** The console as served: the shell, its build id, and the cache rules. */
 const databaseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 
 const shellFor = (build: string) =>
@@ -67,8 +63,7 @@ test("every API response names the build the server serves", async () => {
   const body = (await health.json()) as { build?: string };
   assert.equal(body.build, "deadbeef0001");
 
-  // A refusal carries it too: a renamed route answering 404 is the
-  // response that most needs to say a deploy happened.
+  // A 404 carries the build id too.
   const missing = await stamped.request("/api/no-such-route");
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get("x-bento-build"), "deadbeef0001");

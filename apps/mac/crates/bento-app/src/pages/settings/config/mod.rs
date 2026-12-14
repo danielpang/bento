@@ -1,5 +1,5 @@
-//! The Config section of Settings: the agents file and a project's pipeline file, exported to
-//! and imported from YAML. The same files the console offers, so both can move without the board.
+//! The Config section of Settings: the agents file and a project's pipeline
+//! file, exported to and imported from YAML, as the console offers them.
 
 mod fixtures;
 
@@ -95,7 +95,6 @@ fn yaml(title: &str, file_name: Option<&str>) -> FileDialogOptions {
     FileDialogOptions { title: title.into(), file_name: file_name.map(str::to_owned), ..Default::default() }.filter("YAML", &["yaml", "yml"])
 }
 
-/// Asks where to save, then fetches the file and writes it there.
 fn export(tx: &mut Tx, file_name: &'static str, project: Option<String>) {
     tx.save_file(yaml("Export YAML", Some(file_name)), move |s: &mut State, result, _| match result {
         Ok(Some(path)) => {

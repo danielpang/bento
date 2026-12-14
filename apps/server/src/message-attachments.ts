@@ -28,7 +28,10 @@ export const messageAttachments = z
   );
 export type MessageAttachment = z.infer<typeof messageAttachments>[number];
 
-/** User-selected bytes enter only the already-authorized card's sandbox, never a shell argument. */
+/**
+ * User-selected bytes enter only the already-authorized card's sandbox, never
+ * a shell argument.
+ */
 export async function writeMessageAttachments(
   driver: SandboxDriver,
   handle: SandboxHandle,

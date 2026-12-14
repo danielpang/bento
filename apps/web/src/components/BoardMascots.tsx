@@ -5,20 +5,10 @@ import { TOAST_DOCK_ABOVE_ID } from "./Toasts.js";
 import { sketchBubble, sketchGround, sketchMascot, type SketchedBubble } from "../mascot-sketch.js";
 
 /**
- * The orange square and the blue rectangle from the Bento mark, standing
- * in the bottom left of a quiet board and asking what comes next.
- *
- * Drawn the way the explainer videos draw them (mascot-sketch.ts): ink
- * outlines that wobble, hatched bodies, a scribbled ground, and lines
- * that boil a few times a second. They render into the toast dock, above
- * the stack, so a toast pushes them up instead of landing on top of
- * them; outside a toast host (a test) they render in place.
- *
- * They ask what to build, so clicking them answers: it opens the new
- * card dialog. Hovering shows a circled x that puts them away, which
- * the caller remembers on the person's account. While a card is being
- * dragged they let the pointer through, so a drop aimed at the lane
- * underneath still lands there.
+ * The Bento mark's two mascots on a quiet board, drawn as in the explainer
+ * videos (mascot-sketch.ts). They render into the toast dock so a toast
+ * pushes them up. A click opens the new card dialog, the circled x dismisses
+ * them, and during a card drag they let the pointer through.
  */
 export function BoardMascots({ onNewCard, onDismiss }: { onNewCard: () => void; onDismiss: () => void }) {
   const [dock, setDock] = useState<HTMLElement | null>(null);
@@ -28,7 +18,6 @@ export function BoardMascots({ onNewCard, onDismiss }: { onNewCard: () => void; 
   return dock ? createPortal(mascots, dock) : mascots;
 }
 
-/** True between a drag starting anywhere on the page and it ending. */
 function useDocumentDrag(): boolean {
   const [dragging, setDragging] = useState(false);
   useEffect(() => {

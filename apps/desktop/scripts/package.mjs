@@ -83,9 +83,9 @@ try {
   const args = ["exec", "electron-builder", "--projectDir", stage, "--config", path.join(stage, "electron-builder.yml"),
     `--config.electronVersion=${sourceManifest.devDependencies.electron}`,
     `--config.directories.output=${output}`];
-  // Even without Developer ID, seal the finished bundle. Skipping signing leaves
-  // Electron's linker signature attached to a different app and Gatekeeper calls
-  // the download damaged. Ad-hoc builds have no Team ID for library validation.
+  // Seal the bundle even without Developer ID: unsigned, Electron's linker
+  // signature no longer matches and Gatekeeper calls the download damaged.
+  // Ad-hoc builds have no Team ID for library validation.
   if (unsigned) args.push(
     "--config.mac.identity=-",
     `--config.mac.sign=${path.join(root, "scripts/sign-adhoc.mjs")}`,
@@ -100,9 +100,9 @@ try {
   args.push("--publish", "never");
   const env = { ...process.env };
   if (unsigned) {
-    // Missing Actions secrets arrive as empty strings. electron-builder treats
-    // CSC_LINK="" as a certificate path and tries to import the staging directory.
-    // Certificate-free builds must ignore even populated signing credentials.
+    // Missing Actions secrets arrive as empty strings, and electron-builder
+    // treats CSC_LINK="" as a certificate path. Certificate-free builds
+    // ignore all signing credentials.
     for (const name of ["CSC_LINK", "CSC_KEY_PASSWORD", "CSC_INSTALLER_LINK", "CSC_INSTALLER_KEY_PASSWORD", "CSC_NAME", "CSC_KEYCHAIN"]) delete env[name];
     env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
   }

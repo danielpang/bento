@@ -9,21 +9,18 @@ import { DropdownMark } from "./DropdownMark.js";
 import { PREVIEW_TOOLS } from "./ui.js";
 import { isApplePlatform, sendModifierName } from "../platform.js";
 
-/** The coding agents a person can pick, from the same catalog as the agent editor. */
 const HARNESSES = MODEL_GUIDANCE.filter((tool) => tool.cli !== "fake").map((tool) => ({
   value: tool.cli as AgentCli,
   label: tool.label,
   defaultModel: tool.defaultModel,
 }));
 
-/** The harness and model a session last ran on. */
 export interface RecentAgent {
   cli: string;
   model: string;
 }
 
 interface ModelOption {
-  /** What is stored and sent: the model string this harness takes. */
   value: string;
   name: string;
   id: string;
@@ -31,9 +28,9 @@ interface ModelOption {
 }
 
 /**
- * The models a harness can run, as the model string the harness takes:
- * the server's list for it (what the CLI itself reported, on a local
- * server) once it has answered, the bundled catalog until then.
+ * The models a harness can run, as the model string it takes: the server's
+ * list once it has answered (the CLI's own, on a local server), the bundled
+ * catalog until then.
  */
 function modelOptionsFor(cli: AgentCli, providers: readonly CatalogProvider[] = providersForCli(cli)): ModelOption[] {
   return providers.flatMap((provider) =>
@@ -46,21 +43,16 @@ function modelOptionsFor(cli: AgentCli, providers: readonly CatalogProvider[] = 
   );
 }
 
-/**
- * The model a harness starts on: the one the newest session ran on it
- * when there is one, else the tool's own default.
- */
+/** The newest session's model on this harness, else the tool's default. */
 function startingModel(cli: AgentCli, recent?: RecentAgent): string {
   if (recent?.cli === cli) return recent.model;
   return HARNESSES.find((h) => h.value === cli)?.defaultModel ?? "";
 }
 
 /**
- * Starting a conversation with an agent, as one composer: the message,
- * with the harness and the model on its toolbar, the way a swarm is
- * started. Nothing is asked for that the agent does not need; the
- * server makes the session and starts the agent, and `onStarted` gets
- * the session to open.
+ * Starting a conversation with an agent, as one composer: the message, with
+ * the harness and the model on its toolbar. The server makes the session and
+ * starts the agent, and `onStarted` gets the session to open.
  */
 export function SessionComposer({
   client,
@@ -73,17 +65,14 @@ export function SessionComposer({
 }: {
   client: BentoClient;
   projectId: string;
-  /** The agent behind the newest session, so the next one starts where it did. */
   recentProfile?: RecentAgent;
-  /** Back to the conversation list. Absent when there is nothing to go back to. */
   onCancel?: () => void;
   onStarted: (featureId: string) => void;
-  /** A line under the composer, such as a way to the board. */
   footer?: ReactNode;
   /**
-   * The board's new card: an optional title over the message, and a
-   * switch between adding the card to the backlog and starting an agent
-   * on it now. `onCreated` gets a card that was only added.
+   * The board's new card: an optional title, and a switch between adding to
+   * the backlog and starting an agent now. `onCreated` gets a card that was
+   * only added.
    */
   card?: { onCreated: (featureId: string) => void };
 }) {
@@ -99,7 +88,6 @@ export function SessionComposer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  /** A start in flight, so a second press cannot start the same session twice. */
   const sending = useRef(false);
 
   useLayoutEffect(() => {
@@ -124,10 +112,8 @@ export function SessionComposer({
     [cli, listed],
   );
   /*
-   * Whether the machine that runs agents has each CLI, asked again when
-   * the harness changes so a tool installed a moment ago reads as there.
-   * A harness it does not have is said here, before anything is sent,
-   * instead of by a run that boots and then cannot start the agent.
+   * Whether the machine that runs agents has each CLI, asked again when the
+   * harness changes, so a missing harness is said before anything is sent.
    */
   const [tools, setTools] = useState<AgentTool[] | null>(null);
   useEffect(() => {
@@ -182,9 +168,8 @@ export function SessionComposer({
   };
 
   /*
-   * Enter is a newline, as in the swarm composer: a request is often a
-   * paragraph. The modifier and Enter, or the send button, starts it.
-   * Escape in an empty field goes back to the list.
+   * Enter is a newline. The modifier and Enter, or the send button, starts
+   * it. Escape in an empty field goes back to the list.
    */
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -349,8 +334,7 @@ export function SessionComposer({
 
         <div className="session-composer-under">
           {footer && <span>{footer}</span>}
-          {/* On a phone the toolbar has room for the pickers and send
-              only, so Cancel moves down here. */}
+          {/* On a phone the toolbar has no room for Cancel, so it moves down here. */}
           {onCancel && (
             <button type="button" className="swarm-link session-composer-cancel-under" disabled={busy} onClick={onCancel}>
               Cancel
@@ -363,11 +347,7 @@ export function SessionComposer({
   );
 }
 
-/**
- * The model, chosen from what the harness can run or typed: the search
- * field doubles as the way to name a model the catalog does not list,
- * because model names change faster than this app ships.
- */
+/** The search field also takes a model id the catalog does not list. */
 function ModelPicker({
   cli,
   models,
@@ -391,8 +371,8 @@ function ModelPicker({
   const listed = models.find((m) => m.value === value);
   const typed = query.trim();
   const unlisted = typed !== "" && !models.some((m) => m.value === typed);
-  // A typed id this harness cannot run (gpt-6.2 on Claude Code) is not
-  // offered at all; the reason takes its row.
+  // A typed id this harness cannot run is not offered; the reason takes its
+  // row.
   const refusal = unlisted ? checkAgentPairing(cli, typed) : null;
   const offerTyped = unlisted && refusal?.status !== "impossible";
 
@@ -432,7 +412,6 @@ function ModelPicker({
               spellCheck={false}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                // The menu's own typeahead would take every letter.
                 if (event.key === "Escape") return;
                 event.stopPropagation();
                 if (event.key === "ArrowDown") {
@@ -479,7 +458,6 @@ function ModelPicker({
 
 const START_NOW_KEY = "bento.newCard.startNow";
 
-/** Whether the board's composer last started an agent, so the next card opens the same way. */
 function savedStartNow(): boolean {
   try {
     return localStorage.getItem(START_NOW_KEY) === "1";
@@ -492,6 +470,5 @@ function saveStartNow(on: boolean) {
   try {
     localStorage.setItem(START_NOW_KEY, on ? "1" : "0");
   } catch {
-    /* Storage is optional. */
   }
 }

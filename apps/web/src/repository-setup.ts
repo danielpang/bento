@@ -1,22 +1,10 @@
-/**
- * What the console says when a project has no checkout for an agent.
- *
- * The button opens Repositories, which lives in the top bar. The
- * sentence names that place so the button is also a direction.
- */
+/** Said when a project has no checkout; it names Repositories, in the top bar. */
 export const REPOSITORY_SETUP_MESSAGE =
   "This project has no repositories, so agents cannot run. Open Repositories in the top bar and add one.";
 
 export const REPOSITORY_SETUP_ACTION = "Add a repository";
 
-/**
- * True only when a repository list was read and came back empty.
- *
- * Null is unknown: the list has not arrived, or the read failed. A
- * failed load is the same answer. Either one must leave starting work
- * available, because an empty list and a missing list are different
- * claims.
- */
+/** True only for a list read and found empty; null (pending, failed) is unknown. */
 export function repositoriesMissing(
   repos: readonly { id: string }[] | null,
   loadFailed: boolean,

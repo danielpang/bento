@@ -14,11 +14,6 @@ import {
   withdrawQuestions,
 } from "./questions.js";
 
-/**
- * The lifecycle of an agent's question, against a real database: asked,
- * answered by a person, claimed once by the process that writes it into
- * the agent, and withdrawn when the agent stops waiting.
- */
 const base = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const url = base.replace(/\/[^/]+$/, "/run_questions_test");
 let pool: ReturnType<typeof createPool>;

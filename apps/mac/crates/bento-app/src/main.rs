@@ -79,12 +79,11 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 thread_local! {
-    /// The app's handle, for the menu, and the update item's title and state it last showed.
     static MENU: RefCell<Option<(AppHandle<State>, (&'static str, bool))>> = const { RefCell::new(None) };
 }
 
-/// Takes Sparkle's news, asks for the launch check when it is due, and keeps the app menu's
-/// update item in step with the phase.
+/// Takes Sparkle's news, asks for the launch check when due, and keeps the
+/// menu's update item in step.
 fn poll_updates(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let events = sparkle::drain();
     let changed = !events.is_empty();
@@ -109,8 +108,7 @@ fn poll_updates(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     changed || request.is_some()
 }
 
-/// Hands a request to Sparkle. One it could not take is said in a sentence, except the launch
-/// check's: a background failure never interrupts work.
+/// Hands a request to Sparkle. A failure is shown, except the launch check's.
 pub(crate) fn request_update(s: &mut State, r: updates::Request) {
     if sparkle::perform(r) {
         return;
@@ -181,9 +179,9 @@ fn new_card(s: &mut State, _: &mut Tx) {
     }
 }
 
-/// The menu bar beside winit's app menu (About, Hide, Quit ⌘Q) and the standard Edit and
-/// Window menus (Close ⌘W). The View items are the sidebar's pages in its order, then Settings.
-/// `update` is the update item's title and whether it can be picked (`Updates::menu`).
+/// The menu bar beside winit's app menu and the standard Edit and Window
+/// menus. `update` is the update item's title and whether it can be picked
+/// (`Updates::menu`).
 fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
     let mut items = vec![
         MenuItem::new(update.0, check_for_updates).id("app-updates").enabled(update.1),
@@ -197,8 +195,8 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
     items
 }
 
-/// The app starts a server of its own: not attached to one, and a window rather than a
-/// headless snapshot (`--realtime` boots the real server headless too).
+/// Whether the app starts its own server: not attached to one, and windowed
+/// (or `--realtime`).
 fn starts_server() -> bool {
     let attached = std::env::var("BENTO_SERVER_URL").is_ok_and(|u| !u.trim().is_empty());
     !attached && (!rune::is_headless() || std::env::args().any(|a| a == "--realtime"))
@@ -247,8 +245,8 @@ fn main() {
         i.listen(move || handle.open());
     }
     let handle = app.handle();
-    // Closing the window hides it and leaves the server and its agents working; the Dock icon
-    // brings it back, and Quit stops the server.
+    // Closing the window hides it and leaves the server and its agents
+    // working. Quit stops the server.
     app.keep_running()
         .standard_menus()
         .chrome(chrome)

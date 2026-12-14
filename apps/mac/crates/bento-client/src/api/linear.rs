@@ -1,5 +1,5 @@
-//! Routes behind the linear part of Settings: `/api/linear`. A workspace connects with a
-//! Linear API key, which the server keeps encrypted and only ever reports as a masked hint.
+//! Settings, Linear: `/api/linear`. The server keeps the API key encrypted
+//! and reports only a masked hint.
 
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +85,8 @@ pub struct LinearProjectOption {
     pub name: String,
 }
 
-/// One project's Linear settings as the projects list carries them, both directions. The
-/// names and keys are stored beside the ids so a choice still reads when Linear cannot be reached.
+/// One project's Linear settings, both directions. Names and keys are stored
+/// beside the ids so a choice still reads when Linear cannot be reached.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectLinear {
@@ -179,7 +179,6 @@ impl Client {
         self.call::<serde_json::Value>("PATCH", &format!("/api/linear/projects/{}/settings", encode(project_id)), Some(Self::json(patch)?)).map(drop)
     }
 
-    /// Whether an issue arriving from Linear goes straight to the first stage.
     pub fn set_auto_start_pipeline(&self, project_id: &str, on: bool) -> Result<()> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -195,7 +194,6 @@ impl Client {
         self.get(&format!("/api/linear/issues?teamId={}{cursor}", encode(team_id)))
     }
 
-    /// Imports issues as backlog cards and answers how many became cards.
     pub fn import_linear_issues(&self, issue_ids: &[String], project_id: &str) -> Result<u64> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -206,7 +204,6 @@ impl Client {
         self.post::<LinearImported>("/api/linear/import", Some(&Body { issue_ids, project_id })).map(|r| r.imported)
     }
 
-    /// Queues a pull of each project's Linear project.
     pub fn sync_linear(&self) -> Result<()> {
         self.post_empty::<serde_json::Value>("/api/linear/sync").map(drop)
     }

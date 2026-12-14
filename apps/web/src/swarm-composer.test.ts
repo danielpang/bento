@@ -10,10 +10,7 @@ import { orderArtifacts, repoLabel } from "./components/SwarmPage.js";
 import { seedSwarms } from "./swarm/fixtures.js";
 import type { SwarmArtifact } from "./swarm/types.js";
 
-/**
- * The pure words the redesigned swarm pages print: the name the
- * composer suggests, how old a row is, and how an artifact is named.
- */
+/** The swarm pages' words: suggested names, row ages, artifact names. */
 
 const NOW = Date.parse("2026-10-27T12:00:00.000Z");
 

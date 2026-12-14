@@ -17,7 +17,6 @@ test("only servers with a reachable remote are offered", () => {
     },
     // stdio only: Bento cannot reach a command, so it must not be listed.
     { server: { name: "io.github.someone/local-fs", title: "Filesystem" } },
-    // A remote with a transport Bento does not speak.
     { server: { name: "com.other/ws", title: "WS", remotes: [{ type: "websocket", url: "wss://x/y" }] } },
   ]);
   assert.deepEqual(entries.map((e) => e.name), ["com.notion/mcp"]);
@@ -66,18 +65,16 @@ test("the publisher is the namespace, with github noise trimmed", () => {
 });
 
 test("a slug names the vendor, not the generic tail everyone publishes", () => {
-  // The common shape is "<vendor>/mcp"; the tail alone would make every
-  // one of these collide on "mcp".
+  // The common shape is "<vendor>/mcp"; the tail alone would collide on
+  // "mcp".
   assert.equal(slugFor({ name: "com.notion/mcp" }), "notion");
   assert.equal(slugFor({ name: "com.linear/mcp" }), "linear");
   assert.equal(slugFor({ name: "com.sentry/mcp" }), "sentry");
-  // A meaningful tail is kept.
   assert.equal(slugFor({ name: "io.github.upstash/context7" }), "context7");
   assert.equal(slugFor({ name: "ai.smithery/smithery-notion" }), "smithery-notion");
-  // The vendor namespace is preferred over the title, so the slug stays
-  // stable even if a publisher renames their listing.
+  // The vendor namespace is preferred over the title, so the slug survives a
+  // renamed listing.
   assert.equal(slugFor({ name: "acme.docs/mcp", title: "Renamed Later" }), "docs");
-  // A name with nothing usable in the tail still yields something.
   assert.equal(slugFor({ name: "weird/!!!" }), "weird");
   assert.equal(slugFor({ name: "mcp/mcp", title: "Acme Docs" }), "acme-docs");
 });
@@ -146,12 +143,10 @@ test("an unreachable registry answers empty rather than throwing", async () => {
 });
 
 test("a missing title becomes the vendor, not the raw registry name", () => {
-  // Most registry entries carry no title, and "com.notion/mcp" is not
-  // something to put in a list a person reads.
+  // Most registry entries carry no title, so one is derived from the name.
   assert.equal(displayTitle("com.notion/mcp"), "Notion");
   assert.equal(displayTitle("io.github.upstash/context7"), "Context7");
   assert.equal(displayTitle("ai.smithery/smithery-notion"), "Smithery Notion");
-  // A title the publisher did set is left alone.
   assert.equal(displayTitle("com.notion/mcp", "Notion Official"), "Notion Official");
 });
 
@@ -168,8 +163,8 @@ test("an entry carries the host its icon comes from", () => {
 });
 
 test("a generic namespace tail does not become the title", () => {
-  // com.cloudflare.mcp/mcp and com.paypal.mcp/mcp both came out as
-  // "Mcp": the tail was generic, and so was the last namespace label.
+  // com.cloudflare.mcp/mcp and com.paypal.mcp/mcp: both the tail and the last
+  // namespace label are generic.
   assert.equal(displayTitle("com.cloudflare.mcp/mcp"), "Cloudflare");
   assert.equal(displayTitle("com.paypal.mcp/mcp"), "Paypal");
   assert.equal(displayTitle("com.notion/mcp"), "Notion");

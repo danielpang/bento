@@ -1,13 +1,10 @@
 import { useEffect, useState } from "react";
 
 /**
- * The examples an empty composer shows as its placeholder, a different
- * one every two seconds, so the box shows the range of what can be asked
- * rather than one sentence read once and then ignored. The Mac app cycles
- * through the same lists (`apps/mac/crates/bento-app/src/suggestions.rs`).
+ * Placeholder examples an empty composer cycles through. The Mac app uses the
+ * same lists (`apps/mac/crates/bento-app/src/suggestions.rs`).
  */
 
-/** How long each example stays. */
 export const SUGGESTION_PERIOD_MS = 2000;
 
 /** Questions for a session: the code read and explained, nothing changed. */
@@ -30,11 +27,7 @@ export const CARD_SUGGESTIONS = [
   "Show new teams a setup checklist until every step is done.",
 ] as const;
 
-/**
- * The example to show now. Ticks only while `active` (the box is empty),
- * so a typed message stops the timer instead of re-rendering under the
- * person's typing.
- */
+/** The example to show now; ticks only while `active` (the box is empty). */
 export function useRotatingSuggestion(list: readonly string[], active: boolean): string {
   const [step, setStep] = useState(0);
   useEffect(() => {

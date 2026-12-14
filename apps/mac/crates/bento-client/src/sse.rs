@@ -1,9 +1,8 @@
-//! Incremental parser for the server-sent events wire format.
-//!
-//! Follows the WHATWG event stream rules: lines end in CRLF, LF, or a lone
-//! CR (including one split across two reads); lines starting with `:` are
-//! comments; one leading space after the colon is stripped; several `data:`
-//! lines join with `\n`; a frame whose data is empty is not dispatched.
+//! Incremental parser for server-sent events, following the WHATWG rules:
+//! lines end in CRLF, LF or a lone CR (even split across reads), `:` lines
+//! are comments, one leading space after the colon is stripped, `data:` lines
+//! join with `
+//! `, and a frame with empty data is not dispatched.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

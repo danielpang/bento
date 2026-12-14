@@ -31,31 +31,10 @@ import { grantedModelCredentials, proxiedAgentEnv } from "./orchestrator/model-p
 import { SecretBox } from "./secrets.js";
 
 /**
- * The real CLIs, through Bento's model proxy, to a stand-in provider.
- *
- * Each tool is given exactly what a multi mode run gives it: the run
- * token under its key's own name, the proxy's address in its base URL
- * variable, and whatever its adapter builds from those (argv, tool
- * environment, files). The proxy is the real route on a real server,
- * swapping the organization's key in; the provider is a stand-in on
- * loopback that speaks just enough of each API to finish a turn, and
- * says what it was sent. A pass means the CLI put the token where the
- * proxy looks and called a path the provider serves, and the proxy's
- * endpoint allowlist refused nothing the CLI sent (every refusal is
- * reported to error tracking, which this test listens to).
- *
- * Beyond one full turn per tool on Anthropic and OpenAI, each tool is
- * also sent to every other provider it can be routed through
- * (OpenRouter, AI Gateway, Gemini, DeepSeek), where the test asks only
- * that its calls got through the proxy, since the stand-in does not
- * speak every one of those APIs to the end.
- *
- * The CLIs have to be on PATH, so this is off by default:
- *
- *   BENTO_LIVE_CLI_E2E=1 node --test --import tsx src/model-proxy-cli.e2e.test.ts
- *
- * Verified with Claude Code 2.1.308, codex-cli 0.163.0, pi 1.4.0 and
- * opencode 1.19.4.
+ * The real CLIs, through the real model proxy route, to a stand-in provider.
+ * Off by default: BENTO_LIVE_CLI_E2E=1 node --test --import tsx
+ * src/model-proxy-cli.e2e.test.ts. Verified with Claude Code 2.1.308,
+ * codex-cli 0.163.0, pi 1.4.0 and opencode 1.19.4.
  */
 const skip = process.env.BENTO_LIVE_CLI_E2E ? false : "set BENTO_LIVE_CLI_E2E=1 with claude, codex, pi and opencode on PATH";
 
@@ -81,7 +60,7 @@ let runIds: string[] = [];
 const calls: { url: string; method: string; headers: IncomingHttpHeaders }[] = [];
 /** The endpoints the proxy refused, from its reports to error tracking. */
 const refusals: Record<string, unknown>[] = [];
-/** Every proxied provider's default upstream, before the test pointed them at the stand-in. */
+/** Each provider's default upstream, saved before pointing it at the stand-in. */
 const vendorUpstreams = new Map<ModelProxyRoute, string>();
 
 before(async () => {
@@ -113,7 +92,6 @@ before(async () => {
     try {
       request = JSON.parse(body || "{}") as typeof request;
     } catch {
-      // Not JSON; the stand-in answers by path alone.
     }
     if (req.method === "POST" && req.url?.includes("/v1/messages")) return anthropicReply(res, request);
     if (req.method === "POST" && req.url?.includes("/responses")) return responsesReply(res);
@@ -139,8 +117,8 @@ before(async () => {
   for (const [name, value] of Object.entries(OTHER_KEYS)) await save(name, value);
   await save("GOOGLE_GEMINI_BASE_URL", providerUrl);
   await save("DEEPSEEK_BASE_URL", providerUrl);
-  // OpenRouter and AI Gateway have no saved base URL: the proxy sends
-  // them to the vendor's own origin, which is the stand-in here.
+  // OpenRouter and AI Gateway have no saved base URL, so the proxy sends them
+  // to the vendor's origin, which is the stand-in here.
   for (const provider of MODEL_PROVIDERS) {
     if (!provider.proxy) continue;
     vendorUpstreams.set(provider.proxy, provider.proxy.upstream);
@@ -230,7 +208,6 @@ function geminiReply(res: import("node:http").ServerResponse, url: string) {
   res.end(url.includes(":streamGenerateContent") ? JSON.stringify([reply]) : JSON.stringify(reply));
 }
 
-/** One one-shot run of a real CLI with the environment a proxied multi mode run gets. */
 async function proxiedRun(adapter: AgentAdapter, model: string, keys: string[], runIndex: number, timeoutMs = 120_000, personal?: AccountProvider) {
   const resolved: Record<string, string> = {
     ANTHROPIC_API_KEY: ANTHROPIC_KEY,
@@ -241,8 +218,7 @@ async function proxiedRun(adapter: AgentAdapter, model: string, keys: string[], 
     GOOGLE_GEMINI_BASE_URL: providerUrl,
     DEEPSEEK_BASE_URL: providerUrl,
   };
-  // What resolveAgentEnv would hand the run: each key, and the base URL
-  // the organization saved for it.
+  // What resolveAgentEnv would hand the run: each key and its saved base URL.
   const names = new Set(keys.flatMap((key) => [key, modelProviderForKey(key)?.baseUrlKey ?? key]));
   const runEnv = Object.fromEntries(Object.entries(resolved).filter(([name]) => names.has(name)));
   let token = await mintRunGrant(ctx!, {
@@ -294,10 +270,8 @@ async function proxiedRun(adapter: AgentAdapter, model: string, keys: string[], 
   const handle = await driver.provision({ workspaceKey: `proxy-${adapter.cli}`, hostWorkspacePath: cwd } as never);
   calls.length = 0;
   refusals.length = 0;
-  // The local driver layers the run's environment over this process's,
-  // and a test started from inside a Claude Code session carries that
-  // session's own settings, which a sandbox never has. They are set
-  // aside while the CLI runs.
+  // A test run inside a Claude Code session inherits that session's settings,
+  // which a sandbox never has. They are set aside while the CLI runs.
   const inherited = Object.keys(process.env).filter((name) => /^(CLAUDE|ANTHROPIC|OPENAI|CODEX)/.test(name));
   const saved = Object.fromEntries(inherited.map((name) => [name, process.env[name]]));
   for (const name of inherited) delete process.env[name];
@@ -366,11 +340,9 @@ test("opencode reaches OpenAI through the proxy", { skip, timeout: 180_000 }, as
 });
 
 /**
- * Every other provider each tool can be routed through. The stand-in
- * finishes a turn on Anthropic's, OpenAI's, chat completions and
- * Gemini's APIs; opencode's AI Gateway route speaks the AI SDK's own
- * protocol, which it does not, so there the test asks only that the
- * calls got through.
+ * Every other provider each tool can route through. The stand-in cannot
+ * finish opencode's AI Gateway turn, so there only reaching the proxy is
+ * checked.
  */
 const ROUTES: { name: string; adapter: AgentAdapter; model: string; key: string; header: "authorization" | "x-api-key" | "x-goog-api-key"; turn: boolean }[] = [
   { name: "Codex on OpenRouter", adapter: codexAdapter, model: "openai/gpt-5-mini", key: "OPENROUTER_API_KEY", header: "authorization", turn: true },
@@ -391,8 +363,6 @@ for (const [index, route] of ROUTES.entries()) {
     const { result, token } = await proxiedRun(route.adapter, route.model, [route.key], 8 + index, route.turn ? 120_000 : 45_000);
     t.diagnostic(`provider saw: ${[...new Set(calls.map((call) => `${call.method} ${call.url}`))].join(", ")}`);
     if (route.turn) assert.equal(result.outcome.ok, true, `${result.outcome.error}: ${JSON.stringify(calls.map((c) => `${c.method} ${c.url}`))}`);
-    // The OpenRouter and AI Gateway keys have no saved base URL, so the
-    // proxy sent them to the vendor's origin, which is the stand-in.
     assertReachedProvider(token, OTHER_KEYS[route.key]!, route.header);
   });
 }

@@ -1,11 +1,8 @@
 /**
- * Hand-made binary fixtures for the plan source tests: the smallest
- * valid PDF with text on one page, and a one pixel PNG. Written here
- * rather than checked in as files so a reader can see what is in them,
- * and so the PDF's text is the test's to choose.
+ * Hand-made binary fixtures, written as code so the PDF's text is the test's
+ * to choose.
  */
 
-/** A one page PDF whose page shows these lines, one under the other. */
 export function minimalPdf(lines: string[]): Buffer {
   const escaped = lines.map((line) => line.replace(/[\\()]/g, (c) => `\\${c}`));
   const text = ["BT /F1 18 Tf 50 740 Td", ...escaped.map((line, i) => `${i === 0 ? "" : "0 -28 Td "}(${line}) Tj`), "ET"].join(" ");
@@ -29,12 +26,11 @@ export function minimalPdf(lines: string[]): Buffer {
   return Buffer.from(out, "latin1");
 }
 
-/** A PDF with a page and no text on it at all: what a scan looks like to an extractor. */
+/** A PDF with a page and no text, like a scan. */
 export function scannedPdf(): Buffer {
   return minimalPdf([]);
 }
 
-/** One transparent pixel. */
 export const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64",

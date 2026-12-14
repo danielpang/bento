@@ -2,18 +2,11 @@ import { PostHog } from "posthog-node";
 import { posthogApiKey, type Env } from "./env.js";
 
 /**
- * A product event on its way to PostHog.
- *
- * Every event needs a distinct id, but plenty of server-side moments
- * have no acting user: a gate advanced a card, a run finished hours
- * after the click that started it. Callers pass the user when they
- * know one and the organization when they know that, and the fallback
- * chain below picks the best identity available rather than making
- * each call site invent one.
+ * A product event on its way to PostHog. Callers pass the user and
+ * organization when known, and the fallback chain picks the distinct id.
  */
 export interface ServerEvent {
   event: string;
-  /** The acting user, when one is known. */
   userId?: string | null;
   /** The tenant the event happened in; becomes a PostHog group. */
   organizationId?: string | null;
@@ -22,17 +15,13 @@ export interface ServerEvent {
 
 export interface Analytics {
   capture(event: ServerEvent): void;
-  /** An error with its message and stack trace, for error tracking. */
   captureException(
     error: unknown,
     userId?: string | null,
     organizationId?: string | null,
     properties?: Record<string, unknown>,
   ): void;
-  /**
-   * Whether a PostHog feature flag is on for this person, evaluated with
-   * the person properties given. Undefined when PostHog could not say.
-   */
+  /** Undefined when PostHog could not say. */
   isFeatureEnabled?(
     flag: string,
     userId: string,
@@ -43,19 +32,15 @@ export interface Analytics {
 }
 
 /**
- * How long a shutdown flush may take. The process's own shutdown
- * deadline is ten seconds (see index.ts), and the SDK's default budget
- * is thirty: left alone, a PostHog outage during a deploy would turn
- * every graceful stop into the hard kill the deadline exists to avoid.
+ * Shutdown flush budget. Kept well under the process's ten second shutdown
+ * deadline (index.ts), so a PostHog outage cannot turn a graceful stop into a
+ * hard kill.
  */
 const FLUSH_BUDGET_MS = 2000;
 
 /**
- * Wraps a pg-boss handler so a throw reaches error tracking before
- * pg-boss absorbs it into a retry. The orchestrator's jobs are where
- * this server does most of its work, and an error the queue handles is
- * never an uncaught exception, so without this it would leave no trace
- * beyond a log line.
+ * Wraps a pg-boss handler so a throw reaches error tracking before pg-boss
+ * absorbs it into a retry.
  */
 export function captureJobErrors<Args extends unknown[]>(
   analytics: Analytics | undefined,
@@ -73,33 +58,24 @@ export function captureJobErrors<Args extends unknown[]>(
 }
 
 /**
- * Builds the PostHog client, or null when this process must not send.
- *
- * Null rather than a stub, so `ctx.analytics?.capture(...)` reads the
- * same as the other optional context members (auth, githubApp) and a
- * deployment that never configures PostHog pays nothing per request.
- * Quietly null: the announcement that analytics is off belongs to
- * server.ts beside the artifact-bucket warning, where it can respect
- * the deployment mode and the quiet flag, which this factory cannot
- * see. Local mode is always null, even with a leftover key.
+ * Builds the PostHog client, or null when this process must not send. Local
+ * mode is always null, even with a leftover key. server.ts announces that
+ * analytics is off.
  */
 export function createAnalytics(env: Env): Analytics | null {
   const apiKey = posthogApiKey(env);
   if (!apiKey) return null;
 
   /**
-   * Exception autocapture registers process-level listeners that the
-   * SDK never removes. Snapshot around construction so shutdown can
-   * take them back out: the e2e suite and the embedded TUI start and
-   * stop servers in one process, and each leaked listener is another
-   * handler racing to exit the process on a crash.
+   * Exception autocapture registers process listeners the SDK never removes.
+   * Snapshot them so shutdown can remove them: tests and the embedded TUI
+   * start and stop servers in one process.
    */
   const beforeException = new Set(process.listeners("uncaughtException"));
   const beforeRejection = new Set(process.listeners("unhandledRejection"));
 
   const client = new PostHog(apiKey, {
     host: env.POSTHOG_HOST,
-    // Uncaught exceptions, captured before the process goes down.
     enableExceptionAutocapture: true,
   });
 
@@ -115,20 +91,16 @@ export function createAnalytics(env: Env): Analytics | null {
   const environment = env.BENTO_ENVIRONMENT;
 
   /**
-   * Super properties ride on every event this client captures,
-   * including the exceptions its own autocapture handler reports,
-   * which never pass through the wrappers below. The wrappers still
-   * set both explicitly, so an event cannot lose them to the register
-   * call's timing.
+   * Super properties also cover the SDK's own autocaptured exceptions, which
+   * never pass through the wrappers below.
    */
   void client.register({ environment, bento_mode: mode });
 
   return {
     capture({ event, userId, organizationId, properties }: ServerEvent): void {
       /**
-       * A synthetic distinct id (the organization, or the server
-       * itself) still counts the event, but must not mint a person
-       * profile pretending to be someone.
+       * A synthetic distinct id (the organization, or the server) counts the
+       * event but must not mint a person profile.
        */
       const distinctId = userId ?? (organizationId ? `organization:${organizationId}` : "bento-server");
       client.capture({
@@ -155,8 +127,7 @@ export function createAnalytics(env: Env): Analytics | null {
         environment,
         bento_mode: mode,
         ...(userId ? {} : { $process_person_profile: false }),
-        // The event-level group property, so error tracking can answer
-        // "which tenant is this hitting".
+        // Event-level group, so error tracking can say which tenant is hit.
         ...(organizationId ? { $groups: { organization: organizationId } } : {}),
         ...properties,
       });

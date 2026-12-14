@@ -3,15 +3,8 @@ import { test } from "node:test";
 import { exportSwarmBranch, isolationRefusal } from "./sandbox.js";
 
 /**
- * The one promise a swarm makes that a deployment can fail
- * to keep.
- *
- * It is asymmetric on purpose, and the asymmetry is the whole design:
- * "worktree" says where the code is, and a driver whose sandboxes
- * clone the repository inside themselves cannot put it there.
- * "sandbox" says nothing at all, so every driver satisfies it,
- * including the ones that hand an agent a worktree because that is all
- * they have.
+ * "worktree" says where the code is, which a clone driver cannot honor.
+ * "sandbox" promises nothing, so every driver satisfies it.
  */
 
 test("a swarm that asserts nothing runs anywhere", () => {
@@ -32,14 +25,9 @@ test("and is refused, in words, where the sandbox holds its own clone", () => {
   assert.match(refusal!, /A new swarm started here gives each agent its own machine/, "and says what to do about it");
 });
 
-/* ---------------------------------------------------------------- */
-
 /**
- * Taking the swarm's branch out of the machine that holds it.
- *
- * A driver whose sandboxes clone the repository inside themselves has
- * the swarm's branch in exactly one place, and it has never been
- * pushed anywhere. This is what carries it to a worker's machine.
+ * On a clone driver the swarm's branch exists only in its machine, so it is
+ * exported to the worker's.
  */
 const handle = { externalId: "sprite-1", provider: "sprite" as const, workdir: "/workspace" };
 
@@ -49,8 +37,7 @@ test("one bundle per repository the swarm actually committed in", async () => {
     {
       async exportRepository(_handle, name, base) {
         asked.push(`${name}@${base}`);
-        // The second repository has nothing beyond its base branch,
-        // which is the ordinary case in a project spanning several.
+        // The second repository has nothing beyond its base branch.
         return name === "web" ? null : { baseSha: "b", headSha: "h", data: Buffer.from(name) };
       },
     },

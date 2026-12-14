@@ -6,37 +6,23 @@ import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sand
 import type { AppContext } from "../context.js";
 
 /**
- * A repository's own toolchain, installed inside the sandbox.
- *
- * Sandboxes carry git and the agent CLIs and nothing else. Which
- * language, which version, which package manager: those belong to the
- * repository. Users can provide an explicit dependency setup command;
- * otherwise the agent inspects the repository and manages its environment.
- *
- * Once per sandbox, not once per run. A sandbox outlives the run that
- * created it, so a card pays for its install on the first stage and
- * every stage after that starts warm. The fingerprint is what makes
- * that safe: edit the command and the next run installs again.
+ * A repository's own toolchain, installed by an optional setup command once
+ * per sandbox, not once per run. The fingerprint reruns a changed command
+ * set.
  */
 
 export interface SetupRepository {
   name: string;
   setupCommand: string | null;
-  /** Where to run it: the repository's own directory in the sandbox. */
   cwd: string;
 }
 
-/** Generous: a cold install of a language toolchain is minutes, not seconds. */
+/** A cold install of a language toolchain takes minutes. */
 const SETUP_TIMEOUT_MS = 20 * 60_000;
 
-/** How much of a failing command's output reaches the transcript. */
 const OUTPUT_TAIL = 2000;
 
-/**
- * Identifies the set of commands, so an unchanged set is skipped and a
- * changed one is not. Names are part of it: moving a command from one
- * repository to another is a different set, even with the same text.
- */
+/** Identifies the set of commands, repository names included. */
 export function setupFingerprint(repositories: SetupRepository[]): string | null {
   const commands = repositories
     .filter((repo) => repo.setupCommand?.trim())
@@ -45,7 +31,6 @@ export function setupFingerprint(repositories: SetupRepository[]): string | null
   return createHash("sha256").update(JSON.stringify(commands)).digest("hex").slice(0, 32);
 }
 
-/** Run optional dependency setup. Return diagnostics for the agent to repair on failure. */
 export async function runRepositorySetup(
   ctx: AppContext,
   args: {
@@ -63,12 +48,7 @@ export async function runRepositorySetup(
   const fingerprint = setupFingerprint(repositories);
   if (!fingerprint) return null;
 
-  /**
-   * Keyed on the sandbox's own id rather than a row id: a feature can
-   * accumulate several sandbox rows naming the same machine, and what
-   * matters is what that machine has installed, not which row recorded
-   * it.
-   */
+  /** Keyed on the sandbox's own id: several rows can name one machine. */
   const known = await ctx.db
     .select({ setupFingerprint: sandboxes.setupFingerprint })
     .from(sandboxes)
@@ -111,8 +91,8 @@ export async function runRepositorySetup(
 
   if (failures.length) return failures.join("\n\n");
 
-  // Recorded only after every command succeeded: a half-installed
-  // sandbox must try again rather than be treated as ready.
+  // Recorded only after every command succeeded, so a half-installed sandbox
+  // tries again.
   await ctx.db
     .update(sandboxes)
     .set({ setupFingerprint: fingerprint })

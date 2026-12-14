@@ -1,11 +1,9 @@
 import { Modal } from "./Modal.js";
 
 /**
- * Asked before the walkthrough or the intro is put away while Bento
- * knows a repository, or any way for agents to run, is missing: every
- * card's run would fail, so the person hears it now rather than from
- * the first failed run. Closing it only closes it, unless `onClose`
- * is left out, when it is the same as keeping on.
+ * Asked before the walkthrough or the intro is put away while a repository,
+ * or any way for agents to run, is missing: every run would fail. Without
+ * `onClose`, closing is the same as keeping on.
  */
 export function OnboardingSkipWarning({
   text,

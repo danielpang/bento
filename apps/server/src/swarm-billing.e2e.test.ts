@@ -35,31 +35,10 @@ import { SANDBOX_PROVISIONED_EVENT } from "./orchestrator/sandbox-metrics.js";
 import { recordingAnalytics } from "./test-analytics.js";
 
 /**
- * The contract between swarms and whatever bills for them.
- *
- * The open source server knows nothing about plans: everything
- * commercial reaches it through the optional Entitlements methods, and
- * this suite is the only place that says what those methods are
- * promised. A cloud module is written against this contract, so a
- * change here that nobody notices is a change that breaks billing in a
- * repository this one cannot see.
- *
- * Four promises, and each has been broken at least once in this
- * product's short life:
- *
- * 1. canUseSwarms is asked before a swarm is created, and a refusal is
- *    402 with PLAN_LIMIT, which is the code the console turns into an
- *    upgrade prompt rather than an error.
- * 2. canStartRun is asked at the door where a run is actually started,
- *    not only when the swarm was made. A team that had hours an hour
- *    ago may not have them now.
- * 3. A refusal pauses spawning with the reason on the board, and never
- *    kills an agent that is already working.
- * 4. onRunFinished is announced exactly once per run, whichever way the
- *    run ended, because that is what the hours are metered from.
- *
- * It runs with a stub module rather than the real one, which is the
- * point: the stub is the contract written down.
+ * The Entitlements contract a cloud module is written against, checked with a
+ * stub. canUseSwarms is asked before creation (402 PLAN_LIMIT). canStartRun
+ * is asked wherever a run starts. A refusal pauses spawning and kills
+ * nothing. onRunFinished fires exactly once per run.
  */
 const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const testDbName = "swarm_billing_test";
@@ -73,9 +52,7 @@ let ctx: AppContext;
 let app: ReturnType<typeof createApp>;
 let db: Db;
 let projectId: string;
-/** The project of the organization whose plan has no swarms at all. */
 let refusedProjectId: string;
-/** The team's own agents, which every swarm here runs as. */
 let agents: { plannerProfileId: string; workerProfileId: string };
 
 /** What the stub was asked, in order, so a missing question is visible. */
@@ -83,24 +60,10 @@ let asked: string[];
 /** Run ids the deployment was told about, so a double announcement shows. */
 let finished: string[];
 /**
- * How many times this fake plan will say yes.
- *
- * Counting the permissions rather than metering hours is the strictest
- * reading of the check, and it is the reading that makes a limit
- * visible inside one tick: the spawn loop runs in a transaction, so a
- * module that counted rows would see none of the runs the loop is
- * inserting and would let every leaf through.
- *
- * It costs the creation path one permission it does not spend: the
- * route asks before it writes anything, and the door asks again about
- * the same planner. That is deliberate up there (the refusal used to
- * arrive after the swarm row existed, leaving a team holding a swarm it
- * could not start), and it is harmless to a real module, which answers
- * from metered hours and does not care how often it is asked. The
- * arithmetic below counts both.
+ * How many times the fake plan says yes. Creation spends two: the route's
+ * pre-check and the planner's own door.
  */
 let runLimit: number;
-/** Permissions this fake plan has given out, reset per test. */
 let permitted: number;
 
 const entitlements: Entitlements = {
@@ -140,7 +103,7 @@ before(async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "bento-swarm-billing-"));
   const env = loadEnv({
     BENTO_MODE: "local",
-    // Swarms are beta: started with beta features on, as the desktop app does.
+    // Started with beta features on, as the desktop app does.
     BENTO_BETA_FEATURES: "true",
     DATABASE_URL: testUrl,
     BENTO_DATA_DIR: dataDir,
@@ -177,11 +140,7 @@ before(async () => {
   };
   app = createApp(ctx);
 
-  /*
-   * Two organizations on one deployment, because the contract is about
-   * telling them apart: a module that refused everybody, or nobody,
-   * would pass a suite with only one.
-   */
+  /* Two organizations: a module that refused everybody would pass with one. */
   await db.insert(organization).values([
     { id: ORG, name: "Team with swarms", slug: "team-with-swarms", createdAt: new Date() },
     { id: ORG_WITHOUT_SWARMS, name: "Team without", slug: "team-without", createdAt: new Date() },
@@ -214,12 +173,7 @@ before(async () => {
     .returning();
   refusedProjectId = refused!.id;
 
-  /*
-   * The team's agents carry the team, the way a hosted deployment's
-   * do. It is not decoration: the run tenant trigger refuses a run
-   * whose swarm and whose agent belong to different organizations, so
-   * an agent of nobody's on a project of somebody's would not start.
-   */
+  /* The agents carry the team: the run tenant trigger requires it. */
   const [planner] = await db
     .insert(agentProfiles)
     .values({ ownerId: userId, organizationId: ORG, name: "Team planner", cli: "fake", model: "fake-1" })
@@ -261,8 +215,6 @@ async function createSwarm(project = projectId) {
     maxWorkers: 4,
   });
 }
-
-/* ---------------------------------------------------------------- */
 
 test("a team whose plan has no swarms is refused at creation, with the upgrade code", async () => {
   const res = await createSwarm(refusedProjectId);
@@ -307,23 +259,14 @@ test("a team with no agent hours left cannot create a swarm either", async () =>
   );
 });
 
-/**
- * The promise that matters most, because it is the one a swarm can
- * break all by itself: twenty agents started by one click, each of
- * which has to ask.
- */
+/** Every spawn has to ask, not only the swarm's creation. */
 test("every spawn asks, and the swarm pauses on the leaf that was refused", async () => {
-  /*
-   * Four permissions: one the creation route spends on its pre-check,
-   * one the planner's own door spends, and two for workers. The third
-   * leaf asked is the one that finds the ceiling.
-   */
+  /* Four: the pre-check, the planner, and two workers. The third leaf is refused. */
   runLimit = 4;
   const created = await createSwarm();
   assert.equal(created.status, 201, await created.clone().text());
   const swarm = (await created.json()) as { id: string; plannerRunId: string };
 
-  // The planner's run is over; the plan it wrote is four leaves.
   await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, swarm.plannerRunId));
   const leaves = [];
   for (let n = 0; n < 4; n += 1) {
@@ -358,11 +301,7 @@ test("every spawn asks, and the swarm pauses on the leaf that was refused", asyn
   const fourth = (await db.select().from(swarmTasks).where(eq(swarmTasks.id, leaves[3]!.id)))[0]!;
   assert.equal(fourth.attention, null, "the leaf behind it is not asked about, and not marked");
 
-  /*
-   * Nothing running is killed: the two agents that started are still
-   * going, which is why the swarm is not paused yet. It pauses when
-   * they have finished and nothing new can start.
-   */
+  /* Nothing running is killed, so the swarm pauses only once they finish. */
   assert.equal((await db.select().from(swarms).where(eq(swarms.id, swarm.id)))[0]!.status, "blocked");
   for (const runId of result.workerRunIds) {
     await db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, runId));
@@ -372,27 +311,17 @@ test("every spawn asks, and the swarm pauses on the leaf that was refused", asyn
   assert.equal(paused.status, "paused");
   assert.equal(paused.pausedReason, "plan_limit", "so the header can say why, and the banner can say what to do");
 
-  // And when the hours come back, the next tick starts the rest.
   runLimit = 100;
   const resumed = await tickSwarm(ctx, swarm.id);
   assert.equal(resumed?.workerRunIds.length, 2, "the two leaves that were waiting start, without anybody asking");
   const back = (await db.select().from(swarms).where(eq(swarms.id, swarm.id)))[0]!;
   assert.notEqual(back.status, "paused", "and the swarm is no longer waiting on the plan");
   assert.equal(back.pausedReason, null);
-  /*
-   * It reads as blocked rather than running, and that is right: the two
-   * workers from the first pass were marked succeeded above without
-   * ever reporting, so their leaves failed and are asking for a person.
-   * The ceiling is what this test is about, and the ceiling has lifted.
-   */
+  /* Blocked: the first two workers never reported, so their leaves failed. */
   assert.equal(back.status, "blocked");
 });
 
-/**
- * The hours are metered from this, so once per run and never twice. It
- * is announced through the run executor's single terminal path, which
- * is why cancelling counts: the sandbox ran either way.
- */
+/** Hours are metered from this, on the executor's single terminal path. */
 test("every swarm run is announced to the deployment exactly once", async () => {
   const created = await createSwarm();
   const swarm = (await created.json()) as { id: string; plannerRunId: string };
@@ -400,9 +329,8 @@ test("every swarm run is announced to the deployment exactly once", async () => 
   await markCancelled(ctx, swarm.plannerRunId);
   assert.deepEqual(finished, [swarm.plannerRunId], "a cancelled run still spent the time it spent");
 
-  // The compare and set behind the announcement is what makes this
-  // once: two loops driving one run during a restart used to announce
-  // it twice, which is an hour billed twice.
+  // The compare and set behind the announcement keeps two loops driving one
+  // run from announcing it twice.
   await markCancelled(ctx, swarm.plannerRunId);
   assert.deepEqual(finished, [swarm.plannerRunId], "and the second attempt announces nothing");
 });
@@ -492,10 +420,7 @@ test("a sandbox whose stream breaks under the agent is not billed", async () => 
   assert.deepEqual(finished, [], "the agent-hour meter is not told about a machine that failed");
 });
 
-/**
- * Runs the swarm's planner against a driver whose agent exec plays
- * `chunks` instead of starting anything, and returns the closed row.
- */
+/** Runs the planner against a driver whose agent exec plays `chunks`. */
 async function runPlannerOn(chunks: ExecChunk[]) {
   const created = await createSwarm();
   const swarm = (await created.json()) as { id: string; plannerRunId: string };
@@ -555,12 +480,6 @@ test("a CLI the sandbox does not have is not billed, and an agent that worked an
   assert.equal(worked.billable, true, "the agent ran, so its exit status is the work's");
 });
 
-/**
- * Not billing, but this is the suite that runs a swarm's run through
- * the executor: a swarm run records its provider on the shared
- * agent_runs row the way a card's does, and the provision event says
- * it was a swarm's planner.
- */
 test("a swarm run records the provider that made its machine", async () => {
   const created = await createSwarm();
   const swarm = (await created.json()) as { id: string; plannerRunId: string };
@@ -584,21 +503,7 @@ test("a swarm run records the provider that made its machine", async () => {
   assert.equal(provisioned[0]?.properties?.swarm_id, swarm.id);
 });
 
-/**
- * The same sentence, in dollars.
- *
- * The hours have always counted a cancelled run, because the sandbox
- * ran either way. The money did not: the ledger hung entirely off the
- * path a run takes when it finishes by itself, so every run a person
- * stopped spent real tokens that were charged to nobody.
- *
- * That is the worst shape this bug could take, because the two new
- * controls that stop a run are Retry and Cancel, and Retry is the
- * button somebody presses when a worker is going badly. Ten retries of
- * a thirty minute worker moved the swarm's spend by nothing at all,
- * and a budget that cannot see what it spent is a budget that cannot
- * refuse.
- */
+/** A stopped run's cost must reach the ledger, as its hours do. */
 test("a stopped run with no reported cost stays unreported", async () => {
   const created = await createSwarm();
   const swarm = (await created.json()) as { id: string; plannerRunId: string };
@@ -613,17 +518,13 @@ test("a stopped run with no reported cost stays unreported", async () => {
   const [charged] = await db.select().from(swarms).where(eq(swarms.id, swarm.id));
   assert.equal(Number(charged!.spentAssumedUsd), 0);
 
-  // Once, like the announcement: the same compare and set guards both.
+  // Once: the same compare and set guards it.
   await markCancelled(ctx, swarm.plannerRunId);
   const [again] = await db.select().from(swarms).where(eq(swarms.id, swarm.id));
   assert.equal(Number(again!.spentAssumedUsd), 0, "a second stop does not add a charge");
 });
 
-/**
- * Local mode has no organization, so none of this is asked at all. The
- * same code, and every question skipped by construction rather than by
- * a branch somebody has to remember to write.
- */
+/** Local mode has no organization, so the plan is asked nothing. */
 test("a project with no organization asks the plan nothing", async () => {
   const [personal] = await db
     .insert(projects)

@@ -1,5 +1,5 @@
-//! A card's committed changes: the files per repository and the diff. The Sessions page's
-//! inspector and the card drawer both draw them from here.
+//! A card's committed changes, drawn by both the Sessions inspector and the
+//! card drawer.
 
 use bento_client::FeatureChanges;
 use rune::{El, ScrollSpec, Tx, col, el, row};
@@ -18,8 +18,8 @@ pub fn is_empty(c: &FeatureChanges) -> bool {
     c.repositories.iter().all(|r| r.files.is_empty())
 }
 
-/// A patch's files, each hunk without the enclosing function git names after its `@@` range:
-/// the kit draws that header on one line, which a side pane cut off mid word.
+/// A patch's files, each hunk without the enclosing function git names after
+/// its `@@` range, which a side pane would cut off.
 pub fn parse(patch: &str) -> Vec<diff::FileDiff> {
     let mut files = diff::parse(patch);
     for h in files.iter_mut().flat_map(|f| f.hunks.iter_mut()) {
@@ -84,7 +84,6 @@ fn pick(s: &mut State, path: &str, tx: &mut Tx) {
     }
 }
 
-/// A read that failed, in the console's words, with the reason under it.
 pub fn failed(message: &str, t: &Tokens) -> El {
     col()
         .w_full()
@@ -97,7 +96,6 @@ fn note(text: &str, t: &Tokens) -> El {
     label(text.to_owned(), 12.5, 400.0, t.faint).wrap()
 }
 
-/// The drawer's Changes tab: each repository's counts, its files, then the diff.
 pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let frame = col().key("drawer-changes").w_full().grow(1.0).shrink().min_h(0.0).gap(10.0);
     let Some(r) = s.review.of(card) else { return frame.child(note("Loading the changes.", t)) };

@@ -10,16 +10,9 @@ import { parseBudget, parseTimeLimit } from "./components/SwarmSettingsFields.js
 import type { NewSwarmInput } from "./swarm/types.js";
 
 /**
- * The boundary the console actually talks to.
- *
- * Not every route is built, so this asserts the shape they answer in
- * and the behaviour the console leans on: the strip's ring is the
- * same rollup the page draws, marking a leaf done moves every ring
- * above it, and a new swarm lands at the end of the strip. Finishing
- * a leaf has a route now, and swarm-http-client.test.ts holds it to
- * this contract; what is left here is the arithmetic, which is the
- * console's own and cheaper to exercise against fixtures than against
- * a database.
+ * The client's arithmetic against fixtures: the strip's ring is the page's
+ * rollup, a done leaf moves every ring above it, a new swarm lands at the
+ * end. swarm-http-client.test.ts holds the routes.
  */
 
 const NOW = Date.parse("2026-09-04T12:00:00.000Z");
@@ -217,10 +210,7 @@ test("changing a swarm's settings changes what was given and nothing else", asyn
   assert.equal(after.timeLimitMin, before.timeLimitMin);
 });
 
-/* ---------------------------------------------------------------- *
- * The plan a person hands over: what the dialog refuses before the
- * request, so a person is told at the moment they pick the file.
- * ---------------------------------------------------------------- */
+/* The plan a person hands over: what the dialog refuses before the request. */
 
 test("a plan source is refused for the reasons the route would refuse it, and accepted otherwise", () => {
   assert.equal(planSourceRefusal([], { kind: "file", name: "plan.md", content: "# Plan" }), null);

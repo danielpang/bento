@@ -111,9 +111,9 @@ fn live_cards(s: &State) -> (Live<'_>, Live<'_>) {
     (running, waiting)
 }
 
-/// The sidebar while it is hidden: every page as its icon, each named for VoiceOver and the
-/// tooltip. The live cards follow as their orbs only when Settings, Appearance turns them on.
-/// Showing the sidebar again brings the words.
+/// The hidden sidebar: every page as its icon, named for VoiceOver and the
+/// tooltip. Live cards follow as orbs only when Settings, Appearance turns
+/// them on.
 pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut r = col().key("rail").w_full().h_full().gap(2.0).items_center();
     r = r.child(

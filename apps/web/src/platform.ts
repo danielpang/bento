@@ -1,11 +1,4 @@
-/**
- * Whether the keyboard in front of the person has a Command key.
- *
- * Decides how a shortcut is written ("Cmd+Enter" or "Ctrl+Enter") and
- * nothing else. `navigator.userAgentData.platform` is the modern
- * answer and `navigator.platform` the one every browser still gives;
- * iPhones and iPads count, because their keyboards carry Command too.
- */
+/** Whether the keyboard has a Command key (iPhones and iPads count). */
 export function isApplePlatform(
   nav: { platform?: string; userAgentData?: { platform?: string } | null } = navigator,
 ): boolean {

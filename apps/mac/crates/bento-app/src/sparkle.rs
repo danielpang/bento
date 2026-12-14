@@ -1,13 +1,9 @@
-//! Sparkle 2, which downloads, verifies (EdDSA, then the code signature) and installs updates.
-//! The rules live in `updates.rs`; this file only carries Sparkle's callbacks there as
-//! [`Event`]s and the person's choices back as [`Request`]s.
-//!
-//! `scripts/package.sh` bundles `Sparkle.framework` in `Contents/Frameworks`. It is loaded at
-//! run time rather than linked, so `cargo run` and a bundle packaged without it still start,
-//! with updates off. The standard user driver keeps Sparkle's own windows for a check from the
-//! menu; scheduled updates use its gentle reminder delegate, so the app's toast stands in for
-//! Sparkle's alert. Automatic downloads stage the update to install when Bento quits (Sparkle
-//! always does), and the toast's Restart runs Sparkle's immediate installation block.
+//! Sparkle 2 downloads, verifies and installs updates. The rules live in
+//! `updates.rs`; this file carries Sparkle's callbacks there as [`Event`]s
+//! and the person's choices back as [`Request`]s. `Sparkle.framework` is
+//! loaded at run time, not linked, so a build without it still starts, with
+//! updates off. Scheduled updates use the gentle reminder delegate, so the
+//! app's toast stands in for Sparkle's alert.
 
 use crate::updates::{Event, Request};
 
@@ -95,9 +91,10 @@ mod mac {
         )
     }
 
-    /// Loads Sparkle and makes its updater, not yet started. `wake` runs after each event, on
-    /// the main thread. The updater starts with the first request, so the launch check runs
-    /// right after it starts, as Sparkle's header asks of a forced background check.
+    /// Loads Sparkle and makes its updater, not yet started. `wake` runs
+    /// after each event, on the main thread. The updater starts with the
+    /// first request, so the launch check runs right after the start, as
+    /// Sparkle's header asks.
     pub fn start(wake: impl Fn() + 'static) {
         let Some(mtm) = MainThreadMarker::new() else {
             eprintln!("updates: Sparkle must start on the main thread");
@@ -216,8 +213,8 @@ mod mac {
                 }
             }
 
-            /// The person opened Sparkle's window for the update (the toast's Update, or the
-            /// menu): the toast goes.
+            /// The person opened Sparkle's window for the update, so the
+            /// toast goes.
             #[unsafe(method(standardUserDriverDidReceiveUserAttentionForUpdate:))]
             fn did_receive_attention(&self, _update: &AnyObject) {
                 push(Event::Attended);
@@ -272,8 +269,9 @@ mod mac {
                 push(Event::Finished);
             }
 
-            /// Downloaded and staged. Returning true keeps Sparkle from presenting it later: the
-            /// toast's Restart calls the block, and quitting installs it as Sparkle always does.
+            /// Downloaded and staged. Returning true keeps Sparkle from
+            /// presenting it later: the toast's Restart calls the block, and
+            /// quitting installs it.
             #[unsafe(method(updater:willInstallUpdateOnQuit:immediateInstallationBlock:))]
             fn will_install_on_quit(&self, _updater: &AnyObject, item: &AnyObject, install: &Block<dyn Fn()>) -> bool {
                 INSTALL.set(Some(install.copy()));

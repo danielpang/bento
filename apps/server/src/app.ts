@@ -43,10 +43,8 @@ import { BUILD_HEADER, cachedStatic, createWebShell } from "./web-shell.js";
 
 export interface AppExtras {
   /**
-   * Routes supplied by the optional cloud module, mounted under
-   * /api/billing. They authenticate through helpers the loader hands
-   * the module, not through this app's tenant middleware: billing
-   * tables are not tenant rows.
+   * Routes from the optional cloud module, under /api/billing. They
+   * authenticate through the loader's helpers, not the tenant middleware.
    */
   cloudRoutes?: Hono;
 }
@@ -61,23 +59,15 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   }
 
   /**
-   * The last stop for an error no route caught. An HTTPException is a
-   * refusal somebody wrote on purpose and keeps its own response;
-   * everything else is a bug, so it goes to error tracking with its
-   * stack trace and the request that provoked it, and the caller gets
-   * the same JSON error shape every route already speaks.
-   *
-   * The exception check is duck-typed the way Hono's own default
-   * handler does it, not instanceof: hono is a peer dependency of the
-   * middleware packages, and an HTTPException thrown by a second
-   * resolved copy must not have its deliberate 401 rewritten as a 500.
+   * Last stop for an uncaught error. The HTTPException check is duck-typed,
+   * not instanceof, so one thrown by a second resolved copy of hono keeps its
+   * status.
    */
   app.onError((err, c) => {
     const refusal = err as { getResponse?: () => Response };
     if (typeof refusal.getResponse === "function") {
       const res = refusal.getResponse();
-      // The cast bridges Node's two ReadableStream declarations, which
-      // disagree about an optional field; the value is the same stream.
+      // The cast bridges Node's two ReadableStream declarations.
       return c.newResponse(res.body as unknown as ReadableStream | null, res);
     }
     ctx.analytics?.captureException(err, maybeActor(c), activeOrg(c), {
@@ -88,8 +78,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     return c.json({ error: "internal server error" }, 500);
   });
 
-  // CORS must be registered before the routes it covers. set-auth-token
-  // has to be exposed or browsers silently drop the bearer token.
+  // CORS before the routes. set-auth-token must be exposed or browsers drop
+  // the bearer token.
   if (ctx.env.BENTO_MODE === "multi") {
     app.use(
       "/api/*",
@@ -104,8 +94,7 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     );
   }
 
-  // The console build this server serves. A tab compares it with its
-  // own and prompts for a reload on a mismatch, at no extra request.
+  // The console build id, which a tab compares with its own.
   if (shell) {
     app.use("/api/*", async (c, next) => {
       await next();
@@ -116,8 +105,7 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   app.get("/api/health", async (c) => {
     try {
       await ping(ctx.db);
-      // Null in local mode and whenever the key is unset, so a laptop
-      // never phones home, leftover env vars included.
+      // Null in local mode and whenever the key is unset.
       const posthogKey = posthogApiKey(ctx.env);
       return c.json({
         ok: true,
@@ -125,19 +113,13 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
         driver: ctx.drivers.default.provider,
         selectableSandboxProviders: ctx.drivers.selectable(),
         build: shell?.build ?? undefined,
-        // Whether the contact form has an inbox to mail. Without one
-        // (the desktop app, most self-hosted installs) the console
-        // opens a GitHub issue instead, rather than letting someone
-        // write a report the server can only refuse.
+        // Without a contact inbox the console opens a GitHub issue instead.
         contact: Boolean(ctx.env.BENTO_CONTACT_EMAIL),
-        // Which social logins are actually configured, so the sign-in
-        // page offers real buttons rather than ones that can only 404.
         social: {
           github: Boolean(ctx.env.GITHUB_CLIENT_ID && ctx.env.GITHUB_CLIENT_SECRET),
           google: Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET),
         },
-        // The project token is a public phc_ key. The console uses it
-        // to init posthog-js for exception capture.
+        // A public phc_ key, used by the console for exception capture.
         ...(posthogKey
           ? {
               posthog: {
@@ -153,15 +135,11 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     }
   });
 
-  // better-auth owns sign in, social login, and the device flow.
   if (ctx.auth) {
     const auth = ctx.auth;
     /**
-     * Owners cannot delete their account: that would leave a team
-     * without anyone who can manage it. better-auth's own handler
-     * answers 200 and then sends the confirmation mail in the
-     * background, so the refusal has to happen in front of it, the
-     * same way a plan limit sits in front of invite-member.
+     * Owners cannot delete their account. better-auth answers 200 and mails
+     * in the background, so the refusal sits in front of it.
      */
     app.post("/api/auth/delete-user", async (c) => {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -172,17 +150,10 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
       return handleAuth(c);
     });
     /**
-     * The one auth endpoint with a plan limit on it. better-auth owns
-     * invitation creation, so the check happens in front of it.
-     *
-     * The organization is only ever taken from a membership this
-     * caller actually holds. Trusting the body's organizationId meant
-     * anyone could aim the check at another tenant and read its plan
-     * and headcount out of the refusal, before better-auth had
-     * authorized anything: the probe this repository answers with 404
-     * everywhere else. An id that names something else is left to
-     * better-auth to refuse, which it does without saying whether the
-     * organization exists.
+     * The plan limit on invitations, in front of better-auth. The
+     * organization comes only from a membership this caller holds: the body's
+     * organizationId would let anyone read another tenant's plan from the
+     * refusal.
      */
     app.post("/api/auth/organization/invite-member", async (c) => {
       if (ctx.entitlements) {
@@ -198,9 +169,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
             .limit(1);
           if (membership) {
             const refusal = await ctx.entitlements.canAddMember(wanted);
-            // `message` as well as `error`: better-auth clients read
-            // the former, and a limit nobody is told about reads as a
-            // broken button.
+            // `message` as well as `error`: better-auth clients read the
+            // former.
             if (refusal) return c.json({ message: refusal.reason, error: refusal.reason, code: "PLAN_LIMIT" }, 402);
           }
         }
@@ -210,16 +180,9 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     app.on(["GET", "POST"], "/api/auth/*", (c) => handleAuth(c));
 
     /**
-     * better-auth's own handler, plus one announcement.
-     *
-     * A deployment that bills per seat has to hear about a headcount
-     * that moved, and better-auth owns every route that moves it.
-     *
-     * The organization is resolved before the handler runs because two
-     * of these routes carry only an invitation id. better-auth marks an
-     * invitation rejected or cancelled rather than deleting it, so the
-     * row would still be readable afterwards, but reading it first
-     * keeps this from depending on that.
+     * better-auth's handler, plus an announcement of headcount changes. The
+     * organization is resolved first because two routes carry only an
+     * invitation id.
      */
     async function handleAuth(c: { req: { url: string; raw: Request } }): Promise<Response> {
       const announce = ctx.entitlements?.onMembershipChanged;
@@ -231,14 +194,11 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
         | null;
       const organizationId = await organizationForAction(c, body);
       const response = await auth.handler(c.req.raw);
-      // Only a change that happened. A refused invitation moves no
-      // seat, and billing for one would be charging for the error.
+      // Only a change that happened: a refused invitation moves no seat.
       if (organizationId && response.ok) {
         void announce(organizationId).catch((err: unknown) => {
-          // The membership change already succeeded and the user has
-          // been told so. A deployment that cannot reach its billing
-          // provider reconciles later; failing the request here would
-          // undo nothing and confuse everyone.
+          // The membership change already succeeded. Billing reconciles
+          // later.
           console.warn(`membership change announcement failed for ${organizationId}:`, err);
         });
       }
@@ -246,17 +206,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     }
 
     /**
-     * Which organization a membership route is about, before it runs.
-     *
-     * The body's organization id is checked against a membership this
-     * caller actually holds, the same way the invite-member route above
-     * does it and for the same reason: the discipline in this file is
-     * that an id from a request body is a claim, not a fact. Nothing
-     * here is exploitable today, since better-auth authorizes the
-     * action itself and the announcement only fires when it succeeded.
-     * But resolving the wrong organization would sync the wrong team's
-     * seats, and that is a rule worth keeping rather than an assumption
-     * about somebody else's library worth relying on.
+     * Which organization a membership route is about. The body's id is a
+     * claim, checked against a membership this caller holds.
      */
     async function organizationForAction(
       c: { req: { url: string; raw: Request } },
@@ -272,9 +223,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
           .from(member)
           .where(and(eq(member.organizationId, claimed), eq(member.userId, session.user.id)))
           .limit(1);
-        // A leave request is the one case where the membership may
-        // already be gone by the time this runs; the session's own
-        // active organization then answers for it below.
+        // A leave may have removed the membership. The session's organization
+        // answers below.
         if (membership) return claimed;
       }
 
@@ -295,23 +245,16 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // Webhooks authenticate by signature, not by session.
   app.route("/api/webhooks", webhookRoutes(ctx));
 
-  // The MCP gateway authenticates by a run-scoped grant token, not a
-  // session: the caller is an agent process inside a sandbox. Like the
-  // webhooks and the SSE streams, it sits outside the tenant middleware
-  // and holds no database connection across its proxied streams.
+  // Authenticated by a run-scoped grant token. Outside the tenant middleware,
+  // with no database connection held across proxied streams.
   app.route("/api/mcp-gateway", mcpGatewayRoutes(ctx));
 
-  // The model proxy rides the same grant token, for the same caller:
-  // an agent's model calls in multi mode, with the organization's key
-  // swapped in on the way out. Outside actor and tenant middleware, and
-  // no database connection held while a completion streams.
+  // Same grant token. Outside actor and tenant middleware, with no database
+  // connection held while a completion streams.
   app.route("/api/model-proxy", modelProxyRoutes(ctx));
 
-  // Bento as an MCP server. Hosts (Claude, Cursor) discover OAuth from
-  // a 401 on /mcp, then talk to the well-known documents and
-  // /mcp-oauth/*. Those callers are not a session, so this sits outside
-  // actor and tenant middleware. CORS is open: the host is a desktop
-  // app, not a trusted web origin.
+  // Bento as an MCP server. Hosts discover OAuth from a 401 on /mcp. CORS is
+  // open: the host is a desktop app.
   const mcpCors = cors({
     origin: "*",
     allowHeaders: ["Content-Type", "Authorization", "MCP-Protocol-Version", "Last-Event-ID"],
@@ -329,30 +272,20 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // Kept as an alias of /mcp so an already-configured PAT still works.
   app.route("/api/mcp-server", mcpEndpointRoutes(ctx));
 
-  // The model catalog is the same for everyone and carries no tenant
-  // data, so it sits outside the authenticated routes.
-  // Only a local server whose agents run on this machine asks their CLIs;
-  // see agent-models.ts.
+  // No tenant data, so outside the authenticated routes. See agent-models.ts.
   app.route(
     "/api/catalog",
     catalogRoutes({ askClis: ctx.env.BENTO_MODE === "local" && ctx.drivers?.default?.provider === "local-process" }),
   );
 
-  // The invitation email's pre-session read: who was invited, which
-  // team, and whether that address already has an account. Public on
-  // purpose; the invitation id is the capability. Mounted in every
-  // mode so the page's contract holds everywhere: local mode has no
-  // invitation rows, so every id answers 404 there.
+  // Public on purpose: the invitation id is the capability.
   app.route("/api/invitation-preview", invitationPreviewRoutes(ctx));
 
   /**
-   * Permanent feature flags. Evaluation waits on PostHog, so this sits
-   * outside the tenant transaction: holding a pooled connection for
-   * that round trip is the same class of problem the SSE streams are
-   * excluded for. Actor is the whole check; there is no tenant row.
+   * Waits on PostHog, so it sits outside the tenant transaction. Actor is the
+   * whole check.
    */
   app.route("/api/flags", flagRoutes(ctx));
-  // Waits on GitHub and SMTP, so it stays outside the tenant transaction too.
   app.route("/api/swarm-waitlist", new Hono().use("*", actorMiddleware(ctx)).route("/", swarmWaitlistRoutes(ctx)));
 
   const api = new Hono()
@@ -385,18 +318,12 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   app.route("/api", api);
 
   /**
-   * The web console is served from the same origin as the API, so the
-   * session cookie, the OAuth callbacks, the /device page the terminal
-   * login sends people to, and the /accept-invitation link in invitation
-   * email all work with no CORS or cross-site cookie configuration.
-   *
-   * Unset in local development, where Vite serves the app and proxies
-   * /api here instead.
+   * The console is served from the API's origin, so cookies and OAuth
+   * callbacks need no CORS. Unset in local development.
    */
   if (shell) {
     const webDir = ctx.env.BENTO_WEB_DIR!;
-    // no-cache: the shell names hashed chunks, and a cached copy points
-    // at files the next deploy no longer has. The build id is the ETag.
+    // no-cache: the shell names hashed chunks. The build id is the ETag.
     const serveShell = (c: Context, next: Next) => {
       const page = shell.load();
       if (!page) return next();
@@ -408,33 +335,22 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
       }
       return c.html(page.html);
     };
-    // Ahead of the static root, which would serve both with an hour of cache.
     app.get("/", serveShell);
     app.get("/index.html", serveShell);
     // Hashed filenames, so assets can be cached indefinitely.
     app.use("/assets/*", cachedStatic(webDir, "public, max-age=31536000, immutable"));
     /**
-     * Files that sit at the root of the build: the favicons and the
-     * touch icon. Without this they fell through to the shell below and
-     * every browser was handed index.html when it asked for
-     * /favicon.ico, which is a 200 that renders as a broken icon rather
-     * than an error anybody would notice.
-     *
-     * A miss calls next(), so client routes still reach the shell. The
-     * cache is short because these names carry no hash: a new icon has
-     * to be able to replace the old one.
+     * Unhashed files at the build root (favicons). A miss calls next(). Short
+     * cache, because the names carry no hash.
      */
     app.use("*", cachedStatic(webDir, "public, max-age=3600"));
-    // Every other non-API path is a client route: serve the shell and
-    // let the app decide, which is what makes /device and
-    // /accept-invitation survive a hard refresh.
+    // Every other non-API path is a client route and gets the shell.
     app.get("*", (c, next) => {
       if (c.req.path.startsWith("/api/")) return next();
       if (c.req.path.startsWith("/.well-known/")) return next();
       if (c.req.path === "/mcp" || c.req.path === "/mcp/") return next();
       if (c.req.path.startsWith("/mcp-oauth/")) return next();
-      // A missing file (a chunk from the last deploy) is a 404, not the
-      // shell served as a 200 with the wrong type.
+      // A missing file is a 404, not the shell served as a 200.
       if (FILE_PATH.test(c.req.path)) return c.text("not found", 404);
       return serveShell(c, next);
     });
@@ -449,19 +365,8 @@ export type AppType = ReturnType<typeof createApp>;
 const FILE_PATH = /\.[A-Za-z0-9]+$/;
 
 /**
- * The better-auth organization routes that change how many people an
- * organization holds, or null for everything else.
- *
- * Invitations count. A deployment that bills per seat counts members
- * plus invitations still open, so that an invitation reserves the seat
- * it is about to occupy: otherwise a team could hold twenty pending
- * invitations, pay for two, and have the bill jump the day everybody
- * happened to accept.
- *
- * accept-invitation is here even though it is net zero, one invitation
- * becoming one member. It costs a count that usually matches and does
- * nothing, and it is the moment a deployment is most likely to want to
- * check its arithmetic.
+ * The better-auth routes that change an organization's headcount, or null.
+ * Invitations count: per-seat billing counts open invitations too.
  */
 function membershipAction(pathname: string): string | null {
   const prefix = "/api/auth/organization/";

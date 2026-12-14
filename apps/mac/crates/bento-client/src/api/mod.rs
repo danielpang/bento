@@ -1,6 +1,6 @@
-//! One module per console page. Each adds `impl Client` methods with the helpers in
-//! `client.rs` (`get`, `post`, `post_empty`, `request`, `send`, `decode`, `encode`) and, for
-//! a stream, a `stream::Consumer` handed to `stream::spawn`.
+//! One module per console page. Each adds `impl Client` methods with the
+//! helpers in `client.rs` and, for a stream, a `stream::Consumer` handed to
+//! `stream::spawn`.
 
 pub mod account;
 pub mod agents;

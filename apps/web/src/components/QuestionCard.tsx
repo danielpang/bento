@@ -18,16 +18,10 @@ import {
 const ADVANCE_MS = 220;
 
 /**
- * The agent is blocked on these questions until somebody answers.
- *
- * One question at a time, as a carousel: a single choice question moves
- * on as soon as an option is tapped (to the next question without an
- * answer, or the review), a multiple choice one (or an answer in the
- * person's own words) with Next. Back, or a step's chip, returns
- * to an earlier question with its answer kept. With several questions
- * the last step reviews every answer, and Send is there. The answer goes
- * back as the labels the agent offered, so the server can check every
- * pick against what was asked. The rules live in question-steps.ts.
+ * The agent is blocked on these questions until somebody answers. One
+ * question at a time; a single choice advances on tap, others with Next, and
+ * the last step reviews every answer. Answers go back as the labels the agent
+ * offered, so the server can check them. The rules live in question-steps.ts.
  */
 export function QuestionCard({
   asked,
@@ -53,9 +47,8 @@ export function QuestionCard({
     if (advance.current) clearTimeout(advance.current);
   }, []);
 
-  // A step the person moved to takes focus, so the keyboard follows the
-  // carousel. The first step does not: the card must not pull focus away
-  // from the composer when it appears.
+  // A step the person moved to takes focus. The first step does not, so the
+  // card does not pull focus from the composer.
   useEffect(() => {
     if (!moved.current) return;
     const target = body.current?.querySelector<HTMLElement>("input:checked, input, button");
@@ -92,7 +85,6 @@ export function QuestionCard({
       aria-label={`${agentName} is asking`}
       onSubmit={(e) => {
         e.preventDefault();
-        // Enter moves on, the keyboard's tap; on the last step it sends.
         if (onLast) send();
         else if (answered) go(nextStep(questions, step));
       }}
@@ -134,7 +126,6 @@ export function QuestionCard({
           <QuestionStep
             q={current}
             name={`q-${asked.id}-${step}`}
-            // The step chips already name each question.
             showHeader={review === null}
             draft={draft}
             busy={busy}
@@ -142,8 +133,8 @@ export function QuestionCard({
               const next = pick(draft, current, label, on);
               setDraft(next);
               // A tap on a single choice is the answer: show it, then move
-              // on. Arrow keys on a radio group click too, and must not
-              // skip the question; Enter moves on instead.
+              // on. Arrow keys on a radio group click too, and must not skip
+              // the question.
               const to = afterAnswer(questions, next, step);
               if (!current.multiSelect && on && byPointer && to !== step) {
                 if (advance.current) clearTimeout(advance.current);
@@ -215,9 +206,9 @@ function QuestionStep({
 }) {
   const picked = draft.picked[q.question] ?? [];
   /**
-   * When a pointer last pressed an option. A click's own `detail` cannot
-   * tell a tap from the keyboard: Chrome forwards a tap on the label to
-   * the radio as a click with detail 0, the same as an arrow key.
+   * When a pointer last pressed an option. A click's `detail` cannot tell a
+   * tap from the keyboard: Chrome forwards a label tap to the radio with
+   * detail 0, like an arrow key.
    */
   const pressed = useRef(0);
   return (
@@ -246,7 +237,7 @@ function QuestionStep({
             onChange={(e) => onPick(option.label, q.multiSelect ? e.target.checked : true, false)}
             onClick={() => {
               // A radio's click also covers picking the one already chosen,
-              // which onChange never reports: after Back, a tap moves on again.
+              // which onChange never reports.
               const byPointer = Date.now() - pressed.current < 1000;
               pressed.current = 0;
               if (!q.multiSelect) onPick(option.label, true, byPointer);

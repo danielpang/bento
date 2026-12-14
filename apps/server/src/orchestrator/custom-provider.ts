@@ -14,7 +14,7 @@ export interface CustomProviderRunConfig {
   disabled?: boolean;
 }
 
-/** Resolve the selected organization provider and the config its harness needs. */
+/** Resolves the selected organization provider and the config its harness needs. */
 export async function customProviderRunEnv(
   ctx: AppContext,
   organizationId: string | null,
@@ -23,8 +23,8 @@ export async function customProviderRunEnv(
   actingUserId: string | null = null,
   personalCredentialIds: PersonalCredentialIds = {},
 ): Promise<CustomProviderRunConfig | null> {
-  // An old organization-less project on a multi-tenant server must
-  // never receive a key that was saved in local mode.
+  // An organization-less project on a multi-tenant server must never receive
+  // a key saved in local mode.
   if (ctx.env.BENTO_MODE === "multi" && !organizationId) return null;
   const slug = model.split("/")[0];
   if (!slug) return null;

@@ -11,16 +11,9 @@ import { modalRunHosts } from "./modal-hosts.js";
 import { planModelProxy } from "./model-proxy-env.js";
 
 /**
- * The network a Modal sandbox for this project must use.
- *
- * Provision and rollback both call this, so a machine booted to mount
- * a checkpoint gets the same allowlist as the one the run started in.
- * Not restricted: an empty object, and the sandbox keeps open egress.
- *
- * On top of what Bento names itself, the sites the team allowed, which
- * is the stored list and nothing else: a team MCP server's endpoint is
- * put there when it is enabled (`allowMcpHosts`), so a person who
- * removes it from the list has removed it from every run.
+ * The network a Modal sandbox for this project must use, for provision and
+ * rollback alike. Unrestricted is an empty object. Beyond Bento's own hosts,
+ * only the team's stored list is added.
  */
 export async function modalNetworkForProject(
   ctx: AppContext,
@@ -42,9 +35,8 @@ export async function modalNetworkForProject(
   const { env: resolved } = await resolveAgentEnv(ctx, organizationId, adapter, model, driver, actingUserId, personalCredentialIds);
   const custom = await customProviderRunEnv(ctx, organizationId, cli, model, actingUserId, personalCredentialIds);
   const env = custom ? custom.env : resolved;
-  // Keys the model proxy carries are reached through the gateway, so
-  // their providers' hosts stay off the list. The same plan the
-  // executor makes, from the same driver and environment.
+  // Proxied keys are reached through the gateway, so their providers' hosts
+  // stay off the list. The same plan the executor makes.
   const proxy = custom ? null : await planModelProxy(ctx, adapter, driver, resolved);
   return {
     network: "restricted",
@@ -59,12 +51,11 @@ export async function modalNetworkForProject(
   };
 }
 
-/** Whether this organization has asked for sandboxes with no egress. */
 export async function organizationRestrictsNetwork(ctx: AppContext, organizationId: string | null): Promise<boolean> {
   return (await organizationNetworkPolicy(ctx, organizationId)).restrictNetwork;
 }
 
-/** The lock and the sites the team added to it. A worker path, so scoped by hand. */
+/** The lock and the team's allowed sites. A worker path, so scoped by hand. */
 async function organizationNetworkPolicy(
   ctx: AppContext,
   organizationId: string | null,
@@ -79,15 +70,9 @@ async function organizationNetworkPolicy(
 }
 
 /**
- * Adds the hosts of MCP servers to a locked team's allowed sites.
- *
- * Called when the lock is turned on and when a team server is added or
- * enabled while it is on, so the list shows every endpoint the team
- * turned on and a person can take any of them off again. Team servers
- * only: an admin adds those, while any member may add a personal one,
- * and the lock is an admin's to widen. A host the list rules refuse (an
- * IP literal, a name with an underscore) is left off rather than saved
- * as something the field would then refuse. No lock, nothing added.
+ * Adds team MCP servers' hosts to a locked team's allowed sites. Never
+ * personal servers: any member may add one, and the lock is an admin's to
+ * widen. No lock, nothing added.
  */
 export async function allowMcpHosts(handle: Db, organizationId: string, urls?: readonly string[]): Promise<void> {
   const [policy] = await handle

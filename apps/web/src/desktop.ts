@@ -11,11 +11,7 @@ export interface DesktopBridge {
 export const desktop: DesktopBridge | undefined = typeof window === "undefined"
   ? undefined : (window as Window & { bentoDesktop?: DesktopBridge }).bentoDesktop;
 
-/**
- * Where this desktop window's Bento runs: a local server on this Mac, or
- * a server elsewhere. Null outside the desktop app and until it answers.
- * Each window belongs to one connection, so the answer never changes.
- */
+/** Where this window's Bento runs; null outside the desktop app or until known. */
 export function useDesktopConnection(): { mode: "local" | "remote"; serverUrl: string } | null {
   const [connection, setConnection] = useState<{ mode: "local" | "remote"; serverUrl: string } | null>(null);
   useEffect(() => {

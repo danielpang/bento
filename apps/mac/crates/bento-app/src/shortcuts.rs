@@ -1,11 +1,10 @@
-//! Every keyboard shortcut the app answers, in one table. The menu bar and the key handler read
-//! their chords from here, and Settings lists the table, so the list cannot drift from the keys.
+//! Every keyboard shortcut in one table. The menu bar, the key handler and
+//! Settings all read it, so they cannot drift.
 
 use rune::{Chord, KeyEvent, KeyPlatform, Tx};
 
 use crate::state::Screen;
 
-/// File > New Card.
 pub const NEW_CARD: &str = "cmd+n";
 /// N alone on the board, when no field has the keys.
 pub const NEW_CARD_ON_BOARD: &str = "n";
@@ -28,7 +27,6 @@ pub fn page(n: usize) -> String {
     format!("cmd+{}", n + 1)
 }
 
-/// One line of the list: the keys (any one of them works) and what they do.
 pub struct Binding {
     pub keys: Vec<String>,
     pub action: String,
@@ -43,7 +41,6 @@ fn bind(keys: &[&str], action: &str) -> Binding {
     Binding { keys: keys.iter().map(|k| (*k).to_owned()).collect(), action: action.to_owned() }
 }
 
-/// What Settings shows, grouped by where the keys work.
 pub fn groups() -> Vec<Group> {
     let mut general = vec![
         bind(&[NEW_CARD], "New card"),
@@ -92,8 +89,8 @@ pub fn keycaps(chord: &str) -> Vec<String> {
     caps.into_iter().map(|c| if c == "⎋" { "Esc".to_owned() } else { c }).collect()
 }
 
-/// N on the board: a new card. Only reached when no text field took the key, since a focused
-/// field is offered every typed character before the app (rune's `route_key`).
+/// N on the board: a new card. Only reached when no text field took the key
+/// (rune's `route_key`).
 pub fn new_card_on_board(ev: &KeyEvent, tx: &Tx) -> bool {
     Chord::parse(NEW_CARD_ON_BOARD).is_ok_and(|c| c.matches_tx(ev, tx))
 }
