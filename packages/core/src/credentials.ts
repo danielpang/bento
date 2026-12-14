@@ -301,3 +301,18 @@ export function spendCoverageNote(): string {
 export function modelGuidanceFor(cli: string): ModelGuidance | undefined {
   return MODEL_GUIDANCE.find((g) => g.cli === cli);
 }
+
+/** Saving any one of these lets an agent run: the first key of each provider tab in Settings, Agents. */
+export const PROVIDER_API_KEYS: readonly string[] = [
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "CURSOR_API_KEY",
+  "GEMINI_API_KEY",
+  "POOLSIDE_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "META_API_KEY",
+  "OPENCODE_API_KEY",
+  "OLLAMA_API_KEY",
+  "AI_GATEWAY_API_KEY",
+];

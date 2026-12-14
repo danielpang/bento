@@ -3118,7 +3118,14 @@ test("an account that is already set up never sees the walkthrough, unless it as
     name: "GITHUB_TOKEN",
     ciphertext: ctx.secretBox.encrypt("ghp_test"),
   });
-  assert.equal(await read(), false, "a repository, GitHub, agents and a pipeline turn it off");
+  assert.equal(await read(), true, "without a model provider key or subscription it stays on");
+
+  await app.request("/api/secrets", {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ name: "ANTHROPIC_API_KEY", value: "sk-ant-test", scope: "user" }),
+  });
+  assert.equal(await read(), false, "a repository, GitHub, a key, agents and a pipeline turn it off");
   const [row] = await ctx.db
     .select({ walkthrough: user.onboardingWalkthrough })
     .from(user)
