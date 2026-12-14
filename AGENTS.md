@@ -936,11 +936,14 @@ in does not load, and a locked team's allowed hosts apply.
 The project remembers across sessions. `project_coordinators.memory`
 is notes the coordinator writes with `remember`, `read_memory` and
 `write_memory` and a person edits in the chat's settings; every new
-coordinator session and every new thread is given it. A console sends
-the memory only when the person edited it, because the coordinator
-writes the same column. And a session about to be replaced is asked
+coordinator session and every new thread is given it, and a running
+coordinator hears a person's edit once, on its next run
+(`memory_edited_at`). Both writers compare first: `write_memory` names
+the version `read_memory` printed, and a console sends the memory only
+when the person edited it, with the text the edit started from
+(`memoryBase`), so neither overwrites what the other wrote meanwhile. And a session about to be replaced is asked
 for a summary first: past `COORDINATOR_SUMMARY_AT` (80% of the
-ceiling) a held coordinator is let go, the next run's preamble asks it
+ceiling) a held coordinator that still owes a summary is let go, the next run's preamble asks it
 to call `write_summary`, and the session that replaces it starts with
 that summary beside the chat's tail. The ask rides on a message that
 was coming anyway, so it costs no run. A summary older than the
@@ -959,8 +962,11 @@ and what the project and each thread have spent (`projectUsage`: a
 total is a floor when a tool printed no cost). `POST
 /api/features/:id/merge` merges the card's open pull requests with the
 first method the repository allows and, for a session with no agent
-working, finishes the card, since Bento does not otherwise close a card
-whose pull request merged.
+working that was not cancelled, finishes the card, since Bento does not
+otherwise close a card whose pull request merged. A pull request closed
+unmerged does not hold the finish back. Bento's GitHub credential does
+the merge, so GitHub's own rights do not apply: in multi mode only the
+project's owner or a team owner or admin may ask (`mayMerge`).
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 

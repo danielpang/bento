@@ -69,6 +69,8 @@ pub struct Form {
     /// The one being added.
     pub other: Option<Pick>,
     pub memory: TextEdit,
+    /// The memory as the form opened on it, so a save over the coordinator's newer copy is refused.
+    pub memory_base: String,
     pub max_threads: u32,
     pub max_open: bool,
     pub instructions: TextEdit,
@@ -90,6 +92,7 @@ impl Form {
             others: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
             other: None,
             memory: TextEdit::new(chat.memory.as_deref().unwrap_or("")),
+            memory_base: chat.memory.as_deref().unwrap_or("").trim().to_owned(),
             max_threads: chat.max_threads,
             max_open: false,
             instructions: TextEdit::new(chat.instructions.as_deref().unwrap_or("")),
@@ -512,7 +515,7 @@ pub fn save(s: &mut State) {
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
     let memory = f.memory.text.trim();
-    let memory_saved = s.chat.chat.as_ref().and_then(|c| c.memory.as_deref()).unwrap_or("").trim();
+    let memory_edited = memory != f.memory_base;
     let settings = ChatSettings {
         coordinator: f.coordinator.choice(),
         thread: f.thread.as_ref().map(Pick::choice),
@@ -521,7 +524,8 @@ pub fn save(s: &mut State) {
         goal: Some(f.goal.text.trim().to_owned()).filter(|g| !g.is_empty()),
         links: f.links.clone(),
         thread_agents: f.others.clone(),
-        memory: (memory != memory_saved).then(|| (!memory.is_empty()).then(|| memory.to_owned())),
+        memory: memory_edited.then(|| (!memory.is_empty()).then(|| memory.to_owned())),
+        memory_base: memory_edited.then(|| (!f.memory_base.is_empty()).then(|| f.memory_base.clone())),
     };
     f.busy = true;
     f.error = None;

@@ -97,7 +97,7 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, threadAgentKey, threadAgents, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, defaultThreadProfileId, threadAgentKey, threadAgents, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
@@ -832,7 +832,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    * what ends the process.
    */
   if (live && liveChannel && wire) {
-    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver), {
+    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0), {
       publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
     });
     const liveHold = attachLiveConversation({
@@ -1617,6 +1617,8 @@ async function liveConversationFor(
   ctx: AppContext,
   subject: RunSubject,
   driver: Pick<SandboxDriver, "provider">,
+  /** Whether this run can call the project tools, so a summary can be asked for. */
+  projectTools = true,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
     const conversation = cardConversation(ctx, {
@@ -1654,12 +1656,17 @@ async function liveConversationFor(
       const projectId = subject.feature.projectId;
       return {
         ...conversation,
-        // A session close to its ceiling is let go: only a new run can ask it
-        // for a summary, or start the fresh session.
-        holdFor: async (ok) =>
-          (await coordinatorSessionFill(ctx.db, featureId, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS).catch(() => 0)) >= COORDINATOR_SUMMARY_AT
-            ? 0
-            : conversation.holdFor(ok),
+        // Only a new run can ask for the summary or open the fresh session, so a
+        // session is let go once it owes a summary it can be asked for, or is full.
+        holdFor: async (ok) => {
+          const fill = await coordinatorSessionFill(ctx.db, featureId, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS).catch(() => 0);
+          if (fill >= 1) return 0;
+          if (fill >= COORDINATOR_SUMMARY_AT && projectTools) {
+            const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
+            if (coordinator && summaryOwed(coordinator)) return 0;
+          }
+          return conversation.holdFor(ok);
+        },
         onWaiting: async () => {
           const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
           if (coordinator) await tellCoordinator(ctx, coordinator.id).catch(() => {});
@@ -1778,7 +1785,7 @@ async function buildRunCommand(
   // A fresh session with a history is told the threads too; its first prompt has the rules.
   const standing =
     coordinator && run.prompt && subject.kind === "pipeline" && (resume || compacted)
-      ? await coordinatorStanding(ctx, subject.feature, projectTools, resume)
+      ? await coordinatorStanding(ctx, subject.feature, run, projectTools, resume)
       : "";
   // The coordinator hears the project's context on every message, a thread when its session starts.
   const inProject = subject.kind === "pipeline" && run.role === "stage" && (coordinator || Boolean(subject.feature.coordinatorId));
@@ -1928,7 +1935,9 @@ async function coordinatorPrompt(
   replaces: boolean,
 ): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, subject.project.id);
-  const [threadAgent, ...others] = coordinator ? await threadAgents(ctx.db, coordinator) : [];
+  const agents = coordinator ? await threadAgents(ctx.db, coordinator) : [];
+  const threadAgent = coordinator ? agents.find((agent) => agent.id === defaultThreadProfileId(coordinator)) : undefined;
+  const others = agents.filter((agent) => agent !== threadAgent);
   return buildCoordinatorPrompt({
     projectName: subject.project.name,
     repositories: mounted,
@@ -1953,14 +1962,32 @@ async function projectContextFor(ctx: AppContext, driver: SandboxDriver, handle:
   return projectContextPrompt(context, filesDir, thread);
 }
 
-async function coordinatorStanding(ctx: AppContext, feature: { id: string; projectId: string }, toolsReachable: boolean, resume: boolean): Promise<string> {
+async function coordinatorStanding(
+  ctx: AppContext,
+  feature: { id: string; projectId: string },
+  run: { id: string; queuedAt: Date },
+  toolsReachable: boolean,
+  resume: boolean,
+): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, feature.projectId);
+  // A person's edit reaches a running session once: with the first run after it.
+  const [previous] =
+    resume && coordinator?.memoryEditedAt
+      ? await ctx.db
+          .select({ queuedAt: agentRuns.queuedAt })
+          .from(agentRuns)
+          .where(and(eq(agentRuns.featureId, feature.id), ne(agentRuns.id, run.id), lte(agentRuns.queuedAt, run.queuedAt)))
+          .orderBy(desc(agentRuns.queuedAt))
+          .limit(1)
+      : [];
+  const memoryEdited = Boolean(coordinator?.memoryEditedAt && previous && coordinator.memoryEditedAt > previous.queuedAt);
   const nearlyFull =
     resume && coordinator && summaryOwed(coordinator)
       ? (await coordinatorSessionFill(ctx.db, feature.id, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS)) >= COORDINATOR_SUMMARY_AT
       : false;
   return coordinatorResumePreamble({
     instructions: resume ? coordinator?.instructions ?? null : null,
+    memory: memoryEdited ? coordinator?.memory?.trim() || "(The person cleared it.)" : null,
     threads: await listThreads(ctx.db, feature.projectId),
     toolsReachable: resume && toolsReachable,
     askSummary: nearlyFull,

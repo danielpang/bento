@@ -26,12 +26,15 @@ test("a merge uses the first method the repository allows, and gives GitHub's re
     const tried: string[] = [];
     const octokit = {
       pulls: {
-        get: async () => ({ data: { state: "open", merged: false, draft: false, ...pr } }),
+        get: async () => ({ data: { state: "open", merged: false, draft: false, node_id: "PR_1", ...pr } }),
         merge: async ({ merge_method }: { merge_method: string }) => {
           tried.push(merge_method);
           const refusal = refuse(merge_method);
           if (refusal) throw Object.assign(new Error(refusal.message), refusal);
         },
+      },
+      graphql: async (query: string) => {
+        tried.push(query.includes("convertPullRequestToDraft") ? "to-draft" : "ready");
       },
     } as unknown as Octokit;
     return { octokit, tried };
@@ -48,6 +51,10 @@ test("a merge uses the first method the repository allows, and gives GitHub's re
   const already = stub({ state: "closed", merged: true }, () => null);
   assert.deepEqual(await mergePullRequestVia(already.octokit, ref), { merged: true });
   const closed = stub({ state: "closed" }, () => null);
-  assert.deepEqual(await mergePullRequestVia(closed.octokit, ref), { merged: false, reason: "The pull request is closed." });
+  assert.deepEqual(await mergePullRequestVia(closed.octokit, ref), { merged: false, closed: true, reason: "The pull request is closed." });
   assert.deepEqual([...already.tried, ...closed.tried], []);
+
+  const draftBlocked = stub({ draft: true }, () => ({ status: 405, message: "Required status check \"checks\" is expected." }));
+  assert.equal((await mergePullRequestVia(draftBlocked.octokit, ref)).merged, false);
+  assert.deepEqual(draftBlocked.tried, ["ready", "squash", "to-draft"], "a draft GitHub would not merge goes back to draft");
 });

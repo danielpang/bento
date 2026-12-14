@@ -55,14 +55,15 @@ export async function markPullRequestReadyVia(octokit: Octokit, ref: PullRequest
 
 /**
  * Merges with the first method the repository allows, squash first. A draft
- * is taken out of draft: the person asked for the merge.
+ * is taken out of draft for the attempt and put back when GitHub refuses.
  */
 export async function mergePullRequestVia(octokit: Octokit, ref: PullRequestRef): Promise<MergeOutcome> {
   const target = { owner: ref.owner, repo: ref.repo, pull_number: ref.prNumber };
   const pr = await octokit.pulls.get(target);
   if (pr.data.merged) return { merged: true };
-  if (pr.data.state !== "open") return { merged: false, reason: "The pull request is closed." };
-  if (pr.data.draft) await markPullRequestReadyVia(octokit, ref);
+  if (pr.data.state !== "open") return { merged: false, closed: true, reason: "The pull request is closed." };
+  const draft = pr.data.draft === true;
+  if (draft) await markPullRequestReadyVia(octokit, ref);
   let reason = "GitHub refused the merge.";
   for (const method of ["squash", "merge", "rebase"] as const) {
     try {
@@ -73,6 +74,11 @@ export async function mergePullRequestVia(octokit: Octokit, ref: PullRequestRef)
       reason = refusal.message?.trim() || reason;
       if (refusal.status !== 405 || !/not allowed on this repository/i.test(reason)) break;
     }
+  }
+  if (draft) {
+    await octokit
+      .graphql("mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { clientMutationId } }", { id: pr.data.node_id })
+      .catch(() => {});
   }
   return { merged: false, reason };
 }

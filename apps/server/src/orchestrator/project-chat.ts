@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { modelGuidanceFor } from "@bento/core";
 import {
   agentProfiles,
@@ -246,9 +247,14 @@ export interface ThreadAgent {
 /** How the coordinator names an agent in `start_thread`. */
 export const threadAgentKey = (agent: Pick<ThreadAgent, "cli" | "model">) => `${agent.cli}/${agent.model}`;
 
-/** The agents a thread may run on: the default first, then the ones the person allowed. */
+/** The profile a thread runs on when the coordinator names none. */
+export function defaultThreadProfileId(coordinator: Coordinator, fallbackProfileId?: string): string | null {
+  return coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? fallbackProfileId ?? null;
+}
+
+/** The agents a thread may run on: the default first when it still exists, then the ones the person allowed. */
 export async function threadAgents(db: Db, coordinator: Coordinator, fallbackProfileId?: string): Promise<ThreadAgent[]> {
-  const first = coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? fallbackProfileId ?? null;
+  const first = defaultThreadProfileId(coordinator, fallbackProfileId);
   const ids = [...new Set([first, ...(coordinator.threadProfileIds ?? [])].filter((id): id is string => !!id))];
   if (ids.length === 0) return [];
   const rows = await db
@@ -297,7 +303,10 @@ export async function startThread(
 
   const allowed = await threadAgents(db, coordinator, callerRun.agentProfileId);
   const wanted = input.agent?.trim().toLowerCase();
-  const picked = wanted ? allowed.find((agent) => threadAgentKey(agent).toLowerCase() === wanted) : allowed[0];
+  const defaultId = defaultThreadProfileId(coordinator, callerRun.agentProfileId);
+  const picked = wanted
+    ? allowed.find((agent) => threadAgentKey(agent).toLowerCase() === wanted)
+    : allowed.find((agent) => agent.id === defaultId);
   if (wanted && !picked) {
     return { ok: false, reason: `"${input.agent}" is not an agent this project allows. Leave agent out, or use one of: ${allowed.map(threadAgentKey).join(", ")}.` };
   }
@@ -669,6 +678,11 @@ export async function coordinatorSessionFull(db: Db, featureId: string, limit: n
 export function summaryOwed(coordinator: Pick<Coordinator, "summaryAt" | "sessionSince">): boolean {
   if (!coordinator.summaryAt) return true;
   return coordinator.sessionSince !== null && coordinator.summaryAt < coordinator.sessionSince;
+}
+
+/** Names one text of the memory, so a rewrite can be refused when it was read from another. */
+export function memoryVersion(memory: string): string {
+  return createHash("sha256").update(memory).digest("hex").slice(0, 8);
 }
 
 /** Adds a note to the project's memory. Answers words for the coordinator when it does not fit. */

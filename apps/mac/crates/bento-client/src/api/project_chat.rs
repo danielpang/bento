@@ -159,6 +159,9 @@ pub struct ChatSettings {
     /// Sent only when the person edited it: the coordinator writes it too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<Option<String>>,
+    /// The memory the edit started from, sent with `memory`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_base: Option<Option<String>>,
 }
 
 /// One pull request of `POST /api/features/:id/merge`.
@@ -278,7 +281,7 @@ mod tests {
 
     #[test]
     fn threads_on_the_coordinators_agent_send_null() {
-        let body = serde_json::to_value(ChatSettings { coordinator: AgentChoice { cli: "codex".into(), model: "m".into() }, thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], thread_agents: vec![], memory: None }).unwrap();
+        let body = serde_json::to_value(ChatSettings { coordinator: AgentChoice { cli: "codex".into(), model: "m".into() }, thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], thread_agents: vec![], memory: None, memory_base: None }).unwrap();
         assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": [], "threadAgents": []}));
     }
 }

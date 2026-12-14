@@ -83,8 +83,8 @@ export interface PullRequestDetails {
   merged: boolean;
 }
 
-/** `reason` is GitHub's own sentence, for the person. */
-export type MergeOutcome = { merged: true } | { merged: false; reason: string };
+/** `reason` is GitHub's own sentence, for the person. `closed` marks one closed without merging. */
+export type MergeOutcome = { merged: true } | { merged: false; reason: string; closed?: true };
 
 export interface PullRequestUpdateInput extends PullRequestRef {
   title?: string;

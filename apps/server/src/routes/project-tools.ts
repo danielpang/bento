@@ -9,6 +9,7 @@ import {
   PROJECT_SUMMARY_MAX,
   THREAD_BRIEF_MAX,
   THREAD_TITLE_MAX,
+  memoryVersion,
   rememberNote,
   isCoordinatorCard,
   listThreads,
@@ -199,12 +200,23 @@ export function projectToolRoutes(ctx: AppContext) {
       }
       case "read_memory": {
         const [row] = await ctx.db.select({ memory: projectCoordinators.memory }).from(projectCoordinators).where(eq(projectCoordinators.id, coordinator.id));
-        return say(row?.memory?.trim() || "The project's memory is empty.");
+        const memory = row?.memory?.trim() || "";
+        return say(`${memory || "The project's memory is empty."}\n\n(version ${memoryVersion(memory)}: pass it to write_memory)`);
       }
       case "write_memory": {
-        const text = arg("text");
+        const text = arg("text").trim();
         if (text.length > PROJECT_MEMORY_MAX) return say(`Nothing was written: the memory holds at most ${PROJECT_MEMORY_MAX} characters.`);
-        await ctx.db.update(projectCoordinators).set({ memory: text || null, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
+        const written = await ctx.db.transaction(async (tx) => {
+          const [row] = await tx
+            .select({ memory: projectCoordinators.memory })
+            .from(projectCoordinators)
+            .where(eq(projectCoordinators.id, coordinator.id))
+            .for("update");
+          if (memoryVersion(row?.memory?.trim() || "") !== arg("version")) return false;
+          await tx.update(projectCoordinators).set({ memory: text || null, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
+          return true;
+        });
+        if (!written) return say("Nothing was written: the memory changed since you read it, or no version was given. Read it again with read_memory and rewrite from that.");
         return say(text ? "The project's memory was rewritten." : "The project's memory was cleared.");
       }
       case "write_summary": {

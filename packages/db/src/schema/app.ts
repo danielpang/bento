@@ -252,6 +252,8 @@ export const projectCoordinators = pgTable(
     links: jsonb("links").$type<{ title: string; url: string }[]>().notNull().default([]),
     /** Notes the coordinator and the person keep, given to every new session. */
     memory: text("memory"),
+    /** When a person last edited the memory. */
+    memoryEditedAt: timestamp("memory_edited_at", { withTimezone: true }),
     /** What the coordinator's session wrote for the one that replaces it. */
     summary: text("summary"),
     summaryAt: timestamp("summary_at", { withTimezone: true }),

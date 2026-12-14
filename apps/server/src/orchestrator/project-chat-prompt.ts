@@ -15,7 +15,7 @@ const TOOLS = [
   `Stop a thread's agent: ${call("stop_thread", ["id=THREAD_ID"])}`,
   `Remember a note:       ${call("remember", ["note=ONE FACT OR DECISION"])}`,
   `Read the memory:       ${call("read_memory", [])}`,
-  `Rewrite the memory:    ${call("write_memory", ["text=THE WHOLE MEMORY"])}`,
+  `Rewrite the memory:    ${call("write_memory", ["version=FROM READ_MEMORY", "text=THE WHOLE MEMORY"])}`,
 ];
 const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
@@ -79,7 +79,7 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
   }
   if (input.memory?.trim()) lines.push("", "The project's memory, kept by you and the person:", input.memory.trim());
   if (input.summary?.trim()) {
-    lines.push("", "Your previous session was replaced because it grew long. The summary it wrote for you:", input.summary.trim());
+    lines.push("", "This chat continues from an earlier session of yours. The summary that session wrote for you:", input.summary.trim());
   }
   lines.push("", "The person's message follows.");
   return lines.join("\n");
@@ -91,6 +91,8 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
  */
 export function coordinatorResumePreamble(input: {
   instructions: string | null;
+  /** The memory, when a person edited it since this session last heard from Bento. */
+  memory?: string | null;
   threads: ThreadSummary[];
   toolsReachable: boolean;
   /** This session is close to being replaced and has written no summary. */
@@ -104,6 +106,7 @@ export function coordinatorResumePreamble(input: {
     for (const thread of open) lines.push(`- ${thread.id} | ${thread.state.replace("_", " ")} | ${thread.title}`);
   }
   if (input.instructions?.trim()) lines.push("Standing instructions, in place of any earlier copy:", input.instructions.trim());
+  if (input.memory?.trim()) lines.push("The person edited the project's memory. It now reads, in place of any earlier copy:", input.memory.trim());
   if (input.toolsReachable) lines.push("Your thread commands are unchanged:", ...TOOLS);
   if (input.toolsReachable && input.askSummary) {
     lines.push(

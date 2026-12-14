@@ -17,7 +17,7 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
-import { COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
+import { COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, memoryVersion, startThread, summaryOwed } from "./orchestrator/project-chat.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
@@ -421,10 +421,15 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
   };
   try {
     assert.match(await call("remember", { note: "Rate limits live in\nlimits.ts." }), /Remembered/);
-    assert.equal(await call("read_memory"), "- The person wants small pull requests.\n- Rate limits live in limits.ts.");
+    const both = "- The person wants small pull requests.\n- Rate limits live in limits.ts.";
+    assert.equal(await call("read_memory"), `${both}\n\n(version ${memoryVersion(both)}: pass it to write_memory)`);
     assert.match(await call("remember", { note: "x".repeat(1001) }), /Nothing was remembered/);
-    assert.match(await call("write_memory", { text: "- Only this." }), /rewritten/);
-    assert.equal(await call("read_memory"), "- Only this.");
+    assert.match(await call("write_memory", { text: "- Only this." }), /Nothing was written/, "a rewrite names the version it read");
+    assert.match(await call("write_memory", { version: memoryVersion("- The person wants small pull requests."), text: "- Only this." }), /Nothing was written/, "nor one read before a note was added");
+    assert.match(await call("write_memory", { version: memoryVersion(both), text: "- Only this." }), /rewritten/);
+    assert.match(await call("read_memory"), /^- Only this\.\n/);
+    const stale = await post(`/api/projects/${projectId}/chat`, { memory: "- Mine.", memoryBase: both }, "PATCH");
+    assert.equal(stale.status, 409, "a person's edit over the coordinator's newer copy is refused");
     const threadPrompt = projectContextPrompt(await projectContext(ctx.db, projectId), null, true);
     assert.match(threadPrompt, /Notes the project's coordinator and the person keep about this project:\n- Only this\./);
     assert.equal(projectContextPrompt(await projectContext(ctx.db, projectId), null), "", "the coordinator's own prompt carries the memory");
@@ -470,7 +475,7 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     maxThreads: 10,
     toolsReachable: true,
   });
-  assert.match(prompt, /The summary it wrote for you:\nThe person is shipping the API\./);
+  assert.match(prompt, /The summary that session wrote for you:\nThe person is shipping the API\./);
 });
 
 test("a coordinator close to its ceiling is asked for a summary, once", { timeout: 120_000 }, async () => {
@@ -497,6 +502,11 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
   };
 
   try {
+    const edited = await post(`/api/projects/${projectId}/chat`, { memory: "- Never touch billing.", memoryBase: null }, "PATCH");
+    assert.equal(edited.status, 200, await edited.clone().text());
+    assert.match(await say("Noted?"), /The person edited the project's memory\. It now reads, in place of any earlier copy:\n- Never touch billing\./);
+    assert.doesNotMatch(await say("Still?"), /edited the project's memory/, "an edit is told once");
+
     await fillTo(0.85);
     const heard = await say("More.");
     assert.match(heard, /write_summary/);
@@ -506,7 +516,7 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
     assert.doesNotMatch(await say("Again."), /write_summary/, "a session that wrote its summary is not asked twice");
     ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = 1;
     const fresh = await say("And now?");
-    assert.match(fresh, /The summary it wrote for you:\nCarried\./);
+    assert.match(fresh, /The summary that session wrote for you:\nCarried\./);
   } finally {
     delete ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS;
   }

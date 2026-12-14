@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -47,6 +47,8 @@ const settings = z.object({
   maxThreads: z.number().int().min(1).max(MAX_THREADS_LIMIT).optional(),
   goal: z.string().max(PROJECT_GOAL_MAX).nullable().optional(),
   memory: z.string().max(PROJECT_MEMORY_MAX).nullable().optional(),
+  /** The memory the edit started from: refused when the coordinator wrote it since. */
+  memoryBase: z.string().max(PROJECT_MEMORY_MAX).nullable().optional(),
   /** Agents the coordinator may pick for a thread, besides the default. */
   threadAgents: z.array(agentChoice).max(THREAD_AGENTS_MAX).optional(),
   links: z
@@ -146,7 +148,8 @@ export function projectChatRoutes(ctx: AppContext) {
       const coordinator = await ensureCoordinator(tx, projectId);
       const profile = (choice: z.infer<typeof agentChoice>) =>
         bareProfileFor(tx, { organizationId: project.organizationId, ownerId: actor(c), cli: choice.cli, model: choice.model });
-      await tx
+      const base = body.memoryBase === undefined ? undefined : body.memoryBase?.trim() || null;
+      const updated = await tx
         .update(projectCoordinators)
         .set({
           ...(body.coordinator ? { coordinatorProfileId: await profile(body.coordinator) } : {}),
@@ -154,12 +157,23 @@ export function projectChatRoutes(ctx: AppContext) {
           ...(body.instructions !== undefined ? { instructions: body.instructions?.trim() || null } : {}),
           ...(body.maxThreads !== undefined ? { maxThreads: body.maxThreads } : {}),
           ...(body.goal !== undefined ? { goal: body.goal?.trim() || null } : {}),
-          ...(body.memory !== undefined ? { memory: body.memory?.trim() || null } : {}),
+          ...(body.memory !== undefined ? { memory: body.memory?.trim() || null, memoryEditedAt: new Date() } : {}),
           ...(body.threadAgents !== undefined ? { threadProfileIds: [...new Set(await Promise.all(body.threadAgents.map(profile)))] } : {}),
           ...(body.links !== undefined ? { links: body.links.map((l) => ({ title: l.title || l.url, url: l.url })) } : {}),
           updatedAt: new Date(),
         })
-        .where(eq(projectCoordinators.id, coordinator.id));
+        .where(
+          and(
+            eq(projectCoordinators.id, coordinator.id),
+            body.memory !== undefined && base !== undefined
+              ? sql`nullif(trim(coalesce(${projectCoordinators.memory}, '')), '') is not distinct from ${base}`
+              : undefined,
+          ),
+        )
+        .returning({ id: projectCoordinators.id });
+      if (updated.length === 0) {
+        return c.json({ error: "The coordinator changed the memory while you were editing it. Nothing was saved: reopen the settings and edit the memory again." }, 409);
+      }
       return c.json(await view(tx, projectId));
     })
     /** A reference file for the project's agents. A file of the same name is replaced. */
