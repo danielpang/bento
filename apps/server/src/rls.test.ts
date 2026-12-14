@@ -17,6 +17,7 @@ const TENANT_TABLES = [
   "pipelines",
   "stages",
   "features",
+  "project_coordinators",
   "feature_events",
   "feature_messages",
   "feature_pull_requests",

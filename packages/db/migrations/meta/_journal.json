@@ -554,6 +554,13 @@
       "when": 1793500000000,
       "tag": "0078_opencode_agent_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1793600000000,
+      "tag": "0079_project_coordinators",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,237 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { serve, type ServerType } from "@hono/node-server";
+import { and, asc, eq } from "drizzle-orm";
+import { agentRuns, createDb, createPool, featureMessages, features, projectCoordinators, runEvents, runMigrations } from "@bento/db";
+import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
+import PgBoss from "pg-boss";
+import pg from "pg";
+import { createApp } from "./app.js";
+import { DiskArtifactStore } from "./artifact-store.js";
+import { ensureLocalUser, type AppContext } from "./context.js";
+import { loadEnv } from "./env.js";
+import { EventBus } from "./events.js";
+import { registerJobs } from "./orchestrator/run-executor.js";
+import { singleDriver } from "./orchestrator/sandbox-driver.js";
+import { SecretBox } from "./secrets.js";
+
+/**
+ * Projects mode against a real server socket: the coordinator's agent reaches
+ * its thread commands with curl, as a real harness does.
+ */
+const run = promisify(execFile);
+const baseUrl = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
+const testDbName = "project_chat_test";
+const testUrl = baseUrl.replace(/\/[^/]+$/, `/${testDbName}`);
+
+let ctx: AppContext;
+let app: ReturnType<typeof createApp>;
+let server: ServerType;
+let serverUrl: string;
+let repoDir: string;
+
+before(async () => {
+  const admin = new pg.Client({ connectionString: baseUrl });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS ${testDbName} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${testDbName}`);
+  await admin.end();
+  await runMigrations(testUrl);
+
+  repoDir = await mkdtemp(path.join(tmpdir(), "bento-chat-repo-"));
+  await run("git", ["-C", repoDir, "init", "-b", "main"]);
+  await writeFile(path.join(repoDir, "README.md"), "fixture\n");
+  await run("git", ["-C", repoDir, "add", "-A"]);
+  await run("git", ["-C", repoDir, "-c", "user.email=test@bento.dev", "-c", "user.name=test", "commit", "-qm", "init"]);
+
+  const dataDir = await mkdtemp(path.join(tmpdir(), "bento-chat-data-"));
+  const env = loadEnv({
+    BENTO_MODE: "local",
+    DATABASE_URL: testUrl,
+    BENTO_DATA_DIR: dataDir,
+    BENTO_SANDBOX_DRIVER: "local-process",
+    BENTO_LIVE_IDLE_SEC: "0",
+    BENTO_BETA_FEATURES: "true",
+  } as NodeJS.ProcessEnv);
+  const pool = createPool(testUrl);
+  const db = createDb(pool);
+  const boss = new PgBoss({ connectionString: testUrl, schema: "pgboss" });
+  boss.on("error", () => {});
+  await boss.start();
+  ctx = {
+    env,
+    db,
+    pool,
+    boss,
+    bus: new EventBus(),
+    drivers: singleDriver(new LocalProcessDriver()),
+    worktrees: new WorktreeManager(dataDir),
+    secretBox: new SecretBox("test-encryption-key-at-least-32-chars"),
+    artifacts: new DiskArtifactStore(dataDir),
+    running: new Map(),
+    liveInputs: new Map(),
+    draining: false,
+    userId: await ensureLocalUser(db),
+  };
+  await registerJobs(ctx);
+  app = createApp(ctx);
+  serverUrl = await new Promise<string>((resolve) => {
+    server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => resolve(`http://127.0.0.1:${info.port}`));
+  });
+  ctx.env.BENTO_MCP_GATEWAY_URL = serverUrl;
+});
+
+after(async () => {
+  server?.close();
+  await ctx.boss.stop({ close: true, timeout: 1000 });
+  await ctx.pool.end();
+});
+
+const post = (url: string, body: unknown, method = "POST") =>
+  app.request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function until<T>(what: string, read: () => Promise<T | null | undefined | false>, timeoutMs = 60_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const runEnded = (id: string) =>
+  until(`run ${id} to end`, async () => {
+    const [row] = await ctx.db.select({ status: agentRuns.status }).from(agentRuns).where(eq(agentRuns.id, id));
+    return row && ["succeeded", "failed", "cancelled"].includes(row.status) ? row.status : null;
+  });
+
+async function project(name: string): Promise<string> {
+  const res = await post("/api/projects", { name, localPath: repoDir });
+  assert.equal(res.status, 201, await res.clone().text());
+  return ((await res.json()) as { id: string }).id;
+}
+
+interface ChatView {
+  featureId: string | null;
+  coordinatorAgent: { cli: string; model: string } | null;
+  threadAgent: { cli: string; model: string } | null;
+  maxThreads: number;
+  threads: { id: string; title: string; state: string; startedByCoordinator: boolean }[];
+}
+const chat = async (projectId: string) => (await (await app.request(`/api/projects/${projectId}/chat`)).json()) as ChatView;
+
+test("a coordinator starts a thread with its command and hears how it ended", { timeout: 120_000 }, async () => {
+  const projectId = await project("Chat");
+
+  const settings = await post(
+    `/api/projects/${projectId}/chat`,
+    { coordinator: { cli: "fake", model: "fake-coordinator" }, thread: { cli: "fake", model: "fake-thread" }, maxThreads: 2 },
+    "PATCH",
+  );
+  assert.equal(settings.status, 200, await settings.clone().text());
+
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Please SPAWN_THREAD for the fake work" });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await runEnded(first.run.id), "succeeded");
+
+  const again = await post(`/api/projects/${projectId}/chat/start`, { prompt: "again" });
+  assert.equal(again.status, 409);
+
+  const [coordinatorCard] = await ctx.db.select().from(features).where(eq(features.id, first.featureId));
+  assert.equal(coordinatorCard?.kind, "coordinator");
+
+  // The command reached the real route and made a thread on the thread agent.
+  const thread = await until("the thread", async () => {
+    const [row] = await ctx.db.select().from(features).where(and(eq(features.projectId, projectId), eq(features.kind, "card")));
+    return row;
+  });
+  assert.equal(thread.title, "Fake thread");
+  assert.equal(thread.standalone, true);
+  assert.match(thread.description, /Do the fake work/);
+  const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  assert.equal(thread.coordinatorId, coordinator?.id);
+  const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
+  assert.ok(threadRun);
+  assert.equal(await runEnded(threadRun.id), "succeeded");
+
+  // Its ending is reported to the coordinator as a message no person wrote, which starts the coordinator again.
+  const report = await until("the report", async () => {
+    const [row] = await ctx.db
+      .select()
+      .from(featureMessages)
+      .where(and(eq(featureMessages.featureId, first.featureId), eq(featureMessages.source, "thread")));
+    return row;
+  });
+  assert.equal(report.sourceFeatureId, thread.id);
+  assert.match(report.text, /No person wrote this/);
+  assert.match(report.text, /Fake thread/);
+  const resumed = await until("the coordinator's next run", async () => {
+    const rows = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, first.featureId)).orderBy(asc(agentRuns.queuedAt));
+    return rows.length >= 2 ? rows[1] : null;
+  });
+  assert.equal(await runEnded(resumed.id), "succeeded");
+  assert.equal(resumed.cliSessionId, "fake-session-1");
+  const prompts = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, resumed.id));
+  const heard = prompts.map((p) => JSON.stringify(p.payload)).join("\n");
+  assert.match(heard, /Report from Bento about your threads/);
+  assert.doesNotMatch(heard, /SPAWN_THREAD/, "a wake carries the report, not the first prompt again");
+
+  // One report per ending: the sweep finds nothing more to say.
+  const { tellAllCoordinators } = await import("./orchestrator/project-chat.js");
+  await tellAllCoordinators(ctx);
+  const reports = await ctx.db
+    .select({ id: featureMessages.id })
+    .from(featureMessages)
+    .where(and(eq(featureMessages.featureId, first.featureId), eq(featureMessages.source, "thread")));
+  assert.equal(reports.length, 1);
+
+  const view = await chat(projectId);
+  assert.equal(view.featureId, first.featureId);
+  assert.equal(view.coordinatorAgent?.model, "fake-coordinator");
+  assert.equal(view.threadAgent?.model, "fake-thread");
+  assert.equal(view.maxThreads, 2);
+  assert.deepEqual(
+    view.threads.map((t) => [t.id, t.title, t.startedByCoordinator]),
+    [[thread.id, "Fake thread", true]],
+  );
+
+  // The coordinator's card is nobody's card: not on the board, not a session.
+  const board = (await (await app.request(`/api/features?projectId=${projectId}`)).json()) as { id: string }[];
+  assert.ok(!board.some((f) => f.id === first.featureId));
+  const sessions = (await (await app.request(`/api/projects/${projectId}/sessions`)).json()) as { sessions: { featureId: string }[] };
+  assert.deepEqual(sessions.sessions.map((s) => s.featureId), [thread.id]);
+});
+
+test("the thread commands serve only a coordinator's run", { timeout: 120_000 }, async () => {
+  const projectId = await project("Tools");
+  const call = (token: string, tool = "list_threads") =>
+    fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await call("bmg_nothing")).status, 404);
+  assert.equal((await fetch(`${serverUrl}/api/project-tools/list_threads`, { method: "POST" })).status, 404);
+
+  // A session's run holds no grant the commands accept, even while it runs.
+  const session = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "SPAWN_THREAD from a plain session" });
+  assert.equal(session.status, 201, await session.clone().text());
+  const { run: sessionRun } = (await session.json()) as { run: { id: string } };
+  assert.equal(await runEnded(sessionRun.id), "succeeded");
+  const cards = await ctx.db.select({ id: features.id }).from(features).where(eq(features.projectId, projectId));
+  assert.equal(cards.length, 1, "a session cannot start a thread");
+});
+
+test("the chat is hidden without beta features", async () => {
+  const projectId = await project("Hidden");
+  ctx.env.BENTO_BETA_FEATURES = false;
+  try {
+    assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 404);
+    assert.equal((await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" })).status, 404);
+  } finally {
+    ctx.env.BENTO_BETA_FEATURES = true;
+  }
+});

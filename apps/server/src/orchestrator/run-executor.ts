@@ -97,6 +97,8 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
+import { coordinatorFollowUp, coordinatorOf, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -116,7 +118,7 @@ import { resolveAgentEnv } from "./agent-env.js";
 import { drivesRuns, runSlots } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
-import { prepareRunMcp } from "./mcp-run.js";
+import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
 import { proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
 import { SWARM_DESIGN_PATH } from "./swarm/design-document.js";
@@ -124,6 +126,7 @@ import { loadPlanSources, PLAN_SOURCE_DIR, writePlanSourceFiles, type PlanSource
 import { isBetaRun } from "../feature-flags.js";
 import {
   extendRunGrant,
+  mintRunGrant,
   revokeRunGrant,
   runGrantUses,
   runHadModelProxyFailure,
@@ -170,7 +173,7 @@ import { registerSlackJobs } from "./slack-sync.js";
 import { REAP_SANDBOX_QUEUE, reapFinishedSandboxes, reapFinishedSwarmSandboxes, runSandboxReapJob } from "./reap-sandbox.js";
 import { latestConversationRun, resolveFollowUpRun } from "./stage-agent.js";
 import { asPipelineRun, isPipelineRun, type PipelineRun } from "./pipeline-run.js";
-import { describeRunSubject, type RunSubject } from "./run-subject.js";
+import { describeRunSubject, type PipelineSubject, type RunSubject } from "./run-subject.js";
 import { enqueueSwarmTick, SWARM_TICK_QUEUE, tickAllLiveSwarms, tickSwarm } from "./swarm/coordinator.js";
 import { SWARM_LAND_QUEUE, resumeClaimedLandings } from "./swarm/landing.js";
 import { SWARM_PUSH_QUEUE, ensureSwarmPushWorker, remoteBranchBundles } from "./swarm/remote-branches.js";
@@ -587,6 +590,27 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
 
+  // A coordinator's thread commands authenticate with the run's grant, which
+  // a run with no proxied key and no MCP server would otherwise never mint.
+  const toolsBase = subject.kind === "pipeline" && isCoordinatorCard(subject.feature) ? resolveGatewayBase(ctx, driver) : null;
+  if (toolsBase && !grantToken) {
+    try {
+      grantToken = await mintRunGrant(ctx, {
+        runId,
+        organizationId: subject.organizationId,
+        actingUserId: run.startedBy,
+        serverIds: [],
+        ttlMs: runGrantTtlMs(ctx),
+      });
+    } catch (err) {
+      console.error(`could not mint the project tools grant for run ${runId}:`, err);
+    }
+  }
+  const projectToolsEnv: Record<string, string> =
+    toolsBase && grantToken
+      ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
+      : {};
+
   // MCP servers are attached before the command is built, so the gateway
   // flags join the argv. Never fails the run.
   const { extraArgs: mcpArgs, cardTools, env: mcpEnv } = await prepareRunMcp(ctx, {
@@ -699,6 +723,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     sendInitialPrompt: true,
     mcpArgs,
     cardTools,
+    projectTools: Object.keys(projectToolsEnv).length > 0,
     setupWarning: setupFailure,
     credentials: runEnv,
     ...(customProvider?.selection ? { customProvider: customProvider.selection } : {}),
@@ -708,6 +733,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ...mergeAgentExecEnv(toolEnv, runEnv, authEnv, await gitIdentityEnv(ctx)),
     ...(customProvider?.env ?? {}),
     ...mcpEnv,
+    ...projectToolsEnv,
   };
 
   // Tool settings files, written before every run because the sandbox
@@ -1582,7 +1608,7 @@ async function liveConversationFor(
   driver: Pick<SandboxDriver, "provider">,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
-    return cardConversation(ctx, {
+    const conversation = cardConversation(ctx, {
       featureId: subject.feature.id,
       runId: subject.run.id,
       role: subject.run.role,
@@ -1590,6 +1616,40 @@ async function liveConversationFor(
       session: isSessionCard(subject.feature),
       idleSec: liveIdleSeconds({ configured: ctx.env.BENTO_LIVE_IDLE_SEC, provider: driver.provider }),
     });
+    const featureId = subject.feature.id;
+    // A held thread's run does not end with its turn, so the turn's end and a
+    // question are what its coordinator hears.
+    if (subject.feature.coordinatorId) {
+      const record = conversation.questions?.record;
+      return {
+        ...conversation,
+        onWaiting: () => threadChanged(ctx, featureId),
+        ...(conversation.questions && record
+          ? {
+              questions: {
+                ...conversation.questions,
+                record: async (ask) => {
+                  const id = await record(ask);
+                  if (id) void threadChanged(ctx, featureId);
+                  return id;
+                },
+              },
+            }
+          : {}),
+      };
+    }
+    // Reports that arrived during the coordinator's turn and woke nothing.
+    if (isCoordinatorCard(subject.feature)) {
+      const projectId = subject.feature.projectId;
+      return {
+        ...conversation,
+        onWaiting: async () => {
+          const coordinator = await coordinatorOf(ctx.db, projectId).catch(() => null);
+          if (coordinator) await tellCoordinator(ctx, coordinator.id).catch(() => {});
+        },
+      };
+    }
+    return conversation;
   }
   return swarmLiveConversation(ctx, subject, driver.provider);
 }
@@ -1625,6 +1685,8 @@ async function buildRunCommand(
     customProvider?: CustomProviderSelection;
     /** The prompt mentions splitting a card only when the tool for it is there. */
     cardTools?: boolean;
+    /** Whether a coordinator's thread commands reach this server. */
+    projectTools?: boolean;
   },
 ): Promise<{
   argv: string[];
@@ -1658,7 +1720,12 @@ async function buildRunCommand(
    */
   const planSources =
     subject.kind === "swarm" && subject.run.role !== "resolver" ? await planSourcesInWorkspace(ctx, driver, handle, subject.swarm.id) : [];
-  const rolePrompt = await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources);
+  const coordinator = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
+  // A reattach has no say here: its process already holds the commands.
+  const projectTools = input.projectTools ?? resolveGatewayBase(ctx, driver) !== null;
+  const rolePrompt = coordinator
+    ? await coordinatorPrompt(ctx, subject, mounted, projectTools)
+    : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources);
   const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
   // Judge and rebase prompts ignore a compacted history.
   const compacted =
@@ -1682,10 +1749,14 @@ async function buildRunCommand(
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
-    resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
+    !coordinator && resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
       ? PUBLISHING_REMINDER
       : "";
-  const prompt = [basePrompt, resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
+  const standing =
+    coordinator && resume && run.prompt && subject.kind === "pipeline"
+      ? await coordinatorStanding(ctx, subject.feature.projectId, projectTools)
+      : "";
+  const prompt = [standing, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // Gateway flags follow the profile's args so a profile cannot shadow them.
@@ -1816,6 +1887,36 @@ async function sayAsked(ctx: AppContext, runId: string, questionId: string, aske
     ? `The agent is asking: ${asked.questions[0]!.question}`
     : `The agent is asking ${asked.questions.length} questions: ${asked.questions.map((q) => q.question).join(" ")}`;
   await appendRunEvent(ctx, runId, { type: "message", role: "system", text, raw: { bento: "question", questionId } });
+}
+
+async function coordinatorPrompt(
+  ctx: AppContext,
+  subject: PipelineSubject,
+  mounted: { name: string; mountPath: string }[],
+  toolsReachable: boolean,
+): Promise<string> {
+  const coordinator = await coordinatorOf(ctx.db, subject.project.id);
+  const threadProfileId = coordinator?.threadProfileId ?? coordinator?.coordinatorProfileId ?? null;
+  const [threadAgent] = threadProfileId
+    ? await ctx.db.select({ name: agentProfiles.name }).from(agentProfiles).where(eq(agentProfiles.id, threadProfileId)).limit(1)
+    : [];
+  return buildCoordinatorPrompt({
+    projectName: subject.project.name,
+    repositories: mounted,
+    instructions: coordinator?.instructions ?? null,
+    threadAgent: threadAgent?.name ?? null,
+    maxThreads: coordinator?.maxThreads ?? 3,
+    toolsReachable,
+  });
+}
+
+async function coordinatorStanding(ctx: AppContext, projectId: string, toolsReachable: boolean): Promise<string> {
+  const coordinator = await coordinatorOf(ctx.db, projectId);
+  return coordinatorResumePreamble({
+    instructions: coordinator?.instructions ?? null,
+    threads: await listThreads(ctx.db, projectId),
+    toolsReachable,
+  });
 }
 
 async function buildSubjectPrompt(
@@ -2337,7 +2438,7 @@ async function finishRun(
       error: stopped ? null : (outcome.error ?? null),
     })
     .where(and(eq(agentRuns.id, runId), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
-    .returning({ id: agentRuns.id, swarmId: agentRuns.swarmId, swarmTaskId: agentRuns.swarmTaskId });
+    .returning({ id: agentRuns.id, swarmId: agentRuns.swarmId, swarmTaskId: agentRuns.swarmTaskId, featureId: agentRuns.featureId });
   if (!closed) return;
   /*
    * Behind the compare and set, so a run is charged once. A rollup failure
@@ -2397,6 +2498,7 @@ async function finishRun(
   await requeueUndelivered(ctx.db, runId);
   if (closed.swarmId) await requeueUndeliveredNodeMessages(ctx.db, runId);
   await deliverQueuedMessage(ctx, runId);
+  if (closed.featureId) await threadChanged(ctx, closed.featureId);
 
   // A stop posts nothing, like a cancel.
   if (!stopped) await queueRunFinishedSlack(ctx, runId);
@@ -2441,7 +2543,7 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
    * non-judge run's agent and session, unless the card has moved stages.
    */
   const conversation = run.role === "judge" ? await latestConversationRun(ctx.db, run.featureId) : run;
-  const source = await resolveFollowUpRun(ctx.db, feature, conversation ?? run);
+  const source = await coordinatorFollowUp(ctx.db, feature, await resolveFollowUpRun(ctx.db, feature, conversation ?? run));
 
   // The continuation acts as the newest message's author, so a per-user MCP
   // server serves the sender's own connection.
@@ -3575,6 +3677,8 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   await ctx.boss.schedule("runner.reap", "*/5 * * * *");
   await ctx.boss.work("runner.reap", captureJobErrors(ctx.analytics, "runner.reap", async () => {
     await pruneSandboxUsage(ctx);
+    // The backstop for a thread report no event delivered.
+    await tellAllCoordinators(ctx);
     const cutoff = new Date(Date.now() - ctx.env.BENTO_RUNNER_CLAIM_TIMEOUT_MIN * 60_000);
     const stale = await ctx.db
       .update(agentRuns)
