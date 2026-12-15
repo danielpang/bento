@@ -15,6 +15,15 @@ use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mix, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    pane(s, t, k, Some(layer), |s: &mut State| s.selected = None)
+}
+
+/// A project's thread: the card drawer without the board's lane actions, since a thread has no stage.
+pub fn thread(s: &State, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
+    pane(s, t, k, None, crate::pages::project::close_thread)
+}
+
+fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, close: fn(&mut State)) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
@@ -41,7 +50,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(orb(material, flow, 18.0))
                 .child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink())
                 .child(spacer())
-                .child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
+                .child(icons::button(&icons::CLOSE, "Close").on_press(close).build(k).key("drawer-close")),
         )
         .child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
@@ -50,7 +59,9 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
     }
-    head = head.child(card::actions(s, c, t, k, layer));
+    if let Some(layer) = layer {
+        head = head.child(card::actions(s, c, t, k, layer));
+    }
     let conversation = s.review.of(&c.id).is_none_or(|r| r.tab == Tab::Conversation);
     let mut pane = col()
         .key("inspector")

@@ -6,7 +6,7 @@ pub mod news;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull, PullRequestState};
+use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -107,46 +107,6 @@ impl Form {
     }
 }
 
-/// What a thread changed and where its pull requests stand, read when its row opens.
-#[derive(Default)]
-pub struct Work {
-    pub files: usize,
-    pub additions: u64,
-    pub deletions: u64,
-    /// How each pull request ended, its checks, and whether it merges.
-    pub ended: Vec<PullRequestState>,
-    pub checks: Vec<PullRequestState>,
-    pub merge: Vec<PullRequestState>,
-}
-
-impl Work {
-    fn of<'a>(list: &'a [PullRequestState], number: u64) -> Option<&'a str> {
-        list.iter().find(|p| p.number == number).map(|p| p.state.as_str()).filter(|s| *s != "unknown")
-    }
-
-    /// The open pull requests, each with its checks and merge state.
-    pub fn open(&self) -> impl Iterator<Item = (&PullRequestState, Option<&str>, Option<&str>)> {
-        self.ended.iter().filter(|p| p.state == "open").map(|p| (p, Work::of(&self.checks, p.number), Work::of(&self.merge, p.number)))
-    }
-
-    pub fn can_merge(&self) -> bool {
-        self.open().next().is_some() && self.open().all(|(_, _, merge)| merge != Some("conflicted"))
-    }
-}
-
-/// The thread whose row is open, and the message being written to it.
-pub struct Peek {
-    pub thread: String,
-    pub reply: TextEdit,
-    pub busy: bool,
-    pub error: Option<String>,
-    /// None until read.
-    pub work: Option<Work>,
-    /// Merge was pressed once, and asks to be pressed again.
-    pub confirm_merge: bool,
-    pub merging: bool,
-}
-
 #[derive(Default)]
 pub struct PageState {
     pub project: Option<String>,
@@ -164,7 +124,11 @@ pub struct PageState {
     /// Files are being dragged over the page.
     pub drop_over: bool,
     pub link_busy: bool,
-    pub peek: Option<Peek>,
+    /// The thread open in the drawer.
+    pub drawer: Option<String>,
+    /// The coordinator's model, picked under the chat's composer.
+    pub coordinator_models: rune_kit::ComboboxState,
+    pub switching: bool,
     /// Closed threads are listed, not only counted.
     pub closed_open: bool,
     /// The question of the first thread that is asking.
@@ -189,11 +153,8 @@ pub enum Msg {
     Loaded { project: String, result: Result<ProjectChat, bento_client::Error> },
     Saved { project: String, result: Result<ProjectChat, String> },
     Files { project: String, result: Result<ProjectChat, String> },
-    Told { thread: String, result: Result<(), String> },
-    Stopped { thread: String, result: Result<(), String> },
-    Work { thread: String, work: Work },
-    Merged { thread: String, result: Result<Merged, String> },
     Linked { project: String, result: Result<ProjectChat, String> },
+    Switched { project: String, model: String, result: Result<ProjectChat, String> },
     Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
     PullMerged { result: Result<Merged, String> },
 }
@@ -220,6 +181,7 @@ pub fn enter(s: &mut State) {
 }
 
 pub fn leave(s: &mut State) {
+    close_thread(s);
     if let Some(o) = s.chat.page.open.as_mut() {
         o.streaming = None;
     }
@@ -259,11 +221,11 @@ pub fn show_pulls(s: &mut State, on: bool) {
     }
 }
 
-/// From a pull request to its thread's row.
+/// From a pull request to its thread, in the drawer.
 pub fn show_thread(s: &mut State, id: &str) {
     show_pulls(s, false);
-    if s.chat.peek.as_ref().is_none_or(|p| p.thread != id) {
-        peek(s, id);
+    if thread_open(s) != Some(id) {
+        open_thread(s, id);
     }
 }
 
@@ -297,94 +259,27 @@ pub fn started(s: &mut State, feature: &str) {
     refresh(s);
 }
 
+/// Opens a thread in the drawer on the right, or closes it when it is the one open.
 pub fn open_thread(s: &mut State, id: &str) {
-    crate::pages::show(s, Screen::Sessions);
-    sessions::open_session(s, id);
-}
-
-pub fn peek(s: &mut State, id: &str) {
-    s.chat.peek = match &s.chat.peek {
-        Some(p) if p.thread == id => None,
-        _ => Some(Peek { thread: id.to_owned(), reply: TextEdit::new(""), busy: false, error: None, work: None, confirm_merge: false, merging: false }),
-    };
-    if s.chat.peek.is_some() {
-        load_work(s, id);
+    if thread_open(s) == Some(id) {
+        return close_thread(s);
     }
+    s.chat.form = None;
+    s.chat.drawer = Some(id.to_owned());
+    crate::data::select_card(s, id);
 }
 
-/// Reads what the thread changed, and its pull requests when it has one.
-fn load_work(s: &mut State, id: &str) {
-    let has_pr = s.chat.chat.as_ref().is_some_and(|c| c.threads.iter().any(|x| x.id == id && x.pr_number.is_some()));
-    let thread = id.to_owned();
-    s.conn.spawn(move |c| {
-        let mut work = Work::default();
-        if let Ok(changes) = c.feature_changes(&thread) {
-            let files = || changes.repositories.iter().flat_map(|r| r.files.iter());
-            work.files = files().count();
-            work.additions = files().map(|f| f.additions).sum();
-            work.deletions = files().map(|f| f.deletions).sum();
-        }
-        if has_pr {
-            work.ended = c.pull_request_status(&thread).unwrap_or_default();
-            work.checks = c.check_status(&thread).unwrap_or_default();
-            work.merge = c.merge_status(&thread).unwrap_or_default();
-        }
-        Msg::Work { thread, work }
-    });
-}
-
-/// The first press asks, the second merges.
-pub fn merge(s: &mut State) {
-    let Some(p) = s.chat.peek.as_mut().filter(|p| !p.merging) else { return };
-    if !p.confirm_merge {
-        p.confirm_merge = true;
-        return;
-    }
-    p.merging = true;
-    p.error = None;
-    let thread = p.thread.clone();
-    if !s.conn.spawn(move |c| Msg::Merged { result: c.merge_feature(&thread).map_err(err), thread })
-        && let Some(p) = s.chat.peek.as_mut()
+pub fn close_thread(s: &mut State) {
+    if let Some(id) = s.chat.drawer.take()
+        && s.selected.as_deref() == Some(id.as_str())
     {
-        p.merging = false;
+        s.selected = None;
     }
 }
 
-pub fn peek_mut(s: &mut State) -> &mut Peek {
-    s.chat.peek.as_mut().expect("a thread's row is open")
-}
-
-/// Sends the open row's message to its thread.
-pub fn tell(s: &mut State) {
-    let Some(p) = s.chat.peek.as_mut() else { return };
-    let text = p.reply.text.trim().to_owned();
-    if text.is_empty() || p.busy {
-        return;
-    }
-    p.busy = true;
-    p.error = None;
-    let thread = p.thread.clone();
-    if !s.conn.spawn(move |c| Msg::Told { result: c.message_feature(&thread, &text).map(|_| ()).map_err(err), thread })
-        && let Some(p) = s.chat.peek.as_mut()
-    {
-        p.busy = false;
-    }
-}
-
-/// Stops a working thread's turn, or its run where the agent cannot be interrupted.
-pub fn stop_thread(s: &mut State, id: &str) {
-    let Some(run) = s.chat.chat.as_ref().and_then(|c| c.threads.iter().find(|x| x.id == id)).and_then(|x| x.run_id.clone()) else { return };
-    let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == id && !p.busy) else { return };
-    p.busy = true;
-    p.error = None;
-    let thread = id.to_owned();
-    if !s.conn.spawn(move |c| {
-        let result = c.interrupt_run(&run).map(|_| ()).or_else(|_| c.cancel_run(&run).map(|_| ()));
-        Msg::Stopped { result: result.map_err(err), thread }
-    }) && let Some(p) = s.chat.peek.as_mut()
-    {
-        p.busy = false;
-    }
+/// The thread the drawer shows, once its card is the selected one.
+pub fn thread_open(s: &State) -> Option<&str> {
+    s.chat.drawer.as_deref().filter(|id| s.selected.as_deref() == Some(*id))
 }
 
 /// Opens the settings as the brief of a project nobody has described yet.
@@ -568,6 +463,29 @@ pub fn remove_file(s: &mut State, id: &str) {
     }
 }
 
+/// Moves the coordinator to another model of its harness. Its next message starts a fresh session.
+pub fn switch_model(s: &mut State, model: &str) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(chat) = s.chat.chat.as_ref() else { return };
+    let Some(agent) = chat.coordinator_agent.as_ref().filter(|a| a.model != model.trim() && !model.trim().is_empty()) else { return };
+    if s.chat.switching {
+        return;
+    }
+    let settings = ChatSettings {
+        coordinator: Some(AgentChoice { cli: agent.cli.clone(), model: model.trim().to_owned() }),
+        thread: chat.thread_agent.as_ref().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }),
+        instructions: chat.instructions.clone(),
+        max_threads: chat.max_threads,
+        goal: chat.goal.clone(),
+        links: chat.links.clone(),
+        thread_agents: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
+        memory: None,
+        memory_base: None,
+    };
+    let model = model.trim().to_owned();
+    s.chat.switching = s.conn.spawn(move |c| Msg::Switched { result: c.save_project_chat(&project, &settings).map_err(err), project, model });
+}
+
 pub fn save(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
     if s.chat.form.as_ref().is_some_and(|f| !f.link.text.trim().is_empty()) {
@@ -576,12 +494,13 @@ pub fn save(s: &mut State) {
             return;
         }
     }
+    let started = s.chat.chat.as_ref().is_some_and(|c| c.feature_id.is_some());
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
     let memory = f.memory.text.trim();
     let memory_edited = memory != f.memory_base;
     let settings = ChatSettings {
-        coordinator: f.coordinator.choice(),
+        coordinator: started.then(|| f.coordinator.choice()),
         thread: f.thread.as_ref().map(Pick::choice),
         instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
         max_threads: f.max_threads,
@@ -610,6 +529,17 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Switched { project, .. } if s.project.as_deref() != Some(&project) => s.chat.switching = false,
+        Msg::Switched { model, result, .. } => {
+            s.chat.switching = false;
+            match result {
+                Ok(chat) => {
+                    s.chat.chat = Some(chat);
+                    s.toast(format!("The coordinator answers on {model} from your next message."));
+                }
+                Err(e) => s.toast(e),
+            }
+        }
         Msg::Pulls { project, .. } if s.project.as_deref() != Some(&project) => s.chat.pulls_loading = false,
         Msg::Pulls { result, .. } => {
             s.chat.pulls_loading = false;
@@ -649,32 +579,6 @@ pub fn apply(s: &mut State, m: Msg) {
                 _ => {}
             }
         }
-        Msg::Work { thread, work } => {
-            if let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == thread) {
-                p.work = Some(work);
-            }
-        }
-        Msg::Merged { thread, result } => {
-            let open = s.chat.peek.as_mut().filter(|p| p.thread == thread);
-            let failed = match &result {
-                Ok(m) => m.results.iter().find(|r| !r.merged).map(|r| format!("Pull request #{} was not merged. {}", r.number, r.reason.as_deref().unwrap_or("GitHub refused it."))),
-                Err(e) => Some(e.clone()),
-            };
-            if let Some(p) = open {
-                p.merging = false;
-                p.confirm_merge = false;
-                p.error = failed.clone();
-            }
-            match failed {
-                None => s.toast("Merged."),
-                Some(e) if s.chat.peek.as_ref().is_none_or(|p| p.thread != thread) => s.toast(e),
-                Some(_) => {}
-            }
-            if s.chat.peek.as_ref().is_some_and(|p| p.thread == thread) {
-                load_work(s, &thread);
-            }
-            refresh(s);
-        }
         Msg::Files { result, .. } => {
             s.chat.files_busy = false;
             match (result, s.chat.chat.as_mut()) {
@@ -684,16 +588,6 @@ pub fn apply(s: &mut State, m: Msg) {
                     None => s.toast(e),
                 },
                 _ => {}
-            }
-            refresh(s);
-        }
-        Msg::Told { thread, result } | Msg::Stopped { thread, result } => {
-            if let Some(p) = s.chat.peek.as_mut().filter(|p| p.thread == thread) {
-                p.busy = false;
-                match result {
-                    Ok(()) => p.reply = TextEdit::new(""),
-                    Err(e) => p.error = Some(e),
-                }
             }
             refresh(s);
         }
@@ -717,10 +611,6 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Saved { result, .. } => match result {
             Ok(chat) => {
                 s.chat.form = None;
-                // A composer not yet typed in follows the agent just saved.
-                if chat.feature_id.is_none() && s.chat.page.compose.as_ref().is_some_and(|c| c.prompt.text.is_empty() && !c.busy) {
-                    s.chat.page.compose = Some(first_message(&chat));
-                }
                 s.chat.chat = Some(chat);
                 s.toast("Saved the chat's settings.");
             }
@@ -741,8 +631,8 @@ fn loaded(s: &mut State, chat: ProjectChat) {
         let quiet = s.screen == Screen::Project && news::app_focused();
         news::tell(s.project.as_deref().unwrap_or_default(), &news::between(&before.threads, &chat.threads), quiet);
     }
-    if s.chat.peek.as_ref().is_some_and(|p| !chat.threads.iter().any(|x| x.id == p.thread)) {
-        s.chat.peek = None;
+    if s.chat.drawer.as_ref().is_some_and(|id| !chat.threads.iter().any(|x| &x.id == id)) {
+        close_thread(s);
     }
     let asking = chat.threads.iter().find(|x| x.asking).and_then(|x| Some((x.id.clone(), x.run_id.clone()?)));
     s.chat.chat = Some(chat);
@@ -808,15 +698,17 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         s.chat.form = None;
         return true;
     }
-    if ev.key == Key::Escape && s.chat.form.is_none() && s.chat.peek.as_ref().is_some_and(|p| !p.busy) {
-        s.chat.peek = None;
+    if ev.key == Key::Escape && s.chat.form.is_none() && s.chat.drawer.is_some() {
+        close_thread(s);
         return true;
     }
     false
 }
 
-pub fn inspector(_s: &State, _cx: &mut rune::Cx<State>, _t: &crate::theme::Tokens, _k: &rune_kit::Kit, _layer: &mut Vec<rune::El>) -> Option<rune::El> {
-    None
+/// The open thread, in the drawer the board opens a card in.
+pub fn inspector(s: &State, _cx: &mut rune::Cx<State>, t: &crate::theme::Tokens, k: &rune_kit::Kit, layer: &mut Vec<rune::El>) -> Option<rune::El> {
+    thread_open(s).and_then(|id| s.card(id))?;
+    Some(crate::screens::inspector::thread(s, t, k, layer))
 }
 
 #[cfg(test)]
@@ -854,16 +746,6 @@ mod tests {
         assert_eq!(view::usage_line(&usage(json!({"agentSeconds": 45}))).unwrap(), "45s of agent time");
         assert_eq!(view::usage_line(&usage(json!({"costUsd": 6.184, "agentSeconds": 11_520}))).unwrap(), "$6.18 · 3h 12m of agent time");
         assert_eq!(view::usage_line(&usage(json!({"costUsd": 0.5, "agentSeconds": 600, "runsWithoutCost": 2}))).unwrap(), "$0.50 or more · 10m of agent time");
-    }
-
-    #[test]
-    fn a_thread_merges_only_with_an_open_pull_request_that_has_no_conflict() {
-        let pr = |state: &str| serde_json::from_value::<Vec<PullRequestState>>(json!([{"url": "u", "number": 4, "state": state}])).unwrap();
-        assert!(!Work::default().can_merge());
-        assert!(Work { ended: pr("open"), ..Work::default() }.can_merge(), "an unread merge state does not block");
-        assert!(Work { ended: pr("open"), merge: pr("clean"), checks: pr("failed"), ..Work::default() }.can_merge());
-        assert!(!Work { ended: pr("open"), merge: pr("conflicted"), ..Work::default() }.can_merge());
-        assert!(!Work { ended: pr("merged"), ..Work::default() }.can_merge());
     }
 
     #[test]

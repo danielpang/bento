@@ -12,7 +12,7 @@ use crate::metal;
 use crate::model::{Card, Lane, LaneKind, Status};
 use crate::screens::menu;
 use crate::screens::parts::key;
-use crate::state::{Screen, State};
+use crate::state::State;
 use crate::theme::{Tokens, label};
 
 fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
@@ -215,7 +215,7 @@ fn buttons(k: &Kit, busy: bool, confirm: El) -> El {
 
 pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let (Some(d), Some(feature)) = (&s.card.dialog, &s.card.detail) else { return };
-    if s.screen != Screen::Board || s.selected.as_deref() != Some(&feature.feature.id) {
+    if !super::shows_drawer(s) || s.selected.as_deref() != Some(&feature.feature.id) {
         return;
     }
     let busy = s.busy;

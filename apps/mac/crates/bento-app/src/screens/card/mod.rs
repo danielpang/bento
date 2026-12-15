@@ -148,10 +148,24 @@ impl From<Msg> for data::Msg {
     }
 }
 
+/// The page whose drawer shows the selected card: the board, or a project's thread.
+fn host(s: &State) -> Screen {
+    if s.screen == Screen::Project { Screen::Project } else { Screen::Board }
+}
+
+/// Whether the card drawer is on screen: the board's, or the thread drawer of the Project page.
+pub fn shows_drawer(s: &State) -> bool {
+    match s.screen {
+        Screen::Board => true,
+        Screen::Project => crate::pages::project::thread_open(s).is_some(),
+        _ => false,
+    }
+}
+
 pub fn select(s: &mut State) {
     let Some(id) = s.selected.clone() else { return };
     if s.card.feature.as_deref() != Some(&id) {
-        s.conn.release(Screen::Board, Some(STREAM));
+        s.conn.release(host(s), Some(STREAM));
         let keep = (std::mem::take(&mut s.card.asking), std::mem::take(&mut s.card.start_now));
         s.card = CardState { feature: Some(id), asking: keep.0, start_now: keep.1, ..CardState::default() };
     }
@@ -201,10 +215,10 @@ fn follow(s: &mut State) {
     let Some(run) = active else {
         s.card.streaming = None;
         s.card.turn = Turn::default();
-        s.conn.release(Screen::Board, Some(STREAM));
+        s.conn.release(host(s), Some(STREAM));
         return;
     };
-    if s.card.streaming.as_deref() == Some(&run) && s.conn.holds(Screen::Board, STREAM) {
+    if s.card.streaming.as_deref() == Some(&run) && s.conn.holds(host(s), STREAM) {
         return;
     }
     let Some(client) = s.conn.client.clone() else { return };
@@ -212,7 +226,10 @@ fn follow(s: &mut State) {
     s.card.streaming = Some(run.clone());
     let (bus, id) = (s.conn.bus.clone(), run.clone());
     match client.stream_run(&run, 0, move |update| bus.send(Msg::Run { run: id.clone(), update })) {
-        Ok(h) => s.conn.hold(Screen::Board, STREAM, h),
+        Ok(h) => {
+            let page = host(s);
+            s.conn.hold(page, STREAM, h)
+        }
         Err(e) => {
             s.card.streaming = None;
             s.toast(err(e));
@@ -261,7 +278,7 @@ pub fn apply(s: &mut State, m: Msg) {
             RunUpdate::Turn(turn) => s.card.turn.on_turn(turn),
             RunUpdate::Done { .. } => {
                 s.card.streaming = None;
-                s.conn.release(Screen::Board, Some(STREAM));
+                s.conn.release(host(s), Some(STREAM));
                 load(s);
             }
             RunUpdate::Ended(_) => s.card.streaming = None,
@@ -338,12 +355,12 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if let Some(next) = next {
         tx.wake_after(std::time::Duration::from_secs_f64(next));
     }
-    if s.screen != Screen::Board || s.selected.is_none() || s.selected != s.card.feature {
+    if !shows_drawer(s) || s.selected.is_none() || s.selected != s.card.feature {
         return settled;
     }
     let seen = signature(s);
     // A screen switch closes the stream; coming back opens it again.
-    let lost = s.card.streaming.is_some() && !s.conn.holds(Screen::Board, STREAM);
+    let lost = s.card.streaming.is_some() && !s.conn.holds(host(s), STREAM);
     if seen != s.card.seen || lost {
         s.card.seen = seen;
         if lost {

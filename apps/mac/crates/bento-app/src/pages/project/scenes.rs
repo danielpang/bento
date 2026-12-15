@@ -3,7 +3,7 @@
 use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
 use serde_json::json;
 
-use super::{Form, Work};
+use super::Form;
 use crate::data;
 use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
@@ -107,11 +107,53 @@ fn base(s: &mut State, started: bool) {
     }
 }
 
+/// "Retry failed webhook deliveries" open in the drawer, as a click on its row leaves it.
+fn open_thread(s: &mut State) {
+    let card = crate::model::Card {
+        id: "t2".into(),
+        title: "Retry failed webhook deliveries".into(),
+        description: String::new(),
+        note: String::new(),
+        agent: "Codex CLI".into(),
+        status: crate::model::Status::Running,
+        run_id: Some("run-t2".into()),
+        run_status: Some(RunStatus::Running),
+        pr: None,
+        stageless: true,
+    };
+    if let Some(lane) = s.lanes.first_mut() {
+        lane.cards.push(card);
+    }
+    let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
+    let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
+    let entries = data::entries(&[
+        msg(MessageRole::User, "Failed webhook deliveries are dropped. Retry them with exponential backoff, capped at an hour, and open a pull request with tests."),
+        tool("Grep"),
+        tool("Read"),
+        tool("Read"),
+        msg(MessageRole::Assistant, "Deliveries are sent once from `webhooks/send.ts` and a failure is only logged. I'll add a `next_attempt_at` column and a retry job that backs off from 30 seconds to an hour."),
+        tool("Edit"),
+        tool("Edit"),
+        tool("Bash"),
+    ]);
+    s.transcript = Transcript {
+        feature: "t2".into(),
+        blocks: vec![Block { agent: "Codex CLI (gpt-5-codex)".into(), status: RunStatus::Running, continues: false, entries }],
+        ..Transcript::default()
+    };
+    s.selected = Some("t2".into());
+    s.chat.drawer = Some("t2".into());
+}
+
 pub const SCENES: &[Scene] = &[
     ("project", |s| base(s, true)),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {
         base(s, true);
+        s.chat.form = s.chat.chat.as_ref().map(Form::new);
+    }),
+    ("project/settings-new", |s| {
+        base(s, false);
         s.chat.form = s.chat.chat.as_ref().map(Form::new);
     }),
     ("project/held", |s| {
@@ -126,14 +168,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("project/thread", |s| {
         base(s, true);
-        super::peek(s, "t2");
-        super::peek_mut(s).reply = rune::TextEdit::new("Use exponential backoff, capped at an hour.");
+        open_thread(s);
     }),
-    ("project/pull", |s| {
+    ("project/thread-narrow", |s| {
         base(s, true);
-        super::peek(s, "t4");
-        let pr = |state: &str| serde_json::from_value(json!([{"url": "https://github.com/acme/api/pull/418", "number": 418, "state": state}])).unwrap();
-        super::peek_mut(s).work = Some(Work { files: 7, additions: 164, deletions: 38, ended: pr("open"), checks: pr("passed"), merge: pr("clean") });
+        s.window_w = 900.0;
+        open_thread(s);
     }),
     ("project/pulls", |s| {
         base(s, true);

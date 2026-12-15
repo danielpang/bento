@@ -148,7 +148,9 @@ pub struct AgentChoice {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSettings {
-    pub coordinator: AgentChoice,
+    /// None before the chat starts: its first message names the coordinator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coordinator: Option<AgentChoice>,
     /// Null: the coordinator's agent.
     pub thread: Option<AgentChoice>,
     pub instructions: Option<String>,
@@ -315,7 +317,7 @@ mod tests {
 
     #[test]
     fn threads_on_the_coordinators_agent_send_null() {
-        let body = serde_json::to_value(ChatSettings { coordinator: AgentChoice { cli: "codex".into(), model: "m".into() }, thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], thread_agents: vec![], memory: None, memory_base: None }).unwrap();
+        let body = serde_json::to_value(ChatSettings { coordinator: Some(AgentChoice { cli: "codex".into(), model: "m".into() }), thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], thread_agents: vec![], memory: None, memory_base: None }).unwrap();
         assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": [], "threadAgents": []}));
     }
 }

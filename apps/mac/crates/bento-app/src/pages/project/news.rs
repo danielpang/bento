@@ -62,9 +62,8 @@ pub fn clicked(s: &mut State, project: &str, thread: &str) {
     }
     crate::pages::show(s, Screen::Project);
     let known = s.chat.chat.as_ref().is_some_and(|c| c.threads.iter().any(|x| x.id == thread));
-    if known && s.chat.peek.as_ref().is_none_or(|p| p.thread != thread) {
-        s.chat.form = None;
-        super::peek(s, thread);
+    if known && super::thread_open(s) != Some(thread) {
+        super::open_thread(s, thread);
     }
 }
 
