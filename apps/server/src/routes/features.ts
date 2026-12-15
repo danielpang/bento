@@ -25,7 +25,7 @@ import {
   sandboxes,
   user,
 } from "@bento/db";
-import type { SandboxDriver, SandboxHandle } from "@bento/sandbox";
+import type { SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { actor } from "../middleware/actor.js";
@@ -59,10 +59,9 @@ import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
-import { publishFeatureBranches, type PublishableRepository } from "../orchestrator/publish.js";
-import { applyPendingPullRequestUpdates } from "../orchestrator/pull-request-updates.js";
-import { startFeatureFollowUpRun, startFeatureRebaseRun, recoverAncestryPublishFailures, type RebaseTarget } from "../orchestrator/rebase-run.js";
-import { linkGitHubRemotes } from "../orchestrator/repo-remote.js";
+import { recordMerged } from "../orchestrator/project-pulls.js";
+import { GITHUB_NOT_CONNECTED, publishCard } from "../orchestrator/publish-card.js";
+import { startFeatureFollowUpRun, startFeatureRebaseRun } from "../orchestrator/rebase-run.js";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
 import { githubConnectionFor } from "../github.js";
 import {
@@ -72,7 +71,6 @@ import {
   type FeaturePullRequestRecord,
   type FeaturePullRequestTarget,
 } from "../feature-prs.js";
-import { shouldIncludeStageNotes } from "../settings.js";
 import { collectFeatureChanges } from "../feature-changes.js";
 
 const createFeature = z.object({
@@ -130,10 +128,6 @@ async function withPullRequestUrls<T extends { id: string; prNumber: number | nu
 function repoNameFromUrl(repoUrl: string): string {
   return repoUrl.replace(/\.git$/, "").split("/").slice(-2).join("/") || repoUrl;
 }
-
-/** What every door without a GitHub connection says, kept in one place. */
-const GITHUB_NOT_CONNECTED =
-  "no GitHub connection is configured. Save a GitHub token under Settings, GitHub, or install the GitHub App, then try again.";
 
 interface PullRequestMergeRow {
   name: string;
@@ -880,148 +874,9 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/publish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      if (!feature.branchName) {
-        return c.json({ error: "this card has no branch yet; run an agent on it first" }, 409);
-      }
-      const publisher = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
-      if (!publisher) {
-        return c.json({ error: GITHUB_NOT_CONNECTED }, 409);
-      }
-      const selected = await db(c, ctx)
-        .select()
-        .from(repositories)
-        .where(eq(repositories.projectId, feature.projectId))
-        .orderBy(asc(repositories.position));
-      if (selected.length === 0) {
-        return c.json({ error: "the project has no repositories, so there is nothing to publish" }, 409);
-      }
-      // Repositories added by path before their remote was read have no URL,
-      // so it is read here.
-      const repoRows =
-        ctx.env.BENTO_MODE === "multi" ? selected : await linkGitHubRemotes(db(c, ctx), selected);
-      const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
-
-      // The row picks the driver: a clone driver exports bundles, a host
-      // driver reads its worktrees.
-      const [sandbox] = await db(c, ctx)
-        .select()
-        .from(sandboxes)
-        .where(and(eq(sandboxes.featureId, feature.id), ne(sandboxes.status, "destroyed")))
-        .orderBy(desc(sandboxes.createdAt))
-        .limit(1);
-      let publishDriver: SandboxDriver;
-      try {
-        publishDriver = sandbox ? driverForSandbox(ctx.drivers, sandbox, ctx) : ctx.drivers.default;
-      } catch (err) {
-        return c.json({ error: err instanceof Error ? err.message : "no driver configured on this server" }, 409);
-      }
-      const exportRepository = publishDriver.exportRepository?.bind(publishDriver);
-      let publishable: PublishableRepository[];
-      if (exportRepository) {
-        // The sandbox outlives the run that made it, so the latest row not
-        // destroyed is the one to read. A card with none has never run.
-        if (!sandbox) {
-          return c.json({ error: "this card has no sandbox yet; run an agent on it first, then publish" }, 409);
-        }
-        const handle: SandboxHandle = {
-          externalId: sandbox.externalId,
-          provider: publishDriver.provider,
-          workdir: sandbox.workdir,
-        };
-        publishable = repoRows.map((row) => {
-          const githubRepoId = row.githubRepoId ? Number(row.githubRepoId) : undefined;
-          return {
-            id: row.id,
-            name: row.name,
-            repoUrl: row.repoUrl,
-            githubRepoId: Number.isSafeInteger(githubRepoId) ? githubRepoId! : null,
-            defaultBranch: row.defaultBranch,
-            exportBundle: () => exportRepository(handle, row.name, row.defaultBranch),
-          };
-        });
-      } else {
-        // Ensured, not assumed: worktrees are cleaned up over time, and a
-        // fresh one at the branch still answers correctly.
-        const prepared = await ctx.worktrees.ensureAll(
-          repoRows.map((r) => ({ name: r.name, localPath: r.localPath, defaultBranch: r.defaultBranch })),
-          feature.id,
-          feature.branchName,
-        );
-        publishable = repoRows.map((row) => {
-          const preparedRepo = prepared.find((p) => p.name === row.name);
-          const githubRepoId = row.githubRepoId ? Number(row.githubRepoId) : undefined;
-          return {
-            id: row.id,
-            name: row.name,
-            repoUrl: row.repoUrl,
-            githubRepoId: Number.isSafeInteger(githubRepoId) ? githubRepoId! : null,
-            defaultBranch: row.defaultBranch,
-            ...(preparedRepo ? { worktreePath: preparedRepo.worktreePath } : {}),
-          };
-        });
-      }
-      const { published, failures } = await publishFeatureBranches(ctx.db, publisher, {
-        featureId: feature.id,
-        featureTitle: feature.title,
-        branch: feature.branchName,
-        repositories: publishable,
-      }, { includeStageNotes });
-      const rebaseTargets: RebaseTarget[] = failures.map((f) => ({
-        name: f.name,
-        defaultBranch: publishable.find((r) => r.name === f.name)?.defaultBranch ?? "main",
-      }));
-      const recovery = await recoverAncestryPublishFailures(
-        ctx,
-        db(c, ctx),
-        feature,
-        failures,
-        rebaseTargets,
-        {
-          publisher,
-          branch: feature.branchName,
-          repositories: publishable,
-          includeStageNotes,
-        },
-        actor(c),
-        (task) => deferAfterCommit(c, async () => task()),
-      );
-      const ancestryNames = new Set(
-        failures.filter((f) => recovery.draftPublished.some((p) => p.name === f.name)).map((f) => f.name),
-      );
-      const allPublished = [...published, ...recovery.draftPublished];
-      // As in a run's publish: what an agent asked the pull request to say,
-      // and no publish applied yet, lands now.
-      if (allPublished.length > 0) {
-        await applyPendingPullRequestUpdates(ctx.db, publisher, {
-          featureId: feature.id,
-          branch: feature.branchName,
-          targets: allPublished,
-        });
-      }
-      const remainingFailures = [
-        ...failures.filter((f) => !ancestryNames.has(f.name)),
-        ...recovery.draftFailures,
-      ];
-      const rebaseRun = recovery.rebaseRun;
-      if (allPublished.length > 0) {
-        ctx.bus.emitBoardEvent({
-          type: "feature_updated",
-          projectId: feature.projectId,
-          featureId: feature.id,
-          status: feature.status,
-          currentStageId: feature.currentStageId,
-        });
-      }
-      if (rebaseRun) {
-        ctx.bus.emitBoardEvent({
-          type: "run_updated",
-          projectId: feature.projectId,
-          featureId: feature.id,
-          runId: rebaseRun.id,
-          status: "queued",
-        });
-      }
-      return c.json({ published: allPublished, failures: remainingFailures, rebaseRun: rebaseRun ?? null });
+      const result = await publishCard(ctx, db(c, ctx), feature, actor(c), (task) => deferAfterCommit(c, async () => task()));
+      if ("refused" in result) return c.json({ error: result.refused }, 409);
+      return c.json(result);
     })
     /** Its own request: it costs a GitHub round trip per pull request. */
     .get("/:id/merge-status", async (c) => {
@@ -1086,6 +941,7 @@ export function featureRoutes(ctx: AppContext) {
             }
           }),
         );
+        await recordMerged(ctx.db, feature.id, results.filter((r) => r.merged).map((r) => r.number));
         // A pull request closed without merging is not waited for: another repository's may carry the work.
         const live = results.filter((r) => !("closed" in r && r.closed));
         let finished = false;

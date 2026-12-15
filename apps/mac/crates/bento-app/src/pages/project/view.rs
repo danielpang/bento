@@ -1,6 +1,6 @@
-use bento_client::{AgentChoice, ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ThreadState};
+use bento_client::{AgentChoice, ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ProjectPull, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, SegmentedControl, Select, TextArea, TextInput};
 
 use super::{Form, OTHER_AGENTS_MAX, Peek, Pick, SAME_AGENT, THREADS_AT_ONCE, Work, form_mut};
 use crate::icons;
@@ -58,7 +58,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     let side_body = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
-        None => threads(chat, p.peek.as_ref(), p.closed_open, t, k),
+        None if p.pulls_open => pulls(p, t, k),
+        None => threads(p, chat, t, k),
     };
     let mut side = col().key("project-side-column").w(SIDE_W).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
     if p.drop_over || p.files_busy {
@@ -135,23 +136,42 @@ const GROUPS: [(ThreadState, &str); 5] = [
     (ThreadState::Idle, "Idle"),
 ];
 
-fn threads(chat: &ProjectChat, peek: Option<&Peek>, closed_open: bool, t: &Tokens, k: &Kit) -> El {
-    let now = now_unix();
-    let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(12.0).pb(12.0);
-    list = list.child(
-        row()
-            .w_full()
-            .px(10.0)
-            .pb(4.0)
-            .center_y()
-            .child(label("Threads", 13.0, 600.0, t.text))
-            .child(spacer())
-            .child(label(format!("up to {} at once", chat.max_threads), 11.5, 400.0, t.faint)),
-    );
-    if let Some(line) = usage_line(&chat.usage) {
-        let help = if chat.usage.runs_without_cost > 0 { "Some agents report no cost, so the total is a floor." } else { "The coordinator and every thread, since the project began." };
-        list = list.child(el().key("project-usage").px(10.0).pb(4.0).help(help).child(label(line, 11.5, 400.0, t.dim)));
+/// The panel's heading, and the switch between its two lists.
+fn heading(p: &super::PageState, chat: Option<&ProjectChat>, t: &Tokens, k: &Kit) -> El {
+    let open = p.pulls.as_ref().map_or(0, |l| l.iter().filter(|x| x.state == "open").count());
+    let title = match (p.pulls_open, open) {
+        (false, _) => "Threads".to_owned(),
+        (true, 0) => "Pull requests".to_owned(),
+        (true, n) => format!("Pull requests · {n} open"),
+    };
+    let pulls_help = if open > 0 { format!("Pull requests, {open} open") } else { "Pull requests".to_owned() };
+    let switch = SegmentedControl::new(&["", ""], Some(usize::from(p.pulls_open)))
+        .icons(&[Some(&icons::CHAT), Some(&icons::GIT)])
+        .help(0, "Threads")
+        .help(1, pulls_help)
+        .label("Side panel")
+        .fit()
+        .on_pick(|s: &mut State, i: usize, _: &mut Tx| super::show_pulls(s, i == 1))
+        .build(k)
+        .key("project-side-switch");
+    let mut name = el().key("project-usage").child(label(title, 13.0, 600.0, t.text));
+    // What the project spent and its limit, for whoever asks.
+    if let Some(chat) = chat.filter(|_| !p.pulls_open) {
+        let limit = format!("Up to {} threads work at once.", chat.max_threads);
+        name = name.help(match usage_line(&chat.usage) {
+            Some(u) if chat.usage.runs_without_cost > 0 => format!("{u}, counting only agents that report a cost. {limit}"),
+            Some(u) => format!("{u}. {limit}"),
+            None => limit,
+        });
     }
+    row().w_full().px(10.0).pb(6.0).center_y().child(name).child(spacer()).child(switch)
+}
+
+fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El {
+    let (peek, closed_open) = (p.peek.as_ref(), p.closed_open);
+    let now = now_unix();
+    let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
+    list = list.child(heading(p, Some(chat), t, k));
     if let Some(c) = context(chat, t) {
         list = list.child(c);
     }
@@ -212,6 +232,185 @@ fn threads(chat: &ProjectChat, peek: Option<&Peek>, closed_open: bool, t: &Token
         }
     }
     col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(list)
+}
+
+/// The order a person acts in: what can merge first.
+fn pull_group(p: &ProjectPull) -> usize {
+    match p.state.as_str() {
+        "open" if super::mergeable(p) && p.checks.as_deref() == Some("passed") => 0,
+        "open" => 1,
+        "merged" => 2,
+        _ => 3,
+    }
+}
+
+const MERGED_SHOWN: usize = 5;
+
+fn disclosure(key: &str, name: String, help: &str, open: bool, on_press: impl Fn(&mut State) + 'static, t: &Tokens) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .mt(12.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .gap(6.0)
+        .center_y()
+        .role("button")
+        .label(name.clone())
+        .help(help.to_owned())
+        .focusable(true)
+        .pressable(t)
+        .hover_fill(t.text.alpha(0.04))
+        .on_press(on_press)
+        .child(icons::chevron(open, 10.0, t.faint))
+        .child(label(name, 11.0, 500.0, t.faint))
+}
+
+/// Every pull request the project's threads opened, as GitHub last said.
+fn pulls(p: &super::PageState, t: &Tokens, k: &Kit) -> El {
+    let now = now_unix();
+    let mut list = col().key("project-pulls").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0).child(heading(p, None, t, k));
+    let Some(all) = p.pulls.as_ref() else {
+        return col().key("project-side").child(list.child(el().px(10.0).pt(8.0).child(note("Reading the project's pull requests.", t))));
+    };
+    let count = |g: usize| all.iter().filter(|x| pull_group(x) == g).count();
+    let closed = count(3);
+    if all.is_empty() {
+        list = list.child(col().w_full().px(10.0).pt(8.0).child(note(
+            "No pull requests yet. A thread opens one when its work is ready, and the coordinator can open one for any thread you ask it to.",
+            t,
+        )));
+    }
+    for (g, name) in ["Ready to merge", "Open", "Merged"].into_iter().enumerate() {
+        let rows: Vec<&ProjectPull> = all.iter().filter(|x| pull_group(x) == g).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        list = list.child(el().key(format!("project-pulls-{name}")).pt(14.0).pb(4.0).px(10.0).child(label(format!("{name} · {}", rows.len()), 11.0, 500.0, t.faint)));
+        let shown = if g == 2 && !p.pulls_merged_all { MERGED_SHOWN } else { rows.len() };
+        for pr in rows.iter().take(shown) {
+            list = list.child(pull_row(pr, p, now, t, k));
+        }
+        if rows.len() > shown {
+            let more = Button::new(format!("Show {} more", rows.len() - shown)).variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut State| s.chat.pulls_merged_all = true);
+            list = list.child(row().w_full().px(4.0).child(more.build(k).key("project-pulls-more")));
+        }
+    }
+    if closed > 0 {
+        let open = p.pulls_closed_open;
+        list = list.child(disclosure(
+            "project-pulls-closed",
+            format!("Closed · {closed}"),
+            if open { "Hide pull requests closed without merging" } else { "Show pull requests closed without merging" },
+            open,
+            |s: &mut State| s.chat.pulls_closed_open ^= true,
+            t,
+        ));
+        if open {
+            for pr in all.iter().filter(|x| pull_group(x) == 3) {
+                list = list.child(pull_row(pr, p, now, t, k));
+            }
+        }
+    }
+    col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(list)
+}
+
+/// What GitHub says of an open pull request, in the words and colour of its worst news.
+fn pull_status(pr: &ProjectPull, t: &Tokens) -> Option<(&'static str, rune::color::Color)> {
+    if pr.state != "open" {
+        return None;
+    }
+    Some(match (pr.mergeable.as_deref(), pr.checks.as_deref()) {
+        (Some("conflicted"), _) => ("Conflicts with its base", t.failed),
+        (_, Some("failed")) => ("Checks failing", t.failed),
+        (_, Some("pending")) => ("Checks running", t.running),
+        (_, Some(_)) => ("Checks passed", t.succeeded),
+        _ => ("Open", t.dim),
+    })
+}
+
+fn pull_row(pr: &ProjectPull, p: &super::PageState, now: i64, t: &Tokens, k: &Kit) -> El {
+    let dot = |c| el().size(7.0, 7.0).radius(3.5).fill(c);
+    let status = pull_status(pr, t);
+    let mark = match pr.state.as_str() {
+        "merged" => dot(t.succeeded.alpha(0.45)),
+        "open" if pr.working => orb(metal::CHROME, 1.0, 10.0),
+        "open" => dot(status.map_or(t.dim, |(_, c)| c)),
+        _ => dot(t.idle),
+    };
+    let time = pr.updated_at.as_deref().map(|at| ago(at, now)).unwrap_or_default();
+    let top = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(el().w(12.0).center().child(mark))
+        .child(label(pr.title.clone(), 13.0, 500.0, if pr.state == "open" { t.text } else { t.dim }).truncate().grow(1.0).shrink())
+        .child(label(time, 11.5, 400.0, t.faint));
+    let mut facts = row().gap(6.0).center_y().grow(1.0).shrink().min_w(0.0).pl(20.0);
+    facts = facts.child(label(format!("#{} · {}", pr.number, pr.repository), 11.5, 400.0, t.dim).truncate().shrink());
+    if pr.working {
+        facts = facts.child(label("· its thread is working", 11.5, 400.0, t.dim).truncate().shrink());
+    } else if let Some((words, color)) = status {
+        facts = facts.child(label("·", 11.5, 400.0, t.dim)).child(label(words, 11.5, 450.0, color).truncate().shrink());
+    }
+    let confirming = p.pull_confirm.as_deref() == Some(pr.id.as_str());
+    let merging = p.pull_merging.as_deref() == Some(pr.feature_id.as_str());
+    let mut tools = row().gap(2.0).center_y();
+    if super::mergeable(pr) {
+        let id = pr.id.clone();
+        let name = match (merging, confirming) {
+            (true, _) => "Merging…",
+            (false, true) => "Press again to merge on GitHub",
+            _ => "Merge on GitHub",
+        };
+        tools = tools.child(
+            icons::button(&icons::MERGE, name)
+                .variant(if confirming { IconButtonVariant::Contrast } else { IconButtonVariant::Ghost })
+                .control_size(ControlSize::Small)
+                .disabled(merging || p.pull_merging.is_some())
+                .on_press(move |s: &mut State| super::merge_pull(s, &id))
+                .build(k)
+                .key(format!("pull-merge-{}", pr.id)),
+        );
+    }
+    let url = pr.url.clone();
+    tools = tools.child(
+        icons::button(&icons::OPEN, "Open on GitHub")
+            .control_size(ControlSize::Small)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                if let Err(e) = tx.open_url(&url) {
+                    s.toast(e.to_string());
+                }
+            })
+            .build(k)
+            .key(format!("pull-open-{}", pr.id)),
+    );
+    if pr.thread {
+        let thread = pr.feature_id.clone();
+        tools = tools.child(
+            icons::button(&icons::CHAT, "Show its thread")
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut State| super::show_thread(s, &thread))
+                .build(k)
+                .key(format!("pull-thread-{}", pr.id)),
+        );
+    }
+    let mut body = col()
+        .key(format!("project-pull-{}", pr.id))
+        .w_full()
+        .pl(10.0)
+        .pr(6.0)
+        .py(7.0)
+        .radius(8.0)
+        .gap(2.0)
+        .hover_fill(t.text.alpha(0.04))
+        .child(top.pr(4.0))
+        .child(row().w_full().gap(6.0).center_y().child(facts).child(tools));
+    if confirming {
+        body = body.fill(t.text.alpha(0.05)).child(label(format!("Press merge again to merge #{} on GitHub.", pr.number), 11.5, 400.0, t.dim).pl(20.0).pb(2.0));
+    }
+    body
 }
 
 /// What the project's agents were given: the goal, and how much reference material.

@@ -17,6 +17,9 @@ import {
   startThread,
   type ThreadSummary,
 } from "../orchestrator/project-chat.js";
+import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
+import { publishCard } from "../orchestrator/publish-card.js";
+import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { requestRunAbort, requestRunInterrupt } from "../orchestrator/run-ownership.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
@@ -25,8 +28,9 @@ import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
  * The coordinator's tools, as plain HTTP its agent calls with curl. Not MCP:
  * the local process driver attaches no MCP servers, and every harness has a
  * shell. Authenticated by the run's grant token, outside the actor and tenant
- * middleware, so the run's own card decides everything: only a run on a
- * coordinator card is served, and only for that card's project. Every refusal
+ * middleware, so the run's own card decides everything: a run on a
+ * coordinator card is served for that card's project, and a thread's run only
+ * to open its own pull request. Every refusal
  * of the caller is the same 404; a refusal of the request is 200 with words
  * the agent can act on.
  */
@@ -39,12 +43,14 @@ const READ_MAX = 40;
 const HELD_THREAD_RELEASE_MS = 5_000;
 
 type Run = typeof agentRuns.$inferSelect;
+type Feature = typeof features.$inferSelect;
 type Coordinator = typeof projectCoordinators.$inferSelect;
 
 export function projectToolRoutes(ctx: AppContext) {
   const notFound = (c: Context) => c.text("not found\n", 404);
 
-  async function caller(c: Context): Promise<{ run: Run; coordinator: Coordinator; grantId: string } | null> {
+  /** A coordinator's run, or a thread's: a session in a project whose chat has started. */
+  async function caller(c: Context): Promise<{ run: Run; feature: Feature; coordinator: Coordinator; grantId: string; thread: boolean } | null> {
     const auth = c.req.header("authorization") ?? "";
     if (!auth.startsWith("Bearer ")) return null;
     const grant = await resolveGrant(ctx, auth.slice("Bearer ".length).trim());
@@ -55,14 +61,37 @@ export function projectToolRoutes(ctx: AppContext) {
       .innerJoin(features, eq(features.id, agentRuns.featureId))
       .where(eq(agentRuns.id, grant.runId))
       .limit(1);
-    if (!row || !isCoordinatorCard(row.feature)) return null;
+    if (!row) return null;
+    const thread = !isCoordinatorCard(row.feature);
+    if (thread && (row.feature.kind !== "card" || !isSessionCard(row.feature) || row.run.role !== "stage")) return null;
     const [coordinator] = await ctx.db
       .select()
       .from(projectCoordinators)
-      .where(eq(projectCoordinators.featureId, row.feature.id))
+      .where(thread ? eq(projectCoordinators.projectId, row.feature.projectId) : eq(projectCoordinators.featureId, row.feature.id))
       .limit(1);
-    if (!coordinator) return null;
-    return { run: row.run, coordinator, grantId: grant.id };
+    if (!coordinator?.featureId) return null;
+    return { run: row.run, feature: row.feature, coordinator, grantId: grant.id, thread };
+  }
+
+  /** Publishes a session's branch and says what happened in words an agent can act on. */
+  async function openPullRequest(feature: Feature, by: string | null, own: boolean): Promise<string> {
+    if (!by) return "No pull request was opened: this run has no person behind it to open one as.";
+    const result = await publishCard(ctx, ctx.db, feature, by, (task) => setImmediate(task));
+    if ("refused" in result) return `No pull request was opened: ${result.refused}`;
+    const lines = [
+      ...result.published.map((pr) => `Pull request #${pr.prNumber} for ${pr.name} is open${pr.draft ? " as a draft" : ""}: ${pr.url}`),
+      ...result.failures.map((f) => `Not published for ${f.name}: ${f.reason}`),
+    ];
+    if (result.rebaseRun) lines.push("The branch conflicts with its base, so a rebase was started on it.");
+    if (lines.length === 0) {
+      return own
+        ? "No pull request was opened: your branch has no commits beyond the base branch. Commit your work, then run this again."
+        : "No pull request was opened: that thread's branch has no commits beyond the base branch.";
+    }
+    if (result.published.length > 0) {
+      lines.push(own ? "Bento pushes your later commits to it each time you finish a turn." : "The person sees it in the project's pull requests.");
+    }
+    return lines.join("\n");
   }
 
   /** A thread of the caller's project, by id or an unambiguous start of one. */
@@ -96,7 +125,35 @@ export function projectToolRoutes(ctx: AppContext) {
     const say = (text: string) => c.text(`${text}\n`);
     const { coordinator, run } = who;
 
+    if (who.thread) {
+      if (c.req.param("tool") !== "open_pull_request") return say("Unknown command. The command is open_pull_request.");
+      return say(await openPullRequest(who.feature, run.startedBy, true));
+    }
+
     switch (c.req.param("tool")) {
+      case "open_pull_request": {
+        const thread = await threadOf(coordinator, arg("id"));
+        if (!thread) return say("No pull request was opened: no thread in this project has that id. list_threads shows them.");
+        return say(await openPullRequest(thread, run.startedBy, false));
+      }
+      case "list_pull_requests": {
+        const pulls = await listProjectPullRequests(ctx.db, coordinator.projectId);
+        if (pulls.length === 0) return say("This project's threads have opened no pull requests yet.");
+        return say(
+          [
+            "As Bento last read them from GitHub:",
+            ...pulls.map((pr) =>
+              [
+                `#${pr.number} ${pr.repository}`,
+                pr.state === "open" ? ["open", pr.checks ? `checks ${pr.checks}` : null, pr.mergeable === "conflicted" ? "conflicts" : null].filter(Boolean).join(", ") : pr.state,
+                pr.thread ? `thread ${pr.featureId}` : "a board card",
+                pr.title,
+                pr.url,
+              ].join(" | "),
+            ),
+          ].join("\n"),
+        );
+      }
       case "start_thread": {
         const title = arg("title");
         const brief = arg("brief");
@@ -228,7 +285,7 @@ export function projectToolRoutes(ctx: AppContext) {
       }
       default:
         return say(
-          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, remember, read_memory, write_memory and write_summary.",
+          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, open_pull_request, list_pull_requests, remember, read_memory, write_memory and write_summary.",
         );
     }
   });

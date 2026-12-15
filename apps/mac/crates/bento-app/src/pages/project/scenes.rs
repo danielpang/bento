@@ -135,6 +135,54 @@ pub const SCENES: &[Scene] = &[
         let pr = |state: &str| serde_json::from_value(json!([{"url": "https://github.com/acme/api/pull/418", "number": 418, "state": state}])).unwrap();
         super::peek_mut(s).work = Some(Work { files: 7, additions: 164, deletions: 38, ended: pr("open"), checks: pr("passed"), merge: pr("clean") });
     }),
+    ("project/pulls", |s| {
+        base(s, true);
+        let at = |ago: i64| {
+            let t = crate::pages::sessions::now_unix() - ago;
+            // The fixture's times are today's, so only the clock matters.
+            let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+            let z = days + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z - era * 146_097;
+            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let d = doy - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            let y = yoe + era * 400 + i64::from(m <= 2);
+            format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
+        };
+        let pr = |n: u64, thread: &str, title: &str, repo: &str, state: &str, checks: Option<&str>, merge: Option<&str>, working: bool, ago: i64| {
+            json!({"id": format!("p{n}"), "featureId": thread, "title": title, "thread": true, "number": n, "url": format!("https://github.com/acme/{repo}/pull/{n}"),
+                "repository": repo, "state": state, "checks": checks, "mergeable": merge, "working": working, "updatedAt": at(ago)})
+        };
+        s.chat.pulls_open = true;
+        s.chat.pull_confirm = None;
+        s.chat.pulls = serde_json::from_value(json!([
+            pr(421, "t2", "Retry failed webhook deliveries", "api", "open", Some("pending"), Some("clean"), false, 40),
+            pr(77, "t2", "Retry failed webhook deliveries", "docs", "open", Some("passed"), Some("conflicted"), false, 60),
+            pr(419, "t1", "Rate limit the public API", "api", "open", Some("failed"), Some("clean"), true, 1300),
+            pr(418, "t4", "Fix the double redirect after login", "api", "open", Some("passed"), Some("clean"), false, 3600),
+            pr(415, "t3", "Paginate the projects list", "api", "merged", None, None, false, 10_800),
+            pr(411, "t6", "Rename stage gate copy", "api", "merged", None, None, false, 90_000),
+            pr(402, "t7", "Add the webhook signing secret", "api", "merged", None, None, false, 180_000),
+            pr(398, "t7", "Try a queue for webhook retries", "api", "closed", None, None, false, 260_000),
+        ]))
+        .ok();
+    }),
+    ("project/pulls-confirm", |s| {
+        base(s, true);
+        s.chat.pulls_open = true;
+        s.chat.pulls = serde_json::from_value(json!([{"id": "p418", "featureId": "t4", "title": "Fix the double redirect after login", "thread": true, "number": 418,
+            "url": "https://github.com/acme/api/pull/418", "repository": "api", "state": "open", "checks": "passed", "mergeable": "clean"}]))
+        .ok();
+        s.chat.pull_confirm = Some("p418".into());
+    }),
+    ("project/pulls-empty", |s| {
+        base(s, true);
+        s.chat.pulls_open = true;
+        s.chat.pulls = Some(Vec::new());
+    }),
     ("project/brief", |s| {
         base(s, false);
         s.chat.form = s.chat.chat.as_ref().map(|c| Form { brief: true, ..Form::new(c) });

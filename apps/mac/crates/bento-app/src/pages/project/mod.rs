@@ -6,7 +6,7 @@ pub mod news;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, PullRequestState};
+use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull, PullRequestState};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -169,6 +169,17 @@ pub struct PageState {
     pub closed_open: bool,
     /// The question of the first thread that is asking.
     pub asked: crate::screens::card::Questions,
+    /// The side panel lists pull requests, not threads.
+    pub pulls_open: bool,
+    /// None until read.
+    pub pulls: Option<Vec<ProjectPull>>,
+    pulls_loading: bool,
+    pulls_at: f64,
+    /// The pull request whose merge was pressed once, and the card being merged.
+    pub pull_confirm: Option<String>,
+    pub pull_merging: Option<String>,
+    pub pulls_merged_all: bool,
+    pub pulls_closed_open: bool,
     board_seen: u64,
     /// The brief was offered once for this project.
     briefed: bool,
@@ -183,6 +194,8 @@ pub enum Msg {
     Work { thread: String, work: Work },
     Merged { thread: String, result: Result<Merged, String> },
     Linked { project: String, result: Result<ProjectChat, String> },
+    Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
+    PullMerged { result: Result<Merged, String> },
 }
 
 /// The page's state is one project's: another project starts it over.
@@ -197,6 +210,7 @@ pub fn enter(s: &mut State) {
     follow_project(s);
     s.chat.board_seen = s.board_tick;
     refresh(s);
+    load_pulls(s);
     crate::pages::settings::agents::load_tools(s);
     if let Some(o) = s.chat.page.open.as_mut() {
         o.streaming = None;
@@ -222,6 +236,56 @@ pub fn refresh(s: &mut State) {
     s.chat.dirty = false;
     if !s.conn.spawn(move |c| Msg::Loaded { result: c.project_chat(&project), project }) {
         s.chat.loading = false;
+    }
+}
+
+/// While the list shows, GitHub is asked again this often.
+const PULLS_EVERY_S: f64 = 30.0;
+
+/// Reads the project's pull requests. The server asks GitHub about the open ones as it answers.
+pub fn load_pulls(s: &mut State) {
+    let Some(project) = s.project.clone() else { return };
+    if s.chat.pulls_loading || s.chat.hidden {
+        return;
+    }
+    s.chat.pulls_loading = s.conn.spawn(move |c| Msg::Pulls { result: c.project_pulls(&project).map_err(err), project });
+}
+
+pub fn show_pulls(s: &mut State, on: bool) {
+    s.chat.pulls_open = on;
+    s.chat.pull_confirm = None;
+    if on {
+        load_pulls(s);
+    }
+}
+
+/// From a pull request to its thread's row.
+pub fn show_thread(s: &mut State, id: &str) {
+    show_pulls(s, false);
+    if s.chat.peek.as_ref().is_none_or(|p| p.thread != id) {
+        peek(s, id);
+    }
+}
+
+/// A pull request GitHub can merge now, with nobody still changing it.
+pub fn mergeable(p: &ProjectPull) -> bool {
+    p.state == "open" && !p.working && p.mergeable.as_deref() != Some("conflicted") && p.checks.as_deref() != Some("failed")
+}
+
+/// The first press asks, the second merges the card's pull requests.
+pub fn merge_pull(s: &mut State, id: &str) {
+    if s.chat.pull_merging.is_some() {
+        return;
+    }
+    if s.chat.pull_confirm.as_deref() != Some(id) {
+        s.chat.pull_confirm = Some(id.to_owned());
+        return;
+    }
+    s.chat.pull_confirm = None;
+    let Some(feature) = s.chat.pulls.as_ref().and_then(|l| l.iter().find(|p| p.id == id)).map(|p| p.feature_id.clone()) else { return };
+    s.chat.pull_merging = Some(feature.clone());
+    if !s.conn.spawn(move |c| Msg::PullMerged { result: c.merge_feature(&feature).map_err(err) }) {
+        s.chat.pull_merging = None;
     }
 }
 
@@ -546,6 +610,31 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Pulls { project, .. } if s.project.as_deref() != Some(&project) => s.chat.pulls_loading = false,
+        Msg::Pulls { result, .. } => {
+            s.chat.pulls_loading = false;
+            match result {
+                Ok(list) => {
+                    if s.chat.pull_confirm.as_ref().is_some_and(|id| !list.iter().any(|p| &p.id == id && mergeable(p))) {
+                        s.chat.pull_confirm = None;
+                    }
+                    s.chat.pulls = Some(list);
+                }
+                // A stale list beats none; only a first load says so.
+                Err(e) if s.chat.pulls.is_none() && s.chat.pulls_open => s.toast(e),
+                Err(_) => {}
+            }
+        }
+        Msg::PullMerged { result } => {
+            s.chat.pull_merging = None;
+            let failed = match &result {
+                Ok(m) => m.results.iter().find(|r| !r.merged).map(|r| format!("Pull request #{} was not merged. {}", r.number, r.reason.as_deref().unwrap_or("GitHub refused it."))),
+                Err(e) => Some(e.clone()),
+            };
+            s.toast(failed.unwrap_or_else(|| "Merged.".to_owned()));
+            load_pulls(s);
+            refresh(s);
+        }
         Msg::Linked { result, .. } => {
             s.chat.link_busy = false;
             match (result, s.chat.chat.as_mut()) {
@@ -683,9 +772,17 @@ fn loaded(s: &mut State, chat: ProjectChat) {
 }
 
 /// The threads are followed from every screen, so one that needs the person can say so.
-pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
     let watching = s.screen == Screen::Project || (s.settings.beta && !s.chat.hidden);
-    if !watching || s.project.is_none() || s.chat.board_seen == s.board_tick {
+    if !watching || s.project.is_none() {
+        return false;
+    }
+    let listing = s.screen == Screen::Project && s.chat.pulls_open && s.chat.project == s.project;
+    if listing && t - s.chat.pulls_at >= PULLS_EVERY_S {
+        s.chat.pulls_at = t;
+        load_pulls(s);
+    }
+    if s.chat.board_seen == s.board_tick {
         return false;
     }
     if s.screen != Screen::Project {
@@ -693,6 +790,10 @@ pub fn poll(s: &mut State, _t: f64, _tx: &mut Tx) -> bool {
     }
     s.chat.board_seen = s.board_tick;
     refresh(s);
+    // The tab's count follows the threads: a turn's end is when a pull request opens.
+    if s.chat.pulls.is_some() || s.screen == Screen::Project {
+        load_pulls(s);
+    }
     true
 }
 

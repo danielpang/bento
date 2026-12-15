@@ -157,6 +157,8 @@ export function buildSessionPrompt(
   agent?: { name: string; skill: string | null },
   artifactsDir?: string,
   cardTools = false,
+  /** How this run opens its own pull request, when it can. */
+  pullRequestTool: string | null = null,
 ): string {
   const lines = [
     agent
@@ -179,7 +181,10 @@ export function buildSessionPrompt(
   lines.push(...repositoryInstructions(repositories));
   lines.push(
     PUBLISHING,
-    "Nothing from this conversation is published until the person opens a pull request with Create PR, on the card or on the Sessions page. When you change code, commit it with a descriptive message" +
+    (pullRequestTool
+      ? `${pullRequestTool}\nUntil then nothing from this conversation is published. `
+      : "Nothing from this conversation is published until the person opens a pull request with Create PR, on the card or on the Sessions page. ") +
+      "When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +
       ".",
   );

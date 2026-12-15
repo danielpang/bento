@@ -339,17 +339,14 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         .child(c)
 }
 
-/// The sentence under the composer, said only where a live session takes a message mid turn.
-fn hint(o: &Open) -> Option<String> {
-    if !o.run_active() {
-        return None;
-    }
-    let name = o.latest_agent().map_or("This agent".to_owned(), |a| a.name.clone());
-    match o.live_kind() {
-        Some("steer") => Some(format!("{name} holds a live session: your message steers it while it works.")),
-        Some(_) => Some(format!("{name} holds a live session: your message is read after the current step, in the same conversation.")),
-        None => None,
-    }
+/// Under the composer: the agent the message goes to, and its model.
+fn agent_line(o: &Open, t: &Tokens) -> Option<El> {
+    let a = o.latest_agent()?;
+    let mark = match crate::agent_marks::mark(&a.cli) {
+        Some(m) => rune::icon(m, 12.0).color(t.faint),
+        None => label(crate::agent_marks::letters(&a.cli), 9.5, 650.0, t.faint),
+    };
+    Some(row().key("session-hint").gap(6.0).center_y().child(mark).child(label(format!("{} · {}", harness_name(&a.cli), a.model), 11.5, 400.0, t.faint).truncate()))
 }
 
 fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
@@ -393,8 +390,8 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         .build(k)
         .key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
-    if let Some(h) = hint(o) {
-        c = c.child(label(h, 11.5, 400.0, t.faint).wrap().key("session-hint"));
+    if let Some(line) = agent_line(o, t) {
+        c = c.child(line);
     }
     if let Some(p) = &o.problem {
         c = c.child(label(p.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("session-problem"));

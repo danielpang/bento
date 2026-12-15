@@ -9,7 +9,8 @@ import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
 import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
-import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { listProjectPullRequests, refreshProjectPullRequests } from "../orchestrator/project-pulls.js";
 import {
   DEFAULT_MAX_THREADS,
   MAX_THREADS_LIMIT,
@@ -175,6 +176,23 @@ export function projectChatRoutes(ctx: AppContext) {
         return c.json({ error: "The coordinator changed the memory while you were editing it. Nothing was saved: reopen the settings and edit the memory again." }, 409);
       }
       return c.json(await view(tx, projectId));
+    })
+    /**
+     * Every pull request the project's cards opened. The provisional answer
+     * is what Bento last recorded; once the request's transaction has let its
+     * connection go, GitHub is asked about the open ones and the answer is
+     * replaced if anything changed.
+     */
+    .get("/:id/chat/pull-requests", async (c) => {
+      const projectId = c.req.param("id");
+      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      const by = actor(c);
+      respondAfterCommit(c, async () =>
+        (await refreshProjectPullRequests(ctx, projectId, by).catch(() => false))
+          ? Response.json(await listProjectPullRequests(ctx.db, projectId))
+          : null,
+      );
+      return c.json(await listProjectPullRequests(db(c, ctx), projectId));
     })
     /** A reference file for the project's agents. A file of the same name is replaced. */
     .post("/:id/chat/files", bodyLimit({ maxSize: 8 * 1024 * 1024 }), zValidator("json", upload), async (c) => {

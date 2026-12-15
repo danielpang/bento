@@ -99,7 +99,7 @@ import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_R
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, defaultThreadProfileId, threadAgentKey, threadAgents, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, THREAD_PULL_REQUEST_TOOL } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -593,14 +593,20 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
 
   // A coordinator's thread commands authenticate with the run's grant, which
   // a run with no proxied key and no MCP server would otherwise never mint.
-  let toolsBase = subject.kind === "pipeline" && isCoordinatorCard(subject.feature) ? resolveGatewayBase(ctx, driver) : null;
+  const coordinatorRun = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
+  // A session in a project whose chat has started opens its own pull request with the same grant.
+  const threadRun =
+    subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature)
+      ? Boolean((await coordinatorOf(ctx.db, subject.project.id))?.featureId)
+      : false;
+  let toolsBase = coordinatorRun || threadRun ? resolveGatewayBase(ctx, driver) : null;
   // A local server binds loopback, which not every Docker forwards to. The
   // proxy's readiness route is this server at the same address.
   if (toolsBase && ctx.env.BENTO_MODE === "local" && driver.provider !== "local-process") {
     const probe = await probeModelProxy(driver, handle, toolsBase);
     if (!probe.ok) {
       console.warn(`run ${runId}: the sandbox could not reach the project's thread commands (${probe.detail})`);
-      await saySystem(PROJECT_TOOLS_UNREACHABLE_NOTE);
+      if (coordinatorRun) await saySystem(PROJECT_TOOLS_UNREACHABLE_NOTE);
       toolsBase = null;
     }
   }
@@ -1749,7 +1755,7 @@ async function buildRunCommand(
   const projectTools = input.projectTools ?? resolveGatewayBase(ctx, driver) !== null;
   const rolePrompt = coordinator
     ? await coordinatorPrompt(ctx, subject, mounted, projectTools, Boolean(run.prompt) && !run.cliSessionId)
-    : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources);
+    : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources, input.projectTools === true);
   const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
   // Judge and rebase prompts ignore a compacted history.
   const compacted =
@@ -1793,7 +1799,10 @@ async function buildRunCommand(
     inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
       ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id, !coordinator)
       : "";
-  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, input.setupWarning ?
+  // A session resumed from before it had the command, or from a run that could not reach it.
+  const pullRequestTool =
+    !coordinator && input.projectTools === true && resume && run.prompt && !basePrompt.includes(THREAD_PULL_REQUEST_TOOL) ? THREAD_PULL_REQUEST_TOOL : "";
+  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, pullRequestTool, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // Gateway flags follow the profile's args so a profile cannot shadow them.
@@ -2001,6 +2010,8 @@ async function buildSubjectPrompt(
   handle: SandboxHandle,
   cardTools: boolean,
   planSources: PlanSource[] = [],
+  /** The run holds the project's commands, which for a session is the one that opens its pull request. */
+  projectTools = false,
 ): Promise<string> {
   if (subject.kind === "pipeline" && isSessionCard(subject.feature)) {
     return buildSessionPrompt(
@@ -2008,6 +2019,7 @@ async function buildSubjectPrompt(
       { name: subject.profile.name, skill: subject.profile.skill },
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
+      projectTools ? THREAD_PULL_REQUEST_TOOL : null,
     );
   }
   if (subject.kind === "pipeline") {
