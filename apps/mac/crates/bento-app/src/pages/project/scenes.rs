@@ -3,7 +3,7 @@
 use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
 use serde_json::json;
 
-use super::Form;
+use super::{Form, StartedStyle};
 use crate::data;
 use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
@@ -30,7 +30,7 @@ fn chat(started: bool) -> ProjectChat {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
             "asking": state == "needs_you", "runId": format!("run-{id}"),
             "agentSeconds": ago / 4 + 95, "costUsd": if cli == "codex" { json!(null) } else { json!(0.42) },
-            "agent": agent(cli, "m"), "lastActivityAt": at(ago)})
+            "agent": agent(cli, if cli == "codex" { "gpt-5-codex" } else { "claude-sonnet-5" }), "lastActivityAt": at(ago)})
     };
     let threads = if started {
         json!([
@@ -75,8 +75,11 @@ fn conversation(s: &mut State) {
         tool("Grep"),
         tool("Read"),
         tool("Bash"),
+        msg(MessageRole::System, "Started a thread: Rate limit the public API"),
         tool("Bash"),
+        msg(MessageRole::System, "Started a thread: Retry failed webhook deliveries"),
         tool("Bash"),
+        msg(MessageRole::System, "Started a thread: Paginate the projects list"),
         msg(MessageRole::Assistant, "Those are three separate changes, so I started a thread for each:\n\n- **Rate limit the public API**\n- **Retry failed webhook deliveries**\n- **Paginate the projects list**\n\nI will tell you when one finishes or needs you."),
         msg(MessageRole::User, "Report from Bento about your threads. No person wrote this.\n\nThread \"Rate limit the public API\" (t1) is waiting on a question only a person can answer: Should the limit apply per key or per team?"),
         msg(MessageRole::Assistant, "The rate limit thread needs you: it asks whether the limit applies **per key or per team**. The code has both ids on every request, so either works. The other two are still working."),
@@ -165,6 +168,19 @@ pub const SCENES: &[Scene] = &[
     ("project/closed", |s| {
         base(s, true);
         s.chat.closed_open = true;
+    }),
+    ("project/started-card", |s| base(s, true)),
+    ("project/started-open", |s| {
+        base(s, true);
+        open_thread(s);
+    }),
+    ("project/started-chip", |s| {
+        base(s, true);
+        s.chat.started_style = StartedStyle::Chip;
+    }),
+    ("project/started-group", |s| {
+        base(s, true);
+        s.chat.started_style = StartedStyle::Group;
     }),
     ("project/thread", |s| {
         base(s, true);

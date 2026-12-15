@@ -44,6 +44,8 @@ export const THREAD_BRIEF_MAX = 20000;
 export const PROJECT_MEMORY_MAX = 12000;
 export const PROJECT_SUMMARY_MAX = 8000;
 export const THREAD_AGENTS_MAX = 6;
+/** Opens the coordinator transcript line for a thread it started; the Mac app links it to the thread. */
+export const THREAD_STARTED_PREFIX = "Started a thread: ";
 
 export function isCoordinatorCard(feature: Pick<Feature, "kind">): boolean {
   return feature.kind === "coordinator";

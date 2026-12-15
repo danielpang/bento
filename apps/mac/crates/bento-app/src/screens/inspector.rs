@@ -142,6 +142,12 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
     let running = matches!(b.status, RunStatus::Queued | RunStatus::Starting | RunStatus::Running);
     let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     for (n, e) in b.entries.iter().enumerate() {
+        if let Some(started) = crate::pages::project::started_thread(s, &b.entries, n, t) {
+            if let Some(el) = started {
+                c = c.child(el.key(format!("started-{scope}-{i}-{n}")));
+            }
+            continue;
+        }
         c = c.child(match e {
             Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t, k),
             other => entry(other, &n.to_string(), t, k),

@@ -2,7 +2,7 @@ use bento_client::{AgentChoice, ChatFile, ChatLink, ChatThread, ChatUsage, Proje
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, SegmentedControl, Select, TextArea, TextInput};
 
-use super::{Form, OTHER_AGENTS_MAX, Pick, SAME_AGENT, THREADS_AT_ONCE, form_mut};
+use super::{Form, OTHER_AGENTS_MAX, Pick, SAME_AGENT, StartedStyle, THREAD_STARTED, THREADS_AT_ONCE, form_mut};
 use crate::icons;
 use crate::metal::{self, orb};
 use crate::pages::sessions::view::{composer, harness_name, session_with};
@@ -463,6 +463,132 @@ fn context(chat: &ProjectChat, t: &Tokens) -> Option<El> {
         c = c.child(label(refs.join(" · "), 11.5, 400.0, t.dim));
     }
     Some(c)
+}
+
+fn state_word(state: ThreadState) -> &'static str {
+    match state {
+        ThreadState::Working => "Working",
+        ThreadState::NeedsYou => "Needs you",
+        ThreadState::ReviewReady => "Ready for review",
+        ThreadState::Waiting => "Waiting for a message",
+        ThreadState::Idle => "Idle",
+        ThreadState::Done => "Done",
+    }
+}
+
+/// The thread a chat line says was started, by its title; the newest when two share one.
+fn started_title(e: &crate::model::Entry) -> Option<&str> {
+    match e {
+        crate::model::Entry::System(text) => text.strip_prefix(THREAD_STARTED).map(str::trim),
+        _ => None,
+    }
+}
+
+/// A chat line about a thread the coordinator started, drawn as a way into it. None for any
+/// other line; Some(None) for a line the turn's group already shows.
+pub fn started_thread(s: &State, entries: &[crate::model::Entry], n: usize, t: &Tokens) -> Option<Option<El>> {
+    if s.screen != crate::state::Screen::Project {
+        return None;
+    }
+    let title = started_title(&entries[n])?;
+    let chat = s.chat.chat.as_ref()?;
+    let find = |title: &str| chat.threads.iter().rev().find(|x| x.title == title);
+    match s.chat.started_style {
+        StartedStyle::Group => {
+            if entries[..n].iter().any(|e| started_title(e).is_some()) {
+                return Some(None);
+            }
+            let titles: Vec<&str> = entries[n..].iter().filter_map(started_title).collect();
+            Some(Some(started_group(&titles, &find, s, t)))
+        }
+        StartedStyle::Card => Some(Some(started_card(title, find(title), s, t))),
+        StartedStyle::Chip => Some(Some(started_chip(title, find(title), t))),
+    }
+}
+
+fn opens(c: El, x: Option<&ChatThread>, t: &Tokens) -> El {
+    match x {
+        Some(x) => {
+            let id = x.id.clone();
+            c.role("button").label(format!("Open the thread {}", x.title)).help("Open this thread").focusable(true).pressable(t).on_press(move |s: &mut State| super::open_thread(s, &id))
+        }
+        None => c,
+    }
+}
+
+fn started_card(title: &str, x: Option<&ChatThread>, s: &State, t: &Tokens) -> El {
+    let open = x.is_some_and(|x| super::thread_open(s) == Some(x.id.as_str()));
+    let facts = x.map(|x| {
+        let who = x.agent.as_ref().map_or(String::new(), |a| format!("{} · {}", harness_name(&a.cli), a.model));
+        if who.is_empty() { state_word(x.state).to_owned() } else { format!("{} · {who}", state_word(x.state)) }
+    });
+    let mut text = col().gap(3.0).grow(1.0).shrink().min_w(0.0).child(label("New thread", 11.0, 500.0, t.faint)).child(label(title.to_owned(), 13.0, 550.0, t.text).truncate());
+    if let Some(f) = facts {
+        text = text.child(label(f, 11.5, 400.0, t.dim).truncate());
+    }
+    let lead = el().size(28.0, 28.0).radius(8.0).fill(t.text.alpha(0.05)).center().child(match x {
+        Some(x) => mark(x.state, t),
+        None => rune::icon(&icons::CHAT, 14.0).color(t.dim),
+    });
+    let c = row()
+        .w_full()
+        .max_w(420.0)
+        .padding(10.0)
+        .gap(12.0)
+        .center_y()
+        .radius(10.0)
+        .fill(if open { t.text.alpha(0.06) } else { t.panel })
+        .border(1.0, if open { t.text.alpha(0.18) } else { t.line })
+        .hover_fill(t.text.alpha(0.05))
+        .child(lead)
+        .child(text)
+        .child(icons::chevron(false, 11.0, t.faint));
+    opens(c, x, t)
+}
+
+fn started_chip(title: &str, x: Option<&ChatThread>, t: &Tokens) -> El {
+    let c = row()
+        .px(10.0)
+        .py(5.0)
+        .gap(8.0)
+        .center_y()
+        .radius(14.0)
+        .border(1.0, t.line)
+        .hover_fill(t.text.alpha(0.05))
+        .child(rune::icon(&icons::CHAT, 12.0).color(t.faint))
+        .child(label("Started thread", 12.0, 400.0, t.faint))
+        .child(label(title.to_owned(), 12.0, 550.0, t.text).truncate().shrink())
+        .child(icons::chevron(false, 10.0, t.faint));
+    row().w_full().child(opens(c, x, t))
+}
+
+fn started_group<'a>(titles: &[&str], find: &dyn Fn(&str) -> Option<&'a ChatThread>, s: &State, t: &Tokens) -> El {
+    let head = if titles.len() == 1 { "Started 1 thread".to_owned() } else { format!("Started {} threads", titles.len()) };
+    let mut c = col().w_full().max_w(460.0).radius(10.0).fill(t.panel).border(1.0, t.line).child(row().px(12.0).pt(10.0).pb(6.0).gap(8.0).center_y().child(rune::icon(&icons::CHAT, 12.0).color(t.faint)).child(label(head, 11.5, 500.0, t.faint)));
+    for (n, title) in titles.iter().enumerate() {
+        let x = find(title);
+        let open = x.is_some_and(|x| super::thread_open(s) == Some(x.id.as_str()));
+        let mut r = row()
+            .key(format!("started-row-{n}"))
+            .w_full()
+            .px(12.0)
+            .py(8.0)
+            .gap(10.0)
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+            .hover_fill(t.text.alpha(0.04))
+            .child(el().w(12.0).center().child(x.map_or_else(|| rune::icon(&icons::CHAT, 11.0).color(t.dim), |x| mark(x.state, t))))
+            .child(label((*title).to_owned(), 12.5, 500.0, t.text).truncate().grow(1.0).shrink());
+        if let Some(x) = x {
+            r = r.child(label(state_word(x.state), 11.5, 400.0, t.dim));
+        }
+        r = r.child(icons::chevron(false, 10.0, t.faint));
+        if open {
+            r = r.fill(t.text.alpha(0.06));
+        }
+        c = c.child(opens(r, x, t));
+    }
+    c
 }
 
 fn mark(state: ThreadState, t: &Tokens) -> El {
