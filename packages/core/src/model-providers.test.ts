@@ -45,6 +45,13 @@ test("every endpoint a CLI was seen to call is allowed", () => {
       [segment, "POST", "/v1/messages"],
       [segment, "POST", "/v1/interactions"],
     ]),
+    // pi 1.10.0 on OpenCode Go, base URL <proxy>.
+    ...(["opencode-go", "subscription-opencode"] as const).flatMap((segment): [string, string, string][] => [
+      [segment, "POST", "/chat/completions"],
+      [segment, "POST", "/responses"],
+      [segment, "POST", "/v1/messages"],
+      [segment, "POST", "/models/gemini-4-argon:streamGenerateContent"],
+    ]),
   ];
   for (const [segment, method, path] of seen) {
     assert.ok(modelEndpointAllowed(route(segment), method, path), `${segment} ${method} ${path}`);
@@ -106,6 +113,10 @@ test("OpenCode Go's one base URL reaches each API under its own prefix", () => {
     assert.equal(upstreamModelPath(go, "/v1/models/gemini-4-argon:generateContent"), "/google/v1beta/models/gemini-4-argon:generateContent");
     assert.equal(upstreamModelPath(go, "/v1/models"), "/v1/models");
     assert.equal(upstreamModelPath(go, "/v1/usage"), "/v1/usage");
+    assert.equal(upstreamModelPath(go, "/chat/completions"), "/openai/v1/chat/completions");
+    assert.equal(upstreamModelPath(go, "/responses"), "/openai/v1/responses");
+    assert.equal(upstreamModelPath(go, "/models/gemini-4-argon:streamGenerateContent"), "/google/v1beta/models/gemini-4-argon:streamGenerateContent");
+    assert.equal(modelEndpointAllowed(go, "POST", "/chat/completions"), true);
     assert.equal(modelEndpointAllowed(go, "POST", "/v1/images/generations"), false);
     assert.equal(modelEndpointAllowed(go, "POST", "/openai/v1/chat/completions"), false);
   }

@@ -649,6 +649,8 @@ const SCENES: &[Scene] = &[
     ("settings/agent-new", fixtures::agent_new),
     ("settings/agent-edit", fixtures::agent_edit),
     ("settings/agent-typed", fixtures::agent_typed),
+    ("settings/agent-opencode-go", fixtures::agent_opencode_go),
+    ("settings/agent-dsh-opencode-go", fixtures::agent_dsh_opencode_go),
     ("settings/agent-refused", fixtures::agent_refused),
     ("settings/agent-custom", fixtures::agent_custom),
     ("settings/agent-custom-edit", fixtures::agent_custom_edit),

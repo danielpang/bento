@@ -1398,6 +1398,10 @@ test("an OpenCode login spends Go through the proxy, each API under its own pref
         ["/v1/responses", { authorization: `Bearer ${token}` }, "/openai/v1/responses"],
         ["/v1/messages", { "x-api-key": token }, "/anthropic/v1/messages"],
         ["/v1/interactions", { "x-goog-api-key": token }, "/google/v1beta/interactions"],
+        // As pi 1.10.0 and dsh send them, base URL <proxy>.
+        ["/chat/completions", { authorization: `Bearer ${token}` }, "/openai/v1/chat/completions"],
+        ["/responses", { authorization: `Bearer ${token}` }, "/openai/v1/responses"],
+        ["/models/gemini-4-argon:streamGenerateContent", { "x-goog-api-key": token }, "/google/v1beta/models/gemini-4-argon:streamGenerateContent"],
       ];
       for (const [path, auth, upstream] of sent) {
         const res = await fetch(`${bentoUrl}/api/model-proxy/subscription-opencode${path}`, { method: "POST",

@@ -41,10 +41,6 @@ const OPENCODE_PROVIDERS: Readonly<Record<string, { id: string; suffix?: string 
   OPENCODE_API_KEY: { id: "opencode-go", suffix: "/v1" },
 };
 
-/** An OpenCode Console key, read by opencode's opencode-go provider. */
-function opencodeKeyFor(model: string): string[] {
-  return model.startsWith("opencode-go/") ? ["OPENCODE_API_KEY"] : providerKeyFor(model);
-}
 
 function opencodeBaseUrls(credentials: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -72,7 +68,7 @@ export const opencodeAdapter: AgentAdapter = {
   cli: "opencode",
   // Provider agnostic: the model string decides which stored key is used.
   requiredEnv: [],
-  requiredEnvFor: opencodeKeyFor,
+  requiredEnvFor: providerKeyFor,
   optionalEnv: [
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",

@@ -25,16 +25,16 @@ pub const TOOLS: [(&str, &str, &str, &str); 11] = [
         "opencode",
         "opencode",
         "anthropic/claude-sonnet-5",
-        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with ollama/ for a model Ollama serves.",
+        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan. Prefix with ollama/ for a model Ollama serves.",
     ),
     (
         "pi",
         "pi",
         "anthropic/claude-sonnet-5",
-        "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request.",
+        "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan.",
     ),
     ("pool", "Poolside (pool)", "poolside/laguna-s-2.1", "A model id served by Poolside Platform, vendor prefix included. Route through OpenRouter instead by choosing pi or opencode as the tool."),
-    ("dsh", "DeepSeek Harness", "deepseek-v4-pro", "A bare DeepSeek model id, without a provider prefix, or ollama/ followed by a model Ollama serves."),
+    ("dsh", "DeepSeek Harness", "deepseek-v4-pro", "A bare DeepSeek model id, without a provider prefix, opencode-go/ followed by a model on your OpenCode Go plan, or ollama/ followed by a model Ollama serves."),
     (
         "antigravity",
         "Antigravity CLI",
@@ -66,10 +66,10 @@ pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
         "claude-code" => &["anthropic", "openrouter", "ollama"],
         "codex" => &["openai", "openrouter", "vercel"],
         "cursor" => &["anthropic", "openai", "google", "xai", "cursor"],
-        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "ollama"],
-        "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel"],
+        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
+        "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go"],
         "pool" => &["poolside"],
-        "dsh" => &["deepseek", "ollama"],
+        "dsh" => &["deepseek", "opencode-go", "ollama"],
         "antigravity" => &["antigravity"],
         "muse" => &["meta"],
         "fx" => &["vercel"],
@@ -135,6 +135,7 @@ pub fn model_string(cli: &str, provider: &str, model: &str) -> String {
     }
     match provider {
         "ollama" => format!("ollama/{model}"),
+        "opencode-go" => format!("opencode-go/{model}"),
         "vercel" if cli != "fx" => format!("vercel/{model}"),
         _ => model.to_owned(),
     }
@@ -347,7 +348,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     if f.cli == "dsh" {
         runtime = runtime.child(
             label(
-                "Developer preview. It prints nothing while it works, so the card stays quiet until the run ends, and each message starts a fresh run instead of continuing the conversation.",
+                "Preview, dsh doesn't generate output while it's running.",
                 12.0,
                 450.0,
                 t.gated,
@@ -517,6 +518,18 @@ pub(crate) fn tool_missing(s: &State, cli: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_ids_follow_core() {
+        let core = include_str!("../../../../../../../packages/core/src/models.ts");
+        let body = core.split("const BY_CLI").nth(1).and_then(|rest| rest.split("\n};").next()).expect("BY_CLI in models.ts");
+        for line in body.lines().map(str::trim).filter(|l| !l.starts_with("//") && l.contains(": [")) {
+            let (cli, list) = line.split_once(": [").unwrap();
+            let cli = cli.trim_matches('"');
+            let ids: Vec<&str> = list.trim_end_matches("],").split(',').map(|id| id.trim().trim_matches('"')).filter(|id| !id.is_empty()).collect();
+            assert_eq!(provider_ids(cli), ids.as_slice(), "{cli}");
+        }
+    }
 
     #[test]
     fn model_strings_follow_core() {

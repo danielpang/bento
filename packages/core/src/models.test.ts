@@ -80,8 +80,13 @@ test("pi and opencode offer current native DeepSeek models", () => {
   assert.equal(providerForProfile("pi", "openrouter/deepseek/deepseek-v4-pro")?.id, "openrouter");
 });
 
-test("dsh offers DeepSeek and Ollama, and requires bare DeepSeek ids", () => {
-  assert.deepEqual(providersForCli("dsh").map((provider) => provider.id), ["deepseek", "ollama"]);
+test("dsh offers DeepSeek, OpenCode Go and Ollama, and requires bare DeepSeek ids", () => {
+  assert.deepEqual(providersForCli("dsh").map((provider) => provider.id), ["deepseek", "opencode-go", "ollama"]);
+  assert.equal(modelStringFor("dsh", "opencode-go", "kimi-k3"), "opencode-go/kimi-k3");
+  assert.equal(providerForProfile("dsh", "opencode-go/kimi-k3")?.id, "opencode-go");
+  assert.equal(checkAgentPairing("dsh", "opencode-go/kimi-k3").status, "ok");
+  assert.equal(providerForProfile("pi", "opencode-go/kimi-k3")?.id, "opencode-go");
+  assert.equal(checkAgentPairing("pi", "opencode-go/kimi-k3").status, "ok");
   assert.equal(modelStringFor("dsh", "deepseek", "deepseek-v4-pro"), "deepseek-v4-pro");
   assert.equal(providerForProfile("dsh", "deepseek-v4-pro")?.id, "deepseek");
   assert.equal(checkAgentPairing("dsh", "deepseek-v4-pro").status, "ok");
