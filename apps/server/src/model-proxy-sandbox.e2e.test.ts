@@ -285,6 +285,20 @@ function publicProxyUrl(): Promise<string> {
 }
 
 async function openQuickTunnel(): Promise<string> {
+  // trycloudflare.com sometimes answers with no tunnel, and cloudflared exits.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startQuickTunnel();
+    } catch (err) {
+      if (attempt >= 4 || !(err instanceof QuickTunnelExited)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5_000));
+    }
+  }
+}
+
+class QuickTunnelExited extends Error {}
+
+async function startQuickTunnel(): Promise<string> {
   const bin = process.env.BENTO_CLOUDFLARED || "cloudflared";
   // http2, not the QUIC default: TCP to the edge, which every runner allows.
   const child = spawn(bin, ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", proxyLocalUrl], {
@@ -312,7 +326,7 @@ async function openQuickTunnel(): Promise<string> {
     });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`cloudflared exited with ${code} before it opened a tunnel:\n${log.slice(-2000)}`));
+      reject(new QuickTunnelExited(`cloudflared exited with ${code} before it opened a tunnel:\n${log.slice(-2000)}`));
     });
   });
 }
