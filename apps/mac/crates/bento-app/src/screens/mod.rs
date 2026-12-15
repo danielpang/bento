@@ -61,6 +61,7 @@ fn message_toast(id: u64, text: &str, k: &Kit) -> El {
         .font(rune::TextStyle { line_height: 20.0, ..k.ty.ui_medium })
         .color(c.text_base)
         .wrap()
+        .selectable(true)
         .w_full();
     let content = rune::col().key("content").grow(1.0).shrink().a11y_hidden().child(words);
     let close = IconButton::new(k.glyph.close)

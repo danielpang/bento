@@ -34,7 +34,7 @@ fn state_word(call: &ToolCall, running: bool) -> &'static str {
     }
 }
 
-fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) -> El {
+fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens, kit: &Kit) -> El {
     let k = key.to_owned();
     let word = state_word(call, running);
     let head = row()
@@ -62,7 +62,7 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
             .w_full()
             .gap(4.0)
             .child(label(name.to_owned(), 11.0, 600.0, t.faint))
-            .child(col().w_full().padding(8.0).radius(6.0).fill(t.raised).child(mono(cut(text), 11.0, t.text).wrap().selectable(true)))
+            .child(col().w_full().padding(8.0).radius(6.0).fill(t.raised).child(mono(cut(text), 11.0, t.text).wrap().selectable(true).selection_color(kit.selection())))
     };
     let mut body = col().key(format!("{key}-body")).w_full().pl(22.0).pr(4.0).pt(2.0).pb(6.0).gap(8.0);
     if !call.input.is_empty() {
@@ -80,7 +80,7 @@ fn call_view(call: &ToolCall, key: &str, running: bool, open: bool, t: &Tokens) 
 
 /// A run of consecutive tool calls: a line that opens to the calls, each
 /// opening to its input and output.
-pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens) -> El {
+pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: &Tokens, kit: &Kit) -> El {
     let open = s.review.open.contains(key);
     let active = running && calls.iter().any(|c| !c.done);
     let failed = calls.iter().filter(|c| c.failed).count();
@@ -103,12 +103,12 @@ pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: 
     }
     let mut c = col().key(format!("{key}-group")).w_full().gap(2.0).child(head);
     if !open {
-        return c.child(mono(tools_line(calls), 11.0, t.faint).wrap().pl(16.0));
+        return c.child(mono(tools_line(calls), 11.0, t.faint).wrap().selectable(true).selection_color(kit.selection()).pl(16.0));
     }
     let mut list = col().w_full().pl(10.0).gap(1.0);
     for (j, call) in calls.iter().enumerate() {
         let ck = format!("{key}-{j}");
-        list = list.child(call_view(call, &ck, running, s.review.open.contains(&ck), t));
+        list = list.child(call_view(call, &ck, running, s.review.open.contains(&ck), t, kit));
     }
     c = c.child(list);
     c
@@ -116,7 +116,7 @@ pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: 
 
 fn entries(out: El, items: &[Entry], prefix: &str, running: bool, s: &State, t: &Tokens, k: &Kit) -> El {
     items.iter().enumerate().fold(out, |out, (n, e)| match e {
-        Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t)),
+        Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
         other => out.child(entry(other, &format!("{prefix}-{n}"), t, k)),
     })
 }
@@ -163,7 +163,7 @@ fn working(agent: &str, started: bool, t: &Tokens) -> El {
 pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let tr = &s.transcript;
     let pages = s.review.of(card).map_or(&[][..], |r| &r.pages[..]);
-    let mut c = col().key("transcript").w_full().gap(16.0).pr(4.0);
+    let mut c = col().key("transcript").w_full().gap(16.0).pr(4.0).selection_group(true);
     for (i, b) in tr.blocks.iter().enumerate() {
         let page = pages.get(i);
         c = c.child(finished(s, b, i, page, t, k));

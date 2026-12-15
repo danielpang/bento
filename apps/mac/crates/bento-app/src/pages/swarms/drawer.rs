@@ -14,7 +14,7 @@ use crate::screens::menu;
 use crate::metal::{self, orb};
 use crate::model::{Entry, Status, tools_line};
 use crate::state::State;
-use crate::theme::{Tokens, label, mono};
+use crate::theme::{Tokens, label, mono, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let d = open_detail(s)?;
@@ -94,17 +94,11 @@ fn queue(d: &SwarmDetail, t: &Tokens) -> El {
 
 fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
     match e {
-        Entry::User(text) => col()
-            .key(format!("user-{n}"))
-            .w_full()
-            .padding(10.0)
-            .radius(8.0)
-            .fill(t.raised)
-            .child(Markdown::new(text.clone()).build(k).w_full()),
-        Entry::Agent(text) => Markdown::new(text.clone()).build(k).key(format!("agent-{n}")).w_full(),
-        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().key(format!("system-{n}")),
-        Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t).key(format!("tools-{n}")),
-        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key(format!("failed-{n}")),
+        Entry::User(text) => crate::screens::inspector::user(text, &format!("user-{n}"), t, k),
+        Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
+        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
+        Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t, k).key(format!("tools-{n}")),
+        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
     }
 }
 
@@ -112,10 +106,10 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
     let Some(out) = out else {
         return label(empty.to_owned(), 12.0, 400.0, t.faint).wrap().key("output-empty");
     };
-    let mut c = col().w_full().gap(12.0).pr(4.0);
+    let mut c = col().w_full().gap(12.0).pr(4.0).selection_group(true);
     for (n, e) in out.entries.iter().enumerate() {
         c = c.child(match e {
-            Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t),
+            Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t, k),
             other => entry(other, n, t, k),
         });
     }
@@ -402,7 +396,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         c = c.child(heading("Description", t)).child(label(task.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).key("description"));
     }
     if let Some(report) = task.report.as_deref().filter(|r| !r.trim().is_empty()) {
-        c = c.child(heading("Report", t)).child(Markdown::new(report.to_owned()).build(k).key("report").w_full());
+        c = c.child(heading("Report", t)).child(Markdown::new(report.to_owned()).selectable(true).build(k).key("report").w_full());
     }
     if task.is_leaf() {
         let landing_error = task.flag("landingError").and_then(Value::as_str);

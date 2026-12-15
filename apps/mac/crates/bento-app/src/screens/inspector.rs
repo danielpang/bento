@@ -2,7 +2,7 @@
 
 use bento_client::RunStatus;
 use rune::{El, Tx, col, row, spacer};
-use rune_kit::{Kit, Markdown, TextArea};
+use rune_kit::{Kit, TextArea};
 
 use crate::data;
 use crate::icons;
@@ -12,7 +12,7 @@ use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, label};
+use crate::theme::{Tokens, label, mix, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
@@ -39,13 +39,13 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .gap(10.0)
                 .center_y()
                 .child(orb(material, flow, 18.0))
-                .child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().shrink())
+                .child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink())
                 .child(spacer())
                 .child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
         )
         .child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
-        head = head.child(label(c.description.clone(), 12.5, 400.0, t.dim).wrap().max_h(120.0).key("description"));
+        head = head.child(label(c.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_h(120.0).key("description"));
     }
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
@@ -71,16 +71,19 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
     match e {
         Entry::User(text) => user(text, &format!("user-{n}"), t, k),
-        Entry::Agent(text) => Markdown::new(text.clone()).build(k).key(format!("agent-{n}")).w_full(),
-        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().key(format!("system-{n}")),
-        Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t).key(format!("tools-{n}")),
-        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key(format!("failed-{n}")),
+        Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
+        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
+        Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
+        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
     }
 }
 
 /// How the server opens what a project's threads report to its coordinator (`tellCoordinator`).
 const THREAD_REPORT: &str = "Report from Bento about your threads. No person wrote this.";
 
+/// A person's message: on the right, in a bubble tinted with the brand, as the web console draws
+/// it, so who said what reads at a glance down a long conversation. The agent's replies stay on
+/// the left, full width.
 pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
     // No person wrote a report, so it is not drawn as one of their messages.
     if let Some(report) = text.strip_prefix(THREAD_REPORT) {
@@ -92,9 +95,16 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
             .radius(8.0)
             .border(1.0, t.line)
             .child(label("From your threads", 11.0, 500.0, t.faint))
-            .child(Markdown::new(report.trim().to_owned()).build(k).w_full().opacity(0.8));
+            .child(prose(report.trim(), k).w_full().opacity(0.8));
     }
-    col().key(key).w_full().padding(10.0).radius(8.0).fill(t.raised).child(Markdown::new(text.to_owned()).build(k).w_full())
+    let bubble = col()
+        .padding(10.0)
+        .radius(8.0)
+        .fill(mix(t.raised, t.brand, 0.08))
+        .border(1.0, mix(t.line, t.brand, 0.28))
+        .shrink()
+        .child(prose(text, k));
+    row().key(key).w_full().pl(48.0).justify_end().child(bubble)
 }
 
 pub(crate) fn block_head(b: &Block, t: &Tokens) -> El {
@@ -121,7 +131,7 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
     let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     for (n, e) in b.entries.iter().enumerate() {
         c = c.child(match e {
-            Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t),
+            Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t, k),
             other => entry(other, &n.to_string(), t, k),
         });
     }
