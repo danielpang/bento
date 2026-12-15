@@ -182,7 +182,7 @@ export const MODEL_GUIDANCE: readonly ModelGuidance[] = [
     label: "opencode",
     defaultModel: "anthropic/claude-sonnet-5",
     format:
-      "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with ollama/ for a model Ollama serves.",
+      "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan. Prefix with ollama/ for a model Ollama serves.",
     examples: ["anthropic/claude-sonnet-5", "openrouter/z-ai/glm-4.6", "vercel/moonshotai/kimi-k3"],
     binary: "opencode",
     installUrl: "https://opencode.ai/docs/",

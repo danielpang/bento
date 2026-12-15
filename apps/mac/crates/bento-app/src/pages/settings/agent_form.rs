@@ -25,7 +25,7 @@ pub const TOOLS: [(&str, &str, &str, &str); 11] = [
         "opencode",
         "opencode",
         "anthropic/claude-sonnet-5",
-        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with ollama/ for a model Ollama serves.",
+        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan. Prefix with ollama/ for a model Ollama serves.",
     ),
     (
         "pi",
@@ -66,7 +66,7 @@ pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
         "claude-code" => &["anthropic", "openrouter", "ollama"],
         "codex" => &["openai", "openrouter", "vercel"],
         "cursor" => &["anthropic", "openai", "google", "xai", "cursor"],
-        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "ollama"],
+        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
         "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel"],
         "pool" => &["poolside"],
         "dsh" => &["deepseek", "ollama"],
@@ -517,6 +517,18 @@ pub(crate) fn tool_missing(s: &State, cli: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_ids_follow_core() {
+        let core = include_str!("../../../../../../../packages/core/src/models.ts");
+        let body = core.split("const BY_CLI").nth(1).and_then(|rest| rest.split("\n};").next()).expect("BY_CLI in models.ts");
+        for line in body.lines().map(str::trim).filter(|l| !l.starts_with("//") && l.contains(": [")) {
+            let (cli, list) = line.split_once(": [").unwrap();
+            let cli = cli.trim_matches('"');
+            let ids: Vec<&str> = list.trim_end_matches("],").split(',').map(|id| id.trim().trim_matches('"')).filter(|id| !id.is_empty()).collect();
+            assert_eq!(provider_ids(cli), ids.as_slice(), "{cli}");
+        }
+    }
 
     #[test]
     fn model_strings_follow_core() {

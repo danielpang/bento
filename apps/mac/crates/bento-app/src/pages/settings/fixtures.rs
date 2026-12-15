@@ -32,6 +32,7 @@ pub(super) fn base(s: &mut State, section: Section) {
         {"id": "openai", "name": "OpenAI", "models": [{"id": "gpt-5-codex", "name": "GPT-5 Codex"}, {"id": "gpt-5.4", "name": "GPT-5.4"}]},
         {"id": "google", "name": "Google", "models": [{"id": "gemini-3.1-pro", "name": "Gemini 3.1 Pro"}]},
         {"id": "openrouter", "name": "OpenRouter", "models": [{"id": "z-ai/glm-4.6", "name": "GLM 4.6"}]},
+        {"id": "opencode-go", "name": "OpenCode Go", "models": [{"id": "kimi-k3", "name": "Kimi K3"}, {"id": "glm-5.3", "name": "GLM 5.3"}]},
         {"id": "ollama", "name": "Ollama", "models": [{"id": "glm-5.1", "name": "GLM 5.1"}]},
     ])));
     p.agents.tools = Load::Ready(from!(json!([
@@ -70,6 +71,13 @@ fn edit(s: &mut State, id: &str) {
 
 pub fn agent_edit(s: &mut State) {
     edit(s, "judge");
+}
+
+/// opencode on the OpenCode Go plan.
+pub fn agent_opencode_go(s: &mut State) {
+    agents(s);
+    let p = from!(json!({"id": "go", "name": "Go builder", "cli": "opencode", "model": "opencode-go/kimi-k3"}));
+    agent_form::open_edit(s, &p);
 }
 
 /// A model the catalog does not list, on a tool the sandbox lacks.
