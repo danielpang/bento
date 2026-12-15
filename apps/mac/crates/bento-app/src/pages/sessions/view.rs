@@ -477,7 +477,7 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .w_full()
         .max_w(640.0)
         .gap(14.0)
-        .child(label(heading.to_owned(), 20.0, 600.0, t.text))
+        .child(row().w_full().child(spacer()).child(label(heading.to_owned(), 20.0, 600.0, t.text)).child(spacer()))
         .child(card)
         .child(under);
     col().key("compose").w_full().h_full().center().padding(24.0).child(column)
