@@ -506,8 +506,7 @@ export function AgentsPanel({
               <CapabilityChips cli={cli} model={model.trim()} />
               {PREVIEW_TOOLS[cli] && (
                 <p className="warn">
-                  <strong>Developer preview.</strong> It prints nothing while it works, so the card stays quiet until
-                  the run ends, and each message starts a fresh run instead of continuing the conversation.
+                  <strong>Preview,</strong> dsh doesn't generate output while it's running.
                 </p>
               )}
               {/* Only when the answer is known: an unanswerable probe stays quiet. */}

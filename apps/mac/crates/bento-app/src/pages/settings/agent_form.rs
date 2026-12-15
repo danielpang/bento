@@ -348,7 +348,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     if f.cli == "dsh" {
         runtime = runtime.child(
             label(
-                "Developer preview. It prints nothing while it works, so the card stays quiet until the run ends, and each message starts a fresh run instead of continuing the conversation.",
+                "Preview, dsh doesn't generate output while it's running.",
                 12.0,
                 450.0,
                 t.gated,
