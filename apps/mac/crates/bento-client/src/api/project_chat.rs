@@ -182,6 +182,35 @@ pub struct Merged {
     pub finished: bool,
 }
 
+/// One row of `GET /api/projects/:id/chat/pull-requests`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPull {
+    pub id: String,
+    pub feature_id: String,
+    pub title: String,
+    /// False for a card on the board, which the Project page has no row for.
+    #[serde(default)]
+    pub thread: bool,
+    pub number: u64,
+    pub url: String,
+    #[serde(default)]
+    pub repository: String,
+    /// "open", "merged" or "closed".
+    pub state: String,
+    /// "passed", "pending" or "failed". None until GitHub was read.
+    #[serde(default)]
+    pub checks: Option<String>,
+    /// "clean" or "conflicted".
+    #[serde(default)]
+    pub mergeable: Option<String>,
+    /// An agent is working on its card now.
+    #[serde(default)]
+    pub working: bool,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
 /// The body of `POST /api/projects/:id/chat/start`.
 #[derive(Debug, Clone, Serialize)]
 pub struct NewChat {
@@ -206,6 +235,11 @@ impl Client {
             links: &'a [ChatLink],
         }
         self.call("PATCH", &format!("/api/projects/{}/chat", encode(project_id)), Some(Self::json(&Body { links })?))
+    }
+
+    /// Every pull request the project's cards opened, newest first.
+    pub fn project_pulls(&self, project_id: &str) -> Result<Vec<ProjectPull>> {
+        self.get(&format!("/api/projects/{}/chat/pull-requests", encode(project_id)))
     }
 
     /// Merges the card's open pull requests on GitHub.

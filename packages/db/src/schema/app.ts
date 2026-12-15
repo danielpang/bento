@@ -308,6 +308,14 @@ export const featurePullRequests = pgTable(
      * falls back to the remote's head at push time.
      */
     headSha: text("head_sha"),
+    /** As GitHub last said: "open", "merged" or "closed" (closed without merging). */
+    state: text("state").notNull().default("open"),
+    /** "passed", "pending" or "failed", for an open one. Null until read. */
+    checks: text("checks"),
+    /** "clean" or "conflicted", for an open one. Null when GitHub has not said. */
+    mergeable: text("mergeable"),
+    title: text("title"),
+    stateCheckedAt: timestamp("state_checked_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("feature_pull_requests_feature_repo_branch_idx").on(t.featureId, t.repoUrl, t.branch)],

@@ -222,6 +222,9 @@ export async function recordFeaturePush(
     .where(eq(features.id, featureId));
 }
 
+/** A branch pushed again after its pull request closed gets a new one, which is open. */
+const STATE_UNLESS_SAME_NUMBER = sql`case when ${featurePullRequests.number} = excluded.number then ${featurePullRequests.state} else 'open' end`;
+
 export async function publishFeatureBranches(
   db: Db,
   publisher: GitHubPublisher,
@@ -275,7 +278,7 @@ export async function publishFeatureBranches(
         })
         .onConflictDoUpdate({
           target: [featurePullRequests.featureId, featurePullRequests.repoUrl, featurePullRequests.branch],
-          set: { number: pr.prNumber, url: pr.url, headSha: pr.headSha, updatedAt: new Date() },
+          set: { number: pr.prNumber, url: pr.url, headSha: pr.headSha, state: STATE_UNLESS_SAME_NUMBER, updatedAt: new Date() },
         });
     },
   });

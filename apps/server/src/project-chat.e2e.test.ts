@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, features, projectCoordinators, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
@@ -18,6 +18,7 @@ import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
 import { COORDINATOR_FRESH_SESSION_NOTE, coordinatorFollowUp, coordinatorOf, memoryVersion, startThread, summaryOwed } from "./orchestrator/project-chat.js";
+import { refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
@@ -522,7 +523,63 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
   }
 });
 
-test("the thread commands serve only a coordinator's run", { timeout: 120_000 }, async () => {
+test("a thread opens its own pull request, and the project lists what its threads opened", { timeout: 120_000 }, async () => {
+  const projectId = await project("Pulls");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  await runEnded(first.run.id);
+  assert.match(await lastPrompt(first.featureId), /open_pull_request.*id=THREAD_ID/);
+  const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  const [callerRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, first.run.id));
+  const thread = await startThread(ctx, { coordinator: coordinator!, callerRun: callerRun!, title: "Ship it", brief: "Do the work." });
+  assert.ok(thread.ok);
+  await runEnded(thread.run.id);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request/);
+
+  const setStatus = (status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, thread.run.id));
+  await setStatus("running");
+  const token = await mintRunGrant(ctx, { runId: thread.run.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
+  const call = async (tool: string) =>
+    (await fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` } })).text();
+  try {
+    // No GitHub connection here: the refusal is in words, and no other command answers a thread.
+    assert.match(await call("open_pull_request"), /No pull request was opened: no GitHub connection/);
+    assert.match(await call("start_thread"), /Unknown command/);
+    assert.match(await call("list_threads"), /Unknown command/);
+  } finally {
+    await setStatus("succeeded");
+  }
+
+  const branch = thread.feature.branchName!;
+  await ctx.db.insert(featurePullRequests).values([
+    { featureId: thread.feature.id, repoUrl: "https://github.com/acme/app", branch, number: 7, url: "https://github.com/acme/app/pull/7" },
+    { featureId: thread.feature.id, repoUrl: "https://github.com/acme/docs", branch, number: 3, url: "https://github.com/acme/docs/pull/3" },
+  ]);
+  type Pull = { number: number; state: string; checks: string | null; mergeable: string | null; title: string; thread: boolean; featureId: string };
+  const list = async () => (await (await app.request(`/api/projects/${projectId}/chat/pull-requests`)).json()) as Pull[];
+  const listed = await list();
+  assert.deepEqual(listed.map((p) => [p.number, p.state, p.title, p.thread]).sort(), [[3, "open", "Ship it", true], [7, "open", "Ship it", true]]);
+
+  const github = (merged: number[]) => ({
+    getPullRequest: async (ref: { prNumber: number }) => ({ title: `PR ${ref.prNumber}`, body: null, state: merged.includes(ref.prNumber) ? "closed" : "open", merged: merged.includes(ref.prNumber) }),
+    checks: async () => ({ passed: 1, failed: 1, pending: 0 }) as never,
+    mergeState: async () => ({ state: "conflicted" }) as never,
+  });
+  assert.equal(await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7])), true);
+  const after = await list();
+  assert.deepEqual(after.find((p) => p.number === 7), { ...after.find((p) => p.number === 7), state: "merged", checks: null, title: "PR 7" });
+  assert.deepEqual(after.find((p) => p.number === 3), { ...after.find((p) => p.number === 3), state: "open", checks: "failed", mergeable: "conflicted" });
+  const status = async () => (await ctx.db.select({ status: features.status }).from(features).where(eq(features.id, thread.feature.id)))[0]!.status;
+  assert.notEqual(await status(), "done", "one repository's pull request is still open");
+
+  await ctx.db.update(featurePullRequests).set({ stateCheckedAt: null }).where(eq(featurePullRequests.featureId, thread.feature.id));
+  await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7, 3]));
+  assert.equal(await status(), "done", "a thread whose pull requests all merged on GitHub is finished");
+});
+
+test("the commands serve no run in a project whose chat has not started", { timeout: 120_000 }, async () => {
   const projectId = await project("Tools");
   const call = (token: string, tool = "list_threads") =>
     fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` } });

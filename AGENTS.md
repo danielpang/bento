@@ -968,6 +968,23 @@ unmerged does not hold the finish back. Bento's GitHub credential does
 the merge, so GitHub's own rights do not apply: in multi mode only the
 project's owner or a team owner or admin may ask (`mayMerge`).
 
+A thread opens its own pull request, and the project lists them. Bento
+still does the push (`publishCard` in `orchestrator/publish-card.ts`,
+which the Create PR route calls too), so no GitHub credential enters a
+sandbox. A session's run in a project whose chat has started gets the
+same two variables as the coordinator and one command,
+`open_pull_request`, for its own card; the coordinator has it for any
+thread, and `list_pull_requests`. A refusal (no GitHub connection, no
+commits) is words the agent can act on. `feature_pull_requests` keeps
+what GitHub last said (`state`, `checks`, `mergeable`, `title`), and
+`GET /api/projects/:id/chat/pull-requests` answers from those rows,
+then asks GitHub about the open ones after its transaction commits
+(`refreshProjectPullRequests`, at most every thirty seconds a row) and
+replaces the answer if anything changed. The read is the sync because
+the Mac app's local server receives no webhooks. A session whose pull
+requests all merged on GitHub, with no agent working, is finished by
+that refresh, as a merge from Bento finishes it.
+
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
 A run on a live adapter (Claude Code, pi) reads its prompt from stdin
