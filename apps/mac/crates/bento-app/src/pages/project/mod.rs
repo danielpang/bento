@@ -124,7 +124,7 @@ pub struct PageState {
     /// Files are being dragged over the page.
     pub drop_over: bool,
     pub link_busy: bool,
-    /// The thread open in the drawer.
+    /// The thread shown in place of the thread list.
     pub drawer: Option<String>,
     /// The coordinator's model, picked under the chat's composer.
     pub coordinator_models: rune_kit::ComboboxState,
@@ -221,7 +221,7 @@ pub fn show_pulls(s: &mut State, on: bool) {
     }
 }
 
-/// From a pull request to its thread, in the drawer.
+/// From a pull request to its thread.
 pub fn show_thread(s: &mut State, id: &str) {
     show_pulls(s, false);
     if thread_open(s) != Some(id) {
@@ -259,7 +259,7 @@ pub fn started(s: &mut State, feature: &str) {
     refresh(s);
 }
 
-/// Opens a thread in the drawer on the right, or closes it when it is the one open.
+/// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
 pub fn open_thread(s: &mut State, id: &str) {
     if thread_open(s) == Some(id) {
         return close_thread(s);
@@ -705,10 +705,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
-/// The open thread, in the drawer the board opens a card in.
-pub fn inspector(s: &State, _cx: &mut rune::Cx<State>, t: &crate::theme::Tokens, k: &rune_kit::Kit, layer: &mut Vec<rune::El>) -> Option<rune::El> {
-    thread_open(s).and_then(|id| s.card(id))?;
-    Some(crate::screens::inspector::thread(s, t, k, layer))
+pub fn inspector(_s: &State, _cx: &mut rune::Cx<State>, _t: &crate::theme::Tokens, _k: &rune_kit::Kit, _layer: &mut Vec<rune::El>) -> Option<rune::El> {
+    None
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
 const SIDE_W: f32 = 320.0;
+const THREAD_W: f32 = 440.0;
 
 fn centered(body: El) -> El {
     col().key("project").w_full().h_full().center().gap(10.0).padding(24.0).child(body)
@@ -56,12 +57,16 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         (None, Some(c)) => composer(s, c, true, "What are we working on?", t, k, layer),
         _ => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
     };
+    let open = super::thread_open(s).filter(|id| p.form.is_none() && s.card(id).is_some());
     let side_body = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
+        None if open.is_some() => crate::screens::inspector::thread(s, t, k),
         None if p.pulls_open => pulls(p, t, k),
         None => threads(p, chat, t, k),
     };
-    let mut side = col().key("project-side-column").w(SIDE_W).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
+    // A thread's conversation reads wider than its row.
+    let width = if open.is_some() { THREAD_W } else { SIDE_W };
+    let mut side = col().key("project-side-column").w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
     if p.drop_over || p.files_busy {
         let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
         side = side.child(banner("project-drop", note(text, t), t));
@@ -81,9 +86,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         side = side.child(banner("project-link", body, t));
     }
     side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full());
-    // A narrow window gives an open thread the room the list took.
-    let squeezed = s.narrow() && super::thread_open(s).is_some();
-    let page = row()
+    row()
         .key("project")
         .w_full()
         .h_full()
@@ -92,8 +95,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
             super::upload(s, paths.to_vec());
         })
         .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over)
-        .child(col().key("project-chat").grow(1.0).shrink().min_w(0.0).h_full().child(main));
-    if squeezed { page } else { page.child(side) }
+        .child(col().key("project-chat").grow(1.0).shrink().min_w(0.0).h_full().child(main))
+        .child(side)
 }
 
 /// Under the chat's composer: the coordinator's harness, and its model to switch.
@@ -506,7 +509,7 @@ fn thread_row(x: &ChatThread, open: bool, now: i64, t: &Tokens) -> El {
         .gap(4.0)
         .role("button")
         .label(x.title.clone())
-        .help(if open { "Close this thread" } else { "Open this thread" })
+        .help("Open this thread")
         .focusable(true)
         .pressable(t)
         .on_press(move |s: &mut State| super::open_thread(s, &id))
