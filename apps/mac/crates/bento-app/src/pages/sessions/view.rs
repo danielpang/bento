@@ -391,7 +391,7 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         .key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
     if let Some(line) = agent_line(o, t) {
-        c = c.child(line);
+        c = c.child(row().w_full().center().child(line));
     }
     if let Some(p) = &o.problem {
         c = c.child(label(p.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).key("session-problem"));
