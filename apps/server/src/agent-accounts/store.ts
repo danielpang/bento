@@ -20,7 +20,7 @@ export function accountProviderForKey(key: string): AccountProvider | null {
 export function personalProvider(cli: string, model: string): AccountProvider | null {
   if (cli === "claude-code" && !model.includes("/")) return "anthropic";
   if (cli === "codex" && !model.includes("/")) return "openai-codex";
-  if (cli === "opencode" && model.startsWith("opencode-go/")) return "opencode";
+  if ((cli === "opencode" || cli === "pi" || cli === "dsh") && model.startsWith("opencode-go/")) return "opencode";
   if (cli === "pi" && model.startsWith("anthropic/")) return "anthropic";
   if (cli === "pi" && (model.startsWith("openai-codex/") || model.startsWith("openai/"))) return "openai-codex";
   return null;

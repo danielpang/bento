@@ -335,7 +335,7 @@ test("dsh builds its headless command and isolated environment", () => {
     cwd: "/workspace",
   };
   assert.deepEqual(dshAdapter.buildCommand(input), ["dsh", "--profile", "headless", "Implement the card"]);
-  assert.deepEqual(dshAdapter.optionalEnv, ["DEEPSEEK_BASE_URL"]);
+  assert.deepEqual(dshAdapter.optionalEnv, ["DEEPSEEK_BASE_URL", "OPENCODE_API_KEY"]);
   assert.deepEqual(dshAdapter.env?.(input), {
     DSH_MODEL: "deepseek-v4-pro",
     DSH_TOOLS_MODE: "native",
@@ -1347,12 +1347,12 @@ const PROXY = "https://bento.example/api/model-proxy";
 test("the adapters that can send their keys through the model proxy say which", () => {
   assert.deepEqual(claudeCodeAdapter.modelProxy?.keys, ["ANTHROPIC_API_KEY"]);
   assert.deepEqual(codexAdapter.modelProxy?.keys, ["OPENAI_API_KEY", "OPENROUTER_API_KEY", "AI_GATEWAY_API_KEY"]);
-  assert.deepEqual(dshAdapter.modelProxy?.keys, ["DEEPSEEK_API_KEY"]);
+  assert.deepEqual(dshAdapter.modelProxy?.keys, ["DEEPSEEK_API_KEY", "OPENCODE_API_KEY"]);
   assert.deepEqual(antigravityAdapter.modelProxy?.keys, ["GEMINI_API_KEY"]);
   assert.deepEqual(poolAdapter.modelProxy?.keys, ["POOLSIDE_API_KEY"]);
-  const shared = ["AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
+  const shared = ["AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENROUTER_API_KEY"];
   assert.deepEqual([...(piAdapter.modelProxy?.keys ?? [])].sort(), shared);
-  assert.deepEqual([...(opencodeAdapter.modelProxy?.keys ?? [])].sort(), [...shared, "OPENCODE_API_KEY"].sort());
+  assert.deepEqual([...(opencodeAdapter.modelProxy?.keys ?? [])].sort(), shared);
   assert.equal(piAdapter.modelProxy?.homeFile, true, "pi's addresses travel in a file in its home");
   for (const adapter of [cursorAdapter, fxAdapter, museAdapter, fakeAdapter]) assert.equal(adapter.modelProxy, undefined, adapter.cli);
   for (const adapter of [claudeCodeAdapter, codexAdapter, dshAdapter, antigravityAdapter, poolAdapter, piAdapter, opencodeAdapter]) {
@@ -1468,4 +1468,52 @@ test("opencode on an opencode-go/ model needs an OpenCode key and points Go at t
   const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!) as { provider: Record<string, { options: Record<string, string> }> };
   assert.deepEqual(config.provider["opencode-go"], { options: { baseURL: `${proxied}/v1` } });
   assert.ok(!env.OPENCODE_CONFIG_CONTENT!.includes("bmg_token"), "the key stays in the environment");
+});
+
+test("pi on an opencode-go/ model needs an OpenCode key and reaches Go through the proxy", () => {
+  assert.deepEqual(piAdapter.requiredEnvFor?.("opencode-go/kimi-k3"), ["OPENCODE_API_KEY"]);
+  const proxied = "https://bento.test/api/model-proxy/opencode-go";
+  const files = piAdapter.files!({
+    prompt: "p", model: "opencode-go/kimi-k3", cwd: "/w",
+    credentials: { OPENCODE_API_KEY: "bmg_token", OPENCODE_GO_BASE_URL: proxied },
+  });
+  const models = files.find((file) => file.path.endsWith("models.json"))!;
+  assert.deepEqual(JSON.parse(models.content).providers["opencode-go"], { baseUrl: proxied });
+  assert.ok(!models.content.includes("bmg_token"), "the key stays in the environment");
+  assert.deepEqual(piAdapter.buildCommand({ prompt: "p", model: "opencode-go/kimi-k3", cwd: "/w" }).slice(4, 6), ["--model", "opencode-go/kimi-k3"]);
+});
+
+test("pi on an OpenCode Go login gets the run token for opencode-go in its own home", () => {
+  const files = piAdapter.files!({
+    prompt: "p", model: "opencode-go/kimi-k3", cwd: "/w",
+    credentials: {
+      BENTO_PERSONAL_PROVIDER: "opencode", BENTO_PI_HOME: "/tmp/bento-pi-x",
+      BENTO_PERSONAL_BASE_URL: "https://bento.test/api/model-proxy/subscription-opencode",
+      BENTO_PERSONAL_RUN_TOKEN: "bmg_token",
+    },
+  });
+  const models = files.find((file) => file.path === "/tmp/bento-pi-x/models.json")!;
+  assert.deepEqual(JSON.parse(models.content).providers["opencode-go"], {
+    baseUrl: "https://bento.test/api/model-proxy/subscription-opencode", apiKey: "bmg_token",
+  });
+});
+
+test("dsh on an opencode-go/ model declares a Go route with the run's model", () => {
+  const input = {
+    prompt: "p", model: "opencode-go/kimi-k3", cwd: "/w",
+    credentials: { OPENCODE_API_KEY: "bmg_token", OPENCODE_GO_BASE_URL: "https://bento.test/api/model-proxy/opencode-go" },
+  };
+  assert.deepEqual(dshAdapter.requiredEnvFor?.("opencode-go/kimi-k3"), ["OPENCODE_API_KEY"]);
+  assert.deepEqual(dshAdapter.requiredEnvFor?.("deepseek-v4-pro"), ["DEEPSEEK_API_KEY"]);
+  assert.equal(dshAdapter.env!(input).DSH_MODEL, "kimi-k3");
+  const [patch] = dshAdapter.files!(input);
+  assert.equal(patch!.path, "/tmp/bento/dsh-opencode-go.patch.yml");
+  assert.match(patch!.content, /provider: opencode-go\n {4}model: "kimi-k3"/);
+  assert.match(patch!.content, /apiKeyEnv: OPENCODE_API_KEY/);
+  assert.match(patch!.content, /baseURL: "https:\/\/bento\.test\/api\/model-proxy\/opencode-go"/);
+  assert.match(patch!.content, /x-opencode-session: "ses_[0-9a-z]+"/);
+  assert.ok(!patch!.content.includes("bmg_token"));
+  assert.deepEqual(dshAdapter.buildCommand(input).slice(0, 5), ["dsh", "--profile", "headless", "--patch", patch!.path]);
+  const direct = dshAdapter.files!({ ...input, credentials: { OPENCODE_API_KEY: "oc_sk" } })[0]!;
+  assert.match(direct.content, /baseURL: "https:\/\/opencode\.ai\/inference\/go\/openai\/v1"/);
 });

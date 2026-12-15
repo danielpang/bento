@@ -193,7 +193,7 @@ export const MODEL_GUIDANCE: readonly ModelGuidance[] = [
     label: "pi",
     defaultModel: "anthropic/claude-sonnet-5",
     format:
-      "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request.",
+      "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan.",
     examples: ["anthropic/claude-sonnet-5", "openrouter/z-ai/glm-4.6", "vercel/moonshotai/kimi-k3"],
     binary: "pi",
     installUrl: "https://github.com/earendil-works/pi",
@@ -214,7 +214,7 @@ export const MODEL_GUIDANCE: readonly ModelGuidance[] = [
     cli: "dsh",
     label: "DeepSeek Harness",
     defaultModel: "deepseek-v4-pro",
-    format: "A bare DeepSeek model id, without a provider prefix, or ollama/ followed by a model Ollama serves.",
+    format: "A bare DeepSeek model id, without a provider prefix, opencode-go/ followed by a model on your OpenCode Go plan, or ollama/ followed by a model Ollama serves.",
     examples: ["deepseek-v4-pro", "deepseek-v4-flash"],
     bareModelId: true,
     binary: "dsh",

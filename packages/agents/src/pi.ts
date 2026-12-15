@@ -16,6 +16,7 @@ const PI_PROVIDERS: Readonly<Record<string, { id: string; suffix?: (model: strin
   AI_GATEWAY_API_KEY: { id: "vercel-ai-gateway" },
   GEMINI_API_KEY: { id: "google", suffix: () => "/v1beta" },
   DEEPSEEK_API_KEY: { id: "deepseek" },
+  OPENCODE_API_KEY: { id: "opencode-go" },
 };
 
 /**
@@ -34,6 +35,7 @@ export const piAdapter: AgentAdapter = {
     "AI_GATEWAY_API_KEY",
     "GEMINI_API_KEY",
     "DEEPSEEK_API_KEY",
+    "OPENCODE_API_KEY",
   ],
   configPaths: [".pi"],
   /**
@@ -50,8 +52,8 @@ export const piAdapter: AgentAdapter = {
     const home = input.credentials?.BENTO_PI_HOME;
     if (personal && home) {
       const base = input.credentials!.BENTO_PERSONAL_BASE_URL!;
-      providers[personal === "anthropic" ? "anthropic" : "openai-codex"] = {
-        baseUrl: personal === "anthropic" ? base : `${base}/codex/responses`,
+      providers[personal === "anthropic" ? "anthropic" : personal === "opencode" ? "opencode-go" : "openai-codex"] = {
+        baseUrl: personal === "openai-codex" ? `${base}/codex/responses` : base,
         apiKey: input.credentials!.BENTO_PERSONAL_RUN_TOKEN!,
       };
       return [...files.map((file) => ({ ...file, path: file.path.replace("~/.pi/agent", home) })),
@@ -239,7 +241,8 @@ function assistantText(message: PiMessage | undefined): string {
 
 /**
  * Base URL shapes per provider (pi 1.4.0): origin for Anthropic, DeepSeek and
- * AI Gateway, /v1 for OpenAI, /v1beta for Google. OpenRouter is /api for
+ * AI Gateway, /v1 for OpenAI, /v1beta for Google. OpenCode Go's one base URL
+ * serves every API through the proxy's rewrites (pi 1.10.0). OpenRouter is /api for
  * anthropic/ models and /api/v1 otherwise, so the run's model decides.
  */
 function piProviderBaseUrls(input: BuildCommandInput): Record<string, { baseUrl: string }> {

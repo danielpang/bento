@@ -91,10 +91,13 @@ test("OpenCode device login polls the Console as the opencode CLI and keeps its 
   await assert.rejects(refreshLogin("opencode", "secret", async () => Response.json({ error: "invalid_grant" }, { status: 400 })), (e: Error & { permanent?: boolean }) => e.permanent === true);
 });
 
-test("OpenCode Go runs on opencode spend the OpenCode login, and nothing else does", () => {
+test("OpenCode Go runs on opencode, pi and dsh spend the OpenCode login, and nothing else does", () => {
   assert.equal(personalProvider("opencode", "opencode-go/kimi-k3"), "opencode");
+  assert.equal(personalProvider("pi", "opencode-go/kimi-k3"), "opencode");
+  assert.equal(personalProvider("dsh", "opencode-go/kimi-k3"), "opencode");
+  assert.equal(personalProvider("dsh", "deepseek-v4-pro"), null);
+  assert.equal(personalProvider("codex", "opencode-go/kimi-k3"), null);
   assert.equal(personalProvider("opencode", "opencode/kimi-k3"), null, "Zen pay as you go is not the Go plan");
   assert.equal(personalProvider("opencode", "anthropic/claude-sonnet-5"), null);
-  assert.equal(personalProvider("pi", "opencode-go/kimi-k3"), null);
   assert.equal(subscriptionRunToken("bmg_opaque", "opencode"), "bmg_opaque");
 });

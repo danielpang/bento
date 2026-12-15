@@ -31,10 +31,10 @@ pub const TOOLS: [(&str, &str, &str, &str); 11] = [
         "pi",
         "pi",
         "anthropic/claude-sonnet-5",
-        "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request.",
+        "provider/model, optionally with :thinking. Prefix with openrouter/ for OpenRouter, or vercel/ for Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan.",
     ),
     ("pool", "Poolside (pool)", "poolside/laguna-s-2.1", "A model id served by Poolside Platform, vendor prefix included. Route through OpenRouter instead by choosing pi or opencode as the tool."),
-    ("dsh", "DeepSeek Harness", "deepseek-v4-pro", "A bare DeepSeek model id, without a provider prefix, or ollama/ followed by a model Ollama serves."),
+    ("dsh", "DeepSeek Harness", "deepseek-v4-pro", "A bare DeepSeek model id, without a provider prefix, opencode-go/ followed by a model on your OpenCode Go plan, or ollama/ followed by a model Ollama serves."),
     (
         "antigravity",
         "Antigravity CLI",
@@ -67,9 +67,9 @@ pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
         "codex" => &["openai", "openrouter", "vercel"],
         "cursor" => &["anthropic", "openai", "google", "xai", "cursor"],
         "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
-        "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel"],
+        "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go"],
         "pool" => &["poolside"],
-        "dsh" => &["deepseek", "ollama"],
+        "dsh" => &["deepseek", "opencode-go", "ollama"],
         "antigravity" => &["antigravity"],
         "muse" => &["meta"],
         "fx" => &["vercel"],
@@ -135,6 +135,7 @@ pub fn model_string(cli: &str, provider: &str, model: &str) -> String {
     }
     match provider {
         "ollama" => format!("ollama/{model}"),
+        "opencode-go" => format!("opencode-go/{model}"),
         "vercel" if cli != "fx" => format!("vercel/{model}"),
         _ => model.to_owned(),
     }

@@ -85,6 +85,11 @@ const opencodeGoRoute = (segment: string): ModelProxyRoute => ({
     { method: "POST", path: "/v1/models/{id}:streamGenerateContent" },
     { method: "GET", path: "/v1/models" },
     { method: "GET", path: "/v1/usage" },
+    // pi and dsh take one base URL for every API and add no /v1 to OpenAI's or Google's paths.
+    { method: "POST", path: "/chat/completions" },
+    { method: "POST", path: "/responses" },
+    { method: "POST", path: "/models/{id}:generateContent" },
+    { method: "POST", path: "/models/{id}:streamGenerateContent" },
   ],
   rewrites: [
     ["/v1/chat/completions", "/openai/v1/chat/completions"],
@@ -92,6 +97,9 @@ const opencodeGoRoute = (segment: string): ModelProxyRoute => ({
     ["/v1/messages", "/anthropic/v1/messages"],
     ["/v1/interactions", "/google/v1beta/interactions"],
     ["/v1/models/", "/google/v1beta/models/"],
+    ["/chat/completions", "/openai/v1/chat/completions"],
+    ["/responses", "/openai/v1/responses"],
+    ["/models/", "/google/v1beta/models/"],
   ],
 });
 

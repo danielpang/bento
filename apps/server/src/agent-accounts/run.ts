@@ -43,7 +43,7 @@ export async function proxyPersonalAccount(ctx: AppContext, input: {
     env.BENTO_PERSONAL_BASE_URL = url;
     env.BENTO_PERSONAL_RUN_TOKEN = token;
   } else if (input.account.provider === "opencode") {
-    // The opencode adapter points its opencode-go provider at this address.
+    // opencode and dsh point their OpenCode Go route at this address.
     env.OPENCODE_API_KEY = token;
     env.OPENCODE_GO_BASE_URL = url;
   } else if (input.account.provider === "anthropic") {

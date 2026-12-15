@@ -149,9 +149,9 @@ const BY_CLI: Record<string, readonly string[]> = {
   codex: ["openai", "openrouter", "vercel"],
   cursor: ["anthropic", "openai", "google", "xai", "cursor"],
   opencode: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
-  pi: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel"],
+  pi: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go"],
   pool: ["poolside"],
-  dsh: ["deepseek", "ollama"],
+  dsh: ["deepseek", "opencode-go", "ollama"],
   // Its own provider: Antigravity's slugs are not Gemini API ids. See
   // model-catalog.manual.ts.
   antigravity: ["antigravity"],
@@ -216,6 +216,7 @@ export function modelStringFor(cli: string, providerId: string, modelId: string)
   if (cli === "opencode" || cli === "pi") return `${providerId}/${modelId}`;
   // Bento's prefix. The adapter strips it before the CLI sees the id.
   if (providerId === "ollama") return `ollama/${modelId}`;
+  if (providerId === "opencode-go") return `opencode-go/${modelId}`;
   if (providerId === "openrouter") return modelId;
   // Codex reads a bare slash as OpenRouter, so the picker writes vercel/ and
   // the adapter strips it. fx stores the slug alone.
@@ -268,7 +269,7 @@ export function providerForProfile(cli: string, model: string): CatalogProvider 
     const prefix = model.slice(0, slash);
     const named = allowed.find((p) => p.id === prefix);
     // ollama/ is Bento's prefix on every tool that reaches Ollama.
-    if (named && (namesItsProvider(cli) || prefix === "openrouter" || prefix === "ollama" || prefix === "vercel")) {
+    if (named && (namesItsProvider(cli) || prefix === "openrouter" || prefix === "ollama" || prefix === "vercel" || prefix === "opencode-go")) {
       return named;
     }
     // A slash on Codex selects OpenRouter. The adapter sets
@@ -357,6 +358,7 @@ export function checkAgentPairing(cli: string, model: string): AgentPairing {
   // it typeable.
   const prefix = model.split("/", 1)[0];
   if (guidance?.bareModelId && model.includes("/") && !routesToOllama(cli, model)
+    && !(cli === "dsh" && prefix === "opencode-go")
     && MODEL_CATALOG.some((provider) => provider.id === prefix)) {
     const example = guidance.examples[0] ?? guidance.defaultModel;
     return {
