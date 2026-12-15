@@ -294,6 +294,26 @@ pub fn provider_keys(s: &State, t: &Tokens, k: &Kit) -> El {
     agents::keys(s, t, k)
 }
 
+/// The subscriptions panel from Agents, embedded in the walkthrough beside the keys.
+pub fn subscriptions(s: &State, t: &Tokens, k: &Kit) -> El {
+    connections::view(s, t, k)
+}
+
+/// Reads the subscriptions again, unless a sign in is under way.
+pub fn load_subscriptions(s: &mut State) {
+    if s.settings.agents.connections.login.is_none() {
+        connections::enter(s);
+    }
+}
+
+/// Connected subscriptions that need no reconnect, once read.
+pub fn connected_subscriptions(s: &State) -> Option<usize> {
+    match &s.settings.agents.connections.accounts {
+        Load::Ready(a) => Some(a.iter().filter(|x| !x.reconnect_required).count()),
+        _ => None,
+    }
+}
+
 /// Opens on `section` the next time the page shows.
 pub fn show_section(s: &mut State, section: Section) {
     s.settings.section = section;

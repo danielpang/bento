@@ -233,6 +233,7 @@ pub fn poll(s: &mut State) -> bool {
 fn read(s: &mut State) {
     s.onboarding.read_for = s.project.clone();
     settings::load_keys(s);
+    settings::load_subscriptions(s);
     let project = s.project.clone();
     s.conn.spawn(move |c| {
         let profiles: Option<Vec<AgentProfile>> = c.profiles().ok();
@@ -270,7 +271,7 @@ pub fn missing(s: &State) -> Vec<&'static str> {
     if s.projects.is_empty() || f.repos == Some(0) {
         out.push("a repository to work in");
     }
-    if has_key(s) == Some(false) && f.subscriptions == Some(0) {
+    if has_key(s) == Some(false) && subscriptions(s) == Some(0) {
         out.push("a model provider key or a connected subscription to run on");
     }
     out
@@ -337,6 +338,20 @@ struct Entry {
     hint: Option<&'static str>,
 }
 
+/// The settings panel's list once read, since a sign in from the step updates it.
+fn subscriptions(s: &State) -> Option<usize> {
+    settings::connected_subscriptions(s).or(s.onboarding.facts.subscriptions)
+}
+
+/// A key or a subscription is enough to run on.
+fn has_provider(s: &State) -> Option<bool> {
+    match (has_key(s), subscriptions(s)) {
+        (Some(true), _) | (_, Some(1..)) => Some(true),
+        (Some(false), Some(0)) => Some(false),
+        _ => None,
+    }
+}
+
 fn has_key(s: &State) -> Option<bool> {
     match &s.settings.agents.secrets {
         settings::Load::Ready(list) => Some(list.iter().any(|x| settings::PROVIDER_API_KEYS.contains(&x.name.as_str()))),
@@ -380,10 +395,10 @@ fn entries(s: &State) -> [Entry; 5] {
         Entry {
             step: Step::Providers,
             title: "Add a model provider",
-            done: Done::known(has_key(s)),
-            body: "Agents run on a model provider's API, billed to your own key. Save a key for at least one provider before you set up agents: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
+            done: Done::known(has_provider(s)),
+            body: "Agents run on a model provider. Connect a subscription you already pay for (Claude, ChatGPT, or OpenCode Go), or save an API key for at least one provider: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
             action: None,
-            hint: Some("Keys are stored encrypted and never shown again. You can change them later under Agents."),
+            hint: Some("Keys are stored encrypted and never shown again. A subscription is yours alone: only runs you start use it. You can change both later under Agents."),
         },
         Entry {
             step: Step::Agents,
@@ -489,7 +504,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(row().child(action.key("onboarding-action")));
     }
     if current.step == Step::Providers {
-        body = body.child(settings::provider_keys(s, t, k));
+        body = body.child(settings::subscriptions(s, t, k)).child(settings::provider_keys(s, t, k));
     }
     if let Some(hint) = current.hint {
         body = body.child(label(hint, 12.0, 400.0, t.faint).wrap());
@@ -714,6 +729,7 @@ pub const SCENES: &[Scene] = &[
     ("onboarding/providers", |s| {
         with_project(s);
         s.onboarding.step = Step::Providers;
+        s.settings.agents.connections.accounts = settings::Load::Ready(Vec::new());
     }),
     ("onboarding/agents", |s| {
         with_project(s);
@@ -788,6 +804,8 @@ mod tests {
         assert_eq!(done[1], Done::Unknown);
         assert_eq!(done[2], Done::Unknown);
         s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+        assert_eq!(entries(&s)[2].done, Done::Unknown, "no key, subscriptions unread");
+        s.onboarding.facts.subscriptions = Some(0);
         assert_eq!(entries(&s)[2].done, Done::No);
     }
 
@@ -817,6 +835,13 @@ mod tests {
         // A subscription is enough to run on.
         s.onboarding.facts.subscriptions = Some(1);
         assert!(missing(&s).is_empty());
+        assert_eq!(has_provider(&s), Some(true), "a subscription completes the provider step");
+        // A sign in from the step counts before the facts are read again.
+        s.onboarding.facts.subscriptions = Some(0);
+        s.settings.agents.connections.accounts = settings::Load::Ready(Vec::new());
+        assert_eq!(has_provider(&s), Some(false));
+        s.settings.agents.connections.accounts = settings::Load::Loading;
+        s.onboarding.facts.subscriptions = Some(1);
         s.onboarding.facts.repos = Some(0);
         assert_eq!(missing(&s), ["a repository to work in"]);
         // Unread is not missing.

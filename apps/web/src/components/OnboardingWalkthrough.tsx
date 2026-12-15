@@ -3,6 +3,7 @@ import type { BentoClient } from "@bento/api-client";
 import { ONBOARDING_REENABLE_NOTE, onboardingMissing, onboardingWarning } from "../onboarding.js";
 import { hasProviderKey } from "../provider-tabs.js";
 import { ProviderKeysCard } from "./Credentials.js";
+import { PersonalAgentAccounts } from "./PersonalAgentAccounts.js";
 import { Modal } from "./Modal.js";
 import { OnboardingSkipWarning } from "./OnboardingSkipWarning.js";
 import { useToast } from "./Toasts.js";
@@ -183,11 +184,16 @@ export function OnboardingWalkthrough({
     {
       id: "providers",
       title: "Add a model provider",
-      done: hasKey,
-      body: "Agents run on a model provider's API, billed to your own key. Save a key for at least one provider before you set up agents: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
+      done: hasKey === true || (subscriptions ?? 0) > 0 ? true : hasKey,
+      body: "Agents run on a model provider. Connect a subscription you already pay for (Claude, ChatGPT, or OpenCode Go), or save an API key for at least one provider: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
       action: null,
-      content: <ProviderKeysCard client={client} onSecrets={onSecrets} />,
-      hint: "Keys are stored encrypted and never shown again. You can change them later under Agents.",
+      content: (
+        <>
+          <PersonalAgentAccounts client={client} compact onAccounts={setSubscriptions} />
+          <ProviderKeysCard client={client} onSecrets={onSecrets} />
+        </>
+      ),
+      hint: "Keys are stored encrypted and never shown again. A subscription is yours alone: only runs you start use it. You can change both later under Agents.",
     },
     {
       id: "agents",

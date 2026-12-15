@@ -7,12 +7,25 @@ type Login = Awaited<ReturnType<BentoClient["connectAgentAccount"]>> & { provide
 
 const ACCOUNT_NAMES: Record<Provider, string> = { anthropic: "Claude", "openai-codex": "ChatGPT", opencode: "OpenCode" };
 
-export function PersonalAgentAccounts({ client }: { client: BentoClient }) {
+export function PersonalAgentAccounts({
+  client,
+  compact = false,
+  onAccounts,
+}: {
+  client: BentoClient;
+  /** Leaves out the explanation, for the onboarding step that gives its own. */
+  compact?: boolean;
+  /** Called with the number of connections that need no reconnect, after each read. */
+  onAccounts?: (connected: number) => void;
+}) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (accounts) onAccounts?.(accounts.filter((account) => !account.reconnectRequired).length);
+  }, [accounts, onAccounts]);
   const refresh = async () => setAccounts((await client.listAgentAccounts()).accounts);
   useEffect(() => { let active = true; void client.listAgentAccounts().then((r) => { if (active) setAccounts(r.accounts); }).catch(() => { if (active) setError("Could not load your account connections."); }); return () => { active = false; }; }, [client]);
 
@@ -42,8 +55,8 @@ export function PersonalAgentAccounts({ client }: { client: BentoClient }) {
   }
   return <section className="section settings-card">
     <h3 className="settings-title">Personal subscriptions</h3>
-    <p className="muted">Connect your own Claude, ChatGPT, or OpenCode account for Claude Code, Codex, Pi, and opencode. Only runs you start use these connections. Your team cannot use your login. Background stages, swarms, and remote runners keep using their existing credentials.</p>
-    <p className="muted">Connected subscriptions take priority for matching models. Custom provider URLs keep using their API keys. Disconnect to return to API keys. Usage remains subject to your subscription limits.</p>
+    {!compact && <p className="muted">Connect your own Claude, ChatGPT, or OpenCode account for Claude Code, Codex, Pi, and opencode. Only runs you start use these connections. Your team cannot use your login. Background stages, swarms, and remote runners keep using their existing credentials.</p>}
+    {!compact && <p className="muted">Connected subscriptions take priority for matching models. Custom provider URLs keep using their API keys. Disconnect to return to API keys. Usage remains subject to your subscription limits.</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {accounts === null ? <p className="muted">{error ? "Account connection status is unavailable." : "Loading personal connections…"}{error && <button className="btn" type="button" disabled={busy} onClick={() => void act(refresh)}>Retry</button>}</p> : ([
       { provider: "anthropic" as const, name: "Claude", tools: "Claude Code and Pi with Anthropic models" },
