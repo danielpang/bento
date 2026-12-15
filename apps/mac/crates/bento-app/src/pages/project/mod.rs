@@ -53,18 +53,6 @@ impl Pick {
     }
 }
 
-/// How the chat draws a thread its coordinator started.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum StartedStyle {
-    /// A card per thread: its state, title and agent.
-    #[default]
-    Card,
-    /// One quiet line per thread.
-    Chip,
-    /// One card for every thread a turn started.
-    Group,
-}
-
 /// How the server opens the chat's line for a thread it started (`THREAD_STARTED_PREFIX`).
 pub const THREAD_STARTED: &str = "Started a thread: ";
 
@@ -141,8 +129,6 @@ pub struct PageState {
     pub link_busy: bool,
     /// The thread shown in place of the thread list.
     pub drawer: Option<String>,
-    /// How a thread the coordinator started is drawn in the chat.
-    pub started_style: StartedStyle,
     /// The coordinator's model, picked under the chat's composer.
     pub coordinator_models: rune_kit::ComboboxState,
     pub switching: bool,

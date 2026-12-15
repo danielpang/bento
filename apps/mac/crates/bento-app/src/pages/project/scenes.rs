@@ -3,7 +3,7 @@
 use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
 use serde_json::json;
 
-use super::{Form, StartedStyle};
+use super::Form;
 use crate::data;
 use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
@@ -111,6 +111,21 @@ fn base(s: &mut State, started: bool) {
 }
 
 /// "Retry failed webhook deliveries" open in the drawer, as a click on its row leaves it.
+/// The chat as it reads when the coordinator's turn started a single thread.
+fn one_thread(s: &mut State) {
+    let Some(o) = s.chat.page.open.as_mut() else { return };
+    let entries = data::entries(&[
+        AgentEvent::Message { role: MessageRole::User, text: "Failed webhook deliveries are dropped. Can someone fix that?".into() },
+        AgentEvent::Tool { name: "Grep".into(), phase: ToolPhase::Start, detail: None, raw: None },
+        AgentEvent::Tool { name: "Bash".into(), phase: ToolPhase::Start, detail: None, raw: None },
+        AgentEvent::Message { role: MessageRole::System, text: "Started a thread: Retry failed webhook deliveries".into() },
+        AgentEvent::Message { role: MessageRole::Assistant, text: "Deliveries are sent once and a failure is only logged. I started a thread to retry them with backoff, and I will tell you when it has a pull request.".into() },
+    ]);
+    if let Some(b) = o.transcript.blocks.first_mut() {
+        b.entries = entries;
+    }
+}
+
 fn open_thread(s: &mut State) {
     let card = crate::model::Card {
         id: "t2".into(),
@@ -169,18 +184,14 @@ pub const SCENES: &[Scene] = &[
         base(s, true);
         s.chat.closed_open = true;
     }),
-    ("project/started-card", |s| base(s, true)),
-    ("project/started-open", |s| {
+    ("project/started-one", |s| {
         base(s, true);
+        one_thread(s);
+    }),
+    ("project/started-one-open", |s| {
+        base(s, true);
+        one_thread(s);
         open_thread(s);
-    }),
-    ("project/started-chip", |s| {
-        base(s, true);
-        s.chat.started_style = StartedStyle::Chip;
-    }),
-    ("project/started-group", |s| {
-        base(s, true);
-        s.chat.started_style = StartedStyle::Group;
     }),
     ("project/thread", |s| {
         base(s, true);
