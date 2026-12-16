@@ -15,6 +15,16 @@ use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mix, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    pane(s, t, k, Some(layer), None)
+}
+
+/// A project's thread in place of the thread list: the card drawer without the board's lane
+/// actions, since a thread has no stage, and with a way back to the list.
+pub fn thread(s: &State, t: &Tokens, k: &Kit) -> El {
+    pane(s, t, k, None, Some(crate::pages::project::close_thread))
+}
+
+fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Option<fn(&mut State)>) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
@@ -30,19 +40,19 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if c.stageless {
         place = place.child(no_stage_chip(t));
     }
+    let mut title = row().gap(10.0).center_y();
+    if let Some(back) = back {
+        title = title.child(icons::button(&icons::BACK, "Back to threads").on_press(back).build(k).key("thread-back"));
+    }
+    title = title.child(orb(material, flow, 18.0)).child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink());
+    if back.is_none() {
+        title = title.child(spacer()).child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close"));
+    }
     let mut head = col()
         .key("inspector-head")
         .w_full()
         .gap(10.0)
-        .child(
-            row()
-                .gap(10.0)
-                .center_y()
-                .child(orb(material, flow, 18.0))
-                .child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink())
-                .child(spacer())
-                .child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close")),
-        )
+        .child(title)
         .child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
         head = head.child(label(c.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_h(120.0).key("description"));
@@ -50,7 +60,9 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
     }
-    head = head.child(card::actions(s, c, t, k, layer));
+    if let Some(layer) = layer {
+        head = head.child(card::actions(s, c, t, k, layer));
+    }
     let conversation = s.review.of(&c.id).is_none_or(|r| r.tab == Tab::Conversation);
     let mut pane = col()
         .key("inspector")
@@ -130,6 +142,12 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
     let running = matches!(b.status, RunStatus::Queued | RunStatus::Starting | RunStatus::Running);
     let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
     for (n, e) in b.entries.iter().enumerate() {
+        if let Some(started) = crate::pages::project::started_thread(s, &b.entries, n, t) {
+            if let Some(el) = started {
+                c = c.child(el.key(format!("started-{scope}-{i}-{n}")));
+            }
+            continue;
+        }
         c = c.child(match e {
             Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t, k),
             other => entry(other, &n.to_string(), t, k),

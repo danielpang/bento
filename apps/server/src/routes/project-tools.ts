@@ -8,6 +8,7 @@ import {
   PROJECT_MEMORY_MAX,
   PROJECT_SUMMARY_MAX,
   THREAD_BRIEF_MAX,
+  THREAD_STARTED_PREFIX,
   THREAD_TITLE_MAX,
   memoryVersion,
   rememberNote,
@@ -21,6 +22,7 @@ import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
 import { publishCard } from "../orchestrator/publish-card.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { appendRunEvent } from "../orchestrator/transcript.js";
 import { requestRunAbort, requestRunInterrupt } from "../orchestrator/run-ownership.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 
@@ -162,6 +164,8 @@ export function projectToolRoutes(ctx: AppContext) {
         if (brief.length > THREAD_BRIEF_MAX) return say(`Nothing was started: briefs are at most ${THREAD_BRIEF_MAX} characters.`);
         const started = await startThread(ctx, { coordinator, callerRun: run, title, brief, agent: arg("agent") || undefined });
         if (!started.ok) return say(`Nothing was started: ${started.reason}`);
+        // The consoles draw this line as a link to the thread.
+        await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: `${THREAD_STARTED_PREFIX}${started.feature.title}` }).catch(() => {});
         return say(
           [
             `Started thread ${started.feature.id}: ${started.feature.title}`,

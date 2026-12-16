@@ -453,6 +453,13 @@ test("pi resumes by session id", () => {
   assert.equal(argv[argv.indexOf("--session") + 1], "0f8c1d2e-aaaa-bbbb-cccc-1234567890ab");
 });
 
+test("pi: the prompt and tool results it echoes are not the agent's words", () => {
+  for (const role of ["user", "toolResult"]) {
+    const line = JSON.stringify({ type: "message_end", message: { role, content: [{ type: "text", text: "You are the coordinator." }] } });
+    assert.equal(piAdapter.parseEvent(line), null);
+  }
+});
+
 test("pi parses its session header, messages, and tools", () => {
   const header = piAdapter.parseEvent(
     '{"type":"session","version":3,"id":"0f8c1d2e-aaaa","timestamp":"2026-07-27T10:00:00Z","cwd":"/workspace"}',

@@ -144,6 +144,8 @@ export const piAdapter: AgentAdapter = {
 
       /** Only message_end is persisted; message_update fires per token. */
       case "message_end": {
+        // pi also ends the prompt and every tool result with message_end.
+        if (parsed.message?.role && parsed.message.role !== "assistant") return null;
         const text = assistantText(parsed.message);
         if (!text) return null;
         return { type: "message", role: "assistant", text, raw: parsed };

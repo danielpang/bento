@@ -221,6 +221,11 @@ fn agent_chip(cli: &str, t: &Tokens) -> El {
 }
 
 pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
+    session_with(s, o, None, t, k)
+}
+
+/// `agent` takes the place of the line naming the agent under the composer.
+pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, t: &Tokens, k: &Kit) -> El {
     // The project's chat is named for its project, and is never closed.
     let chat = s.screen == Screen::Project;
     let title = match s.project_name().filter(|_| chat) {
@@ -304,7 +309,7 @@ pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
-        pane = pane.child(composer_bar(o, t, k));
+        pane = pane.child(composer_bar(o, agent_picker, t, k));
     }
     pane
 }
@@ -349,7 +354,7 @@ fn agent_line(o: &Open, t: &Tokens) -> Option<El> {
     Some(row().key("session-hint").gap(6.0).center_y().child(mark).child(label(format!("{} · {}", harness_name(&a.cli), a.model), 11.5, 400.0, t.faint).truncate()))
 }
 
-fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
+fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
     let queues = o.run_active() && o.live_kind() != Some("steer");
     let (placeholder, name) = if queues { ("Queue a message…", "Queue a message") } else { ("Send a message…", "Send a message") };
     let send = |s: &mut State, _: &mut Tx| super::send(s);
@@ -390,7 +395,7 @@ fn composer_bar(o: &Open, t: &Tokens, k: &Kit) -> El {
         .build(k)
         .key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
-    if let Some(line) = agent_line(o, t) {
+    if let Some(line) = agent.or_else(|| agent_line(o, t)) {
         c = c.child(row().w_full().center().child(line));
     }
     if let Some(p) = &o.problem {

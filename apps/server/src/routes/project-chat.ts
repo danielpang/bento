@@ -10,6 +10,7 @@ import type { AppContext } from "../context.js";
 import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { listProjectPullRequests, refreshProjectPullRequests } from "../orchestrator/project-pulls.js";
 import {
   DEFAULT_MAX_THREADS,
@@ -150,10 +151,18 @@ export function projectChatRoutes(ctx: AppContext) {
       const profile = (choice: z.infer<typeof agentChoice>) =>
         bareProfileFor(tx, { organizationId: project.organizationId, ownerId: actor(c), cli: choice.cli, model: choice.model });
       const base = body.memoryBase === undefined ? undefined : body.memoryBase?.trim() || null;
+      const coordinatorProfileId = body.coordinator ? await profile(body.coordinator) : undefined;
+      // A held session would take the next message on the agent it was started with.
+      const chatFeature = coordinator.featureId;
+      if (chatFeature && coordinatorProfileId && coordinatorProfileId !== coordinator.coordinatorProfileId) {
+        deferAfterCommit(c, async () => {
+          await releaseHeldRuns(ctx, chatFeature, { waitMs: 0 }).catch(() => {});
+        });
+      }
       const updated = await tx
         .update(projectCoordinators)
         .set({
-          ...(body.coordinator ? { coordinatorProfileId: await profile(body.coordinator) } : {}),
+          ...(coordinatorProfileId ? { coordinatorProfileId } : {}),
           ...(body.thread !== undefined ? { threadProfileId: body.thread ? await profile(body.thread) : null } : {}),
           ...(body.instructions !== undefined ? { instructions: body.instructions?.trim() || null } : {}),
           ...(body.maxThreads !== undefined ? { maxThreads: body.maxThreads } : {}),
