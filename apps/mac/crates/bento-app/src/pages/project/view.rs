@@ -33,6 +33,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .child(note("Turn on \"Try beta and experimental features\" under Settings, Local server, and start Bento again.", t)),
         );
     }
+    if p.overview.shown {
+        return super::overview::view(s, t, k);
+    }
     let Some(chat) = &p.chat else {
         return match &p.error {
             Some(e) => {
@@ -65,8 +68,10 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .w_full()
                 .px(20.0)
                 .py(10.0)
+                .gap(10.0)
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+                .child(all_projects(k))
                 .child(chat_switcher(s, chat, "New chat".to_owned(), t, k, layer));
             col().w_full().h_full().child(head).child(composer(s, c, true, "What are we working on?", t, k, layer).grow(1.0).shrink().min_h(0.0))
         }
@@ -147,6 +152,11 @@ fn grip(width: f32, t: &Tokens) -> El {
 }
 
 /// The chat's title, which lists the project's chats to switch between, and a new chat beside it.
+/// Back to the list of every project.
+pub fn all_projects(k: &Kit) -> El {
+    icons::button(&icons::BACK, "All projects").on_press(super::overview::open).build(k).key("chat-all-projects")
+}
+
 fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.chat;
     let open = p.chats_open;
@@ -1076,6 +1086,9 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
 }
 
 pub fn toolbar(s: &State, _cx: &mut Cx<State>, _t: &Tokens, k: &Kit) -> Option<El> {
+    if s.chat.overview.shown {
+        return None;
+    }
     s.chat.chat.as_ref()?;
     let name = if s.chat.form.is_some() { "Show threads" } else { "Project settings" };
     Some(icons::button(&icons::SETTINGS, name).on_press(super::toggle_form).build(k).key("project-settings-toggle"))

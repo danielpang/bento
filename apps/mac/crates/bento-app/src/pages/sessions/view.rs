@@ -238,6 +238,9 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         .gap(10.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.line);
+    if chat {
+        head = head.child(crate::pages::project::all_projects(k));
+    }
     if o.detail.is_some() {
         head = head.child(orb(material, flow, 16.0));
     }

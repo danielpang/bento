@@ -3,6 +3,7 @@
 //! here in a state of its own.
 
 pub mod news;
+pub mod overview;
 mod scenes;
 mod view;
 
@@ -14,7 +15,7 @@ use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
 use crate::state::{Screen, State};
 
 pub use scenes::SCENES;
-pub use view::{started_thread, thread_questions, toolbar, view};
+pub use view::{all_projects, started_thread, thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
@@ -149,6 +150,8 @@ pub struct PageState {
     board_seen: u64,
     /// The brief was offered once for this project.
     briefed: bool,
+    /// Every project, listed before a project's chat. Outlives a change of project.
+    pub overview: overview::Overview,
 }
 
 pub enum Msg {
@@ -159,18 +162,23 @@ pub enum Msg {
     Switched { project: String, model: String, result: Result<ProjectChat, String> },
     Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
     PullMerged { result: Result<Merged, String> },
+    Overview { result: Result<Vec<bento_client::ProjectSummary>, bento_client::Error> },
 }
 
 /// The page's state is one project's: another project starts it over.
 fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
-        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, ..PageState::default() };
+        let overview = std::mem::take(&mut s.chat.overview);
+        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, overview, ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
 }
 
 pub fn enter(s: &mut State) {
     follow_project(s);
+    if s.chat.overview.shown {
+        return overview::load(s);
+    }
     s.chat.board_seen = s.board_tick;
     refresh(s);
     load_pulls(s);
@@ -543,6 +551,7 @@ fn first_message(chat: &ProjectChat) -> Compose {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
+        Msg::Overview { result } => overview::loaded(s, result),
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}

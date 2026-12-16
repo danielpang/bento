@@ -228,6 +228,15 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
     [[thread.id, "Fake thread", true, firstSession?.id]],
   );
 
+  // The Projects page counts the chats and the project's open threads.
+  const overview = (await (await app.request("/api/project-overview")).json()) as {
+    projects: { id: string; chats: number; latestChat: string | null; threads: { open: number } }[];
+  };
+  const listed = overview.projects.find((p) => p.id === projectId);
+  assert.equal(listed?.chats, 2);
+  assert.equal(listed?.threads.open, 1);
+  assert.ok(listed?.latestChat);
+
   // The coordinator's card is nobody's card: not on the board, not a session.
   const board = (await (await app.request(`/api/features?projectId=${projectId}`)).json()) as { id: string }[];
   assert.ok(!board.some((f) => f.id === first.featureId));
@@ -617,6 +626,7 @@ test("the chat is hidden without beta features", async () => {
   ctx.env.BENTO_BETA_FEATURES = false;
   try {
     assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 404);
+    assert.equal((await app.request("/api/project-overview")).status, 404);
     assert.equal((await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" })).status, 404);
   } finally {
     ctx.env.BENTO_BETA_FEATURES = true;

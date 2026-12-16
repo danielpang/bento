@@ -9,22 +9,23 @@ use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
 use crate::state::{Block, Screen, State, Transcript};
 
+fn at(ago: i64) -> String {
+    let t = crate::pages::sessions::now_unix() - ago;
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    // Civil from days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 fn chat(started: bool) -> ProjectChat {
-    let at = |ago: i64| {
-        let t = crate::pages::sessions::now_unix() - ago;
-        let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
-        // Civil from days (Howard Hinnant).
-        let z = days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = yoe + era * 400 + i64::from(m <= 2);
-        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
-    };
     let agent = |cli: &str, model: &str| json!({"name": cli, "cli": cli, "model": model});
     let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
@@ -102,6 +103,27 @@ fn conversation(s: &mut State) {
     };
     o.turn.from_events = false;
     s.chat.page.open = Some(o);
+}
+
+fn overview(s: &mut State) {
+    base(s, true);
+    let project = |id: &str, name: &str, location: &str, goal: Option<&str>, chats: u32, latest: Option<&str>, counts: [u32; 4], ago: Option<i64>| {
+        json!({"id": id, "name": name, "location": location, "goal": goal, "chats": chats, "latestChat": latest,
+            "threads": {"working": counts[0], "needsYou": counts[1], "reviewReady": counts[2], "open": counts[3]},
+            "lastActivityAt": ago.map(at)})
+    };
+    let list = json!([
+        project(s.project.as_deref().unwrap_or("bento"), "bento", "~/code/bento",
+            Some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
+            3, Some("Public API launch"), [2, 1, 1, 5], Some(20)),
+        project("p-site", "usebento.ai", "~/code/site", Some("Relaunch the marketing site with the new pricing and a docs search that works."),
+            2, Some("Pricing page copy"), [1, 0, 0, 1], Some(1500)),
+        project("p-ios", "bento-ios", "~/code/bento-ios", Some("A read only board on the phone: follow agents and answer their questions away from the desk."),
+            1, Some("Push notifications"), [0, 0, 2, 2], Some(86_400 * 2)),
+        project("p-infra", "infra", "~/code/infra", None, 0, None, [0, 0, 0, 0], None),
+    ]);
+    s.chat.overview.list = Some(serde_json::from_value(list).unwrap());
+    s.chat.overview.shown = true;
 }
 
 fn base(s: &mut State, started: bool) {
@@ -196,6 +218,11 @@ pub const SCENES: &[Scene] = &[
         s.chat.side_w = Some(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/overview", overview),
+    ("project/overview-empty", |s| {
+        overview(s);
+        s.chat.overview.list = Some(Vec::new());
+    }),
     ("project/chats", |s| {
         base(s, true);
         s.chat.chats_open = true;

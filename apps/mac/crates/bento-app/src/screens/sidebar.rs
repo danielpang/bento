@@ -26,6 +26,14 @@ pub const NAV: [(Screen, &str, &Icon); 6] = [
 /// The hidden sidebar's width: the pages as icons alone, wide enough to clear the traffic lights.
 pub const RAIL: f32 = 76.0;
 
+/// Project opens on the list of every project.
+fn go(s: &mut State, screen: Screen) {
+    match screen {
+        Screen::Project => pages::project::overview::open(s),
+        _ => pages::show(s, screen),
+    }
+}
+
 fn shown(s: &State, screen: Screen) -> bool {
     screen != Screen::Project || s.settings.beta
 }
@@ -72,7 +80,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                 .icon(glyph)
                 .height(32.0)
                 .selected(s.screen == screen)
-                .on_select(move |s: &mut State, _: &mut Tx| pages::show(s, screen))
+                .on_select(move |s: &mut State, _: &mut Tx| go(s, screen))
                 .build(k)
                 .key(name),
         );
@@ -130,7 +138,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
             .mb(10.0),
     );
     for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
-        r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| pages::show(s, screen)).key(format!("rail-{name}")));
+        r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| go(s, screen)).key(format!("rail-{name}")));
     }
     let (running, waiting) = if s.settings.rail_live { live_cards(s) } else { (Vec::new(), Vec::new()) };
     if !running.is_empty() || !waiting.is_empty() {

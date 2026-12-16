@@ -960,6 +960,10 @@ under its composer. The coordinator does not choose among
 agents: a person once allowed it a list, and it was removed as more
 setting than the choice was worth.
 
+The Mac app's Project page opens on every project the person can see
+(`GET /api/project-overview`, scoped by `visibleProjectFilter`, beta like
+the rest): each one's goal, chats and thread counts, a click from its chat.
+
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question, merge), since a thread is a card.
 The chat route only says which thread is `asking` and on which run,
