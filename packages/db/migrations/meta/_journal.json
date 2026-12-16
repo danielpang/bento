@@ -610,6 +610,20 @@
       "when": 1794300000000,
       "tag": "0086_pull_request_state",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1794400000000,
+      "tag": "0087_drop_thread_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1794500000000,
+      "tag": "0088_project_sessions",
+      "breakpoints": true
     }
   ]
 }

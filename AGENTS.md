@@ -846,23 +846,26 @@ every run after the first.
 
 ## A project's coordinator is a card of its own kind, and its tools are shell commands
 
-Projects mode (beta) gives a project one long conversation with a
-coordinator agent that hands work to threads. Nothing about it is a new
-kind of run. The coordinator is a session card with `features.kind =
-'coordinator'`, and its runs are ordinary `role: "stage"` runs, so the
-live session, the hold, resume, steering, Stop and billing are the
-card's, unchanged. A thread is a plain session card (`standalone`, no
-stage) with `coordinator_id` set when the coordinator started it. The
-state is `project_coordinators`, one row per project, and everything
-else lives in `orchestrator/project-chat.ts`.
+Projects mode (beta) gives a project long conversations (chats) with
+coordinator agents that hand work to threads. Nothing about it is a new
+kind of run. Each chat's coordinator is a session card with
+`features.kind = 'coordinator'`, and its runs are ordinary `role:
+"stage"` runs, so the live session, the hold, resume, steering, Stop
+and billing are the card's, unchanged. A thread is a plain session card
+(`standalone`, no stage) with `coordinator_id` and `project_session_id`
+set when a coordinator started it. What every chat shares (goal, links,
+files, memory, instructions, the thread agent, the thread limit) is
+`project_coordinators`, one row per project; what is one chat's own
+(its card, its agent, its session's size and summary, its unattended
+count) is `project_sessions`, one row per chat. Everything else lives
+in `orchestrator/project-chat.ts`.
 
 Three rules came out of building it.
 
 The coordinator's card is nobody's card. Every list of a project's
 cards filters it out with `NOT_COORDINATOR` (the board, the plain
 board, Sessions, the MCP endpoint's list and search), and a new list
-has to as well. It is found only through its `project_coordinators`
-row.
+has to as well. It is found only through its `project_sessions` row.
 
 The tools are HTTP, not MCP. `prepareRunMcp` attaches nothing on the
 local process driver, which is the Mac app's default, and every
@@ -891,7 +894,7 @@ The coordinator is told, and never polls. A thread's turn ending
 (its live conversation's `onWaiting`), its run ending (`finishRun`)
 and a question it asked each call `threadChanged`, and
 `tellCoordinator` folds every untold thread into one message on the
-coordinator's card (`feature_messages.source = 'thread'`), which
+card of the chat that started it (`feature_messages.source = 'thread'`), which
 `sendToCard` delivers like a person's: into the live session when one
 is held, as a resumed run when not. What was told is latched per
 thread in `features.coordinator_told` (the event, run or question it
@@ -908,7 +911,7 @@ The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the
 session from its own transcript (`coordinatorSessionTokens`: the
 session's `run_events` at four characters a token, since
-`project_coordinators.session_since`). Past
+`project_sessions.session_since`). Past
 `COORDINATOR_ROLLOVER_TOKENS` (`BENTO_COORDINATOR_ROLLOVER_TOKENS`
 overrides, 0 turns it off) `coordinatorFollowUp` hands the next run no
 session (and records nothing: the executor stamps `session_since` when
@@ -918,8 +921,9 @@ gets: the coordinator's prompt, the last `COORDINATOR_CARRY_CHARS` of
 the chat, and the open threads. A held coordinator is let go at the
 end of the turn that filled it (`holdFor`), because a message into a
 held session starts no run and so would never roll over. The
-transcript says so in one line (`COORDINATOR_FRESH_SESSION_NOTE`).
-What is carried is the tail of the chat, not a summary the agent
+transcript says nothing about it: the person does not need to know
+when a session was replaced, and the Mac app hides the line older
+servers wrote. What is carried is the tail of the chat, not a summary the agent
 wrote.
 
 A project carries what its agents work toward and read: a goal and
@@ -950,10 +954,15 @@ was coming anyway, so it costs no run. A summary older than the
 session it would describe is not used (`summaryOwed`, read before the
 new session's start is stamped).
 
-The coordinator may pick a thread's agent, within what a person
-allowed: `thread_profile_ids` lists the agents besides the default,
-the prompt names them as `cli/model`, and `start_thread` refuses any
-other name in words that list the allowed ones.
+A project has one thread agent (`threadProfileId`, the asking chat's
+coordinator when unset), and each chat one coordinator agent, switched
+under its composer. The coordinator does not choose among
+agents: a person once allowed it a list, and it was removed as more
+setting than the choice was worth.
+
+The Mac app's Project page opens on every project the person can see
+(`GET /api/project-overview`, scoped by `visibleProjectFilter`, beta like
+the rest): each one's goal, chats and thread counts, a click from its chat.
 
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question, merge), since a thread is a card.

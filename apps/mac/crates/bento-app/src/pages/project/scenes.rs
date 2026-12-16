@@ -9,25 +9,27 @@ use crate::pages::Scene;
 use crate::pages::sessions::{Compose, Open};
 use crate::state::{Block, Screen, State, Transcript};
 
+fn at(ago: i64) -> String {
+    let t = crate::pages::sessions::now_unix() - ago;
+    let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    // Civil from days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
 fn chat(started: bool) -> ProjectChat {
-    let at = |ago: i64| {
-        let t = crate::pages::sessions::now_unix() - ago;
-        let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
-        // Civil from days (Howard Hinnant).
-        let z = days + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = yoe + era * 400 + i64::from(m <= 2);
-        format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs / 60 % 60, secs % 60)
-    };
     let agent = |cli: &str, model: &str| json!({"name": cli, "cli": cli, "model": model});
     let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
+            "sessionId": if mine { json!(null) } else { json!("s1") },
             "asking": state == "needs_you", "runId": format!("run-{id}"),
             "agentSeconds": ago / 4 + 95, "costUsd": if cli == "codex" { json!(null) } else { json!(0.42) },
             "agent": agent(cli, if cli == "codex" { "gpt-5-codex" } else { "claude-sonnet-5" }), "lastActivityAt": at(ago)})
@@ -46,9 +48,16 @@ fn chat(started: bool) -> ProjectChat {
         json!([])
     };
     serde_json::from_value(json!({
-        "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
+        "sessions": if started { json!([
+            {"id": "s1", "featureId": "coordinator", "title": "Public API launch", "agent": agent("claude-code", "claude-fable-5-2"),
+             "run": {"id": "run-c", "status": "running"}, "lastActivityAt": at(20)},
+            {"id": "s2", "featureId": "chat-billing", "title": "Billing cleanup", "agent": agent("claude-code", "claude-fable-5-2"),
+             "run": {"id": "run-b", "status": "succeeded"}, "lastActivityAt": at(5400)},
+            {"id": "s3", "featureId": "chat-docs", "title": "Docs for the CLI", "agent": agent("codex", "gpt-5-codex"),
+             "run": {"id": "run-d", "status": "succeeded"}, "lastActivityAt": at(200_000)},
+        ]) } else { json!([]) },
+        "maxThreads": 10,
         "usage": if started { json!({"costUsd": 6.18, "agentSeconds": 11_520, "inputTokens": 2_400_000, "outputTokens": 310_000, "runsWithoutCost": 0}) } else { json!({}) },
-        "threadAgents": if started { json!([agent("claude-code", "claude-haiku-5-5")]) } else { json!([]) },
         "memory": started.then_some("- Rate limits are per team, decided 12 December.\n- Every pull request needs the e2e suite green before review.\n- The webhooks table is owned by the billing team: ask before changing its schema."),
         "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
         "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
@@ -56,7 +65,7 @@ fn chat(started: bool) -> ProjectChat {
         "files": if started { json!([{"id": "f1", "name": "partner-api-spec.pdf", "sizeBytes": 1_843_200}, {"id": "f2", "name": "rate-limit-sketch.png", "sizeBytes": 412_000}]) } else { json!([]) },
         "coordinatorAgent": agent("claude-code", "claude-fable-5-2"), "threadAgent": started.then(|| agent("codex", "gpt-5-codex")),
         "instructions": "Keep threads small. Every thread runs the tests before it opens a pull request.",
-        "run": started.then(|| json!({"id": "run-c", "status": "running"})), "threads": threads
+        "threads": threads
     }))
     .unwrap()
 }
@@ -65,7 +74,7 @@ fn conversation(s: &mut State) {
     let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
     let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
     let detail: FeatureDetail = serde_json::from_value(json!({
-        "id": "coordinator", "projectId": "bento", "title": "Project chat", "status": "backlog", "standalone": true,
+        "id": "coordinator", "projectId": "bento", "title": "Public API launch", "status": "backlog", "standalone": true,
         "runs": [{"id": "run-c", "featureId": "coordinator", "agentProfileId": "lead", "status": "running", "liveSession": true, "role": "stage"}]
     }))
     .unwrap();
@@ -94,6 +103,27 @@ fn conversation(s: &mut State) {
     };
     o.turn.from_events = false;
     s.chat.page.open = Some(o);
+}
+
+fn overview(s: &mut State) {
+    base(s, true);
+    let project = |id: &str, name: &str, location: &str, goal: Option<&str>, chats: u32, latest: Option<&str>, counts: [u32; 4], ago: Option<i64>| {
+        json!({"id": id, "name": name, "location": location, "goal": goal, "chats": chats, "latestChat": latest,
+            "threads": {"working": counts[0], "needsYou": counts[1], "reviewReady": counts[2], "open": counts[3]},
+            "lastActivityAt": ago.map(at)})
+    };
+    let list = json!([
+        project(s.project.as_deref().unwrap_or("bento"), "bento", "~/code/bento",
+            Some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
+            3, Some("Public API launch"), [2, 1, 1, 5], Some(20)),
+        project("p-site", "usebento.ai", "~/code/site", Some("Relaunch the marketing site with the new pricing and a docs search that works."),
+            2, Some("Pricing page copy"), [1, 0, 0, 1], Some(1500)),
+        project("p-ios", "bento-ios", "~/code/bento-ios", Some("A read only board on the phone: follow agents and answer their questions away from the desk."),
+            1, Some("Push notifications"), [0, 0, 2, 2], Some(86_400 * 2)),
+        project("p-infra", "infra", "~/code/infra", None, 0, None, [0, 0, 0, 0], None),
+    ]);
+    s.chat.overview.list = Some(serde_json::from_value(list).unwrap());
+    s.chat.overview.shown = true;
 }
 
 fn base(s: &mut State, started: bool) {
@@ -163,8 +193,46 @@ fn open_thread(s: &mut State) {
     s.chat.drawer = Some("t2".into());
 }
 
+const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/danielpang/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
+
+/// A thread with a long brief and a link in its transcript.
+fn detailed_thread(s: &mut State) {
+    base(s, true);
+    open_thread(s);
+    if let Some(card) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.id == "t2") {
+        card.description = LONG_BRIEF.into();
+    }
+    if let Some(b) = s.transcript.blocks.first_mut() {
+        b.entries.push(crate::model::Entry::System("Pushed the new commits to pull request #381: https://github.com/danielpang/bento/pull/381".into()));
+    }
+}
+
 pub const SCENES: &[Scene] = &[
+    ("project/thread-details", detailed_thread),
+    ("project/thread-details-open", |s| {
+        detailed_thread(s);
+        s.card.description_open = Some("t2".into());
+    }),
+    ("project/thread-wide", |s| {
+        detailed_thread(s);
+        s.chat.side_w = Some(620.0);
+    }),
     ("project", |s| base(s, true)),
+    ("project/overview", overview),
+    ("project/overview-empty", |s| {
+        overview(s);
+        s.chat.overview.list = Some(Vec::new());
+    }),
+    ("project/chats", |s| {
+        base(s, true);
+        s.chat.chats_open = true;
+    }),
+    ("project/new-chat", |s| {
+        base(s, true);
+        s.chat.page.open = None;
+        s.chat.page.compose = Some(Compose::new(Some(("claude-code", "claude-fable-5-2"))));
+        s.chat.new_chat = true;
+    }),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {
         base(s, true);
@@ -177,7 +245,7 @@ pub const SCENES: &[Scene] = &[
     ("project/held", |s| {
         base(s, true);
         if let Some(c) = s.chat.chat.as_mut() {
-            c.waiting_for_person = true;
+            c.sessions[0].waiting_for_person = true;
         }
     }),
     ("project/closed", |s| {

@@ -1,11 +1,11 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { agentCli, checkAgentPairing } from "@bento/core";
-import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projects, stages } from "@bento/db";
-import { canAccessProject } from "../access.js";
+import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projectSessions, projects, stages } from "@bento/db";
+import { canAccessProject, visibleProjectFilter } from "../access.js";
 import type { AppContext } from "../context.js";
 import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
@@ -17,13 +17,11 @@ import {
   MAX_THREADS_LIMIT,
   MAX_UNATTENDED_TURNS,
   PROJECT_MEMORY_MAX,
-  THREAD_AGENTS_MAX,
   bareProfileFor,
   coordinatorOf,
   ensureCoordinator,
   listThreads,
   projectUsage,
-  threadAgents,
 } from "../orchestrator/project-chat.js";
 import {
   PROJECT_FILES_MAX,
@@ -43,6 +41,8 @@ const agentChoice = z.object({ cli: agentCli, model: z.string().trim().min(1).ma
 
 const settings = z.object({
   coordinator: agentChoice.optional(),
+  /** The chat whose agent `coordinator` changes. Without it only the default for a new chat changes. */
+  session: z.string().uuid().optional(),
   /** Null: threads run on the coordinator's agent. */
   thread: agentChoice.nullable().optional(),
   instructions: z.string().max(8000).nullable().optional(),
@@ -51,8 +51,6 @@ const settings = z.object({
   memory: z.string().max(PROJECT_MEMORY_MAX).nullable().optional(),
   /** The memory the edit started from: refused when the coordinator wrote it since. */
   memoryBase: z.string().max(PROJECT_MEMORY_MAX).nullable().optional(),
-  /** Agents the coordinator may pick for a thread, besides the default. */
-  threadAgents: z.array(agentChoice).max(THREAD_AGENTS_MAX).optional(),
   links: z
     .array(
       z.object({
@@ -90,7 +88,14 @@ const start = z.object({
 export function projectChatRoutes(ctx: AppContext) {
   const view = async (tx: ReturnType<typeof db>, projectId: string) => {
     const coordinator = await coordinatorOf(tx, projectId);
-    const ids = [coordinator?.coordinatorProfileId, coordinator?.threadProfileId].filter((id): id is string => !!id);
+    const sessions = await tx
+      .select({ session: projectSessions, title: features.title })
+      .from(projectSessions)
+      .innerJoin(features, eq(features.id, projectSessions.featureId))
+      .where(eq(projectSessions.projectId, projectId));
+    const ids = [coordinator?.coordinatorProfileId, coordinator?.threadProfileId, ...sessions.map((s) => s.session.coordinatorProfileId)].filter(
+      (id): id is string => !!id,
+    );
     const profiles = ids.length
       ? await tx
           .select({ id: agentProfiles.id, name: agentProfiles.name, cli: agentProfiles.cli, model: agentProfiles.model })
@@ -98,33 +103,46 @@ export function projectChatRoutes(ctx: AppContext) {
           .where(inArray(agentProfiles.id, ids))
       : [];
     const agent = (id: string | null | undefined) => profiles.find((p) => p.id === id) ?? null;
-    const [run] = coordinator?.featureId
+    const runs = sessions.length
       ? await tx
-          .select({ id: agentRuns.id, status: agentRuns.status, liveSession: agentRuns.liveSession })
+          .selectDistinctOn([agentRuns.featureId], {
+            featureId: agentRuns.featureId,
+            id: agentRuns.id,
+            status: agentRuns.status,
+            liveSession: agentRuns.liveSession,
+            at: sql<string>`coalesce(${agentRuns.endedAt}, ${agentRuns.startedAt}, ${agentRuns.queuedAt})`,
+          })
           .from(agentRuns)
-          .where(eq(agentRuns.featureId, coordinator.featureId))
-          .orderBy(desc(agentRuns.queuedAt))
-          .limit(1)
+          .where(inArray(agentRuns.featureId, sessions.map((s) => s.session.featureId)))
+          .orderBy(agentRuns.featureId, desc(agentRuns.queuedAt))
       : [];
+    const chats = sessions
+      .map(({ session, title }) => {
+        const last = runs.find((r) => r.featureId === session.featureId);
+        return {
+          id: session.id,
+          featureId: session.featureId,
+          title,
+          agent: agent(session.coordinatorProfileId),
+          /** Reports are held until the person writes again. */
+          waitingForPerson: session.unattendedTurns >= MAX_UNATTENDED_TURNS,
+          run: last ? { id: last.id, status: last.status, liveSession: last.liveSession } : null,
+          lastActivityAt: new Date(last?.at ?? session.createdAt).toISOString(),
+        };
+      })
+      .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
     const context = await projectContext(tx, projectId);
     return {
       goal: context.goal,
       links: context.links,
       files: context.files.map((f) => ({ id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes })),
-      featureId: coordinator?.featureId ?? null,
+      sessions: chats,
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
-      /** Other agents the coordinator may start a thread on. The default is not listed. */
-      threadAgents: coordinator
-        ? (await threadAgents(tx, coordinator)).filter((a) => coordinator.threadProfileIds.includes(a.id)).map(({ name, cli, model }) => ({ name, cli, model }))
-        : [],
       memory: coordinator?.memory ?? null,
       usage: await projectUsage(tx, projectId),
       instructions: coordinator?.instructions ?? null,
       maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
-      /** Reports are held until the person writes again. */
-      waitingForPerson: (coordinator?.unattendedTurns ?? 0) >= MAX_UNATTENDED_TURNS,
-      run: run ?? null,
       threads: await listThreads(tx, projectId),
     };
   };
@@ -142,7 +160,7 @@ export function projectChatRoutes(ctx: AppContext) {
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
-      for (const choice of [body.coordinator, body.thread, ...(body.threadAgents ?? [])]) {
+      for (const choice of [body.coordinator, body.thread]) {
         if (!choice) continue;
         const pairing = checkAgentPairing(choice.cli, choice.model);
         if (pairing.status === "impossible") return c.json({ error: pairing.detail }, 400);
@@ -152,12 +170,20 @@ export function projectChatRoutes(ctx: AppContext) {
         bareProfileFor(tx, { organizationId: project.organizationId, ownerId: actor(c), cli: choice.cli, model: choice.model });
       const base = body.memoryBase === undefined ? undefined : body.memoryBase?.trim() || null;
       const coordinatorProfileId = body.coordinator ? await profile(body.coordinator) : undefined;
-      // A held session would take the next message on the agent it was started with.
-      const chatFeature = coordinator.featureId;
-      if (chatFeature && coordinatorProfileId && coordinatorProfileId !== coordinator.coordinatorProfileId) {
-        deferAfterCommit(c, async () => {
-          await releaseHeldRuns(ctx, chatFeature, { waitMs: 0 }).catch(() => {});
-        });
+      if (body.session && coordinatorProfileId) {
+        const [session] = await tx
+          .select()
+          .from(projectSessions)
+          .where(and(eq(projectSessions.id, body.session), eq(projectSessions.projectId, projectId)))
+          .limit(1);
+        if (!session) return c.json({ error: "not found" }, 404);
+        if (coordinatorProfileId !== session.coordinatorProfileId) {
+          await tx.update(projectSessions).set({ coordinatorProfileId, updatedAt: new Date() }).where(eq(projectSessions.id, session.id));
+          // A held session would take the next message on the agent it was started with.
+          deferAfterCommit(c, async () => {
+            await releaseHeldRuns(ctx, session.featureId, { waitMs: 0 }).catch(() => {});
+          });
+        }
       }
       const updated = await tx
         .update(projectCoordinators)
@@ -168,7 +194,6 @@ export function projectChatRoutes(ctx: AppContext) {
           ...(body.maxThreads !== undefined ? { maxThreads: body.maxThreads } : {}),
           ...(body.goal !== undefined ? { goal: body.goal?.trim() || null } : {}),
           ...(body.memory !== undefined ? { memory: body.memory?.trim() || null, memoryEditedAt: new Date() } : {}),
-          ...(body.threadAgents !== undefined ? { threadProfileIds: [...new Set(await Promise.all(body.threadAgents.map(profile)))] } : {}),
           ...(body.links !== undefined ? { links: body.links.map((l) => ({ title: l.title || l.url, url: l.url })) } : {}),
           updatedAt: new Date(),
         })
@@ -244,9 +269,8 @@ export function projectChatRoutes(ctx: AppContext) {
       return c.json(await view(tx, projectId));
     })
     /**
-     * The chat's first message: makes the coordinator's card and starts its
-     * agent. 409 with the card's id once the chat exists, since a message
-     * then goes to the card.
+     * A new chat's first message: makes its coordinator card and starts its
+     * agent. Later messages go to that card.
      */
     .post("/:id/chat/start", zValidator("json", start), async (c) => {
       const projectId = c.req.param("id");
@@ -257,10 +281,7 @@ export function projectChatRoutes(ctx: AppContext) {
       if (!project) return c.json({ error: "not found" }, 404);
       if (!(await projectHasRepositories(tx, projectId))) return c.json({ error: NO_REPOSITORIES }, 409);
 
-      let coordinator = await ensureCoordinator(tx, projectId);
-      if (coordinator.featureId) {
-        return c.json({ error: "This project's chat has already started.", code: "CHAT_STARTED", featureId: coordinator.featureId }, 409);
-      }
+      const coordinator = await ensureCoordinator(tx, projectId);
       let profileId = coordinator.coordinatorProfileId;
       if (body.cli && body.model) {
         const pairing = checkAgentPairing(body.cli, body.model);
@@ -290,7 +311,7 @@ export function projectChatRoutes(ctx: AppContext) {
           id: featureId,
           projectId,
           pipelineId: pipeline.id,
-          title: `${project.name} chat`,
+          title: chatTitle(body.prompt),
           description: "",
           standalone: true,
           kind: "coordinator",
@@ -299,18 +320,9 @@ export function projectChatRoutes(ctx: AppContext) {
         })
         .returning();
       if (!feature) return c.json({ error: "something went wrong starting the chat; try again" }, 500);
-      // The compare keeps two first messages from making two chats.
-      const claimed = await tx
-        .update(projectCoordinators)
-        .set({ featureId: feature.id, coordinatorProfileId: profileId, unattendedTurns: 0, updatedAt: new Date() })
-        .where(and(eq(projectCoordinators.id, coordinator.id), isNull(projectCoordinators.featureId)))
-        .returning();
-      if (!claimed[0]) {
-        await tx.delete(features).where(eq(features.id, feature.id));
-        coordinator = await ensureCoordinator(tx, projectId);
-        return c.json({ error: "This project's chat has already started.", code: "CHAT_STARTED", featureId: coordinator.featureId }, 409);
-      }
-      coordinator = claimed[0];
+      const [session] = await tx.insert(projectSessions).values({ projectId, featureId: feature.id, coordinatorProfileId: profileId }).returning();
+      if (!session) return c.json({ error: "something went wrong starting the chat; try again" }, 500);
+      await tx.update(projectCoordinators).set({ coordinatorProfileId: profileId, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
 
       const run = await startRunIfIdle(tx, {
         type: "pipeline" as const,
@@ -323,12 +335,69 @@ export function projectChatRoutes(ctx: AppContext) {
         startedBy: actor(c),
       }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
       if (run === "busy" || run === "gone" || "outOfCompute" in run) {
-        await tx.update(projectCoordinators).set({ featureId: null }).where(eq(projectCoordinators.id, coordinator.id));
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the chat; try again" }, 500);
       }
       if (executor === "server") await enqueueRun(ctx, run.id);
-      return c.json({ featureId: feature.id, run }, 201);
+      return c.json({ featureId: feature.id, sessionId: session.id, run }, 201);
     });
+}
+
+/** Every project the caller can see, with what its chats and threads are doing, for the Projects page. */
+export function projectOverviewRoutes(ctx: AppContext) {
+  return new Hono().get("/", async (c) => {
+    if (!(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
+    const tx = db(c, ctx);
+    const rows = await tx
+      .select({ id: projects.id, name: projects.name, localPath: projects.localPath, repoUrl: projects.repoUrl, goal: projectCoordinators.goal })
+      .from(projects)
+      .leftJoin(projectCoordinators, eq(projectCoordinators.projectId, projects.id))
+      .where(await visibleProjectFilter(ctx, c));
+    const ids = rows.map((r) => r.id);
+    const chats = ids.length
+      ? await tx
+          .select({
+            projectId: projectSessions.projectId,
+            title: features.title,
+            at: sql<string>`coalesce((select max(coalesce(r.ended_at, r.started_at, r.queued_at)) from agent_runs r where r.feature_id = ${projectSessions.featureId}), ${projectSessions.createdAt})`,
+          })
+          .from(projectSessions)
+          .innerJoin(features, eq(features.id, projectSessions.featureId))
+          .where(inArray(projectSessions.projectId, ids))
+      : [];
+    const list = [];
+    for (const row of rows) {
+      const own = chats.filter((x) => x.projectId === row.id).map((x) => ({ title: x.title, at: new Date(x.at).toISOString() }));
+      own.sort((a, b) => b.at.localeCompare(a.at));
+      const threads = own.length ? await listThreads(tx, row.id) : [];
+      const count = (state: string) => threads.filter((t) => t.state === state).length;
+      const last = [own[0]?.at, threads[0]?.lastActivityAt].filter((x): x is string => !!x).sort().pop() ?? null;
+      list.push({
+        id: row.id,
+        name: row.name,
+        location: row.localPath ?? row.repoUrl ?? null,
+        goal: row.goal ?? null,
+        chats: own.length,
+        latestChat: own[0]?.title ?? null,
+        threads: {
+          working: count("working"),
+          needsYou: count("needs_you"),
+          reviewReady: count("review_ready"),
+          open: threads.filter((t) => t.state !== "done").length,
+        },
+        lastActivityAt: last,
+      });
+    }
+    list.sort((a, b) => (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "") || a.name.localeCompare(b.name));
+    return c.json({ projects: list });
+  });
+}
+
+const CHAT_TITLE_MAX = 60;
+
+/** A chat is named for its first message. */
+export function chatTitle(prompt: string): string {
+  const line = prompt.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "New chat";
+  return line.length > CHAT_TITLE_MAX ? `${line.slice(0, CHAT_TITLE_MAX - 3).trimEnd()}...` : line;
 }

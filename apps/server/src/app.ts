@@ -27,7 +27,7 @@ import { linearRoutes } from "./routes/linear.js";
 import { slackRoutes } from "./routes/slack.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { mcpGatewayRoutes } from "./routes/mcp-gateway.js";
-import { projectChatRoutes } from "./routes/project-chat.js";
+import { projectChatRoutes, projectOverviewRoutes } from "./routes/project-chat.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
 import { modelProxyRoutes } from "./routes/model-proxy.js";
 import { mcpConnectionRoutes } from "./routes/mcp-connections.js";
@@ -298,6 +298,7 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     .use("*", tenantMiddleware(ctx))
     .route("/projects", projectRoutes(ctx))
     .route("/projects", projectChatRoutes(ctx))
+    .route("/project-overview", projectOverviewRoutes(ctx))
     .route("/board", boardEventRoutes(ctx))
     .route("/features", featureRoutes(ctx))
     .route("/artifacts", artifactRoutes(ctx))

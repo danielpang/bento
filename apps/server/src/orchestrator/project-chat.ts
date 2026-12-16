@@ -8,6 +8,7 @@ import {
   features,
   pipelines,
   projectCoordinators,
+  projectSessions,
   projects,
   runEvents,
   runQuestions,
@@ -24,14 +25,17 @@ import { driverForProject } from "./sandbox-driver.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 
 /**
- * Projects mode. A project's chat is one coordinator card (`kind =
- * 'coordinator'`) whose agent starts threads: session cards with
- * `coordinatorId`. A thread's turns are reported back to the coordinator as
- * messages on its card, through the path a person's message takes.
+ * Projects mode. A project holds chats (`project_sessions`), each a
+ * coordinator card (`kind = 'coordinator'`) whose agent starts threads:
+ * session cards with `projectSessionId`. A thread's turns are reported back to
+ * the chat that started it as messages on its card, through the path a
+ * person's message takes. The settings every chat shares are the project's
+ * `project_coordinators` row.
  */
 
 type Feature = typeof features.$inferSelect;
 type Coordinator = typeof projectCoordinators.$inferSelect;
+type Session = typeof projectSessions.$inferSelect;
 type Run = typeof agentRuns.$inferSelect;
 
 /** Coordinator turns with no word from a person before reports wait for one. */
@@ -43,7 +47,6 @@ export const THREAD_TITLE_MAX = 120;
 export const THREAD_BRIEF_MAX = 20000;
 export const PROJECT_MEMORY_MAX = 12000;
 export const PROJECT_SUMMARY_MAX = 8000;
-export const THREAD_AGENTS_MAX = 6;
 /** Opens the coordinator transcript line for a thread it started; the Mac app links it to the thread. */
 export const THREAD_STARTED_PREFIX = "Started a thread: ";
 
@@ -64,6 +67,18 @@ export async function ensureCoordinator(db: Db, projectId: string): Promise<Coor
   const row = await coordinatorOf(db, projectId);
   if (!row) throw new Error(`project ${projectId} has no coordinator row after insert`);
   return row;
+}
+
+/** The chat whose card this is. */
+export async function sessionOf(db: Db, featureId: string): Promise<Session | null> {
+  const [row] = await db.select().from(projectSessions).where(eq(projectSessions.featureId, featureId)).limit(1);
+  return row ?? null;
+}
+
+/** Whether any chat in the project has started. */
+export async function projectChatStarted(db: Db, projectId: string): Promise<boolean> {
+  const [row] = await db.select({ id: projectSessions.id }).from(projectSessions).where(eq(projectSessions.projectId, projectId)).limit(1);
+  return Boolean(row);
 }
 
 /** The plain agent for a harness and model, reused or created, as a session picks one. */
@@ -117,6 +132,8 @@ export interface ThreadSummary {
   /** Its run has a question open, which a person answers on that run. */
   asking: boolean;
   startedByCoordinator: boolean;
+  /** The chat that started it. */
+  sessionId: string | null;
   branch: string | null;
   prNumber: number | null;
   agent: { name: string; cli: string; model: string } | null;
@@ -151,7 +168,7 @@ export function threadState(facts: ThreadFacts): ThreadState {
 /** The project's sessions as threads, newest activity first. The coordinator's own card is never one. */
 export async function listThreads(db: Db, projectId: string): Promise<ThreadSummary[]> {
   const result = await db.execute(sql`
-    select f.id, f.title, f.status as feature_status, f.branch_name, f.pr_number, f.coordinator_id,
+    select f.id, f.title, f.status as feature_status, f.branch_name, f.pr_number, f.coordinator_id, f.project_session_id,
            f.updated_at, r.id as run_id, r.status as run_status, r.error as run_error,
            coalesce(r.ended_at, r.started_at, r.queued_at) as run_at,
            p.name as agent_name, p.cli as agent_cli, p.model as agent_model,
@@ -191,6 +208,7 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
       detail: state === "needs_you" ? question ?? failure : null,
       asking: state === "needs_you" && question !== null,
       startedByCoordinator: row.coordinator_id !== null,
+      sessionId: (row.project_session_id as string | null) ?? null,
       branch: (row.branch_name as string | null) ?? null,
       prNumber: (row.pr_number as number | null) ?? null,
       agent: row.agent_cli
@@ -239,31 +257,9 @@ export async function projectUsage(db: Db, projectId: string): Promise<ProjectUs
   };
 }
 
-export interface ThreadAgent {
-  id: string;
-  name: string;
-  cli: string;
-  model: string;
-}
-
-/** How the coordinator names an agent in `start_thread`. */
-export const threadAgentKey = (agent: Pick<ThreadAgent, "cli" | "model">) => `${agent.cli}/${agent.model}`;
-
-/** The profile a thread runs on when the coordinator names none. */
-export function defaultThreadProfileId(coordinator: Coordinator, fallbackProfileId?: string): string | null {
-  return coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? fallbackProfileId ?? null;
-}
-
-/** The agents a thread may run on: the default first when it still exists, then the ones the person allowed. */
-export async function threadAgents(db: Db, coordinator: Coordinator, fallbackProfileId?: string): Promise<ThreadAgent[]> {
-  const first = defaultThreadProfileId(coordinator, fallbackProfileId);
-  const ids = [...new Set([first, ...(coordinator.threadProfileIds ?? [])].filter((id): id is string => !!id))];
-  if (ids.length === 0) return [];
-  const rows = await db
-    .select({ id: agentProfiles.id, name: agentProfiles.name, cli: agentProfiles.cli, model: agentProfiles.model })
-    .from(agentProfiles)
-    .where(inArray(agentProfiles.id, ids));
-  return ids.flatMap((id) => rows.filter((row) => row.id === id));
+/** The profile every thread runs on: the project's thread agent, else the agent of the chat that asks. */
+export function threadProfileId(coordinator: Coordinator, fallbackProfileId?: string | null): string | null {
+  return coordinator.threadProfileId ?? fallbackProfileId ?? coordinator.coordinatorProfileId ?? null;
 }
 
 function firstLine(text: string): string {
@@ -281,9 +277,9 @@ export type StartThreadResult =
  */
 export async function startThread(
   ctx: AppContext,
-  input: { coordinator: Coordinator; callerRun: Run; title: string; brief: string; agent?: string | undefined },
+  input: { coordinator: Coordinator; session: Session; callerRun: Run; title: string; brief: string },
 ): Promise<StartThreadResult> {
-  const { coordinator, callerRun } = input;
+  const { coordinator, session, callerRun } = input;
   const db = ctx.db;
   const [project] = await db.select().from(projects).where(eq(projects.id, coordinator.projectId)).limit(1);
   if (!project) return { ok: false, reason: "this project no longer exists" };
@@ -303,16 +299,8 @@ export async function startThread(
     };
   }
 
-  const allowed = await threadAgents(db, coordinator, callerRun.agentProfileId);
-  const wanted = input.agent?.trim().toLowerCase();
-  const defaultId = defaultThreadProfileId(coordinator, callerRun.agentProfileId);
-  const picked = wanted
-    ? allowed.find((agent) => threadAgentKey(agent).toLowerCase() === wanted)
-    : allowed.find((agent) => agent.id === defaultId);
-  if (wanted && !picked) {
-    return { ok: false, reason: `"${input.agent}" is not an agent this project allows. Leave agent out, or use one of: ${allowed.map(threadAgentKey).join(", ")}.` };
-  }
-  const [profile] = picked ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, picked.id)).limit(1) : [];
+  const profileId = threadProfileId(coordinator, session.coordinatorProfileId ?? callerRun.agentProfileId);
+  const [profile] = profileId ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, profileId)).limit(1) : [];
   if (!profile || profile.organizationId !== project.organizationId) {
     return { ok: false, reason: "the project's thread agent no longer exists; a person has to pick one in the project's settings" };
   }
@@ -344,6 +332,7 @@ export async function startThread(
           description: input.brief,
           standalone: true,
           coordinatorId: coordinator.id,
+          projectSessionId: session.id,
           branchName: defaultFeatureBranch({ id: featureId, title: input.title }),
         })
         .returning();
@@ -548,16 +537,16 @@ const HAS_NEWS = sql`(
 )`;
 
 /**
- * Tells one coordinator what its threads have to report, as one message. The
- * latch is taken with a compare on the old value, so two ticks cannot both
+ * Tells one chat what the threads it started have to report, as one message.
+ * The latch is taken with a compare on the old value, so two ticks cannot both
  * report a turn. Past the unattended ceiling nothing is sent and nothing is
  * latched, so the reports go out when a person next writes.
  */
-export async function tellCoordinator(ctx: AppContext, coordinatorId: string): Promise<void> {
-  const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.id, coordinatorId)).limit(1);
-  if (!coordinator?.featureId) return;
-  if (coordinator.unattendedTurns >= MAX_UNATTENDED_TURNS) return;
-  const threads = await ctx.db.select().from(features).where(and(eq(features.coordinatorId, coordinator.id), HAS_NEWS));
+export async function tellCoordinator(ctx: AppContext, sessionId: string): Promise<void> {
+  const [session] = await ctx.db.select().from(projectSessions).where(eq(projectSessions.id, sessionId)).limit(1);
+  if (!session) return;
+  if (session.unattendedTurns >= MAX_UNATTENDED_TURNS) return;
+  const threads = await ctx.db.select().from(features).where(and(eq(features.projectSessionId, session.id), HAS_NEWS));
   const reports: Untold[] = [];
   for (const thread of threads) {
     const report = await untoldReport(ctx.db, thread);
@@ -576,43 +565,43 @@ export async function tellCoordinator(ctx: AppContext, coordinatorId: string): P
   }
   if (!sent.some((r) => r.wakes)) return;
   await ctx.db
-    .update(projectCoordinators)
-    .set({ unattendedTurns: sql`${projectCoordinators.unattendedTurns} + 1` })
-    .where(eq(projectCoordinators.id, coordinator.id));
+    .update(projectSessions)
+    .set({ unattendedTurns: sql`${projectSessions.unattendedTurns} + 1` })
+    .where(eq(projectSessions.id, session.id));
   const text = [
     "Report from Bento about your threads. No person wrote this.",
     ...sent.flatMap((r) => ["", ...r.lines]),
   ].join("\n");
   await sendToCard(ctx, {
-    featureId: coordinator.featureId,
+    featureId: session.featureId,
     text,
     userId: sent.find((r) => r.startedBy)?.startedBy ?? null,
     sourceFeatureId: sent[0]!.feature.id,
   });
-  ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: coordinator.projectId, featureId: coordinator.featureId });
+  ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: session.projectId, featureId: session.featureId });
 }
 
 /** A thread's turn ended, its run ended, or it asked: its coordinator may need telling. Never throws. */
 export async function threadChanged(ctx: AppContext, featureId: string): Promise<void> {
   try {
     const [feature] = await ctx.db
-      .select({ coordinatorId: features.coordinatorId })
+      .select({ sessionId: features.projectSessionId })
       .from(features)
       .where(eq(features.id, featureId))
       .limit(1);
-    if (feature?.coordinatorId) await tellCoordinator(ctx, feature.coordinatorId);
+    if (feature?.sessionId) await tellCoordinator(ctx, feature.sessionId);
   } catch (err) {
     console.warn(`could not report thread ${featureId} to its coordinator:`, err);
     ctx.analytics?.captureException(err, null, null, { feature_id: featureId, source: "project_chat_report" });
   }
 }
 
-/** The minute sweep: every coordinator with a chat, so a report an event missed still arrives. */
+/** The minute sweep: every chat that started a thread, so a report an event missed still arrives. */
 export async function tellAllCoordinators(ctx: AppContext): Promise<void> {
   const rows = await ctx.db
-    .select({ id: projectCoordinators.id })
-    .from(projectCoordinators)
-    .where(sql`${projectCoordinators.featureId} is not null and exists (select 1 from features t where t.coordinator_id = ${projectCoordinators.id})`);
+    .select({ id: projectSessions.id })
+    .from(projectSessions)
+    .where(sql`exists (select 1 from features t where t.project_session_id = ${projectSessions.id})`);
   for (const row of rows) {
     try {
       await tellCoordinator(ctx, row.id);
@@ -625,17 +614,15 @@ export async function tellAllCoordinators(ctx: AppContext): Promise<void> {
 /** A person wrote in the project chat: the unattended count starts over and held reports go out. */
 export async function personWroteToCoordinator(ctx: AppContext, db: Db, featureId: string): Promise<string | null> {
   const [row] = await db
-    .update(projectCoordinators)
+    .update(projectSessions)
     .set({ unattendedTurns: 0 })
-    .where(eq(projectCoordinators.featureId, featureId))
-    .returning({ id: projectCoordinators.id });
+    .where(eq(projectSessions.featureId, featureId))
+    .returning({ id: projectSessions.id });
   return row?.id ?? null;
 }
 
 /** Characters of the chat a fresh coordinator session is handed. */
 export const COORDINATOR_CARRY_CHARS = 40_000;
-export const COORDINATOR_FRESH_SESSION_NOTE =
-  "The coordinator started a fresh session. It was given the recent conversation and the open threads.";
 
 /** Estimated tokens of a coordinator session past which its next run starts a fresh one. */
 export const COORDINATOR_ROLLOVER_TOKENS = 150_000;
@@ -664,9 +651,9 @@ export async function coordinatorSessionFill(db: Db, featureId: string, limit: n
   const ceiling = limit ?? COORDINATOR_ROLLOVER_TOKENS;
   if (ceiling === 0) return 0;
   const [row] = await db
-    .select({ since: projectCoordinators.sessionSince })
-    .from(projectCoordinators)
-    .where(eq(projectCoordinators.featureId, featureId))
+    .select({ since: projectSessions.sessionSince })
+    .from(projectSessions)
+    .where(eq(projectSessions.featureId, featureId))
     .limit(1);
   if (!row) return 0;
   return (await coordinatorSessionTokens(db, featureId, row.since)) / ceiling;
@@ -677,9 +664,9 @@ export async function coordinatorSessionFull(db: Db, featureId: string, limit: n
 }
 
 /** Whether this session has yet to write the summary its replacement starts from. */
-export function summaryOwed(coordinator: Pick<Coordinator, "summaryAt" | "sessionSince">): boolean {
-  if (!coordinator.summaryAt) return true;
-  return coordinator.sessionSince !== null && coordinator.summaryAt < coordinator.sessionSince;
+export function summaryOwed(session: Pick<Session, "summaryAt" | "sessionSince">): boolean {
+  if (!session.summaryAt) return true;
+  return session.sessionSince !== null && session.summaryAt < session.sessionSince;
 }
 
 /** Names one text of the memory, so a rewrite can be refused when it was read from another. */
@@ -700,7 +687,7 @@ export async function rememberNote(db: Db, coordinatorId: string, note: string):
 
 /** The run that opens a coordinator session marks where its size is counted from. */
 export async function coordinatorSessionStarted(db: Db, featureId: string, run: Pick<Run, "queuedAt">): Promise<void> {
-  await db.update(projectCoordinators).set({ sessionSince: run.queuedAt }).where(eq(projectCoordinators.featureId, featureId));
+  await db.update(projectSessions).set({ sessionSince: run.queuedAt }).where(eq(projectSessions.featureId, featureId));
 }
 
 /**
@@ -716,9 +703,9 @@ export async function coordinatorFollowUp<T extends { agentProfileId: string; cl
 ): Promise<T> {
   if (!isCoordinatorCard(feature)) return source;
   const [row] = await db
-    .select({ profileId: projectCoordinators.coordinatorProfileId })
-    .from(projectCoordinators)
-    .where(eq(projectCoordinators.featureId, feature.id))
+    .select({ profileId: projectSessions.coordinatorProfileId })
+    .from(projectSessions)
+    .where(eq(projectSessions.featureId, feature.id))
     .limit(1);
   if (!row) return source;
   const changed = row.profileId !== null && row.profileId !== source.agentProfileId;

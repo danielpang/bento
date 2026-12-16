@@ -1,12 +1,13 @@
-//! The Project page: the project's chat with its coordinator, and the
-//! threads the coordinator runs. The chat itself is the Sessions page's
-//! conversation, held here in a state of its own.
+//! The Project page: the project's chats with their coordinators, and the
+//! threads they run. A chat itself is the Sessions page's conversation, held
+//! here in a state of its own.
 
 pub mod news;
+pub mod overview;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
+use bento_client::{AgentChoice, ChatLink, ChatSession, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -14,13 +15,11 @@ use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
 use crate::state::{Screen, State};
 
 pub use scenes::SCENES;
-pub use view::{started_thread, thread_questions, toolbar, view};
+pub use view::{all_projects, started_thread, thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
 pub const SAME_AGENT: &str = "Same as the coordinator";
-/// The server's limit on agents a coordinator may pick besides the default.
-pub const OTHER_AGENTS_MAX: usize = 6;
 
 /// One agent choice in the settings: a harness and a model.
 pub struct Pick {
@@ -67,10 +66,6 @@ pub struct Form {
     /// None: threads run on the coordinator's agent.
     pub thread: Option<Pick>,
     pub thread_open: bool,
-    /// Agents the coordinator may pick for a thread besides the default.
-    pub others: Vec<AgentChoice>,
-    /// The one being added.
-    pub other: Option<Pick>,
     pub memory: TextEdit,
     /// The memory as the form opened on it, so a save over the coordinator's newer copy is refused.
     pub memory_base: String,
@@ -92,8 +87,6 @@ impl Form {
             coordinator: agent(&chat.coordinator_agent).unwrap_or_else(|| Pick::new(None, None)),
             thread: agent(&chat.thread_agent),
             thread_open: false,
-            others: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
-            other: None,
             memory: TextEdit::new(chat.memory.as_deref().unwrap_or("")),
             memory_base: chat.memory.as_deref().unwrap_or("").trim().to_owned(),
             max_threads: chat.max_threads,
@@ -113,8 +106,13 @@ impl Form {
 #[derive(Default)]
 pub struct PageState {
     pub project: Option<String>,
-    /// The chat's conversation, and the composer for its first message.
+    /// The open chat's conversation, and the composer for a new chat's first message.
     pub page: sessions::PageState,
+    /// The chat shown, by its conversation; None shows the newest.
+    pub current: Option<String>,
+    /// A new chat is being written, in place of any chat.
+    pub new_chat: bool,
+    pub chats_open: bool,
     pub chat: Option<ProjectChat>,
     pub error: Option<String>,
     /// The server has no chat routes for this person: beta features are off.
@@ -129,6 +127,8 @@ pub struct PageState {
     pub link_busy: bool,
     /// The thread shown in place of the thread list.
     pub drawer: Option<String>,
+    /// The side panel's width as the person dragged it; None reads at its own width.
+    pub side_w: Option<f32>,
     /// The coordinator's model, picked under the chat's composer.
     pub coordinator_models: rune_kit::ComboboxState,
     pub switching: bool,
@@ -150,6 +150,8 @@ pub struct PageState {
     board_seen: u64,
     /// The brief was offered once for this project.
     briefed: bool,
+    /// Every project, listed before a project's chat. Outlives a change of project.
+    pub overview: overview::Overview,
 }
 
 pub enum Msg {
@@ -160,18 +162,23 @@ pub enum Msg {
     Switched { project: String, model: String, result: Result<ProjectChat, String> },
     Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
     PullMerged { result: Result<Merged, String> },
+    Overview { result: Result<Vec<bento_client::ProjectSummary>, bento_client::Error> },
 }
 
 /// The page's state is one project's: another project starts it over.
 fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
-        s.chat = PageState { project: s.project.clone(), ..PageState::default() };
+        let overview = std::mem::take(&mut s.chat.overview);
+        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, overview, ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
 }
 
 pub fn enter(s: &mut State) {
     follow_project(s);
+    if s.chat.overview.shown {
+        return overview::load(s);
+    }
     s.chat.board_seen = s.board_tick;
     refresh(s);
     load_pulls(s);
@@ -254,12 +261,44 @@ pub fn merge_pull(s: &mut State, id: &str) {
     }
 }
 
-/// The first message made the chat's conversation.
+/// The chat shown: the one picked, else the newest. None while a new chat is written.
+pub fn shown(p: &PageState) -> Option<&ChatSession> {
+    let chat = p.chat.as_ref().filter(|_| !p.new_chat)?;
+    p.current.as_deref().and_then(|id| chat.sessions.iter().find(|x| x.feature_id == id)).or(chat.sessions.first())
+}
+
+/// A thread the shown chat started, or one a person started outside any chat.
+pub fn in_shown_chat(p: &PageState, x: &bento_client::ChatThread) -> bool {
+    x.session_id.is_none() || shown(p).is_some_and(|c| x.session_id.as_deref() == Some(c.id.as_str()))
+}
+
+/// A first message made a chat's conversation.
 pub fn started(s: &mut State, feature: &str) {
-    if let Some(chat) = s.chat.chat.as_mut() {
-        chat.feature_id = Some(feature.to_owned());
-    }
+    s.chat.current = Some(feature.to_owned());
+    s.chat.new_chat = false;
     refresh(s);
+}
+
+pub fn open_chat(s: &mut State, feature: &str) {
+    s.chat.chats_open = false;
+    s.chat.new_chat = false;
+    s.chat.current = Some(feature.to_owned());
+    close_thread(s);
+    sessions::open_session(s, feature);
+}
+
+/// A composer for another chat's first message, on the agent the project starts chats on.
+pub fn new_chat(s: &mut State) {
+    s.chat.chats_open = false;
+    let Some(chat) = s.chat.chat.as_ref() else { return };
+    let compose = first_message(chat);
+    if let Some(o) = s.chat.page.open.as_mut() {
+        o.streaming = None;
+    }
+    s.chat.page.open = None;
+    s.chat.page.compose = Some(compose);
+    s.chat.new_chat = true;
+    close_thread(s);
 }
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
@@ -288,31 +327,12 @@ pub fn thread_open(s: &State) -> Option<&str> {
 /// Opens the settings as the brief of a project nobody has described yet.
 fn offer_brief(s: &mut State) {
     let Some(chat) = s.chat.chat.as_ref() else { return };
-    let described = chat.feature_id.is_some() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
+    let described = !chat.sessions.is_empty() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
     if s.chat.briefed || described || s.chat.form.is_some() {
         return;
     }
     s.chat.briefed = true;
     s.chat.form = Some(Form { brief: true, ..Form::new(chat) });
-}
-
-pub fn add_other(s: &mut State) {
-    let f = form_mut(s);
-    match f.other.take() {
-        None => f.other = Some(Pick::new(None, None)),
-        Some(pick) => {
-            let choice = pick.choice();
-            if choice.model.is_empty() {
-                f.other = Some(pick);
-            } else if !f.others.contains(&choice) && f.others.len() < OTHER_AGENTS_MAX {
-                f.others.push(choice);
-            }
-        }
-    }
-}
-
-pub fn remove_other(s: &mut State, cli: &str, model: &str) {
-    form_mut(s).others.retain(|a| a.cli != cli || a.model != model);
 }
 
 /// A message that is nothing but a link: the address, when the project does not have it yet.
@@ -470,18 +490,19 @@ pub fn remove_file(s: &mut State, id: &str) {
 pub fn switch_model(s: &mut State, model: &str) {
     let Some(project) = s.project.clone() else { return };
     let Some(chat) = s.chat.chat.as_ref() else { return };
-    let Some(agent) = chat.coordinator_agent.as_ref().filter(|a| a.model != model.trim() && !model.trim().is_empty()) else { return };
+    let Some(session) = shown(&s.chat) else { return };
+    let Some(agent) = session.agent.as_ref().filter(|a| a.model != model.trim() && !model.trim().is_empty()) else { return };
     if s.chat.switching {
         return;
     }
     let settings = ChatSettings {
         coordinator: Some(AgentChoice { cli: agent.cli.clone(), model: model.trim().to_owned() }),
+        session: Some(session.id.clone()),
         thread: chat.thread_agent.as_ref().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }),
         instructions: chat.instructions.clone(),
         max_threads: chat.max_threads,
         goal: chat.goal.clone(),
         links: chat.links.clone(),
-        thread_agents: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
         memory: None,
         memory_base: None,
     };
@@ -497,19 +518,20 @@ pub fn save(s: &mut State) {
             return;
         }
     }
-    let started = s.chat.chat.as_ref().is_some_and(|c| c.feature_id.is_some());
+    // Before any chat the composer's choice is the coordinator.
+    let started = s.chat.chat.as_ref().is_some_and(|c| !c.sessions.is_empty());
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
     let memory = f.memory.text.trim();
     let memory_edited = memory != f.memory_base;
     let settings = ChatSettings {
         coordinator: started.then(|| f.coordinator.choice()),
+        session: None,
         thread: f.thread.as_ref().map(Pick::choice),
         instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
         max_threads: f.max_threads,
         goal: Some(f.goal.text.trim().to_owned()).filter(|g| !g.is_empty()),
         links: f.links.clone(),
-        thread_agents: f.others.clone(),
         memory: memory_edited.then(|| (!memory.is_empty()).then(|| memory.to_owned())),
         memory_base: memory_edited.then(|| (!f.memory_base.is_empty()).then(|| f.memory_base.clone())),
     };
@@ -529,6 +551,7 @@ fn first_message(chat: &ProjectChat) -> Compose {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
+        Msg::Overview { result } => overview::loaded(s, result),
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}
@@ -615,7 +638,7 @@ pub fn apply(s: &mut State, m: Msg) {
             Ok(chat) => {
                 s.chat.form = None;
                 s.chat.chat = Some(chat);
-                s.toast("Saved the chat's settings.");
+                s.toast("Saved the project's settings.");
             }
             Err(e) => {
                 if let Some(f) = s.chat.form.as_mut() {
@@ -628,7 +651,6 @@ pub fn apply(s: &mut State, m: Msg) {
 }
 
 fn loaded(s: &mut State, chat: ProjectChat) {
-    let (feature, run) = (chat.feature_id.clone(), chat.run.clone());
     let fresh = s.chat.chat.is_none();
     if let Some(before) = s.chat.chat.as_ref() {
         let quiet = s.screen == Screen::Project && news::app_focused();
@@ -639,6 +661,10 @@ fn loaded(s: &mut State, chat: ProjectChat) {
     }
     let asking = chat.threads.iter().find(|x| x.asking).and_then(|x| Some((x.id.clone(), x.run_id.clone()?)));
     s.chat.chat = Some(chat);
+    if s.chat.current.as_ref().is_some_and(|id| !s.chat.chat.as_ref().is_some_and(|c| c.sessions.iter().any(|x| &x.feature_id == id))) {
+        s.chat.current = None;
+    }
+    let (feature, run) = shown(&s.chat).map_or((None, None), |x| (Some(x.feature_id.clone()), x.run.clone()));
     crate::screens::card::follow_thread(s, asking.as_ref().map(|(f, r)| (f.as_str(), r.as_str())));
     // The conversation is this page's only while it shows; entering loads it again.
     if s.screen != Screen::Project {
@@ -750,11 +776,10 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_open_on_the_saved_memory_and_agents() {
-        let saved = chat(json!({"maxThreads": 3, "memory": "- A note.", "threadAgents": [{"name": "n", "cli": "codex", "model": "gpt-6"}]}));
+    fn the_settings_open_on_the_saved_memory() {
+        let saved = chat(json!({"maxThreads": 3, "memory": "- A note."}));
         let f = Form::new(&saved);
         assert_eq!(f.memory.text, "- A note.");
-        assert_eq!(f.others, [AgentChoice { cli: "codex".into(), model: "gpt-6".into() }]);
     }
 
     #[test]

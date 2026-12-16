@@ -1,8 +1,8 @@
-use bento_client::{AgentChoice, ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ProjectPull, ThreadState};
+use bento_client::{ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ProjectPull, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, Menu, MenuItem, Placement, SegmentedControl, Select, TextArea, TextInput};
 
-use super::{Form, OTHER_AGENTS_MAX, Pick, SAME_AGENT, THREAD_STARTED, THREADS_AT_ONCE, form_mut};
+use super::{Form, Pick, SAME_AGENT, THREAD_STARTED, THREADS_AT_ONCE, form_mut};
 use crate::icons;
 use crate::metal::{self, orb};
 use crate::pages::sessions::view::{composer, harness_name, session_with};
@@ -33,6 +33,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .child(note("Turn on \"Try beta and experimental features\" under Settings, Local server, and start Bento again.", t)),
         );
     }
+    if p.overview.shown {
+        return super::overview::view(s, t, k);
+    }
     let Some(chat) = &p.chat else {
         return match &p.error {
             Some(e) => {
@@ -53,8 +56,25 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         };
     };
     let main = match (&p.page.open, &p.page.compose) {
-        (Some(o), _) => session_with(s, o, coordinator_model(s, chat, t, k, layer), t, k),
-        (None, Some(c)) => composer(s, c, true, "What are we working on?", t, k, layer),
+        (Some(o), _) => {
+            let title = o.detail.as_ref().map_or_else(|| super::shown(p).map_or(String::new(), |x| x.title.clone()), |d| d.feature.title.clone());
+            let switcher = chat_switcher(s, chat, title, t, k, layer);
+            session_with(s, o, coordinator_model(s, t, k, layer), Some(switcher), t, k)
+        }
+        (None, Some(c)) if chat.sessions.is_empty() => composer(s, c, true, "What are we working on?", t, k, layer),
+        (None, Some(c)) => {
+            let head = row()
+                .key("session-head")
+                .w_full()
+                .px(20.0)
+                .py(10.0)
+                .gap(10.0)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+                .child(all_projects(k))
+                .child(chat_switcher(s, chat, "New chat".to_owned(), t, k, layer));
+            col().w_full().h_full().child(head).child(composer(s, c, true, "What are we working on?", t, k, layer).grow(1.0).shrink().min_h(0.0))
+        }
         _ => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
     };
     let open = super::thread_open(s).filter(|id| p.form.is_none() && s.card(id).is_some());
@@ -64,8 +84,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         None if p.pulls_open => pulls(p, t, k),
         None => threads(p, chat, t, k),
     };
-    // A thread's conversation reads wider than its row.
-    let width = if open.is_some() { THREAD_W } else { SIDE_W };
+    let width = side_width(p, open.is_some());
     let mut side = col().key("project-side-column").w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
     if p.drop_over || p.files_busy {
         let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
@@ -85,7 +104,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
             .child(row().w_full().child(add.build(k).key("project-keep-link")));
         side = side.child(banner("project-link", body, t));
     }
-    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full());
+    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full()).child(grip(width, t));
     row()
         .key("project")
         .w_full()
@@ -99,9 +118,112 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         .child(side)
 }
 
+/// The panel's narrowest and widest. Past the widest the chat beside it gets too narrow to read.
+pub const SIDE_MIN: f32 = 280.0;
+pub const SIDE_MAX: f32 = 760.0;
+
+/// The side panel's width: what the person dragged it to, else what its content reads best at.
+fn side_width(p: &super::PageState, thread: bool) -> f32 {
+    // A thread's conversation reads wider than its row.
+    p.side_w.unwrap_or(if thread { THREAD_W } else { SIDE_W })
+}
+
+/// The panel's leading edge, dragged to resize it. A double click puts it back.
+fn grip(width: f32, t: &Tokens) -> El {
+    el()
+        .key("project-side-grip")
+        .role("separator")
+        .label("Resize the side panel")
+        .help("Drag to resize. Double-click to reset.")
+        .range_value(f64::from(width), f64::from(SIDE_MIN), f64::from(SIDE_MAX))
+        .w(6.0)
+        .pin(Some(-3.0), Some(0.0), None, Some(0.0))
+        .cursor(rune::Cursor::ResizeColumn)
+        .hover_fill(t.brand.alpha(0.35))
+        .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
+            if d.phase == rune::Phase::Down {
+                d.data = width;
+            }
+            // The panel is on the right, so dragging left widens it.
+            s.chat.side_w = Some((d.data - d.dx).clamp(SIDE_MIN, SIDE_MAX));
+            tx.instant();
+        })
+        .on_double_press(|s: &mut State| s.chat.side_w = None)
+}
+
+/// The chat's title, which lists the project's chats to switch between, and a new chat beside it.
+/// Back to the list of every project.
+pub fn all_projects(k: &Kit) -> El {
+    icons::button(&icons::BACK, "All projects").on_press(super::overview::open).build(k).key("chat-all-projects")
+}
+
+fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    let p = &s.chat;
+    let open = p.chats_open;
+    let trigger = row()
+        .key("chat-switcher")
+        .shrink()
+        .min_w(0.0)
+        .gap(6.0)
+        .center_y()
+        .px(6.0)
+        .py(3.0)
+        .radius(6.0)
+        .role("button")
+        .label(format!("{title}, switch chat"))
+        .help("Switch chat")
+        .focusable(true)
+        .touch(t)
+        .hover_fill(t.raised)
+        .on_press(|s: &mut State| s.chat.chats_open ^= true)
+        .child(label(title, 14.0, 600.0, t.text).truncate().shrink().min_w(40.0))
+        .child(icons::chevron(true, 10.0, t.faint));
+    let shown = super::shown(p).map(|x| x.id.as_str());
+    let now = now_unix();
+    let mut menu = Menu::new("chat-menu")
+        .label("Chats")
+        .trigger(trigger)
+        .placement(Placement::BottomStart)
+        .gutter(6.0)
+        .min_width(300.0)
+        .padding(5.0)
+        .inner_border(1.0)
+        .open(open)
+        .on_close(|s: &mut State| s.chat.chats_open = false)
+        .item(MenuItem::new("New chat").key("chat-menu-new").icon(&icons::NEW_CHAT).on_select(super::new_chat));
+    if !chat.sessions.is_empty() {
+        menu = menu.separator_keyed("chat-menu-divider");
+    }
+    for x in &chat.sessions {
+        let feature = x.feature_id.clone();
+        let working = x.run.as_ref().is_some_and(|r| !r.status.is_terminal());
+        let when = x.last_activity_at.as_deref().map(|at| ago(at, now)).unwrap_or_default();
+        let detail = match &x.agent {
+            Some(a) if !when.is_empty() => format!("{} · {when}", crate::screens::model_picker::model_name(s, &a.cli, &a.model)),
+            Some(a) => crate::screens::model_picker::model_name(s, &a.cli, &a.model),
+            None => when,
+        };
+        let mut item = MenuItem::new(x.title.clone())
+            .key(format!("chat-menu-{}", x.id))
+            .checked(shown == Some(x.id.as_str()))
+            .lead(orb(if working { metal::CHROME } else { metal::GUNMETAL }, if working { 1.0 } else { 0.0 }, 14.0))
+            .on_select(move |s: &mut State| super::open_chat(s, &feature));
+        if !detail.is_empty() {
+            item = item.description(detail);
+        }
+        menu = menu.item(item);
+    }
+    let new = icons::button(&icons::NEW_CHAT, "New chat").on_press(super::new_chat).build(k).key("chat-new");
+    let mut head = row().key("chat-title").shrink().min_w(0.0).gap(4.0).center_y().child(menu.build(k, layer));
+    if !p.new_chat {
+        head = head.child(new);
+    }
+    head
+}
+
 /// Under the chat's composer: the coordinator's harness, and its model to switch.
-fn coordinator_model(s: &State, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    let a = chat.coordinator_agent.as_ref()?;
+fn coordinator_model(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let a = super::shown(&s.chat)?.agent.as_ref()?;
     let cli = HARNESSES.iter().find(|h| h.0 == a.cli)?.0;
     let mark = match crate::agent_marks::mark(cli) {
         Some(m) => rune::icon(m, 12.0).color(t.faint),
@@ -199,12 +321,13 @@ fn heading(p: &super::PageState, chat: Option<&ProjectChat>, t: &Tokens, k: &Kit
 fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El {
     let (open, closed_open) = (p.drawer.as_deref(), p.closed_open);
     let now = now_unix();
+    let mine: Vec<&ChatThread> = chat.threads.iter().filter(|x| super::in_shown_chat(p, x)).collect();
     let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
     list = list.child(heading(p, Some(chat), t, k));
     if let Some(c) = context(chat, t) {
         list = list.child(c);
     }
-    if chat.waiting_for_person {
+    if super::shown(p).is_some_and(|x| x.waiting_for_person) {
         list = list.child(
             col()
                 .key("project-held")
@@ -217,11 +340,11 @@ fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El 
                 .child(note("The coordinator has taken many turns without you, so it is holding its threads' reports. Send it a message to hear them.", t)),
         );
     }
-    if chat.threads.is_empty() {
+    if mine.is_empty() {
         list = list.child(col().w_full().px(10.0).pt(8.0).child(note("No threads yet. Ask for a change and the coordinator starts a thread for it.", t)));
     }
     for (state, name) in GROUPS {
-        let rows: Vec<&ChatThread> = chat.threads.iter().filter(|x| x.state == state).collect();
+        let rows: Vec<&ChatThread> = mine.iter().copied().filter(|x| x.state == state).collect();
         if rows.is_empty() {
             continue;
         }
@@ -232,7 +355,7 @@ fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El 
             list = list.child(thread_row(thread, open == Some(thread.id.as_str()), now, t));
         }
     }
-    let closed: Vec<&ChatThread> = chat.threads.iter().filter(|x| x.state == ThreadState::Done).collect();
+    let closed: Vec<&ChatThread> = mine.iter().copied().filter(|x| x.state == ThreadState::Done).collect();
     if !closed.is_empty() {
         list = list.child(
             row()
@@ -457,7 +580,7 @@ fn context(chat: &ProjectChat, t: &Tokens) -> Option<El> {
     c = c.child(label("Goal", 11.0, 500.0, t.faint));
     c = c.child(match &chat.goal {
         Some(goal) => label(goal.clone(), 12.5, 400.0, t.text).wrap().max_lines(4),
-        None => note("No goal yet. Add one in the chat's settings.", t),
+        None => note("No goal yet. Add one in the project's settings.", t),
     });
     if !refs.is_empty() {
         c = c.child(label(refs.join(" · "), 11.5, 400.0, t.dim));
@@ -636,12 +759,44 @@ pub fn thread_questions(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     )
 }
 
-fn field(name: &str, help: &str, control: El, t: &Tokens) -> El {
-    let mut c = col().w_full().gap(6.0).child(label(name.to_owned(), 12.0, 550.0, t.text));
-    if !help.is_empty() {
-        c = c.child(note(help, t));
+/// A titled group of settings: its name above a rounded card of rows split by hairlines.
+fn section(key: &str, name: &str, rows: Vec<El>, t: &Tokens) -> El {
+    let mut card = col().w_full().radius(10.0).fill(t.panel).border(1.0, t.line);
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            card = card.child(rune::hairline(t.line).w_full());
+        }
+        card = card.child(r);
     }
+    col().key(key.to_owned()).w_full().gap(8.0).child(label(name.to_owned(), 11.0, 600.0, t.faint).px(4.0)).child(card)
+}
+
+/// One setting in a section: its name and a line on what it does, then its control below.
+fn setting(key: &str, name: &str, help: &str, control: El, t: &Tokens) -> El {
+    let mut c = col().key(key.to_owned()).w_full().padding(12.0).gap(8.0);
+    let mut head = col().w_full().gap(2.0).child(label(name.to_owned(), 12.5, 550.0, t.text));
+    if !help.is_empty() {
+        head = head.child(label(help.to_owned(), 11.5, 400.0, t.faint).wrap());
+    }
+    c = c.child(head);
     c.child(control)
+}
+
+/// A setting whose control is small enough to sit at the end of its name's line.
+fn inline_setting(key: &str, name: &str, help: &str, control: El, t: &Tokens) -> El {
+    let head = col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(label(name.to_owned(), 12.5, 550.0, t.text)).child(label(help.to_owned(), 11.5, 400.0, t.faint).wrap());
+    row().key(key.to_owned()).w_full().padding(12.0).gap(12.0).center_y().child(head).child(control)
+}
+
+/// A setting with a list under its name and an add button at the end of the name's line.
+fn list_setting(key: &str, name: &str, help: &str, add: El, list: El, t: &Tokens) -> El {
+    let head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(col().gap(2.0).grow(1.0).shrink().min_w(0.0).child(label(name.to_owned(), 12.5, 550.0, t.text)).child(label(help.to_owned(), 11.5, 400.0, t.faint).wrap()))
+        .child(add);
+    col().key(key.to_owned()).w_full().padding(12.0).gap(8.0).child(head).child(list)
 }
 
 #[allow(clippy::too_many_arguments, reason = "one agent picker of a form")]
@@ -651,6 +806,7 @@ fn agent(
     pick: &Pick,
     busy: bool,
     labels: &[&str],
+    width: f32,
     harness: (fn(&mut State) -> &mut bool, fn(&mut State, &str)),
     models: (fn(&mut State) -> &mut rune_kit::ComboboxState, fn(&mut State, &str)),
     k: &Kit,
@@ -662,7 +818,7 @@ fn agent(
         .label("Harness")
         .current(Some(pick.label()))
         .open(pick.open)
-        .width(SIDE_W - 32.0)
+        .width(width)
         .disabled(busy)
         .on_toggle(move |s: &mut State| *open(s) ^= true)
         .on_close(move |s: &mut State| *open(s) = false)
@@ -675,7 +831,7 @@ fn agent(
         pick.model.text.trim(),
         &pick.models,
         state,
-        SIDE_W - 32.0,
+        width,
         busy,
         move |s: &mut State, v: &str, _: &mut Tx| model(s, v),
         k,
@@ -688,13 +844,29 @@ fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1_048_576.0) } else { format!("{} KB", bytes.div_ceil(1024).max(1)) }
 }
 
-/// One link or file of the settings, with its remove button.
-fn item(key: String, text: String, detail: Option<String>, remove: El, t: &Tokens) -> El {
-    let mut r = row().key(key).w_full().gap(8.0).center_y().child(label(text, 12.5, 450.0, t.text).truncate().grow(1.0).shrink().min_w(0.0));
+/// One link or file of the settings: its icon, its name, and a remove button that shows on hover.
+fn item(key: String, glyph: &'static rune::Icon, text: String, detail: Option<String>, remove: El, t: &Tokens) -> El {
+    let mut r = row()
+        .key(key)
+        .w_full()
+        .h(30.0)
+        .pl(8.0)
+        .pr(2.0)
+        .gap(8.0)
+        .radius(6.0)
+        .center_y()
+        .fill(t.bg)
+        .border(1.0, t.line)
+        .child(rune::icon(glyph, 12.0).color(t.faint))
+        .child(label(text, 12.5, 450.0, t.text).truncate().grow(1.0).shrink().min_w(0.0));
     if let Some(d) = detail {
         r = r.child(label(d, 11.5, 400.0, t.faint));
     }
     r.child(remove)
+}
+
+fn empty_line(text: &str, t: &Tokens) -> El {
+    label(text.to_owned(), 11.5, 400.0, t.faint).wrap()
 }
 
 fn links(f: &Form, t: &Tokens, k: &Kit) -> El {
@@ -702,9 +874,13 @@ fn links(f: &Form, t: &Tokens, k: &Kit) -> El {
     let mut c = col().w_full().gap(6.0);
     for ChatLink { title, url } in &f.links {
         let u = url.clone();
-        let remove = icons::button(&icons::CLOSE, "Remove this link").disabled(f.busy).on_press(move |s: &mut State| super::remove_link(s, &u)).build(k);
-        let shown = if title.is_empty() || title == url { url.trim_start_matches("https://").trim_start_matches("http://").to_owned() } else { title.clone() };
-        c = c.child(item(format!("chat-link-{url}"), shown, None, remove, t));
+        let remove = icons::button(&icons::CLOSE, "Remove this link")
+            .control_size(ControlSize::Small)
+            .disabled(f.busy)
+            .on_press(move |s: &mut State| super::remove_link(s, &u))
+            .build(k);
+        let shown = if title.is_empty() || title == url { short(url) } else { title.clone() };
+        c = c.child(item(format!("chat-link-{url}"), &icons::OPEN, shown, None, remove, t));
     }
     let input = TextInput::new(&f.link)
         .label("Add a link")
@@ -722,44 +898,15 @@ fn files(busy: bool, files: &[ChatFile], t: &Tokens, k: &Kit) -> El {
     let mut c = col().w_full().gap(6.0);
     for file in files {
         let id = file.id.clone();
-        let remove = icons::button(&icons::CLOSE, "Remove this file").disabled(busy).on_press(move |s: &mut State| super::remove_file(s, &id)).build(k);
-        c = c.child(item(format!("chat-file-{}", file.id), file.name.clone(), Some(size(file.size_bytes)), remove, t));
+        let remove = icons::button(&icons::CLOSE, "Remove this file")
+            .control_size(ControlSize::Small)
+            .disabled(busy)
+            .on_press(move |s: &mut State| super::remove_file(s, &id))
+            .build(k);
+        c = c.child(item(format!("chat-file-{}", file.id), &icons::ARTIFACTS, file.name.clone(), Some(size(file.size_bytes)), remove, t));
     }
-    let add = Button::new(if busy { "Working…" } else { "Add files" })
-        .variant(ButtonVariant::Neutral)
-        .disabled(busy)
-        .on_press_tx(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx));
-    c.child(row().w_full().child(add.build(k).key("chat-add-files")))
-}
-
-fn other_pick(s: &mut State) -> &mut Pick {
-    form_mut(s).other.as_mut().expect("an agent is being added")
-}
-
-/// The agents the coordinator may pick for a thread besides the default, and the one being added.
-fn others(s: &State, f: &Form, harnesses: &[&str], t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut c = col().w_full().gap(6.0);
-    for AgentChoice { cli, model } in &f.others {
-        let (a, b) = (cli.clone(), model.clone());
-        let remove = icons::button(&icons::CLOSE, "Remove this agent").disabled(f.busy).on_press(move |s: &mut State| super::remove_other(s, &a, &b)).build(k);
-        c = c.child(item(format!("chat-other-{cli}-{model}"), harness_name(cli).to_owned(), Some(model.clone()), remove, t));
-    }
-    if let Some(pick) = &f.other {
-        c = c.child(agent(
-            s,
-            "chat-other",
-            pick,
-            f.busy,
-            harnesses,
-            (|s| &mut other_pick(s).open, |s, v| other_pick(s).pick(v)),
-            (|s| &mut other_pick(s).models, |s, v| other_pick(s).model = TextEdit::new(v)),
-            k,
-            layer,
-        ));
-    }
-    if f.others.len() < OTHER_AGENTS_MAX {
-        let add = Button::new(if f.other.is_some() { "Add this agent" } else { "Add an agent" }).variant(ButtonVariant::Neutral).disabled(f.busy).on_press(super::add_other);
-        c = c.child(row().w_full().child(add.build(k).key("chat-other-add")));
+    if files.is_empty() {
+        c = c.child(empty_line(if busy { "Adding…" } else { "None yet. Drop files anywhere on this page, or add them here." }, t));
     }
     c
 }
@@ -768,67 +915,27 @@ fn thread_pick(s: &mut State) -> &mut Pick {
     form_mut(s).thread.as_mut().expect("threads have an agent of their own")
 }
 
-fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
-    let harnesses: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
-    let coordinator = agent(
-        s,
-        "chat-coordinator",
-        &f.coordinator,
-        f.busy,
-        &harnesses,
-        (|s| &mut form_mut(s).coordinator.open, super::pick_coordinator),
-        (|s| &mut form_mut(s).coordinator.models, |s, v| form_mut(s).coordinator.model = TextEdit::new(v)),
-        k,
-        layer,
-    );
-    let with_same: Vec<&str> = std::iter::once(SAME_AGENT).chain(harnesses.iter().copied()).collect();
-    let threads = match &f.thread {
-        Some(pick) => agent(
-            s,
-            "chat-thread",
-            pick,
-            f.busy,
-            &with_same,
-            (|s| &mut thread_pick(s).open, super::pick_thread),
-            (|s| &mut thread_pick(s).models, |s, v| thread_pick(s).model = TextEdit::new(v)),
-            k,
-            layer,
-        ),
-        None => Select::new("chat-thread-harness", &with_same)
-            .label("Harness")
-            .current(Some(SAME_AGENT))
-            .open(f.thread_open)
-            .width(SIDE_W - 32.0)
-            .disabled(f.busy)
-            .on_toggle(|s: &mut State| form_mut(s).thread_open ^= true)
-            .on_close(|s: &mut State| form_mut(s).thread_open = false)
-            .on_choose(|s: &mut State, v: &str, _: &mut Tx| super::pick_thread(s, v))
-            .build(k, layer),
+/// The panel's head: what it is, and a way out.
+fn settings_head(f: &Form, t: &Tokens, k: &Kit) -> El {
+    let (title, sub) = if f.brief {
+        ("Project brief", "Tell the agents what this project is for. All of it is optional.")
+    } else {
+        ("Project settings", "Shared by the coordinator and every thread.")
     };
-    let count = f.max_threads.to_string();
-    let at_once = Select::new("chat-max-threads", &THREADS_AT_ONCE)
-        .label("Threads at once")
-        .current(Some(count.as_str()))
-        .open(f.max_open)
-        .width(90.0)
-        .disabled(f.busy)
-        .on_toggle(|s: &mut State| form_mut(s).max_open ^= true)
-        .on_close(|s: &mut State| form_mut(s).max_open = false)
-        .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
-            let f = form_mut(s);
-            f.max_open = false;
-            f.max_threads = v.parse().unwrap_or(f.max_threads);
-        })
-        .build(k, layer);
-    let instructions = TextArea::new(&f.instructions)
-        .label("Instructions")
-        .placeholder("How to split work, what to check before a pull request, when to ask you.")
-        .width(None)
-        .auto_grow(4, 10)
-        .disabled(f.busy)
-        .on_edit(|s: &mut State| &mut form_mut(s).instructions)
-        .build(k)
-        .key("chat-instructions");
+    let close = icons::button(&icons::CLOSE, if f.brief { "Skip for now" } else { "Close without saving" }).disabled(f.busy).on_press(super::toggle_form).build(k).key("chat-cancel");
+    row()
+        .key("chat-settings-head")
+        .w_full()
+        .gap(8.0)
+        .items_start()
+        .child(col().gap(3.0).grow(1.0).shrink().min_w(0.0).child(label(title, 14.0, 600.0, t.text)).child(label(sub, 11.5, 400.0, t.faint).wrap()))
+        .child(close)
+}
+
+fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    // The panel's padding and the card's leave this much for a control.
+    let inner = side_width(&s.chat, false) - 2.0 * 16.0 - 2.0 * 12.0 - 2.0;
+    let harnesses: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
     let goal = TextArea::new(&f.goal)
         .label("Goal")
         .placeholder("What this project is for, and what done looks like.")
@@ -838,76 +945,151 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         .on_edit(|s: &mut State| &mut form_mut(s).goal)
         .build(k)
         .key("chat-goal");
-    let memory = TextArea::new(&f.memory)
-        .label("Memory")
-        .placeholder("Nothing noted yet. The coordinator adds decisions and conventions here as it learns them.")
-        .width(None)
-        .auto_grow(3, 10)
-        .disabled(f.busy)
-        .on_edit(|s: &mut State| &mut form_mut(s).memory)
+    let add_files = icons::button(&icons::PLUS, "Add files")
+        .control_size(ControlSize::Small)
+        .disabled(s.chat.files_busy)
+        .on_press_tx(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx))
         .build(k)
-        .key("chat-memory");
-    let save = Button::new(if f.busy { "Saving…" } else { "Save" }).variant(ButtonVariant::Neutral).disabled(!f.ready()).on_press(super::save);
-    let cancel = Button::new(if f.brief { "Skip" } else { "Cancel" }).variant(ButtonVariant::Ghost).disabled(f.busy).on_press(super::toggle_form);
-    // A started chat keeps its session, so a new agent cannot read what was said.
-    let coordinator_help = if chat.feature_id.is_some() {
-        "The agent you talk to. Changing it starts it fresh: it keeps the threads, and not what was said in the chat."
-    } else {
-        "The agent you talk to, as picked in the composer. It reads the code and hands work to threads."
-    };
-    let mut form = col().key("project-settings").w_full().padding(16.0).gap(18.0);
-    form = form.child(if f.brief {
-        col()
-            .w_full()
-            .gap(6.0)
-            .child(label("Project brief", 13.0, 600.0, t.text))
-            .child(note("Tell the agents what this project is for before the first message. All of it is optional, and can be changed later in the chat's settings.", t))
-    } else {
-        label("Chat settings", 13.0, 600.0, t.text)
-    });
-    form = form
-        .child(field("Goal", "The coordinator and every thread it starts are told this.", goal, t))
-        .child(field("Links", "Pages for the agents to open when a task calls for them. A page behind a sign in will not load.", links(f, t, k), t))
-        .child(field(
-            "Files",
-            "PDFs, images and notes copied into each agent's workspace. Up to 5 MB each, saved as you add them. You can also drop files anywhere on this page.",
-            files(s.chat.files_busy, &chat.files, t, k),
-            t,
-        ));
-    // Before the first message the composer's choice is the coordinator, so there is one place to pick it.
-    let coordinator = match (&chat.feature_id, &s.chat.page.compose) {
-        (None, Some(c)) => row()
-            .key("chat-coordinator-composer")
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(label(c.label(), 12.5, 500.0, t.text))
-            .child(label(c.model.text.trim().to_owned(), 12.5, 400.0, t.dim).truncate().shrink()),
-        _ => coordinator,
-    };
+        .key("chat-add-files");
+    let brief = section(
+        "chat-section-brief",
+        "Brief",
+        vec![
+            setting("chat-goal-row", "Goal", "Every agent is told this.", goal, t),
+            setting("chat-links-row", "Links", "Pages agents open when a task calls for them.", links(f, t, k), t),
+            list_setting("chat-files-row", "Files", "Copied into each agent's workspace. Up to 5 MB each.", add_files, files(s.chat.files_busy, &chat.files, t, k), t),
+        ],
+        t,
+    );
+    let mut form = col().key("project-settings").w_full().gap(20.0).child(brief);
     if !f.brief {
+        // Before the first message the composer's choice is the coordinator, so there is one place to pick it.
+        let coordinator = match (chat.sessions.is_empty(), &s.chat.page.compose) {
+            (true, Some(c)) => row()
+                .key("chat-coordinator-composer")
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(label(c.label(), 12.5, 500.0, t.text))
+                .child(label(c.model.text.trim().to_owned(), 12.5, 400.0, t.dim).truncate().shrink()),
+            _ => agent(
+                s,
+                "chat-coordinator",
+                &f.coordinator,
+                f.busy,
+                &harnesses,
+                inner,
+                (|s| &mut form_mut(s).coordinator.open, super::pick_coordinator),
+                (|s| &mut form_mut(s).coordinator.models, |s, v| form_mut(s).coordinator.model = TextEdit::new(v)),
+                k,
+                layer,
+            ),
+        };
+        // A started chat keeps its session, so a new agent cannot read what was said.
+        let coordinator_help = if chat.sessions.is_empty() {
+            "The agent you talk to, as picked in the composer."
+        } else {
+            "The agent a new chat starts on. A chat switches its own under its composer."
+        };
+        let with_same: Vec<&str> = std::iter::once(SAME_AGENT).chain(harnesses.iter().copied()).collect();
+        let threads = match &f.thread {
+            Some(pick) => agent(
+                s,
+                "chat-thread",
+                pick,
+                f.busy,
+                &with_same,
+                inner,
+                (|s| &mut thread_pick(s).open, super::pick_thread),
+                (|s| &mut thread_pick(s).models, |s, v| thread_pick(s).model = TextEdit::new(v)),
+                k,
+                layer,
+            ),
+            None => Select::new("chat-thread-harness", &with_same)
+                .label("Harness")
+                .current(Some(SAME_AGENT))
+                .open(f.thread_open)
+                .width(inner)
+                .disabled(f.busy)
+                .on_toggle(|s: &mut State| form_mut(s).thread_open ^= true)
+                .on_close(|s: &mut State| form_mut(s).thread_open = false)
+                .on_choose(|s: &mut State, v: &str, _: &mut Tx| super::pick_thread(s, v))
+                .build(k, layer),
+        };
+        let count = f.max_threads.to_string();
+        let at_once = Select::new("chat-max-threads", &THREADS_AT_ONCE)
+            .label("Threads at once")
+            .current(Some(count.as_str()))
+            .open(f.max_open)
+            .width(72.0)
+            .disabled(f.busy)
+            .on_toggle(|s: &mut State| form_mut(s).max_open ^= true)
+            .on_close(|s: &mut State| form_mut(s).max_open = false)
+            .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+                let f = form_mut(s);
+                f.max_open = false;
+                f.max_threads = v.parse().unwrap_or(f.max_threads);
+            })
+            .build(k, layer);
+        let instructions = TextArea::new(&f.instructions)
+            .label("Instructions")
+            .placeholder("How to split work, what to check before a pull request, when to ask you.")
+            .width(None)
+            .auto_grow(3, 10)
+            .disabled(f.busy)
+            .on_edit(|s: &mut State| &mut form_mut(s).instructions)
+            .build(k)
+            .key("chat-instructions");
+        let memory = TextArea::new(&f.memory)
+            .label("Memory")
+            .placeholder("Nothing noted yet. The coordinator adds decisions and conventions here as it learns them.")
+            .width(None)
+            .auto_grow(3, 10)
+            .disabled(f.busy)
+            .on_edit(|s: &mut State| &mut form_mut(s).memory)
+            .build(k)
+            .key("chat-memory");
         form = form
-            .child(field("Coordinator", coordinator_help, coordinator, t))
-            .child(field("Threads", "The agent each new thread runs on.", threads, t))
-            .child(field(
-                "Other thread agents",
-                "Agents the coordinator may pick instead, to match a thread to its task: a cheaper model for a small change, a stronger one for a hard one.",
-                others(s, f, &harnesses, t, k, layer),
+            .child(section(
+                "chat-section-agents",
+                "Agents",
+                vec![
+                    setting("chat-coordinator-row", "Coordinator", coordinator_help, coordinator, t),
+                    setting("chat-thread-row", "Threads", "The agent each new thread runs on.", threads, t),
+                    inline_setting("chat-max-row", "Threads at once", "More wait their turn.", at_once, t),
+                ],
                 t,
             ))
-            .child(field("Threads at once", "A thread past this number waits until another finishes.", at_once, t))
-            .child(field("Instructions", "Standing rules the coordinator follows in every message.", instructions, t))
-            .child(field("Memory", "Notes the coordinator keeps for later sessions, given to every new thread too. Edit or clear them here.", memory, t));
+            .child(section(
+                "chat-section-guidance",
+                "Guidance",
+                vec![
+                    setting("chat-instructions-row", "Instructions", "Rules the coordinator follows in every message.", instructions, t),
+                    setting("chat-memory-row", "Memory", "Notes kept for later sessions and every new thread.", memory, t),
+                ],
+                t,
+            ));
     }
     if let Some(e) = &f.error {
         form = form.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("chat-settings-error"));
     }
-    form = form.child(row().w_full().gap(8.0).child(spacer()).child(cancel.build(k).key("chat-cancel")).child(save.build(k).key("chat-save")));
-    col().key("project-side").scroll(ScrollSpec { stick_bottom: false }).child(form)
+    let body = col().key("project-side").grow(1.0).shrink().min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(form.px(16.0).pb(16.0));
+    let save = crate::screens::parts::primary(if f.busy { "Saving…" } else { "Save" }, t, f.ready(), crate::screens::parts::tx(super::save)).key("chat-save");
+    let foot = row().key("chat-settings-foot").w_full().px(16.0).py(12.0).gap(8.0).center_y().border_sides([1.0, 0.0, 0.0, 0.0], t.line).child(spacer()).child(save);
+    col()
+        .key("project-settings-panel")
+        .w_full()
+        .h_full()
+        .child(el().w_full().px(16.0).pt(14.0).pb(14.0).child(settings_head(f, t, k)))
+        .child(body)
+        .child(foot)
 }
 
 pub fn toolbar(s: &State, _cx: &mut Cx<State>, _t: &Tokens, k: &Kit) -> Option<El> {
+    if s.chat.overview.shown {
+        return None;
+    }
     s.chat.chat.as_ref()?;
-    let name = if s.chat.form.is_some() { "Show threads" } else { "Chat settings" };
+    let name = if s.chat.form.is_some() { "Show threads" } else { "Project settings" };
     Some(icons::button(&icons::SETTINGS, name).on_press(super::toggle_form).build(k).key("project-settings-toggle"))
 }

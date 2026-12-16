@@ -60,6 +60,9 @@ pub fn clicked(s: &mut State, project: &str, thread: &str) {
         }
         crate::data::select_project(s, project);
     }
+    if std::mem::take(&mut s.chat.overview.shown) && s.screen == Screen::Project {
+        super::enter(s);
+    }
     crate::pages::show(s, Screen::Project);
     let known = s.chat.chat.as_ref().is_some_and(|c| c.threads.iter().any(|x| x.id == thread));
     if known && super::thread_open(s) != Some(thread) {
