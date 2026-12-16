@@ -130,5 +130,63 @@ pub mod dialog {
 /// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
 /// copies the whole conversation.
 pub fn prose(s: impl Into<String>, k: &Kit) -> El {
-    Markdown::new(s.into()).selectable(true).build(k).selection_group(false)
+    let s = s.into();
+    // A link handler turns off the kit's cache, so only text that can hold a link pays for it.
+    let linked = s.contains("://") || s.contains("www.");
+    let md = Markdown::new(s).selectable(true);
+    let md = if linked { md.on_link_tx(open_link::<crate::state::State>) } else { md };
+    md.build(k).selection_group(false)
+}
+
+fn open_link<S>(_: &mut S, url: &str, tx: &mut rune::Tx) {
+    let url = if url.starts_with("www.") { format!("https://{url}") } else { url.to_owned() };
+    // A link the system cannot open has nothing to say back here.
+    let _ = tx.open_url(&url);
+}
+
+/// The web addresses in `text`, as byte ranges, with the punctuation a sentence puts after one left out.
+pub fn urls(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = ["https://", "http://"].iter().filter_map(|p| text[from..].find(p)).min() {
+        let start = from + i;
+        let mut end = text[start..].find(char::is_whitespace).map_or(text.len(), |n| start + n);
+        while end > start && text[..end].ends_with(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '>']) {
+            end -= 1;
+        }
+        if end - start > "https://".len() {
+            out.push(start..end);
+        }
+        from = end.max(start + 1);
+    }
+    out
+}
+
+/// A label whose web addresses open in the browser when clicked.
+pub fn linked_label(s: impl Into<String>, size: f32, weight: f32, color: Color, t: &Tokens) -> El {
+    let s = s.into();
+    let ranges = urls(&s);
+    if ranges.is_empty() {
+        return label(s, size, weight, color);
+    }
+    let spans = ranges.iter().map(|r| rune::Span::new(r.start, r.end).color(t.brand)).collect();
+    let mut e = rune::rich(s.clone(), spans).font(TextStyle::new(size, weight)).color(color);
+    for r in ranges {
+        let url = s[r.clone()].to_owned();
+        e = e.link(rune::Link::new(r, url.clone()).href(url).help("Open in your browser").hover(rune::LinkPaint::new().underline(t.brand)));
+    }
+    e.on_link(|s: &mut crate::state::State, url: &str, tx: &mut rune::Tx| open_link(s, url, tx))
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::urls;
+
+    #[test]
+    fn addresses_are_found_without_the_sentence_around_them() {
+        let text = "Pushed to pull request #381: https://github.com/danielpang/bento/pull/381. See (http://localhost:3000/x)";
+        let found: Vec<&str> = urls(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(found, ["https://github.com/danielpang/bento/pull/381", "http://localhost:3000/x"]);
+        assert!(urls("no links, nor https:// alone").is_empty());
+    }
 }

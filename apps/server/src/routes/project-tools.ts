@@ -162,7 +162,7 @@ export function projectToolRoutes(ctx: AppContext) {
         if (!title || !brief) return say("Nothing was started: a thread needs a title and a brief.");
         if (title.length > THREAD_TITLE_MAX) return say(`Nothing was started: titles are at most ${THREAD_TITLE_MAX} characters.`);
         if (brief.length > THREAD_BRIEF_MAX) return say(`Nothing was started: briefs are at most ${THREAD_BRIEF_MAX} characters.`);
-        const started = await startThread(ctx, { coordinator, callerRun: run, title, brief, agent: arg("agent") || undefined });
+        const started = await startThread(ctx, { coordinator, callerRun: run, title, brief });
         if (!started.ok) return say(`Nothing was started: ${started.reason}`);
         // The consoles draw this line as a link to the thread.
         await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: `${THREAD_STARTED_PREFIX}${started.feature.title}` }).catch(() => {});

@@ -12,7 +12,7 @@ use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, label, mix, prose};
+use crate::theme::{Tokens, Touch, label, linked_label, mix, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     pane(s, t, k, Some(layer), None)
@@ -55,7 +55,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
         .child(title)
         .child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
-        head = head.child(label(c.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_h(120.0).key("description"));
+        head = head.child(description(&c.id, &c.description, s.card.description_open.as_deref() == Some(c.id.as_str()), t));
     }
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
@@ -80,13 +80,49 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     pane
 }
 
+/// Lines of a description shown before it is opened.
+const DESCRIPTION_LINES: usize = 3;
+
+/// Whether a description runs past its first lines at the drawer's width. A guess from its
+/// length, since layout is not known here: about sixty characters fill a line.
+fn long_description(text: &str) -> bool {
+    let lines: usize = text.trim().lines().map(|l| l.chars().count().div_ceil(60).max(1)).sum();
+    lines > DESCRIPTION_LINES
+}
+
+/// A card's description: its first lines, and a disclosure for the rest.
+fn description(id: &str, text: &str, open: bool, t: &Tokens) -> El {
+    let body = linked_label(text.trim().to_owned(), 12.5, 400.0, t.dim, t).wrap().selectable(true).key("description");
+    if !long_description(text) {
+        return body;
+    }
+    let id = id.to_owned();
+    let toggle = row()
+        .key("description-toggle")
+        .gap(4.0)
+        .py(2.0)
+        .center_y()
+        .role("button")
+        .label(if open { "Show less of the description" } else { "Show the whole description" })
+        .focusable(true)
+        .pressable(t)
+        .on_press(move |s: &mut State| {
+            let open = &mut s.card.description_open;
+            *open = if open.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
+        })
+        .child(label(if open { "Show less" } else { "Show more" }, 11.5, 500.0, t.faint))
+        .child(icons::chevron(open, 9.0, t.faint).rotate(if open { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }));
+    let body = if open { body } else { body.max_lines(DESCRIPTION_LINES) };
+    col().key("description-box").w_full().gap(4.0).items_start().child(body).child(toggle)
+}
+
 pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
     match e {
         Entry::User(text) => user(text, &format!("user-{n}"), t, k),
         Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
-        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
+        Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
-        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
+        Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
     }
 }
 

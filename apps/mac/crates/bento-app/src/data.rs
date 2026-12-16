@@ -455,9 +455,16 @@ pub fn choose_folder(tx: &mut Tx) {
 
 pub fn create_project(s: &mut State, path: PathBuf) {
     let Some(c) = s.conn.client.clone() else { return };
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let folder = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let name = unique_project_name(&folder, s.projects.iter().map(|p| p.name.as_str()));
     s.creating_project = true;
     s.conn.bus.spawn(move || Msg::ProjectCreated(c.create_project(&NewProject::local(name, path.display().to_string())).map_err(err)));
+}
+
+/// A folder can back several projects, each with its own coordinator, so a second one from the
+/// same folder is told apart by a number.
+pub fn unique_project_name<'a>(folder: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    (1..).map(|n| if n == 1 { folder.to_owned() } else { format!("{folder} {n}") }).find(|name| !taken.clone().any(|t| t == name)).unwrap_or_default()
 }
 
 /// Drains the bus. True when anything changed.
@@ -666,4 +673,14 @@ pub fn entries(events: &[AgentEvent]) -> Vec<Entry> {
         model::push_event(&mut out, e);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_second_project_from_one_folder_gets_a_number() {
+        let taken = ["bento", "bento 2", "other"];
+        assert_eq!(super::unique_project_name("site", taken.iter().copied()), "site");
+        assert_eq!(super::unique_project_name("bento", taken.iter().copied()), "bento 3");
+    }
 }

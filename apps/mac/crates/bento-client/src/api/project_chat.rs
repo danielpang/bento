@@ -118,9 +118,6 @@ pub struct ProjectChat {
     /// None: threads run on the coordinator's agent.
     #[serde(default)]
     pub thread_agent: Option<ChatAgent>,
-    /// Other agents the coordinator may start a thread on.
-    #[serde(default)]
-    pub thread_agents: Vec<ChatAgent>,
     /// Notes the coordinator and the person keep for later sessions.
     #[serde(default)]
     pub memory: Option<String>,
@@ -157,7 +154,6 @@ pub struct ChatSettings {
     pub max_threads: u32,
     pub goal: Option<String>,
     pub links: Vec<ChatLink>,
-    pub thread_agents: Vec<AgentChoice>,
     /// Sent only when the person edited it: the coordinator writes it too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<Option<String>>,
@@ -317,7 +313,7 @@ mod tests {
 
     #[test]
     fn threads_on_the_coordinators_agent_send_null() {
-        let body = serde_json::to_value(ChatSettings { coordinator: Some(AgentChoice { cli: "codex".into(), model: "m".into() }), thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], thread_agents: vec![], memory: None, memory_base: None }).unwrap();
-        assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": [], "threadAgents": []}));
+        let body = serde_json::to_value(ChatSettings { coordinator: Some(AgentChoice { cli: "codex".into(), model: "m".into() }), thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], memory: None, memory_base: None }).unwrap();
+        assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": []}));
     }
 }

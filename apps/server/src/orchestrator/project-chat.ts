@@ -43,7 +43,6 @@ export const THREAD_TITLE_MAX = 120;
 export const THREAD_BRIEF_MAX = 20000;
 export const PROJECT_MEMORY_MAX = 12000;
 export const PROJECT_SUMMARY_MAX = 8000;
-export const THREAD_AGENTS_MAX = 6;
 /** Opens the coordinator transcript line for a thread it started; the Mac app links it to the thread. */
 export const THREAD_STARTED_PREFIX = "Started a thread: ";
 
@@ -239,31 +238,9 @@ export async function projectUsage(db: Db, projectId: string): Promise<ProjectUs
   };
 }
 
-export interface ThreadAgent {
-  id: string;
-  name: string;
-  cli: string;
-  model: string;
-}
-
-/** How the coordinator names an agent in `start_thread`. */
-export const threadAgentKey = (agent: Pick<ThreadAgent, "cli" | "model">) => `${agent.cli}/${agent.model}`;
-
-/** The profile a thread runs on when the coordinator names none. */
-export function defaultThreadProfileId(coordinator: Coordinator, fallbackProfileId?: string): string | null {
+/** The profile every thread runs on. */
+export function threadProfileId(coordinator: Coordinator, fallbackProfileId?: string): string | null {
   return coordinator.threadProfileId ?? coordinator.coordinatorProfileId ?? fallbackProfileId ?? null;
-}
-
-/** The agents a thread may run on: the default first when it still exists, then the ones the person allowed. */
-export async function threadAgents(db: Db, coordinator: Coordinator, fallbackProfileId?: string): Promise<ThreadAgent[]> {
-  const first = defaultThreadProfileId(coordinator, fallbackProfileId);
-  const ids = [...new Set([first, ...(coordinator.threadProfileIds ?? [])].filter((id): id is string => !!id))];
-  if (ids.length === 0) return [];
-  const rows = await db
-    .select({ id: agentProfiles.id, name: agentProfiles.name, cli: agentProfiles.cli, model: agentProfiles.model })
-    .from(agentProfiles)
-    .where(inArray(agentProfiles.id, ids));
-  return ids.flatMap((id) => rows.filter((row) => row.id === id));
 }
 
 function firstLine(text: string): string {
@@ -281,7 +258,7 @@ export type StartThreadResult =
  */
 export async function startThread(
   ctx: AppContext,
-  input: { coordinator: Coordinator; callerRun: Run; title: string; brief: string; agent?: string | undefined },
+  input: { coordinator: Coordinator; callerRun: Run; title: string; brief: string },
 ): Promise<StartThreadResult> {
   const { coordinator, callerRun } = input;
   const db = ctx.db;
@@ -303,16 +280,8 @@ export async function startThread(
     };
   }
 
-  const allowed = await threadAgents(db, coordinator, callerRun.agentProfileId);
-  const wanted = input.agent?.trim().toLowerCase();
-  const defaultId = defaultThreadProfileId(coordinator, callerRun.agentProfileId);
-  const picked = wanted
-    ? allowed.find((agent) => threadAgentKey(agent).toLowerCase() === wanted)
-    : allowed.find((agent) => agent.id === defaultId);
-  if (wanted && !picked) {
-    return { ok: false, reason: `"${input.agent}" is not an agent this project allows. Leave agent out, or use one of: ${allowed.map(threadAgentKey).join(", ")}.` };
-  }
-  const [profile] = picked ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, picked.id)).limit(1) : [];
+  const profileId = threadProfileId(coordinator, callerRun.agentProfileId);
+  const [profile] = profileId ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, profileId)).limit(1) : [];
   if (!profile || profile.organizationId !== project.organizationId) {
     return { ok: false, reason: "the project's thread agent no longer exists; a person has to pick one in the project's settings" };
   }
@@ -634,8 +603,6 @@ export async function personWroteToCoordinator(ctx: AppContext, db: Db, featureI
 
 /** Characters of the chat a fresh coordinator session is handed. */
 export const COORDINATOR_CARRY_CHARS = 40_000;
-export const COORDINATOR_FRESH_SESSION_NOTE =
-  "The coordinator started a fresh session. It was given the recent conversation and the open threads.";
 
 /** Estimated tokens of a coordinator session past which its next run starts a fresh one. */
 export const COORDINATOR_ROLLOVER_TOKENS = 150_000;

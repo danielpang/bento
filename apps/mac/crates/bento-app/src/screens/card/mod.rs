@@ -77,6 +77,8 @@ pub struct CardState {
     pub notes: Vec<(String, bool)>,
     pub dialog: Option<Dialog>,
     pub more: bool,
+    /// The card whose whole description shows; any other shows its first lines.
+    pub description_open: Option<String>,
     /// Cards known to have a question waiting on a person.
     pub asking: Vec<String>,
     pub start_now: StartNow,

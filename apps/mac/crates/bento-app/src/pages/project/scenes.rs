@@ -48,7 +48,6 @@ fn chat(started: bool) -> ProjectChat {
     serde_json::from_value(json!({
         "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
         "usage": if started { json!({"costUsd": 6.18, "agentSeconds": 11_520, "inputTokens": 2_400_000, "outputTokens": 310_000, "runsWithoutCost": 0}) } else { json!({}) },
-        "threadAgents": if started { json!([agent("claude-code", "claude-haiku-5-5")]) } else { json!([]) },
         "memory": started.then_some("- Rate limits are per team, decided 12 December.\n- Every pull request needs the e2e suite green before review.\n- The webhooks table is owned by the billing team: ask before changing its schema."),
         "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
         "links": if started { json!([{"title": "https://linear.app/bento/project/public-api", "url": "https://linear.app/bento/project/public-api"},
@@ -163,7 +162,30 @@ fn open_thread(s: &mut State) {
     s.chat.drawer = Some("t2".into());
 }
 
+const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/danielpang/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
+
+/// A thread with a long brief and a link in its transcript.
+fn detailed_thread(s: &mut State) {
+    base(s, true);
+    open_thread(s);
+    if let Some(card) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.id == "t2") {
+        card.description = LONG_BRIEF.into();
+    }
+    if let Some(b) = s.transcript.blocks.first_mut() {
+        b.entries.push(crate::model::Entry::System("Pushed the new commits to pull request #381: https://github.com/danielpang/bento/pull/381".into()));
+    }
+}
+
 pub const SCENES: &[Scene] = &[
+    ("project/thread-details", detailed_thread),
+    ("project/thread-details-open", |s| {
+        detailed_thread(s);
+        s.card.description_open = Some("t2".into());
+    }),
+    ("project/thread-wide", |s| {
+        detailed_thread(s);
+        s.chat.side_w = Some(620.0);
+    }),
     ("project", |s| base(s, true)),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {

@@ -918,8 +918,9 @@ gets: the coordinator's prompt, the last `COORDINATOR_CARRY_CHARS` of
 the chat, and the open threads. A held coordinator is let go at the
 end of the turn that filled it (`holdFor`), because a message into a
 held session starts no run and so would never roll over. The
-transcript says so in one line (`COORDINATOR_FRESH_SESSION_NOTE`).
-What is carried is the tail of the chat, not a summary the agent
+transcript says nothing about it: the person does not need to know
+when a session was replaced, and the Mac app hides the line older
+servers wrote. What is carried is the tail of the chat, not a summary the agent
 wrote.
 
 A project carries what its agents work toward and read: a goal and
@@ -950,10 +951,10 @@ was coming anyway, so it costs no run. A summary older than the
 session it would describe is not used (`summaryOwed`, read before the
 new session's start is stamped).
 
-The coordinator may pick a thread's agent, within what a person
-allowed: `thread_profile_ids` lists the agents besides the default,
-the prompt names them as `cli/model`, and `start_thread` refuses any
-other name in words that list the allowed ones.
+A project has one coordinator and one thread agent (`threadProfileId`,
+the coordinator's when unset). The coordinator does not choose among
+agents: a person once allowed it a list, and it was removed as more
+setting than the choice was worth.
 
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question, merge), since a thread is a card.

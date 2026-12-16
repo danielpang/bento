@@ -257,8 +257,6 @@ export const projectCoordinators = pgTable(
     /** What the coordinator's session wrote for the one that replaces it. */
     summary: text("summary"),
     summaryAt: timestamp("summary_at", { withTimezone: true }),
-    /** Agents the coordinator may pick for a thread, besides the default. */
-    threadProfileIds: jsonb("thread_profile_ids").$type<string[]>().notNull().default([]),
     ...timestamps,
   },
   (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],

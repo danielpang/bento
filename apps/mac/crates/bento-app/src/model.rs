@@ -172,8 +172,12 @@ pub enum Entry {
 }
 
 /// A run's events as entries: tool calls that follow one another fold into one line.
+/// Bookkeeping an older server wrote into the transcript that a person has no use for.
+const HIDDEN_SYSTEM_LINES: [&str; 1] = ["The coordinator started a fresh session. It was given the recent conversation and the open threads."];
+
 pub fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
     match event {
+        AgentEvent::Message { role: MessageRole::System, text } if HIDDEN_SYSTEM_LINES.contains(&text.trim()) => {}
         AgentEvent::Message { role, text } if !text.trim().is_empty() => entries.push(match role {
             MessageRole::User => Entry::User(text.clone()),
             MessageRole::Assistant => Entry::Agent(text.clone()),

@@ -97,7 +97,7 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { COORDINATOR_CARRY_CHARS, COORDINATOR_FRESH_SESSION_NOTE, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, defaultThreadProfileId, threadAgentKey, threadAgents, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, THREAD_PULL_REQUEST_TOOL } from "./project-chat-prompt.js";
 import {
@@ -1765,9 +1765,6 @@ async function buildRunCommand(
   if (coordinator && subject.kind === "pipeline" && !run.cliSessionId && input.sendInitialPrompt) {
     await coordinatorSessionStarted(ctx.db, subject.feature.id, run);
   }
-  if (coordinator && compacted && input.sendInitialPrompt) {
-    await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: COORDINATOR_FRESH_SESSION_NOTE });
-  }
   const basePrompt = agentRunPrompt({
     cli: profile.cli,
     followUp: run.prompt,
@@ -1944,15 +1941,13 @@ async function coordinatorPrompt(
   replaces: boolean,
 ): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, subject.project.id);
-  const agents = coordinator ? await threadAgents(ctx.db, coordinator) : [];
-  const threadAgent = coordinator ? agents.find((agent) => agent.id === defaultThreadProfileId(coordinator)) : undefined;
-  const others = agents.filter((agent) => agent !== threadAgent);
+  const threadId = coordinator ? threadProfileId(coordinator) : null;
+  const [threadAgent] = threadId ? await ctx.db.select({ name: agentProfiles.name }).from(agentProfiles).where(eq(agentProfiles.id, threadId)).limit(1) : [];
   return buildCoordinatorPrompt({
     projectName: subject.project.name,
     repositories: mounted,
     instructions: coordinator?.instructions ?? null,
     threadAgent: threadAgent?.name ?? null,
-    otherAgents: others.map(threadAgentKey),
     memory: coordinator?.memory ?? null,
     // Read before this session's start is stamped: a summary older than the session it replaces is stale.
     summary: replaces && coordinator && !summaryOwed(coordinator) ? coordinator.summary : null,

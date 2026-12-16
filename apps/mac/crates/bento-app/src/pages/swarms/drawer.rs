@@ -96,7 +96,7 @@ fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
     match e {
         Entry::User(text) => crate::screens::inspector::user(text, &format!("user-{n}"), t, k),
         Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
-        Entry::System(text) => label(text.clone(), 11.5, 400.0, t.faint).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
+        Entry::System(text) => crate::theme::linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t, k).key(format!("tools-{n}")),
         Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
     }

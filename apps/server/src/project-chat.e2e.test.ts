@@ -17,7 +17,7 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
-import { COORDINATOR_FRESH_SESSION_NOTE, THREAD_STARTED_PREFIX, coordinatorFollowUp, coordinatorOf, memoryVersion, startThread, summaryOwed } from "./orchestrator/project-chat.js";
+import { THREAD_STARTED_PREFIX, coordinatorFollowUp, coordinatorOf, memoryVersion, startThread, summaryOwed } from "./orchestrator/project-chat.js";
 import { refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
@@ -242,7 +242,11 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
   const feature = { id: featureId };
   await runEnded(run.id);
 
+  const since = async () =>
+    (await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId)))[0]?.sessionSince?.getTime();
+
   const say = async (text: string) => {
+    const sessionBefore = await since();
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
     const res = await post(`/api/features/${feature.id}/message`, { text });
     assert.equal(res.status, 201, await res.clone().text());
@@ -251,12 +255,9 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
       return rows.find((r) => !before.some((b) => b.id === r.id));
     });
     await runEnded(next.id);
-    const events = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, next.id));
-    return events.some((e) => (e.payload as { text?: string }).text === COORDINATOR_FRESH_SESSION_NOTE);
+    // A fresh session is quiet in the transcript; its start is the record.
+    return (await since()) !== sessionBefore;
   };
-
-  const since = async () =>
-    (await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId)))[0]?.sessionSince?.getTime();
   const opened = await since();
   assert.ok(opened, "the first run opens the session");
   assert.equal(await say("And the tests?"), false, "a small session is resumed");
@@ -270,7 +271,7 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
 
   ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = 1;
   try {
-    assert.equal(await say("One more thing."), true, "a full session starts fresh and says so");
+    assert.equal(await say("One more thing."), true, "a full session starts fresh");
   } finally {
     delete ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS;
   }
@@ -389,14 +390,13 @@ test("the thread limit counts working threads, and the commands reach only threa
   }
 });
 
-test("the coordinator keeps a memory, picks an allowed agent, and writes a summary before its session is replaced", { timeout: 120_000 }, async () => {
+test("the coordinator keeps a memory, starts threads on the project's thread agent, and writes a summary before its session is replaced", { timeout: 120_000 }, async () => {
   const projectId = await project("Memory");
   const saved = await post(
     `/api/projects/${projectId}/chat`,
     {
       coordinator: { cli: "fake", model: "fake-coordinator" },
       thread: { cli: "fake", model: "fake-thread" },
-      threadAgents: [{ cli: "fake", model: "fake-small" }],
       memory: "- The person wants small pull requests.",
     },
     "PATCH",
@@ -408,7 +408,7 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
   await runEnded(first.run.id);
   const firstPrompt = await lastPrompt(first.featureId);
   assert.match(firstPrompt, /The project's memory, kept by you and the person:\n- The person wants small pull requests\./);
-  assert.match(firstPrompt, /agent=NAME.*fake\/fake-small/);
+  assert.doesNotMatch(firstPrompt, /agent=NAME/);
 
   await ctx.db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, first.run.id));
   const token = await mintRunGrant(ctx, { runId: first.run.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
@@ -416,7 +416,6 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     (await (await fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams(form) })).text()).trim();
   type View = ChatView & {
     memory: string | null;
-    threadAgents: { cli: string; model: string }[];
     usage: { costUsd: number | null; runs: number; agentSeconds: number };
     threads: (ChatView["threads"][number] & { costUsd: number | null; agent: { model: string } | null })[];
   };
@@ -435,8 +434,7 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     assert.match(threadPrompt, /Notes the project's coordinator and the person keep about this project:\n- Only this\./);
     assert.equal(projectContextPrompt(await projectContext(ctx.db, projectId), null), "", "the coordinator's own prompt carries the memory");
 
-    assert.match(await call("start_thread", { title: "Big", brief: "Do it.", agent: "fake/fake-huge" }), /not an agent this project allows.*fake\/fake-thread, fake\/fake-small/);
-    assert.match(await call("start_thread", { title: "Small", brief: "Do it.", agent: "fake/fake-small" }), /Started thread/);
+    assert.match(await call("start_thread", { title: "Small", brief: "Do it." }), /Started thread/);
     assert.match(await call("start_thread", { title: "Usual", brief: "Do it." }), /Started thread/);
     const lines = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, first.run.id)).orderBy(asc(runEvents.seq));
     const told = lines.map((l) => (l.payload as { role?: string; text?: string })).filter((p) => p.role === "system" && p.text?.startsWith(THREAD_STARTED_PREFIX));
@@ -447,9 +445,8 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     });
     assert.deepEqual(
       view.threads.map((t) => [t.title, t.agent?.model, t.costUsd]).sort(),
-      [["Small", "fake-small", 0.01], ["Usual", "fake-thread", 0.01]],
+      [["Small", "fake-thread", 0.01], ["Usual", "fake-thread", 0.01]],
     );
-    assert.deepEqual(view.threadAgents.map((a) => a.model), ["fake-small"]);
     const merge = await post(`/api/features/${view.threads[0]!.id}/merge`, {});
     assert.equal(merge.status, 409, "a thread with no pull request has nothing to merge");
     assert.equal(view.memory, "- Only this.");
@@ -473,7 +470,6 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     repositories: [],
     instructions: null,
     threadAgent: null,
-    otherAgents: [],
     memory: null,
     summary: "The person is shipping the API.",
     maxThreads: 10,

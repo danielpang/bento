@@ -19,8 +19,6 @@ pub use view::{started_thread, thread_questions, toolbar, view};
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
 pub const SAME_AGENT: &str = "Same as the coordinator";
-/// The server's limit on agents a coordinator may pick besides the default.
-pub const OTHER_AGENTS_MAX: usize = 6;
 
 /// One agent choice in the settings: a harness and a model.
 pub struct Pick {
@@ -67,10 +65,6 @@ pub struct Form {
     /// None: threads run on the coordinator's agent.
     pub thread: Option<Pick>,
     pub thread_open: bool,
-    /// Agents the coordinator may pick for a thread besides the default.
-    pub others: Vec<AgentChoice>,
-    /// The one being added.
-    pub other: Option<Pick>,
     pub memory: TextEdit,
     /// The memory as the form opened on it, so a save over the coordinator's newer copy is refused.
     pub memory_base: String,
@@ -92,8 +86,6 @@ impl Form {
             coordinator: agent(&chat.coordinator_agent).unwrap_or_else(|| Pick::new(None, None)),
             thread: agent(&chat.thread_agent),
             thread_open: false,
-            others: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
-            other: None,
             memory: TextEdit::new(chat.memory.as_deref().unwrap_or("")),
             memory_base: chat.memory.as_deref().unwrap_or("").trim().to_owned(),
             max_threads: chat.max_threads,
@@ -129,6 +121,8 @@ pub struct PageState {
     pub link_busy: bool,
     /// The thread shown in place of the thread list.
     pub drawer: Option<String>,
+    /// The side panel's width as the person dragged it; None reads at its own width.
+    pub side_w: Option<f32>,
     /// The coordinator's model, picked under the chat's composer.
     pub coordinator_models: rune_kit::ComboboxState,
     pub switching: bool,
@@ -165,7 +159,7 @@ pub enum Msg {
 /// The page's state is one project's: another project starts it over.
 fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
-        s.chat = PageState { project: s.project.clone(), ..PageState::default() };
+        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
 }
@@ -294,25 +288,6 @@ fn offer_brief(s: &mut State) {
     }
     s.chat.briefed = true;
     s.chat.form = Some(Form { brief: true, ..Form::new(chat) });
-}
-
-pub fn add_other(s: &mut State) {
-    let f = form_mut(s);
-    match f.other.take() {
-        None => f.other = Some(Pick::new(None, None)),
-        Some(pick) => {
-            let choice = pick.choice();
-            if choice.model.is_empty() {
-                f.other = Some(pick);
-            } else if !f.others.contains(&choice) && f.others.len() < OTHER_AGENTS_MAX {
-                f.others.push(choice);
-            }
-        }
-    }
-}
-
-pub fn remove_other(s: &mut State, cli: &str, model: &str) {
-    form_mut(s).others.retain(|a| a.cli != cli || a.model != model);
 }
 
 /// A message that is nothing but a link: the address, when the project does not have it yet.
@@ -481,7 +456,6 @@ pub fn switch_model(s: &mut State, model: &str) {
         max_threads: chat.max_threads,
         goal: chat.goal.clone(),
         links: chat.links.clone(),
-        thread_agents: chat.thread_agents.iter().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }).collect(),
         memory: None,
         memory_base: None,
     };
@@ -509,7 +483,6 @@ pub fn save(s: &mut State) {
         max_threads: f.max_threads,
         goal: Some(f.goal.text.trim().to_owned()).filter(|g| !g.is_empty()),
         links: f.links.clone(),
-        thread_agents: f.others.clone(),
         memory: memory_edited.then(|| (!memory.is_empty()).then(|| memory.to_owned())),
         memory_base: memory_edited.then(|| (!f.memory_base.is_empty()).then(|| f.memory_base.clone())),
     };
@@ -615,7 +588,7 @@ pub fn apply(s: &mut State, m: Msg) {
             Ok(chat) => {
                 s.chat.form = None;
                 s.chat.chat = Some(chat);
-                s.toast("Saved the chat's settings.");
+                s.toast("Saved the project's settings.");
             }
             Err(e) => {
                 if let Some(f) = s.chat.form.as_mut() {
@@ -750,11 +723,10 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_open_on_the_saved_memory_and_agents() {
-        let saved = chat(json!({"maxThreads": 3, "memory": "- A note.", "threadAgents": [{"name": "n", "cli": "codex", "model": "gpt-6"}]}));
+    fn the_settings_open_on_the_saved_memory() {
+        let saved = chat(json!({"maxThreads": 3, "memory": "- A note."}));
         let f = Form::new(&saved);
         assert_eq!(f.memory.text, "- A note.");
-        assert_eq!(f.others, [AgentChoice { cli: "codex".into(), model: "gpt-6".into() }]);
     }
 
     #[test]
