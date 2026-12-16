@@ -1084,6 +1084,8 @@ test("a live session hears messages mid-run without a second run", { timeout: 12
   assert.equal(sent.queued, false, "a live session hears the message now");
   assert.equal(sent.live, true);
   assert.equal(sent.delivery, "queue", "the fake declares queue-behind-turn semantics");
+  const parked = await json<{ pending: { text: string }[] }>(await app.request(`/api/features/${feature.id}/conversation`));
+  assert.deepEqual(parked.pending, [], "a message the agent has is not also shown as waiting");
 
   assert.equal(await waitForRun(first.id, 90_000), "succeeded");
   const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));

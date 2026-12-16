@@ -401,7 +401,7 @@ pub struct ConversationBlock {
 pub struct PendingMessage {
     pub id: String,
     pub text: String,
-    /// "queued" or "sent".
+    /// Always "queued": a sent message is already in the transcript.
     pub status: String,
     #[serde(default)]
     pub created_at: Option<String>,
