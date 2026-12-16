@@ -438,7 +438,7 @@ test("the coordinator keeps a memory, picks an allowed agent, and writes a summa
     assert.match(await call("start_thread", { title: "Big", brief: "Do it.", agent: "fake/fake-huge" }), /not an agent this project allows.*fake\/fake-thread, fake\/fake-small/);
     assert.match(await call("start_thread", { title: "Small", brief: "Do it.", agent: "fake/fake-small" }), /Started thread/);
     assert.match(await call("start_thread", { title: "Usual", brief: "Do it." }), /Started thread/);
-    const lines = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, first.run.id));
+    const lines = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, first.run.id)).orderBy(asc(runEvents.seq));
     const told = lines.map((l) => (l.payload as { role?: string; text?: string })).filter((p) => p.role === "system" && p.text?.startsWith(THREAD_STARTED_PREFIX));
     assert.deepEqual(told.map((p) => p.text), [`${THREAD_STARTED_PREFIX}Small`, `${THREAD_STARTED_PREFIX}Usual`], "the chat names each thread it started, for the Mac to link");
     const view = await until("both threads to finish", async () => {
