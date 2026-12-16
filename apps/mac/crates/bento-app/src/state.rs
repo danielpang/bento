@@ -152,6 +152,8 @@ pub struct State {
     pub review: crate::screens::drawer::Review,
     pub updates: crate::updates::Updates,
     pub onboarding: crate::screens::onboarding::Onboarding,
+    /// The Send feedback dialog, while it is open.
+    pub feedback: Option<crate::screens::feedback::Form>,
 }
 
 impl State {
@@ -225,6 +227,7 @@ impl State {
             review: Default::default(),
             updates: crate::updates::Updates::new(crate::sparkle::policy()),
             onboarding: Default::default(),
+            feedback: None,
         }
     }
 

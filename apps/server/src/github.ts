@@ -36,7 +36,12 @@ export async function githubConnectionFor(
 ): Promise<(GitHubClient & GitHubPublisher) | undefined> {
   const app = await githubForOrganization(ctx, organizationId, db);
   if (app) return app;
+  const token = await savedGitHubToken(ctx, organizationId, db);
+  return token ? new GitHubTokenClient(token) : undefined;
+}
 
+/** A stored GITHUB_TOKEN for the organization, or in local mode the environment's. */
+export async function savedGitHubToken(ctx: AppContext, organizationId: string | null, db: Db = ctx.db): Promise<string | undefined> {
   const [row] = await db
     .select({ ciphertext: secrets.ciphertext })
     .from(secrets)
@@ -49,7 +54,7 @@ export async function githubConnectionFor(
     .limit(1);
   if (row) {
     try {
-      return new GitHubTokenClient(ctx.secretBox.decrypt(row.ciphertext));
+      return ctx.secretBox.decrypt(row.ciphertext);
     } catch {
       // Encrypted under a rotated key: fall through to the environment.
     }
@@ -57,9 +62,7 @@ export async function githubConnectionFor(
 
   // Local mode trusts its own environment. Multi mode does not: the
   // operator's token must never publish a tenant's branches.
-  if (ctx.env.BENTO_MODE !== "multi" && ctx.env.GITHUB_TOKEN) {
-    return new GitHubTokenClient(ctx.env.GITHUB_TOKEN);
-  }
+  if (ctx.env.BENTO_MODE !== "multi" && ctx.env.GITHUB_TOKEN) return ctx.env.GITHUB_TOKEN;
   return undefined;
 }
 

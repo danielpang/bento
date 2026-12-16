@@ -8,6 +8,7 @@ pub mod analytics;
 pub mod artifacts;
 pub mod card;
 pub mod config;
+pub mod feedback;
 pub mod github;
 pub mod linear;
 pub mod mcp;
