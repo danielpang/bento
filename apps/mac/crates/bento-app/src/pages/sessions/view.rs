@@ -239,7 +239,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.line);
     if chat {
-        head = head.child(crate::pages::project::all_projects(k));
+        head = head.child(crate::pages::project::all_workstreams(k));
     }
     if o.detail.is_some() {
         head = head.child(orb(material, flow, 16.0));
@@ -278,7 +278,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             col()
                 .gap(6.0)
                 .items_center()
-                .child(label(if chat { "This chat was deleted." } else { "This card was deleted." }, 14.0, 600.0, t.text)),
+                .child(label(if chat { "This workstream was deleted." } else { "This card was deleted." }, 14.0, 600.0, t.text)),
         )
     } else if let (Some(e), None) = (&o.error, &o.detail) {
         let feature = o.feature.clone();

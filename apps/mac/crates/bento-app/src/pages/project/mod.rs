@@ -1,9 +1,9 @@
-//! The Project page: the project's chats with their coordinators, and the
-//! threads they run. A chat itself is the Sessions page's conversation, held
-//! here in a state of its own.
+//! The Workstreams page: the project's workstreams (chats with a coordinator
+//! each), and the threads they run. A workstream's conversation is the
+//! Sessions page's, held here in a state of its own.
 
 pub mod news;
-pub mod overview;
+pub mod workstreams;
 mod scenes;
 mod view;
 
@@ -15,7 +15,7 @@ use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
 use crate::state::{Screen, State};
 
 pub use scenes::SCENES;
-pub use view::{all_projects, started_thread, thread_questions, toolbar, view};
+pub use view::{all_workstreams, started_thread, thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
 pub const THREADS_AT_ONCE: [&str; 11] = ["1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20"];
@@ -150,8 +150,8 @@ pub struct PageState {
     board_seen: u64,
     /// The brief was offered once for this project.
     briefed: bool,
-    /// Every project, listed before a project's chat. Outlives a change of project.
-    pub overview: overview::Overview,
+    /// The project's workstreams show in place of one. Outlives a change of project.
+    pub listing: bool,
 }
 
 pub enum Msg {
@@ -162,23 +162,18 @@ pub enum Msg {
     Switched { project: String, model: String, result: Result<ProjectChat, String> },
     Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
     PullMerged { result: Result<Merged, String> },
-    Overview { result: Result<Vec<bento_client::ProjectSummary>, bento_client::Error> },
 }
 
 /// The page's state is one project's: another project starts it over.
 fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
-        let overview = std::mem::take(&mut s.chat.overview);
-        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, overview, ..PageState::default() };
+        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, listing: s.chat.listing, ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
 }
 
 pub fn enter(s: &mut State) {
     follow_project(s);
-    if s.chat.overview.shown {
-        return overview::load(s);
-    }
     s.chat.board_seen = s.board_tick;
     refresh(s);
     load_pulls(s);
@@ -275,12 +270,14 @@ pub fn in_shown_chat(p: &PageState, x: &bento_client::ChatThread) -> bool {
 
 /// A first message made a chat's conversation.
 pub fn started(s: &mut State, feature: &str) {
+    s.chat.listing = false;
     s.chat.current = Some(feature.to_owned());
     s.chat.new_chat = false;
     refresh(s);
 }
 
 pub fn open_chat(s: &mut State, feature: &str) {
+    s.chat.listing = false;
     s.chat.chats_open = false;
     s.chat.new_chat = false;
     s.chat.current = Some(feature.to_owned());
@@ -299,6 +296,7 @@ pub fn new_chat(s: &mut State) {
     s.chat.page.open = None;
     s.chat.page.compose = Some(compose);
     s.chat.new_chat = true;
+    s.chat.listing = false;
     close_thread(s);
 }
 
@@ -552,7 +550,6 @@ fn first_message(chat: &ProjectChat) -> Compose {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Overview { result } => overview::loaded(s, result),
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
         Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}

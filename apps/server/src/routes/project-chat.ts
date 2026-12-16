@@ -5,7 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { agentCli, checkAgentPairing } from "@bento/core";
 import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projectSessions, projects, stages } from "@bento/db";
-import { canAccessProject, visibleProjectFilter } from "../access.js";
+import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
 import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
@@ -302,7 +302,7 @@ export function projectChatRoutes(ctx: AppContext) {
       const [firstStage] = pipeline
         ? await tx.select({ id: stages.id }).from(stages).where(eq(stages.pipelineId, pipeline.id)).orderBy(stages.position).limit(1)
         : [];
-      if (!pipeline || !firstStage) return c.json({ error: "Add a stage to this project's pipeline before starting its chat." }, 400);
+      if (!pipeline || !firstStage) return c.json({ error: "Add a stage to this project's pipeline before starting a workstream." }, 400);
 
       const featureId = crypto.randomUUID();
       const [feature] = await tx
@@ -319,9 +319,9 @@ export function projectChatRoutes(ctx: AppContext) {
           branchName: `bento/coordinator-${featureId.slice(0, 8)}`,
         })
         .returning();
-      if (!feature) return c.json({ error: "something went wrong starting the chat; try again" }, 500);
+      if (!feature) return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       const [session] = await tx.insert(projectSessions).values({ projectId, featureId: feature.id, coordinatorProfileId: profileId }).returning();
-      if (!session) return c.json({ error: "something went wrong starting the chat; try again" }, 500);
+      if (!session) return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       await tx.update(projectCoordinators).set({ coordinatorProfileId: profileId, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
 
       const run = await startRunIfIdle(tx, {
@@ -337,67 +337,17 @@ export function projectChatRoutes(ctx: AppContext) {
       if (run === "busy" || run === "gone" || "outOfCompute" in run) {
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
-        return c.json({ error: "something went wrong starting the chat; try again" }, 500);
+        return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       }
       if (executor === "server") await enqueueRun(ctx, run.id);
       return c.json({ featureId: feature.id, sessionId: session.id, run }, 201);
     });
 }
 
-/** Every project the caller can see, with what its chats and threads are doing, for the Projects page. */
-export function projectOverviewRoutes(ctx: AppContext) {
-  return new Hono().get("/", async (c) => {
-    if (!(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
-    const tx = db(c, ctx);
-    const rows = await tx
-      .select({ id: projects.id, name: projects.name, localPath: projects.localPath, repoUrl: projects.repoUrl, goal: projectCoordinators.goal })
-      .from(projects)
-      .leftJoin(projectCoordinators, eq(projectCoordinators.projectId, projects.id))
-      .where(await visibleProjectFilter(ctx, c));
-    const ids = rows.map((r) => r.id);
-    const chats = ids.length
-      ? await tx
-          .select({
-            projectId: projectSessions.projectId,
-            title: features.title,
-            at: sql<string>`coalesce((select max(coalesce(r.ended_at, r.started_at, r.queued_at)) from agent_runs r where r.feature_id = ${projectSessions.featureId}), ${projectSessions.createdAt})`,
-          })
-          .from(projectSessions)
-          .innerJoin(features, eq(features.id, projectSessions.featureId))
-          .where(inArray(projectSessions.projectId, ids))
-      : [];
-    const list = [];
-    for (const row of rows) {
-      const own = chats.filter((x) => x.projectId === row.id).map((x) => ({ title: x.title, at: new Date(x.at).toISOString() }));
-      own.sort((a, b) => b.at.localeCompare(a.at));
-      const threads = own.length ? await listThreads(tx, row.id) : [];
-      const count = (state: string) => threads.filter((t) => t.state === state).length;
-      const last = [own[0]?.at, threads[0]?.lastActivityAt].filter((x): x is string => !!x).sort().pop() ?? null;
-      list.push({
-        id: row.id,
-        name: row.name,
-        location: row.localPath ?? row.repoUrl ?? null,
-        goal: row.goal ?? null,
-        chats: own.length,
-        latestChat: own[0]?.title ?? null,
-        threads: {
-          working: count("working"),
-          needsYou: count("needs_you"),
-          reviewReady: count("review_ready"),
-          open: threads.filter((t) => t.state !== "done").length,
-        },
-        lastActivityAt: last,
-      });
-    }
-    list.sort((a, b) => (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "") || a.name.localeCompare(b.name));
-    return c.json({ projects: list });
-  });
-}
-
 const CHAT_TITLE_MAX = 60;
 
 /** A chat is named for its first message. */
 export function chatTitle(prompt: string): string {
-  const line = prompt.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "New chat";
+  const line = prompt.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "New workstream";
   return line.length > CHAT_TITLE_MAX ? `${line.slice(0, CHAT_TITLE_MAX - 3).trimEnd()}...` : line;
 }

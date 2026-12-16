@@ -29,12 +29,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .gap(6.0)
                 .items_center()
                 .max_w(440.0)
-                .child(label("The project chat is a beta feature.", 14.0, 600.0, t.text))
+                .child(label("Workstreams are a beta feature.", 14.0, 600.0, t.text))
                 .child(note("Turn on \"Try beta and experimental features\" under Settings, Local server, and start Bento again.", t)),
         );
-    }
-    if p.overview.shown {
-        return super::overview::view(s, t, k);
     }
     let Some(chat) = &p.chat else {
         return match &p.error {
@@ -47,14 +44,17 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                     col()
                         .gap(8.0)
                         .items_center()
-                        .child(label("Could not load the project's chat.", 14.0, 600.0, t.text))
+                        .child(label("Could not load the project's workstreams.", 14.0, 600.0, t.text))
                         .child(label(e.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).max_w(480.0))
                         .child(retry.build(k).key("project-retry")),
                 )
             }
-            None => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
+            None => super::workstreams::loading(t),
         };
     };
+    if super::workstreams::showing(p) {
+        return super::workstreams::view(s, chat, t, k);
+    }
     let main = match (&p.page.open, &p.page.compose) {
         (Some(o), _) => {
             let title = o.detail.as_ref().map_or_else(|| super::shown(p).map_or(String::new(), |x| x.title.clone()), |d| d.feature.title.clone());
@@ -71,11 +71,11 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .gap(10.0)
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
-                .child(all_projects(k))
-                .child(chat_switcher(s, chat, "New chat".to_owned(), t, k, layer));
+                .child(all_workstreams(k))
+                .child(chat_switcher(s, chat, "New workstream".to_owned(), t, k, layer));
             col().w_full().h_full().child(head).child(composer(s, c, true, "What are we working on?", t, k, layer).grow(1.0).shrink().min_h(0.0))
         }
-        _ => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
+        _ => super::workstreams::loading(t),
     };
     let open = super::thread_open(s).filter(|id| p.form.is_none() && s.card(id).is_some());
     let side_body = match &p.form {
@@ -151,11 +151,12 @@ fn grip(width: f32, t: &Tokens) -> El {
         .on_double_press(|s: &mut State| s.chat.side_w = None)
 }
 
-/// The chat's title, which lists the project's chats to switch between, and a new chat beside it.
-/// Back to the list of every project.
-pub fn all_projects(k: &Kit) -> El {
-    icons::button(&icons::BACK, "All projects").on_press(super::overview::open).build(k).key("chat-all-projects")
+/// Back to the project's workstreams.
+pub fn all_workstreams(k: &Kit) -> El {
+    icons::button(&icons::BACK, "All workstreams").on_press(super::workstreams::open).build(k).key("chat-all-workstreams")
 }
+
+/// The workstream's title, which lists the project's workstreams to switch between, and a new one beside it.
 
 fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.chat;
@@ -170,8 +171,8 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
         .py(3.0)
         .radius(6.0)
         .role("button")
-        .label(format!("{title}, switch chat"))
-        .help("Switch chat")
+        .label(format!("{title}, switch workstream"))
+        .help("Switch workstream")
         .focusable(true)
         .touch(t)
         .hover_fill(t.raised)
@@ -181,7 +182,7 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
     let shown = super::shown(p).map(|x| x.id.as_str());
     let now = now_unix();
     let mut menu = Menu::new("chat-menu")
-        .label("Chats")
+        .label("Workstreams")
         .trigger(trigger)
         .placement(Placement::BottomStart)
         .gutter(6.0)
@@ -190,7 +191,7 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
         .inner_border(1.0)
         .open(open)
         .on_close(|s: &mut State| s.chat.chats_open = false)
-        .item(MenuItem::new("New chat").key("chat-menu-new").icon(&icons::NEW_CHAT).on_select(super::new_chat));
+        .item(MenuItem::new("New workstream").key("chat-menu-new").icon(&icons::NEW_CHAT).on_select(super::new_chat));
     if !chat.sessions.is_empty() {
         menu = menu.separator_keyed("chat-menu-divider");
     }
@@ -213,7 +214,7 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
         }
         menu = menu.item(item);
     }
-    let new = icons::button(&icons::NEW_CHAT, "New chat").on_press(super::new_chat).build(k).key("chat-new");
+    let new = icons::button(&icons::NEW_CHAT, "New workstream").on_press(super::new_chat).build(k).key("chat-new");
     let mut head = row().key("chat-title").shrink().min_w(0.0).gap(4.0).center_y().child(menu.build(k, layer));
     if !p.new_chat {
         head = head.child(new);
@@ -989,7 +990,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         let coordinator_help = if chat.sessions.is_empty() {
             "The agent you talk to, as picked in the composer."
         } else {
-            "The agent a new chat starts on. A chat switches its own under its composer."
+            "The agent a new workstream starts on. A workstream switches its own under its composer."
         };
         let with_same: Vec<&str> = std::iter::once(SAME_AGENT).chain(harnesses.iter().copied()).collect();
         let threads = match &f.thread {
@@ -1086,7 +1087,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
 }
 
 pub fn toolbar(s: &State, _cx: &mut Cx<State>, _t: &Tokens, k: &Kit) -> Option<El> {
-    if s.chat.overview.shown {
+    if super::workstreams::showing(&s.chat) {
         return None;
     }
     s.chat.chat.as_ref()?;
