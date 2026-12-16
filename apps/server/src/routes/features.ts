@@ -528,12 +528,20 @@ export function featureRoutes(ctx: AppContext) {
           earlier,
         });
       }
-      // Messages no agent has yet, so a reload shows them. A sent message is
-      // already a user line in its run's transcript.
+      // Messages not yet a user line in any transcript, so a reload shows
+      // each once. A run a message started writes it as it is claimed, which
+      // can wait on a full queue.
       const pending = await db(c, ctx)
         .select()
         .from(featureMessages)
-        .where(and(eq(featureMessages.featureId, feature.id), eq(featureMessages.status, "queued")))
+        .where(and(
+          eq(featureMessages.featureId, feature.id),
+          sql`(${featureMessages.status} = 'queued' or (
+            ${featureMessages.status} = 'delivered'
+            and exists (select 1 from ${agentRuns} r where r.id = ${featureMessages.runId} and r.status in ('queued', 'starting'))
+            and not exists (select 1 from ${runEvents} e where e.run_id = ${featureMessages.runId} and e.type = 'message' and e.payload->>'role' = 'user')
+          ))`,
+        ))
         .orderBy(asc(featureMessages.createdAt));
       return c.json({
         blocks,

@@ -334,7 +334,8 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         }
         c = c.child(b);
     }
-    for (n, text) in tr.pending.iter().chain(&tr.sent).enumerate() {
+    let waiting = tr.waiting();
+    for (n, text) in waiting.iter().enumerate() {
         c = c.child(user(text, &format!("pending-{n}"), t, k).opacity(0.7));
     }
     if tr.loading && tr.blocks.is_empty() {

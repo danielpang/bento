@@ -186,6 +186,7 @@ pub fn enter(s: &mut State) {
     if let Some(o) = s.chat.page.open.as_mut() {
         o.streaming = None;
         let feature = o.feature.clone();
+        s.conn.release(Screen::Project, Some("run"));
         sessions::load_detail(s, &feature);
     }
 }

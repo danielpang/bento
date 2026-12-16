@@ -22,10 +22,11 @@ pub enum Msg {
     ProjectCreated(Result<Project, String>),
     Board { project: String, result: Result<(Board, Vec<AgentProfile>), String> },
     BoardStream { project: String, update: BoardUpdate },
-    Detail { feature: String, result: Result<(FeatureDetail, Conversation), String> },
+    Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation), String> },
     RunStream { run: String, update: RunUpdate },
     Created(Result<Feature, String>),
     Acted { feature: String, result: Result<(), String> },
+    Sent { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     Sessions(sessions::Msg),
     Project(crate::pages::project::Msg),
     Artifacts(artifacts::Msg),
@@ -363,9 +364,10 @@ pub fn select_card(s: &mut State, id: &str) {
 
 fn load_detail(s: &mut State) {
     let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return };
+    let read = s.transcript.ask();
     s.conn.bus.spawn(move || {
         let result = c.get_feature(&feature).and_then(|d| Ok((d, c.conversation(&feature)?))).map_err(err);
-        Msg::Detail { feature, result }
+        Msg::Detail { feature, read, result }
     });
 }
 
@@ -413,17 +415,17 @@ pub fn act(s: &mut State, feature: &str, action: Action) {
     });
 }
 
+/// The composer keeps the text until the server has it, so a refusal loses nothing.
 pub fn send_message(s: &mut State) {
     let text = s.composer.text.trim().to_owned();
     let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return };
-    if text.is_empty() {
+    if text.is_empty() || s.transcript.sending {
         return;
     }
-    s.composer.clear();
-    s.transcript.sent.push(text.clone());
+    s.transcript.sending = true;
     s.conn.bus.spawn(move || {
-        let result = c.message_feature(&feature, &text).map(drop).map_err(err);
-        Msg::Acted { feature, result }
+        let result = c.message_feature(&feature, &text).map_err(err);
+        Msg::Sent { feature, text, result }
     });
 }
 
@@ -565,7 +567,7 @@ fn apply(s: &mut State, m: Msg) {
             }
             BoardUpdate::Ended(e) => s.toast(err(e)),
         },
-        Msg::Detail { feature, .. } if s.selected.as_deref() != Some(&feature) => {}
+        Msg::Detail { feature, read, .. } if s.selected.as_deref() != Some(&feature) || !s.transcript.current(read) => {}
         Msg::Detail { result: Err(e), .. } => {
             s.transcript.loading = false;
             s.toast(e);
@@ -586,7 +588,7 @@ fn apply(s: &mut State, m: Msg) {
                 .collect();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
-            let newest = detail.runs.first().filter(|r| r.status.is_active());
+            let newest = active_run(&detail, &conversation);
             match newest {
                 Some(run) => {
                     let agent = s.lanes.iter().find(|l| l.agent_profile_id.as_deref() == Some(&run.agent_profile_id)).map(|l| l.agent.clone()).unwrap_or_default();
@@ -645,6 +647,24 @@ fn apply(s: &mut State, m: Msg) {
                 }
             }
         },
+        Msg::Sent { feature, .. } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {}
+        Msg::Sent { text, result, .. } => {
+            s.transcript.sending = false;
+            match result {
+                Ok(sent) => {
+                    if s.composer.text.trim() == text {
+                        s.composer.clear();
+                    }
+                    // A live delivery comes back through the run's stream.
+                    if sent.live != Some(true) {
+                        s.transcript.sent.push(text);
+                    }
+                    load_detail(s);
+                    refetch_board(s);
+                }
+                Err(e) => s.toast(e),
+            }
+        }
         Msg::Acted { feature, result } => {
             s.busy = false;
             match result {
@@ -670,6 +690,12 @@ fn apply(s: &mut State, m: Msg) {
     }
 }
 
+/// The card's run to stream. A run that ended between the card read and the
+/// conversation read is in the conversation already, and streaming it would draw it twice.
+pub fn active_run<'a>(detail: &'a FeatureDetail, conversation: &Conversation) -> Option<&'a bento_client::AgentRun> {
+    detail.runs.first().filter(|r| r.status.is_active() && !conversation.blocks.iter().any(|b| b.run_id == r.id))
+}
+
 pub fn entries(events: &[AgentEvent]) -> Vec<Entry> {
     let mut out = Vec::new();
     for e in events {
@@ -680,6 +706,108 @@ pub fn entries(events: &[AgentEvent]) -> Vec<Entry> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    fn detail(runs: serde_json::Value) -> FeatureDetail {
+        serde_json::from_value(serde_json::json!({"id": "f", "projectId": "p", "title": "Card", "status": "active", "runs": runs})).unwrap()
+    }
+
+    fn conversation(v: serde_json::Value) -> Conversation {
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn on_card(s: &mut State) {
+        s.selected = Some("f".into());
+        s.transcript = Transcript { feature: "f".into(), ..Transcript::default() };
+    }
+
+    /// Answers every request with one status and body, as the server would.
+    fn server(status: u16, body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let _ = reader.take(length).read_to_end(&mut Vec::new());
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        url
+    }
+
+    fn sent(s: &mut State) -> Msg {
+        loop {
+            match s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the send came back") {
+                m @ Msg::Sent { .. } => return m,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_delivered_live_is_drawn_once() {
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(200, r#"{"queued":false,"live":true,"delivery":"queue"}"#)).unwrap());
+        on_card(&mut s);
+        s.composer = rune::TextEdit::new("change of plan");
+        send_message(&mut s);
+        assert!(s.transcript.waiting().is_empty(), "nothing is drawn before the server has it");
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert!(s.transcript.waiting().is_empty(), "the live run's stream draws it");
+        assert!(s.composer.text.is_empty());
+    }
+
+    #[test]
+    fn a_refused_message_stays_in_the_composer_and_is_not_drawn_as_sent() {
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(409, r#"{"error":"feature is done; reopen it first"}"#)).unwrap());
+        on_card(&mut s);
+        s.composer = rune::TextEdit::new("one more thing");
+        send_message(&mut s);
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert_eq!(s.composer.text, "one more thing");
+        assert!(s.transcript.waiting().is_empty());
+        assert!(!s.transcript.sending);
+    }
+
+    #[test]
+    fn a_conversation_read_overtaken_by_a_newer_one_is_dropped() {
+        let mut s = State::new();
+        on_card(&mut s);
+        let older = s.transcript.ask();
+        let newer = s.transcript.ask();
+        let after = conversation(serde_json::json!({"blocks": [], "pending": []}));
+        apply(&mut s, Msg::Detail { feature: "f".into(), read: newer, result: Ok((detail(serde_json::json!([])), after)) });
+        let before = conversation(serde_json::json!({"blocks": [], "pending": [{"id": "m", "text": "fix the header", "status": "queued"}]}));
+        apply(&mut s, Msg::Detail { feature: "f".into(), read: older, result: Ok((detail(serde_json::json!([])), before)) });
+        assert!(s.transcript.waiting().is_empty(), "the older read still had the message waiting");
+    }
+
+    #[test]
+    fn a_run_that_ended_between_the_two_reads_is_not_streamed_again() {
+        let running = detail(serde_json::json!([{"id": "r1", "featureId": "f", "agentProfileId": "a", "status": "running"}]));
+        let ended = conversation(serde_json::json!({"blocks": [{"runId": "r1", "agentName": "Engineer", "status": "succeeded", "events": []}], "pending": []}));
+        assert!(active_run(&running, &ended).is_none());
+        let still = conversation(serde_json::json!({"blocks": [], "pending": []}));
+        assert_eq!(active_run(&running, &still).map(|r| r.id.as_str()), Some("r1"));
+    }
+
     #[test]
     fn a_second_project_from_one_folder_gets_a_number() {
         let taken = ["bento", "bento 2", "other"];

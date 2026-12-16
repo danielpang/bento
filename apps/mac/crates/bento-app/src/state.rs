@@ -53,6 +53,51 @@ pub struct Transcript {
     pub pending: Vec<String>,
     /// Sent from this window and not yet in a fetched conversation.
     pub sent: Vec<String>,
+    /// A message is on its way to the server.
+    pub sending: bool,
+    /// The newest conversation read asked for; an answer to an older one is stale.
+    pub asked: u64,
+}
+
+impl Transcript {
+    /// Numbers a conversation read, so `current` can drop the answers it overtook.
+    pub fn ask(&mut self) -> u64 {
+        self.asked += 1;
+        self.asked
+    }
+
+    pub fn current(&self, read: u64) -> bool {
+        read == self.asked
+    }
+
+    /// The messages to draw as waiting: pending and sent, less any the live run has already
+    /// written as a user line. A run that takes several messages writes them as one line.
+    pub fn waiting(&self) -> Vec<&str> {
+        let mut said: Vec<&str> = self
+            .live
+            .iter()
+            .flat_map(|b| &b.entries)
+            .filter_map(|e| match e {
+                Entry::User(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        // The server joins the messages one run takes with a newline.
+        let joined = |line: &str, wanted: &str| {
+            let line = line.trim();
+            line.starts_with(&format!("{wanted}\n")) || line.ends_with(&format!("\n{wanted}")) || line.contains(&format!("\n{wanted}\n"))
+        };
+        let mut out = Vec::new();
+        for text in self.pending.iter().chain(&self.sent) {
+            let wanted = text.trim();
+            if let Some(i) = said.iter().position(|line| line.trim() == wanted) {
+                said.remove(i);
+            } else if !said.iter().any(|line| joined(line, wanted)) {
+                out.push(text.as_str());
+            }
+        }
+        out
+    }
 }
 
 /// The New card chat: one message, whose first line names the card.
@@ -288,6 +333,40 @@ mod tests {
         // A decimal point is not the end of a sentence.
         let (title, _) = parts(&format!("Bump to 2.5 {}", "x".repeat(90)));
         assert!(title.starts_with("Bump to 2.5"), "{title}");
+    }
+
+    fn live(lines: &[&str]) -> Option<Block> {
+        let entries = lines.iter().map(|l| Entry::User((*l).to_owned())).collect();
+        Some(Block { agent: "Engineer".into(), status: RunStatus::Running, continues: false, entries })
+    }
+
+    #[test]
+    fn a_message_the_live_run_has_written_is_not_also_waiting() {
+        let mut t = Transcript { pending: vec!["fix the header".into()], sent: vec!["and the footer".into()], ..Transcript::default() };
+        assert_eq!(t.waiting(), ["fix the header", "and the footer"]);
+        t.live = live(&["fix the header"]);
+        assert_eq!(t.waiting(), ["and the footer"]);
+        // Two messages a run took together arrive as one line.
+        t.live = live(&["fix the header\nand the footer"]);
+        assert!(t.waiting().is_empty());
+        // The same words sent twice are shown until each is written.
+        t.pending = vec!["yes".into(), "yes".into()];
+        t.sent.clear();
+        t.live = live(&["yes"]);
+        assert_eq!(t.waiting(), ["yes"]);
+        // Words inside an earlier message are not that message.
+        t.pending = vec!["ok".into()];
+        t.live = live(&["ok, but keep the old API"]);
+        assert_eq!(t.waiting(), ["ok"]);
+    }
+
+    #[test]
+    fn an_answer_to_an_older_read_is_stale() {
+        let mut t = Transcript::default();
+        let first = t.ask();
+        let second = t.ask();
+        assert!(!t.current(first));
+        assert!(t.current(second));
     }
 
     #[test]

@@ -2396,6 +2396,28 @@ test("a message the agent never confirmed is redelivered to the next run", { tim
   assert.equal(after?.runId, resume.id, "and the message records which run answered");
 });
 
+test("a message is shown once from the moment it is sent until its run answers", async () => {
+  const { project, stages: projectStages } = await setupProject("Shown once");
+  const feature = await createFeature(project.id, "Shown once card");
+  const profile = await fakeProfile("shown-once-fake");
+  const stage = projectStages[0]!;
+  const pending = async () =>
+    (await json<{ pending: { text: string }[] }>(await app.request(`/api/features/${feature.id}/conversation`))).pending.map((m) => m.text);
+
+  // A run a message started, still waiting for a slot: nothing has written its prompt yet.
+  const [queued] = await ctx.db
+    .insert(agentRuns)
+    .values({ type: "pipeline", featureId: feature.id, stageId: stage.id, agentProfileId: profile.id, prompt: "fix the footer", status: "queued", executor: "server" })
+    .returning();
+  await ctx.db.insert(featureMessages).values({ featureId: feature.id, text: "fix the footer", status: "delivered", runId: queued!.id, deliveredAt: new Date() });
+  assert.deepEqual(await pending(), ["fix the footer"], "a message whose run has not started is still shown");
+
+  await ctx.db.update(agentRuns).set({ status: "starting" }).where(eq(agentRuns.id, queued!.id));
+  assert.deepEqual(await pending(), ["fix the footer"], "claimed but not yet written");
+  await appendRunEvent(ctx, queued!.id, { type: "message", role: "user", text: "fix the footer" });
+  assert.deepEqual(await pending(), [], "once the run says it, the transcript is the only place it shows");
+});
+
 /** Requeueing a run's own prompt made a failing card spawn runs forever. */
 test("a run's own prompt is never handed to another run", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Prompt redelivery");
