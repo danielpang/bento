@@ -1,0 +1,308 @@
+diff --git a/dist/client-signals.js b/dist/client-signals.js
+index 006b38a17c73e33928d4cdcfb9a32b811cfe2838..9dbd3fda0837fec86af6705e29688822ef6e45c5 100644
+--- a/dist/client-signals.js
++++ b/dist/client-signals.js
+@@ -1,5 +1,6 @@
+ import { detectOnce, headersFor, userAgentSuffix, } from '@fly/client-signals';
+ import { VERSION } from './version.js';
++export const SPRITES_2_HEADERS = { 'Sprites-Api-Version': '2026-12-01' };
+ const DISABLE_VALUES = new Set(['0', 'off', 'false', 'no', 'disabled']);
+ let cachedHeaders;
+ function disabled() {
+diff --git a/dist/client.d.ts b/dist/client.d.ts
+index 89647d05aa11bc2cd48b34864e12b08e53728f9d..dd45cee83ce96f171ccd0bcd2968f30af3a40f3c 100644
+--- a/dist/client.d.ts
++++ b/dist/client.d.ts
+@@ -13,6 +13,7 @@ export declare class SpriteListStream extends NDJSONStream<SpriteStateEvent> {
+  */
+ export declare class SpritesClient {
+     readonly baseURL: string;
++    readonly apiVersion?: '2026-12-01';
+     readonly token: string;
+     private readonly timeout;
+     readonly controlMode: boolean;
+diff --git a/dist/client.js b/dist/client.js
+index 3546cb668dc29f803cae4319229e21e88321e33e..6de5def5c8afc369de129fb82fa8100b990485f4 100644
+--- a/dist/client.js
++++ b/dist/client.js
+@@ -41,6 +41,7 @@ export class SpriteListStream extends NDJSONStream {
+ function spriteFromAPI(data) {
+     return {
+         id: data.id,
++        backend: data.backend,
+         name: data.name,
+         organization: data.organization ?? data.org_slug,
+         status: data.status,
+@@ -79,11 +80,13 @@ function spriteFromInfo(info, client) {
+  */
+ export class SpritesClient {
+     baseURL;
++    apiVersion;
+     token;
+     timeout;
+     controlMode;
+     constructor(token, options = {}) {
+         this.token = token;
++        this.apiVersion = options.apiVersion;
+         this.baseURL = (options.baseURL || 'https://api.sprites.dev').replace(/\/+$/, '');
+         this.timeout = options.timeout || 30000;
+         this.controlMode = options.controlMode === true;
+@@ -104,7 +107,7 @@ export class SpritesClient {
+         const request = { name, ...options };
+         const response = await this.fetch(`${this.baseURL}/v1/sprites`, {
+             method: 'POST',
+-            headers: authHeaders(this.token, { 'Content-Type': 'application/json' }),
++            headers: authHeaders(this.token, { 'Content-Type': 'application/json', ...(this.apiVersion && { 'Sprites-Api-Version': this.apiVersion }) }),
+             body: JSON.stringify(toAPIRequest(request)),
+             signal: AbortSignal.timeout(120000), // 2 minute timeout for creation
+         });
+@@ -125,7 +128,7 @@ export class SpritesClient {
+     async getSprite(name) {
+         const response = await this.fetch(`${this.baseURL}/v1/sprites/${encodeURIComponent(name)}`, {
+             method: 'GET',
+-            headers: authHeaders(this.token),
++            headers: authHeaders(this.token, this.apiVersion && { 'Sprites-Api-Version': this.apiVersion }),
+             signal: AbortSignal.timeout(this.timeout),
+         });
+         if (!response.ok) {
+@@ -226,7 +229,7 @@ export class SpritesClient {
+     async deleteSprite(name) {
+         const response = await this.fetch(`${this.baseURL}/v1/sprites/${encodeURIComponent(name)}`, {
+             method: 'DELETE',
+-            headers: authHeaders(this.token),
++            headers: authHeaders(this.token, this.apiVersion && { 'Sprites-Api-Version': this.apiVersion }),
+             signal: AbortSignal.timeout(this.timeout),
+         });
+         if (!response.ok && response.status !== 204) {
+diff --git a/dist/exec.js b/dist/exec.js
+index efd3a74b8c2c1050ee3890f2959f11a9981563d3..e68ac8d77e3d7fc050264b32744ee29ec7bf60f2 100644
+--- a/dist/exec.js
++++ b/dist/exec.js
+@@ -3,7 +3,7 @@
+  */
+ import { EventEmitter } from 'node:events';
+ import { PassThrough } from 'node:stream';
+-import { authHeaders } from './client-signals.js';
++import { authHeaders, SPRITES_2_HEADERS } from './client-signals.js';
+ import { WSCommand } from './websocket.js';
+ import { ExecError, StreamID } from './types.js';
+ import { parseAPIError } from './types.js';
+@@ -48,7 +48,7 @@ export class SpriteCommand extends EventEmitter {
+         // Build WebSocket URL
+         const url = this.buildWebSocketURL(command, args, options);
+         // Create WebSocket command
+-        this.wsCmd = new WSCommand(url, authHeaders(this.sprite.client.token), options.tty || false);
++        this.wsCmd = new WSCommand(url, authHeaders(this.sprite.client.token, this.sprite.backend === 'sprites_2' ? SPRITES_2_HEADERS : undefined), options.tty || false);
+         // Mark if this is a session attach (TTY mode will be auto-detected)
+         if (options.sessionId) {
+             this.wsCmd.isAttach = true;
+@@ -151,7 +151,10 @@ export class SpriteCommand extends EventEmitter {
+             allArgs.forEach((arg) => {
+                 url.searchParams.append('cmd', arg);
+             });
+-            url.searchParams.set('path', command);
++            if (this.sprite.backend === 'sprites_2')
++                url.searchParams.set('user', 'root');
++            else
++                url.searchParams.set('path', command);
+         }
+         // Enable stdin by default so the server will accept input frames
+         url.searchParams.set('stdin', 'true');
+@@ -475,13 +478,16 @@ export async function execFileHTTP(sprite, file, args = [], options = {}) {
+ /** Kill an active exec session and stream progress events. */
+ export async function killSession(sprite, sessionId, signal, timeout) {
+     const url = new URL(`${sprite.client.baseURL}/v1/sprites/${encodeURIComponent(sprite.name)}/exec/${encodeURIComponent(sessionId)}/kill`);
+-    if (signal)
++    const sprites2 = sprite.backend === 'sprites_2';
++    if (!sprites2 && signal)
+         url.searchParams.set('signal', signal);
+-    if (timeout)
++    if (!sprites2 && timeout)
+         url.searchParams.set('timeout', timeout);
+     const response = await fetch(url, {
+         method: 'POST',
+-        headers: authHeaders(sprite.client.token),
++        headers: authHeaders(sprite.client.token, sprites2 ? { ...SPRITES_2_HEADERS, 'Content-Type': 'application/json' } : undefined),
++        body: sprites2 ? JSON.stringify({ signal: signal?.replace(/^SIG/, '') }) : undefined,
++        signal: AbortSignal.timeout(30000),
+     });
+     if (!response.ok) {
+         const body = await response.text();
+diff --git a/dist/filesystem.js b/dist/filesystem.js
+index 0d7038c6480453d59cec22ed36214f316f4008b6..aa9db47ab46be208f4e1c10282cffc9402942e7f 100644
+--- a/dist/filesystem.js
++++ b/dist/filesystem.js
+@@ -2,7 +2,7 @@
+  * Filesystem operations for Sprites
+  * API mirrors Node.js fs/promises for familiarity
+  */
+-import { authHeaders } from './client-signals.js';
++import { authHeaders, SPRITES_2_HEADERS } from './client-signals.js';
+ import { FilesystemError } from './types.js';
+ import { FilesystemWatcher } from './watch.js';
+ /**
+@@ -119,7 +119,8 @@ export class SpriteFilesystem {
+     client;
+     spriteName;
+     workingDir;
+-    constructor(client, spriteName, workingDir = '/') {
++    constructor(client, spriteName, workingDir = '/', sprites2 = false) {
++        this.sprites2 = sprites2;
+         this.client = client;
+         this.spriteName = spriteName;
+         this.workingDir = workingDir;
+@@ -150,7 +151,7 @@ export class SpriteFilesystem {
+         const code = errorData.code
+             ? parseErrorCode(errorData.code)
+             : statusErrorCode(response.status);
+-        throw createError(errorData.error || `${syscall} failed`, code, errorData.path || path, syscall);
++        throw createError(errorData.error?.message || (typeof errorData.error === 'string' ? errorData.error : undefined) || `${syscall} failed`, code, errorData.path || path, syscall);
+     }
+     async readFile(path, encoding) {
+         const url = new URL(this.buildURL('/read'));
+@@ -188,6 +189,7 @@ export class SpriteFilesystem {
+             method: 'PUT',
+             headers: {
+                 ...this.getHeaders(),
++                ...(this.sprites2 && SPRITES_2_HEADERS),
+                 'Content-Type': 'application/octet-stream',
+             },
+             body,
+diff --git a/dist/sprite.d.ts b/dist/sprite.d.ts
+index 4ef0d0bf301efe96432c268662c03ffb8ff6241e..bb00ba8f0740cd917662cf60aa1178192f240b60 100644
+--- a/dist/sprite.d.ts
++++ b/dist/sprite.d.ts
+@@ -19,6 +19,7 @@ export declare class Sprite {
+     id?: string;
+     organizationName?: string;
+     status?: string;
++    backend?: 'sprites_1' | 'sprites_2';
+     config?: SpriteConfig;
+     environment?: Record<string, string>;
+     createdAt?: Date;
+diff --git a/dist/sprite.js b/dist/sprite.js
+index a2d990d0113b627790a079316931176687e68f45..3d2f7864f4e9b32f6c1433893b9a29d4d947264b 100644
+--- a/dist/sprite.js
++++ b/dist/sprite.js
+@@ -1,7 +1,7 @@
+ /**
+  * Sprite class representing a sprite instance
+  */
+-import { authHeaders } from './client-signals.js';
++import { authHeaders, SPRITES_2_HEADERS } from './client-signals.js';
+ import { spawn, exec, execFile, execFileHTTP, killSession } from './exec.js';
+ import { runCode } from './code.js';
+ import { CheckpointStream, RestoreStream } from './checkpoint.js';
+@@ -23,6 +23,7 @@ export class Sprite {
+     id;
+     organizationName;
+     status;
++    backend;
+     config;
+     environment;
+     createdAt;
+@@ -106,7 +107,7 @@ export class Sprite {
+     async listSessions() {
+         const response = await fetch(`${this.baseURL()}/exec`, {
+             method: 'GET',
+-            headers: authHeaders(this.client.token),
++            headers: authHeaders(this.client.token, this.backend === 'sprites_2' ? SPRITES_2_HEADERS : undefined),
+             signal: AbortSignal.timeout(30000),
+         });
+         if (!response.ok) {
+@@ -180,7 +181,7 @@ export class Sprite {
+             body.comment = comment;
+         const response = await fetch(`${this.baseURL()}/checkpoint`, {
+             method: 'POST',
+-            headers: authHeaders(this.client.token, { 'Content-Type': 'application/json' }),
++            headers: authHeaders(this.client.token, { 'Content-Type': 'application/json', ...(this.backend === 'sprites_2' && SPRITES_2_HEADERS) }),
+             body: JSON.stringify(body),
+             // No timeout: checkpoint streams can be long-running
+         });
+@@ -201,7 +202,7 @@ export class Sprite {
+         }
+         const response = await fetch(url, {
+             method: 'GET',
+-            headers: authHeaders(this.client.token),
++            headers: authHeaders(this.client.token, this.backend === 'sprites_2' ? SPRITES_2_HEADERS : undefined),
+             signal: AbortSignal.timeout(30000),
+         });
+         if (!response.ok) {
+@@ -225,7 +226,7 @@ export class Sprite {
+     async getCheckpoint(id) {
+         const response = await fetch(`${this.baseURL()}/checkpoints/${encodeURIComponent(id)}`, {
+             method: 'GET',
+-            headers: authHeaders(this.client.token),
++            headers: authHeaders(this.client.token, this.backend === 'sprites_2' ? SPRITES_2_HEADERS : undefined),
+             signal: AbortSignal.timeout(30000),
+         });
+         if (response.status === 404) {
+@@ -253,7 +254,7 @@ export class Sprite {
+     async restoreCheckpoint(id) {
+         const response = await fetch(`${this.baseURL()}/checkpoints/${encodeURIComponent(id)}/restore`, {
+             method: 'POST',
+-            headers: authHeaders(this.client.token),
++            headers: authHeaders(this.client.token, this.backend === 'sprites_2' ? SPRITES_2_HEADERS : undefined),
+             // No timeout: restore streams can be long-running
+         });
+         if (!response.ok) {
+@@ -442,7 +443,7 @@ export class Sprite {
+      * ```
+      */
+     filesystem(workingDir = '/') {
+-        return new SpriteFilesystem(this.client, this.name, workingDir);
++        return new SpriteFilesystem(this.client, this.name, workingDir, this.backend === 'sprites_2');
+     }
+     // ========== Control Connection API ==========
+     /**
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index f46247f7721cdd02e8b727204d148a739a571df9..32fe4d595a72b356f2bf93e243465e43b28e28d0 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -7,6 +7,7 @@
+ export interface ClientOptions {
+     /** Base URL for the Sprites API (default: https://api.sprites.dev) */
+     baseURL?: string;
++    apiVersion?: '2026-12-01';
+     /** HTTP request timeout in milliseconds (default: 30000) */
+     timeout?: number;
+     /** Enable control mode for multiplexed WebSocket operations */
+@@ -33,6 +34,8 @@ export interface SpriteConfig {
+     region?: string;
+     /** Storage in gigabytes */
+     storageGB?: number;
++    maxCpus?: number;
++    maxRamGb?: number;
+ }
+ /**
+  * Options for spawning a command
+@@ -62,7 +65,7 @@ export interface SpawnOptions {
+  */
+ export interface ExecOptions extends SpawnOptions {
+     /** Encoding for output (default: 'utf8') */
+-    encoding?: BufferEncoding;
++    encoding?: BufferEncoding | 'buffer';
+     /** Maximum buffer size for output (default: 10MB) */
+     maxBuffer?: number;
+     /** Abort command execution and close its WebSocket. */
+@@ -87,6 +90,7 @@ export interface ExecResult {
+  * Sprite information from the API
+  */
+ export interface SpriteInfo {
++    backend?: 'sprites_1' | 'sprites_2';
+     /** Sprite ID */
+     id: string;
+     /** Sprite name */
+diff --git a/dist/websocket.js b/dist/websocket.js
+index a35c65020252cdfe4a3c881402ea4631c8cc1e30..dd450eb91bb4e5fa8b917047ab9a70d9e8561ce2 100644
+--- a/dist/websocket.js
++++ b/dist/websocket.js
+@@ -335,7 +335,7 @@ export class WSCommand extends EventEmitter {
+         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+             return;
+         }
+-        const msg = { type: 'signal', signal: sig };
++        const msg = { type: 'signal', signal: this.headers['Sprites-Api-Version'] ? sig.replace(/^SIG/, '') : sig };
+         this.ws.send(JSON.stringify(msg));
+     }
+     /**

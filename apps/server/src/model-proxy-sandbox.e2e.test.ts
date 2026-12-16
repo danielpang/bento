@@ -33,6 +33,7 @@ import {
   modalOutboundAllowlist,
   modalSandboxName,
   SpriteDriver,
+  SPRITES_2_API_VERSION,
   spriteName,
   type SandboxDriver,
   type SandboxHandle,
@@ -881,7 +882,7 @@ test("from a local stand-in sandbox, the case list and the allowlist Bento compu
 
 test("from a real Fly Sprite", { skip: spriteSkip, timeout: 35 * 60_000 }, async (t) => {
   const gatewayBase = await publicProxyUrl();
-  const driver = new SpriteDriver({ token: spritesToken!, cpus: 1, ramMB: 2048, timeoutMs: 25 * 60_000 });
+  const driver = new SpriteDriver({ token: spritesToken!, apiVersion: SPRITES_2_API_VERSION, cpus: 1, ramMB: 2048, timeoutMs: 25 * 60_000 });
   const named: SandboxHandle = { externalId: spriteName(workspaceKey), provider: "sprite", workdir: "/workspace" };
   t.after(async () => {
     await driver.destroy(named);

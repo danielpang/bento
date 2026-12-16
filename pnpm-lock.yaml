@@ -8,6 +8,9 @@ patchedDependencies:
   '@electron/notarize@2.5.0':
     hash: 3cwjatx2jbv7dovenuhlyqzfu4
     path: patches/@electron__notarize@2.5.0.patch
+  '@fly/sprites@0.3.0':
+    hash: ybpepfx6iax2ekvxd7u7qpauiu
+    path: patches/@fly__sprites@0.3.0.patch
 
 importers:
 
@@ -461,8 +464,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@fly/sprites':
-        specifier: ^0.1.0
-        version: 0.1.0
+        specifier: ^0.3.0
+        version: 0.3.0(patch_hash=ybpepfx6iax2ekvxd7u7qpauiu)
       dockerode:
         specifier: ^4.0.4
         version: 4.0.12
@@ -1246,9 +1249,11 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fly/sprites@0.1.0':
-    resolution: {integrity: sha512-08jnuPEFmImqy3/iwL+jQJ6IwrHuZlmR3w9dRSSUiZ3N4uMSqWMi5FLyL1UKiL/vtcAb9Cayj8gHsEtckDDfkQ==}
+  '@fly/sprites@0.3.0':
+    resolution: {integrity: sha512-FNfOTjAvlR546J2kLMIjXPcad230J0ErfKYX7Lc/1sJ8DHtkKExu/k6HZYHGu0t4YT8s1gHwMkBZfdv7ppfULA==}
     engines: {node: '>=24.0.0'}
+    bundledDependencies:
+      - '@fly/client-signals'
 
   '@grpc/grpc-js@1.14.4':
     resolution: {integrity: sha512-k9Dj3DV/itK9D06Y8f190Qgop7/Ui+D0njFV3LHMPwPT75DpXLQohE9Wmz0QElrJnzsjB7KPWiKJbOl7IPDArQ==}
@@ -5277,7 +5282,7 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
-  '@fly/sprites@0.1.0': {}
+  '@fly/sprites@0.3.0(patch_hash=ybpepfx6iax2ekvxd7u7qpauiu)': {}
 
   '@grpc/grpc-js@1.14.4':
     dependencies:

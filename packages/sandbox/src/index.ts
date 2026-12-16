@@ -3,6 +3,7 @@ export { DockerDriver, SANDBOX_STOPPED_MESSAGE } from "./docker.js";
 export { LocalProcessDriver } from "./local-process.js";
 export {
   SpriteDriver,
+  SPRITES_2_API_VERSION,
   sandboxErrorKind,
   spriteName,
   type SandboxErrorKind,

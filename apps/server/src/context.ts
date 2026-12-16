@@ -178,6 +178,7 @@ export function createDrivers(
   const sprite = env.SPRITES_TOKEN
     ? new SpriteDriver({
         token: env.SPRITES_TOKEN,
+        ...(env.SPRITES_API_VERSION ? { apiVersion: env.SPRITES_API_VERSION } : {}),
         ...(env.SPRITES_REGION ? { region: env.SPRITES_REGION } : {}),
         ...(hooks?.onSpriteLookupRetry ? { onLookupRetry: hooks.onSpriteLookupRetry } : {}),
       })

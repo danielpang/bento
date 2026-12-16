@@ -25,6 +25,7 @@ kill_timeout = "30s"
   BENTO_MODE = "multi"
   BENTO_ENVIRONMENT = "production"
   BENTO_SANDBOX_DRIVER = "sprite"
+  SPRITES_API_VERSION = "2026-12-01"
   PORT = "8080"
   # The worker half: this process drives the agent runs and adopts the
   # ones a stopped worker left behind.
