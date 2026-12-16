@@ -38,6 +38,7 @@ import { contactRoutes } from "./routes/contact.js";
 import { accountRoutes } from "./routes/account.js";
 import { flagRoutes } from "./routes/flags.js";
 import { swarmWaitlistRoutes } from "./routes/swarm-waitlist.js";
+import { feedbackRoutes } from "./routes/feedback.js";
 import { warmSwarmAccess } from "./swarm-access.js";
 import { posthogApiKey } from "./env.js";
 import { accountDeletionBlockedReason } from "./auth.js";
@@ -291,6 +292,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
    */
   app.route("/api/flags", flagRoutes(ctx));
   app.route("/api/swarm-waitlist", new Hono().use("*", actorMiddleware(ctx)).route("/", swarmWaitlistRoutes(ctx)));
+  // Waits on GitHub, so it too sits outside the tenant transaction.
+  app.route("/api/feedback", new Hono().use("*", actorMiddleware(ctx)).route("/", feedbackRoutes(ctx)));
 
   const api = new Hono()
     .use("*", actorMiddleware(ctx))

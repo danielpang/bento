@@ -195,6 +195,12 @@ fn new_card(s: &mut State, _: &mut Tx) {
     }
 }
 
+fn send_feedback(s: &mut State, _: &mut Tx) {
+    if s.phase == Phase::Ready {
+        screens::feedback::open(s);
+    }
+}
+
 /// The menu bar beside winit's app menu and the standard Edit and Window
 /// menus. `update` is the update item's title and whether it can be picked
 /// (`Updates::menu`).
@@ -204,6 +210,7 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         MenuItem::separator(),
         MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord(shortcuts::SETTINGS)),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
+        MenuItem::new("Send Feedback…", send_feedback).menu("Help"),
     ];
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
         items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));
@@ -247,6 +254,7 @@ fn main() {
             .chain(screens::card::SCENES.iter().copied())
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())
+            .chain(screens::feedback::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
         ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)
@@ -294,6 +302,6 @@ fn main() {
 mod tests {
     #[test]
     fn menus_build() {
-        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 10);
+        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 11);
     }
 }

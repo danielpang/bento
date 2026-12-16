@@ -102,17 +102,16 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         let detail = if s.card.asks(card) { "Waiting for your answer".to_owned() } else { lane.rule.clone() };
         sb = sb.child(live(card, &detail, metal::GOLD, 0.0, s, t));
     }
-    sb.footer(
-        SidebarRow::new("Settings")
-            .icon(&icons::SETTINGS)
-            .trailing(crate::screens::parts::keycaps(crate::shortcuts::SETTINGS, t))
-            .height(32.0)
-            .selected(s.screen == Screen::Settings)
-            .on_select(|s: &mut State, _: &mut Tx| pages::show(s, Screen::Settings))
-            .build(k)
-            .key("settings"),
-    )
-    .build(k)
+    let settings = SidebarRow::new("Settings")
+        .icon(&icons::SETTINGS)
+        .trailing(crate::screens::parts::keycaps(crate::shortcuts::SETTINGS, t))
+        .height(32.0)
+        .selected(s.screen == Screen::Settings)
+        .on_select(|s: &mut State, _: &mut Tx| pages::show(s, Screen::Settings))
+        .build(k)
+        .key("settings");
+    sb.footer(row().key("sidebar-footer").w_full().gap(2.0).center_y().child(settings.grow(1.0).shrink()).child(crate::screens::feedback::button(k)))
+        .build(k)
 }
 
 type Live<'a> = Vec<(&'a Lane, &'a Card)>;
@@ -168,6 +167,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
         r = r.child(o);
     }
     r.child(spacer())
+        .child(rail_item(&icons::FEEDBACK, "Send feedback", false, t, crate::screens::feedback::open).key("rail-feedback"))
         .child(rail_item(&icons::SETTINGS, "Settings", s.screen == Screen::Settings, t, |s| pages::show(s, Screen::Settings)).key("rail-settings").mb(10.0))
 }
 

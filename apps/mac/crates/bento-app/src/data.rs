@@ -35,6 +35,7 @@ pub enum Msg {
     Card(crate::screens::card::Msg),
     Review(crate::screens::drawer::Msg),
     Onboarding(crate::screens::onboarding::Msg),
+    Feedback(crate::screens::feedback::Msg),
     Restarted(u64),
 }
 
@@ -664,6 +665,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
+        Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }
 }

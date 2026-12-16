@@ -8,11 +8,17 @@
 use crate::updates::{Event, Request};
 
 #[cfg(target_os = "macos")]
-pub use mac::{drain, perform, policy, start};
+pub use mac::{app_version, drain, perform, policy, start};
 
 #[cfg(not(target_os = "macos"))]
 pub fn policy() -> Option<String> {
     Some(crate::updates::NOT_PACKAGED.into())
+}
+
+/// The bundle's version, empty for a build run outside its bundle.
+#[cfg(not(target_os = "macos"))]
+pub fn app_version() -> String {
+    String::new()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -73,6 +79,10 @@ mod mac {
 
     fn current_version() -> String {
         info(&NSBundle::mainBundle(), "CFBundleShortVersionString").unwrap_or_default()
+    }
+
+    pub fn app_version() -> String {
+        current_version()
     }
 
     /// Why this app does not update itself, or `None` when it does.
