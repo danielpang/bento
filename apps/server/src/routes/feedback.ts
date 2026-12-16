@@ -35,7 +35,10 @@ export function issueBody(f: Feedback): string {
 /** GitHub's new issue page with the feedback filled in, for the person to submit as themselves. */
 export function prefilledIssueUrl(f: Feedback): string {
   const body = issueBody(f);
+  // The repository turns blank issues off, which would send the page to the
+  // template chooser and drop the prefill, so it names a template.
   const params = new URLSearchParams({
+    template: "feedback.md",
     title: f.title,
     body: body.length > PREFILL_BODY_MAX ? `${body.slice(0, PREFILL_BODY_MAX)}\n\n_(cut to fit the address)_` : body,
     labels: LABEL[f.kind],

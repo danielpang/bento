@@ -83,6 +83,7 @@ test("without a token, answers GitHub's prefilled page and calls nothing", async
   assert.equal(calls.length, 0);
   const url = new URL(json.url);
   assert.equal(url.pathname, `/${FEEDBACK_REPOSITORY}/issues/new`);
+  assert.equal(url.searchParams.get("template"), "feedback.md");
   assert.equal(url.searchParams.get("title"), "Board freezes");
   assert.equal(url.searchParams.get("labels"), "enhancement");
   assert.match(url.searchParams.get("body") ?? "", /Sent from Bento Native/);
