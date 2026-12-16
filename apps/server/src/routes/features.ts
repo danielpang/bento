@@ -528,11 +528,12 @@ export function featureRoutes(ctx: AppContext) {
           earlier,
         });
       }
-      // Messages still waiting for an agent, so a reload shows them.
+      // Messages no agent has yet, so a reload shows them. A sent message is
+      // already a user line in its run's transcript.
       const pending = await db(c, ctx)
         .select()
         .from(featureMessages)
-        .where(and(eq(featureMessages.featureId, feature.id), inArray(featureMessages.status, ["queued", "sent"])))
+        .where(and(eq(featureMessages.featureId, feature.id), eq(featureMessages.status, "queued")))
         .orderBy(asc(featureMessages.createdAt));
       return c.json({
         blocks,
