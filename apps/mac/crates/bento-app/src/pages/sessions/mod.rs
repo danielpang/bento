@@ -259,7 +259,7 @@ impl PageState {
 
 pub enum Msg {
     Listed { project: String, result: Result<Vec<ProjectSession>, String> },
-    Detail { feature: String, result: Result<(FeatureDetail, Conversation, Vec<AgentProfile>), bento_client::Error> },
+    Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation, Vec<AgentProfile>), bento_client::Error> },
     Changes { feature: String, result: Result<FeatureChanges, String> },
     Run { run: String, update: RunUpdate },
     Sent { feature: String, text: String, result: Result<MessageResult, String> },
@@ -289,6 +289,8 @@ pub fn enter(s: &mut State) {
         if let Some(o) = page!(s).open.as_mut() {
             o.streaming = None;
         }
+        // Its old stream would otherwise race the new one's replay with the same lines.
+        s.conn.release(home(s), Some("run"));
         load_detail(s, &feature);
     }
 }
@@ -319,10 +321,11 @@ fn refresh_list(s: &mut State) {
 }
 
 pub(crate) fn load_detail(s: &mut State, feature: &str) {
+    let Some(read) = page!(s).open.as_mut().filter(|o| o.feature == feature).map(|o| o.transcript.ask()) else { return };
     let feature = feature.to_owned();
     s.conn.spawn(move |c| {
         let result = c.get_feature(&feature).and_then(|d| Ok((d, c.conversation(&feature)?, c.profiles()?)));
-        Msg::Detail { feature, result }
+        Msg::Detail { feature, read, result }
     });
 }
 
@@ -506,7 +509,7 @@ pub fn apply(s: &mut State, m: Msg) {
                 refresh_list(s);
             }
         }
-        Msg::Detail { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Detail { feature, read, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature || !o.transcript.current(read)) => {}
         Msg::Detail { result: Err(e), .. } => {
             let Some(o) = page!(s).open.as_mut() else { return };
             o.transcript.loading = false;
@@ -532,7 +535,7 @@ pub fn apply(s: &mut State, m: Msg) {
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
             o.profiles = profiles;
-            let newest = detail.runs.first().filter(|r| r.status.is_active()).map(|r| (r.id.clone(), r.agent_profile_id.clone(), r.continues));
+            let newest = data::active_run(&detail, &conversation).map(|r| (r.id.clone(), r.agent_profile_id.clone(), r.continues));
             o.detail = Some(detail);
             let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, ..)| run.clone()));
             crate::screens::card::follow_session(s, &feature, asking.as_deref());

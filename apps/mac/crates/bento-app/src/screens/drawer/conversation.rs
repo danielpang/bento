@@ -177,12 +177,13 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         }
         c = c.child(b);
     }
-    for (n, text) in tr.pending.iter().chain(&tr.sent).enumerate() {
+    let waiting = tr.waiting();
+    for (n, text) in waiting.iter().enumerate() {
         c = c.child(user(text, &format!("pending-{n}"), t, k).opacity(0.7));
     }
     if tr.loading && tr.blocks.is_empty() {
         c = c.child(label("Loading the conversation.", 12.0, 400.0, t.faint));
-    } else if tr.blocks.is_empty() && tr.live.is_none() && tr.pending.is_empty() && tr.sent.is_empty() {
+    } else if tr.blocks.is_empty() && tr.live.is_none() && waiting.is_empty() {
         c = c.child(label("No runs yet.", 12.0, 400.0, t.faint).wrap());
     }
     c = c.child(el().key("transcript-end").w_full().h(1.0).on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| track_end(s, r[1], tx)));
