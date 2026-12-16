@@ -1,4 +1,4 @@
-//! The project chat: a coordinator agent per project, and the threads it starts.
+//! The project's chats: coordinator agents, and the threads they start.
 
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,9 @@ pub struct ChatThread {
     pub run_id: Option<String>,
     #[serde(default)]
     pub started_by_coordinator: bool,
+    /// The chat that started it.
+    #[serde(default)]
+    pub session_id: Option<String>,
     #[serde(default)]
     pub pr_number: Option<u64>,
     #[serde(default)]
@@ -78,6 +81,25 @@ pub struct ChatRun {
     pub status: crate::types::RunStatus,
 }
 
+/// One coordinator chat of the project.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSession {
+    pub id: String,
+    /// The chat's conversation.
+    pub feature_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub agent: Option<ChatAgent>,
+    /// Its coordinator has run many turns alone, and holds its reports until the person writes.
+    #[serde(default)]
+    pub waiting_for_person: bool,
+    #[serde(default)]
+    pub run: Option<ChatRun>,
+    #[serde(default)]
+    pub last_activity_at: Option<String>,
+}
+
 /// A link a person gave the project as reference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatLink {
@@ -110,9 +132,10 @@ pub struct ProjectChat {
     pub links: Vec<ChatLink>,
     #[serde(default)]
     pub files: Vec<ChatFile>,
-    /// The coordinator's conversation; None until the first message.
+    /// Newest activity first.
     #[serde(default)]
-    pub feature_id: Option<String>,
+    pub sessions: Vec<ChatSession>,
+    /// The agent a new chat starts on.
     #[serde(default)]
     pub coordinator_agent: Option<ChatAgent>,
     /// None: threads run on the coordinator's agent.
@@ -126,11 +149,6 @@ pub struct ProjectChat {
     #[serde(default)]
     pub instructions: Option<String>,
     pub max_threads: u32,
-    /// The coordinator has run many turns alone, and holds its reports until the person writes.
-    #[serde(default)]
-    pub waiting_for_person: bool,
-    #[serde(default)]
-    pub run: Option<ChatRun>,
     #[serde(default)]
     pub threads: Vec<ChatThread>,
 }
@@ -145,9 +163,11 @@ pub struct AgentChoice {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSettings {
-    /// None before the chat starts: its first message names the coordinator.
+    /// The agent a new chat starts on, and with `session` that chat's agent too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinator: Option<AgentChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// Null: the coordinator's agent.
     pub thread: Option<AgentChoice>,
     pub instructions: Option<String>,
@@ -291,29 +311,36 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_decodes_before_and_after_its_first_message() {
+    fn a_project_decodes_with_no_chat_and_with_several() {
         let empty: ProjectChat = serde_json::from_value(serde_json::json!({
-            "featureId": null, "coordinatorAgent": null, "threadAgent": null, "instructions": null,
-            "maxThreads": 3, "waitingForPerson": false, "run": null, "threads": []
+            "sessions": [], "coordinatorAgent": null, "threadAgent": null, "instructions": null, "maxThreads": 3, "threads": []
         }))
         .unwrap();
-        assert!(empty.feature_id.is_none() && empty.threads.is_empty());
+        assert!(empty.sessions.is_empty() && empty.threads.is_empty());
         let chat: ProjectChat = serde_json::from_value(serde_json::json!({
-            "featureId": "c", "maxThreads": 2, "run": {"id": "r", "status": "running", "liveSession": true},
+            "maxThreads": 2,
+            "sessions": [
+                {"id": "s1", "featureId": "c1", "title": "Ship the API", "waitingForPerson": true,
+                 "run": {"id": "r", "status": "running", "liveSession": true}, "lastActivityAt": "2026-12-14T05:00:00.000Z",
+                 "agent": {"id": "a", "name": "Claude Code (m)", "cli": "claude-code", "model": "m"}},
+                {"id": "s2", "featureId": "c2", "title": "Billing", "run": null}
+            ],
             "coordinatorAgent": {"id": "a", "name": "Claude Code (m)", "cli": "claude-code", "model": "m"},
-            "threads": [{"id": "t", "title": "T", "state": "needs_you", "detail": "Which one?", "startedByCoordinator": true,
+            "threads": [{"id": "t", "title": "T", "state": "needs_you", "detail": "Which one?", "startedByCoordinator": true, "sessionId": "s1",
                 "branch": "b", "prNumber": null, "agent": null, "runId": "r2", "runCount": 1, "lastActivityAt": "2026-12-14T05:00:00.000Z"},
                 {"id": "u", "title": "U", "state": "something new", "lastActivityAt": "2026-12-14T05:00:00.000Z"}]
         }))
         .unwrap();
         assert_eq!(chat.threads[0].state, ThreadState::NeedsYou);
+        assert_eq!(chat.threads[0].session_id.as_deref(), Some("s1"));
         assert_eq!(chat.threads[1].state, ThreadState::Idle);
-        assert_eq!(chat.run.unwrap().status, crate::types::RunStatus::Running);
+        assert!(chat.sessions[0].waiting_for_person && chat.sessions[1].run.is_none());
+        assert_eq!(chat.sessions[0].run.as_ref().unwrap().status, crate::types::RunStatus::Running);
     }
 
     #[test]
     fn threads_on_the_coordinators_agent_send_null() {
-        let body = serde_json::to_value(ChatSettings { coordinator: Some(AgentChoice { cli: "codex".into(), model: "m".into() }), thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], memory: None, memory_base: None }).unwrap();
+        let body = serde_json::to_value(ChatSettings { coordinator: Some(AgentChoice { cli: "codex".into(), model: "m".into() }), session: None, thread: None, instructions: None, max_threads: 3, goal: None, links: vec![], memory: None, memory_base: None }).unwrap();
         assert_eq!(body, serde_json::json!({"coordinator": {"cli": "codex", "model": "m"}, "thread": null, "instructions": null, "maxThreads": 3, "goal": null, "links": []}));
     }
 }

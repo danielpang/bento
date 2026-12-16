@@ -1,6 +1,6 @@
 use bento_client::{ChatFile, ChatLink, ChatThread, ChatUsage, ProjectChat, ProjectPull, ThreadState};
 use rune::{Cx, El, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButtonVariant, Kit, Menu, MenuItem, Placement, SegmentedControl, Select, TextArea, TextInput};
 
 use super::{Form, Pick, SAME_AGENT, THREAD_STARTED, THREADS_AT_ONCE, form_mut};
 use crate::icons;
@@ -53,8 +53,23 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         };
     };
     let main = match (&p.page.open, &p.page.compose) {
-        (Some(o), _) => session_with(s, o, coordinator_model(s, chat, t, k, layer), t, k),
-        (None, Some(c)) => composer(s, c, true, "What are we working on?", t, k, layer),
+        (Some(o), _) => {
+            let title = o.detail.as_ref().map_or_else(|| super::shown(p).map_or(String::new(), |x| x.title.clone()), |d| d.feature.title.clone());
+            let switcher = chat_switcher(s, chat, title, t, k, layer);
+            session_with(s, o, coordinator_model(s, t, k, layer), Some(switcher), t, k)
+        }
+        (None, Some(c)) if chat.sessions.is_empty() => composer(s, c, true, "What are we working on?", t, k, layer),
+        (None, Some(c)) => {
+            let head = row()
+                .key("session-head")
+                .w_full()
+                .px(20.0)
+                .py(10.0)
+                .center_y()
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
+                .child(chat_switcher(s, chat, "New chat".to_owned(), t, k, layer));
+            col().w_full().h_full().child(head).child(composer(s, c, true, "What are we working on?", t, k, layer).grow(1.0).shrink().min_h(0.0))
+        }
         _ => centered(label("Loading the project's chat.", 13.0, 400.0, t.faint)),
     };
     let open = super::thread_open(s).filter(|id| p.form.is_none() && s.card(id).is_some());
@@ -131,9 +146,74 @@ fn grip(width: f32, t: &Tokens) -> El {
         .on_double_press(|s: &mut State| s.chat.side_w = None)
 }
 
+/// The chat's title, which lists the project's chats to switch between, and a new chat beside it.
+fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    let p = &s.chat;
+    let open = p.chats_open;
+    let trigger = row()
+        .key("chat-switcher")
+        .shrink()
+        .min_w(0.0)
+        .gap(6.0)
+        .center_y()
+        .px(6.0)
+        .py(3.0)
+        .radius(6.0)
+        .role("button")
+        .label(format!("{title}, switch chat"))
+        .help("Switch chat")
+        .focusable(true)
+        .touch(t)
+        .hover_fill(t.raised)
+        .on_press(|s: &mut State| s.chat.chats_open ^= true)
+        .child(label(title, 14.0, 600.0, t.text).truncate().shrink().min_w(40.0))
+        .child(icons::chevron(true, 10.0, t.faint));
+    let shown = super::shown(p).map(|x| x.id.as_str());
+    let now = now_unix();
+    let mut menu = Menu::new("chat-menu")
+        .label("Chats")
+        .trigger(trigger)
+        .placement(Placement::BottomStart)
+        .gutter(6.0)
+        .min_width(300.0)
+        .padding(5.0)
+        .inner_border(1.0)
+        .open(open)
+        .on_close(|s: &mut State| s.chat.chats_open = false)
+        .item(MenuItem::new("New chat").key("chat-menu-new").icon(&icons::NEW_CHAT).on_select(super::new_chat));
+    if !chat.sessions.is_empty() {
+        menu = menu.separator_keyed("chat-menu-divider");
+    }
+    for x in &chat.sessions {
+        let feature = x.feature_id.clone();
+        let working = x.run.as_ref().is_some_and(|r| !r.status.is_terminal());
+        let when = x.last_activity_at.as_deref().map(|at| ago(at, now)).unwrap_or_default();
+        let detail = match &x.agent {
+            Some(a) if !when.is_empty() => format!("{} · {when}", crate::screens::model_picker::model_name(s, &a.cli, &a.model)),
+            Some(a) => crate::screens::model_picker::model_name(s, &a.cli, &a.model),
+            None => when,
+        };
+        let mut item = MenuItem::new(x.title.clone())
+            .key(format!("chat-menu-{}", x.id))
+            .checked(shown == Some(x.id.as_str()))
+            .lead(orb(if working { metal::CHROME } else { metal::GUNMETAL }, if working { 1.0 } else { 0.0 }, 14.0))
+            .on_select(move |s: &mut State| super::open_chat(s, &feature));
+        if !detail.is_empty() {
+            item = item.description(detail);
+        }
+        menu = menu.item(item);
+    }
+    let new = icons::button(&icons::NEW_CHAT, "New chat").on_press(super::new_chat).build(k).key("chat-new");
+    let mut head = row().key("chat-title").shrink().min_w(0.0).gap(4.0).center_y().child(menu.build(k, layer));
+    if !p.new_chat {
+        head = head.child(new);
+    }
+    head
+}
+
 /// Under the chat's composer: the coordinator's harness, and its model to switch.
-fn coordinator_model(s: &State, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    let a = chat.coordinator_agent.as_ref()?;
+fn coordinator_model(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let a = super::shown(&s.chat)?.agent.as_ref()?;
     let cli = HARNESSES.iter().find(|h| h.0 == a.cli)?.0;
     let mark = match crate::agent_marks::mark(cli) {
         Some(m) => rune::icon(m, 12.0).color(t.faint),
@@ -231,12 +311,13 @@ fn heading(p: &super::PageState, chat: Option<&ProjectChat>, t: &Tokens, k: &Kit
 fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El {
     let (open, closed_open) = (p.drawer.as_deref(), p.closed_open);
     let now = now_unix();
+    let mine: Vec<&ChatThread> = chat.threads.iter().filter(|x| super::in_shown_chat(p, x)).collect();
     let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
     list = list.child(heading(p, Some(chat), t, k));
     if let Some(c) = context(chat, t) {
         list = list.child(c);
     }
-    if chat.waiting_for_person {
+    if super::shown(p).is_some_and(|x| x.waiting_for_person) {
         list = list.child(
             col()
                 .key("project-held")
@@ -249,11 +330,11 @@ fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El 
                 .child(note("The coordinator has taken many turns without you, so it is holding its threads' reports. Send it a message to hear them.", t)),
         );
     }
-    if chat.threads.is_empty() {
+    if mine.is_empty() {
         list = list.child(col().w_full().px(10.0).pt(8.0).child(note("No threads yet. Ask for a change and the coordinator starts a thread for it.", t)));
     }
     for (state, name) in GROUPS {
-        let rows: Vec<&ChatThread> = chat.threads.iter().filter(|x| x.state == state).collect();
+        let rows: Vec<&ChatThread> = mine.iter().copied().filter(|x| x.state == state).collect();
         if rows.is_empty() {
             continue;
         }
@@ -264,7 +345,7 @@ fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El 
             list = list.child(thread_row(thread, open == Some(thread.id.as_str()), now, t));
         }
     }
-    let closed: Vec<&ChatThread> = chat.threads.iter().filter(|x| x.state == ThreadState::Done).collect();
+    let closed: Vec<&ChatThread> = mine.iter().copied().filter(|x| x.state == ThreadState::Done).collect();
     if !closed.is_empty() {
         list = list.child(
             row()
@@ -873,8 +954,8 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
     let mut form = col().key("project-settings").w_full().gap(20.0).child(brief);
     if !f.brief {
         // Before the first message the composer's choice is the coordinator, so there is one place to pick it.
-        let coordinator = match (&chat.feature_id, &s.chat.page.compose) {
-            (None, Some(c)) => row()
+        let coordinator = match (chat.sessions.is_empty(), &s.chat.page.compose) {
+            (true, Some(c)) => row()
                 .key("chat-coordinator-composer")
                 .w_full()
                 .gap(6.0)
@@ -895,7 +976,11 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
             ),
         };
         // A started chat keeps its session, so a new agent cannot read what was said.
-        let coordinator_help = if chat.feature_id.is_some() { "The agent you talk to. A change starts it fresh." } else { "The agent you talk to, as picked in the composer." };
+        let coordinator_help = if chat.sessions.is_empty() {
+            "The agent you talk to, as picked in the composer."
+        } else {
+            "The agent a new chat starts on. A chat switches its own under its composer."
+        };
         let with_same: Vec<&str> = std::iter::once(SAME_AGENT).chain(harnesses.iter().copied()).collect();
         let threads = match &f.thread {
             Some(pick) => agent(

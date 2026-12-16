@@ -206,8 +206,10 @@ export const features = pgTable(
    * stays off the board, Sessions and analytics. Ask `isCoordinatorCard`.
    */
   kind: text("kind", { enum: ["card", "coordinator"] }).notNull().default("card"),
-  /** The project chat that started this session, which hears how its turns end. */
+  /** The project whose coordinator started this session. */
   coordinatorId: uuid("coordinator_id").references((): AnyPgColumn => projectCoordinators.id, { onDelete: "set null" }),
+  /** The chat that started it, which hears how its turns end. */
+  projectSessionId: uuid("project_session_id").references((): AnyPgColumn => projectSessions.id, { onDelete: "set null" }),
   /** What its coordinator already heard: the newest turn, failed run and question reported. */
   coordinatorTold: jsonb("coordinator_told")
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
@@ -221,9 +223,8 @@ export const features = pgTable(
 );
 
 /**
- * A project's chat: one coordinator agent that starts threads (session cards
- * with `coordinatorId`) and hears how they end. A row exists once the chat
- * was opened.
+ * A project's chat settings, shared by every chat in it (`project_sessions`).
+ * A row exists once the project's chat page was opened.
  */
 export const projectCoordinators = pgTable(
   "project_coordinators",
@@ -234,19 +235,13 @@ export const projectCoordinators = pgTable(
       .references(() => projects.id, { onDelete: "cascade" }),
     /** For row-level security. Null in local mode. Set on insert, never changed. */
     organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
-    /** The chat's own card (`kind = 'coordinator'`). Null until the first message. */
-    featureId: uuid("feature_id").references((): AnyPgColumn => features.id, { onDelete: "set null" }),
-    /** The agent that runs the chat. Null: nobody has chosen yet. */
+    /** The agent a new chat starts on. Null: nobody has chosen yet. */
     coordinatorProfileId: uuid("coordinator_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
     /** The agent every new thread runs on. Null: the coordinator's. */
     threadProfileId: uuid("thread_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
     /** Standing rules for the coordinator and every thread's brief. Read fresh on each run. */
     instructions: text("instructions"),
     maxThreads: integer("max_threads").notNull().default(10),
-    /** Coordinator turns since a person last wrote. Past the ceiling, reports wait for the person. */
-    unattendedTurns: integer("unattended_turns").notNull().default(0),
-    /** When the coordinator's current agent session began. Null: with its first run. */
-    sessionSince: timestamp("session_since", { withTimezone: true }),
     /** What the project is for, told to the coordinator and every thread. */
     goal: text("goal"),
     links: jsonb("links").$type<{ title: string; url: string }[]>().notNull().default([]),
@@ -254,12 +249,36 @@ export const projectCoordinators = pgTable(
     memory: text("memory"),
     /** When a person last edited the memory. */
     memoryEditedAt: timestamp("memory_edited_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],
+);
+
+/** One coordinator chat in a project: its card (`kind = 'coordinator'`) and its agent session's state. */
+export const projectSessions = pgTable(
+  "project_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** For row-level security. Null in local mode. Set on insert, never changed. */
+    organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
+    featureId: uuid("feature_id")
+      .notNull()
+      .references((): AnyPgColumn => features.id, { onDelete: "cascade" }),
+    /** The agent that runs this chat. */
+    coordinatorProfileId: uuid("coordinator_profile_id").references(() => agentProfiles.id, { onDelete: "set null" }),
+    /** Coordinator turns since a person last wrote. Past the ceiling, reports wait for the person. */
+    unattendedTurns: integer("unattended_turns").notNull().default(0),
+    /** When the coordinator's current agent session began. Null: with its first run. */
+    sessionSince: timestamp("session_since", { withTimezone: true }),
     /** What the coordinator's session wrote for the one that replaces it. */
     summary: text("summary"),
     summaryAt: timestamp("summary_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex("project_coordinators_project_idx").on(t.projectId)],
+  (t) => [uniqueIndex("project_sessions_feature_idx").on(t.featureId), index("project_sessions_project_idx").on(t.projectId)],
 );
 
 /** A reference file a person gave the project. Bytes are in the artifact store; this row is the authority. */

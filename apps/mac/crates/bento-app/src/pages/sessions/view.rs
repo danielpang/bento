@@ -221,17 +221,14 @@ fn agent_chip(cli: &str, t: &Tokens) -> El {
 }
 
 pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
-    session_with(s, o, None, t, k)
+    session_with(s, o, None, None, t, k)
 }
 
 /// `agent` takes the place of the line naming the agent under the composer.
-pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, t: &Tokens, k: &Kit) -> El {
-    // The project's chat is named for its project, and is never closed.
+/// `title` stands in for the card's title: the project's chat switcher.
+pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title: Option<El>, t: &Tokens, k: &Kit) -> El {
+    // A project's chat is never closed.
     let chat = s.screen == Screen::Project;
-    let title = match s.project_name().filter(|_| chat) {
-        Some(name) => name.to_owned(),
-        None => o.detail.as_ref().map_or("Conversation".to_owned(), |d| d.feature.title.clone()),
-    };
     let (material, flow) = metal_for(o);
     let mut head = row()
         .key("session-head")
@@ -244,7 +241,14 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, t: &To
     if o.detail.is_some() {
         head = head.child(orb(material, flow, 16.0));
     }
-    head = head.child(label(title, 14.0, 600.0, t.text).truncate().grow(1.0).shrink().min_w(60.0));
+    head = head.child(match title {
+        Some(title) => row().grow(1.0).shrink().min_w(60.0).child(title),
+        None => label(o.detail.as_ref().map_or("Conversation".to_owned(), |d| d.feature.title.clone()), 14.0, 600.0, t.text)
+            .truncate()
+            .grow(1.0)
+            .shrink()
+            .min_w(60.0),
+    });
     if let Some(a) = o.latest_agent() {
         head = head.child(agent_chip(&a.cli, t));
     }

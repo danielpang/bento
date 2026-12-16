@@ -102,6 +102,11 @@ pub fn refusal(s: &State, cli: &str, model: &str) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A model's name as the pickers show it, else its id.
+pub fn model_name(s: &State, cli: &str, id: &str) -> String {
+    options(s, cli, id, "").into_iter().find(|o| o.id == id).map_or_else(|| id.to_owned(), |o| o.label)
+}
+
 pub fn picker(
     key: &str,
     s: &State,

@@ -1,12 +1,12 @@
-//! The Project page: the project's chat with its coordinator, and the
-//! threads the coordinator runs. The chat itself is the Sessions page's
-//! conversation, held here in a state of its own.
+//! The Project page: the project's chats with their coordinators, and the
+//! threads they run. A chat itself is the Sessions page's conversation, held
+//! here in a state of its own.
 
 pub mod news;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
+use bento_client::{AgentChoice, ChatLink, ChatSession, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -105,8 +105,13 @@ impl Form {
 #[derive(Default)]
 pub struct PageState {
     pub project: Option<String>,
-    /// The chat's conversation, and the composer for its first message.
+    /// The open chat's conversation, and the composer for a new chat's first message.
     pub page: sessions::PageState,
+    /// The chat shown, by its conversation; None shows the newest.
+    pub current: Option<String>,
+    /// A new chat is being written, in place of any chat.
+    pub new_chat: bool,
+    pub chats_open: bool,
     pub chat: Option<ProjectChat>,
     pub error: Option<String>,
     /// The server has no chat routes for this person: beta features are off.
@@ -248,12 +253,44 @@ pub fn merge_pull(s: &mut State, id: &str) {
     }
 }
 
-/// The first message made the chat's conversation.
+/// The chat shown: the one picked, else the newest. None while a new chat is written.
+pub fn shown(p: &PageState) -> Option<&ChatSession> {
+    let chat = p.chat.as_ref().filter(|_| !p.new_chat)?;
+    p.current.as_deref().and_then(|id| chat.sessions.iter().find(|x| x.feature_id == id)).or(chat.sessions.first())
+}
+
+/// A thread the shown chat started, or one a person started outside any chat.
+pub fn in_shown_chat(p: &PageState, x: &bento_client::ChatThread) -> bool {
+    x.session_id.is_none() || shown(p).is_some_and(|c| x.session_id.as_deref() == Some(c.id.as_str()))
+}
+
+/// A first message made a chat's conversation.
 pub fn started(s: &mut State, feature: &str) {
-    if let Some(chat) = s.chat.chat.as_mut() {
-        chat.feature_id = Some(feature.to_owned());
-    }
+    s.chat.current = Some(feature.to_owned());
+    s.chat.new_chat = false;
     refresh(s);
+}
+
+pub fn open_chat(s: &mut State, feature: &str) {
+    s.chat.chats_open = false;
+    s.chat.new_chat = false;
+    s.chat.current = Some(feature.to_owned());
+    close_thread(s);
+    sessions::open_session(s, feature);
+}
+
+/// A composer for another chat's first message, on the agent the project starts chats on.
+pub fn new_chat(s: &mut State) {
+    s.chat.chats_open = false;
+    let Some(chat) = s.chat.chat.as_ref() else { return };
+    let compose = first_message(chat);
+    if let Some(o) = s.chat.page.open.as_mut() {
+        o.streaming = None;
+    }
+    s.chat.page.open = None;
+    s.chat.page.compose = Some(compose);
+    s.chat.new_chat = true;
+    close_thread(s);
 }
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
@@ -282,7 +319,7 @@ pub fn thread_open(s: &State) -> Option<&str> {
 /// Opens the settings as the brief of a project nobody has described yet.
 fn offer_brief(s: &mut State) {
     let Some(chat) = s.chat.chat.as_ref() else { return };
-    let described = chat.feature_id.is_some() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
+    let described = !chat.sessions.is_empty() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
     if s.chat.briefed || described || s.chat.form.is_some() {
         return;
     }
@@ -445,12 +482,14 @@ pub fn remove_file(s: &mut State, id: &str) {
 pub fn switch_model(s: &mut State, model: &str) {
     let Some(project) = s.project.clone() else { return };
     let Some(chat) = s.chat.chat.as_ref() else { return };
-    let Some(agent) = chat.coordinator_agent.as_ref().filter(|a| a.model != model.trim() && !model.trim().is_empty()) else { return };
+    let Some(session) = shown(&s.chat) else { return };
+    let Some(agent) = session.agent.as_ref().filter(|a| a.model != model.trim() && !model.trim().is_empty()) else { return };
     if s.chat.switching {
         return;
     }
     let settings = ChatSettings {
         coordinator: Some(AgentChoice { cli: agent.cli.clone(), model: model.trim().to_owned() }),
+        session: Some(session.id.clone()),
         thread: chat.thread_agent.as_ref().map(|a| AgentChoice { cli: a.cli.clone(), model: a.model.clone() }),
         instructions: chat.instructions.clone(),
         max_threads: chat.max_threads,
@@ -471,13 +510,15 @@ pub fn save(s: &mut State) {
             return;
         }
     }
-    let started = s.chat.chat.as_ref().is_some_and(|c| c.feature_id.is_some());
+    // Before any chat the composer's choice is the coordinator.
+    let started = s.chat.chat.as_ref().is_some_and(|c| !c.sessions.is_empty());
     let Some(f) = s.chat.form.as_mut().filter(|f| f.ready()) else { return };
     let instructions = f.instructions.text.trim();
     let memory = f.memory.text.trim();
     let memory_edited = memory != f.memory_base;
     let settings = ChatSettings {
         coordinator: started.then(|| f.coordinator.choice()),
+        session: None,
         thread: f.thread.as_ref().map(Pick::choice),
         instructions: (!instructions.is_empty()).then(|| instructions.to_owned()),
         max_threads: f.max_threads,
@@ -601,7 +642,6 @@ pub fn apply(s: &mut State, m: Msg) {
 }
 
 fn loaded(s: &mut State, chat: ProjectChat) {
-    let (feature, run) = (chat.feature_id.clone(), chat.run.clone());
     let fresh = s.chat.chat.is_none();
     if let Some(before) = s.chat.chat.as_ref() {
         let quiet = s.screen == Screen::Project && news::app_focused();
@@ -612,6 +652,10 @@ fn loaded(s: &mut State, chat: ProjectChat) {
     }
     let asking = chat.threads.iter().find(|x| x.asking).and_then(|x| Some((x.id.clone(), x.run_id.clone()?)));
     s.chat.chat = Some(chat);
+    if s.chat.current.as_ref().is_some_and(|id| !s.chat.chat.as_ref().is_some_and(|c| c.sessions.iter().any(|x| &x.feature_id == id))) {
+        s.chat.current = None;
+    }
+    let (feature, run) = shown(&s.chat).map_or((None, None), |x| (Some(x.feature_id.clone()), x.run.clone()));
     crate::screens::card::follow_thread(s, asking.as_ref().map(|(f, r)| (f.as_str(), r.as_str())));
     // The conversation is this page's only while it shows; entering loads it again.
     if s.screen != Screen::Project {

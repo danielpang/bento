@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
@@ -17,7 +17,7 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
-import { THREAD_STARTED_PREFIX, coordinatorFollowUp, coordinatorOf, memoryVersion, startThread, summaryOwed } from "./orchestrator/project-chat.js";
+import { THREAD_STARTED_PREFIX, coordinatorFollowUp, memoryVersion, sessionOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
 import { refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
@@ -129,11 +129,11 @@ async function lastPrompt(featureId: string): Promise<string> {
 }
 
 interface ChatView {
-  featureId: string | null;
+  sessions: { id: string; featureId: string; title: string; agent: { model: string } | null; run: { id: string } | null }[];
   coordinatorAgent: { cli: string; model: string } | null;
   threadAgent: { cli: string; model: string } | null;
   maxThreads: number;
-  threads: { id: string; title: string; state: string; startedByCoordinator: boolean }[];
+  threads: { id: string; title: string; state: string; startedByCoordinator: boolean; sessionId: string | null }[];
 }
 const chat = async (projectId: string) => (await (await app.request(`/api/projects/${projectId}/chat`)).json()) as ChatView;
 
@@ -152,8 +152,12 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   const first = (await started.json()) as { featureId: string; run: { id: string } };
   assert.equal(await runEnded(first.run.id), "succeeded");
 
-  const again = await post(`/api/projects/${projectId}/chat/start`, { prompt: "again" });
-  assert.equal(again.status, 409);
+  // A project holds several chats.
+  const again = await post(`/api/projects/${projectId}/chat/start`, { prompt: "A second chat\nwith more lines" });
+  assert.equal(again.status, 201, await again.clone().text());
+  const second = (await again.json()) as { featureId: string; sessionId: string; run: { id: string } };
+  assert.notEqual(second.featureId, first.featureId);
+  await runEnded(second.run.id);
 
   const [coordinatorCard] = await ctx.db.select().from(features).where(eq(features.id, first.featureId));
   assert.equal(coordinatorCard?.kind, "coordinator");
@@ -168,6 +172,8 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   assert.match(thread.description, /Do the fake work/);
   const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
   assert.equal(thread.coordinatorId, coordinator?.id);
+  const firstSession = await sessionOf(ctx.db, first.featureId);
+  assert.equal(thread.projectSessionId, firstSession?.id, "a thread belongs to the chat that started it");
   const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
   assert.ok(threadRun);
   assert.equal(await runEnded(threadRun.id), "succeeded");
@@ -204,13 +210,22 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   assert.equal(reports.length, 1);
 
   const view = await chat(projectId);
-  assert.equal(view.featureId, first.featureId);
+  assert.deepEqual(
+    view.sessions.map((s) => [s.featureId, s.title, s.agent?.model]).sort(),
+    [
+      [first.featureId, "Please SPAWN_THREAD for the fake work", "fake-coordinator"],
+      [second.featureId, "A second chat", "fake-coordinator"],
+    ].sort(),
+  );
+  // No report went to the chat that did not start the thread.
+  const misrouted = await ctx.db.select().from(featureMessages).where(and(eq(featureMessages.featureId, second.featureId), eq(featureMessages.source, "thread")));
+  assert.equal(misrouted.length, 0);
   assert.equal(view.coordinatorAgent?.model, "fake-coordinator");
   assert.equal(view.threadAgent?.model, "fake-thread");
   assert.equal(view.maxThreads, 2);
   assert.deepEqual(
-    view.threads.map((t) => [t.id, t.title, t.startedByCoordinator]),
-    [[thread.id, "Fake thread", true]],
+    view.threads.map((t) => [t.id, t.title, t.startedByCoordinator, t.sessionId]),
+    [[thread.id, "Fake thread", true, firstSession?.id]],
   );
 
   // The coordinator's card is nobody's card: not on the board, not a session.
@@ -243,7 +258,7 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
   await runEnded(run.id);
 
   const since = async () =>
-    (await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId)))[0]?.sessionSince?.getTime();
+    (await sessionOf(ctx.db, featureId))?.sessionSince?.getTime();
 
   const say = async (text: string) => {
     const sessionBefore = await since();
@@ -344,7 +359,9 @@ test("the thread limit counts working threads, and the commands reach only threa
   const [callerRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, first.run.id));
   assert.ok(coordinator && callerRun);
 
-  const start = (title: string) => startThread(ctx, { coordinator, callerRun, title, brief: "Do the work." });
+  const session = await sessionOf(ctx.db, first.featureId);
+  assert.ok(session);
+  const start = (title: string) => startThread(ctx, { coordinator, session, callerRun, title, brief: "Do the work." });
   const setStatus = (runId: string, status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, runId));
   const one = await start("One");
   assert.ok(one.ok);
@@ -454,12 +471,12 @@ test("the coordinator keeps a memory, starts threads on the project's thread age
     assert.ok(Math.abs((view.usage.costUsd ?? 0) - 0.01 * view.usage.runs) < 0.02, JSON.stringify(view.usage));
 
     // The summary: owed until this session writes one, and stale once a later session starts.
-    const owed = async () => summaryOwed((await coordinatorOf(ctx.db, projectId))!);
+    const owed = async () => summaryOwed((await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId)))[0]!);
     assert.equal(await owed(), true);
     assert.match(await call("write_summary", { text: "" }), /Nothing was saved/);
     assert.match(await call("write_summary", { text: "The person is shipping the API." }), /Saved/);
     assert.equal(await owed(), false);
-    await ctx.db.update(projectCoordinators).set({ sessionSince: new Date(Date.now() + 60_000) }).where(eq(projectCoordinators.projectId, projectId));
+    await ctx.db.update(projectSessions).set({ sessionSince: new Date(Date.now() + 60_000) }).where(eq(projectSessions.projectId, projectId));
     assert.equal(await owed(), true);
   } finally {
     await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, first.run.id));
@@ -486,7 +503,7 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
   await runEnded(run.id);
   const tokens = (await import("./orchestrator/project-chat.js")).coordinatorSessionTokens;
   const fillTo = async (share: number) => {
-    const [row] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+    const [row] = await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId));
     ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = Math.ceil((await tokens(ctx.db, featureId, row!.sessionSince)) / share);
   };
 
@@ -511,7 +528,7 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
     const heard = await say("More.");
     assert.match(heard, /write_summary/);
     assert.match(heard, /will soon replace it/);
-    await ctx.db.update(projectCoordinators).set({ summary: "Carried.", summaryAt: new Date() }).where(eq(projectCoordinators.projectId, projectId));
+    await ctx.db.update(projectSessions).set({ summary: "Carried.", summaryAt: new Date() }).where(eq(projectSessions.projectId, projectId));
     await fillTo(0.85);
     assert.doesNotMatch(await say("Again."), /write_summary/, "a session that wrote its summary is not asked twice");
     ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS = 1;
@@ -532,7 +549,8 @@ test("a thread opens its own pull request, and the project lists what its thread
   assert.match(await lastPrompt(first.featureId), /open_pull_request.*id=THREAD_ID/);
   const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
   const [callerRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, first.run.id));
-  const thread = await startThread(ctx, { coordinator: coordinator!, callerRun: callerRun!, title: "Ship it", brief: "Do the work." });
+  const session = await sessionOf(ctx.db, first.featureId);
+  const thread = await startThread(ctx, { coordinator: coordinator!, session: session!, callerRun: callerRun!, title: "Ship it", brief: "Do the work." });
   assert.ok(thread.ok);
   await runEnded(thread.run.id);
   assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request/);

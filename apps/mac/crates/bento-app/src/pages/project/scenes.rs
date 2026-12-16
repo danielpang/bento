@@ -28,6 +28,7 @@ fn chat(started: bool) -> ProjectChat {
     let agent = |cli: &str, model: &str| json!({"name": cli, "cli": cli, "model": model});
     let thread = |id: &str, title: &str, state: &str, cli: &str, ago: i64, pr: Option<u64>, detail: Option<&str>, mine: bool| {
         json!({"id": id, "title": title, "state": state, "detail": detail, "startedByCoordinator": !mine, "prNumber": pr,
+            "sessionId": if mine { json!(null) } else { json!("s1") },
             "asking": state == "needs_you", "runId": format!("run-{id}"),
             "agentSeconds": ago / 4 + 95, "costUsd": if cli == "codex" { json!(null) } else { json!(0.42) },
             "agent": agent(cli, if cli == "codex" { "gpt-5-codex" } else { "claude-sonnet-5" }), "lastActivityAt": at(ago)})
@@ -46,7 +47,15 @@ fn chat(started: bool) -> ProjectChat {
         json!([])
     };
     serde_json::from_value(json!({
-        "featureId": started.then_some("coordinator"), "maxThreads": 10, "waitingForPerson": false,
+        "sessions": if started { json!([
+            {"id": "s1", "featureId": "coordinator", "title": "Public API launch", "agent": agent("claude-code", "claude-fable-5-2"),
+             "run": {"id": "run-c", "status": "running"}, "lastActivityAt": at(20)},
+            {"id": "s2", "featureId": "chat-billing", "title": "Billing cleanup", "agent": agent("claude-code", "claude-fable-5-2"),
+             "run": {"id": "run-b", "status": "succeeded"}, "lastActivityAt": at(5400)},
+            {"id": "s3", "featureId": "chat-docs", "title": "Docs for the CLI", "agent": agent("codex", "gpt-5-codex"),
+             "run": {"id": "run-d", "status": "succeeded"}, "lastActivityAt": at(200_000)},
+        ]) } else { json!([]) },
+        "maxThreads": 10,
         "usage": if started { json!({"costUsd": 6.18, "agentSeconds": 11_520, "inputTokens": 2_400_000, "outputTokens": 310_000, "runsWithoutCost": 0}) } else { json!({}) },
         "memory": started.then_some("- Rate limits are per team, decided 12 December.\n- Every pull request needs the e2e suite green before review.\n- The webhooks table is owned by the billing team: ask before changing its schema."),
         "goal": started.then_some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
@@ -55,7 +64,7 @@ fn chat(started: bool) -> ProjectChat {
         "files": if started { json!([{"id": "f1", "name": "partner-api-spec.pdf", "sizeBytes": 1_843_200}, {"id": "f2", "name": "rate-limit-sketch.png", "sizeBytes": 412_000}]) } else { json!([]) },
         "coordinatorAgent": agent("claude-code", "claude-fable-5-2"), "threadAgent": started.then(|| agent("codex", "gpt-5-codex")),
         "instructions": "Keep threads small. Every thread runs the tests before it opens a pull request.",
-        "run": started.then(|| json!({"id": "run-c", "status": "running"})), "threads": threads
+        "threads": threads
     }))
     .unwrap()
 }
@@ -64,7 +73,7 @@ fn conversation(s: &mut State) {
     let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
     let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
     let detail: FeatureDetail = serde_json::from_value(json!({
-        "id": "coordinator", "projectId": "bento", "title": "Project chat", "status": "backlog", "standalone": true,
+        "id": "coordinator", "projectId": "bento", "title": "Public API launch", "status": "backlog", "standalone": true,
         "runs": [{"id": "run-c", "featureId": "coordinator", "agentProfileId": "lead", "status": "running", "liveSession": true, "role": "stage"}]
     }))
     .unwrap();
@@ -187,6 +196,16 @@ pub const SCENES: &[Scene] = &[
         s.chat.side_w = Some(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/chats", |s| {
+        base(s, true);
+        s.chat.chats_open = true;
+    }),
+    ("project/new-chat", |s| {
+        base(s, true);
+        s.chat.page.open = None;
+        s.chat.page.compose = Some(Compose::new(Some(("claude-code", "claude-fable-5-2"))));
+        s.chat.new_chat = true;
+    }),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {
         base(s, true);
@@ -199,7 +218,7 @@ pub const SCENES: &[Scene] = &[
     ("project/held", |s| {
         base(s, true);
         if let Some(c) = s.chat.chat.as_mut() {
-            c.waiting_for_person = true;
+            c.sessions[0].waiting_for_person = true;
         }
     }),
     ("project/closed", |s| {

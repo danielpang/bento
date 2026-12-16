@@ -19,6 +19,7 @@ const TENANT_TABLES = [
   "features",
   "project_coordinators",
   "project_files",
+  "project_sessions",
   "feature_events",
   "feature_messages",
   "feature_pull_requests",
