@@ -13,9 +13,10 @@ mod mcp;
 mod projects;
 mod providers;
 mod requirements;
+mod theme_editor;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
-use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, spacer};
+use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, SegmentedControl, Switch};
 
 use crate::data;
@@ -90,6 +91,8 @@ pub enum Pending {
     RemoveSecret(String),
     RemoveProfile(String),
     RemoveStage(String),
+    /// A custom theme, by id.
+    RemoveTheme(String),
     Restart,
 }
 
@@ -119,8 +122,14 @@ pub struct PageState {
     pub confirm: Option<Confirm>,
     pub beta: bool,
     pub mode: Mode,
-    /// The chosen theme's id in `theme::catalog::THEMES`.
-    pub theme: &'static str,
+    /// The chosen theme's id, in `custom` or `theme::catalog::THEMES`.
+    pub theme: String,
+    /// The themes this person made, in the order they made them.
+    pub custom: Vec<theme::custom::Custom>,
+    /// A custom theme being made or changed, which the window shows until it is saved or cancelled.
+    pub editor: Option<theme_editor::Editor>,
+    pub theme_name: TextEdit,
+    pub theme_code: TextEdit,
     /// Whether the hidden sidebar's rail shows the live cards as orbs. Off by
     /// default.
     pub rail_live: bool,
@@ -382,6 +391,18 @@ fn theme_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("theme")
 }
 
+fn custom_file() -> std::path::PathBuf {
+    data::data_dir().join("mac-app").join("custom-themes.json")
+}
+
+/// The window's tokens: a theme being edited on this page, else the chosen one.
+pub fn window_tokens(s: &State, system_dark: bool) -> Tokens {
+    match &s.settings.editor {
+        Some(e) if s.screen == Screen::Settings && s.settings.section == Section::Appearance => theme::derive(e.draft.palette(e.dark), e.dark),
+        _ => theme::tokens(&s.settings.theme, dark(s, system_dark), &s.settings.custom),
+    }
+}
+
 fn rail_live_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("rail-live-cards")
 }
@@ -393,7 +414,14 @@ pub fn load_appearance(s: &mut State) {
         Ok("light") => Mode::Light,
         _ => Mode::System,
     };
-    s.settings.theme = theme::catalog::find(std::fs::read_to_string(theme_file()).as_deref().map_or("", str::trim)).id;
+    s.settings.custom = std::fs::read_to_string(custom_file()).map(|t| theme::custom::from_json(&t)).unwrap_or_default();
+    let id = std::fs::read_to_string(theme_file()).unwrap_or_default().trim().to_owned();
+    s.settings.theme = if s.settings.custom.iter().any(|c| c.id == id) { id } else { theme::catalog::find(&id).id.to_owned() };
+}
+
+fn save_custom(s: &mut State) {
+    let json = (!s.settings.custom.is_empty()).then(|| theme::custom::to_json(&s.settings.custom));
+    keep(s, custom_file(), json.as_deref());
 }
 
 /// Writes `value` to `path`, or removes the file when there is nothing to keep.
@@ -417,9 +445,9 @@ fn choose_mode(s: &mut State, mode: Mode) {
     keep(s, appearance_file(), value);
 }
 
-fn choose_theme(s: &mut State, id: &'static str) {
+fn choose_theme(s: &mut State, id: String) {
+    keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id.as_str()));
     s.settings.theme = id;
-    keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id));
 }
 
 fn choose_rail_live(s: &mut State, on: bool) {
@@ -565,6 +593,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             Pending::RemoveSecret(id) => spawn(s, Reload::Secrets, Box::new(move |c| c.delete_secret(&id).map_err(data::err))),
             Pending::RemoveProfile(id) => spawn(s, Reload::Profiles, Box::new(move |c| c.delete_profile(&id).map(drop).map_err(data::err))),
             Pending::RemoveStage(id) => spawn(s, Reload::Pipeline, Box::new(move |c| c.delete_stage(&id).map_err(data::err))),
+            Pending::RemoveTheme(id) => theme_editor::remove(s, &id),
             Pending::Restart => local::check_and_restart(s),
         }
     };
@@ -603,36 +632,51 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     let modes = modes.on_pick(|s: &mut State, i, _: &mut Tx| choose_mode(s, MODES[i].0)).build(k).key("appearance-mode");
     let mut grid = row().key("themes").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Theme");
-    let chosen = theme::catalog::find(s.settings.theme).id;
+    let chosen = s.settings.theme.as_str();
     let window_dark = t.text.luminance() > t.bg.luminance();
     for theme in theme::catalog::THEMES {
-        let on = chosen == theme.id;
         let id = theme.id;
-        let name = row()
-            .w_full()
-            .px(2.0)
-            .gap(6.0)
-            .center_y()
-            .child(label(theme.name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text).truncate().shrink())
-            .child(spacer());
-        let name = if on { name.child(rune::icon(&icons::CHECK, 12.0).color(t.brand)) } else { name };
+        let look = |dark: bool| theme::tokens(id, dark, &[]);
+        let card = theme_card(id, theme.name, theme.source, chosen == id, &look, mode, window_dark, None, t)
+            .on_press(move |s: &mut State| choose_theme(s, id.to_owned()));
+        grid = grid.child(card);
+    }
+    let editing = s.settings.editor.as_ref();
+    for c in &s.settings.custom {
+        let c = editing.map(|e| &e.draft).filter(|d| d.id == c.id).unwrap_or(c);
+        let look = |dark: bool| theme::derive(c.palette(dark), dark);
+        let (id, edit_id) = (c.id.clone(), c.id.clone());
+        let edit = icons::button(&icons::EDIT, &format!("Edit {}", c.name))
+            .on_press(move |s: &mut State| theme_editor::edit(s, &edit_id, window_dark))
+            .build(k)
+            .key(format!("theme-edit-{}", c.id));
+        let card = theme_card(&c.id, &c.name, "A theme you made", chosen == c.id, &look, mode, window_dark, Some(edit), t)
+            .on_press(move |s: &mut State| choose_theme(s, id.clone()));
+        grid = grid.child(card);
+    }
+    if let Some(e) = editing.filter(|e| e.new) {
+        let look = |dark: bool| theme::derive(e.draft.palette(dark), dark);
+        let name = if s.settings.theme_name.text.trim().is_empty() { "My theme" } else { s.settings.theme_name.text.trim() };
+        grid = grid.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, None, t));
+    } else {
+        let from = s.settings.theme.clone();
         grid = grid.child(
             col()
-                .key(format!("theme-{id}"))
+                .key("theme-new")
                 .w(136.0)
+                .h(THEME_CARD_H)
                 .gap(8.0)
-                .padding(6.0)
+                .center()
                 .radius(10.0)
-                .border(if on { 2.0 } else { 1.0 }, if on { t.brand } else { t.line })
-                .role("radio")
-                .label(theme.name.to_owned())
-                .help(theme.source)
+                .border(1.0, t.line)
+                .role("button")
+                .label("New theme")
+                .help("Make a theme of your own, starting from the one you use now")
                 .focusable(true)
                 .touch(t)
-                .on_press(move |s: &mut State| choose_theme(s, id))
-                .child(preview(id, mode))
-                .child(swatches(id, window_dark))
-                .child(name),
+                .on_press(move |s: &mut State| theme_editor::create(s, &from, window_dark))
+                .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::PLUS, 16.0).color(t.dim)))
+                .child(label("New theme", 12.5, 450.0, t.dim)),
         );
     }
     const RAIL_LIVE: &str = "Show running and waiting cards in the hidden sidebar";
@@ -655,32 +699,71 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
                         .key("appearance-rail-live"),
                 ),
         );
-    col()
-        .w_full()
-        .gap(14.0)
-        .child(heading("Appearance", "", t))
-        .child(
+    let page = col().w_full().gap(14.0).child(heading("Appearance", "", t));
+    let page = match editing {
+        Some(e) => page.child(theme_editor::view(s, e, t, k)),
+        None => page,
+    };
+    page.child(
             panel("appearance-theme", t)
                 .child(title_row("Theme", Some(modes), t))
-                .child(note("Ports of popular open source editor themes, each with a light and a dark variant. System follows your Mac.", t))
+                .child(note("Ports of popular open source editor themes, each with a light and a dark variant, or one of your own. System follows your Mac.", t))
                 .child(grid),
         )
         .child(rail)
 }
 
-/// The colors theme `id` paints with, in the variant the window shows now.
-fn swatches(id: &str, dark: bool) -> El {
-    let p = theme::tokens(id, dark);
+/// A theme card's height: its preview, swatches and name.
+const THEME_CARD_H: f32 = 128.0;
+
+/// A card in the theme grid: a drawing of the window in `look`, its colors, and its name.
+#[allow(clippy::too_many_arguments)]
+fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) -> Tokens, mode: Mode, window_dark: bool, trailing: Option<El>, t: &Tokens) -> El {
+    let mut title = row()
+        .w_full()
+        .h(18.0)
+        .px(2.0)
+        .gap(6.0)
+        .center_y()
+        .child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text).truncate().shrink())
+        .child(spacer());
+    if let Some(e) = trailing {
+        title = title.child(e);
+    }
+    if on {
+        title = title.child(rune::icon(&icons::CHECK, 12.0).color(t.brand));
+    }
+    col()
+        .key(format!("theme-{id}"))
+        .w(136.0)
+        .h(THEME_CARD_H)
+        .gap(8.0)
+        .padding(6.0)
+        .radius(10.0)
+        .border(if on { 2.0 } else { 1.0 }, if on { t.brand } else { t.line })
+        .role("radio")
+        .label(name.to_owned())
+        .help(help.to_owned())
+        .checked(on)
+        .focusable(true)
+        .touch(t)
+        .child(preview(look, mode))
+        .child(swatches(&look(window_dark)))
+        .child(title)
+}
+
+/// The colors a theme paints with, in the variant the window shows now.
+fn swatches(p: &Tokens) -> El {
     let dot = |c: rune::color::Color| el().w(10.0).h(10.0).radius(5.0).fill(c).border(1.0, p.text.alpha(0.18));
     let chip = row().px(2.0).gap(2.0).child(dot(p.bg)).child(dot(p.raised)).child(dot(p.text));
     let colors = [p.brand, p.running, p.succeeded, p.gated, p.failed].into_iter().fold(row().gap(4.0), |r, c| r.child(dot(c)));
     row().w_full().px(2.0).gap(8.0).center_y().child(chip).child(spacer()).child(colors)
 }
 
-/// A small drawing of the window in theme `id`; System is split down the middle.
-fn preview(id: &str, mode: Mode) -> El {
+/// A small drawing of the window in a theme; System is split down the middle.
+fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode) -> El {
     let half = |dark: bool| {
-        let p = theme::tokens(id, dark);
+        let p = look(dark);
         let nav = col().w(26.0).h_full().padding(5.0).gap(4.0).fill(p.panel).child(el().w_full().h(4.0).radius(2.0).fill(p.brand));
         let nav = (0..2).fold(nav, |n, _| n.child(el().w_full().h(4.0).radius(2.0).fill(p.line)));
         let board = row().grow(1.0).h_full().padding(6.0).gap(5.0).fill(p.bg);
@@ -731,6 +814,9 @@ const SCENES: &[Scene] = &[
     ("settings/local-changed", fixtures::local_changed),
     ("settings/appearance", fixtures::appearance),
     ("settings/appearance-light", fixtures::appearance_light),
+    ("settings/appearance-custom", fixtures::appearance_custom),
+    ("settings/appearance-editor", fixtures::appearance_editor),
+    ("settings/appearance-editor-new", fixtures::appearance_editor_new),
     ("settings/shortcuts", fixtures::shortcuts),
     ("settings/loading", fixtures::loading),
     ("settings/failed", fixtures::failed),
