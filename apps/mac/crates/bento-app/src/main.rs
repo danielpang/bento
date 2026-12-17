@@ -6,6 +6,8 @@ mod agent_marks;
 mod fixtures;
 mod icons;
 mod instance;
+mod keychain;
+mod machines;
 mod metal;
 mod model;
 mod pages;
@@ -17,6 +19,7 @@ mod sparkle;
 mod state;
 mod suggestions;
 mod theme;
+mod tunnel;
 mod updates;
 
 use std::cell::RefCell;
@@ -66,6 +69,7 @@ fn setup(s: &mut State, waker: Waker) {
 
 fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let changed = data::drain(s);
+    machines::poll(s, t, tx);
     let (aged, next) = s.age_toasts(t);
     if let Some(next) = next {
         tx.wake_after(Duration::from_secs_f64(next.max(0.05)));
@@ -148,6 +152,7 @@ fn check_for_updates(s: &mut State, _: &mut Tx) {
 }
 
 fn on_quit(s: &mut State, _: &mut Tx) {
+    machines::stop(s);
     s.conn.shutdown();
 }
 

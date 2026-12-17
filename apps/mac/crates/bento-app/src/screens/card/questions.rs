@@ -158,6 +158,11 @@ pub fn on_event(s: &mut State, place: Place, e: &AgentEvent) {
     }
 }
 
+/// A session open on another machine asks that machine.
+fn client(s: &State, place: Place) -> Option<bento_client::Client> {
+    if place == Place::Sessions { crate::pages::sessions::client(s) } else { s.conn.client.clone() }
+}
+
 /// Coalesces: a refresh asked for while one is in flight runs once, after it.
 pub fn refresh(s: &mut State, place: Place) {
     let Some(q) = questions_mut(s, place) else { return };
@@ -168,7 +173,7 @@ pub fn refresh(s: &mut State, place: Place) {
     }
     q.loading = true;
     q.dirty = false;
-    if !s.conn.spawn(move |c| Msg::Questions { place, result: c.run_questions(&run).map_err(err), run })
+    if !s.conn.spawn_on(client(s, place), move |c| Msg::Questions { place, result: c.run_questions(&run).map_err(err), run })
         && let Some(q) = questions_mut(s, place)
     {
         q.loading = false;
@@ -213,7 +218,7 @@ fn send(s: &mut State, place: Place, id: &str) {
     a.busy = true;
     a.error = None;
     let (run, owned, answers) = (a.q.run_id.clone(), id.to_owned(), a.choices());
-    if !s.conn.spawn(move |c| Msg::Answered { place, result: c.answer_question(&run, &owned, &answers).map_err(err), id: owned })
+    if !s.conn.spawn_on(client(s, place), move |c| Msg::Answered { place, result: c.answer_question(&run, &owned, &answers).map_err(err), id: owned })
         && let Some(a) = asked_mut(s, place, id)
     {
         a.busy = false;

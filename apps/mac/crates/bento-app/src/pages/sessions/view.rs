@@ -47,7 +47,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     match (&p.list, pane) {
         // A narrow window gives the open conversation the whole pane; closing it brings the list.
         (List::Ready(_), Some(pane)) if alone || s.narrow() => pane,
-        (List::Ready(rows), None) if rows.is_empty() => centered("sessions", note("Loading sessions.", t)),
+        (List::Ready(rows), None) if rows.is_empty() && !p.remote => centered("sessions", note("Loading sessions.", t)),
         (List::Ready(rows), None) => col()
             .key("sessions")
             .w_full()
@@ -81,11 +81,67 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
 }
 
+/// Where a row's conversation lives, drawn beside its time once there is more than one place.
+struct Origin<'a> {
+    machine: Option<&'a str>,
+    mark: Option<(&'static rune::Icon, String)>,
+    /// None while the machine cannot be reached: the row is dimmed and cannot open.
+    reason: Option<String>,
+}
+
 fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
     let now = now_unix();
-    let open = s.sessions.open.as_ref().map(|o| o.feature.as_str());
-    let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0), |c, r| c.child(list_row(r, open, now, t)));
+    let open = s.sessions.open.as_ref().map(|o| (o.machine.as_deref(), o.feature.as_str()));
+    let m = &s.machines;
+    let marked = s.settings.beta && !m.list.is_empty();
+    let mut items = col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
+    if marked && !rows.is_empty() {
+        items = items.child(group_head("session-group-local", &icons::LAPTOP, "This Mac", s.project_name().unwrap_or_default(), None, t));
+    }
+    for r in rows {
+        let mark = marked.then(|| (&icons::LAPTOP, "On this Mac".to_owned()));
+        let selected = open == Some((None, r.feature_id.as_str()));
+        items = items.child(list_row(r, selected, now, t, Origin { machine: None, mark, reason: None }));
+    }
+    if marked {
+        for machine in &m.list {
+            let Some(groups) = m.sessions.get(&machine.id) else { continue };
+            let status = m.status_of(&machine.id);
+            let reason = (*status != crate::machines::Status::Connected).then(|| status.sentence());
+            for (g, group) in groups.iter().enumerate() {
+                let key = format!("session-group-{}-{g}", machine.id);
+                items = items.child(group_head(&key, &icons::SERVER, &machine.name, &group.project, reason.as_deref(), t));
+                for r in &group.sessions {
+                    let help = match &reason {
+                        Some(why) => format!("On {}. {why}", machine.name),
+                        None => format!("On {}", machine.name),
+                    };
+                    let selected = open == Some((Some(machine.id.as_str()), r.feature_id.as_str()));
+                    items = items.child(list_row(r, selected, now, t, Origin { machine: Some(&machine.id), mark: Some((&icons::SERVER, help)), reason: reason.clone() }));
+                }
+            }
+        }
+    }
     col().key("session-list-scroll").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items)
+}
+
+/// A machine and project heading over its rows. A machine that cannot be reached says why.
+fn group_head(key: &str, glyph: &'static rune::Icon, machine: &str, project: &str, reason: Option<&str>, t: &Tokens) -> El {
+    let mut head = row()
+        .key(key.to_owned())
+        .w_full()
+        .px(10.0)
+        .pt(10.0)
+        .pb(4.0)
+        .gap(6.0)
+        .center_y()
+        .child(rune::icon(glyph, 12.0).color(t.faint))
+        .child(label(machine.to_owned(), 11.5, 600.0, t.dim).truncate().shrink())
+        .child(label(project.to_owned(), 11.5, 400.0, t.faint).truncate().shrink());
+    if let Some(why) = reason {
+        head = head.child(spacer()).child(dot(t.failed)).child(label("Unreachable", 11.5, 450.0, t.failed)).help(why.to_owned());
+    }
+    head
 }
 
 pub fn dot_color(status: RunStatus, t: &Tokens) -> rune::color::Color {
@@ -116,12 +172,11 @@ pub fn harness_name(cli: &str) -> &str {
     HARNESSES.iter().find(|h| h.0 == cli).map_or(cli, |h| h.1)
 }
 
-fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El {
+fn list_row(r: &ProjectSession, selected: bool, now: i64, t: &Tokens, origin: Origin) -> El {
     let run = &r.latest_run;
     let agent = run.agent_name.clone().unwrap_or_else(|| "agent".into());
     let cli = run.agent_cli.as_deref();
     let who = cli.map_or(agent.clone(), |c| harness_name(c).to_owned());
-    let selected = open == Some(r.feature_id.as_str());
     let id = r.feature_id.clone();
     let runs = if r.run_count == 1 { "1 run".to_owned() } else { format!("{} runs", r.run_count) };
     let mut tail = row().gap(4.0).center_y().child(label(runs, 11.5, 400.0, t.faint));
@@ -135,12 +190,12 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         ));
     }
     let time = run.queued_at.as_deref().map(|q| ago(q, now)).unwrap_or_default();
-    let top = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(label(r.title.clone(), 13.0, 500.0, t.text).truncate().grow(1.0).shrink())
-        .child(label(time, 11.5, 400.0, t.faint));
+    let mut top = row().w_full().gap(8.0).center_y().child(label(r.title.clone(), 13.0, 500.0, t.text).truncate().grow(1.0).shrink());
+    if let Some((glyph, help)) = origin.mark {
+        let key = format!("session-mark-{}", r.feature_id);
+        top = top.child(rune::icon(glyph, 12.0).color(if origin.reason.is_some() { t.failed } else { t.faint }).key(key).help(help));
+    }
+    let top = top.child(label(time, 11.5, 400.0, t.faint));
     let sub = row()
         .w_full()
         .gap(6.0)
@@ -149,20 +204,28 @@ fn list_row(r: &ProjectSession, open: Option<&str>, now: i64, t: &Tokens) -> El 
         .child(label(format!("{who} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
         .child(spacer())
         .child(tail.help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
+    let key = match origin.machine {
+        Some(m) => format!("session-{m}-{}", r.feature_id),
+        None => format!("session-{}", r.feature_id),
+    };
     let mut item = row()
-        .key(format!("session-{}", r.feature_id))
+        .key(key)
         .w_full()
         .px(10.0)
         .py(9.0)
         .gap(10.0)
         .radius(8.0)
         .center_y()
-        .role("button")
-        .label(r.title.clone())
-        .focusable(true).pressable(t)
-        .on_press(move |s: &mut State| super::open_session(s, &id))
         .child(avatar(cli, &agent, t))
         .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(top).child(sub));
+    if origin.reason.is_some() {
+        return item.opacity(0.5);
+    }
+    let machine = origin.machine.map(str::to_owned);
+    item = item.role("button").label(r.title.clone()).focusable(true).pressable(t).on_press(move |s: &mut State| match &machine {
+        Some(m) => super::open_remote(s, m, &id),
+        None => super::open_session(s, &id),
+    });
     // A plain fill, so the open conversation reads as selected even among
     // rows ringed by working agents.
     item = if selected { item.fill(t.text.alpha(0.10)) } else { item.hover_fill(t.text.alpha(0.04)) };
@@ -220,6 +283,21 @@ fn agent_chip(cli: &str, t: &Tokens) -> El {
         .child(label(harness_name(cli), 11.0, 450.0, t.dim))
 }
 
+/// The machine a conversation runs on, when it is not this Mac.
+fn machine_chip(name: &str, t: &Tokens) -> El {
+    row()
+        .key("session-machine")
+        .h(20.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(5.0)
+        .center_y()
+        .border(1.0, t.line)
+        .child(rune::icon(&icons::SERVER, 12.0).color(t.dim))
+        .child(label(name.to_owned(), 11.0, 450.0, t.dim).truncate().shrink())
+        .help(format!("Runs on {name}"))
+}
+
 pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     session_with(s, o, None, None, t, k)
 }
@@ -252,6 +330,9 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             .shrink()
             .min_w(60.0),
     });
+    if let Some(m) = o.machine.as_deref() {
+        head = head.child(machine_chip(s.machines.name(m), t));
+    }
     if let Some(a) = o.latest_agent() {
         head = head.child(agent_chip(&a.cli, t));
     }
@@ -515,21 +596,31 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
     let cost = if costs.is_empty() { "Not reported".to_owned() } else { format!("${:.2}", costs.iter().sum::<f64>()) };
     let tokens = o.tokens + o.live_tokens;
     let tokens = if tokens == 0 { "Not reported".to_owned() } else { token_count(tokens) };
-    let id = f.id.clone();
-    let open_card = Button::new("Open card")
-        .variant(ButtonVariant::Neutral)
-        .on_press(move |s: &mut State| {
-            pages::show(s, Screen::Board);
-            data::select_card(s, &id);
-        })
-        .build(k)
-        .key("session-open-card");
-    let head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer()).child(open_card);
+    let mut head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer());
+    // A card on another machine is not on this Mac's board.
+    if o.machine.is_none() {
+        let id = f.id.clone();
+        let open_card = Button::new("Open card")
+            .variant(ButtonVariant::Neutral)
+            .on_press(move |s: &mut State| {
+                pages::show(s, Screen::Board);
+                data::select_card(s, &id);
+            })
+            .build(k)
+            .key("session-open-card");
+        head = head.child(open_card);
+    }
     let field = |name: &str, value: El| row().w_full().gap(12.0).items_start().child(label(name.to_owned(), 12.0, 400.0, t.faint).w(72.0)).child(value.grow(1.0).shrink());
     let text = |v: String| label(v, 12.5, 400.0, t.text).wrap();
     let figure = |key: &str, v: String| crate::screens::parts::rolling(key, v, rune::TextStyle::new(12.5, 400.0), t.text, t);
     let mut facts = col().key("session-facts").w_full().gap(10.0);
-    facts = facts.child(field("Stage", text(stage)));
+    if let Some(m) = o.machine.as_deref() {
+        facts = facts.child(field("Machine", text(s.machines.name(m).to_owned())));
+    }
+    // Another machine's stages are not this Mac's lanes.
+    if o.machine.is_none() || f.standalone {
+        facts = facts.child(field("Stage", text(stage)));
+    }
     if let Some((name, model)) = agent {
         facts = facts.child(field("Agent", col().gap(2.0).child(text(name)).child(mono(model, 11.5, t.faint).wrap())));
     }
