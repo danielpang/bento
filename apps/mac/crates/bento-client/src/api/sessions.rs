@@ -51,6 +51,9 @@ pub struct ProjectSession {
     #[serde(default, deserialize_with = "lenient_f64")]
     pub total_cost_usd: Option<f64>,
     pub latest_run: SessionRun,
+    /// The machine this session moved to; the row here is only a pointer.
+    #[serde(default)]
+    pub moved_to: Option<String>,
 }
 
 #[derive(Deserialize)]

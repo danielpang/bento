@@ -339,7 +339,7 @@ fn retry_after(t: &ureq::Transport, idempotent: bool) -> bool {
     dropped && (idempotent || before_the_server_read_it)
 }
 
-fn read_body(res: ureq::Response) -> Result<String> {
+pub(crate) fn read_body(res: ureq::Response) -> Result<String> {
     let mut body = String::new();
     res.into_reader()
         .take(MAX_BODY)

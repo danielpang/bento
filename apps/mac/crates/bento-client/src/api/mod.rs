@@ -10,6 +10,7 @@ pub mod card;
 pub mod config;
 pub mod feedback;
 pub mod github;
+pub mod handoff;
 pub mod linear;
 pub mod machine;
 pub mod mcp;
