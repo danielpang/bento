@@ -75,6 +75,7 @@ fn stageless(s: &mut State) {
             run_status: Some(bento_client::RunStatus::Running),
             pr: None,
             stageless: true,
+            held: false,
         },
     );
 }
@@ -187,6 +188,9 @@ pub const SCENES: &[Scene] = &[
             r.live_session = Some(true);
         }
         s.card.turn.on_turn(TurnState::Waiting);
+        if let Some(c) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.stageless) {
+            c.held = true;
+        }
     }),
     ("card/publish", |s| publishable(s, Some(true))),
     ("card/publish-no-github", |s| publishable(s, Some(false))),

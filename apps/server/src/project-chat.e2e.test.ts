@@ -605,6 +605,11 @@ test("a thread opens its own pull request, and the project lists what its thread
     assert.equal(await status(), "running", "an agent mid turn is not cut off");
     await finishMergedSessions(ctx);
     assert.equal(await status(), "running");
+    const board = async () => (await app.request(`/api/projects/${projectId}/board/plain`)).text();
+    assert.doesNotMatch(await board(), /^waiting\|/m, "an agent mid turn is working");
+    ctx.bus.deliverRunTurn(thread.run.id, "waiting");
+    assert.match(await board(), new RegExp(`^waiting\\|${thread.feature.id}$`, "m"), "the board says a held agent waits");
+    ctx.bus.deliverRunTurn(thread.run.id, "working");
   } finally {
     await setStatus("succeeded");
   }

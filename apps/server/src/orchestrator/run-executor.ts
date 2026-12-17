@@ -1,3 +1,4 @@
+import type { TurnState } from "@bento/core";
 import { plannerSessionStillThere } from "./swarm/planner-session.js";
 import { hasPersonalKeys } from "../agent-accounts/credentials.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -854,7 +855,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       sayAsUser,
       saySystem,
       sayAsked: (questionId, asked) => sayAsked(ctx, runId, questionId, asked),
-      onTurnState: (state) => ctx.bus.emitRunTurn(runId, state),
+      onTurnState: (state) => announceTurn(ctx, runId, state),
     });
     // The message routes and the swarm coordinator deliver through this
     // handle.
@@ -3459,7 +3460,7 @@ async function resumeInterruptedRun(
       sayAsUser,
       saySystem,
       sayAsked: (questionId, asked) => sayAsked(ctx, run.id, questionId, asked),
-      onTurnState: (state) => ctx.bus.emitRunTurn(run.id, state),
+      onTurnState: (state) => announceTurn(ctx, run.id, state),
     });
     if (conversation) {
       ctx.liveInputs.set(run.id, {
@@ -3605,6 +3606,20 @@ async function requeueWaitingRuns(ctx: AppContext): Promise<void> {
   for (const row of parked) {
     await enqueueRun(ctx, row.id);
   }
+}
+
+/** A turn's start or end, for the run's viewers and for the board, which shows a held agent as waiting. */
+function announceTurn(ctx: AppContext, runId: string, state: TurnState): void {
+  ctx.bus.emitRunTurn(runId, state);
+  void ctx.db
+    .select({ featureId: features.id, projectId: features.projectId })
+    .from(agentRuns)
+    .innerJoin(features, eq(features.id, agentRuns.featureId))
+    .where(eq(agentRuns.id, runId))
+    .then(([owner]) => {
+      if (owner) ctx.bus.emitBoardEvent({ type: "run_updated", projectId: owner.projectId, featureId: owner.featureId, runId, status: "running" });
+    })
+    .catch(() => {});
 }
 
 export async function registerJobs(ctx: AppContext): Promise<void> {

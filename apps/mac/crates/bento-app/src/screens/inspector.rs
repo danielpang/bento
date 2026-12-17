@@ -28,8 +28,9 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
-    // The drawer's state is the selected card's, so it says whether this card's agent is only held open.
-    let held = c.status == Status::Running && s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id) && s.card.held();
+    // The open drawer hears each turn; the board's word stands in until its detail loads.
+    let open = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
+    let held = c.status == Status::Running && if open { s.card.held() } else { c.held };
     let (material, flow) = if held { metal_of(Status::Idle) } else { metal_of(c.status) };
     // A stageless session's chip already says where it is, so no lane line.
     let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
