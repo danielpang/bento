@@ -12,8 +12,10 @@ import {
   remoteAccessFile,
   remoteAccessVerifier,
   remoteConnectionString,
+  readLocalKey,
   rotateRemoteToken,
   verifyRemoteToken,
+  writeLocalKey,
 } from "./remote-access.js";
 
 function dataDir(): string {
@@ -115,4 +117,18 @@ test("only loopback binds count as off the network", () => {
   assert.equal(isLoopbackBind("0.0.0.0"), false);
   assert.equal(isLoopbackBind("::"), false);
   assert.equal(isLoopbackBind("192.168.1.2"), false);
+});
+
+test("the boot's local key is accepted beside the token, and only that boot's", () => {
+  const dir = dataDir();
+  const token = rotateRemoteToken(dir);
+  const key = writeLocalKey(dir);
+  assert.equal(readLocalKey(dir), key);
+  assert.equal(statSync(path.join(dir, "remote-local.key")).mode & 0o777, 0o600);
+  const verifier = remoteAccessVerifier(dir, key);
+  assert.equal(verifier.verify(key), true);
+  assert.equal(verifier.verify(token), true);
+  assert.equal(verifier.verify(writeLocalKey(dir)), false, "a later boot's key is not this one's");
+  assert.equal(remoteAccessVerifier(dir).verify(key), false, "no key given, none accepted");
+  assert.equal(verifyRemoteToken(dir, key), false, "the key is not a remote token");
 });

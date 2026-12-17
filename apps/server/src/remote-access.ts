@@ -11,6 +11,9 @@ import path from "node:path";
 
 export const REMOTE_TOKEN_PREFIX = "bnt_";
 export const REMOTE_ACCESS_FILE = "remote-access.json";
+/** A key for commands on the server's own machine, made anew at every boot. */
+export const LOCAL_KEY_FILE = "remote-local.key";
+const LOCAL_KEY_PREFIX = "bnl_";
 
 interface TokenFile {
   version: 1;
@@ -78,6 +81,29 @@ function matches(storedHex: string, presented: string): boolean {
   return timingSafeEqual(Buffer.from(storedHex, "hex"), hashToken(presented));
 }
 
+/**
+ * Writes this boot's local key. Reading it takes the same file access as
+ * reading the server's data, so `bento remote status` needs no token.
+ */
+export function writeLocalKey(dataDir: string): string {
+  const key = `${LOCAL_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const file = path.join(dataDir, LOCAL_KEY_FILE);
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${key}\n`, { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, file);
+  return key;
+}
+
+export function readLocalKey(dataDir: string): string | null {
+  try {
+    return readFileSync(path.join(dataDir, LOCAL_KEY_FILE), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export interface RemoteAccessVerifier {
   verify(presented: string): boolean;
 }
@@ -86,8 +112,9 @@ export interface RemoteAccessVerifier {
  * Reads the file again when it changed on disk, so `bento remote token
  * --rotate` takes effect on a running server without a restart.
  */
-export function remoteAccessVerifier(dataDir: string): RemoteAccessVerifier {
+export function remoteAccessVerifier(dataDir: string, localKey?: string): RemoteAccessVerifier {
   const file = remoteAccessFile(dataDir);
+  const localHash = localKey ? hashToken(localKey) : null;
   let cached: { mtimeMs: number; size: number; sha256: string | null } | null = null;
   const current = (): string | null => {
     let stat;
@@ -104,6 +131,7 @@ export function remoteAccessVerifier(dataDir: string): RemoteAccessVerifier {
   };
   return {
     verify(presented) {
+      if (localHash && presented.startsWith(LOCAL_KEY_PREFIX)) return timingSafeEqual(localHash, hashToken(presented));
       const stored = current();
       return stored ? matches(stored, presented) : false;
     },

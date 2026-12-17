@@ -7,8 +7,20 @@ const CONFIG_DIR = path.join(homedir(), ".bento");
 const CREDENTIALS_FILE = path.join(CONFIG_DIR, "credentials.json");
 
 interface Credentials {
-  baseUrl: string;
-  token: string;
+  /** The last login, as every earlier version wrote it. */
+  baseUrl?: string;
+  token?: string;
+  /** Every saved login by server URL, so a remote machine's token does not replace a hosted login. */
+  servers?: Record<string, string>;
+}
+
+async function readCredentials(): Promise<Credentials> {
+  try {
+    const parsed = JSON.parse(await readFile(CREDENTIALS_FILE, "utf8")) as Credentials;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 /** Stores the device flow's token. A live session token: written 0600, never logged. */
@@ -19,24 +31,24 @@ export class FileTokenStore implements TokenStore {
 
   async get(): Promise<string | null> {
     if (this.cached !== undefined) return this.cached;
-    try {
-      const raw = await readFile(CREDENTIALS_FILE, "utf8");
-      const creds = JSON.parse(raw) as Credentials;
-      this.cached = creds.baseUrl === this.baseUrl ? creds.token : null;
-    } catch {
-      this.cached = null;
-    }
+    const creds = await readCredentials();
+    this.cached = creds.servers?.[this.baseUrl] ?? (creds.baseUrl === this.baseUrl ? (creds.token ?? null) : null);
     return this.cached;
   }
 
   async set(token: string | null): Promise<void> {
     this.cached = token;
+    const creds = await readCredentials();
+    const servers = { ...creds.servers };
+    let payload: Credentials;
     if (token === null) {
-      await writeFile(CREDENTIALS_FILE, "{}", { mode: 0o600 }).catch(() => {});
-      return;
+      delete servers[this.baseUrl];
+      payload = creds.baseUrl === this.baseUrl ? { servers } : { ...creds, servers };
+    } else {
+      servers[this.baseUrl] = token;
+      payload = { baseUrl: this.baseUrl, token, servers };
     }
     await mkdir(CONFIG_DIR, { recursive: true });
-    const payload: Credentials = { baseUrl: this.baseUrl, token };
     await writeFile(CREDENTIALS_FILE, JSON.stringify(payload, null, 2), { mode: 0o600 });
     await chmod(CREDENTIALS_FILE, 0o600);
   }

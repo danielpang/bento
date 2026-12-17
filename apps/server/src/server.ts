@@ -26,7 +26,7 @@ import {
 } from "./context.js";
 import { EventBus, recordedRunEvent } from "./events.js";
 import { loadEnv, posthogApiKey, remoteAccessEnabled, runSlots, type Env } from "./env.js";
-import { hasRemoteToken, remoteAccessFile, remoteAccessVerifier } from "./remote-access.js";
+import { hasRemoteToken, remoteAccessFile, remoteAccessVerifier, writeLocalKey } from "./remote-access.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { releaseOwnedRuns } from "./orchestrator/run-ownership.js";
 import { refreshModelCatalog } from "./orchestrator/model-catalog.js";
@@ -202,7 +202,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       liveInputs: new Map(),
       userId,
       draining: false,
-      ...(remoteAccessEnabled(env) ? { remoteAccess: remoteAccessVerifier(env.BENTO_DATA_DIR) } : {}),
+      ...(remoteAccessEnabled(env)
+        ? { remoteAccess: remoteAccessVerifier(env.BENTO_DATA_DIR, writeLocalKey(env.BENTO_DATA_DIR)) }
+        : {}),
       ...(options.version ? { version: options.version } : {}),
     };
     if (env.BENTO_MODE === "local" && ctx.drivers.default.provider !== "sprite") {

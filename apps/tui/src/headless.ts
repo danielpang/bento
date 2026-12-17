@@ -5,6 +5,8 @@ import { checkAgentPairing, planFileIsBinary, planFileMime } from "@bento/core";
 import { LocalRunner } from "./runner.js";
 import { startEmbedded } from "./embedded.js";
 import { FileTokenStore } from "./credentials.js";
+import { connectionLines, tokenKeptLine } from "./remote.js";
+import { ensureRemoteToken } from "@bento/server/remote-access";
 import type { CliOptions } from "./cli-options.js";
 import { prepareRepositoryPath, repositoryPathOwnerForMode } from "./repository-path.js";
 
@@ -39,9 +41,16 @@ function emit(event: HeadlessEvent, detail = ""): void {
 /** Runs the whole stack with no terminal UI, serving the API over HTTP. */
 export async function runServe(options: CliOptions): Promise<void> {
   try {
+    // Made before the server starts, which refuses remote access without one.
+    const created = options.remote ? ensureRemoteToken(options.dataDir) : null;
     const handle = await startEmbedded(options, (message) => emit("status", message));
     emit("ready", handle.url);
     emit("sandbox", handle.sandbox);
+    if (options.remote) {
+      emit("status", `Remote access is on: every request needs the access token. Listening on ${options.host ?? "127.0.0.1"}:${handle.port}.`);
+      if (created) for (const line of connectionLines(created, handle.port, options.host)) emit("status", line);
+      else emit("status", tokenKeptLine());
+    }
 
     const shutdown = async () => {
       emit("stopping");
@@ -451,6 +460,9 @@ function readableError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   // A 401 has one fix, so name it instead of printing "Unauthorized".
   if (err instanceof ApiError && err.status === 401) {
+    if (err.code === "REMOTE_TOKEN") {
+      return "That machine needs its access token. Save it first: bento login --server <url> --token <token>";
+    }
     return `${message}. Sign in first: bento login --server <url>`;
   }
   // An error from elsewhere can also carry a response body, so unwrap it the
@@ -588,6 +600,10 @@ export async function runLogin(options: CliOptions): Promise<void> {
   }
 
   const tokens = new FileTokenStore(options.server);
+  if (options.token) {
+    await loginWithToken(options.server, options.token, tokens);
+    return;
+  }
   const existing = await tokens.get();
   if (existing) {
     // A stored token may have been revoked, so one authenticated call checks
@@ -617,6 +633,38 @@ export async function runLogin(options: CliOptions): Promise<void> {
     emit("error", err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
+}
+
+/**
+ * A local mode server with remote access has no sign in: its access token is
+ * the login. Saved only once the server accepts it.
+ */
+async function loginWithToken(server: string, token: string, tokens: FileTokenStore): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${server.replace(/\/$/, "")}/api/machine`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    emit("error", `Could not reach ${server}: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  if (res.status === 401) {
+    emit("error", `${server} did not accept that token. On that machine, \`bento remote token --rotate\` prints a new one.`);
+    process.exit(1);
+  }
+  if (res.status === 404) {
+    emit("error", `${server} is not a local Bento server with remote access. For a hosted server, run bento login --server ${server} without a token.`);
+    process.exit(1);
+  }
+  if (!res.ok) {
+    emit("error", `${server} answered ${res.status}.`);
+    process.exit(1);
+  }
+  const info = (await res.json()) as { hostname?: string; version?: string | null };
+  await tokens.set(token);
+  emit("status", `Saved the access token for ${info.hostname ?? server}${info.version ? ` (Bento ${info.version})` : ""}. The TUI and other commands will use it with --server ${server}.`);
 }
 
 /** Only a refusal counts: an unreachable server says nothing about the token. */

@@ -211,6 +211,8 @@ export function Console({
   }, [client]);
   void catalogEpoch;
   const [connectionFailed, setConnectionFailed] = useState(false);
+  /** A local server with remote access answered without the saved token. */
+  const [needsAccessToken, setNeedsAccessToken] = useState(false);
 
   const { rows: terminalRows, columns: terminalColumns } = useWindowSize();
   const compactBoard = terminalRows < 24 || terminalColumns < 70;
@@ -280,6 +282,7 @@ export function Console({
   const connect = async () => {
     try {
       setConnectionFailed(false);
+      setNeedsAccessToken(false);
       setScreen("loading");
       const health = await client.health();
       setServerMode(health.mode === "multi" ? "multi" : "local");
@@ -291,6 +294,12 @@ export function Console({
       await refresh();
       setScreen(landing);
     } catch (err) {
+      // Local mode has no sign in to offer: its token is saved by bento login.
+      if (err instanceof ApiError && err.status === 401 && err.code === "REMOTE_TOKEN") {
+        setNeedsAccessToken(true);
+        setConnectionFailed(true);
+        return;
+      }
       if (err instanceof ApiError && err.status === 401) {
         setScreen("login");
         setNotice("Your session expired. Sign in again.");
@@ -728,8 +737,17 @@ export function Console({
         <Text bold color="red">
           Could not connect to Bento at {terminalText(baseUrl)}
         </Text>
-        <Text>Check the server URL and make sure Bento is running there.</Text>
-        <Text color="gray">For hosted Bento, run: bento --server https://app.usebento.ai</Text>
+        {needsAccessToken ? (
+          <>
+            <Text>That machine runs Bento with remote access, and the access token saved here is missing or no longer accepted.</Text>
+            <Text color="gray">Save it, then retry: bento login --server {terminalText(baseUrl)} --token {"<token>"}</Text>
+          </>
+        ) : (
+          <>
+            <Text>Check the server URL and make sure Bento is running there.</Text>
+            <Text color="gray">For hosted Bento, run: bento --server https://app.usebento.ai</Text>
+          </>
+        )}
         <Box marginTop={1}>
           <Text color="gray">{isRawModeSupported ? "r retry · q quit" : "press Ctrl-C to quit"}</Text>
           <MouseActions>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HELP, parseCliOptions } from "./cli-options.js";
+import { HELP, parseCliOptions, REMOTE_DEFAULT_PORT } from "./cli-options.js";
 
 test("uninstall is a standalone command without a confirmation bypass", () => {
   assert.equal(parseCliOptions(["uninstall"]).command, "uninstall");
@@ -50,4 +50,40 @@ test("swarm is not offered, and whatever follows it is not parsed", () => {
   assert.equal(options.command, "swarm");
   assert.deepEqual(options.positionals, []);
   assert.doesNotMatch(HELP, /swarm/);
+});
+
+test("serve --remote defaults to a fixed port and stays on loopback unless --host says otherwise", () => {
+  const serve = parseCliOptions(["serve", "--remote"]);
+  assert.equal(serve.remote, true);
+  assert.equal(serve.port, REMOTE_DEFAULT_PORT);
+  assert.equal(serve.host, undefined);
+  assert.equal(parseCliOptions(["serve", "--remote", "--port", "4410", "--host", "0.0.0.0"]).host, "0.0.0.0");
+  assert.equal(parseCliOptions(["serve"]).remote, false);
+  assert.equal(parseCliOptions(["serve"]).port, 0, "a plain serve still takes any free port");
+  assert.throws(() => parseCliOptions(["serve", "--host", "0.0.0.0"]), /--remote/, "no token, no network");
+  assert.throws(() => parseCliOptions(["--remote"]), /bento serve/);
+});
+
+test("remote takes setup, token and status, and --rotate only with token", () => {
+  assert.equal(parseCliOptions(["remote", "setup"]).command, "remote");
+  assert.deepEqual(parseCliOptions(["remote", "status", "--port", "4500"]).positionals, ["status"]);
+  assert.equal(parseCliOptions(["remote", "status"]).port, REMOTE_DEFAULT_PORT);
+  assert.equal(parseCliOptions(["remote", "token", "--rotate"]).rotate, true);
+  assert.throws(() => parseCliOptions(["remote"]), /remote needs an action/);
+  assert.throws(() => parseCliOptions(["remote", "open"]), /remote needs an action/);
+  assert.throws(() => parseCliOptions(["remote", "setup", "--rotate"]), /bento remote token/);
+  assert.match(HELP, /^ {2}remote setup/m);
+  assert.match(HELP, /^ {2}serve --remote/m);
+});
+
+test("login takes a token, or a bento:// string that carries one", () => {
+  const plain = parseCliOptions(["login", "--server", "http://127.0.0.1:4400", "--token", "bnt_abc"]);
+  assert.equal(plain.server, "http://127.0.0.1:4400");
+  assert.equal(plain.token, "bnt_abc");
+  const string = parseCliOptions(["login", "--server", "bento://10.0.0.5:4400#bnt_xyz"]);
+  assert.equal(string.server, "http://10.0.0.5:4400");
+  assert.equal(string.token, "bnt_xyz");
+  assert.equal(parseCliOptions(["--server", "bento://devbox.local:4400#bnt_xyz"]).server, "http://devbox.local:4400");
+  assert.throws(() => parseCliOptions(["login", "--server", "bento://203.0.113.4:4400#bnt_xyz"]), /SSH/);
+  assert.throws(() => parseCliOptions(["repos", "--token", "bnt_abc"]), /bento login/);
 });
