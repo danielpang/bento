@@ -179,6 +179,7 @@ import { enqueueSwarmTick, SWARM_TICK_QUEUE, tickAllLiveSwarms, tickSwarm } from
 import { SWARM_LAND_QUEUE, resumeClaimedLandings } from "./swarm/landing.js";
 import { SWARM_PUSH_QUEUE, ensureSwarmPushWorker, remoteBranchBundles } from "./swarm/remote-branches.js";
 import { reapIdleCardSandboxes } from "./idle-card-sandbox.js";
+import { reapMovedCardWorkspaces } from "../handoff/sweep.js";
 import { SWARM_START_OVER_QUEUE } from "./swarm/start-over.js";
 import {
   claimQueuedMessages,
@@ -3705,6 +3706,7 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
       const steps: [string, () => Promise<void>][] = [
         ["swarm_reap", () => reapFinishedSwarmSandboxes(ctx)],
         ["card_idle_reap", () => reapIdleCardSandboxes(ctx)],
+        ["moved_card_reap", () => reapMovedCardWorkspaces(ctx)],
         ["modal_sweep", () => sweepOrphanModalSandboxes(ctx)],
       ];
       for (const [source, step] of steps) {
@@ -3727,6 +3729,10 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     .catch((err: unknown) => {
       console.warn("the idle card sandbox sweep did not finish:", err);
       ctx.analytics?.captureException(err, null, null, { queue: "sandbox.sweep", source: "card_idle_reap" });
+    })
+    .then(() => reapMovedCardWorkspaces(ctx))
+    .catch((err: unknown) => {
+      console.warn("the moved card sweep did not finish:", err);
     });
 
   /**

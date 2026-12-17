@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, isNull, ne } from "drizzle-orm";
+import { moveRefusal } from "../handoff/lock.js";
 import { gateCriteria, type GateCriterion } from "@bento/core";
 import { agentProfiles, agentRuns, featureEvents, features, gateChecks, projects, repositories, runEvents, sandboxes, stages } from "@bento/db";
 import type { Db } from "@bento/db";
@@ -27,6 +28,8 @@ type Stage = typeof stages.$inferSelect;
 export async function evaluateFeatureGate(ctx: AppContext, featureId: string): Promise<void> {
   const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId));
   if (!feature) return;
+  // Its gate is the other machine's to evaluate now.
+  if (moveRefusal(feature)) return;
   if (feature.status === "done" || feature.status === "cancelled") {
     // Run settlement arrives here even when a person finished the card during
     // provisioning, and the earlier reap could not target the new machine.

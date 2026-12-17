@@ -620,6 +620,8 @@ export function projectRoutes(ctx: AppContext) {
           .select({
             featureId: agentRuns.featureId,
             title: features.title,
+            // A card that moved to another machine is listed with where it went.
+            movedTo: features.movedTo,
             runCount: count(agentRuns.id),
             // sum() skips nulls, so null means no run on the card reported a
             // figure, which is not $0.
@@ -628,7 +630,7 @@ export function projectRoutes(ctx: AppContext) {
           .from(agentRuns)
           .innerJoin(features, eq(features.id, agentRuns.featureId))
           .where(conversationRuns)
-          .groupBy(agentRuns.featureId, features.title),
+          .groupBy(agentRuns.featureId, features.title, features.movedTo),
         db(c, ctx)
           .selectDistinctOn([agentRuns.featureId], {
             featureId: agentRuns.featureId,
@@ -657,6 +659,7 @@ export function projectRoutes(ctx: AppContext) {
         .map((row) => ({
           featureId: row.featureId,
           title: row.title,
+          movedTo: row.movedTo,
           runCount: Number(row.runCount),
           totalCostUsd: row.totalCostUsd === null ? null : Number(row.totalCostUsd),
           latestRun: latestByFeature.get(row.featureId)!,

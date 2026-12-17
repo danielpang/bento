@@ -1,4 +1,5 @@
 import { NOT_COORDINATOR } from "../orchestrator/project-chat.js";
+import { NOT_MOVED } from "../handoff/lock.js";
 import { and, asc, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
@@ -484,6 +485,7 @@ async function listFeatures(ctx: AppContext, conn: ResolvedConnection, args: Rec
       and(
         eq(features.projectId, project.id),
         NOT_COORDINATOR,
+        NOT_MOVED,
         ...(parsed.data.status ? [eq(features.status, parsed.data.status)] : []),
       ),
     )
@@ -535,6 +537,7 @@ async function searchFeatures(ctx: AppContext, conn: ResolvedConnection, args: R
       and(
         connectionProjectFilter(conn),
         NOT_COORDINATOR,
+        NOT_MOVED,
         or(ilike(features.title, term), ilike(features.description, term)),
         ...(onlyProject ? [eq(features.projectId, onlyProject)] : []),
         ...(parsed.data.status ? [eq(features.status, parsed.data.status)] : []),
