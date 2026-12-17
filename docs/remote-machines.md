@@ -55,12 +55,32 @@ With remote access on, every route under `/api`, the event streams included, ans
 
 A local server that listens off loopback without remote access refuses to start, because local mode has no sign in. The Docker Compose setup publishes the container's port to the host's loopback only and says so with `BENTO_PUBLISHED_TO_LOOPBACK=true`, which is the only reason to set it.
 
-## What is there, and what is not yet
+## Start work on a machine
 
-The Mac app lists each machine's sessions after this Mac's, grouped by machine and project, with a mark on every row saying where it runs. Opening one reads the conversation, sends messages, stops the agent, answers its questions and opens pull requests on that machine. A machine that cannot be reached keeps its last list, dimmed, with the reason.
+Once a machine is added, the new session composer, the board's New card and a new workstream each have a Machine picker beside the agent and model. It starts on This Mac and remembers your choice per project. A machine that cannot take the work stays in the list, disabled, with the reason under its name: unreachable, the agent not installed there, or the agent not signed in there (sign in on the machine, then try again).
 
-Not in this version:
+The first time you pick a machine for a project it does not have yet, the app puts the project there before it starts the work, and the composer says what it is doing ("Cloning app on devbox: receiving objects 45%"):
 
-- The board, Projects, Swarms and Artifacts show this Mac only. A new session is always started on this Mac.
+1. The machine clones each of the project's repositories into `repos/<name>` in its data directory, from the same remote this Mac's checkout uses, with the machine's own git credentials (its SSH keys, its credential helper). Nothing from this Mac is sent: no keys, no tokens, no sign ins. Git never prompts: a clone that needs a password fails and says why.
+2. It creates the project there with the same repository names and default branches.
+3. It copies the pipeline: the stages, the agents (harness, model, skill) and each repository's setup and test commands, through the same file as Settings, Pipeline, Export.
+
+If a step fails, the composer keeps your message and shows the failure in git's words. A failed clone leaves no folder behind, and the next try finds a clone or a project that was already made rather than making it twice. A repository with no git remote cannot go to another machine, and the picker says so.
+
+Only `https://` and SSH (`git@host:owner/repo.git`, `ssh://`) addresses are cloned. An address with a user name and token in it is refused, and so is anything git would read as an option, a local path, `file://`, or a transport helper.
+
+## One project on every machine
+
+A project on this Mac and a project on a machine are the same project when they have the same repositories, named by their remote (`github.com/acme/app`, whatever the scheme, user, port or `.git`). Names and ids are not compared: each server makes its own ids, and every id goes to the server it came from. The server works the keys out (`GET /api/projects/identities`), so the app never parses a remote itself.
+
+For a project that is on both, the app shows one project:
+
+- **Sessions** lists the machine's conversations among this Mac's, newest first, each marked with where it runs. A machine's project that this Mac does not have keeps a group of its own, labelled with the machine.
+- **Board** puts the machine's cards in this Mac's lanes, matched by stage name, each marked with its machine. A stage only the machine has gets a lane of its own, labelled "Only on devbox". Opening a card, moving it, messaging, stopping, answering its questions, its artifacts and its pull requests all go to the card's own machine, and Move offers that machine's stages.
+- **Workstreams** lists every machine's workstreams with a mark. Opening one routes its chat, threads, settings and pull requests to that machine.
+
+## What is not there yet
+
+- Swarms, Artifacts and Analytics show this Mac only.
 - No TLS. Use SSH anywhere that is not a private network.
 - The Mac app does not install or update Bento on the machine. When the versions differ, Settings, Machines says so.

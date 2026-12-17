@@ -1674,10 +1674,36 @@ http, so the app and the CLI refuse one with a public address and say
 to use SSH. Do not widen either check to make a setup work: add TLS
 first. Tokens live in the Keychain (`keychain.rs`, through `security
 -i` on stdin so a token is never in argv), never in `machines.json`.
-Everything a conversation opened from another machine does goes
-through that machine's client (`sessions::client`), questions
-included; a new action on an open session must use it rather than
-`s.conn`, or it acts on this Mac's server with another server's ids.
+Every id goes to its own machine's client. Each server makes its own
+ids, so a card, session, run, chat or project id read from a machine is
+meaningless to any other server, and the app carries the machine with
+it: `Card.machine` on the merged board, `selected_machine` for the open
+card (`data::selected_client`, `data::home_lanes`), `Open.machine` for a
+conversation (`sessions::client`), `chat.machine` for a workstream
+(`project::place`), and `placement::client_for` for new work. A new
+action must ask one of those rather than use `s.conn`, or it acts on
+this Mac's server with another server's ids.
+
+A project is the same project on two machines when its repositories
+are: `GET /api/projects/identities` answers each repository's key
+(`repositoryKey` in `repository-identity.ts`: host and path, lowercase,
+no scheme, user, port or `.git`), and `placement::match_projects`
+compares the sets. Names and ids are never compared, and the app has no
+normalizer of its own. A remote comes back without its credentials.
+
+Putting a project on a machine is three routes on that machine, never
+a file sent from this Mac: `POST /api/clones` (local mode only, outside
+the tenant transaction because a clone takes minutes) clones with the
+machine's own git credentials into `repos/<name>` under the data
+directory, then the project is created from the clone and the pipeline
+file is imported. `validateCloneUrl` accepts https and ssh alone and
+refuses credentials in the URL, a leading `-`, `::` and local paths;
+the clone runs with `protocol.allow=never` but for those two, `--`
+before the URL, `GIT_TERMINAL_PROMPT=0` and SSH in BatchMode, so it can
+neither prompt nor be talked into another transport. It clones into a
+hidden folder and renames, so a failure leaves nothing. Do not loosen
+the URL rule to make a setup work: a machine's git credentials are the
+person's, and the URL comes over the network.
 The feature is beta, and the guide is `docs/remote-machines.md`.
 
 ## Only large features go behind beta features
