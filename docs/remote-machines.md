@@ -97,7 +97,19 @@ What travels: the card, its conversation (every run, event, message, question an
 
 Once moved, the row in Sessions or on the board stays where it was with the other machine's mark, and an open conversation follows it. The machine it left keeps the old checkout for five days, then removes it.
 
-Workstreams (coordinator chats and their threads) and swarms do not move yet, and neither does a card on a runner or a hosted sandbox.
+Swarms do not move yet, and neither does a card on a runner or a hosted sandbox. A thread moves only with its workstream, and a workstream's chat card only as part of it.
+
+## Move a workstream to another machine
+
+A workstream (a chat, its coordinator, and every thread it started) moves as one: the Move button at the end of its row on Workstreams, or in the open workstream's header. The sheet is the same one a card uses. It lists the threads that go with the chat and which of them are working, and the chosen machine's answer adds:
+
+- How many threads move, and how many of them are finished.
+- The coordinator's agent and the agent of every thread still open, installed and signed in there.
+- The project's goal, instructions, memory and files. A machine whose project has none yet takes them; one that has its own keeps them, and the sheet says the workstream will use those there. Files go by name, and a file of the same name already there is kept.
+
+While the coordinator or any thread is in the middle of a turn the sheet waits, naming which agent is working, and "Stop and move now" stops that agent. Every branch goes in one bundle per repository, each thread's uncommitted work with it, and the transcripts keep their ids, so the coordinator is not told again about threads it already heard from. The chat's agent session travels as a card's does; where it cannot, the next message starts a new session given the conversation so far.
+
+The machine it left keeps a pointer row ("Moved to devbox. It continues there.") that opens the workstream where it went; its chat, threads and the coordinator's commands all refuse new work. If the workstream was used where it was before the move finished, the move stops there: the copy just made on the other machine is turned into a pointer back, and the sheet says so. Moving it back replaces the pointer.
 
 ## What is not there yet
 

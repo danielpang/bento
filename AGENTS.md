@@ -1775,10 +1775,36 @@ on the host (`SessionRecovery.hostLogPath`, Claude Code today) and both
 sides run the local process driver; the file is placed verbatim, which the
 real CLI resumes from another directory. Anywhere else the run's session id
 is cleared, and the next run starts fresh with the stage's prompt and the
-transcript's tail, the way a lost session already does. Coordinator cards,
-threads, swarms and cards on a runner or a hosted sandbox are refused for
-now. The test is `handoff.e2e.test.ts`, two servers with their own
-databases and data directories.
+transcript's tail, the way a lost session already does. A coordinator card
+or a thread is refused as a card (it moves only with its workstream), and
+so are swarms and cards on a runner or a hosted sandbox. The test is
+`handoff.e2e.test.ts`, two servers with their own databases and data
+directories.
+
+A workstream moves the same way, as one archive of format 2
+(`handoff/workstream-export.ts`, `handoff/workstream-import.ts`, routes
+under `/api/projects/:id/chat/sessions/:sessionId/handoff`): the chat's
+`project_sessions` row, its coordinator card and every thread, locked
+together in id order, with one bundle per repository holding each
+card's branch and its work ref (`refs/bento/workstream/<handoff>/<card>`).
+A card archive is still format 1, and a server refuses a format it does
+not know. Rows keep their ids, run events are exported in id order, and
+`coordinator_told` is remapped by run and sequence, so the coordinator
+is never told again about a thread it heard from. The project's goal,
+instructions and memory fill only what the destination left empty, and
+files are copied by name, never over one already there: the destination's
+project is the person's, and a move must not rewrite it. The session's
+`session_since` and summary travel as they are; when the session file
+cannot, the CLI session id is cleared, so the next run starts fresh with
+the chat's tail and the summary if it is not owed. The source keeps
+pointers (`project_sessions.moved_to`, `features.moved_to` on every
+card), and `listThreads`, `projectUsage`, `tellCoordinator` and the
+project tools leave a moved workstream alone. A complete that finds the
+workstream used since the lock (a new thread, a run, a message) is
+`HANDOFF_STALE`, and the app asks the destination to discard its copy
+(`POST /api/handoff/discard`), which turns it into pointers back unless it
+was used after it arrived (`arrived_at`). The test is
+`handoff-workstream.e2e.test.ts`.
 
 ## Only large features go behind beta features
 
