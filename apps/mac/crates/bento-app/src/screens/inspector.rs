@@ -50,7 +50,13 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     }
     title = title.child(orb(material, flow, 18.0)).child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink());
     if back.is_none() {
-        title = title.child(spacer()).child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close"));
+        title = title.child(spacer());
+        if c.moved_to.is_none()
+            && let Some(b) = crate::screens::move_card::button(s, c.machine.as_deref(), &c.id, &c.title, "drawer-move", k)
+        {
+            title = title.child(b);
+        }
+        title = title.child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close"));
     }
     let mut head = col()
         .key("inspector-head")

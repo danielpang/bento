@@ -40,6 +40,7 @@ pub enum Msg {
     Restarted(u64),
     Machines(crate::machines::Msg),
     Placement(crate::placement::Msg),
+    Handoff(crate::handoff::Msg),
 }
 
 impl From<crate::pages::project::Msg> for Msg {
@@ -744,6 +745,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         Msg::Machines(m) => crate::machines::apply(s, m),
         Msg::Placement(m) => crate::placement::apply(s, m),
+        Msg::Handoff(m) => crate::handoff::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }
 }
@@ -759,6 +761,7 @@ pub fn rebuild_lanes(s: &mut State) {
             model::merge(&mut lanes, &m.id, b.lanes.clone());
         }
     }
+    model::drop_pointers(&mut lanes);
     s.lanes = lanes;
     // A run that started on the open card is followed as soon as the board says so.
     let selected = s.selected.clone().and_then(|id| s.lanes.iter().flat_map(|l| &l.cards).find(|c| c.id == id && c.machine == s.selected_machine).cloned());

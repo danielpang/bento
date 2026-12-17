@@ -205,6 +205,8 @@ pub struct State {
     pub onboarding: crate::screens::onboarding::Onboarding,
     /// The Send feedback dialog, while it is open.
     pub feedback: Option<crate::screens::feedback::Form>,
+    /// The Move to machine sheet.
+    pub moving: Option<crate::handoff::Sheet>,
     /// Other computers' Bento, with beta features on.
     pub machines: crate::machines::Machines,
 }
@@ -284,6 +286,7 @@ impl State {
             updates: crate::updates::Updates::new(crate::sparkle::policy()),
             onboarding: Default::default(),
             feedback: None,
+            moving: None,
             machines: Default::default(),
         }
     }

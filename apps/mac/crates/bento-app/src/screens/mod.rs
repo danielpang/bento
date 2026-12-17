@@ -10,6 +10,7 @@ pub(crate) mod inspector;
 pub(crate) mod machine_picker;
 pub(crate) mod menu;
 pub(crate) mod model_picker;
+pub(crate) mod move_card;
 pub(crate) mod new_card;
 pub(crate) mod onboarding;
 pub(crate) mod parts;
@@ -140,6 +141,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);
+    move_card::sheet(s, t, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an
     // open pane the rail's width.
     let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);

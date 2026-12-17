@@ -1,0 +1,323 @@
+//! The Move to machine sheet: where the card goes, what that machine said
+//! about taking it, then the move's steps. One confirm; cancellable until the
+//! destination has everything.
+
+use bento_client::{CheckStatus, HandoffCheck, HandoffPlan};
+use rune::{El, Tx, col, el, row};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner};
+
+use crate::handoff::{self, Phase, Sheet, Step};
+use crate::icons;
+use crate::placement;
+use crate::screens::parts::{primary, tx};
+use crate::state::State;
+use crate::theme::{Tokens, Touch, label};
+
+/// The header's button: "Move to machine" for this Mac's card, "Move to this Mac" for another machine's.
+pub fn button(s: &State, machine: Option<&str>, feature: &str, title: &str, key: &str, k: &Kit) -> Option<El> {
+    if !placement::active(s) {
+        return None;
+    }
+    let name = if machine.is_some() { "Move to this Mac" } else { "Move to machine" };
+    let (machine, feature, title) = (machine.map(str::to_owned), feature.to_owned(), title.to_owned());
+    Some(icons::button(&icons::MOVE, name).on_press(move |s: &mut State| handoff::open(s, machine.as_deref(), &feature, &title)).build(k).key(key.to_owned()))
+}
+
+pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
+    let Some(m) = &s.moving else { return };
+    let to = m.to.as_ref().map(|to| handoff::place_name(s, to.as_deref()));
+    let dest = to.clone().unwrap_or_else(|| "another machine".into());
+    let (title, description, body, buttons) = match &m.phase {
+        Phase::Choosing => (format!("Move to {dest}"), choosing_description(s, m), choosing(s, m, t, k), choosing_buttons(m, &dest, t, k)),
+        Phase::Waiting { stopping } => (
+            "Moves when this turn ends".to_owned(),
+            format!("The agent is in the middle of a turn. The card moves to {dest} as soon as the turn ends."),
+            waiting(*stopping, t, k),
+            waiting_buttons(*stopping, t, k),
+        ),
+        Phase::Moving(step) => (format!("Moving to {dest}"), m.title.clone(), steps(Some(*step), &dest, t, k), moving_buttons(Some(*step), k)),
+        Phase::Cancelling => (format!("Moving to {dest}"), "Cancelling. The card stays where it was.".to_owned(), steps(None, &dest, t, k), moving_buttons(None, k)),
+        Phase::Failed(why) => (format!("Could not move to {dest}"), "The card is still where it was, and works as before.".to_owned(), failed(why, t), failed_buttons(t, k)),
+    };
+    let busy = matches!(m.phase, Phase::Moving(_) | Phase::Cancelling);
+    Dialog::new("move-card", title)
+        .description(description)
+        .width(crate::theme::dialog::FORM)
+        .fit()
+        .open(true)
+        .close_disabled(busy)
+        .on_close(handoff::close)
+        .child(body)
+        .child(buttons)
+        .build(k, layer);
+}
+
+fn choosing_description(s: &State, m: &Sheet) -> String {
+    let from = handoff::place_name(s, m.from.as_deref());
+    let turns = match &m.plan {
+        Some(Ok(p)) if p.turns == 1 => ", 1 run".to_owned(),
+        Some(Ok(p)) if p.turns > 1 => format!(", {} runs", p.turns),
+        _ => String::new(),
+    };
+    format!("{} is on {from}{turns}. It moves with its conversation, its branch, and the files the agent has not committed.", m.title)
+}
+
+fn choosing(s: &State, m: &Sheet, t: &Tokens, k: &Kit) -> El {
+    let mut body = col().key("move-body").w_full().px(16.0).gap(14.0).child(places(s, m, t));
+    let answer = match (&m.plan, &m.check) {
+        (None, _) => waiting_line("move-reading", &format!("Reading the card on {}", handoff::place_name(s, m.from.as_deref())), t, k),
+        (Some(Err(e)), _) => item_row("move-plan-error", CheckStatus::Refused, e, t),
+        (Some(Ok(p)), _) if p.refusal.is_some() => item_row("move-plan-refusal", CheckStatus::Refused, p.refusal.as_deref().unwrap_or_default(), t),
+        (Some(Ok(_)), None) if m.to.is_some() => waiting_line("move-asking", &format!("Asking {}", handoff::place_name(s, m.to.clone().flatten().as_deref())), t, k),
+        (Some(Ok(_)), None) => el(),
+        (Some(Ok(_)), Some(Err(e))) => item_row("move-check-error", CheckStatus::Refused, e, t),
+        (Some(Ok(p)), Some(Ok(c))) => answer(p, c, t),
+    };
+    body = body.child(answer);
+    body
+}
+
+/// Every place the card can go, one row each; a place that cannot take it says why.
+fn places(s: &State, m: &Sheet, t: &Tokens) -> El {
+    let mut list = col().key("move-places").w_full().gap(2.0).padding(4.0).radius(8.0).border(1.0, t.line);
+    for (i, (place, name, why)) in handoff::destinations(s, m.from.as_deref()).into_iter().enumerate() {
+        let picked = m.to.as_ref() == Some(&place);
+        let glyph = if place.is_some() { &icons::SERVER } else { &icons::LAPTOP };
+        let note = why.clone().unwrap_or_else(|| match &place {
+            Some(id) => s.machines.version_note(id).unwrap_or_else(|| match s.project.as_deref().and_then(|p| placement::counterpart(s, id, p)) {
+                Some(_) => "Has this project".into(),
+                None => "Does not have this project yet".into(),
+            }),
+            None => "Your own Bento".into(),
+        });
+        let mut line = row()
+            .key(format!("move-place-{i}"))
+            .w_full()
+            .px(10.0)
+            .py(8.0)
+            .gap(10.0)
+            .radius(6.0)
+            .center_y()
+            .child(rune::icon(glyph, 14.0).color(if why.is_some() { t.faint } else { t.dim }))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(label(name.clone(), 13.0, 500.0, if why.is_some() { t.faint } else { t.text }).truncate())
+                    .child(label(note, 11.5, 400.0, if why.is_some() { t.failed } else { t.faint }).wrap()),
+            );
+        if picked {
+            line = line.child(rune::icon(&icons::CHECK, 13.0).color(t.text)).fill(t.text.alpha(0.07));
+        }
+        line = line.role("radio").label(name).help(why.clone().unwrap_or_default());
+        if why.is_none() && !picked {
+            line = line.focusable(true).pressable(t).hover_fill(t.text.alpha(0.04)).on_press(move |s: &mut State| handoff::pick(s, place.clone()));
+        } else if why.is_some() {
+            line = line.opacity(0.7);
+        }
+        list = list.child(line);
+    }
+    list
+}
+
+fn answer(plan: &HandoffPlan, check: &HandoffCheck, t: &Tokens) -> El {
+    let mut items = col().key("move-check").w_full().gap(8.0);
+    let mut sorted: Vec<_> = check.items.iter().collect();
+    sorted.sort_by_key(|i| match i.status {
+        CheckStatus::Refused => 0,
+        CheckStatus::Warning => 1,
+        CheckStatus::Ok => 2,
+    });
+    for (n, i) in sorted.into_iter().enumerate() {
+        items = items.child(item_row(&format!("move-item-{n}"), i.status, &i.message, t));
+    }
+    if check.already_here {
+        items = items.child(item_row("move-already", CheckStatus::Ok, "The card is already there.", t));
+    }
+    if check.ok && !check.already_here {
+        let dirty: u64 = plan.repositories.iter().map(|r| r.dirty_files).sum();
+        let mut words = format!("Sends about {}", handoff::size_words(check.bytes.max(1)));
+        if dirty > 0 {
+            words.push_str(&format!(", with {dirty} uncommitted {}", if dirty == 1 { "file" } else { "files" }));
+        }
+        words.push('.');
+        items = items.child(label(words, 12.0, 400.0, t.faint).wrap().key("move-size"));
+    }
+    items
+}
+
+fn item_row(key: &str, status: CheckStatus, message: &str, t: &Tokens) -> El {
+    let mark = match status {
+        CheckStatus::Ok => rune::icon(&icons::CHECK, 12.0).color(t.succeeded),
+        CheckStatus::Warning => el().size(7.0, 7.0).radius(3.5).fill(t.gated),
+        CheckStatus::Refused => rune::icon(&icons::CLOSE, 12.0).color(t.failed),
+    };
+    let color = if status == CheckStatus::Refused { t.failed } else { t.text };
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(10.0)
+        .child(col().w(14.0).h(18.0).center().child(mark))
+        .child(label(message.to_owned(), 12.5, 400.0, color).wrap().selectable(true).grow(1.0).shrink())
+}
+
+fn waiting_line(key: &str, words: &str, t: &Tokens, k: &Kit) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(Spinner::new().size(12.0).color(t.dim).build(k).key(format!("{key}-spinner")))
+        .child(label(words.to_owned(), 12.5, 400.0, t.dim))
+}
+
+fn choosing_buttons(m: &Sheet, dest: &str, t: &Tokens, k: &Kit) -> El {
+    let ready = handoff::ready(m);
+    footer()
+        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(handoff::close).build(k).key("move-cancel"))
+        .child(primary(&format!("Move to {dest}"), t, ready, tx(handoff::confirm)).key("move-confirm"))
+}
+
+fn footer() -> El {
+    row().w_full().padding(16.0).gap(8.0).center_y().justify_end()
+}
+
+fn waiting(stopping: bool, t: &Tokens, k: &Kit) -> El {
+    let words = if stopping { "Stopping the agent" } else { "Waiting for the turn to end" };
+    col().key("move-body").w_full().px(16.0).child(waiting_line("move-waiting", words, t, k))
+}
+
+fn waiting_buttons(stopping: bool, t: &Tokens, k: &Kit) -> El {
+    footer()
+        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(handoff::cancel).build(k).key("move-cancel"))
+        .child(primary("Stop and move now", t, !stopping, tx(handoff::stop_and_move)).key("move-stop"))
+}
+
+/// The move's three steps, the current one spinning. None is a move being cancelled.
+fn steps(step: Option<Step>, dest: &str, t: &Tokens, k: &Kit) -> El {
+    let at = match step {
+        Some(Step::Saving) => 0,
+        Some(Step::Sending(_)) => 1,
+        Some(Step::SettingUp | Step::HandingOver) => 2,
+        None => 3,
+    };
+    let sending = match step {
+        Some(Step::Sending(n)) => format!("Sending, {} so far", handoff::size_words(n)),
+        _ => "Sending".to_owned(),
+    };
+    let names = ["Saving work".to_owned(), sending, format!("Setting up on {dest}")];
+    let mut list = col().key("move-body").w_full().px(16.0).gap(10.0);
+    for (i, name) in names.into_iter().enumerate() {
+        let key = format!("move-step-{i}");
+        let (mark, color) = if step.is_none() {
+            (el().size(7.0, 7.0).radius(3.5).fill(t.idle), t.faint)
+        } else if i < at {
+            (rune::icon(&icons::CHECK, 12.0).color(t.succeeded), t.dim)
+        } else if i == at {
+            (Spinner::new().size(12.0).color(t.text).build(k).key(format!("{key}-spinner")), t.text)
+        } else {
+            (el().size(7.0, 7.0).radius(3.5).fill(t.line), t.faint)
+        };
+        list = list.child(row().key(key).w_full().gap(10.0).center_y().child(col().w(14.0).h(18.0).center().child(mark)).child(label(name, 13.0, if i == at { 500.0 } else { 400.0 }, color)));
+    }
+    list
+}
+
+fn moving_buttons(step: Option<Step>, k: &Kit) -> El {
+    let can = step.is_some_and(Step::cancellable);
+    let mut cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(!can).on_press(handoff::cancel).build(k).key("move-cancel");
+    if !can {
+        cancel = cancel.help("The other machine has everything it needs. It finishes in a moment.");
+    }
+    footer().child(cancel)
+}
+
+fn failed(why: &str, t: &Tokens) -> El {
+    col().key("move-body").w_full().px(16.0).child(item_row("move-error", CheckStatus::Refused, why, t))
+}
+
+fn failed_buttons(t: &Tokens, k: &Kit) -> El {
+    footer()
+        .child(Button::new("Close").variant(ButtonVariant::Ghost).on_press(handoff::close).build(k).key("move-close"))
+        .child(primary("Retry", t, true, |s: &mut State, _: &mut Tx| handoff::retry(s)).key("move-retry"))
+}
+
+pub const SCENES: &[crate::pages::Scene] = &[
+    ("move/check-clean", |s| scene(s, Phase::Choosing, clean())),
+    ("move/check-warnings", |s| scene(s, Phase::Choosing, warnings())),
+    ("move/refused", |s| scene(s, Phase::Choosing, refused())),
+    ("move/moving", |s| scene(s, Phase::Moving(Step::Sending(18_400_000)), clean())),
+    ("move/setting-up", |s| scene(s, Phase::Moving(Step::SettingUp), clean())),
+    ("move/failed", |s| {
+        scene(s, Phase::Failed("devbox refused the archive: the bundle for bento does not hold the commit the card is on. (HTTP 400)".into()), clean())
+    }),
+    ("move/waiting", |s| scene(s, Phase::Waiting { stopping: false }, clean())),
+    ("move/to-this-mac", |s| {
+        crate::pages::sessions::scenes::moved_list(s);
+        let mut check = clean();
+        for i in &mut check.items {
+            i.message = i.message.replace("on devbox", "on this Mac");
+        }
+        handoff::fixture(s, Some("devbox"), None, Phase::Choosing, plan(), Some(check));
+    }),
+    ("move/after", crate::pages::sessions::scenes::moved_list),
+    ("move/pointer", |s| {
+        crate::pages::sessions::scenes::machines_open(s);
+        if let Some(d) = s.sessions.open.as_mut().and_then(|o| o.detail.as_mut()) {
+            d.feature.moved_to = Some("devbox".into());
+        }
+    }),
+];
+
+fn scene(s: &mut State, phase: Phase, check: HandoffCheck) {
+    crate::pages::sessions::scenes::machines_open(s);
+    handoff::fixture(s, None, Some("devbox"), phase, plan(), Some(check));
+}
+
+fn plan() -> HandoffPlan {
+    serde_json::from_value(serde_json::json!({
+        "featureId": "webhooks", "title": "Retry failed webhook deliveries", "standalone": true, "stage": null, "refusal": null,
+        "agentWorking": false, "version": "0.9.4", "migrations": 90, "format": 1,
+        "agent": {"name": "Software Engineer", "cli": "claude-code", "model": "claude-sonnet-5"},
+        "profiles": [{"name": "Software Engineer", "cli": "claude-code"}], "stages": [], "mcpServers": ["linear"],
+        "sessionRecord": true, "turns": 2,
+        "repositories": [{"name": "bento", "key": "github.com/acme/bento", "branch": "bento/retry-failed-webhook-deliveries-1f2a", "head": "a1b2c3", "base": "d4e5f6", "bundleBytes": 41_200, "fullBundleBytes": 312_000_000u64, "dirtyFiles": 2}]
+    }))
+    .expect("fixture shape")
+}
+
+fn check(ok: bool, bytes: u64, items: &[(&str, &str)]) -> HandoffCheck {
+    let items: Vec<_> = items.iter().map(|(status, message)| serde_json::json!({"kind": "card", "status": status, "message": message})).collect();
+    serde_json::from_value(serde_json::json!({"ok": ok, "projectId": "devbox-bento", "fullBundle": [], "bytes": bytes, "alreadyHere": false, "replacesPointer": false, "items": items}))
+        .expect("fixture shape")
+}
+
+fn clean() -> HandoffCheck {
+    check(true, 41_200, &[
+        ("ok", "The project is on devbox."),
+        ("ok", "bento is on devbox."),
+        ("ok", "2 uncommitted files in bento travel as they are."),
+        ("ok", "Claude Code is installed and signed in on devbox."),
+        ("ok", "The agent's own session moves too, so it remembers the conversation."),
+    ])
+}
+
+fn warnings() -> HandoffCheck {
+    check(true, 312_000_000, &[
+        ("ok", "The project is on devbox."),
+        ("warning", "bento on devbox lacks the commit the branch starts from, so its whole history travels (297.5 MB)."),
+        ("warning", "linear is not set up on devbox, so the agent works without it."),
+        ("ok", "Claude Code is installed and signed in on devbox."),
+        ("warning", "The agent starts a new session on devbox, given the conversation so far."),
+    ])
+}
+
+fn refused() -> HandoffCheck {
+    check(false, 41_200, &[
+        ("ok", "The project is on devbox."),
+        ("ok", "bento is on devbox."),
+        ("refused", "Claude Code is not signed in on devbox. Sign in there, then try again."),
+    ])
+}
