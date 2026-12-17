@@ -510,6 +510,26 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
     new Set([first.featureId, second.featureId]),
   );
 
+  const sessionIds = async (query = "") =>
+    (await json<{ sessions: { featureId: string }[] }>(await app.request(`/api/projects/${project.id}/sessions${query}`))).sessions.map(
+      (s) => s.featureId,
+    );
+  const archived = await app.request(`/api/features/${first.featureId}/archive`, { method: "POST" });
+  assert.equal(archived.status, 200, await archived.clone().text());
+  assert.deepEqual(await sessionIds(), [second.featureId], "an archived session leaves the list");
+  const archivedCount = async () =>
+    (await json<{ archivedCount: number }>(await app.request(`/api/projects/${project.id}/sessions`))).archivedCount;
+  assert.equal(await archivedCount(), 1);
+  assert.deepEqual(await sessionIds("?archived=true"), [first.featureId]);
+  assert.deepEqual(await sessionIds("?archived=true&q=LOGIN%20flow"), [first.featureId], "search is by title, any case");
+  assert.deepEqual(await sessionIds("?archived=true&q=logout"), []);
+  assert.deepEqual(await sessionIds("?archived=true&q=%25"), [], "a wildcard is matched literally");
+  const restored = await app.request(`/api/features/${first.featureId}/unarchive`, { method: "POST" });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(new Set(await sessionIds()), new Set([first.featureId, second.featureId]));
+  assert.deepEqual(await sessionIds("?archived=true"), []);
+  assert.equal(await archivedCount(), 0);
+
   const refused = await app.request(`/api/projects/${project.id}/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },

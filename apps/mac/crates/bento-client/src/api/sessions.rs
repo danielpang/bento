@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::client::{Client, encode};
 use crate::error::Result;
-use crate::types::{AgentRun, RunStatus};
+use crate::types::{AgentRun, Feature, RunStatus};
 
 fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<f64>, D::Error> {
     Ok(match Option::<Value>::deserialize(d)? {
@@ -53,9 +53,13 @@ pub struct ProjectSession {
     pub latest_run: SessionRun,
 }
 
-#[derive(Deserialize)]
-struct Sessions {
-    sessions: Vec<ProjectSession>,
+/// The Sessions list, and how many conversations are archived out of it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionList {
+    pub sessions: Vec<ProjectSession>,
+    #[serde(default)]
+    pub archived_count: u64,
 }
 
 /// The body of `POST /api/projects/:id/sessions`.
@@ -111,8 +115,26 @@ pub struct FeatureChanges {
 
 impl Client {
     /// Every conversation in the project, newest activity first.
-    pub fn list_sessions(&self, project_id: &str) -> Result<Vec<ProjectSession>> {
-        Ok(self.get::<Sessions>(&format!("/api/projects/{}/sessions", encode(project_id)))?.sessions)
+    pub fn list_sessions(&self, project_id: &str) -> Result<SessionList> {
+        self.get(&format!("/api/projects/{}/sessions", encode(project_id)))
+    }
+
+    /// Archived conversations whose title contains `query`, any case; every one when it is empty.
+    pub fn list_archived_sessions(&self, project_id: &str, query: &str) -> Result<Vec<ProjectSession>> {
+        let mut path = format!("/api/projects/{}/sessions?archived=true", encode(project_id));
+        if !query.is_empty() {
+            path.push_str(&format!("&q={}", encode(query)));
+        }
+        Ok(self.get::<SessionList>(&path)?.sessions)
+    }
+
+    /// Takes a conversation out of the Sessions list. Refused while its agent is working.
+    pub fn archive_session(&self, feature_id: &str) -> Result<Feature> {
+        self.post_empty(&format!("/api/features/{}/archive", encode(feature_id)))
+    }
+
+    pub fn unarchive_session(&self, feature_id: &str) -> Result<Feature> {
+        self.post_empty(&format!("/api/features/{}/unarchive", encode(feature_id)))
     }
 
     /// Starts an agent with no stage: a standalone card in the backlog and its first run.
@@ -136,7 +158,8 @@ mod tests {
             "latestRun": {"id": "r", "status": "running", "agentProfileId": "a", "queuedAt": "2026-11-27T10:00:00.000Z",
                 "startedAt": null, "endedAt": null, "costUsd": null, "agentName": null}
         }]});
-        let s: Sessions = serde_json::from_value(body).unwrap();
+        let s: SessionList = serde_json::from_value(body).unwrap();
+        assert_eq!(s.archived_count, 0, "an older server sends no count");
         let s = &s.sessions[0];
         assert_eq!(s.total_cost_usd, Some(0.42));
         assert_eq!(s.latest_run.status, RunStatus::Running);

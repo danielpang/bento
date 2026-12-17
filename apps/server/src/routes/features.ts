@@ -44,7 +44,7 @@ import {
   reopenFeature,
   activationRefusal,
 } from "../orchestrator/gate-evaluator.js";
-import { ACTIVE_RUN_STATUSES, CARD_BUSY_DELETE, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
+import { ACTIVE_RUN_STATUSES, CARD_BUSY_ARCHIVE, CARD_BUSY_DELETE, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { liveDeliveryOf, nudgeAndAwaitSent } from "../orchestrator/remote-live.js";
 import { queueLinearIssueCreate } from "../orchestrator/linear-sync.js";
@@ -470,6 +470,51 @@ export function featureRoutes(ctx: AppContext) {
         featureId: feature.id,
       });
       return c.json({ ok: true });
+    })
+    /**
+     * Hides a session from Sessions until it is restored. A held agent is let
+     * go first; one in the middle of a turn is refused, not stopped.
+     */
+    .post("/:id/archive", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      if (isCoordinatorCard(feature)) return c.json({ error: "A workstream cannot be archived." }, 400);
+      if (feature.archivedAt) return c.json(feature);
+
+      await releaseHeldRuns(ctx, feature.id);
+      const outcome = await db(c, ctx).transaction(async (tx) => {
+        const [locked] = await tx.select({ id: features.id }).from(features).where(eq(features.id, feature.id)).for("update");
+        if (!locked) return "gone" as const;
+        const [active] = await tx
+          .select({ id: agentRuns.id })
+          .from(agentRuns)
+          .where(and(eq(agentRuns.featureId, feature.id), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
+          .limit(1);
+        if (active) return "busy" as const;
+        const [updated] = await tx
+          .update(features)
+          .set({ archivedAt: new Date() })
+          .where(eq(features.id, feature.id))
+          .returning();
+        return updated ?? ("gone" as const);
+      });
+      if (outcome === "gone") return c.json({ error: "not found" }, 404);
+      if (outcome === "busy") return c.json({ error: CARD_BUSY_ARCHIVE, code: "CARD_BUSY" }, 409);
+      ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
+      return c.json(outcome);
+    })
+    .post("/:id/unarchive", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      if (!feature.archivedAt) return c.json(feature);
+      const [updated] = await db(c, ctx)
+        .update(features)
+        .set({ archivedAt: null })
+        .where(eq(features.id, feature.id))
+        .returning();
+      if (!updated) return c.json({ error: "not found" }, 404);
+      ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
+      return c.json(updated);
     })
     /** Every finished run's events in order. The live run is streamed instead. */
     .get("/:id/conversation", async (c) => {

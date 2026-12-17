@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, desc, eq, inArray, isNull, max, ne, sql, sum } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, max, ne, sql, sum } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { TERMINAL_RUN_STATUSES, WORKSPACE_ARTIFACT_DIR, agentCli, checkAgentPairing, modelGuidanceFor } from "@bento/core";
@@ -567,7 +567,9 @@ export function projectRoutes(ctx: AppContext) {
       return c.json(project);
     })
     /**
-     * One entry per card that has runs, judge runs left out. Two queries
+     * One entry per card that has runs, judge runs left out; archived cards
+     * only with `?archived=true`, and `q` matches titles. `archivedCount` counts
+     * every archived one, whatever `q` says. Two queries
      * sized by card count: a grouped rollup, and the newest run per card by
      * DISTINCT ON over the (feature, queued_at) index.
      */
@@ -575,8 +577,16 @@ export function projectRoutes(ctx: AppContext) {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
 
-      const conversationRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
-      const [totals, latest] = await Promise.all([
+      const archived = c.req.query("archived") === "true";
+      const q = c.req.query("q")?.trim();
+      const pattern = q ? `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%` : null;
+      const projectRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
+      const conversationRuns = and(
+        projectRuns,
+        archived ? isNotNull(features.archivedAt) : isNull(features.archivedAt),
+        pattern ? ilike(features.title, pattern) : undefined,
+      );
+      const [totals, latest, [archivedTotal]] = await Promise.all([
         db(c, ctx)
           .select({
             featureId: agentRuns.featureId,
@@ -611,6 +621,11 @@ export function projectRoutes(ctx: AppContext) {
           .leftJoin(agentProfiles, eq(agentProfiles.id, agentRuns.agentProfileId))
           .where(conversationRuns)
           .orderBy(agentRuns.featureId, desc(agentRuns.queuedAt)),
+        db(c, ctx)
+          .select({ n: countDistinct(agentRuns.featureId) })
+          .from(agentRuns)
+          .innerJoin(features, eq(features.id, agentRuns.featureId))
+          .where(and(projectRuns, isNotNull(features.archivedAt))),
       ]);
 
       const latestByFeature = new Map(latest.map(({ featureId, ...run }) => [featureId, run]));
@@ -624,7 +639,7 @@ export function projectRoutes(ctx: AppContext) {
         }))
         .filter((s) => s.latestRun !== undefined)
         .sort((a, b) => b.latestRun.queuedAt.getTime() - a.latestRun.queuedAt.getTime());
-      return c.json({ sessions });
+      return c.json({ sessions, archivedCount: Number(archivedTotal?.n ?? 0) });
     })
     /**
      * Starts a conversation without a stage: a standalone backlog card, so

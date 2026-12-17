@@ -624,6 +624,13 @@
       "when": 1794500000000,
       "tag": "0088_project_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1794600000000,
+      "tag": "0089_feature_archived_at",
+      "breakpoints": true
     }
   ]
 }
