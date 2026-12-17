@@ -100,6 +100,7 @@ import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_R
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, projectChatStarted, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { finishMergedSessions } from "./project-pulls.js";
+import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, THREAD_PULL_REQUEST_TOOL } from "./project-chat-prompt.js";
 import {
@@ -1768,9 +1769,10 @@ async function buildRunCommand(
   if (coordinator && subject.kind === "pipeline" && !run.cliSessionId && input.sendInitialPrompt) {
     await coordinatorSessionStarted(ctx.db, subject.feature.id, run);
   }
+  const followUp = run.inputFiles?.length && input.sendInitialPrompt ? await withRunInputs(ctx, driver, handle, run) : run.prompt;
   const basePrompt = agentRunPrompt({
     cli: profile.cli,
-    followUp: run.prompt,
+    followUp,
     stagePrompt: rolePrompt,
     resume,
     compacted,
@@ -1958,6 +1960,23 @@ async function coordinatorPrompt(
     maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
     toolsReachable,
   });
+}
+
+async function withRunInputs(
+  ctx: AppContext,
+  driver: SandboxDriver,
+  handle: SandboxHandle,
+  run: { id: string; prompt: string | null; inputFiles?: RunInputFile[] | null },
+): Promise<string | null> {
+  try {
+    const placed = await placeRunInputs(ctx, driver, handle, run.inputFiles ?? []);
+    await ctx.db.update(agentRuns).set({ inputFiles: null }).where(eq(agentRuns.id, run.id));
+    return withAttachedFiles(run.prompt ?? "", placed);
+  } catch (err) {
+    console.warn(`could not place run ${run.id}'s input files:`, err);
+    await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: RUN_INPUTS_NOT_PLACED });
+    return run.prompt;
+  }
 }
 
 async function projectContextFor(ctx: AppContext, driver: SandboxDriver, handle: SandboxHandle, projectId: string, runId: string, thread: boolean): Promise<string> {
