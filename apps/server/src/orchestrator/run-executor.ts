@@ -127,7 +127,6 @@ import { probeModelProxy, proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
 import { SWARM_DESIGN_PATH } from "./swarm/design-document.js";
 import { loadPlanSources, PLAN_SOURCE_DIR, writePlanSourceFiles, type PlanSource } from "./swarm/plan-sources.js";
-import { isBetaRun } from "../feature-flags.js";
 import {
   extendRunGrant,
   mintRunGrant,
@@ -352,13 +351,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   const customProviderError = customProvider && customProviderRunError(customProvider, profile.cli);
-  if (customProvider && (
-    customProviderError || !(await isBetaRun(ctx, { actingUserId: run.startedBy, projectOwnerId: project.ownerId, organizationId: project.organizationId }))
-  )) {
-    await finishRun(ctx, runId, {
-      ok: false,
-      error: customProviderError ?? "This custom provider is not available for this run.",
-    }, null);
+  if (customProviderError) {
+    await finishRun(ctx, runId, { ok: false, error: customProviderError }, null);
     emitBoard("failed");
     await subject.settle(ctx);
     return;

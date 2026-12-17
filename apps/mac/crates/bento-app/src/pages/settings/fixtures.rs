@@ -94,10 +94,9 @@ pub fn agent_typed(s: &mut State) {
     agent_form::open_edit(s, &p);
 }
 
-/// Beta on, with the custom providers Settings, Providers would have loaded.
+/// The custom providers Settings, Providers would have loaded.
 fn with_custom(s: &mut State) {
     agents(s);
-    s.settings.beta = true;
     s.settings.providers.list = Load::Ready(from!(json!([
         {"id": "p1", "slug": "gpu-box", "name": "GPU box", "protocol": "openai", "baseUrl": "https://inference.example.com/v1",
          "models": [{"id": "qwen3-coder", "name": "Qwen3 Coder"}, {"id": "glm-5", "name": "GLM 5"}]},
@@ -129,7 +128,6 @@ pub fn agent_custom_fx(s: &mut State) {
 /// The agent's custom provider was removed since: its model string stays, typed.
 pub fn agent_custom_removed(s: &mut State) {
     agents(s);
-    s.settings.beta = true;
     s.settings.providers.list = Load::Ready(Vec::new());
     let p = from!(json!({"id": "gb", "name": "GPU agent", "cli": "pi", "model": "gpu-box/glm-5"}));
     agent_form::open_edit(s, &p);
