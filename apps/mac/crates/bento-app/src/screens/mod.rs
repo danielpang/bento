@@ -26,8 +26,9 @@ use crate::state::{Phase, Screen, State};
 use crate::theme::{self, Tokens};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = Tokens { still: cx.is_reduced_motion(), ..theme::tokens(pages::settings::dark(s, cx.system_dark())) };
+    let t = Tokens { still: cx.is_reduced_motion(), ..theme::tokens(s.settings.theme, pages::settings::dark(s, cx.system_dark())) };
     let k = theme::kit(&t);
+    metal::set_key(t.key);
     cx.focus_ring(2.0, 2.0, t.focus);
     let mut layer = Vec::new();
     let base = match &s.phase {
@@ -134,6 +135,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
+    let side = side.map(|e| theme::floating_pane(e, t, k));
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);

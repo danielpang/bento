@@ -145,7 +145,7 @@ import { HIBERNATE_SANDBOX_QUEUE, MODAL_SWEEP_QUEUE, SandboxGone, scheduleSandbo
 import { modalNetworkForProject, organizationRestrictsNetwork } from "./sandbox-network.js";
 import { stopLeftoverAgent } from "./leftover-agent.js";
 import { pipelineAgentBinaries } from "./pipeline-agents.js";
-import { appendRunEvent } from "./transcript.js";
+import { appendRunEvent, saidEarlier } from "./transcript.js";
 import {
   adoptRun,
   coalesced,
@@ -647,7 +647,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ],
     ...(subject.kind === "swarm" ? { swarmId: subject.swarm.id } : {}),
     grantToken,
-    say: saySystem,
+    say: async (text) => {
+      if (!(await saidEarlier(ctx, runId, run, text))) await saySystem(text);
+    },
   });
 
   // Adapter variables go first, so anything the organization saved under the

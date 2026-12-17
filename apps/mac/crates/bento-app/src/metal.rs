@@ -30,6 +30,15 @@ pub fn orb(kind: u32, flow: f32, size: f32) -> El {
     effect(kind).effect_data([0.0, flow, 0.0, 0.0]).size(size, size).radius(size / 2.0)
 }
 
+static KEY_TINT: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+
+/// The theme's key color, which the next frame paints `KEY` with.
+pub fn set_key(c: rune::color::Color) {
+    if let Ok(mut k) = KEY_TINT.lock() {
+        *k = Some([c.r, c.g, c.b]);
+    }
+}
+
 /// Seconds for a flowing ring's light to go once round it.
 const LAP: f32 = 6.0;
 
@@ -48,7 +57,7 @@ fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)
         GOLD => metal(LiquidMetalParams::gold()),
         COPPER => metal(LiquidMetalParams { tint: rgb(0xff8a3d), light: rgb(0xfff1e2), iridescence: 0.0, ..LiquidMetalParams::chrome() }),
         GUNMETAL => metal(LiquidMetalParams::gunmetal()),
-        KEY => Some((Fx::fill(PlasticParams { color: rgb(0xff8a3d), roughness: 0.3, dome: 0.3, bevel: 4.0, angle: -0.5 }).on(shape).at(t), false)),
+        KEY => Some((Fx::fill(PlasticParams { color: KEY_TINT.lock().ok().and_then(|k| *k).map_or(rgb(0xff8a3d), Rgb), roughness: 0.3, dome: 0.3, bevel: 4.0, angle: -0.5 }).on(shape).at(t), false)),
         KEY_GOLD => Some((Fx::fill(PlasticParams { color: rgb(0xf2c40d), roughness: 0.3, dome: 0.3, bevel: 4.0, angle: -0.5 }).on(shape).at(t), false)),
         _ => None,
     }

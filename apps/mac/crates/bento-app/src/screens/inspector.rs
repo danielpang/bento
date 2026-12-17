@@ -127,6 +127,7 @@ pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
         Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
         Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
+        Entry::Step(words) => crate::screens::parts::live_label(words.clone(), 12.0, 400.0, t).key(format!("step-{n}")),
     }
 }
 
@@ -186,6 +187,9 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
             if let Some(el) = started {
                 c = c.child(el.key(format!("started-{scope}-{i}-{n}")));
             }
+            continue;
+        }
+        if matches!(e, Entry::Step(_)) && !running {
             continue;
         }
         c = c.child(match e {

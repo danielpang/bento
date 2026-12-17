@@ -210,6 +210,28 @@ pub enum Entry {
     System(String),
     Tools(Vec<ToolCall>),
     Failed(String),
+    /// The boot's status line in plain words (`step_label`). Only ever the last entry: the next
+    /// step replaces it, and anything else takes it away.
+    Step(String),
+}
+
+/// A boot step as a status line says it: getting ready, then working, then thinking.
+pub fn step_label(text: &str) -> &'static str {
+    match text.trim() {
+        "Agent started." => "Thinking…",
+        "Starting agent." => "Working…",
+        _ => "Starting…",
+    }
+}
+
+impl Entry {
+    /// The status line still showing at the end of a run's entries.
+    pub fn trailing_step(entries: &[Entry]) -> Option<&str> {
+        match entries.last() {
+            Some(Entry::Step(words)) => Some(words),
+            _ => None,
+        }
+    }
 }
 
 /// A run's events as entries: tool calls that follow one another fold into one line.
@@ -217,6 +239,28 @@ pub enum Entry {
 const HIDDEN_SYSTEM_LINES: [&str; 1] = ["The coordinator started a fresh session. It was given the recent conversation and the open threads."];
 
 pub fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
+    if let AgentEvent::Step(text) = event {
+        if let Some(Entry::Step(_)) = entries.last() {
+            entries.pop();
+        }
+        entries.push(Entry::Step(step_label(text).to_owned()));
+        return;
+    }
+    // Only something the run said takes the status line away; an init or a quiet result does not.
+    let said = match event {
+        AgentEvent::Message { role: MessageRole::System, text } => !text.trim().is_empty() && !HIDDEN_SYSTEM_LINES.contains(&text.trim()),
+        AgentEvent::Message { text, .. } => !text.trim().is_empty(),
+        AgentEvent::Tool { .. } => true,
+        AgentEvent::Result { ok: false, error: Some(e), interrupted: false, .. } => !e.trim().is_empty(),
+        _ => false,
+    };
+    if said && matches!(entries.last(), Some(Entry::Step(_))) {
+        entries.pop();
+    }
+    push_line(entries, event);
+}
+
+fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent) {
     match event {
         AgentEvent::Message { role: MessageRole::System, text } if HIDDEN_SYSTEM_LINES.contains(&text.trim()) => {}
         AgentEvent::Message { role, text } if !text.trim().is_empty() => entries.push(match role {
@@ -333,6 +377,23 @@ mod tests {
         assert!(lanes[1].cards[1].agent.is_empty());
         assert_eq!(lanes[4].cards[0].status, Status::Succeeded);
         assert_eq!(lanes[0].rule, "");
+    }
+
+    #[test]
+    fn boot_steps_are_one_status_line_until_the_run_says_something() {
+        let step = |t: &str| AgentEvent::Step(t.into());
+        let mut entries = Vec::new();
+        for e in [step("Starting sandbox."), step("Installing tools.")] {
+            push_event(&mut entries, &e);
+        }
+        assert_eq!(entries, [Entry::Step("Starting…".into())]);
+        push_event(&mut entries, &AgentEvent::Message { role: MessageRole::System, text: "pi does not support remote MCP servers yet.".into() });
+        for e in [step("Starting agent."), step("Agent started."), AgentEvent::Init { session_id: None, model: None }] {
+            push_event(&mut entries, &e);
+        }
+        assert_eq!(Entry::trailing_step(&entries), Some("Thinking…"), "an init is not the agent saying anything");
+        push_event(&mut entries, &AgentEvent::Message { role: MessageRole::Assistant, text: "On it.".into() });
+        assert_eq!(entries, [Entry::System("pi does not support remote MCP servers yet.".into()), Entry::Agent("On it.".into())]);
     }
 
     #[test]

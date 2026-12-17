@@ -7,7 +7,7 @@ use super::agent_form;
 use super::connections::Login;
 use super::local::Options;
 use super::projects::{Remove, StageDraft};
-use super::{Load, Section, Theme};
+use super::{Load, Mode, Section};
 use crate::state::{Screen, State};
 
 macro_rules! from {
@@ -250,7 +250,14 @@ pub fn machines_add_direct(s: &mut State) {
 
 pub fn appearance(s: &mut State) {
     base(s, Section::Appearance);
-    s.settings.theme = Theme::Dark;
+    s.settings.mode = Mode::Dark;
+    s.settings.theme = "catppuccin";
+}
+
+pub fn appearance_light(s: &mut State) {
+    base(s, Section::Appearance);
+    s.settings.mode = Mode::Light;
+    s.settings.theme = "gruvbox";
 }
 
 pub fn shortcuts(s: &mut State) {

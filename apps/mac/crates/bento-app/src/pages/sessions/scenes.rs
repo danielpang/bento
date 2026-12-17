@@ -225,6 +225,24 @@ pub const SCENES: &[Scene] = &[
         open(s, "running", true);
         s.sidebar.set_open(false);
     }),
+    ("sessions/booting", |s| {
+        base(s);
+        open(s, "running", true);
+        if let Some(tr) = s.sessions.open.as_mut().map(|o| &mut o.transcript) {
+            tr.draft.clear();
+            tr.live = Some(Block {
+                agent: "Software Engineer".into(),
+                status: RunStatus::Running,
+                continues: true,
+                entries: data::entries(&[
+                    AgentEvent::Message { role: MessageRole::User, text: "Cap it at twelve attempts.".into() },
+                    AgentEvent::Step("Starting sandbox.".into()),
+                    AgentEvent::Step("Starting agent.".into()),
+                    AgentEvent::Step("Agent started.".into()),
+                ]),
+            });
+        }
+    }),
     ("sessions/list", base),
     ("sessions/finished", |s| {
         base(s);

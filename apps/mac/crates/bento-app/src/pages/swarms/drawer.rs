@@ -99,6 +99,7 @@ fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
         Entry::System(text) => crate::theme::linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t, k).key(format!("tools-{n}")),
         Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
+        Entry::Step(words) => crate::screens::parts::live_label(words.clone(), 12.0, 400.0, t).key(format!("step-{n}")),
     }
 }
 
@@ -108,6 +109,9 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
     };
     let mut c = col().w_full().gap(12.0).pr(4.0).selection_group(true);
     for (n, e) in out.entries.iter().enumerate() {
+        if matches!(e, Entry::Step(_)) && out.ended.is_some() {
+            continue;
+        }
         c = c.child(match e {
             Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t, k),
             other => entry(other, n, t, k),

@@ -85,7 +85,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         None => threads(p, chat, t, k),
     };
     let width = side_width(p, open.is_some());
-    let mut side = col().key("project-side-column").w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.line);
+    let mut side = col().key("project-side-column").w_full().h_full();
     if p.drop_over || p.files_busy {
         let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
         side = side.child(banner("project-drop", note(text, t), t));
@@ -104,7 +104,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
             .child(row().w_full().child(add.build(k).key("project-keep-link")));
         side = side.child(banner("project-link", body, t));
     }
-    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full()).child(grip(width, t));
+    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full());
+    let side = crate::theme::floating_pane(side, t, k).w(width).pl(0.0).child(grip(width, t));
     row()
         .key("project")
         .w_full()
