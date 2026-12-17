@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { agentRuns, features, projectCoordinators, projectSessions, runEvents } from "@bento/db";
 import type { AppContext } from "../context.js";
+import { moveRefusal } from "../handoff/lock.js";
 import { resolveGrant, recordGrantUse } from "../mcp/grants.js";
 import { TokenBuckets } from "../mcp/rate-limit.js";
 import {
@@ -66,7 +67,7 @@ export function projectToolRoutes(ctx: AppContext) {
       .innerJoin(features, eq(features.id, agentRuns.featureId))
       .where(eq(agentRuns.id, grant.runId))
       .limit(1);
-    if (!row) return null;
+    if (!row || moveRefusal(row.feature)) return null;
     const thread = !isCoordinatorCard(row.feature);
     if (thread && (row.feature.kind !== "card" || !isSessionCard(row.feature) || row.run.role !== "stage")) return null;
     const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, row.feature.projectId)).limit(1);
@@ -113,6 +114,7 @@ export function projectToolRoutes(ctx: AppContext) {
           eq(features.standalone, true),
           // As listThreads: a session moved into a stage is a board card.
           isNull(features.currentStageId),
+          isNull(features.movedTo),
           sql`${features.id}::text like ${`${id}%`}`,
         ),
       )

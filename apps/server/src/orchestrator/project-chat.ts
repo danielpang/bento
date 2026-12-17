@@ -16,6 +16,7 @@ import {
   type Db,
 } from "@bento/db";
 import type { AppContext } from "../context.js";
+import { moveRefusal } from "../handoff/lock.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { defaultFeatureBranch } from "./gate-evaluator.js";
 import { enqueueRun } from "./queue.js";
@@ -187,7 +188,7 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
         order by a.queued_at desc limit 1
       ) r on true
       left join agent_profiles p on p.id = r.agent_profile_id
-     where f.project_id = ${projectId} and f.kind = 'card' and f.standalone and f.current_stage_id is null
+     where f.project_id = ${projectId} and f.kind = 'card' and f.standalone and f.current_stage_id is null and f.moved_to is null
      order by coalesce(r.ended_at, r.started_at, r.queued_at, f.updated_at) desc
   `);
   const rows = (result as unknown as { rows: Record<string, unknown>[] }).rows ?? [];
@@ -244,7 +245,7 @@ export async function projectUsage(db: Db, projectId: string): Promise<ProjectUs
            count(*)::int as runs,
            (count(*) filter (where r.cost_usd is null and r.ended_at is not null))::int as runs_without_cost
       from agent_runs r join features f on f.id = r.feature_id
-     where f.project_id = ${projectId} and (f.kind = 'coordinator' or (f.standalone and f.current_stage_id is null))
+     where f.project_id = ${projectId} and f.moved_to is null and (f.kind = 'coordinator' or (f.standalone and f.current_stage_id is null))
   `);
   const row = ((result as unknown as { rows: Record<string, unknown>[] }).rows ?? [])[0] ?? {};
   return {
@@ -544,8 +545,11 @@ const HAS_NEWS = sql`(
  */
 export async function tellCoordinator(ctx: AppContext, sessionId: string): Promise<void> {
   const [session] = await ctx.db.select().from(projectSessions).where(eq(projectSessions.id, sessionId)).limit(1);
-  if (!session) return;
+  if (!session || session.movedTo) return;
   if (session.unattendedTurns >= MAX_UNATTENDED_TURNS) return;
+  // A chat on its way to another machine hears its threads there, from the latches that travel with it.
+  const [chat] = await ctx.db.select({ movingSince: features.movingSince, movedTo: features.movedTo }).from(features).where(eq(features.id, session.featureId)).limit(1);
+  if (!chat || moveRefusal(chat)) return;
   const threads = await ctx.db.select().from(features).where(and(eq(features.projectSessionId, session.id), HAS_NEWS));
   const reports: Untold[] = [];
   for (const thread of threads) {
@@ -601,7 +605,7 @@ export async function tellAllCoordinators(ctx: AppContext): Promise<void> {
   const rows = await ctx.db
     .select({ id: projectSessions.id })
     .from(projectSessions)
-    .where(sql`exists (select 1 from features t where t.project_session_id = ${projectSessions.id})`);
+    .where(and(isNull(projectSessions.movedTo), sql`exists (select 1 from features t where t.project_session_id = ${projectSessions.id})`));
   for (const row of rows) {
     try {
       await tellCoordinator(ctx, row.id);
