@@ -1,8 +1,10 @@
-//! Bento's tokens, from `apps/web/src/styles.css`, and the kit built on them.
+//! Bento's tokens, from `apps/web/src/styles.css`, the editor themes a person can pick instead, and the kit built on them.
 
 use rune::color::Color;
 use rune::{El, TextStyle, text};
 use rune_kit::{Kit, Markdown, PaletteSeed};
+
+pub mod catalog;
 
 /// `base` with `f` of `over` mixed in, as CSS `color-mix(in srgb, over f, base)`.
 pub fn mix(base: Color, over: Color, f: f32) -> Color {
@@ -32,12 +34,68 @@ pub struct Tokens {
     pub gated: Color,
     pub idle: Color,
     pub on_brand: Color,
+    /// The primary key's face (`metal::KEY`), which `on_brand` reads on.
+    pub key: Color,
     pub focus: Color,
     /// Reduce Motion is on: decorative loops stand still.
     pub still: bool,
 }
 
-pub fn tokens(dark: bool) -> Tokens {
+/// The tokens of theme `id` (see [`catalog::THEMES`]), dark or light; an unknown id is Bento's.
+pub fn tokens(id: &str, dark: bool) -> Tokens {
+    match &catalog::find(id).variants {
+        None => bento(dark),
+        Some((d, l)) => derive(if dark { d } else { l }, dark),
+    }
+}
+
+/// WCAG contrast between two opaque colors.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (hi, lo) = if a.luminance() > b.luminance() { (a, b) } else { (b, a) };
+    (hi.luminance() + 0.05) / (lo.luminance() + 0.05)
+}
+
+/// `color` moved toward the far end of the scale until it reaches `ratio` on every surface.
+fn legible(color: Color, surfaces: &[Color], ratio: f32, dark: bool) -> Color {
+    let end = if dark { Color::WHITE } else { Color::BLACK };
+    (0..=50)
+        .map(|i| mix(color, end, i as f32 / 50.0))
+        .find(|c| surfaces.iter().all(|s| contrast(*c, *s) >= ratio))
+        .unwrap_or(end)
+}
+
+fn derive(p: &catalog::Palette, dark: bool) -> Tokens {
+    let (bg, panel, raised) = (c(p.bg), c(p.panel), c(p.raised));
+    let on = [bg, panel, raised];
+    let read = |color: Color, ratio: f32| legible(color, &on, ratio, dark);
+    let text = read(c(p.text), 7.0);
+    let dim = read(p.dim.map_or_else(|| mix(text, bg, 0.3), c), 4.5);
+    let brand = read(c(p.accent), 4.5);
+    let running = read(c(p.blue), 4.5);
+    // Text on a brand fill: the theme's own ink when it reads, else black or white.
+    let on_brand = [bg, text, c(0x111111), Color::WHITE].into_iter().find(|i| contrast(*i, brand) >= 4.5).unwrap_or(Color::BLACK);
+    Tokens {
+        bg,
+        panel,
+        raised,
+        line: c(p.line),
+        text,
+        dim,
+        faint: read(mix(dim, bg, 0.25), 4.5),
+        brand,
+        running,
+        succeeded: read(c(p.green), 4.5),
+        failed: read(c(p.red), 4.5),
+        gated: read(c(p.yellow), 4.5),
+        idle: read(mix(dim, bg, 0.45), 3.0),
+        on_brand,
+        key: brand,
+        focus: running,
+        still: false,
+    }
+}
+
+fn bento(dark: bool) -> Tokens {
     if dark {
         Tokens {
             bg: c(0x0e0d0b),
@@ -54,6 +112,7 @@ pub fn tokens(dark: bool) -> Tokens {
             gated: c(0xf2c40d),
             idle: c(0x6d675c),
             on_brand: c(0x1c0e04),
+            key: c(0xff8a3d),
             focus: c(0x4da3ff),
             still: false,
         }
@@ -73,9 +132,20 @@ pub fn tokens(dark: bool) -> Tokens {
             gated: c(0x806000),
             idle: c(0x746d5f),
             on_brand: c(0x1c0e04),
+            key: c(0xff8a3d),
             focus: c(0x0f62d6),
             still: false,
         }
+    }
+}
+
+/// The ink on the gold key (`metal::KEY_GOLD`), which is gold in every theme.
+pub const ON_GOLD: u32 = 0x1c0e04;
+
+impl Tokens {
+    /// The ink for a label on a metal key of `material`.
+    pub fn on_key(&self, material: u32) -> Color {
+        if material == crate::metal::KEY_GOLD { c(ON_GOLD) } else { self.on_brand }
     }
 }
 
@@ -86,7 +156,37 @@ pub fn kit(t: &Tokens) -> Kit {
     // so a dark theme needs more.
     let dark = t.bg.luminance() < 0.2;
     k.c.scrim = Color::BLACK.alpha(if dark { 0.62 } else { 0.28 });
+    // Panes float as cards over a backdrop a step deeper than the window's color.
+    let dark = t.text.luminance() > t.bg.luminance();
+    k.c.bg_base = if dark { mix(t.bg, t.text, 0.045) } else { t.raised };
+    k.c.bg_deep = if dark { mix(t.bg, Color::BLACK, 0.55) } else { mix(t.bg, t.text, 0.05) };
+    k.c.border_muted = rune::theme::for_blend(t.text.alpha(if dark { 0.12 } else { 0.13 }), k.c.bg_base);
     k
+}
+
+/// A pane's drop shadows: a far and a near drop, and in dark themes a lit top edge.
+pub fn elevation(t: &Tokens) -> [rune::Shadow; 3] {
+    let drop = |y: f32, blur: f32, spread: f32, color| rune::Shadow { x: 0.0, y, blur, spread, color, inset: false };
+    if t.text.luminance() > t.bg.luminance() {
+        [drop(8.0, 16.0, 0.0, Color::BLACK.alpha(0.45)), drop(4.0, 8.0, 0.0, Color::BLACK.alpha(0.35)), drop(-0.5, 0.0, 0.0, Color::WHITE.alpha(0.07))]
+    } else {
+        [drop(8.0, 16.0, 0.0, Color::BLACK.alpha(0.06)), drop(4.0, 8.0, -1.0, Color::BLACK.alpha(0.10)), drop(0.0, 0.0, 0.0, Color::TRANSPARENT)]
+    }
+}
+
+/// `content` as a card of its own beside the main pane, the way the window shows a side drawer.
+pub fn floating_pane(content: El, t: &Tokens, k: &Kit) -> El {
+    let card = rune::col()
+        .key("floating-pane")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .radius(k.radius.lg)
+        .border(1.0, k.c.border_muted)
+        .clip_rounded(k.radius.lg)
+        .child(content.grow(1.0).min_h(0.0));
+    let card = elevation(t).into_iter().fold(card, El::box_shadow);
+    rune::col().w_full().h_full().px(8.0).pb(8.0).child(card)
 }
 
 pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
@@ -176,6 +276,40 @@ pub fn linked_label(s: impl Into<String>, size: f32, weight: f32, color: Color, 
         e = e.link(rune::Link::new(r, url.clone()).href(url).help("Open in your browser").hover(rune::LinkPaint::new().underline(t.brand)));
     }
     e.on_link(|s: &mut crate::state::State, url: &str, tx: &mut rune::Tx| open_link(s, url, tx))
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::{catalog::THEMES, contrast, tokens};
+
+    #[test]
+    fn every_theme_reads_in_both_modes() {
+        for theme in THEMES {
+            for dark in [true, false] {
+                let t = tokens(theme.id, dark);
+                let at = |what: &str, color, ratio: f32| {
+                    for (name, surface) in [("bg", t.bg), ("panel", t.panel), ("raised", t.raised)] {
+                        let got = contrast(color, surface);
+                        assert!(got >= ratio - 0.05, "{} {} {what} on {name}: {got:.2} < {ratio}", theme.id, if dark { "dark" } else { "light" });
+                    }
+                };
+                at("text", t.text, if theme.variants.is_some() { 7.0 } else { 4.5 });
+                at("dim", t.dim, 4.5);
+                at("faint", t.faint, 4.5);
+                for (what, color) in [("brand", t.brand), ("running", t.running), ("succeeded", t.succeeded), ("failed", t.failed), ("gated", t.gated)] {
+                    at(what, color, 4.5);
+                }
+                at("idle", t.idle, 3.0);
+                assert!(contrast(t.on_brand, t.key) >= 4.5, "{} on_brand", theme.id);
+                assert_eq!(dark, t.bg.luminance() < t.text.luminance(), "{} is the wrong way round", theme.id);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_theme_is_bento() {
+        assert_eq!(tokens("gone", true).brand, tokens("bento", true).brand);
+    }
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ pub fn key(name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut 
         .role("button")
         .label(name)
         .child(face(material, 0.0, 9.0))
-        .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
+        .child(label(name.to_owned(), 13.0, 600.0, t.on_key(material)));
     match on_press {
         Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
