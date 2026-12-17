@@ -41,6 +41,9 @@ fn chat(started: bool) -> ProjectChat {
             thread("t3", "Paginate the projects list", "working", "codex", 90, None, None, false),
             thread("t4", "Fix the double redirect after login", "review_ready", "codex", 3600, Some(418), None, false),
             thread("t5", "Where does the login flow live?", "idle", "claude-code", 7200, None, None, true),
+            json!({"id": "t8", "title": "Drop the legacy invoice table", "state": "review_ready", "startedByCoordinator": true, "prNumber": 421,
+                "sessionId": "s2", "asking": false, "runId": "run-t8", "agentSeconds": 900, "costUsd": 0.31,
+                "agent": agent("codex", "gpt-5-codex"), "lastActivityAt": at(5400)}),
             thread("t6", "Rename stage gate copy", "done", "codex", 90_000, Some(411), None, false),
             thread("t7", "Add the webhook signing secret", "done", "codex", 180_000, Some(402), None, false),
         ])
@@ -105,25 +108,9 @@ fn conversation(s: &mut State) {
     s.chat.page.open = Some(o);
 }
 
-fn overview(s: &mut State) {
+fn workstreams(s: &mut State) {
     base(s, true);
-    let project = |id: &str, name: &str, location: &str, goal: Option<&str>, chats: u32, latest: Option<&str>, counts: [u32; 4], ago: Option<i64>| {
-        json!({"id": id, "name": name, "location": location, "goal": goal, "chats": chats, "latestChat": latest,
-            "threads": {"working": counts[0], "needsYou": counts[1], "reviewReady": counts[2], "open": counts[3]},
-            "lastActivityAt": ago.map(at)})
-    };
-    let list = json!([
-        project(s.project.as_deref().unwrap_or("bento"), "bento", "~/code/bento",
-            Some("Ship the public API to the first ten partners by March, with rate limits and webhooks they can rely on."),
-            3, Some("Public API launch"), [2, 1, 1, 5], Some(20)),
-        project("p-site", "usebento.ai", "~/code/site", Some("Relaunch the marketing site with the new pricing and a docs search that works."),
-            2, Some("Pricing page copy"), [1, 0, 0, 1], Some(1500)),
-        project("p-ios", "bento-ios", "~/code/bento-ios", Some("A read only board on the phone: follow agents and answer their questions away from the desk."),
-            1, Some("Push notifications"), [0, 0, 2, 2], Some(86_400 * 2)),
-        project("p-infra", "infra", "~/code/infra", None, 0, None, [0, 0, 0, 0], None),
-    ]);
-    s.chat.overview.list = Some(serde_json::from_value(list).unwrap());
-    s.chat.overview.shown = true;
+    s.chat.listing = true;
 }
 
 fn base(s: &mut State, started: bool) {
@@ -218,11 +205,7 @@ pub const SCENES: &[Scene] = &[
         s.chat.side_w = Some(620.0);
     }),
     ("project", |s| base(s, true)),
-    ("project/overview", overview),
-    ("project/overview-empty", |s| {
-        overview(s);
-        s.chat.overview.list = Some(Vec::new());
-    }),
+    ("project/workstreams", workstreams),
     ("project/chats", |s| {
         base(s, true);
         s.chat.chats_open = true;

@@ -960,9 +960,10 @@ under its composer. The coordinator does not choose among
 agents: a person once allowed it a list, and it was removed as more
 setting than the choice was worth.
 
-The Mac app's Project page opens on every project the person can see
-(`GET /api/project-overview`, scoped by `visibleProjectFilter`, beta like
-the rest): each one's goal, chats and thread counts, a click from its chat.
+A person calls a chat a workstream: the Mac app's Workstreams page lists
+the open project's chats from the chat route (`sessions`), each with its
+own threads' counts, and a click opens one. It never lists another
+project's, because the project the sidebar picked is the top level.
 
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question, merge), since a thread is a card.

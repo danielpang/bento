@@ -229,45 +229,6 @@ pub struct ProjectPull {
     pub updated_at: Option<String>,
 }
 
-/// A project as the Projects page lists it.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectSummary {
-    pub id: String,
-    pub name: String,
-    /// The folder or repository it works in.
-    #[serde(default)]
-    pub location: Option<String>,
-    #[serde(default)]
-    pub goal: Option<String>,
-    #[serde(default)]
-    pub chats: u32,
-    #[serde(default)]
-    pub latest_chat: Option<String>,
-    #[serde(default)]
-    pub threads: ThreadCounts,
-    #[serde(default)]
-    pub last_activity_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadCounts {
-    #[serde(default)]
-    pub working: u32,
-    #[serde(default)]
-    pub needs_you: u32,
-    #[serde(default)]
-    pub review_ready: u32,
-    #[serde(default)]
-    pub open: u32,
-}
-
-#[derive(Deserialize)]
-struct Overview {
-    projects: Vec<ProjectSummary>,
-}
-
 /// The body of `POST /api/projects/:id/chat/start`.
 #[derive(Debug, Clone, Serialize)]
 pub struct NewChat {
@@ -277,10 +238,6 @@ pub struct NewChat {
 }
 
 impl Client {
-    pub fn project_overview(&self) -> Result<Vec<ProjectSummary>> {
-        self.get::<Overview>("/api/project-overview").map(|o| o.projects)
-    }
-
     pub fn project_chat(&self, project_id: &str) -> Result<ProjectChat> {
         self.get(&format!("/api/projects/{}/chat", encode(project_id)))
     }

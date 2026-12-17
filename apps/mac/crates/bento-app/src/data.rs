@@ -520,7 +520,7 @@ fn apply(s: &mut State, m: Msg) {
             match result {
                 Ok(p) => {
                     s.projects.push(ProjectRow { id: p.id.clone(), name: p.name.clone() });
-                    s.chat.overview.shown = false;
+                    s.chat.listing = false;
                     select_project(s, &p.id);
                     // A new project starts at its brief.
                     if s.settings.beta {

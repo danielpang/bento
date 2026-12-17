@@ -13,9 +13,9 @@ use crate::screens::parts::section;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, Touch};
 
-/// Project is listed only with beta features on (`shown`).
+/// Workstreams are listed only with beta features on (`shown`).
 pub const NAV: [(Screen, &str, &Icon); 6] = [
-    (Screen::Project, "Project", &icons::PROJECT),
+    (Screen::Project, "Workstreams", &icons::PROJECT),
     (Screen::Board, "Board", &icons::BOARD),
     (Screen::Sessions, "Sessions", &icons::SESSIONS),
     (Screen::Artifacts, "Artifacts", &icons::ARTIFACTS),
@@ -26,10 +26,10 @@ pub const NAV: [(Screen, &str, &Icon); 6] = [
 /// The hidden sidebar's width: the pages as icons alone, wide enough to clear the traffic lights.
 pub const RAIL: f32 = 76.0;
 
-/// Project opens on the list of every project.
+/// Workstreams opens on the project's list of them.
 fn go(s: &mut State, screen: Screen) {
     match screen {
-        Screen::Project => pages::project::overview::open(s),
+        Screen::Project => pages::project::workstreams::open(s),
         _ => pages::show(s, screen),
     }
 }
