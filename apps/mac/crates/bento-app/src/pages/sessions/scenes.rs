@@ -4,7 +4,7 @@ use bento_client::{AgentEvent, AgentProfile, FeatureChanges, FeatureDetail, Mess
 use rune_kit::diff::DiffState;
 use serde_json::json;
 
-use super::{Compose, List, Open, Pane};
+use super::{Archive, Compose, List, Open, Pane};
 use crate::data;
 use crate::pages::Scene;
 use crate::state::{Block, Screen, State, Transcript};
@@ -138,7 +138,41 @@ fn base(s: &mut State) {
     s.sessions.list = List::Ready(sessions());
 }
 
+fn archived() -> Vec<ProjectSession> {
+    vec![
+        session("webhooks", "Retry failed webhook deliveries", "succeeded", "Software Engineer", 3 * 86_400, 2, Some(1.84)),
+        session("webhook-docs", "Document the webhook payloads", "succeeded", "Product Manager", 12 * 86_400, 1, Some(0.22)),
+        session("copy", "Rename stage gate copy", "cancelled", "Software Engineer", 20 * 86_400, 1, Some(0.12)),
+    ]
+}
+
+/// The Archived view with `query` typed, its rows filtered as the server filters titles.
+fn archive_view(s: &mut State, query: &str) {
+    base(s);
+    let q = query.to_lowercase();
+    let rows = archived().into_iter().filter(|r| r.title.to_lowercase().contains(&q)).collect();
+    let mut edit = rune::TextEdit::new(query);
+    edit.focused = true;
+    s.sessions.archive = Some(Archive { query: edit, list: List::Ready(rows), asked: 1 });
+}
+
 pub const SCENES: &[Scene] = &[
+    ("sessions/archive-header", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+    }),
+    ("sessions/archived", |s| archive_view(s, "")),
+    ("sessions/archived-search", |s| archive_view(s, "webhook")),
+    ("sessions/archived-search-empty", |s| archive_view(s, "billing")),
+    ("sessions/archived-open", |s| {
+        archive_view(s, "webhook");
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+        if let Some(d) = s.sessions.open.as_mut().and_then(|o| o.detail.as_mut()) {
+            d.feature.archived_at = Some(iso(3 * 86_400));
+        }
+    }),
     ("sessions", |s| {
         base(s);
         open(s, "running", true);
