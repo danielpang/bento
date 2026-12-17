@@ -695,4 +695,51 @@ mod tests {
         assert_eq!(local.get_feature(&feature).unwrap().feature.moved_to, None);
         assert_eq!(remote.get_feature(&feature).unwrap().feature.moved_to.as_deref(), Some("this Mac"));
     }
+
+    /// As above, with BENTO_HANDOFF_TEST_PROJECT and BENTO_HANDOFF_TEST_SESSION
+    /// naming a workstream on the local server, with the same project (by its
+    /// repositories) on the remote one. Moves it there and back.
+    #[test]
+    fn a_workstream_moves_to_a_real_machine_and_comes_back() {
+        let (Some(local), Some(remote), Ok(project), Ok(session)) = (
+            server("BENTO_HANDOFF_TEST_LOCAL", None),
+            server("BENTO_HANDOFF_TEST_REMOTE", Some("BENTO_HANDOFF_TEST_TOKEN")),
+            std::env::var("BENTO_HANDOFF_TEST_PROJECT"),
+            std::env::var("BENTO_HANDOFF_TEST_SESSION"),
+        ) else {
+            return;
+        };
+        let go = |from: &Client, to: &Client, project: &str, label: &str| {
+            let subject = HandoffSubject::Workstream { project: project.into(), session: session.clone() };
+            let plan = from.handoff_plan(&subject).unwrap();
+            assert!(plan.is_workstream());
+            assert_eq!(plan.refusal, None);
+            let check = to.check_handoff(&plan, "this Mac", label).unwrap();
+            eprintln!("check: {:#?}", check.items);
+            assert!(check.ok, "{check:?}");
+            let request = HandoffRequest { handoff_id: new_handoff_id(), destination: label.into(), full_bundle: check.full_bundle.clone() };
+            let steps = std::sync::Mutex::new(Vec::new());
+            let imported = move_card(from, to, &subject, &request, "this Mac", &AtomicBool::new(false), |s| steps.lock().unwrap().push(s)).unwrap();
+            eprintln!("steps: {:?}", steps.into_inner().unwrap());
+            assert_eq!(imported.session_id.as_deref(), Some(session.as_str()));
+            assert!(!imported.already_here);
+            (plan, imported)
+        };
+        let (plan, there) = go(&local, &remote, &project, "devbox");
+        assert!(!plan.threads.is_empty());
+        let here = local.project_chat(&project).unwrap();
+        let pointer = here.sessions.iter().find(|s| s.id == session).unwrap();
+        assert_eq!(pointer.moved_to.as_deref(), Some("devbox"));
+        assert!(here.threads.is_empty(), "a moved workstream's threads leave the source's list");
+        let refused = local.message_feature(&pointer.feature_id, "still here?").unwrap_err();
+        assert_eq!(refused.code(), Some("CARD_MOVED"), "{refused}");
+        let chat = remote.project_chat(&there.project_id).unwrap();
+        assert!(chat.sessions.iter().any(|s| s.id == session && s.moved_to.is_none()));
+        assert_eq!(chat.threads.len(), plan.threads.len());
+        let (_, back) = go(&remote, &local, &there.project_id, "this Mac");
+        assert_eq!(back.project_id, project);
+        let home = local.project_chat(&project).unwrap();
+        assert_eq!(home.sessions.iter().find(|s| s.id == session).unwrap().moved_to, None);
+        assert_eq!(home.threads.len(), plan.threads.len());
+    }
 }
