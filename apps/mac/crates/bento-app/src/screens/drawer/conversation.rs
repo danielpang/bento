@@ -116,6 +116,8 @@ pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: 
 
 fn entries(out: El, items: &[Entry], prefix: &str, running: bool, s: &State, t: &Tokens, k: &Kit) -> El {
     items.iter().enumerate().fold(out, |out, (n, e)| match e {
+        // The live block's working line says it instead.
+        Entry::Step(_) => out,
         Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
         other => out.child(entry(other, &format!("{prefix}-{n}"), t, k)),
     })
@@ -153,10 +155,14 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
     entries(c, &b.entries, &i.to_string(), false, s, t, k)
 }
 
-/// The agent is in its run and has nothing on the way yet.
-fn working(agent: &str, started: bool, t: &Tokens) -> El {
+/// The agent is in its run and has nothing on the way yet. A boot step names where it is.
+fn working(agent: &str, entries: &[Entry], t: &Tokens) -> El {
     let name = if agent.is_empty() { "The agent" } else { agent };
-    let words = if started { format!("{name} is working") } else { format!("{name} is getting started…") };
+    let words = match Entry::trailing_step(entries) {
+        Some(step) => step.to_owned(),
+        None if entries.is_empty() => format!("{name} is getting started…"),
+        None => format!("{name} is working"),
+    };
     row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(crate::screens::parts::live_label(words, 12.0, 400.0, t))
 }
 
@@ -173,7 +179,7 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         } else {
-            b = b.child(working(&live.agent, !live.entries.is_empty(), t));
+            b = b.child(working(&live.agent, &live.entries, t));
         }
         c = c.child(b);
     }

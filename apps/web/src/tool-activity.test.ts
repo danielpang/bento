@@ -39,7 +39,7 @@ test("Poolside thoughts appear in an agent bubble while Bento notices remain not
   ]);
 });
 
-test("a boot's steps are one row whose text moves on", () => {
+test("a boot's steps are one status row while the run comes up, and gone after", () => {
   const boot = ["Starting sandbox.", "Installing tools.", "Preparing repositories.", "Starting agent."].map((text) => ({
     type: "message" as const,
     role: "system" as const,
@@ -47,19 +47,21 @@ test("a boot's steps are one row whose text moves on", () => {
     progress: true,
   }));
   const rows = (count: number) =>
-    toChatItems(boot.slice(0, count), "Claude", "run").map((item) => [item.key, item.kind === "message" ? item.text : ""]);
-  assert.deepEqual(rows(1), [["run-0", "Starting sandbox."]]);
-  assert.deepEqual(rows(3), [["run-0", "Preparing repositories."]]);
-  assert.deepEqual(rows(4), [["run-0", "Starting agent."]]);
+    toChatItems(boot.slice(0, count), "Claude", "run", true).map((item) => [item.key, item.kind === "message" ? item.text : ""]);
+  assert.deepEqual(rows(1), [["run-0", "Starting…"]]);
+  assert.deepEqual(rows(3), [["run-0", "Starting…"]]);
+  assert.deepEqual(rows(4), [["run-0", "Working…"]]);
+  assert.deepEqual(toChatItems(boot, "Claude", "run", false), [], "a finished run does not replay its boot");
 
   const withNotice = toChatItems(
     [boot[0]!, { type: "message", role: "system", text: "Failed to provision sandbox, retrying." }, boot[0]!, boot[1]!],
     "Claude",
     "run",
+    true,
   );
   assert.deepEqual(
     withNotice.map((item) => (item.kind === "message" ? item.text : "")),
-    ["Starting sandbox.", "Failed to provision sandbox, retrying.", "Installing tools."],
+    ["Failed to provision sandbox, retrying.", "Starting…"],
   );
 });
 

@@ -311,14 +311,25 @@ went wrong still says so in full.
 
 Those lines are marked as steps (`progress: true` on the message
 event; the drivers pass `{ step: true }` to `onProgress`, the executor
-to `saySystem`), and a console draws a run of them as one line that
-changes: `foldProgress` in `@bento/core`, which the web console and
-the TUI both call. Every step is still a row in `run_events`, in
-order, because a restart and the stall reaper read what the last one
-was; do not make the server update a row in place. Only a step
-directly followed by another is folded, so a retry or a warning
-between two steps keeps the step before it on screen. A new routine
-boot line gets the mark; a line someone should keep reading does not.
+to `saySystem`), and a console never shows them as lines. It shows
+one status line in plain words ("Starting…" while the machine comes
+up, "Working…" once the agent is spawned, "Thinking…" once it said its
+first thing: `stepLabel`), only while a step is the latest thing a run
+that is still going said. Once anything else follows, or the run
+ends, the steps are gone. `foldProgress` in `@bento/core` is that rule
+for the web console and the TUI, and `push_event` in the Mac app's
+`model.rs` keeps it as `Entry::Step`. Every step is still a row in
+`run_events`, in order, because a restart and the stall reaper read
+what the last one was; do not make the server update a row in place.
+A new routine boot line gets the mark; a line someone should keep
+reading does not.
+
+A standing note that holds for every run of a card (a tool with no
+remote MCP support, a locked network leaving MCP servers off) is said
+once per conversation: `prepareRunMcp`'s notes go through
+`saidEarlier` in `orchestrator/transcript.ts`, which looks for the
+same line in an earlier run of the card, the swarm task, or the swarm
+planner.
 
 `sandbox ready` says where the wait went: `prepare_ms` (this server
 before a provider is asked, mostly the seed bundles it reads from

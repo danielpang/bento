@@ -505,6 +505,8 @@ pub enum AgentEvent {
         role: MessageRole,
         text: String,
     },
+    /// A routine boot line ("Starting sandbox.") that the next one replaces on screen.
+    Step(String),
     Tool {
         name: String,
         phase: ToolPhase,
@@ -538,6 +540,8 @@ enum KnownAgentEvent {
     Message {
         role: MessageRole,
         text: String,
+        #[serde(default)]
+        progress: bool,
     },
     Tool {
         name: String,
@@ -570,7 +574,8 @@ impl AgentEvent {
     pub fn from_value(value: Value) -> Self {
         match KnownAgentEvent::deserialize(&value) {
             Ok(KnownAgentEvent::Init { session_id, model }) => AgentEvent::Init { session_id, model },
-            Ok(KnownAgentEvent::Message { role, text }) => AgentEvent::Message { role, text },
+            Ok(KnownAgentEvent::Message { text, progress: true, .. }) => AgentEvent::Step(text),
+            Ok(KnownAgentEvent::Message { role, text, .. }) => AgentEvent::Message { role, text },
             Ok(KnownAgentEvent::Tool { name, phase, detail, raw }) => AgentEvent::Tool { name, phase, detail, raw },
             Ok(KnownAgentEvent::Result {
                 ok,
@@ -866,6 +871,8 @@ mod tests {
     fn malformed_known_event_falls_back_to_unknown() {
         let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"assistant"}"#).unwrap();
         assert!(matches!(e, AgentEvent::Unknown(_)));
+        let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"system","text":"Agent started.","progress":true}"#).unwrap();
+        assert_eq!(e, AgentEvent::Step("Agent started.".into()));
         let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"narrator","text":"hi"}"#).unwrap();
         assert!(matches!(e, AgentEvent::Message { role: MessageRole::Other, .. }));
     }

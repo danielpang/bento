@@ -6,39 +6,40 @@ const step = (text: string): AgentEvent => ({ type: "message", role: "system", t
 const note = (text: string): AgentEvent => ({ type: "message", role: "system", text });
 const texts = (events: AgentEvent[]) => events.map((event) => (event.type === "message" ? event.text : event.type));
 
-test("a run of progress lines is drawn as its latest line", () => {
+test("a run that is coming up shows one status line in plain words", () => {
   const boot = [step("Starting sandbox."), step("Installing tools."), step("Preparing repositories."), step("Starting agent.")];
-  assert.deepEqual(texts(foldProgress(boot.slice(0, 1))), ["Starting sandbox."]);
-  assert.deepEqual(texts(foldProgress(boot.slice(0, 2))), ["Installing tools."], "the one row moved on");
-  assert.deepEqual(texts(foldProgress(boot)), ["Starting agent."]);
+  assert.deepEqual(texts(foldProgress(boot.slice(0, 1), true)), ["Starting…"]);
+  assert.deepEqual(texts(foldProgress(boot.slice(0, 3), true)), ["Starting…"], "the one row stays put");
+  assert.deepEqual(texts(foldProgress(boot, true)), ["Working…"]);
+  assert.deepEqual(texts(foldProgress([...boot, step("Agent started.")], true)), ["Thinking…"]);
 });
 
-/** A line between two steps (a retry, a warning) keeps the earlier step on screen. */
-test("a line that is not a step keeps the step before it", () => {
+test("the steps are gone once anything else follows them, or the run ended", () => {
   const events = [
     step("Starting sandbox."),
     note("Failed to provision sandbox, retrying."),
     step("Starting sandbox."),
-    step("Installing tools."),
+    note("pi does not support remote MCP servers yet."),
+    step("Starting agent."),
     step("Agent started."),
     { type: "message", role: "assistant", text: "On it." } as AgentEvent,
     { type: "result", ok: true } as AgentEvent,
   ];
-  assert.deepEqual(texts(foldProgress(events)), [
-    "Starting sandbox.",
-    "Failed to provision sandbox, retrying.",
-    "Agent started.",
-    "On it.",
-    "result",
-  ]);
+  const shown = ["Failed to provision sandbox, retrying.", "pi does not support remote MCP servers yet.", "On it.", "result"];
+  assert.deepEqual(texts(foldProgress(events, true)), shown);
+  assert.deepEqual(texts(foldProgress(events, false)), shown);
+  assert.deepEqual(texts(foldProgress([step("Starting sandbox.")], false)), [], "a run that ended says nothing about its boot");
 });
 
 test("folding changes nothing in a transcript with no steps, and never the input", () => {
   const events = [note("Could not write a file."), note("Dependency setup needs attention.")];
   const before = structuredClone(events);
-  assert.deepEqual(foldProgress(events), events);
+  assert.deepEqual(foldProgress(events, true), events);
   assert.deepEqual(events, before);
-  assert.deepEqual(foldProgress([]), []);
+  const booting = [step("Starting agent.")];
+  foldProgress(booting, true);
+  assert.deepEqual(booting, [step("Starting agent.")]);
+  assert.deepEqual(foldProgress([], true), []);
 });
 
 test("the progress mark survives the event schema, and a line without it has none", () => {
