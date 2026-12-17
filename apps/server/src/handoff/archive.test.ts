@@ -176,3 +176,81 @@ test("a run that names a stage or agent the manifest does not list is refused", 
   active.runs[0]!.status = "running";
   await refused(standard(manifest(), active), /rows is not valid/);
 });
+
+const SESSION = "88888888-8888-4888-8888-888888888888";
+const THREAD = "99999999-9999-4999-8999-999999999999";
+const THREAD_RUN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+function workstream() {
+  const chat = rows();
+  const thread = rows();
+  thread.feature.id = THREAD;
+  thread.feature.branchName = "bento/thread";
+  thread.runs[0]!.id = THREAD_RUN;
+  thread.runs[0]!.featureId = THREAD;
+  thread.runEvents[0]!.runId = THREAD_RUN;
+  const m = {
+    ...manifest(),
+    format: 2,
+    kind: "workstream",
+    sessionId: SESSION,
+    cards: [CARD, THREAD],
+    repositories: [
+      {
+        name: "app",
+        key: "github.com/acme/app",
+        bases: [SHA],
+        branches: [
+          { featureId: CARD, branch: "bento/card", head: SHA, work: "b".repeat(40), dirtyFiles: 0 },
+          { featureId: THREAD, branch: "bento/thread", head: SHA, work: "c".repeat(40), dirtyFiles: 1 },
+        ],
+      },
+    ],
+    files: [],
+  };
+  const r = {
+    session: { id: SESSION, featureId: CARD, coordinatorProfileId: PROFILE, unattendedTurns: 0, sessionSince: NOW, summary: null, summaryAt: null, createdAt: NOW, updatedAt: NOW },
+    project: { goal: null, links: [], instructions: null, memory: null, threadProfileId: null, maxThreads: 10 },
+    cards: [
+      { ...chat, feature: { ...chat.feature, kind: "coordinator", thread: false, projectSessionId: null, coordinatorTold: { event: null } }, messages: [] },
+      {
+        ...thread,
+        feature: { ...thread.feature, kind: "card", thread: true, projectSessionId: SESSION, coordinatorTold: { event: { runId: THREAD_RUN, seq: 0 } } },
+        messages: [],
+      },
+    ],
+  };
+  return { m, r };
+}
+
+test("a workstream archive reads whole", async () => {
+  const { m, r } = workstream();
+  const { readAnyArchive } = await import("./import.js");
+  const read = await readAnyArchive(archive(standard(m, r)));
+  assert.equal(read.kind, "workstream");
+});
+
+test("a workstream archive is refused by the card reader", async () => {
+  const { m, r } = workstream();
+  await assert.rejects(readArchive(archive(standard(m, r))), /holds a workstream/);
+});
+
+test("a workstream archive may not carry a card of another chat", async () => {
+  const { m, r } = workstream();
+  r.cards[1]!.feature.projectSessionId = OTHER;
+  const { readAnyArchive } = await import("./import.js");
+  await assert.rejects(readAnyArchive(archive(standard(m, r))), /another workstream/);
+});
+
+test("a thread's report must name a line it carries", async () => {
+  const { m, r } = workstream();
+  r.cards[1]!.feature.coordinatorTold = { event: { runId: THREAD_RUN, seq: 7 } };
+  const { readAnyArchive } = await import("./import.js");
+  await assert.rejects(readAnyArchive(archive(standard(m, r))), /does not hold/);
+});
+
+test("an archive in a newer format is refused in words", async () => {
+  const { m, r } = workstream();
+  const { readAnyArchive } = await import("./import.js");
+  await assert.rejects(readAnyArchive(archive(standard({ ...m, format: 3 }, r))), /format this machine does not read/);
+});

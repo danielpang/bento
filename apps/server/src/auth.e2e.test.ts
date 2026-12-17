@@ -19,6 +19,7 @@ import {
   organization,
   organizationPolicies,
   pipelines,
+  projectSessions,
   projects,
   runArtifacts,
   runQuestions,
@@ -961,6 +962,12 @@ test("every entity route refuses a foreign tenant", async () => {
     models: [{ id: "matrix-model", name: "Matrix model" }],
   }).returning({ id: customModelProviders.id });
   assert.ok(customProvider?.id);
+  const [chatCard] = await ctx.db
+    .insert(features)
+    .values({ projectId: project.id, pipelineId: pipeline.id, title: "Chat", description: "", standalone: true, kind: "coordinator" })
+    .returning({ id: features.id });
+  const [chatSession] = await ctx.db.insert(projectSessions).values({ projectId: project.id, featureId: chatCard!.id }).returning({ id: projectSessions.id });
+  const workstreamHandoff = `/api/projects/${project.id}/chat/sessions/${chatSession!.id}/handoff`;
 
   const attempts: [string, string, RequestInit?][] = [
     ["GET", `/api/projects/${project.id}`],
@@ -1044,6 +1051,16 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/features/${feature.id}/handoff/complete`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
     ["POST", `/api/features/${feature.id}/handoff/keep`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
     ["POST", `/api/features/${feature.id}/handoff/cancel`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["GET", workstreamHandoff],
+    ["POST", `${workstreamHandoff}/export`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `${workstreamHandoff}/complete`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `${workstreamHandoff}/keep`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `${workstreamHandoff}/cancel`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    [
+      "POST",
+      "/api/handoff/discard",
+      { body: JSON.stringify({ kind: "workstream", sessionId: chatSession!.id, handoffId: crypto.randomUUID(), source: "elsewhere" }) },
+    ],
     ["GET", `/api/features/${feature.id}/transitions`],
     ["GET", `/api/features/${feature.id}/history`],
     ["GET", `/api/stages/${stageId}`],
@@ -1191,6 +1208,12 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/features/${feature.id}/handoff/cancel`, { handoffId }],
     ["POST", "/api/handoff/import", undefined],
     ["POST", "/api/handoff/check", {}],
+    ["GET", workstreamHandoff, undefined],
+    ["POST", `${workstreamHandoff}/export`, { handoffId }],
+    ["POST", `${workstreamHandoff}/complete`, { handoffId }],
+    ["POST", `${workstreamHandoff}/keep`, { handoffId }],
+    ["POST", `${workstreamHandoff}/cancel`, { handoffId }],
+    ["POST", "/api/handoff/discard", { kind: "workstream", sessionId: chatSession!.id, handoffId, source: "elsewhere" }],
   ] as const) {
     const res = await asOwner(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     assert.equal(res.status, 404, `${method} ${path} is not served on a shared server`);
