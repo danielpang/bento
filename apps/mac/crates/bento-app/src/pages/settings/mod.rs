@@ -141,7 +141,8 @@ pub enum Msg {
     Pipeline { project: String, result: Result<(Pipeline, Vec<Feature>), String> },
     Cards { project: String, result: Result<usize, String> },
     Health(Result<Health, String>),
-    Flags(bool),
+    /// None when the server could not be asked: nothing changes on a failed read.
+    Flags(Option<bool>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
     Renamed(Result<(), String>),
@@ -182,7 +183,8 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Health(r) => s.settings.local.health = r.into(),
-        Msg::Flags(beta) => {
+        Msg::Flags(None) => {}
+        Msg::Flags(Some(beta)) => {
             s.settings.beta = beta;
             if beta {
                 crate::machines::start(s);
@@ -281,7 +283,7 @@ pub fn enter(s: &mut State) {
     config::enter(s);
     providers::enter(s);
     crate::screens::onboarding::load_flag(s);
-    s.conn.spawn(|c| Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
+    s.conn.spawn(|c| Msg::Flags(c.flags().ok().map(|f| f.beta_testers)));
 }
 
 /// The API key each provider tab is lit by, as the console's

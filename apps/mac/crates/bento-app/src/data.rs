@@ -314,7 +314,7 @@ fn connected(s: &mut State, url: &str) {
                 });
             }
             // The sidebar lists the Project page only with beta features on.
-            s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
+            s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().ok().map(|f| f.beta_testers)));
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
     }

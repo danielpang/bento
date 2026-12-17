@@ -8,6 +8,7 @@ import {
   ensureRemoteToken,
   hasRemoteToken,
   isLoopbackBind,
+  isPrivateAddress,
   readLocalKey,
   remoteConnectionString,
   rotateRemoteToken,
@@ -28,10 +29,21 @@ export function connectionLines(token: string, port: number, host = "127.0.0.1")
   ];
   // Bound to loopback, only SSH reaches it, so a direct address would mislead.
   if (!isLoopbackBind(host)) {
-    const address = host === "0.0.0.0" || host === "::" ? machine : host;
-    lines.push(`On a private network: ${remoteConnectionString(address, port, token)}`);
+    const address = host === "0.0.0.0" || host === "::" ? privateAddress() : host;
+    if (address) lines.push(`On a private network: ${remoteConnectionString(address, port, token)}`);
+    else lines.push(`On a private network, connect with bento://<this machine's private address>:${port}#<token>.`);
   }
   return lines;
+}
+
+/** The first address a client accepts unencrypted: a host name is read as public. */
+function privateAddress(): string | null {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const entry of list ?? []) {
+      if (!entry.internal && entry.family === "IPv4" && isPrivateAddress(entry.address)) return entry.address;
+    }
+  }
+  return null;
 }
 
 export function tokenKeptLine(): string {
