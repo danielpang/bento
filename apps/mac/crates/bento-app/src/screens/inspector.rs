@@ -12,7 +12,7 @@ use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, Touch, label, linked_label, mix, prose};
+use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     pane(s, t, k, Some(layer), None)
@@ -48,12 +48,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     if back.is_none() {
         title = title.child(spacer()).child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close"));
     }
-    let mut head = col()
-        .key("inspector-head")
-        .w_full()
-        .gap(10.0)
-        .child(title)
-        .child(place.child(label(lane, 11.5, 400.0, t.faint)));
+    let mut head = col().key("inspector-head").w_full().gap(10.0).child(place.child(label(lane, 11.5, 400.0, t.faint)));
     if !c.description.trim().is_empty() {
         head = head.child(description(&c.id, &c.description, s.card.description_open.as_deref() == Some(c.id.as_str()), t));
     }
@@ -68,9 +63,10 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
         .key("inspector")
         .w_full()
         .h_full()
-        .padding(16.0)
+        .px(16.0)
+        .pb(16.0)
         .gap(14.0)
-        .child(head)
+        .child(col().w_full().child(pane_head(title)).child(head))
         .child(card::panels(s, t, k))
         .child(drawer::tabs(s, &c.id, t))
         .child(drawer::body(s, &c.id, t, k));

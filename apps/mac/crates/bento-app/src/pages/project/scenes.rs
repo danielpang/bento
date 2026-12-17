@@ -202,7 +202,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("project/thread-wide", |s| {
         detailed_thread(s);
-        s.chat.side_w = Some(620.0);
+        s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
     ("project/workstreams", workstreams),

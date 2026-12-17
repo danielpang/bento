@@ -189,6 +189,11 @@ pub fn floating_pane(content: El, t: &Tokens, k: &Kit) -> El {
     rune::col().w_full().h_full().px(8.0).pb(8.0).child(card)
 }
 
+/// A drawer's first row, as tall as the page's toolbar, so its title sits on the page title's line.
+pub fn pane_head(head: El) -> El {
+    head.w_full().min_h(rune_kit::shell::TOOLBAR_HEIGHT).center_y()
+}
+
 pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(s).font(TextStyle::new(size, weight)).color(color)
 }

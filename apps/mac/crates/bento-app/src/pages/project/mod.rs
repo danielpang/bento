@@ -103,6 +103,34 @@ impl Form {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct SidePanes {
+    pub list: rune_kit::PaneState,
+    pub thread: rune_kit::PaneState,
+}
+
+impl Default for SidePanes {
+    fn default() -> Self {
+        let pane = |w| rune_kit::PaneState::new(w).range(view::SIDE_MIN, view::SIDE_MAX);
+        SidePanes { list: pane(view::SIDE_W), thread: pane(view::THREAD_W) }
+    }
+}
+
+/// The thread open in the side panel in place of the list, unless the settings cover it.
+pub fn side_thread(s: &State) -> Option<&str> {
+    thread_open(s).filter(|id| s.chat.form.is_none() && s.card(id).is_some())
+}
+
+/// The side panel the page shows now.
+pub fn side_pane(s: &State) -> rune_kit::PaneState {
+    if side_thread(s).is_some() { s.chat.side.thread } else { s.chat.side.list }
+}
+
+/// The side panel the page shows now, which a drag on its edge resizes.
+pub fn side_pane_mut(s: &mut State) -> &mut rune_kit::PaneState {
+    if side_thread(s).is_some() { &mut s.chat.side.thread } else { &mut s.chat.side.list }
+}
+
 #[derive(Default)]
 pub struct PageState {
     pub project: Option<String>,
@@ -127,8 +155,8 @@ pub struct PageState {
     pub link_busy: bool,
     /// The thread shown in place of the thread list.
     pub drawer: Option<String>,
-    /// The side panel's width as the person dragged it; None reads at its own width.
-    pub side_w: Option<f32>,
+    /// The side panel's widths, sized apart because a thread's conversation reads wider than the list.
+    pub side: SidePanes,
     /// The coordinator's model, picked under the chat's composer.
     pub coordinator_models: rune_kit::ComboboxState,
     pub switching: bool,
@@ -167,7 +195,7 @@ pub enum Msg {
 /// The page's state is one project's: another project starts it over.
 fn follow_project(s: &mut State) {
     if s.chat.project != s.project {
-        s.chat = PageState { project: s.project.clone(), side_w: s.chat.side_w, listing: s.chat.listing, ..PageState::default() };
+        s.chat = PageState { project: s.project.clone(), side: s.chat.side, listing: s.chat.listing, ..PageState::default() };
         s.chat.page.project = s.project.clone();
     }
 }
@@ -732,8 +760,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
-pub fn inspector(_s: &State, _cx: &mut rune::Cx<State>, _t: &crate::theme::Tokens, _k: &rune_kit::Kit, _layer: &mut Vec<rune::El>) -> Option<rune::El> {
-    None
+pub fn inspector(s: &State, _cx: &mut rune::Cx<State>, t: &crate::theme::Tokens, k: &rune_kit::Kit, layer: &mut Vec<rune::El>) -> Option<rune::El> {
+    view::side(s, t, k, layer)
 }
 
 #[cfg(test)]

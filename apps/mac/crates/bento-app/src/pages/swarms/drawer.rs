@@ -32,7 +32,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
             None => col(),
         },
     };
-    let body = col().key("drawer").w_full().padding(16.0).gap(18.0).child(queue(d, t)).child(selection);
+    let body = col().key("drawer").w_full().px(16.0).pb(16.0).gap(18.0).child(queue(d, t)).child(selection);
     let scroll = col().key("drawer-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(body);
     // The message bar stays at the pane's foot, outside what scrolls.
     let bar = match &s.swarms.selected {
@@ -51,13 +51,15 @@ fn heading(name: &str, t: &Tokens) -> El {
 }
 
 fn queue(d: &SwarmDetail, t: &Tokens) -> El {
-    let mut head = row().w_full().gap(8.0).center_y().child(label("Merge queue", 13.0, 600.0, t.text)).child(spacer());
+    let mut head = row().gap(8.0).child(label("Merge queue", 13.0, 600.0, t.text)).child(spacer());
     if let Some(branch) = &d.swarm.branch_name {
         head = head.child(mono(branch.clone(), 11.0, t.faint).truncate().shrink());
     }
-    let mut c = col().key("queue").w_full().gap(8.0).pb(14.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).child(head);
+    let head = crate::theme::pane_head(head);
+    let queue = |list: El| col().key("queue").w_full().pb(14.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).child(head).child(list);
+    let mut c = col().w_full().gap(8.0);
     if d.landings.is_empty() {
-        return c.child(label("No branches", 12.0, 400.0, t.faint).key("queue-empty"));
+        return queue(c.child(label("No branches", 12.0, 400.0, t.faint).key("queue-empty")));
     }
     for (n, l) in d.landings.iter().enumerate() {
         let (words, tone) = words::landing_label(&l.status);
@@ -89,7 +91,7 @@ fn queue(d: &SwarmDetail, t: &Tokens) -> El {
     if summary.total as usize > d.landings.len() {
         c = c.child(label(format!("{} branches", summary.total), 11.5, 400.0, t.faint));
     }
-    c
+    queue(c)
 }
 
 fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {

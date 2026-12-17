@@ -524,7 +524,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         })
         .build(k)
         .key("session-open-card");
-    let head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer()).child(open_card);
+    let head = crate::theme::pane_head(row().gap(8.0).child(chip(o, t)).child(spacer()).child(open_card));
     let field = |name: &str, value: El| row().w_full().gap(12.0).items_start().child(label(name.to_owned(), 12.0, 400.0, t.faint).w(72.0)).child(value.grow(1.0).shrink());
     let text = |v: String| label(v, 12.5, 400.0, t.text).wrap();
     let figure = |key: &str, v: String| crate::screens::parts::rolling(key, v, rune::TextStyle::new(12.5, 400.0), t.text, t);
@@ -546,11 +546,12 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         Some(c) if changes::is_empty(c) => files = files.child(label("No changes yet.", 12.5, 400.0, t.faint)),
         Some(c) => files = files.child(changes::files(c, t, show_file)),
     }
-    let mut body = col().key("session-inspector").w_full().h_full().padding(16.0).gap(18.0).child(head).child(facts);
+    let mut body = col().w_full().gap(18.0).child(facts);
     if let Some(prs) = pull_requests(o, &d.pull_requests, t, k) {
         body = body.child(prs);
     }
-    Some(body.child(files).scroll(ScrollSpec { stick_bottom: false }))
+    let body = body.child(files);
+    Some(col().key("session-inspector").w_full().h_full().px(16.0).pb(16.0).gap(4.0).child(head).child(body).scroll(ScrollSpec { stick_bottom: false }))
 }
 
 /// The conversation's pull requests, and Create PR when nothing publishes its
