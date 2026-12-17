@@ -122,6 +122,12 @@ export interface RecoveredMessage {
 export interface SessionRecovery {
   /** argv that prints the session's record. A non-zero exit means no record. */
   readLogCommand(sessionId: string, cwd: string): string[];
+  /**
+   * The record's file on the host for a session run in `cwd`, when the
+   * record is that one file and the CLI resumes from it wherever it is
+   * placed. A card moving to another machine carries it there.
+   */
+  hostLogPath?(sessionId: string, cwd: string, home: string): string;
   parseLog(raw: string): RecoveredMessage[];
   /**
    * CLI-native ids of a persisted event, for telling delivered from missed

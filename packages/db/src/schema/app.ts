@@ -215,6 +215,13 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** Locked while it is exported to another machine; lapses (`handoff/lock.ts`). */
+  movingSince: timestamp("moving_since", { withTimezone: true }),
+  /** The machine it moved to, as the app named it. Set: this row is a pointer and starts nothing. */
+  movedTo: text("moved_to"),
+  movedAt: timestamp("moved_at", { withTimezone: true }),
+  /** The move this card last took part in, leaving or arriving. */
+  handoffId: uuid("handoff_id"),
   ...timestamps,
   },
   // Postgres does not index FK columns. Boards read by project, groups by
