@@ -44,6 +44,9 @@ glyph!(TICKET, "bento-ticket", r#"<g stroke="currentColor" stroke-width="1.5" st
 glyph!(PLUG, "bento-plug", r#"<path d="M6 2.5V5.5M10 2.5V5.5M4.5 5.5H11.5V8C11.5 9.9 9.9 11.5 8 11.5C6.1 11.5 4.5 9.9 4.5 8ZM8 11.5V14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(SLIDERS, "bento-sliders", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><path d="M2.5 5H8M11.5 5H13.5M2.5 11H4.5M8 11H13.5"/><circle cx="9.75" cy="5" r="1.75"/><circle cx="6.25" cy="11" r="1.75"/></g>"#);
 glyph!(LAPTOP, "bento-laptop", r#"<path d="M3.5 4C3.5 3.4 3.9 3 4.5 3H11.5C12.1 3 12.5 3.4 12.5 4V10H3.5ZM1.5 12.5H14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(SUN, "bento-sun", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.75V3M8 13V14.25M1.75 8H3M13 8H14.25M3.6 3.6L4.45 4.45M11.55 11.55L12.4 12.4M3.6 12.4L4.45 11.55M11.55 4.45L12.4 3.6"/></g>"#);
+glyph!(MOON, "bento-moon", r#"<path d="M13 9.6A5.25 5.25 0 1 1 6.4 3A4.25 4.25 0 0 0 13 9.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"#);
+glyph!(CHECK, "bento-check", r#"<path d="M3.5 8.5L6.5 11.5L12.5 4.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(PALETTE, "bento-palette", r#"<g stroke="currentColor" stroke-width="1.5" fill="none"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5V13.5" /><path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor"/></g>"#);
 glyph!(KEYBOARD, "bento-keyboard", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7H4.6M8 7H8.1M11.5 7H11.6M5.5 9.5H10.5"/></g>"#);
 glyph!(PERSON, "bento-person", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5C3.4 11.1 5.5 9.8 8 9.8C10.5 9.8 12.6 11.1 13 13.5"/></g>"#);
@@ -67,7 +70,7 @@ pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press
         .label(name)
         .help(name)
         .child(face(material, 0.0, 9.0))
-        .child(icon(glyph, 16.0).color(t.on_brand));
+        .child(icon(glyph, 16.0).color(t.on_key(material)));
     match on_press {
         Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
