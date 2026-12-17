@@ -58,7 +58,7 @@ import {
   recoverInterruptedRuns,
 } from "./orchestrator/run-executor.js";
 import { reapSandbox } from "./orchestrator/reap-sandbox.js";
-import { appendRunEvent } from "./orchestrator/transcript.js";
+import { appendRunEvent, saidEarlier } from "./orchestrator/transcript.js";
 import {
   JUDGE_PROMPT_PREFIX,
   advanceFeature,
@@ -751,6 +751,37 @@ test("a run that auto moved from a sprite to Modal records Modal as its provider
   } finally {
     ctx.drivers = previousDrivers;
   }
+});
+
+/** A standing note, like a tool with no MCP support, is not repeated by every follow-up. */
+test("a system note an earlier run of the card said is not said again", { timeout: 90_000 }, async () => {
+  const { project } = await setupProject("Said once");
+  const feature = await createFeature(project.id, "Note once");
+  const other = await createFeature(project.id, "Another card");
+  for (const id of [feature.id, other.id]) await app.request(`/api/features/${id}/advance`, { method: "POST" });
+  const fake = await fakeProfile("said-once-fake");
+  const start = async (featureId: string) =>
+    json<{ id: string }>(
+      await app.request("/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ featureId, agentProfileId: fake.id, prompt: "hello" }),
+      }),
+    );
+  const note = "pi does not support remote MCP servers yet, so this organization's MCP servers are not attached to this run.";
+  const card = (featureId: string) => ({ featureId, swarmId: null, swarmTaskId: null });
+  const first = await start(feature.id);
+  assert.equal(await waitForRun(first.id), "succeeded");
+  await appendRunEvent(ctx, first.id, { type: "message", role: "system", text: note });
+  const second = await start(feature.id);
+  assert.equal(await waitForRun(second.id), "succeeded");
+  const elsewhere = await start(other.id);
+  assert.equal(await waitForRun(elsewhere.id), "succeeded");
+
+  assert.equal(await saidEarlier(ctx, second.id, card(feature.id), note), true);
+  assert.equal(await saidEarlier(ctx, first.id, card(feature.id), note), false, "a run's own line is not an earlier one");
+  assert.equal(await saidEarlier(ctx, elsewhere.id, card(other.id), note), false, "another card has not heard it");
+  assert.equal(await saidEarlier(ctx, second.id, card(feature.id), "Something else."), false);
 });
 
 /** The pipeline's set still travels, as the set to bake into a Modal image. */

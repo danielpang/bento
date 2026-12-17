@@ -864,9 +864,7 @@ export function toChatItems(
     n += 1;
     calls = [];
   };
-  // A boot's steps are one row that changes. Keys are positions, so the row
-  // keeps its place.
-  for (const event of foldProgress(events)) {
+  for (const event of foldProgress(events, running)) {
     if (event.type === "init" && !turnStartIsInit) {
       turnStart = stamp(event);
       turnStartIsInit = true;
