@@ -640,8 +640,8 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
         .auto_grow(1, 5)
         .on_edit(|s: &mut State| &mut s.swarms.planner_text)
         .on_submit(send)
-        .build(k)
-        .key("planner-composer");
+        .plain()
+        .build(k);
     let empty = s.swarms.planner_text.text.trim().is_empty();
     let status = words::status_of(&d.swarm);
     let run = d.planner_run.as_ref().map(|r| r.status);
@@ -659,7 +659,13 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
         .key("planner-compose")
         .w_full()
         .gap(6.0)
-        .child(row().w_full().gap(8.0).items_end().child(col().grow(1.0).shrink().child(field)).child(send_button));
+        .child(crate::screens::parts::chat_box(
+            crate::screens::parts::attach_button("planner-attach", s.swarms.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Planner)),
+            field,
+            send_button,
+            k,
+            s.swarms.planner_text.focused,
+        ).key("planner-composer"));
     match helper {
         Some(h) => c.child(label(h, 11.5, 400.0, t.faint)),
         None => c,

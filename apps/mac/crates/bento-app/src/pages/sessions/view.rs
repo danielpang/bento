@@ -509,7 +509,7 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
         .label(name)
         .placeholder(placeholder)
         .width(None)
-        .auto_grow(2, 8)
+        .auto_grow(1, 8)
         .disabled(o.busy)
         .on_edit(|s: &mut State| &mut open_mut(s).composer)
         .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
@@ -520,9 +520,10 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
             false
         })
         .on_submit(send)
-        .trailing(keys)
-        .build(k)
-        .key("session-composer");
+        .plain()
+        .build(k);
+    let attach = crate::screens::parts::attach_button("session-attach", o.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Session));
+    let field = crate::screens::parts::chat_box(attach, field, keys, k, o.composer.focused).key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
     if let Some(line) = agent.or_else(|| agent_line(o, t)) {
         c = c.child(row().w_full().center().child(line));
@@ -585,6 +586,7 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .gap(8.0)
         .center_y()
         .flex_wrap()
+        .child(crate::screens::parts::attach_button("compose-attach", c.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Compose)))
         .child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness))
         .child(row().gap(6.0).center_y().child(tool_key("Model")).child(model))
         .child(spacer());

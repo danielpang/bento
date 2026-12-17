@@ -464,9 +464,11 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
         .auto_grow(1, 4)
         .on_edit(|s: &mut State| &mut s.swarms.task_text)
         .on_submit(send)
-        .trailing(icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send"))
-        .build(k)
-        .key("task-composer");
+        .plain()
+        .build(k);
+    let attach = crate::screens::parts::attach_button("task-attach", s.swarms.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::SwarmTask));
+    let keys = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send");
+    let field = crate::screens::parts::chat_box(attach, field, keys, k, s.swarms.task_text.focused).key("task-composer");
     let mut c = col().key("task-compose").w_full().gap(6.0).child(field);
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));

@@ -202,16 +202,17 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
 fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
     let send = |s: &mut State, _: &mut Tx| data::send_message(s);
     let empty = s.composer.text.trim().is_empty();
-    // Send sits inside the field, at its bottom end; the editor wraps clear of it.
     let field = TextArea::new(&s.composer)
         .label("Send a message")
         .placeholder("Send a message…")
         .width(None)
-        .auto_grow(2, 6)
+        .auto_grow(1, 6)
         .on_edit(|s: &mut State| &mut s.composer)
         .on_submit(send)
-        .trailing(icons::send("Send", t, (!empty).then_some(send)).key("send"))
-        .build(k)
-        .key("composer");
+        .plain()
+        .build(k);
+    let attach = crate::screens::parts::attach_button("attach", false, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Card));
+    let keys = icons::send("Send", t, (!empty).then_some(send)).key("send");
+    let field = crate::screens::parts::chat_box(attach, field, keys, k, s.composer.focused).key("composer");
     col().key("composer-box").w_full().child(field)
 }
