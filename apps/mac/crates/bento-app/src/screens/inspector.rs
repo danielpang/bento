@@ -40,6 +40,10 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     if c.stageless {
         place = place.child(no_stage_chip(t));
     }
+    if let Some(m) = &c.machine {
+        let name = s.machines.name(m);
+        place = place.child(crate::screens::board::machine_mark(name, &format!("On {name}. Everything done here goes to {name}."), t).key("inspector-machine"));
+    }
     let mut title = row().gap(10.0).center_y();
     if let Some(back) = back {
         title = title.child(icons::button(&icons::BACK, "Back to threads").on_press(back).build(k).key("thread-back"));

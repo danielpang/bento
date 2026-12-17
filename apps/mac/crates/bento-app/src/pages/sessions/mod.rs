@@ -270,7 +270,7 @@ pub enum Msg {
     Run { run: String, update: RunUpdate },
     Sent { feature: String, text: String, result: Result<MessageResult, String> },
     Stopped { feature: String, result: Result<Option<InterruptResult>, String> },
-    Started(Result<StartedSession, String>),
+    Started(Option<String>, Result<StartedSession, String>),
     CanPublish(Option<bool>),
     Published { feature: String, result: Result<Published, String> },
 }
@@ -364,7 +364,7 @@ pub fn open_remote(s: &mut State, machine: &str, feature: &str) {
     open_on(s, Some(machine), feature);
 }
 
-fn open_on(s: &mut State, machine: Option<&str>, feature: &str) {
+pub(crate) fn open_on(s: &mut State, machine: Option<&str>, feature: &str) {
     page!(s).compose = None;
     if page!(s).open.as_ref().is_some_and(|o| o.feature == feature && o.machine.as_deref() == machine) {
         return;
@@ -424,28 +424,60 @@ pub fn pick_harness(s: &mut State, label: &str) {
 }
 
 pub fn start(s: &mut State) {
-    let Some(project) = s.project.clone() else { return };
     let missing = showing(s).compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
+    let Some(cli) = showing(s).compose.as_ref().map(|c| c.cli) else { return };
+    let Some(target) = crate::placement::target(s, Some(cli)) else { return };
     let Some(c) = page!(s).compose.as_mut() else { return };
-    if !c.ready() || missing {
+    // A missing tool is this Mac's; another machine says what it has in the picker.
+    let here = matches!(&target, crate::placement::Target::On { machine: None, .. });
+    if !c.ready() || (missing && here) {
         return;
     }
+    let (machine, project) = match target {
+        crate::placement::Target::On { machine, project } => (machine, project),
+        crate::placement::Target::Refused(why) => {
+            c.error = Some(why);
+            return;
+        }
+        crate::placement::Target::Provision(machine) => {
+            c.busy = true;
+            c.error = None;
+            if !crate::placement::provision(s, &machine, crate::placement::After::Start)
+                && let Some(c) = page!(s).compose.as_mut()
+            {
+                c.busy = false;
+                c.error = Some("Could not start setting up the project there.".into());
+            }
+            return;
+        }
+    };
     let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None };
     c.busy = true;
     c.error = None;
     let chat = s.screen == Screen::Project;
-    let started = s.conn.spawn(move |client| {
+    let client = crate::placement::client_for(s, machine.as_deref());
+    let started = s.conn.spawn_on(client, move |client| {
         let result = if chat {
             client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model })
         } else {
             client.start_session(&project, &input)
         };
-        Msg::Started(result.map_err(err))
+        Msg::Started(machine, result.map_err(err))
     });
     if !started
         && let Some(c) = page!(s).compose.as_mut()
     {
         c.busy = false;
+    }
+}
+
+/// Setting the project up on the chosen machine failed: the composer shows why
+/// (`placement::provision_shown`) and keeps the message.
+pub fn provision_failed(s: &mut State) {
+    for p in [&mut s.sessions, &mut s.chat.page] {
+        if let Some(c) = p.compose.as_mut() {
+            c.busy = false;
+        }
     }
 }
 
@@ -711,15 +743,17 @@ pub fn apply(s: &mut State, m: Msg) {
                 }
             }
         }
-        Msg::Started(result) => {
+        Msg::Started(machine, result) => {
             let Some(c) = page!(s).compose.as_mut() else { return };
             match result {
                 Ok(started) => {
                     page!(s).compose = None;
-                    refresh_list(s);
-                    open_session(s, &started.feature_id);
                     if s.screen == Screen::Project {
-                        crate::pages::project::started(s, &started.feature_id);
+                        crate::pages::project::started(s, machine.as_deref(), &started.feature_id);
+                    } else {
+                        refresh_list(s);
+                        crate::machines::refresh_sessions(s);
+                        open_on(s, machine.as_deref(), &started.feature_id);
                     }
                 }
                 Err(e) => {

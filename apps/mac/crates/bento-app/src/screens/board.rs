@@ -3,6 +3,7 @@
 use rune::{El, col, row, spacer};
 
 use crate::data;
+use crate::icons;
 use crate::metal::{self, ring};
 use crate::model::{Card, Lane, LaneKind, Status};
 use crate::screens::parts::{key, no_stage_chip, pill, status_color};
@@ -39,12 +40,17 @@ pub fn board(s: &State, t: &Tokens) -> El {
 }
 
 fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
-    let head = row()
+    let mut head = row()
         .gap(8.0)
         .center_y()
         .child(label(l.name.clone(), 13.0, 600.0, t.text).truncate().shrink())
         .child(mono(l.cards.len().to_string(), 11.0, t.faint));
-    let mut lane = col().key(format!("lane-{}", l.key())).w(LANE_W).gap(10.0).child(head);
+    if let Some(m) = &l.machine {
+        let name = s.machines.name(m).to_owned();
+        head = head.child(spacer()).child(machine_mark(&format!("Only on {name}"), &format!("This stage is in the pipeline on {name} and not on this Mac"), t).key("lane-machine"));
+    }
+    let lane = col().key(format!("lane-{}", l.key())).w(LANE_W).gap(10.0).child(head);
+    let mut lane = lane;
     if matches!(l.kind, LaneKind::Stage(_)) {
         let rule = col().key("rule").gap(2.0).child(label(l.rule.clone(), 11.5, 400.0, t.faint)).child(label(l.agent.clone(), 11.5, 400.0, t.dim));
         lane = lane.child(rule);
@@ -74,7 +80,10 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .fill(if selected { t.raised } else { t.panel })
         .border(1.0, edge)
         .role("button")
-        .label(spoken(c, s.card.asks(c)))
+        .label(match &c.machine {
+            Some(m) => format!("{}, on {}", spoken(c, s.card.asks(c)), s.machines.name(m)),
+            None => spoken(c, s.card.asks(c)),
+        })
         .focusable(true).touch(t)
         .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
@@ -98,6 +107,10 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     if !c.agent.is_empty() && c.agent != l.agent {
         foot = foot.child(label(c.agent.clone(), 11.5, 400.0, t.faint).truncate().shrink());
     }
+    if let Some(m) = &c.machine {
+        let name = s.machines.name(m).to_owned();
+        foot = foot.child(machine_mark(&name, &format!("On {name}"), t).key("card-machine"));
+    }
     if let Some((number, url)) = &c.pr {
         foot = foot.child(spacer()).child(pr_chip(*number, url.clone(), t));
     }
@@ -111,6 +124,17 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         foot = foot.child(review.key("review"));
     }
     card.child(foot)
+}
+
+/// Which machine a card or a lane lives on, when it is not this Mac.
+pub fn machine_mark(text: &str, help: &str, t: &Tokens) -> El {
+    row()
+        .gap(4.0)
+        .center_y()
+        .shrink()
+        .child(rune::icon(&icons::SERVER, 11.0).color(t.faint))
+        .child(label(text.to_owned(), 11.5, 450.0, t.faint).truncate().shrink())
+        .help(help.to_owned())
 }
 
 /// The card's status in words.

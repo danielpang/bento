@@ -81,7 +81,7 @@ pub fn publish(s: &mut State) {
     s.card.notes.clear();
     s.busy = true;
     s.toast("Creating the pull request. It will show up here shortly.");
-    s.conn.spawn(move |c| Msg::Published { result: c.publish_feature(&feature).map_err(err), feature });
+    s.conn.spawn_on(crate::data::selected_client(s), move |c| Msg::Published { result: c.publish_feature(&feature).map_err(err), feature });
 }
 
 pub fn published(s: &mut State, feature: &str, result: Result<Published, String>) {
@@ -135,7 +135,7 @@ pub fn publish_notes(p: &Published) -> Vec<(String, bool)> {
 fn start(s: &mut State, conflicts: bool) {
     let Some(feature) = s.card.feature.clone() else { return };
     s.busy = true;
-    s.conn.spawn(move |c| {
+    s.conn.spawn_on(crate::data::selected_client(s), move |c| {
         let (result, note) = if conflicts {
             (c.resolve_conflicts(&feature), "Fixing conflicts. The stage agent rebases the branch, and the pull request updates when it finishes.")
         } else {

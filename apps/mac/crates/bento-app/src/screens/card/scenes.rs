@@ -75,6 +75,7 @@ fn stageless(s: &mut State) {
             run_status: Some(bento_client::RunStatus::Running),
             pr: None,
             stageless: true,
+            machine: None,
         },
     );
 }

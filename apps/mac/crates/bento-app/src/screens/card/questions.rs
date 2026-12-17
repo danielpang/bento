@@ -158,9 +158,13 @@ pub fn on_event(s: &mut State, place: Place, e: &AgentEvent) {
     }
 }
 
-/// A session open on another machine asks that machine.
+/// A question is asked of the server its run lives on.
 fn client(s: &State, place: Place) -> Option<bento_client::Client> {
-    if place == Place::Sessions { crate::pages::sessions::client(s) } else { s.conn.client.clone() }
+    match place {
+        Place::Sessions => crate::pages::sessions::client(s),
+        Place::Threads => crate::pages::project::place(s).map(|(c, _)| c),
+        _ => crate::data::selected_client(s),
+    }
 }
 
 /// Coalesces: a refresh asked for while one is in flight runs once, after it.

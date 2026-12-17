@@ -24,7 +24,7 @@ pub enum Msg {
     BoardStream { project: String, update: BoardUpdate },
     Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation), String> },
     RunStream { run: String, update: RunUpdate },
-    Created(Result<Feature, String>),
+    Created(Option<String>, Result<Feature, String>),
     Acted { feature: String, result: Result<(), String> },
     Sent { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     Sessions(sessions::Msg),
@@ -39,6 +39,7 @@ pub enum Msg {
     Feedback(crate::screens::feedback::Msg),
     Restarted(u64),
     Machines(crate::machines::Msg),
+    Placement(crate::placement::Msg),
 }
 
 impl From<crate::pages::project::Msg> for Msg {
@@ -332,7 +333,10 @@ pub fn select_project(s: &mut State, id: &str) {
     }
     s.project = Some(id.to_owned());
     s.lanes.clear();
+    s.local_board = None;
+    s.machines.boards.clear();
     s.selected = None;
+    s.selected_machine = None;
     s.transcript = Transcript::default();
     s.conn.run_stream = None;
     remember_project(id);
@@ -347,6 +351,7 @@ pub fn select_project(s: &mut State, id: &str) {
     };
     s.conn.board_loading = false;
     refetch_board(s);
+    crate::placement::refresh_boards(s);
     pages::project_changed(s);
 }
 
@@ -365,9 +370,53 @@ pub fn refetch_board(s: &mut State) {
     });
 }
 
+/// Opens a card from the board, on the machine the board says it lives on.
 pub fn select_card(s: &mut State, id: &str) {
+    let machine = s.card(id).and_then(|c| c.machine.clone());
+    select_card_on(s, machine.as_deref(), id);
+}
+
+/// The server a card's id belongs to: the selected card's machine, else the board's.
+pub fn machine_of(s: &State, feature: &str) -> Option<String> {
+    if s.selected.as_deref() == Some(feature) {
+        return s.selected_machine.clone();
+    }
+    s.card(feature).and_then(|c| c.machine.clone())
+}
+
+/// The selected card's server. Every read and action on the open card goes through it.
+pub fn selected_client(s: &State) -> Option<Client> {
+    crate::placement::client_for(s, s.selected_machine.as_deref())
+}
+
+/// The lanes of the server a card lives on, so its actions name that server's
+/// stages and agents rather than this Mac's lane it is drawn in.
+pub fn home_lanes<'a>(s: &'a State, machine: Option<&str>) -> &'a [model::Lane] {
+    match machine {
+        None if s.local_board.is_some() => &s.local_lanes,
+        None => &s.lanes,
+        Some(m) => s.machines.boards.get(m).map_or(&[], |b| b.lanes.as_slice()),
+    }
+}
+
+/// The selected card's project, as its own server names it.
+pub fn selected_project(s: &State) -> Option<String> {
+    let project = s.project.clone()?;
+    match s.selected_machine.as_deref() {
+        None => Some(project),
+        Some(m) => crate::placement::counterpart(s, m, &project).map(|r| r.id.clone()),
+    }
+}
+
+pub fn card_client(s: &State, feature: &str) -> Option<Client> {
+    crate::placement::client_for(s, machine_of(s, feature).as_deref())
+}
+
+pub fn select_card_on(s: &mut State, machine: Option<&str>, id: &str) {
+    let moved = s.selected_machine.as_deref() != machine;
     s.selected = Some(id.to_owned());
-    if s.transcript.feature != id {
+    s.selected_machine = machine.map(str::to_owned);
+    if s.transcript.feature != id || moved {
         s.transcript = Transcript { feature: id.to_owned(), loading: true, ..Transcript::default() };
         s.conn.run_stream = None;
     }
@@ -377,7 +426,7 @@ pub fn select_card(s: &mut State, id: &str) {
 }
 
 fn load_detail(s: &mut State) {
-    let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return };
+    let (Some(c), Some(feature)) = (selected_client(s), s.selected.clone()) else { return };
     let read = s.transcript.ask();
     s.conn.bus.spawn(move || {
         let result = c.get_feature(&feature).and_then(|d| Ok((d, c.conversation(&feature)?))).map_err(err);
@@ -389,7 +438,7 @@ fn follow_run(s: &mut State, run_id: &str, agent: String, continues: bool) {
     if s.conn.streaming_run() == Some(run_id) {
         return;
     }
-    let Some(c) = s.conn.client.clone() else { return };
+    let Some(c) = selected_client(s) else { return };
     s.transcript.live = Some(Block { agent, status: RunStatus::Running, continues, entries: Vec::new() });
     s.transcript.draft.clear();
     let (bus, run) = (s.conn.bus.clone(), run_id.to_owned());
@@ -410,7 +459,7 @@ pub enum Action {
 }
 
 pub fn act(s: &mut State, feature: &str, action: Action) {
-    let Some(c) = s.conn.client.clone() else { return };
+    let Some(c) = card_client(s, feature) else { return };
     s.busy = true;
     let feature = feature.to_owned();
     s.conn.bus.spawn(move || {
@@ -432,7 +481,7 @@ pub fn act(s: &mut State, feature: &str, action: Action) {
 /// The composer keeps the text until the server has it, so a refusal loses nothing.
 pub fn send_message(s: &mut State) {
     let text = s.composer.text.trim().to_owned();
-    let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return };
+    let (Some(c), Some(feature)) = (selected_client(s), s.selected.clone()) else { return };
     if text.is_empty() || s.transcript.sending {
         return;
     }
@@ -443,8 +492,9 @@ pub fn send_message(s: &mut State) {
     });
 }
 
-pub fn create_card(s: &mut State) {
-    let (Some(c), Some(project)) = (s.conn.client.clone(), s.project.clone()) else { return };
+/// Adds the card to the backlog of the machine `target` names, already known to have the project.
+pub fn create_card(s: &mut State, machine: Option<String>, project: String) {
+    let Some(c) = crate::placement::client_for(s, machine.as_deref()) else { return };
     let Some(form) = s.new_card.as_mut() else { return };
     let (title, description) = form.parts();
     if title.is_empty() || form.busy {
@@ -457,7 +507,7 @@ pub fn create_card(s: &mut State) {
         if !description.is_empty() {
             input = input.description(description);
         }
-        Msg::Created(c.create_feature(&input).map_err(err))
+        Msg::Created(machine, c.create_feature(&input).map_err(err))
     });
 }
 
@@ -548,19 +598,10 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Board { result, .. } => {
             s.conn.board_loading = false;
             match result {
-                Ok((board, profiles)) => {
-                    s.lanes = model::lanes(&board, &profiles);
+                Ok(board) => {
+                    s.local_board = Some(board);
                     s.loaded = true;
-                    // A run that started on the open card is followed as soon as the board says so.
-                    let selected = s.selected.clone().and_then(|id| s.card(&id).cloned());
-                    if let Some(card) = selected {
-                        let active = card.run_status.is_some_and(RunStatus::is_active);
-                        if active && card.run_id.as_deref() != s.conn.streaming_run() {
-                            load_detail(s);
-                        }
-                    } else if s.selected.is_some() {
-                        s.selected = None;
-                    }
+                    rebuild_lanes(s);
                 }
                 Err(e) => s.toast(e),
             }
@@ -647,12 +688,13 @@ fn apply(s: &mut State, m: Msg) {
                 _ => {}
             }
         }
-        Msg::Created(result) => match result {
+        Msg::Created(machine, result) => match result {
             Ok(f) => {
                 s.new_card = None;
                 // A create emits no board event, so the board is fetched here.
                 refetch_board(s);
-                select_card(s, &f.id);
+                crate::placement::refresh_boards(s);
+                select_card_on(s, machine.as_deref(), &f.id);
             }
             Err(e) => {
                 if let Some(form) = s.new_card.as_mut() {
@@ -701,7 +743,33 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         Msg::Machines(m) => crate::machines::apply(s, m),
+        Msg::Placement(m) => crate::placement::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
+    }
+}
+
+/// This Mac's lanes with every machine's cards for the same project folded in
+/// (`model::merge`), in the order the machines were added.
+pub fn rebuild_lanes(s: &mut State) {
+    let Some((board, profiles)) = &s.local_board else { return };
+    let mut lanes = model::lanes(board, profiles);
+    s.local_lanes = lanes.clone();
+    for m in &s.machines.list {
+        if let Some(b) = s.machines.boards.get(&m.id) {
+            model::merge(&mut lanes, &m.id, b.lanes.clone());
+        }
+    }
+    s.lanes = lanes;
+    // A run that started on the open card is followed as soon as the board says so.
+    let selected = s.selected.clone().and_then(|id| s.lanes.iter().flat_map(|l| &l.cards).find(|c| c.id == id && c.machine == s.selected_machine).cloned());
+    if let Some(card) = selected {
+        let active = card.run_status.is_some_and(RunStatus::is_active);
+        if active && card.run_id.as_deref() != s.conn.streaming_run() {
+            load_detail(s);
+        }
+    } else if s.selected.is_some() && s.selected_machine.as_ref().is_none_or(|m| s.machines.boards.contains_key(m)) {
+        s.selected = None;
+        s.selected_machine = None;
     }
 }
 

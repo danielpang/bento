@@ -76,6 +76,7 @@ impl Status {
 /// One of a machine's projects, as its Sessions list last read it.
 #[derive(Clone, Debug)]
 pub struct RemoteGroup {
+    pub project_id: String,
     pub project: String,
     pub sessions: Vec<ProjectSession>,
 }
@@ -123,6 +124,18 @@ pub struct Machines {
     pub status: HashMap<String, Status>,
     pub info: HashMap<String, MachineInfo>,
     pub sessions: HashMap<String, Vec<RemoteGroup>>,
+    /// Each machine's projects with their repositories' keys, as last read.
+    pub catalog: HashMap<String, Vec<crate::placement::Catalogued>>,
+    /// This Mac's projects, the same way, to match them with the machines'.
+    pub local: Vec<crate::placement::Catalogued>,
+    /// Projects being put on a machine, by machine and this Mac's project.
+    pub provisions: HashMap<(String, String), crate::placement::Provision>,
+    /// The machine a new session starts on, by this Mac's project. Absent is this Mac.
+    pub choice: HashMap<String, String>,
+    pub boards: HashMap<String, crate::placement::RemoteBoard>,
+    pub board_streams: crate::placement::BoardStreams,
+    /// The machine picker's menu is open.
+    pub picker_open: bool,
     links: HashMap<String, Link>,
     pub started: bool,
     /// This app's version, to say when a machine runs another.
@@ -155,7 +168,13 @@ impl Machines {
 
 pub enum Msg {
     Tunnel { id: String, generation: u64, event: tunnel::Event },
-    Checked { id: String, generation: u64, result: Result<MachineInfo, bento_client::Error>, sessions: Option<Result<Vec<RemoteGroup>, String>> },
+    Checked {
+        id: String,
+        generation: u64,
+        result: Box<Result<MachineInfo, bento_client::Error>>,
+        sessions: Option<Result<Vec<RemoteGroup>, String>>,
+        projects: Option<Result<Vec<crate::placement::Catalogued>, String>>,
+    },
 }
 
 fn file() -> PathBuf {
@@ -188,6 +207,8 @@ pub fn start(s: &mut State) {
     s.machines.started = true;
     s.machines.app_version = crate::sparkle::app_version();
     s.machines.list = load();
+    s.machines.choice = crate::placement::load_choice();
+    crate::placement::refresh_local(s);
     for id in s.machines.list.iter().map(|m| m.id.clone()).collect::<Vec<_>>() {
         connect(s, &id);
     }
@@ -198,6 +219,9 @@ pub fn stop(s: &mut State) {
     s.machines.links.clear();
     s.machines.status.clear();
     s.machines.sessions.clear();
+    s.machines.catalog.clear();
+    s.machines.boards.clear();
+    s.machines.board_streams.clear();
     s.machines.started = false;
     s.sessions.remote = false;
 }
@@ -241,8 +265,9 @@ fn check(s: &mut State, id: &str) {
     let (id, generation) = (id.to_owned(), link.generation);
     s.conn.spawn_on(Some(client), move |c| {
         let result = c.machine_info();
+        let projects = result.is_ok().then(|| crate::placement::catalogue(&c));
         let sessions = (with_sessions && result.is_ok()).then(|| list_sessions(&c));
-        AppMsg::Machines(Msg::Checked { id, generation, result, sessions })
+        AppMsg::Machines(Msg::Checked { id, generation, result: Box::new(result), sessions, projects })
     });
 }
 
@@ -251,7 +276,7 @@ fn list_sessions(c: &Client) -> Result<Vec<RemoteGroup>, String> {
     for p in c.list_projects().map_err(data::err)? {
         let sessions = c.list_sessions(&p.id).map_err(data::err)?;
         if !sessions.is_empty() {
-            groups.push(RemoteGroup { project: p.name, sessions });
+            groups.push(RemoteGroup { project_id: p.id, project: p.name, sessions });
         }
     }
     Ok(groups)
@@ -294,12 +319,12 @@ pub fn apply(s: &mut State, m: Msg) {
                 s.machines.status.insert(id, Status::Unreachable { reason: failure.sentence(&target), retrying: retry_in.is_some() });
             }
         },
-        Msg::Checked { id, result, sessions, .. } => {
+        Msg::Checked { id, result, sessions, projects, .. } => {
             if let Some(link) = s.machines.links.get_mut(&id) {
                 link.checking = false;
             }
             let tunneled = s.machines.list.iter().find(|m| m.id == id).is_some_and(|m| matches!(m.kind, Kind::Ssh { .. }));
-            let status = match result {
+            let status = match *result {
                 Ok(info) => {
                     s.machines.info.insert(id.clone(), info);
                     Status::Connected
@@ -320,6 +345,9 @@ pub fn apply(s: &mut State, m: Msg) {
             };
             s.machines.status.insert(id.clone(), status);
             // Otherwise rows stay as last read, drawn dimmed while the machine cannot be asked.
+            if let Some(Ok(list)) = projects {
+                s.machines.catalog.insert(id.clone(), list);
+            }
             if let Some(Ok(groups)) = sessions {
                 s.machines.sessions.insert(id, groups);
             }
@@ -335,6 +363,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     }
     if t >= s.machines.next_check {
         s.machines.next_check = t + CHECK_EVERY;
+        crate::placement::refresh_local(s);
         for id in s.machines.list.iter().map(|m| m.id.clone()).collect::<Vec<_>>() {
             check(s, &id);
         }
@@ -348,6 +377,9 @@ pub fn remove(s: &mut State, id: &str) {
     s.machines.status.remove(id);
     s.machines.info.remove(id);
     s.machines.sessions.remove(id);
+    s.machines.catalog.remove(id);
+    s.machines.boards.remove(id);
+    s.machines.board_streams.retain(|(m, ..), _| m != id);
     s.machines.list.retain(|m| m.id != id);
     s.sessions.remote = s.machines.sessions.values().any(|g| !g.is_empty());
     keychain::remove(id);
@@ -592,7 +624,7 @@ mod tests {
         s.machines.list.push(Machine { id: "a".into(), name: "devbox".into(), kind: Kind::Ssh { target: "me@devbox".into(), port: DEFAULT_PORT } });
         s.machines.links.insert("a".into(), Link { token: "bnt_x".into(), client: None, tunnel: None, generation: 2, checking: true });
         let refused = bento_client::Error::from_response(401, r#"{"error":"access token not accepted","code":"REMOTE_TOKEN"}"#.into());
-        apply(&mut s, Msg::Checked { id: "a".into(), generation: 2, result: Err(refused), sessions: None });
+        apply(&mut s, Msg::Checked { id: "a".into(), generation: 2, result: Box::new(Err(refused)), sessions: None, projects: None });
         assert_eq!(s.machines.status_of("a"), &Status::TokenRefused);
         let down = tunnel::Event::Down { failure: tunnel::Failure::Auth, retry_in: None };
         apply(&mut s, Msg::Tunnel { id: "a".into(), generation: 1, event: down.clone() });

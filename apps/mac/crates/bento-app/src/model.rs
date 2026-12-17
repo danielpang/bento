@@ -48,6 +48,8 @@ pub struct Card {
     pub pr: Option<(u64, Option<String>)>,
     /// A session's card: its agent works while the card waits in the backlog, in no stage.
     pub stageless: bool,
+    /// The machine the card lives on; None for this Mac. Every action on it goes there.
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -60,10 +62,15 @@ pub struct Lane {
     pub agent: String,
     pub agent_profile_id: Option<String>,
     pub cards: Vec<Card>,
+    /// A stage only another machine's pipeline has; None for this Mac's lanes.
+    pub machine: Option<String>,
 }
 
 impl Lane {
     pub fn key(&self) -> String {
+        if let (Some(m), LaneKind::Stage(id)) = (&self.machine, &self.kind) {
+            return format!("machine-{m}-stage-{id}");
+        }
         match &self.kind {
             LaneKind::Backlog => "backlog".into(),
             LaneKind::Stage(id) => format!("stage-{id}"),
@@ -123,6 +130,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             run_status: run.map(|r| r.status),
             pr: f.pr_number.map(|n| (n, f.pr_url.clone())),
             stageless: stageless(f),
+            machine: None,
         }
     };
     fn sorted<'a>(it: impl Iterator<Item = &'a Feature>) -> Vec<&'a Feature> {
@@ -137,6 +145,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
         agent: String::new(),
         agent_profile_id: None,
         cards: sorted(board.backlog()).into_iter().map(|f| card(f, "")).collect(),
+        machine: None,
     }];
     for stage in &board.pipeline.stages {
         let agent_id = stage.default_agent_profile_id.clone();
@@ -149,6 +158,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             agent: agent.unwrap_or(NO_AGENT).into(),
             agent_profile_id: agent.and(agent_id),
             cards: sorted(board.in_stage(&stage.id)).into_iter().map(|f| card(f, agent.unwrap_or(""))).collect(),
+            machine: None,
         });
     }
     out.push(Lane {
@@ -158,8 +168,39 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
         agent: String::new(),
         agent_profile_id: None,
         cards: sorted(board.completed()).into_iter().map(|f| card(f, "")).collect(),
+        machine: None,
     });
     out
+}
+
+/// Another machine's lanes folded into this Mac's. Backlog and Completed go
+/// into theirs and a stage into this Mac's stage of the same name; a stage
+/// this Mac has no lane for keeps a lane of its own, marked with the machine,
+/// before Completed, so no card is filed under a stage it is not in.
+pub fn merge(lanes: &mut Vec<Lane>, machine: &str, theirs: Vec<Lane>) {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    for mut lane in theirs {
+        for c in &mut lane.cards {
+            c.machine = Some(machine.to_owned());
+        }
+        let home = lanes.iter_mut().find(|l| {
+            l.machine.is_none()
+                && match (&l.kind, &lane.kind) {
+                    (LaneKind::Backlog, LaneKind::Backlog) | (LaneKind::Completed, LaneKind::Completed) => true,
+                    (LaneKind::Stage(_), LaneKind::Stage(_)) => same(&l.name, &lane.name),
+                    _ => false,
+                }
+        });
+        match home {
+            Some(home) => home.cards.extend(lane.cards),
+            None if lane.cards.is_empty() => {}
+            None => {
+                lane.machine = Some(machine.to_owned());
+                let at = lanes.iter().position(|l| l.kind == LaneKind::Completed).unwrap_or(lanes.len());
+                lanes.insert(at, lane);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -184,15 +184,15 @@ fn refresh(s: &mut State) {
         return;
     }
     if s.review.profiles.is_empty() {
-        s.conn.spawn(|c: Client| Msg::Profiles(c.profiles().unwrap_or_default()));
+        s.conn.spawn_on(crate::data::selected_client(s), |c: Client| Msg::Profiles(c.profiles().unwrap_or_default()));
     }
     let f = feature.clone();
-    s.conn.spawn(move |c: Client| Msg::Gate { result: c.feature_gate(&f), feature: f });
+    s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::Gate { result: c.feature_gate(&f), feature: f });
     let f = feature.clone();
-    s.conn.spawn(move |c: Client| Msg::History { result: c.feature_history(&f), feature: f });
+    s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::History { result: c.feature_history(&f), feature: f });
     let f = feature.clone();
-    s.conn.spawn(move |c: Client| Msg::Changes { result: c.feature_changes(&f), feature: f });
-    s.conn.spawn(move |c: Client| Msg::Artifacts { result: c.feature_artifacts(&feature), feature });
+    s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::Changes { result: c.feature_changes(&f), feature: f });
+    s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::Artifacts { result: c.feature_artifacts(&feature), feature });
 }
 
 /// A refresh that fails keeps what is on screen.
@@ -268,10 +268,11 @@ pub fn toggle(s: &mut State, key: &str) {
 
 pub fn load_earlier(s: &mut State, index: usize) {
     let feature = s.review.feature.clone();
+    let client = crate::data::selected_client(s);
     let Some(page) = s.review.pages.get_mut(index) else { return };
     let Some(seq) = page.first_seq.filter(|_| page.earlier > 0 && !page.loading) else { return };
     let run = page.run.clone();
-    page.loading = s.conn.spawn(move |c: Client| Msg::Earlier { result: c.run_events_before(&run, seq, PAGE).map_err(err), feature, run });
+    page.loading = s.conn.spawn_on(client, move |c: Client| Msg::Earlier { result: c.run_events_before(&run, seq, PAGE).map_err(err), feature, run });
 }
 
 pub fn recheck(s: &mut State) {
@@ -279,7 +280,7 @@ pub fn recheck(s: &mut State) {
     if s.review.rechecking {
         return;
     }
-    s.review.rechecking = s.conn.spawn(move |c: Client| Msg::Rechecked { result: c.recheck_gate(&feature).map(drop).map_err(err), feature });
+    s.review.rechecking = s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::Rechecked { result: c.recheck_gate(&feature).map(drop).map_err(err), feature });
 }
 
 /// Reads an artifact in place, fetching only what the reader renders.
@@ -292,7 +293,7 @@ pub fn read(s: &mut State, id: &str) {
     s.review.body = None;
     if let Some(image) = fetches(&a) {
         let artifact = a.id.clone();
-        if s.conn.spawn(move |c: Client| Msg::Body { result: c.artifact_content(&artifact), id: artifact, image }) {
+        if s.conn.spawn_on(crate::data::selected_client(s), move |c: Client| Msg::Body { result: c.artifact_content(&artifact), id: artifact, image }) {
             s.review.body = Some((a.id, Load::Loading));
         }
     }

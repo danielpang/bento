@@ -45,7 +45,7 @@ fn trigger_label(e: &FeatureEvent) -> String {
 }
 
 fn stages(s: &State) -> Vec<(&str, &str)> {
-    s.lanes
+    crate::data::home_lanes(s, s.selected_machine.as_deref())
         .iter()
         .filter_map(|l| match &l.kind {
             LaneKind::Stage(id) => Some((id.as_str(), l.name.as_str())),
@@ -137,7 +137,7 @@ fn requirements(s: &State, r: &Review, t: &Tokens, k: &Kit) -> Option<El> {
     if matches!(f.status, FeatureStatus::Done | FeatureStatus::Cancelled) {
         return None;
     }
-    let manual = s.lanes.iter().find(|l| l.kind == LaneKind::Stage(stage.to_owned())).is_some_and(|l| l.rule == REVIEW_RULE);
+    let manual = crate::data::home_lanes(s, s.selected_machine.as_deref()).iter().find(|l| l.kind == LaneKind::Stage(stage.to_owned())).is_some_and(|l| l.rule == REVIEW_RULE);
     let mut c = section("requirements", "Requirements", t);
     match &r.gate {
         Load::Loading => {}
