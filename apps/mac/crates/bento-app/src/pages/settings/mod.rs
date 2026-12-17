@@ -17,7 +17,7 @@ mod requirements;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
 use rune::{Cx, El, KeyEvent, ScrollSpec, Tx, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, SegmentedControl, Switch};
 
 use crate::data;
 use crate::icons;
@@ -59,13 +59,16 @@ const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Account, "account", "Account"),
 ];
 
+/// Which of a theme's two variants the window shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Theme {
+pub enum Mode {
     #[default]
     System,
-    Dark,
     Light,
+    Dark,
 }
+
+const MODES: [(Mode, &str, &rune::Icon); 3] = [(Mode::System, "System", &icons::LAPTOP), (Mode::Light, "Light", &icons::SUN), (Mode::Dark, "Dark", &icons::MOON)];
 
 #[derive(Default)]
 pub enum Load<T> {
@@ -119,7 +122,9 @@ pub struct PageState {
     pub open_select: Option<&'static str>,
     pub confirm: Option<Confirm>,
     pub beta: bool,
-    pub theme: Theme,
+    pub mode: Mode,
+    /// The chosen theme's id in `theme::catalog::THEMES`.
+    pub theme: &'static str,
     /// Whether the hidden sidebar's rail shows the live cards as orbs. Off by
     /// default.
     pub rail_live: bool,
@@ -375,15 +380,19 @@ pub fn toolbar(_s: &State, _cx: &mut Cx<State>, _t: &Tokens, _k: &Kit) -> Option
 
 /// The window's palette: the person's choice here, else the system's.
 pub fn dark(s: &State, system: bool) -> bool {
-    match s.settings.theme {
-        Theme::System => system,
-        Theme::Dark => true,
-        Theme::Light => false,
+    match s.settings.mode {
+        Mode::System => system,
+        Mode::Dark => true,
+        Mode::Light => false,
     }
 }
 
 fn appearance_file() -> std::path::PathBuf {
     data::data_dir().join("mac-app").join("appearance")
+}
+
+fn theme_file() -> std::path::PathBuf {
+    data::data_dir().join("mac-app").join("theme")
 }
 
 fn rail_live_file() -> std::path::PathBuf {
@@ -392,25 +401,38 @@ fn rail_live_file() -> std::path::PathBuf {
 
 pub fn load_appearance(s: &mut State) {
     s.settings.rail_live = rail_live_file().exists();
-    s.settings.theme = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
-        Ok("dark") => Theme::Dark,
-        Ok("light") => Theme::Light,
-        _ => Theme::System,
+    s.settings.mode = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
+        Ok("dark") => Mode::Dark,
+        Ok("light") => Mode::Light,
+        _ => Mode::System,
     };
+    s.settings.theme = theme::catalog::find(std::fs::read_to_string(theme_file()).as_deref().map_or("", str::trim)).id;
 }
 
-fn choose_theme(s: &mut State, theme: Theme) {
-    s.settings.theme = theme;
-    let path = appearance_file();
-    let result = match theme {
-        Theme::System => std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
-        Theme::Dark | Theme::Light => {
-            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, if theme == Theme::Dark { "dark" } else { "light" }))
-        }
+/// Writes `value` to `path`, or removes the file when there is nothing to keep.
+fn keep(s: &mut State, path: std::path::PathBuf, value: Option<&str>) {
+    let result = match value {
+        None => std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        Some(v) => path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, v)),
     };
     if let Err(e) = result {
         s.toast(e.to_string());
     }
+}
+
+fn choose_mode(s: &mut State, mode: Mode) {
+    s.settings.mode = mode;
+    let value = match mode {
+        Mode::System => None,
+        Mode::Dark => Some("dark"),
+        Mode::Light => Some("light"),
+    };
+    keep(s, appearance_file(), value);
+}
+
+fn choose_theme(s: &mut State, id: &'static str) {
+    s.settings.theme = id;
+    keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id));
 }
 
 fn choose_rail_live(s: &mut State, on: bool) {
@@ -588,23 +610,45 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
 }
 
 fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
-    let mut options = row().key("themes").w_full().gap(12.0).flex_wrap();
-    for (theme, id, name) in [(Theme::System, "system", "System"), (Theme::Dark, "dark", "Dark"), (Theme::Light, "light", "Light")] {
-        let on = s.settings.theme == theme;
-        options = options.child(
+    let mode = s.settings.mode;
+    let at = MODES.iter().position(|(m, ..)| *m == mode);
+    let labels = MODES.map(|(_, name, _)| name);
+    let mut modes = SegmentedControl::new(&labels, at).label("Mode").fit();
+    for (i, (_, _, glyph)) in MODES.iter().enumerate() {
+        modes = modes.icon(i, glyph);
+    }
+    let modes = modes.on_pick(|s: &mut State, i, _: &mut Tx| choose_mode(s, MODES[i].0)).build(k).key("appearance-mode");
+    let mut grid = row().key("themes").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Theme");
+    let chosen = theme::catalog::find(s.settings.theme).id;
+    let window_dark = t.text.luminance() > t.bg.luminance();
+    for theme in theme::catalog::THEMES {
+        let on = chosen == theme.id;
+        let id = theme.id;
+        let name = row()
+            .w_full()
+            .px(2.0)
+            .gap(6.0)
+            .center_y()
+            .child(label(theme.name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text).truncate().shrink())
+            .child(spacer());
+        let name = if on { name.child(rune::icon(&icons::CHECK, 12.0).color(t.brand)) } else { name };
+        grid = grid.child(
             col()
                 .key(format!("theme-{id}"))
-                .w(150.0)
+                .w(136.0)
                 .gap(8.0)
-                .padding(8.0)
+                .padding(6.0)
                 .radius(10.0)
                 .border(if on { 2.0 } else { 1.0 }, if on { t.brand } else { t.line })
                 .role("radio")
-                .label(name.to_owned())
-                .focusable(true).touch(t)
-                .on_press(move |s: &mut State| choose_theme(s, theme))
-                .child(preview(theme))
-                .child(row().w_full().px(2.0).child(label(name.to_owned(), 12.5, if on { 600.0 } else { 450.0 }, t.text))),
+                .label(theme.name.to_owned())
+                .help(theme.source)
+                .focusable(true)
+                .touch(t)
+                .on_press(move |s: &mut State| choose_theme(s, id))
+                .child(preview(id, mode))
+                .child(swatches(id, window_dark))
+                .child(name),
         );
     }
     const RAIL_LIVE: &str = "Show running and waiting cards in the hidden sidebar";
@@ -631,32 +675,51 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         .w_full()
         .gap(14.0)
         .child(heading("Appearance", "", t))
-        .child(panel("appearance-theme", t).child(title_row("Theme", None, t)).child(options))
+        .child(
+            panel("appearance-theme", t)
+                .child(title_row("Theme", Some(modes), t))
+                .child(note("Ports of popular open source editor themes, each with a light and a dark variant. System follows your Mac.", t))
+                .child(grid),
+        )
         .child(rail)
 }
 
-/// A small drawing of the window in a palette; System is split down the middle.
-fn preview(theme: Theme) -> El {
+/// The colors theme `id` paints with, in the variant the window shows now.
+fn swatches(id: &str, dark: bool) -> El {
+    let p = theme::tokens(id, dark);
+    let dot = |c: rune::color::Color| el().w(10.0).h(10.0).radius(5.0).fill(c).border(1.0, p.text.alpha(0.18));
+    let chip = row().px(2.0).gap(2.0).child(dot(p.bg)).child(dot(p.raised)).child(dot(p.text));
+    let colors = [p.brand, p.running, p.succeeded, p.gated, p.failed].into_iter().fold(row().gap(4.0), |r, c| r.child(dot(c)));
+    row().w_full().px(2.0).gap(8.0).center_y().child(chip).child(spacer()).child(colors)
+}
+
+/// A small drawing of the window in theme `id`; System is split down the middle.
+fn preview(id: &str, mode: Mode) -> El {
     let half = |dark: bool| {
-        let p = theme::tokens(dark);
-        let nav = col().w(26.0).h_full().padding(5.0).gap(4.0).fill(p.panel);
-        let nav = (0..3).fold(nav, |n, _| n.child(el().w_full().h(4.0).radius(2.0).fill(p.line)));
-        let board = row()
-            .grow(1.0)
-            .h_full()
-            .padding(6.0)
-            .gap(5.0)
-            .fill(p.bg);
-        let board = (0..3).fold(board, |b, i| {
-            b.child(col().grow(1.0).gap(4.0).child(el().w_full().h(18.0).radius(3.0).fill(p.raised).border(1.0, p.line)).child(el().w_full().h(10.0 + 4.0 * i as f32).radius(3.0).fill(p.raised)))
+        let p = theme::tokens(id, dark);
+        let nav = col().w(26.0).h_full().padding(5.0).gap(4.0).fill(p.panel).child(el().w_full().h(4.0).radius(2.0).fill(p.brand));
+        let nav = (0..2).fold(nav, |n, _| n.child(el().w_full().h(4.0).radius(2.0).fill(p.line)));
+        let board = row().grow(1.0).h_full().padding(6.0).gap(5.0).fill(p.bg);
+        let board = [p.running, p.succeeded, p.gated].into_iter().enumerate().fold(board, |b, (i, status)| {
+            let card = col()
+                .w_full()
+                .h(18.0)
+                .padding(4.0)
+                .gap(3.0)
+                .radius(3.0)
+                .fill(p.raised)
+                .border(1.0, p.line)
+                .child(el().w(14.0).h(3.0).radius(1.5).fill(p.text.alpha(0.7)))
+                .child(el().w(6.0).h(3.0).radius(1.5).fill(status));
+            b.child(col().grow(1.0).gap(4.0).child(card).child(el().w_full().h(10.0 + 4.0 * i as f32).radius(3.0).fill(p.raised)))
         });
         row().grow(1.0).h_full().child(nav).child(board)
     };
     let frame = row().w_full().h(72.0).radius(6.0).clip_rounded(6.0);
-    match theme {
-        Theme::System => frame.child(half(true)).child(half(false)),
-        Theme::Dark => frame.child(half(true)),
-        Theme::Light => frame.child(half(false)),
+    match mode {
+        Mode::System => frame.child(half(true)).child(half(false)),
+        Mode::Dark => frame.child(half(true)),
+        Mode::Light => frame.child(half(false)),
     }
 }
 
@@ -687,6 +750,7 @@ const SCENES: &[Scene] = &[
     ("settings/machines-add", fixtures::machines_add),
     ("settings/machines-add-direct", fixtures::machines_add_direct),
     ("settings/appearance", fixtures::appearance),
+    ("settings/appearance-light", fixtures::appearance_light),
     ("settings/shortcuts", fixtures::shortcuts),
     ("settings/loading", fixtures::loading),
     ("settings/failed", fixtures::failed),

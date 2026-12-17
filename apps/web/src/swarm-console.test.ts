@@ -2120,8 +2120,8 @@ test("a worker capacity failure explains that the worker never started and offer
   assert.doesNotMatch(html, /Start this task over in a new sandbox/);
 });
 
-/** A planner's later runs drop boot steps, except while still coming up. */
-test("a planner run after the first is drawn without its boot steps", () => {
+/** Boot steps show only as a status line while a run is still coming up. */
+test("a planner run is drawn without its boot steps once its agent spoke", () => {
   const events = [
     { type: "message", role: "system", text: "Starting sandbox.", progress: true },
     { type: "message", role: "system", text: "Agent started.", progress: true },
@@ -2129,8 +2129,9 @@ test("a planner run after the first is drawn without its boot steps", () => {
   ] as RecordedRunEvent[];
   const render = (props: { continues?: boolean; running?: boolean; events?: RecordedRunEvent[] }) =>
     renderToStaticMarkup(createElement("div", null, createElement(RunConversationRows, { runId: "run-2", agentName: "Planner", events, ...props })));
-  assert.match(render({}), /Agent started\./, "the first run shows how it started");
-  assert.doesNotMatch(render({ continues: true }), /Starting sandbox|Agent started/);
+  assert.doesNotMatch(render({}), /Starting|Agent started|Thinking/);
+  assert.doesNotMatch(render({ continues: true }), /Starting|Agent started|Thinking/);
   assert.match(render({ continues: true }), /Two leaves landed\./);
-  assert.match(render({ continues: true, running: true, events: events.slice(0, 1) }), /Starting sandbox\./);
+  assert.match(render({ continues: true, running: true, events: events.slice(0, 1) }), /Starting…/);
+  assert.match(render({ running: true, events: events.slice(0, 2) }), /Thinking…/);
 });
