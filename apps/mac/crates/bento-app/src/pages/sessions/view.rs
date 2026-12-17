@@ -58,6 +58,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
     match (&p.list, pane) {
         // A narrow window gives the open conversation the whole pane; closing it brings the list.
+        // An empty list still leads to the archive, under the composer.
+        (List::Ready(_), Some(pane)) if alone && p.archived_count.is_some_and(|n| n > 0) => col()
+            .key("sessions")
+            .w_full()
+            .h_full()
+            .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(pane))
+            .child(archived_footer(p.archived_count, t)),
         (List::Ready(_), Some(pane)) if alone || s.narrow() => pane,
         (List::Ready(rows), None) if rows.is_empty() => centered("sessions", note("Loading sessions.", t)),
         (List::Ready(rows), None) => col()
@@ -97,7 +104,36 @@ fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
     let now = now_unix();
     let open = s.sessions.open.as_ref().map(|o| o.feature.as_str());
     let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0), |c, r| c.child(list_row(r, open, false, now, t, None)));
-    col().key("session-list-scroll").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items)
+    let scroll = col().key("session-list-scroll").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items);
+    col().w_full().h_full().min_h(0.0).child(scroll).child(archived_footer(s.sessions.archived_count, t))
+}
+
+/// The way into the Archived view, pinned under the list whatever it scrolls to.
+fn archived_footer(count: Option<u64>, t: &Tokens) -> El {
+    let mut r = row()
+        .key("archived-footer")
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+        .role("button")
+        .label(match count {
+            Some(n) => format!("Archived, {n}"),
+            None => "Archived".to_owned(),
+        })
+        .focusable(true)
+        .pressable(t)
+        .hover_fill(t.text.alpha(0.04))
+        .on_press(|s: &mut State| super::toggle_archive(s))
+        .child(rune::icon(&icons::ARCHIVE, 15.0).color(t.dim))
+        .child(label("Archived".to_owned(), 13.0, 500.0, t.dim))
+        .child(spacer());
+    if let Some(n) = count {
+        r = r.child(label(n.to_string(), 12.0, 500.0, t.faint).key("archived-count"));
+    }
+    r
 }
 
 fn archive_list(s: &State, a: &Archive, t: &Tokens, k: &Kit) -> El {
@@ -693,17 +729,12 @@ fn show_file(s: &mut State, path: &str, tx: &mut Tx) {
     }
 }
 
-pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit) -> Option<El> {
+pub fn toolbar(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit) -> Option<El> {
     s.project.as_ref()?;
     let p = &s.sessions;
-    let archived = icons::button(&icons::ARCHIVE, if p.archive.is_some() { "Back to sessions" } else { "Archived" })
-        .on_press(|s: &mut State| super::toggle_archive(s))
-        .build(k)
-        .key("show-archive");
-    let mut bar = row().gap(8.0).center_y().child(archived);
-    if p.compose.is_none() && !p.alone() {
-        let open: fn(&mut State, &mut Tx) = |s, _| super::compose(s);
-        bar = bar.child(icons::key(&icons::PLUS, "New session", metal::KEY, t, Some(open)).key("new-session"));
+    if p.compose.is_some() || p.alone() {
+        return None;
     }
-    Some(bar)
+    let open: fn(&mut State, &mut Tx) = |s, _| super::compose(s);
+    Some(icons::key(&icons::PLUS, "New session", metal::KEY, t, Some(open)).key("new-session"))
 }

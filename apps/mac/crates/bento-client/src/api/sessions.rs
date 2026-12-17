@@ -53,9 +53,13 @@ pub struct ProjectSession {
     pub latest_run: SessionRun,
 }
 
-#[derive(Deserialize)]
-struct Sessions {
-    sessions: Vec<ProjectSession>,
+/// The Sessions list, and how many conversations are archived out of it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionList {
+    pub sessions: Vec<ProjectSession>,
+    #[serde(default)]
+    pub archived_count: u64,
 }
 
 /// The body of `POST /api/projects/:id/sessions`.
@@ -111,8 +115,8 @@ pub struct FeatureChanges {
 
 impl Client {
     /// Every conversation in the project, newest activity first.
-    pub fn list_sessions(&self, project_id: &str) -> Result<Vec<ProjectSession>> {
-        Ok(self.get::<Sessions>(&format!("/api/projects/{}/sessions", encode(project_id)))?.sessions)
+    pub fn list_sessions(&self, project_id: &str) -> Result<SessionList> {
+        self.get(&format!("/api/projects/{}/sessions", encode(project_id)))
     }
 
     /// Archived conversations whose title contains `query`, any case; every one when it is empty.
@@ -121,7 +125,7 @@ impl Client {
         if !query.is_empty() {
             path.push_str(&format!("&q={}", encode(query)));
         }
-        Ok(self.get::<Sessions>(&path)?.sessions)
+        Ok(self.get::<SessionList>(&path)?.sessions)
     }
 
     /// Takes a conversation out of the Sessions list. Refused while its agent is working.
@@ -154,7 +158,8 @@ mod tests {
             "latestRun": {"id": "r", "status": "running", "agentProfileId": "a", "queuedAt": "2026-11-27T10:00:00.000Z",
                 "startedAt": null, "endedAt": null, "costUsd": null, "agentName": null}
         }]});
-        let s: Sessions = serde_json::from_value(body).unwrap();
+        let s: SessionList = serde_json::from_value(body).unwrap();
+        assert_eq!(s.archived_count, 0, "an older server sends no count");
         let s = &s.sessions[0];
         assert_eq!(s.total_cost_usd, Some(0.42));
         assert_eq!(s.latest_run.status, RunStatus::Running);

@@ -17,7 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bento_client::{
     AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, InterruptResult, MessageResult, MessageRole, NewSession,
-    ProjectSession, Published, RunStatus, RunUpdate, StartedSession,
+    ProjectSession, Published, RunStatus, RunUpdate, SessionList, StartedSession,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::DiffState;
@@ -229,6 +229,8 @@ pub struct PageState {
     pub list: List,
     /// Some while the list shows archived conversations instead.
     pub archive: Option<Archive>,
+    /// Archived conversations, for the footer; None until the list has loaded.
+    pub archived_count: Option<u64>,
     list_loading: bool,
     list_dirty: bool,
     /// What the board last said about every card's run, so a change refreshes the list.
@@ -244,6 +246,7 @@ impl Default for PageState {
             project: None,
             list: List::Loading,
             archive: None,
+            archived_count: None,
             list_loading: false,
             list_dirty: false,
             board_seen: 0,
@@ -269,7 +272,7 @@ impl PageState {
 }
 
 pub enum Msg {
-    Listed { project: String, result: Result<Vec<ProjectSession>, String> },
+    Listed { project: String, result: Result<SessionList, String> },
     Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation, Vec<AgentProfile>), bento_client::Error> },
     Changes { feature: String, result: Result<FeatureChanges, String> },
     Run { run: String, update: RunUpdate },
@@ -359,6 +362,9 @@ pub fn set_archived(s: &mut State, feature: &str, archived: bool) {
     let from = if archived { Some(&mut p.list) } else { p.archive.as_mut().map(|a| &mut a.list) };
     if let Some(List::Ready(rows)) = from {
         rows.retain(|r| r.feature_id != feature);
+    }
+    if let Some(n) = p.archived_count.as_mut() {
+        *n = if archived { *n + 1 } else { n.saturating_sub(1) };
     }
     if archived && p.open.as_ref().is_some_and(|o| o.feature == feature) {
         close(s);
@@ -543,8 +549,9 @@ pub fn apply(s: &mut State, m: Msg) {
             let p = &mut page!(s);
             p.list_loading = false;
             match result {
-                Ok(rows) => {
-                    p.list = List::Ready(rows);
+                Ok(listed) => {
+                    p.list = List::Ready(listed.sessions);
+                    p.archived_count = Some(listed.archived_count);
                     if p.alone() && p.compose.is_none() {
                         p.compose = Some(Compose::new(None));
                     }

@@ -136,6 +136,7 @@ fn base(s: &mut State) {
     s.screen = Screen::Sessions;
     s.sessions.project = s.project.clone();
     s.sessions.list = List::Ready(sessions());
+    s.sessions.archived_count = Some(3);
 }
 
 fn archived() -> Vec<ProjectSession> {
@@ -157,6 +158,12 @@ fn archive_view(s: &mut State, query: &str) {
 }
 
 pub const SCENES: &[Scene] = &[
+    ("sessions/archived-footer", base),
+    ("sessions/archived-footer-empty", |s| {
+        base(s);
+        s.sessions.list = List::Ready(Vec::new());
+        s.sessions.compose = Some(Compose::new(None));
+    }),
     ("sessions/archive-header", |s| {
         base(s);
         open(s, "succeeded", false);

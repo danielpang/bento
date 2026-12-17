@@ -517,6 +517,9 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   const archived = await app.request(`/api/features/${first.featureId}/archive`, { method: "POST" });
   assert.equal(archived.status, 200, await archived.clone().text());
   assert.deepEqual(await sessionIds(), [second.featureId], "an archived session leaves the list");
+  const archivedCount = async () =>
+    (await json<{ archivedCount: number }>(await app.request(`/api/projects/${project.id}/sessions`))).archivedCount;
+  assert.equal(await archivedCount(), 1);
   assert.deepEqual(await sessionIds("?archived=true"), [first.featureId]);
   assert.deepEqual(await sessionIds("?archived=true&q=LOGIN%20flow"), [first.featureId], "search is by title, any case");
   assert.deepEqual(await sessionIds("?archived=true&q=logout"), []);
@@ -525,6 +528,7 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.equal(restored.status, 200);
   assert.deepEqual(new Set(await sessionIds()), new Set([first.featureId, second.featureId]));
   assert.deepEqual(await sessionIds("?archived=true"), []);
+  assert.equal(await archivedCount(), 0);
 
   const refused = await app.request(`/api/projects/${project.id}/sessions`, {
     method: "POST",
