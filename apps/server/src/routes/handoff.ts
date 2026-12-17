@@ -352,7 +352,7 @@ async function unlockSession(db: Db, session: SessionRow, handoffId: string): Pr
 
 function localOnly(ctx: AppContext): MiddlewareHandler {
   return async (c, next) => {
-    if (ctx.env.BENTO_MODE !== "local") return c.json({ error: "not found" }, 404);
+    if (ctx.env.BENTO_MODE !== "local" || !(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
     await next();
   };
 }

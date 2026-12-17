@@ -50,6 +50,7 @@ async function makeServer(name: string, repo: string): Promise<Server> {
   const dataDir = await mkdtemp(path.join(tmpdir(), `bento-handoff-${name}-`));
   const env = loadEnv({
     BENTO_MODE: "local",
+    BENTO_BETA_FEATURES: "true",
     DATABASE_URL: url,
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
