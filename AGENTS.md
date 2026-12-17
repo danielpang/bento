@@ -1642,6 +1642,44 @@ answer in time, is the provider's failure: a retryable 502
 (`x-should-retry`), no stamp, and billed like any provider outage.
 Login tokens, Cursor, custom providers and Ollama keep their own paths.
 
+## A local server off loopback needs its token, and the remote is just bento serve
+
+Local mode has no sign in: whoever reaches the port is the owner. So a
+remote machine is not a new daemon but `bento serve --remote`, which is
+local mode with `BENTO_REMOTE_ACCESS` on, and with it every request
+under `/api`, the streams included, carries `Authorization: Bearer
+bnt_...` (`middleware/remote-access.ts`, 401 with code `REMOTE_TOKEN`).
+The token's sha256 is the only copy on disk (`remote-access.json`,
+0600), compared with `timingSafeEqual`, and re-read when the file
+changes so `bento remote token --rotate` takes effect without a
+restart. `remote-local.key`, written at each boot, lets `bento remote
+status` on the machine itself ask without the token. The exempt list is
+short on purpose: health, webhooks, the grant routes (model proxy, MCP
+gateway, project tools) and the MCP endpoint, each of which
+authenticates on its own; a new route is guarded by default, and a new
+exemption needs that same reason. The folder picker is closed with
+remote access on, because a tunnel makes every request look local.
+
+Two refusals at boot back this up: remote access in multi mode (which
+has real sign in), and a local server bound off loopback without
+remote access. `BENTO_PUBLISHED_TO_LOOPBACK` is for a container whose
+port is published to the host's loopback (docker-compose) and nothing
+else.
+
+SSH is the transport. The Mac app (`tunnel.rs`) runs `ssh -N -L` with
+BatchMode and `--` before the host, so it never prompts and a target
+can never be read as an option; it gives up only on a changed host key
+or refused keys. A `bento://host:port#token` connection string is plain
+http, so the app and the CLI refuse one with a public address and say
+to use SSH. Do not widen either check to make a setup work: add TLS
+first. Tokens live in the Keychain (`keychain.rs`, through `security
+-i` on stdin so a token is never in argv), never in `machines.json`.
+Everything a conversation opened from another machine does goes
+through that machine's client (`sessions::client`), questions
+included; a new action on an open session must use it rather than
+`s.conn`, or it acts on this Mac's server with another server's ids.
+The feature is beta, and the guide is `docs/remote-machines.md`.
+
 ## Only large features go behind beta features
 
 A large feature, one on the scale of Bento Swarm, goes behind beta
