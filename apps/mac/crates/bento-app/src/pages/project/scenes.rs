@@ -155,6 +155,7 @@ fn open_thread(s: &mut State) {
         run_status: Some(RunStatus::Running),
         pr: None,
         stageless: true,
+        held: false,
     };
     if let Some(lane) = s.lanes.first_mut() {
         lane.cards.push(card);

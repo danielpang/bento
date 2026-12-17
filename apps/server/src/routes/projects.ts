@@ -946,6 +946,13 @@ export function projectRoutes(ctx: AppContext) {
           }|${outputByFeature.get(f.id) || "-"}|${f.title}`,
         );
       }
+      // A live agent held between turns is waiting for a message, not working.
+      for (const f of featureRows) {
+        const lastRun = runRows.find((r) => r.featureId === f.id);
+        if (lastRun && ["starting", "running"].includes(lastRun.status) && ctx.bus.runTurn(lastRun.id) === "waiting") {
+          lines.push(`waiting|${f.id}`);
+        }
+      }
       return c.text(lines.join("\n"));
     })
     /** Spend by card, stage and agent. As isSpendRun(): finished work, never a judge. */

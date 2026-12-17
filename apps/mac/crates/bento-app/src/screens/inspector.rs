@@ -28,12 +28,16 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
-    let (material, flow) = metal_of(c.status);
+    // The open drawer hears each turn; the board's word stands in until its detail loads.
+    let open = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
+    let held = c.status == Status::Running && if open { s.card.held() } else { c.held };
+    let (material, flow) = if held { metal_of(Status::Idle) } else { metal_of(c.status) };
     // A stageless session's chip already says where it is, so no lane line.
     let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
     let asks = s.card.asks(c);
+    let word = if held && !asks { HELD } else { crate::screens::board::pill_word(c.status, c.run_status.is_some(), asks) };
     let mut place = row().gap(8.0).center_y().child(pill(
-        crate::screens::board::pill_word(c.status, c.run_status.is_some(), asks),
+        word,
         status_color(if asks { crate::model::Status::Gated } else { c.status }, t),
         t,
     ));
@@ -75,6 +79,9 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     }
     pane
 }
+
+/// A held agent's state, in the thread list's words.
+pub const HELD: &str = "Waiting for a message";
 
 /// Lines of a description shown before it is opened.
 const DESCRIPTION_LINES: usize = 3;

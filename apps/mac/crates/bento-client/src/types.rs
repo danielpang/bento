@@ -428,13 +428,20 @@ pub struct CardRun {
     pub cost_usd: Option<f64>,
     /// The agent's latest line, for a card starting, running or just failed.
     pub output: Option<String>,
+    /// A live agent held between turns: its run is active, but it waits for a message.
+    pub waiting: bool,
 }
 
 /// Parses `GET /api/projects/:id/board/plain` into the newest run per card.
 pub fn parse_board_plain(text: &str) -> HashMap<String, CardRun> {
     let dash = |s: &str| (s != "-" && !s.is_empty()).then(|| s.to_owned());
     let mut out = HashMap::new();
+    let mut waiting = Vec::new();
     for line in text.lines() {
+        if let Some(id) = line.strip_prefix("waiting|") {
+            waiting.push(id.to_owned());
+            continue;
+        }
         // feature|id|stage|status|runStatus|runId|cost|output|title (title may hold pipes)
         let parts: Vec<&str> = line.splitn(9, '|').collect();
         if parts.len() < 8 || parts[0] != "feature" || parts[1].is_empty() {
@@ -448,8 +455,14 @@ pub fn parse_board_plain(text: &str) -> HashMap<String, CardRun> {
                 status: RunStatus::parse(&status),
                 cost_usd: dash(parts[6]).and_then(|c| c.parse().ok()),
                 output: dash(parts[7]),
+                waiting: false,
             },
         );
+    }
+    for id in waiting {
+        if let Some(run) = out.get_mut(&id) {
+            run.waiting = run.status.is_active();
+        }
     }
     out
 }
@@ -929,12 +942,16 @@ mod tests {
         let text = "stage|44866512|0|Engineering requirements\n\
             feature|d65bccc0|8c609a6c|gated|failed|b267ea2b|-|No ANTHROPIC_API_KEY is configured|First card\n\
             feature|aaaa|-|backlog|-|-|-|-|Untouched | with a pipe\n\
-            feature|bbbb|s|active|running|r2|1.25|-|Working";
+            feature|bbbb|s|active|running|r2|1.25|-|Working\n\
+            waiting|bbbb\n\
+            waiting|d65bccc0";
         let runs = parse_board_plain(text);
+        assert!(runs["bbbb"].waiting, "a held agent's card says it waits");
+        assert!(!runs["d65bccc0"].waiting, "only an active run can be waiting");
         assert_eq!(runs.len(), 2);
         assert_eq!(
             runs["d65bccc0"],
-            CardRun { run_id: Some("b267ea2b".into()), status: RunStatus::Failed, cost_usd: None, output: Some("No ANTHROPIC_API_KEY is configured".into()) }
+            CardRun { run_id: Some("b267ea2b".into()), status: RunStatus::Failed, cost_usd: None, output: Some("No ANTHROPIC_API_KEY is configured".into()), waiting: false }
         );
         assert_eq!(runs["bbbb"].cost_usd, Some(1.25));
         assert!(!runs.contains_key("aaaa"));
