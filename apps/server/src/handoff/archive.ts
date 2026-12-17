@@ -9,6 +9,8 @@ import { z } from "zod";
  */
 export const HANDOFF_MAGIC = "BENTO-HANDOFF\n";
 export const HANDOFF_FORMAT = 1;
+/** A workstream: a project chat, its coordinator card and its threads. A server that reads only cards refuses it by format. */
+export const WORKSTREAM_FORMAT = 2;
 
 export const LIMITS = {
   header: 2048,
@@ -18,6 +20,7 @@ export const LIMITS = {
   artifact: 128 * 1024 * 1024,
   session: 256 * 1024 * 1024,
   entries: 10_000,
+  file: 16 * 1024 * 1024,
   text: 4 * 1024 * 1024,
 } as const;
 
@@ -40,6 +43,7 @@ export const entryHeader = z.discriminatedUnion("name", [
   z.object({ name: z.literal("bundle"), repository: repoName, size: z.number().int().min(1).max(LIMITS.bundle) }).strict(),
   z.object({ name: z.literal("artifact"), id: uuid, size: z.number().int().min(0).max(LIMITS.artifact) }).strict(),
   z.object({ name: z.literal("session"), sessionId: z.string().regex(SESSION_ID), size: z.number().int().min(1).max(LIMITS.session) }).strict(),
+  z.object({ name: z.literal("file"), id: uuid, size: z.number().int().min(0).max(LIMITS.file) }).strict(),
   z.object({ name: z.literal("end") }).strict(),
 ]);
 export type EntryHeader = z.infer<typeof entryHeader>;
@@ -295,12 +299,36 @@ export class HandoffRefused extends Error {
  * stage or agent the manifest lists.
  */
 export function validateArchive(m: Manifest, r: HandoffRows): void {
-  const card = m.featureId;
-  if (r.feature.id !== card) throw new HandoffRefused("The archive's card does not match its manifest.");
-  const runIds = new Set(r.runs.map((run) => run.id));
-  if (runIds.size !== r.runs.length) throw new HandoffRefused("The archive repeats a run.");
+  if (r.feature.id !== m.featureId) throw new HandoffRefused("The archive's card does not match its manifest.");
   const stageIds = new Set(m.stages.map((s) => s.id));
   const profileIds = new Set(m.profiles.map((p) => p.id));
+  validateCardRows(m.featureId, r, stageIds, profileIds);
+  const artifactIds = new Set(m.artifacts);
+  for (const artifact of r.artifacts) {
+    if (artifact.stored !== artifactIds.has(artifact.id)) throw new HandoffRefused("An artifact's bytes do not match the manifest.");
+  }
+  if (artifactIds.size !== r.artifacts.filter((a) => a.stored).length) throw new HandoffRefused("The manifest lists an artifact the archive does not hold.");
+  const sessions = new Set(r.runs.map((run) => run.cliSessionId).filter(Boolean));
+  for (const session of m.sessions) {
+    if (!sessions.has(session.sessionId)) throw new HandoffRefused("The manifest lists a session no run of the card used.");
+  }
+  const names = new Set<string>();
+  for (const repo of m.repositories) {
+    if (names.has(repo.name)) throw new HandoffRefused("The manifest repeats a repository.");
+    names.add(repo.name);
+    if (repo.branch !== r.feature.branchName) throw new HandoffRefused("A repository's branch is not the card's.");
+  }
+}
+
+/** One card's rows: everything belongs to it, and every reference points inside the archive or at what the manifest lists. */
+function validateCardRows(
+  card: string,
+  r: Omit<HandoffRows, "feature"> & { feature: { currentStageId: string | null } },
+  stageIds: Set<string>,
+  profileIds: Set<string>,
+): Set<string> {
+  const runIds = new Set(r.runs.map((run) => run.id));
+  if (runIds.size !== r.runs.length) throw new HandoffRefused("The archive repeats a run.");
   const foreign = (what: string) => {
     throw new HandoffRefused(`The archive holds ${what} of another card.`);
   };
@@ -324,13 +352,10 @@ export function validateArchive(m: Manifest, r: HandoffRows): void {
     if (message.runId && !runIds.has(message.runId)) foreign("a message");
   }
   for (const question of r.questions) if (!runIds.has(question.runId)) foreign("a question");
-  const artifactIds = new Set(m.artifacts);
   for (const artifact of r.artifacts) {
     if (artifact.featureId !== card || !runIds.has(artifact.runId)) foreign("an artifact");
-    if (artifact.stored !== artifactIds.has(artifact.id)) throw new HandoffRefused("An artifact's bytes do not match the manifest.");
     if (!artifact.stored && artifact.content === null) throw new HandoffRefused("An artifact has neither text nor bytes.");
   }
-  if (artifactIds.size !== r.artifacts.filter((a) => a.stored).length) throw new HandoffRefused("The manifest lists an artifact the archive does not hold.");
   for (const event of r.featureEvents) {
     if (event.featureId !== card) foreign("a history entry");
     if (event.runId && !runIds.has(event.runId)) foreign("a history entry");
@@ -346,15 +371,195 @@ export function validateArchive(m: Manifest, r: HandoffRows): void {
     if (check.featureId !== card) foreign("a gate check");
     if (!stageIds.has(check.stageId)) throw new HandoffRefused("A gate check names a stage the manifest does not list.");
   }
-  const sessions = new Set(r.runs.map((run) => run.cliSessionId).filter(Boolean));
+  return runIds;
+}
+
+const workBranch = z
+  .object({
+    featureId: uuid,
+    branch: branchName,
+    head: sha,
+    /** Head plus the card's uncommitted and untracked files, under the card's own work ref. */
+    work: sha,
+    dirtyFiles: z.number().int().min(0).max(10_000_000),
+  })
+  .strict();
+
+export const workstreamRepository = z
+  .object({
+    name: repoName,
+    key: z.string().min(1).max(500),
+    /** The bundle's prerequisites; empty when it carries the whole history. */
+    bases: z.array(sha).max(500),
+    branches: z.array(workBranch).max(500),
+  })
+  .strict();
+
+export const workstreamManifest = z
+  .object({
+    format: z.literal(WORKSTREAM_FORMAT),
+    kind: z.literal("workstream"),
+    handoffId: uuid,
+    /** The `project_sessions` row. */
+    sessionId: uuid,
+    /** The coordinator's card. */
+    featureId: uuid,
+    /** Every card that travels, the coordinator's first. */
+    cards: z.array(uuid).min(1).max(500),
+    createdAt: z.string().datetime(),
+    source: manifest.shape.source,
+    repositories: z.array(workstreamRepository).max(50),
+    profiles: z.array(manifestProfile).max(200),
+    stages: manifest.shape.stages,
+    sessions: z
+      .array(z.object({ featureId: uuid, sessionId: z.string().regex(SESSION_ID), cli: z.string().max(40), cwd: z.string().max(4096) }).strict())
+      .max(1000),
+    artifacts: z.array(uuid).max(20_000),
+    /** The project's reference files, copied where the destination lacks one of the name. */
+    files: z
+      .array(
+        z
+          .object({
+            id: uuid,
+            name: z.string().min(1).max(180).regex(/^[\p{L}\p{N}._-]+$/u).refine((n) => !n.startsWith(".")),
+            mime: z.string().max(100),
+            size: z.number().int().min(0).max(LIMITS.file),
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+export type WorkstreamManifest = z.infer<typeof workstreamManifest>;
+
+/** What a thread had already told its coordinator. The turn is named by run and line, since the event ids are each server's own. */
+const coordinatorToldRow = z
+  .object({
+    event: z.object({ runId: uuid, seq: z.number().int().min(0) }).strict().nullable(),
+    runId: uuid.optional(),
+    questionId: uuid.optional(),
+  })
+  .strict();
+
+export const workstreamCardRows = rows.extend({
+  feature: featureRow.extend({
+    kind: z.enum(["card", "coordinator"]),
+    /** Started by the coordinator: a thread. */
+    thread: z.boolean(),
+    projectSessionId: uuid.nullable(),
+    coordinatorTold: coordinatorToldRow,
+  }),
+  messages: z.array(messageRow.extend({ sourceFeatureId: uuid.nullable() })).max(100_000),
+});
+export type WorkstreamCardRows = z.infer<typeof workstreamCardRows>;
+
+export const workstreamRows = z
+  .object({
+    session: z
+      .object({
+        id: uuid,
+        featureId: uuid,
+        coordinatorProfileId: uuid.nullable(),
+        unattendedTurns: z.number().int().min(0).max(1_000_000),
+        sessionSince: nullableDate,
+        summary: text(64_000).nullable(),
+        summaryAt: nullableDate,
+        createdAt: date,
+        updatedAt: date,
+      })
+      .strict(),
+    /** The project's shared context, used only where the destination has none of its own. */
+    project: z
+      .object({
+        goal: text(16_000).nullable(),
+        links: z.array(z.object({ title: text(200), url: text(2000).refine((u) => /^https?:\/\//i.test(u)) }).strict()).max(100),
+        instructions: text(32_000).nullable(),
+        memory: text(48_000).nullable(),
+        threadProfileId: uuid.nullable(),
+        maxThreads: z.number().int().min(1).max(100),
+      })
+      .strict(),
+    cards: z.array(workstreamCardRows).min(1).max(500),
+  })
+  .strict();
+export type WorkstreamRows = z.infer<typeof workstreamRows>;
+
+/**
+ * Everything belongs to the one workstream the manifest names: its chat, its
+ * coordinator card, and threads of that chat. References stay inside the
+ * archive or point at what the manifest lists.
+ */
+export function validateWorkstream(m: WorkstreamManifest, r: WorkstreamRows): void {
+  if (r.session.id !== m.sessionId || r.session.featureId !== m.featureId) throw new HandoffRefused("The archive's chat does not match its manifest.");
+  if (m.cards[0] !== m.featureId) throw new HandoffRefused("The manifest does not start with the chat's card.");
+  const cardIds = new Set(m.cards);
+  if (cardIds.size !== m.cards.length || r.cards.length !== m.cards.length) throw new HandoffRefused("The archive's cards do not match its manifest.");
+  const stageIds = new Set(m.stages.map((s) => s.id));
+  const profileIds = new Set(m.profiles.map((p) => p.id));
+  for (const id of [r.session.coordinatorProfileId, r.project.threadProfileId]) {
+    if (id && !profileIds.has(id)) throw new HandoffRefused("The chat names an agent the manifest does not list.");
+  }
+  const allRuns = new Set<string>();
+  const byCard = new Map<string, WorkstreamCardRows>();
+  for (const card of r.cards) {
+    const f = card.feature;
+    if (!cardIds.has(f.id) || byCard.has(f.id)) throw new HandoffRefused("The archive holds a card its manifest does not list.");
+    byCard.set(f.id, card);
+    const coordinator = f.id === m.featureId;
+    if (coordinator !== (f.kind === "coordinator")) throw new HandoffRefused("The archive's chat card is not the one its manifest names.");
+    if (coordinator ? f.projectSessionId !== null || f.thread : f.projectSessionId !== m.sessionId || !f.standalone) {
+      throw new HandoffRefused("The archive holds a card of another workstream.");
+    }
+    if (f.parentId !== null) throw new HandoffRefused("A card of a workstream names a parent card.");
+    const runIds = validateCardRows(f.id, card, stageIds, profileIds);
+    for (const id of runIds) {
+      if (allRuns.has(id)) throw new HandoffRefused("The archive repeats a run.");
+      allRuns.add(id);
+    }
+    for (const message of card.messages) {
+      if (message.sourceFeatureId && !cardIds.has(message.sourceFeatureId)) throw new HandoffRefused("A message names a card of another workstream.");
+    }
+    const told = f.coordinatorTold;
+    if (told.event && !card.runEvents.some((e) => e.runId === told.event!.runId && e.seq === told.event!.seq)) {
+      throw new HandoffRefused("A thread's report names a line it does not hold.");
+    }
+    if (told.runId && !runIds.has(told.runId)) throw new HandoffRefused("A thread's report names a run it does not hold.");
+    if (told.questionId && !card.questions.some((q) => q.id === told.questionId)) throw new HandoffRefused("A thread's report names a question it does not hold.");
+  }
+  const artifactIds = new Set(m.artifacts);
+  const stored = r.cards.flatMap((c) => c.artifacts.filter((a) => a.stored));
+  for (const card of r.cards) {
+    for (const artifact of card.artifacts) {
+      if (artifact.stored !== artifactIds.has(artifact.id)) throw new HandoffRefused("An artifact's bytes do not match the manifest.");
+    }
+  }
+  if (artifactIds.size !== stored.length || artifactIds.size !== m.artifacts.length) throw new HandoffRefused("The manifest lists an artifact the archive does not hold.");
   for (const session of m.sessions) {
-    if (!sessions.has(session.sessionId)) throw new HandoffRefused("The manifest lists a session no run of the card used.");
+    const card = byCard.get(session.featureId);
+    if (!card || !card.runs.some((run) => run.cliSessionId === session.sessionId)) throw new HandoffRefused("The manifest lists a session no run of its card used.");
+  }
+  if (new Set(m.sessions.map((s) => s.sessionId)).size !== m.sessions.length) throw new HandoffRefused("The manifest repeats a session.");
+  if (new Set(m.files.map((f) => f.id)).size !== m.files.length || new Set(m.files.map((f) => f.name)).size !== m.files.length) {
+    throw new HandoffRefused("The manifest repeats a project file.");
   }
   const names = new Set<string>();
+  let carried: string | null = null;
   for (const repo of m.repositories) {
     if (names.has(repo.name)) throw new HandoffRefused("The manifest repeats a repository.");
     names.add(repo.name);
-    if (repo.branch !== r.feature.branchName) throw new HandoffRefused("A repository's branch is not the card's.");
+    const seen = new Set<string>();
+    for (const branch of repo.branches) {
+      if (seen.has(branch.featureId)) throw new HandoffRefused("A repository repeats a card.");
+      seen.add(branch.featureId);
+      if (byCard.get(branch.featureId)?.feature.branchName !== branch.branch) throw new HandoffRefused("A repository's branch is not its card's.");
+    }
+    // Every repository carries the same cards, so each card's workspace is whole.
+    const set = [...seen].sort().join(",");
+    if (carried !== null && carried !== set) throw new HandoffRefused("The repositories carry different cards.");
+    carried = set;
+  }
+  if (new Set(m.repositories.flatMap((r) => r.branches.map((b) => b.branch))).size !== (carried ? carried.split(",").length : 0)) {
+    throw new HandoffRefused("Two cards of the archive share a branch.");
   }
 }
 

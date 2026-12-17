@@ -81,8 +81,8 @@ export const AGENT_WORKING = "AGENT_WORKING";
 
 /** Why this card cannot go to another machine, or null. */
 export function cardRefusal(ctx: AppContext, feature: Feature, project: { executor: string }): string | null {
-  if (isCoordinatorCard(feature)) return "A workstream's chat cannot move to another machine yet.";
-  if (feature.coordinatorId || feature.projectSessionId) return "A workstream's thread cannot move to another machine yet.";
+  if (isCoordinatorCard(feature)) return "A workstream's chat moves with its workstream. Move the workstream from the Workstreams page.";
+  if (feature.projectSessionId) return "A workstream's thread moves with its workstream. Move the workstream from the Workstreams page.";
   if (feature.movedTo) return `This card is already on ${feature.movedTo}.`;
   if (project.executor !== "server") return "This project's runs are held for a runner, so its cards cannot move.";
   if (ctx.drivers.default.workspace !== "host") {
@@ -91,7 +91,7 @@ export function cardRefusal(ctx: AppContext, feature: Feature, project: { execut
   return null;
 }
 
-async function keyOf(repo: Repository): Promise<string | null> {
+export async function keyOf(repo: Repository): Promise<string | null> {
   const remote = (await firstRemoteUrl(repo.localPath)) ?? repo.repoUrl;
   return remote ? repositoryKey(remote) : null;
 }
@@ -101,7 +101,7 @@ export function agentCwd(ctx: AppContext, featureId: string, repos: { name: stri
   return repos.length === 1 ? ctx.worktrees.worktreePath(featureId, repos[0]!.name) : ctx.worktrees.workspacePath(featureId);
 }
 
-async function exists(p: string): Promise<boolean> {
+export async function exists(p: string): Promise<boolean> {
   return stat(p).then(
     () => true,
     () => false,
@@ -117,11 +117,11 @@ export function sessionFile(ctx: AppContext, cli: string, sessionId: string, cwd
   return recovery?.hostLogPath ? recovery.hostLogPath(sessionId, cwd, os.homedir()) : null;
 }
 
-async function cardRepositories(ctx: AppContext, projectId: string): Promise<Repository[]> {
+export async function cardRepositories(ctx: AppContext, projectId: string): Promise<Repository[]> {
   return ctx.db.select().from(repositories).where(eq(repositories.projectId, projectId)).orderBy(asc(repositories.position));
 }
 
-async function referencedStages(ctx: AppContext, feature: Feature, runs: { stageId: string | null }[]) {
+export async function referencedStages(ctx: AppContext, feature: Feature, runs: { stageId: string | null }[]) {
   const ids = new Set<string>();
   if (feature.currentStageId) ids.add(feature.currentStageId);
   for (const run of runs) if (run.stageId) ids.add(run.stageId);
@@ -212,7 +212,7 @@ export async function handoffPlan(ctx: AppContext, feature: Feature, project: { 
   };
 }
 
-async function dirtyCount(worktree: string): Promise<number> {
+export async function dirtyCount(worktree: string): Promise<number> {
   const { execFile } = await import("node:child_process");
   return new Promise((resolve) => {
     execFile("git", ["-C", worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all"], { maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
@@ -227,7 +227,8 @@ export async function cardRows(ctx: AppContext, feature: Feature): Promise<Hando
   const runIds = runs.map((r) => r.id);
   const byRun = <T>(load: () => Promise<T[]>) => (runIds.length ? load() : Promise.resolve([] as T[]));
   const [events, messages, questions, artifacts, history, pulls, updates, checks, repos] = await Promise.all([
-    byRun(() => ctx.db.select().from(runEvents).where(inArray(runEvents.runId, runIds)).orderBy(asc(runEvents.runId), asc(runEvents.seq))),
+    // In the order they were written, so the destination numbers them in the same order.
+    byRun(() => ctx.db.select().from(runEvents).where(inArray(runEvents.runId, runIds)).orderBy(asc(runEvents.id))),
     ctx.db.select().from(featureMessages).where(eq(featureMessages.featureId, feature.id)).orderBy(asc(featureMessages.createdAt)),
     byRun(() => ctx.db.select().from(runQuestions).where(inArray(runQuestions.runId, runIds))),
     ctx.db.select().from(runArtifacts).where(eq(runArtifacts.featureId, feature.id)),
@@ -383,7 +384,7 @@ export async function cardRows(ctx: AppContext, feature: Feature): Promise<Hando
   };
 }
 
-type Entry =
+export type Entry =
   | { header: EntryHeader; bytes: Uint8Array }
   | { header: EntryHeader; file: string };
 
@@ -506,27 +507,28 @@ export async function prepareExport(
       ...entries,
       { header: { name: "end" }, bytes: new Uint8Array(0) },
     ];
-    return { manifest, stream: archiveStream(ctx, feature.id, options.handoffId, all, cleanup) };
+    const renew = async () => {
+      await ctx.db
+        .update(features)
+        .set({ movingSince: new Date() })
+        .where(and(eq(features.id, feature.id), eq(features.handoffId, options.handoffId), isNotNull(features.movingSince), isNull(features.movedTo)));
+    };
+    return { manifest, stream: archiveStream(renew, all, cleanup) };
   } catch (err) {
     await cleanup();
     throw err;
   }
 }
 
-function archiveStream(ctx: AppContext, featureId: string, handoffId: string, entries: Entry[], cleanup: () => Promise<void>): ReadableStream<Uint8Array> {
-  const renew = setInterval(() => {
-    void ctx.db
-      .update(features)
-      .set({ movingSince: new Date() })
-      .where(and(eq(features.id, featureId), eq(features.handoffId, handoffId), isNotNull(features.movingSince), isNull(features.movedTo)))
-      .catch(() => {});
-  }, Math.min(60_000, MOVE_LOCK_MS / 4));
-  renew.unref?.();
+/** The archive's bytes, renewing the source's lock while they stream; `cleanup` runs once however it ends. */
+export function archiveStream(renewLock: () => Promise<void>, entries: Entry[], cleanup: () => Promise<void>): ReadableStream<Uint8Array> {
+  const timer = setInterval(() => void renewLock().catch(() => {}), Math.min(60_000, MOVE_LOCK_MS / 4));
+  timer.unref?.();
   let finished = false;
   const finish = async () => {
     if (finished) return;
     finished = true;
-    clearInterval(renew);
+    clearInterval(timer);
     await cleanup();
   };
   async function* chunks(): AsyncGenerator<Uint8Array> {

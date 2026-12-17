@@ -32,6 +32,11 @@ export function handoffRef(handoffId: string): string {
   return `refs/bento/handoff/${handoffId}`;
 }
 
+/** One card's work in a workstream's move. Never beside a card move's ref: git cannot hold a ref and a folder of one name. */
+export function workstreamRef(handoffId: string, featureId: string): string {
+  return `refs/bento/workstream/${handoffId}/${featureId}`;
+}
+
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Bento",
   GIT_AUTHOR_EMAIL: "bento@localhost",
@@ -54,6 +59,10 @@ export interface WorkSnapshot {
  * branch, index and files exactly as they were, whatever fails.
  */
 export async function snapshotWork(worktree: string, handoffId: string): Promise<WorkSnapshot> {
+  return snapshotWorkAt(worktree, handoffRef(handoffId));
+}
+
+export async function snapshotWorkAt(worktree: string, ref: string): Promise<WorkSnapshot> {
   const head = (await git(worktree, ["rev-parse", "HEAD"])).trim();
   const index = path.join(tmpdir(), `bento-handoff-index-${randomUUID()}`);
   try {
@@ -62,7 +71,7 @@ export async function snapshotWork(worktree: string, handoffId: string): Promise
     await git(worktree, ["add", "-A", "--", "."], { env });
     const tree = (await git(worktree, ["write-tree"], { env })).trim();
     const work = (await git(worktree, ["commit-tree", tree, "-p", head, "-m", HANDOFF_WORK_MESSAGE], { env: IDENTITY })).trim();
-    await git(worktree, ["update-ref", handoffRef(handoffId), work]);
+    await git(worktree, ["update-ref", ref, work]);
     const status = await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const dirtyFiles = status.split("\0").filter((entry) => /^.. /.test(entry)).length;
     return { head, work, dirtyFiles };
@@ -72,7 +81,11 @@ export async function snapshotWork(worktree: string, handoffId: string): Promise
 }
 
 export async function dropHandoffRef(repo: string, handoffId: string): Promise<void> {
-  await git(repo, ["update-ref", "-d", handoffRef(handoffId)]).catch(() => {});
+  await dropRef(repo, handoffRef(handoffId));
+}
+
+export async function dropRef(repo: string, ref: string): Promise<void> {
+  await git(repo, ["update-ref", "-d", ref]).catch(() => {});
 }
 
 /** Where the branch left the base branch, or null when the base is not here. */
@@ -100,6 +113,11 @@ export async function createBundle(worktree: string, file: string, branch: strin
   await git(worktree, ["bundle", "create", "-q", file, `refs/heads/${branch}`, handoffRef(handoffId), ...(base ? [`^${base}`] : [])]);
 }
 
+/** Several branches and work refs in one bundle, from the given bases (excluded) or the whole history. */
+export async function createBundleOf(repo: string, file: string, refs: string[], bases: string[]): Promise<void> {
+  await git(repo, ["bundle", "create", "-q", file, ...refs, ...bases.map((b) => `^${b}`)]);
+}
+
 export async function hasCommit(repo: string, sha: string): Promise<boolean> {
   return gitOk(repo, ["cat-file", "-e", `${sha}^{commit}`]);
 }
@@ -124,6 +142,14 @@ export async function isAncestor(repo: string, older: string, newer: string): Pr
  * ref and nothing else, with the work ref at the commit the manifest names.
  */
 export async function verifyBundle(repo: string, file: string, expected: { branch: string; handoffId: string; head: string; work: string }): Promise<void> {
+  await verifyBundleRefs(repo, file, [{ branch: expected.branch, head: expected.head, workRef: handoffRef(expected.handoffId), work: expected.work }]);
+}
+
+/**
+ * The bundle's heads are exactly these branches and work refs: every work ref
+ * at its commit, a branch at its head or absent (still at its base).
+ */
+export async function verifyBundleRefs(repo: string, file: string, expected: { branch: string; head: string; workRef: string; work: string }[]): Promise<void> {
   const listed = await git(repo, ["bundle", "list-heads", file]).catch(() => {
     throw new Error("The repository bundle is not readable.");
   });
@@ -133,13 +159,15 @@ export async function verifyBundle(repo: string, file: string, expected: { branc
     if (!sha || !ref) throw new Error("The repository bundle lists a head this machine does not accept.");
     heads.set(ref, sha);
   }
-  const allowed = new Set([`refs/heads/${expected.branch}`, handoffRef(expected.handoffId)]);
+  const allowed = new Set(expected.flatMap((e) => [`refs/heads/${e.branch}`, e.workRef]));
   for (const ref of heads.keys()) {
     if (!allowed.has(ref)) throw new Error(`The repository bundle carries ${ref}, which this move does not.`);
   }
-  if (heads.get(handoffRef(expected.handoffId)) !== expected.work) throw new Error("The repository bundle's work does not match its manifest.");
-  const branchSha = heads.get(`refs/heads/${expected.branch}`);
-  if (branchSha && branchSha !== expected.head) throw new Error("The repository bundle's branch does not match its manifest.");
+  for (const e of expected) {
+    if (heads.get(e.workRef) !== e.work) throw new Error("The repository bundle's work does not match its manifest.");
+    const branchSha = heads.get(`refs/heads/${e.branch}`);
+    if (branchSha && branchSha !== e.head) throw new Error("The repository bundle's branch does not match its manifest.");
+  }
   await git(repo, ["bundle", "verify", "-q", file]).catch((err: unknown) => {
     throw new Error(`This machine lacks the commit the bundle starts from: ${String((err as { stderr?: string }).stderr ?? err).trim().split("\n").pop()}`);
   });
@@ -147,9 +175,16 @@ export async function verifyBundle(repo: string, file: string, expected: { branc
 
 /** Takes the work commit in under the move's ref, and checks its parent is the head. */
 export async function fetchBundle(repo: string, file: string, handoffId: string, head: string, work: string): Promise<void> {
-  await git(repo, ["fetch", "--no-tags", "--quiet", file, `+${handoffRef(handoffId)}:${handoffRef(handoffId)}`]);
-  const parent = (await git(repo, ["rev-parse", `${work}^`])).trim();
-  if (parent !== head) throw new Error("The carried work is not on the branch's head.");
+  await fetchBundleRefs(repo, file, [{ workRef: handoffRef(handoffId), head, work }]);
+}
+
+export async function fetchBundleRefs(repo: string, file: string, refs: { workRef: string; head: string; work: string }[]): Promise<void> {
+  if (refs.length === 0) return;
+  await git(repo, ["fetch", "--no-tags", "--quiet", file, ...refs.map((r) => `+${r.workRef}:${r.workRef}`)]);
+  for (const r of refs) {
+    const parent = (await git(repo, ["rev-parse", `${r.work}^`])).trim();
+    if (parent !== r.head) throw new Error("The carried work is not on the branch's head.");
+  }
 }
 
 export async function setBranch(repo: string, branch: string, head: string, previous: string | null): Promise<void> {

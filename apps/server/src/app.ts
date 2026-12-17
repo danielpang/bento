@@ -41,7 +41,7 @@ import { swarmWaitlistRoutes } from "./routes/swarm-waitlist.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { cloneRoutes } from "./routes/clones.js";
 import { machineRoutes } from "./routes/machine.js";
-import { featureHandoffRoutes, handoffRoutes } from "./routes/handoff.js";
+import { featureHandoffRoutes, handoffRoutes, workstreamHandoffRoutes } from "./routes/handoff.js";
 import { remoteAccessGuard } from "./middleware/remote-access.js";
 import { warmSwarmAccess } from "./swarm-access.js";
 import { posthogApiKey } from "./env.js";
@@ -304,6 +304,11 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   // A move streams a card's repositories, so it too sits outside the tenant transaction.
   app.route("/api/handoff", new Hono().use("*", actorMiddleware(ctx)).route("/", handoffRoutes(ctx)));
   app.route("/api/features", new Hono().use("/:id/handoff/*", actorMiddleware(ctx)).use("/:id/handoff", actorMiddleware(ctx)).route("/", featureHandoffRoutes(ctx)));
+  const workstreamHandoff = "/:id/chat/sessions/:sessionId/handoff";
+  app.route(
+    "/api/projects",
+    new Hono().use(`${workstreamHandoff}/*`, actorMiddleware(ctx)).use(workstreamHandoff, actorMiddleware(ctx)).route("/", workstreamHandoffRoutes(ctx)),
+  );
   app.route("/api/swarm-waitlist", new Hono().use("*", actorMiddleware(ctx)).route("/", swarmWaitlistRoutes(ctx)));
   // Waits on GitHub, so it too sits outside the tenant transaction.
   app.route("/api/feedback", new Hono().use("*", actorMiddleware(ctx)).route("/", feedbackRoutes(ctx)));
