@@ -1295,7 +1295,6 @@ test("custom providers keep definitions and keys inside their organization", asy
     const [memberUser] = await ctx.db.select({ id: user.id }).from(user).where(eq(user.email, "provider-member@bento.test"));
     await ctx.db.insert(member).values({ id: crypto.randomUUID(), organizationId: firstOrg.id, userId: memberUser!.id, role: "member" });
     await jsonPost("/api/auth/organization/set-active", { organizationId: firstOrg.id }, memberToken);
-    await setBetaFeatures(["provider-a@bento.test", "provider-b@bento.test", "provider-member@bento.test"], true);
     const asUser = (token: string, path: string, init: RequestInit = {}) => app.request(path, {
       ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
     });

@@ -566,10 +566,6 @@ fn nav_row(key: String, name: &str, glyph: &'static rune::Icon, on: bool, t: &To
 fn nav(s: &State, t: &Tokens) -> El {
     let mut n = col().key("settings-nav").w(196.0).h_full().padding(12.0).gap(2.0);
     for (section, id, name) in SECTIONS {
-        // Providers is a beta section, as it is in the console.
-        if section == Section::Providers && !s.settings.beta {
-            continue;
-        }
         n = n.child(nav_row(format!("settings-nav-{id}"), name, nav_icon(section), s.settings.section == section, t).on_press(move |s: &mut State| {
             s.settings.section = section;
             s.settings.open_select = None;
