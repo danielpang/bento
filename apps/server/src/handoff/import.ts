@@ -89,8 +89,9 @@ export const checkInput = z.object({
       )
       .max(50),
   }),
-  /** The source as the client names it, for sentences. */
+  /** The two machines as the client names them, for sentences. */
   source: z.string().max(200).optional(),
+  destination: z.string().max(200).optional(),
 });
 export type CheckInput = z.infer<typeof checkInput>;
 
@@ -163,7 +164,7 @@ function formatBytes(n: number): string {
 export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<CheckResult> {
   const { plan } = input;
   const source = input.source?.trim() || "the other machine";
-  const here = os.hostname();
+  const here = input.destination?.trim() || "this machine";
   const items: CheckItem[] = [];
   const refuse = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "refused", message });
   const warn = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "warning", message });
@@ -172,13 +173,13 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
 
   if (plan.refusal) refuse("card", plan.refusal);
   if (plan.format !== HANDOFF_FORMAT) {
-    refuse("version", `This machine reads a different move format. Update Bento on ${plan.format > HANDOFF_FORMAT ? "this machine" : source}.`);
+    refuse("version", `Bento on ${here} reads moves in another format. Update Bento on ${plan.format > HANDOFF_FORMAT ? here : source}.`);
   }
   const migrations = await migrationStatus(ctx.pool).then((m) => m.applied, () => 0);
   if (migrations !== plan.migrations) {
     refuse("version", `Bento's database differs between the two machines. Update Bento on ${migrations < plan.migrations ? here : source}.`);
   } else if (plan.version && ctx.version && plan.version !== ctx.version) {
-    refuse("version", `Bento ${plan.version} on ${source} and ${ctx.version} here. Update the older one so both match.`);
+    refuse("version", `Bento ${plan.version} on ${source} and ${ctx.version} on ${here}. Update the older one so both match.`);
   }
 
   const [existing] = await ctx.db.select().from(features).where(eq(features.id, plan.featureId)).limit(1);
@@ -186,17 +187,17 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
     if (existing.movedTo) {
       result.replacesPointer = true;
     } else {
-      refuse("card", "This card is already on this machine and was never moved away, so it is left as it is.");
+      refuse("card", `This card is already on ${here} and was never moved away, so it is left as it is.`);
     }
   }
 
   const project = plan.repositories.length ? await projectByKeys(ctx, plan.repositories.map((r) => r.key)) : null;
   if (!project) {
-    refuse("project", plan.repositories.length ? "The project is not on this machine yet." : "The card has no repository to move.");
+    refuse("project", plan.repositories.length ? `The project is not on ${here} yet. Start a session there once, which puts it there.` : "The card has no repository to move.");
   } else {
     result.projectId = project.projectId;
-    ok("project", "The project is here.");
-    if (existing && existing.projectId !== project.projectId) refuse("card", "This card's id belongs to another project here.");
+    ok("project", `The project is on ${here}.`);
+    if (existing && existing.projectId !== project.projectId) refuse("card", `This card's id belongs to another project on ${here}.`);
     for (const repo of plan.repositories) {
       const row = project.byKey.get(repo.key)!;
       let bytes = repo.bundleBytes;
@@ -204,22 +205,22 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
       if (repo.base && !(await hasCommit(row.localPath, repo.base))) {
         result.fullBundle.push(repo.name);
         bytes = repo.fullBundleBytes;
-        warn("repository", `${row.name} here lacks the commit the branch starts from, so its whole history travels (${formatBytes(bytes)}).`);
+        warn("repository", `${row.name} on ${here} lacks the commit the branch starts from, so its whole history travels (${formatBytes(bytes)}).`);
       } else {
-        ok("repository", `${row.name} is here.`);
+        ok("repository", `${row.name} is on ${here}.`);
       }
       result.bytes += bytes;
       const there = await branchHead(row.localPath, repo.branch);
       const ownPointer = Boolean(existing?.movedTo && existing.branchName === repo.branch);
       if (there && there !== repo.head && !ownPointer && !((await hasCommit(row.localPath, repo.head)) && (await isAncestor(row.localPath, there, repo.head)))) {
-        refuse("branch", `${row.name} here has a branch named ${repo.branch} with other commits. Rename or delete it there, then try again.`);
+        refuse("branch", `${row.name} on ${here} has a branch named ${repo.branch} with other commits. Rename or delete it there, then try again.`);
       }
       if (repo.dirtyFiles > 0) ok("branch", `${repo.dirtyFiles} uncommitted ${repo.dirtyFiles === 1 ? "file" : "files"} in ${row.name} travel as they are.`);
     }
     const pipeline = await pipelineStages(ctx.db, project.projectId);
     const missing = plan.stages.filter((name) => !pipeline || !stageFor(pipeline.stages, { name }));
     if (missing.length) {
-      refuse("stage", `The pipeline here has no stage named ${missing.join(", ")}. Add it in Settings, Pipeline, then try again.`);
+      refuse("stage", `The pipeline on ${here} has no stage named ${missing.join(", ")}. Add it in Settings, Pipeline there, then try again.`);
     }
   }
 
@@ -228,27 +229,27 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
     const cli = agentCli.safeParse(agent.cli);
     const guidance = modelGuidanceFor(agent.cli);
     if (!cli.success || !guidance) {
-      refuse("agent", `${agent.cli} is not a harness this machine knows.`);
+      refuse("agent", `${agent.cli} is not a harness ${here} knows.`);
     } else {
       const found = await toolAvailability(ctx, ctx.drivers.default, [guidance.binary]);
       const login = await localLoginStatus(cli.data, os.homedir()).catch(() => null);
-      if (found && found[guidance.binary] === false) refuse("agent", `${guidance.label} is not installed here. Install it, sign in, then try again.`);
-      else if (!login?.signedIn) refuse("agent", `${guidance.label} is not signed in here. Sign in on this machine, then try again.`);
-      else ok("agent", `${guidance.label} is ready.`);
+      if (found && found[guidance.binary] === false) refuse("agent", `${guidance.label} is not installed on ${here}. Install it there, sign in, then try again.`);
+      else if (!login?.signedIn) refuse("agent", `${guidance.label} is not signed in on ${here}. Sign in there, then try again.`);
+      else ok("agent", `${guidance.label} is installed and signed in on ${here}.`);
     }
   }
   if (agent) {
     const record = plan.sessionRecord && takesSessionRecords(ctx, agent.cli);
-    if (record) ok("session", "The agent's own session moves too.");
-    else warn("session", "The agent starts a new session here, given the conversation so far.");
+    if (record) ok("session", "The agent's own session moves too, so it remembers the conversation.");
+    else warn("session", `The agent starts a new session on ${here}, given the conversation so far.`);
   }
   const servers = new Set((await ctx.db.select({ name: mcpServers.name }).from(mcpServers)).map((s) => s.name));
   const lacking = plan.mcpServers.filter((name) => !servers.has(name));
-  if (lacking.length) warn("mcp", `${lacking.join(", ")} ${lacking.length === 1 ? "is" : "are"} not set up here, so the agent works without ${lacking.length === 1 ? "it" : "them"}.`);
+  if (lacking.length) warn("mcp", `${lacking.join(", ")} ${lacking.length === 1 ? "is" : "are"} not set up on ${here}, so the agent works without ${lacking.length === 1 ? "it" : "them"}.`);
 
   const free = await readHostFree(ctx.env.BENTO_DATA_DIR).catch(() => null);
   if (free !== null && free < result.bytes * 3 + 256 * 1024 * 1024) {
-    refuse("disk", `This machine has ${formatBytes(free)} free, too little for ${formatBytes(result.bytes)} of work. Free some space, then try again.`);
+    refuse("disk", `Only ${formatBytes(free)} is free on ${here}, too little for ${formatBytes(result.bytes)} of work. Free some space, then try again.`);
   }
 
   result.ok = !items.some((i) => i.status === "refused");
