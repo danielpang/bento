@@ -1,9 +1,9 @@
-//! The Move to machine sheet: where the card goes, what that machine said
-//! about taking it, then the move's steps. One confirm; cancellable until the
-//! destination has everything.
+//! The Move to machine sheet: where the card or workstream goes, what that
+//! machine said about taking it, then the move's steps. One confirm;
+//! cancellable until the destination has everything.
 
 use bento_client::{CheckStatus, HandoffCheck, HandoffPlan};
-use rune::{El, Tx, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Spinner};
 
 use crate::handoff::{self, Phase, Sheet, Step};
@@ -23,24 +23,30 @@ pub fn button(s: &State, machine: Option<&str>, feature: &str, title: &str, key:
     Some(icons::button(&icons::MOVE, name).on_press(move |s: &mut State| handoff::open(s, machine.as_deref(), &feature, &title)).build(k).key(key.to_owned()))
 }
 
+/// What moves, in words: "card" or "workstream".
+fn noun(m: &Sheet) -> &'static str {
+    if m.workstream.is_some() { "workstream" } else { "card" }
+}
+
 pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let Some(m) = &s.moving else { return };
     let to = m.to.as_ref().map(|to| handoff::place_name(s, to.as_deref()));
     let dest = to.clone().unwrap_or_else(|| "another machine".into());
+    let what = noun(m);
     let (title, description, body, buttons) = match &m.phase {
         Phase::Choosing => (format!("Move to {dest}"), choosing_description(s, m), choosing(s, m, t, k), choosing_buttons(m, &dest, t, k)),
         Phase::Waiting { stopping } => (
             "Moves when this turn ends".to_owned(),
-            format!("The agent is in the middle of a turn. The card moves to {dest} as soon as the turn ends."),
+            format!("{} in the middle of a turn. The {what} moves to {dest} as soon as the turn ends.", who_is_working(m)),
             waiting(*stopping, t, k),
             waiting_buttons(*stopping, t, k),
         ),
         Phase::Moving(step) => (format!("Moving to {dest}"), m.title.clone(), steps(Some(*step), &dest, t, k), moving_buttons(Some(*step), k)),
-        Phase::Cancelling => (format!("Moving to {dest}"), "Cancelling. The card stays where it was.".to_owned(), steps(None, &dest, t, k), moving_buttons(None, k)),
-        Phase::Failed(why) => (format!("Could not move to {dest}"), "The card is still where it was, and works as before.".to_owned(), failed(why, t), failed_buttons("Retry", t, k)),
+        Phase::Cancelling => (format!("Moving to {dest}"), format!("Cancelling. The {what} stays where it was."), steps(None, &dest, t, k), moving_buttons(None, k)),
+        Phase::Failed(why) => (format!("Could not move to {dest}"), format!("The {what} is still where it was, and works as before."), failed(why, t), failed_buttons("Retry", t, k)),
         Phase::Unfinished(why) => (
             format!("Almost on {dest}"),
-            format!("The card is set up on {dest}, but {} could not be told it moved. Finish the move so only one copy takes work.", handoff::place_name(s, m.from.as_deref())),
+            format!("The {what} is set up on {dest}, but {} could not be told it moved. Finish the move so only one copy takes work.", handoff::place_name(s, m.from.as_deref())),
             failed(why, t),
             failed_buttons("Finish move", t, k),
         ),
@@ -58,8 +64,36 @@ pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
 }
 
+/// Whose turn a move waits for, as the start of a sentence.
+fn who_is_working(m: &Sheet) -> String {
+    match &m.plan {
+        Some(Ok(p)) if p.is_workstream() => match p.working_thread.as_deref() {
+            Some("the chat") | None => "The chat's agent is".to_owned(),
+            Some(thread) => format!("The agent of {thread} is"),
+        },
+        _ => "The agent is".to_owned(),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
 fn choosing_description(s: &State, m: &Sheet) -> String {
     let from = handoff::place_name(s, m.from.as_deref());
+    if m.workstream.is_some() {
+        let threads = match &m.plan {
+            Some(Ok(p)) if !p.threads.is_empty() => {
+                let working = p.threads.iter().filter(|t| t.working).count();
+                let open = p.threads.iter().filter(|t| !t.finished).count();
+                let detail = if working > 0 { format!(", {working} working") } else if open > 0 && open < p.threads.len() { format!(", {open} open") } else { String::new() };
+                format!(", with {}{detail}", plural(p.threads.len(), "thread", "threads"))
+            }
+            Some(Ok(_)) => ", with no threads yet".to_owned(),
+            _ => String::new(),
+        };
+        return format!("{} is on {from}{threads}. The chat and every thread move together, with their branches and the files their agents have not committed.", m.title);
+    }
     let turns = match &m.plan {
         Some(Ok(p)) if p.turns == 1 => ", 1 run".to_owned(),
         Some(Ok(p)) if p.turns > 1 => format!(", {} runs", p.turns),
@@ -71,7 +105,7 @@ fn choosing_description(s: &State, m: &Sheet) -> String {
 fn choosing(s: &State, m: &Sheet, t: &Tokens, k: &Kit) -> El {
     let mut body = col().key("move-body").w_full().px(16.0).gap(14.0).child(places(s, m, t));
     let answer = match (&m.plan, &m.check) {
-        (None, _) => waiting_line("move-reading", &format!("Reading the card on {}", handoff::place_name(s, m.from.as_deref())), t, k),
+        (None, _) => waiting_line("move-reading", &format!("Reading the {} on {}", noun(m), handoff::place_name(s, m.from.as_deref())), t, k),
         (Some(Err(e)), _) => item_row("move-plan-error", CheckStatus::Refused, e, t),
         (Some(Ok(p)), _) if p.refusal.is_some() => item_row("move-plan-refusal", CheckStatus::Refused, p.refusal.as_deref().unwrap_or_default(), t),
         (Some(Ok(_)), None) if m.to.is_some() => waiting_line("move-asking", &format!("Asking {}", handoff::place_name(s, m.to.clone().flatten().as_deref())), t, k),
@@ -79,8 +113,43 @@ fn choosing(s: &State, m: &Sheet, t: &Tokens, k: &Kit) -> El {
         (Some(Ok(_)), Some(Err(e))) => item_row("move-check-error", CheckStatus::Refused, e, t),
         (Some(Ok(p)), Some(Ok(c))) => answer(p, c, t),
     };
+    if let Some(Ok(p)) = &m.plan
+        && p.is_workstream()
+        && p.refusal.is_none()
+        && !p.threads.is_empty()
+    {
+        body = body.child(threads(p, t));
+    }
     body = body.child(answer);
-    body
+    col().key("move-scroll").w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).child(body)
+}
+
+/// The threads that go with a workstream, a few by name.
+fn threads(plan: &HandoffPlan, t: &Tokens) -> El {
+    const SHOWN: usize = 4;
+    let mut list = col().key("move-threads").w_full().gap(6.0).padding(10.0).radius(8.0).fill(t.text.alpha(0.03));
+    for (i, th) in plan.threads.iter().take(SHOWN).enumerate() {
+        let (state, color) = if th.working {
+            ("Working", t.running)
+        } else if th.finished {
+            ("Finished", t.faint)
+        } else {
+            ("Open", t.dim)
+        };
+        list = list.child(
+            row()
+                .key(format!("move-thread-{i}"))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(label(th.title.clone(), 12.5, 450.0, t.text).truncate().grow(1.0).shrink().min_w(0.0))
+                .child(label(state, 11.5, 450.0, color)),
+        );
+    }
+    if plan.threads.len() > SHOWN {
+        list = list.child(label(format!("and {} more", plan.threads.len() - SHOWN), 11.5, 400.0, t.faint).key("move-threads-more"));
+    }
+    list
 }
 
 /// Every place the card can go, one row each; a place that cannot take it says why.
@@ -140,7 +209,8 @@ fn answer(plan: &HandoffPlan, check: &HandoffCheck, t: &Tokens) -> El {
         items = items.child(item_row(&format!("move-item-{n}"), i.status, &i.message, t));
     }
     if check.already_here {
-        items = items.child(item_row("move-already", CheckStatus::Ok, "The card is already there.", t));
+        let words = if plan.is_workstream() { "The workstream is already there." } else { "The card is already there." };
+        items = items.child(item_row("move-already", CheckStatus::Ok, words, t));
     }
     if check.ok && !check.already_here {
         let dirty: u64 = plan.repositories.iter().map(|r| r.dirty_files).sum();
@@ -270,6 +340,18 @@ pub const SCENES: &[crate::pages::Scene] = &[
         handoff::fixture(s, Some("devbox"), None, Phase::Choosing, plan(), Some(check));
     }),
     ("move/after", crate::pages::sessions::scenes::moved_list),
+    ("move/workstream-check", |s| workstream_scene(s, Phase::Choosing)),
+    ("move/workstream-waiting", |s| workstream_scene(s, Phase::Waiting { stopping: false })),
+    ("move/workstream-moving", |s| workstream_scene(s, Phase::Moving(Step::Sending(6_300_000)))),
+    ("move/workstream-stale", |s| {
+        workstream_scene(
+            s,
+            Phase::Failed(
+                "The workstream was used again where it was before the move finished, so it stays there. The copy on devbox was set aside, and only points here now."
+                    .into(),
+            ),
+        )
+    }),
     ("move/pointer", |s| {
         crate::pages::sessions::scenes::machines_open(s);
         if let Some(d) = s.sessions.open.as_mut().and_then(|o| o.detail.as_mut()) {
@@ -277,6 +359,54 @@ pub const SCENES: &[crate::pages::Scene] = &[
         }
     }),
 ];
+
+fn workstream_scene(s: &mut State, phase: Phase) {
+    crate::pages::project::scenes::workstreams_on_machines(s);
+    let mut plan = workstream_plan();
+    if matches!(phase, Phase::Waiting { .. }) {
+        plan.agent_working = true;
+        plan.working_thread = Some("Retry failed webhook deliveries".into());
+    }
+    handoff::fixture(s, None, Some("devbox"), phase, plan, Some(workstream_check()));
+}
+
+fn workstream_plan() -> HandoffPlan {
+    let thread = |id: &str, title: &str, finished: bool, working: bool| {
+        serde_json::json!({"featureId": id, "title": title, "status": if finished { "done" } else { "active" }, "finished": finished, "working": working,
+            "agent": {"name": "Codex", "cli": "codex", "model": "gpt-5-codex"}, "carriesBranch": !finished})
+    };
+    serde_json::from_value(serde_json::json!({
+        "kind": "workstream", "sessionId": "s1", "featureId": "coordinator", "title": "Public API launch", "standalone": true, "stage": null,
+        "refusal": null, "agentWorking": false, "workingThread": null, "version": "0.9.4", "migrations": 91, "format": 2,
+        "agent": {"name": "Claude Code", "cli": "claude-code", "model": "claude-fable-5-2"},
+        "profiles": [{"name": "Claude Code", "cli": "claude-code"}, {"name": "Codex", "cli": "codex"}], "stages": [], "mcpServers": [],
+        "sessionRecord": true, "turns": 6,
+        "threads": [
+            thread("t1", "Rate limit the public API", false, false),
+            thread("t2", "Retry failed webhook deliveries", false, true),
+            thread("t3", "Paginate the projects list", false, false),
+            thread("t4", "Fix the double redirect after login", false, false),
+            thread("t6", "Rename stage gate copy", true, false),
+        ],
+        "context": {"goal": "0a1b", "instructions": null, "memory": "2c3d", "links": 2, "files": []},
+        "repositories": [{"name": "bento", "key": "github.com/acme/bento", "branch": "bento/coordinator-1f2a", "head": "a1b2c3", "base": "d4e5f6",
+            "bundleBytes": 6_300_000, "fullBundleBytes": 312_000_000u64, "dirtyFiles": 3, "bases": ["d4e5f6"], "cards": []}]
+    }))
+    .expect("fixture shape")
+}
+
+fn workstream_check() -> HandoffCheck {
+    check(true, 6_300_000, &[
+        ("ok", "The project is on devbox."),
+        ("ok", "bento is on devbox."),
+        ("ok", "3 uncommitted files travel as they are."),
+        ("ok", "5 threads move with the chat, 1 of them finished."),
+        ("warning", "devbox has its own project memory, which this workstream will use there."),
+        ("ok", "Claude Code is installed and signed in on devbox."),
+        ("ok", "Codex is installed and signed in on devbox."),
+        ("ok", "The chat's agent session moves too, so it remembers the conversation."),
+    ])
+}
 
 fn scene(s: &mut State, phase: Phase, check: HandoffCheck) {
     crate::pages::sessions::scenes::machines_open(s);

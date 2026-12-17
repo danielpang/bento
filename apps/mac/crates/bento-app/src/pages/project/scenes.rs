@@ -1,6 +1,6 @@
 //! Headless fixture scenes. Nothing here reaches a server.
 
-use bento_client::{AgentEvent, AgentProfile, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
+use bento_client::{AgentEvent, AgentProfile, ChatSession, FeatureDetail, MessageRole, ProjectChat, RunStatus, ToolPhase};
 use serde_json::json;
 
 use super::Form;
@@ -196,6 +196,25 @@ fn detailed_thread(s: &mut State) {
     }
 }
 
+/// The Workstreams list with this Mac's chats and one on devbox.
+pub fn workstreams_on_machines(s: &mut State) {
+    workstreams(s);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+    crate::placement::sample(s, None);
+    let mut theirs = chat(true);
+    theirs.sessions.truncate(1);
+    if let Some(x) = theirs.sessions.first_mut() {
+        x.id = "d1".into();
+        x.feature_id = "devbox-coordinator".into();
+        x.title = "Nightly import performance".into();
+    }
+    for th in &mut theirs.threads {
+        th.session_id = Some("d1".into());
+    }
+    theirs.threads.truncate(2);
+    s.chat.remote = vec![("devbox".into(), theirs)];
+}
+
 pub const SCENES: &[Scene] = &[
     ("project/thread-details", detailed_thread),
     ("project/thread-details-open", |s| {
@@ -208,22 +227,41 @@ pub const SCENES: &[Scene] = &[
     }),
     ("project", |s| base(s, true)),
     ("project/workstreams", workstreams),
-    ("machines/workstreams", |s| {
-        workstreams(s);
-        crate::machines::sample(s, Vec::new(), Vec::new());
-        crate::placement::sample(s, None);
-        let mut theirs = chat(true);
-        theirs.sessions.truncate(1);
-        if let Some(x) = theirs.sessions.first_mut() {
-            x.id = "d1".into();
-            x.feature_id = "devbox-coordinator".into();
-            x.title = "Nightly import performance".into();
+    ("machines/workstreams", workstreams_on_machines),
+    ("machines/workstream-moved", |s| {
+        workstreams_on_machines(s);
+        // The source's list right after a move: the copy on devbox, and nothing left here for it.
+        let Some(mine) = s.chat.chat.as_mut() else { return };
+        let moved = mine.sessions.remove(0);
+        if let Some((_, theirs)) = s.chat.remote.first_mut() {
+            theirs.sessions.insert(0, ChatSession { last_activity_at: Some(at(5)), ..moved });
+            theirs.threads.extend(mine.threads.iter().filter(|th| th.session_id.as_deref() == Some("s1")).cloned());
         }
-        for th in &mut theirs.threads {
-            th.session_id = Some("d1".into());
+        mine.threads.retain(|th| th.session_id.as_deref() != Some("s1"));
+        s.chat.current = Some("chat-billing".into());
+    }),
+    ("machines/workstream-pointer", |s| {
+        workstreams_on_machines(s);
+        // devbox is out of reach, so the pointer left here is the only row for the workstream.
+        s.chat.remote.clear();
+        if let Some(x) = s.chat.chat.as_mut().and_then(|c| c.sessions.first_mut()) {
+            x.moved_to = Some("devbox".into());
+            x.run = None;
         }
-        theirs.threads.truncate(2);
-        s.chat.remote = vec![("devbox".into(), theirs)];
+        if let Some(c) = s.chat.chat.as_mut() {
+            c.threads.retain(|th| th.session_id.as_deref() != Some("s1"));
+        }
+        s.chat.current = Some("chat-billing".into());
+    }),
+    ("machines/workstream-open-moved", |s| {
+        workstreams_on_machines(s);
+        s.chat.listing = false;
+        if let Some(x) = s.chat.chat.as_mut().and_then(|c| c.sessions.first_mut()) {
+            x.moved_to = Some("devbox".into());
+        }
+        if let Some(d) = s.chat.page.open.as_mut().and_then(|o| o.detail.as_mut()) {
+            d.feature.moved_to = Some("devbox".into());
+        }
     }),
     ("project/chats", |s| {
         base(s, true);

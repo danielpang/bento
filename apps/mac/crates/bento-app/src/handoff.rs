@@ -1,13 +1,14 @@
-//! Moving a card or session to another machine, and back. The machines never
-//! talk to each other: this app reads the source's plan, asks the destination
-//! whether it can take the card, then streams the source's export into the
-//! destination's import and tells the source the move is done. The card keeps
-//! its id everywhere, so the row in a list stays where it was with another mark.
+//! Moving a card, a session or a workstream to another machine, and back. The
+//! machines never talk to each other: this app reads the source's plan, asks
+//! the destination whether it can take it, then streams the source's export
+//! into the destination's import and tells the source the move is done. Ids
+//! stay the same everywhere, so a row in a list stays where it was with
+//! another mark.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bento_client::{CANCELLED, Client, HandoffCheck, HandoffImported, HandoffPlan, HandoffRequest, RelayPhase, new_handoff_id, relay_handoff};
+use bento_client::{CANCELLED, Client, HandoffCheck, HandoffImported, HandoffPlan, HandoffRequest, HandoffSubject, RelayPhase, new_handoff_id, relay_handoff};
 
 use crate::data::{self, Msg as AppMsg, err};
 use crate::machines::Status;
@@ -42,8 +43,18 @@ pub enum Phase {
     Unfinished(String),
 }
 
+/// A workstream's ids on the machine it moves from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workstream {
+    pub project: String,
+    pub session: String,
+}
+
 pub struct Sheet {
+    /// The card, or a workstream's chat card.
     pub feature: String,
+    /// Set when the whole workstream moves.
+    pub workstream: Option<Workstream>,
     pub title: String,
     /// Where the card is now; None is this Mac.
     pub from: Option<String>,
@@ -118,14 +129,34 @@ fn sheet(s: &mut State) -> Option<&mut Sheet> {
     s.moving.as_mut()
 }
 
+impl Sheet {
+    pub fn subject(&self) -> HandoffSubject {
+        match &self.workstream {
+            Some(w) => HandoffSubject::Workstream { project: w.project.clone(), session: w.session.clone() },
+            None => HandoffSubject::Card(self.feature.clone()),
+        }
+    }
+}
+
 /// Opens the sheet for a card on `from`. Machines must be in play.
 pub fn open(s: &mut State, from: Option<&str>, feature: &str, title: &str) {
+    open_sheet(s, from, feature, None, title);
+}
+
+/// Opens the sheet for a workstream on `from`: `project` and `session` are that machine's ids, `feature` its chat's card.
+pub fn open_workstream(s: &mut State, from: Option<&str>, project: &str, session: &str, feature: &str, title: &str) {
+    let workstream = Workstream { project: project.to_owned(), session: session.to_owned() };
+    open_sheet(s, from, feature, Some(workstream), title);
+}
+
+fn open_sheet(s: &mut State, from: Option<&str>, feature: &str, workstream: Option<Workstream>, title: &str) {
     if !placement::active(s) {
         return;
     }
     let to = destinations(s, from).into_iter().find(|d| d.2.is_none()).map(|d| d.0);
     s.moving = Some(Sheet {
         feature: feature.to_owned(),
+        workstream,
         title: title.to_owned(),
         from: from.map(str::to_owned),
         to,
@@ -171,9 +202,9 @@ pub fn pick(s: &mut State, to: Option<String>) {
 
 fn load_plan(s: &mut State) {
     let Some(m) = s.moving.as_ref() else { return };
-    let (generation, feature) = (m.generation, m.feature.clone());
+    let (generation, subject) = (m.generation, m.subject());
     let client = placement::client_for(s, m.from.as_deref());
-    if !s.conn.spawn_on(client, move |c| Msg::Plan { generation, result: Box::new(c.handoff_plan(&feature).map_err(err)) }) {
+    if !s.conn.spawn_on(client, move |c| Msg::Plan { generation, result: Box::new(c.handoff_plan(&subject).map_err(err)) }) {
         let name = place_name(s, s.moving.as_ref().and_then(|m| m.from.as_deref()));
         if let Some(m) = sheet(s) {
             m.plan = Some(Err(format!("Bento cannot reach {name} right now.")));
@@ -219,7 +250,8 @@ pub fn confirm(s: &mut State) {
         None => this_mac_label(),
     };
     let request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: check.full_bundle.clone() };
-    let (generation, feature, bus) = (m.generation, m.feature.clone(), s.conn.bus.clone());
+    let source = label_of(s, m.from.as_deref());
+    let (generation, subject, bus) = (m.generation, m.subject(), s.conn.bus.clone());
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(m) = sheet(s) {
         m.cancel = cancel.clone();
@@ -227,7 +259,7 @@ pub fn confirm(s: &mut State) {
     }
     std::thread::spawn(move || {
         let step = |step: Step| bus.send(Msg::Step { generation, step });
-        match move_card(&from_client, &to_client, &feature, &request, &cancel, step) {
+        match move_card(&from_client, &to_client, &subject, &request, &source, &cancel, step) {
             Err(Failure::Working) => bus.send(Msg::Working { generation }),
             Err(Failure::Unfinished(imported, why)) => bus.send(Msg::Unfinished { generation, imported, why }),
             result => bus.send(Msg::Finished { generation, result: result.map_err(|f| f.to_string()) }),
@@ -253,14 +285,31 @@ impl std::fmt::Display for Failure {
     }
 }
 
+/// The pointer a move leaves names its machine this way: the machine's name, or this Mac's own.
+fn label_of(s: &State, place: Option<&str>) -> String {
+    match place {
+        Some(machine) => s.machines.name(machine).to_owned(),
+        None => this_mac_label(),
+    }
+}
+
 /// The whole move between two servers: export into import, then complete on
-/// the source. Any failure before the destination has the card lifts the
-/// source's lock, so the card is usable where it was.
-pub fn move_card(from: &Client, to: &Client, feature: &str, request: &HandoffRequest, cancel: &AtomicBool, mut step: impl FnMut(Step)) -> Result<HandoffImported, Failure> {
+/// the source. Any failure before the destination has it lifts the source's
+/// lock, so the card or workstream is usable where it was. `source` names the
+/// source as a pointer would.
+pub fn move_card(
+    from: &Client,
+    to: &Client,
+    subject: &HandoffSubject,
+    request: &HandoffRequest,
+    source: &str,
+    cancel: &AtomicBool,
+    mut step: impl FnMut(Step),
+) -> Result<HandoffImported, Failure> {
     let relayed = relay_handoff(
         from,
         to,
-        feature,
+        subject,
         request,
         |phase| {
             step(match phase {
@@ -275,7 +324,7 @@ pub fn move_card(from: &Client, to: &Client, feature: &str, request: &HandoffReq
         Ok(imported) => imported,
         Err(e) if e.code() == Some("AGENT_WORKING") => return Err(Failure::Working),
         Err(e) => {
-            let _ = from.cancel_handoff(feature, &request.handoff_id);
+            let _ = from.cancel_handoff(subject, &request.handoff_id);
             if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::Failed(CANCELLED.into()));
             }
@@ -283,12 +332,12 @@ pub fn move_card(from: &Client, to: &Client, feature: &str, request: &HandoffReq
         }
     };
     step(Step::HandingOver);
-    match hand_over(from, feature, request) {
+    match hand_over(from, subject, request) {
         Ok(()) => Ok(imported),
         Err(HandOver::Stale) => {
-            // The copy made a moment ago is behind the card it came from, which stays live.
-            let removed = to.delete_feature(&imported.feature_id).is_ok();
-            Err(Failure::Failed(stale_words(&request.destination, removed)))
+            // The copy made a moment ago is behind what it came from, which stays live.
+            let removed = set_aside(to, subject, &imported, request, source);
+            Err(Failure::Failed(stale_words(subject, &request.destination, removed)))
         }
         Err(HandOver::Failed(why)) => Err(Failure::Unfinished(imported, why)),
     }
@@ -300,13 +349,21 @@ enum HandOver {
     Failed(String),
 }
 
-fn hand_over(from: &Client, feature: &str, request: &HandoffRequest) -> Result<(), HandOver> {
+/// Takes the destination's copy out of use: a card is deleted, a workstream turns into pointers back to `source`, which the server refuses once the copy was used.
+fn set_aside(to: &Client, subject: &HandoffSubject, imported: &HandoffImported, request: &HandoffRequest, source: &str) -> bool {
+    match subject {
+        HandoffSubject::Card(_) => to.delete_feature(&imported.feature_id).is_ok(),
+        HandoffSubject::Workstream { session, .. } => to.discard_workstream(session, &request.handoff_id, source).is_ok(),
+    }
+}
+
+fn hand_over(from: &Client, subject: &HandoffSubject, request: &HandoffRequest) -> Result<(), HandOver> {
     let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
-        match from.complete_handoff(feature, &request.handoff_id, &request.destination) {
+        match from.complete_handoff(subject, &request.handoff_id, &request.destination) {
             Ok(_) => return Ok(()),
             Err(e) if e.code() == Some("HANDOFF_STALE") => return Err(HandOver::Stale),
             Err(e) => last = err(e),
@@ -315,9 +372,21 @@ fn hand_over(from: &Client, feature: &str, request: &HandoffRequest) -> Result<(
     Err(HandOver::Failed(last))
 }
 
-fn stale_words(destination: &str, removed: bool) -> String {
-    let copy = if removed { format!("The copy on {destination} was removed.") } else { format!("A copy is still on {destination}. Delete it there.") };
-    format!("The card was used again where it was before the move finished, so it stays there. {copy}")
+fn stale_words(subject: &HandoffSubject, destination: &str, removed: bool) -> String {
+    match subject {
+        HandoffSubject::Card(_) => {
+            let copy = if removed { format!("The copy on {destination} was removed.") } else { format!("A copy is still on {destination}. Delete it there.") };
+            format!("The card was used again where it was before the move finished, so it stays there. {copy}")
+        }
+        HandoffSubject::Workstream { .. } => {
+            let copy = if removed {
+                format!("The copy on {destination} was set aside, and only points here now.")
+            } else {
+                format!("The copy on {destination} was used too, so both machines have it now. Keep working on one of them.")
+            };
+            format!("The workstream was used again where it was before the move finished, so it stays there. {copy}")
+        }
+    }
 }
 
 /// Tells the source again, for a move whose card already landed.
@@ -336,14 +405,19 @@ fn finish(s: &mut State) {
         None => this_mac_label(),
     };
     let request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: Vec::new() };
-    let (generation, feature, bus) = (m.generation, m.feature.clone(), s.conn.bus.clone());
+    let source = label_of(s, m.from.as_deref());
+    let (generation, subject, bus) = (m.generation, m.subject(), s.conn.bus.clone());
+    let to_client = placement::client_for(s, to.as_deref());
     if let Some(m) = sheet(s) {
         m.phase = Phase::Moving(Step::HandingOver);
     }
-    std::thread::spawn(move || match hand_over(&from_client, &feature, &request) {
+    std::thread::spawn(move || match hand_over(&from_client, &subject, &request) {
         Ok(()) => bus.send(Msg::Finished { generation, result: Ok(imported) }),
-        // Left in place: this copy may have been worked on since it landed.
-        Err(HandOver::Stale) => bus.send(Msg::Finished { generation, result: Err(stale_words(&request.destination, false)) }),
+        Err(HandOver::Stale) => {
+            // A card's copy is left: it may have been worked on since it landed. A workstream's is set aside only if it was not.
+            let removed = matches!(subject, HandoffSubject::Workstream { .. }) && to_client.is_some_and(|c| set_aside(&c, &subject, &imported, &request, &source));
+            bus.send(Msg::Finished { generation, result: Err(stale_words(&subject, &request.destination, removed)) })
+        }
         Err(HandOver::Failed(why)) => bus.send(Msg::Unfinished { generation, imported, why }),
     });
 }
@@ -355,7 +429,12 @@ pub fn stop_and_move(s: &mut State) {
         return;
     }
     m.phase = Phase::Waiting { stopping: true };
-    let (generation, feature) = (m.generation, m.feature.clone());
+    // A workstream waits on the first card whose agent is mid turn: a thread's, else the chat's.
+    let working = match &m.plan {
+        Some(Ok(plan)) if plan.is_workstream() => plan.threads.iter().find(|t| t.working).map(|t| t.feature_id.clone()),
+        _ => None,
+    };
+    let (generation, feature) = (m.generation, working.unwrap_or_else(|| m.feature.clone()));
     let client = placement::client_for(s, s.moving.as_ref().and_then(|m| m.from.as_deref()));
     s.conn.spawn_on(client, move |c| {
         let result = c.get_feature(&feature).map_err(err).and_then(|d| match d.runs.iter().find(|r| r.status.is_active()) {
@@ -369,12 +448,12 @@ pub fn stop_and_move(s: &mut State) {
 /// Reads the plan until the agent is no longer mid turn.
 fn wait_for_turn(s: &mut State) {
     let Some(m) = s.moving.as_ref() else { return };
-    let (generation, feature, cancel, bus) = (m.generation, m.feature.clone(), m.cancel.clone(), s.conn.bus.clone());
+    let (generation, subject, cancel, bus) = (m.generation, m.subject(), m.cancel.clone(), s.conn.bus.clone());
     let Some(client) = placement::client_for(s, m.from.as_deref()) else { return };
     std::thread::spawn(move || {
         while !cancel.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            if let Ok(plan) = client.handoff_plan(&feature)
+            if let Ok(plan) = client.handoff_plan(&subject)
                 && !plan.agent_working
             {
                 bus.send(Msg::TurnEnded { generation });
@@ -452,10 +531,14 @@ pub fn apply(s: &mut State, msg: Msg) {
             s.toast(format!("Could not stop the agent. {why}"));
         }
         Msg::Finished { result: Ok(imported), .. } => {
-            let (from, to, feature) = (m.from.clone(), m.to.clone().flatten(), imported.feature_id.clone());
+            let (from, to, feature, workstream) = (m.from.clone(), m.to.clone().flatten(), imported.feature_id.clone(), m.workstream.is_some());
             let name = place_name(s, to.as_deref());
             s.moving = None;
-            follow(s, from.as_deref(), to.as_deref(), &feature);
+            if workstream {
+                follow_workstream(s, from.as_deref(), to.as_deref(), &feature);
+            } else {
+                follow(s, from.as_deref(), to.as_deref(), &feature);
+            }
             s.toast(format!("Moved to {name}."));
         }
         Msg::Unfinished { imported, why, .. } => {
@@ -490,6 +573,20 @@ fn follow(s: &mut State, from: Option<&str>, to: Option<&str>, feature: &str) {
     placement::refresh_boards(s);
 }
 
+/// The open workstream follows its chat to the new machine, and the list is read again on both.
+fn follow_workstream(s: &mut State, from: Option<&str>, to: Option<&str>, feature: &str) {
+    use crate::pages::project;
+    let open_here = s.screen == Screen::Project
+        && !s.chat.listing
+        && s.chat.machine.as_deref() == from
+        && project::shown(&s.chat).is_some_and(|c| c.feature_id == feature);
+    if open_here {
+        project::open_chat_on(s, to, feature);
+    }
+    project::refresh(s);
+    crate::machines::refresh_sessions(s);
+}
+
 /// Bytes as a person reads them, the way the server's check writes them.
 pub fn size_words(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -507,6 +604,7 @@ pub fn size_words(bytes: u64) -> String {
 pub fn fixture(s: &mut State, from: Option<&str>, to: Option<&str>, phase: Phase, plan: HandoffPlan, check: Option<HandoffCheck>) {
     s.moving = Some(Sheet {
         feature: plan.feature_id.clone(),
+        workstream: plan.session_id.clone().filter(|_| plan.is_workstream()).map(|session| Workstream { project: "fixture-project".into(), session }),
         title: plan.title.clone(),
         from: from.map(str::to_owned),
         to: Some(to.map(str::to_owned)),
@@ -563,14 +661,15 @@ mod tests {
             return;
         };
         let go = |from: &Client, to: &Client, label: &str| {
-            let plan = from.handoff_plan(&feature).unwrap();
+            let subject = HandoffSubject::Card(feature.clone());
+            let plan = from.handoff_plan(&subject).unwrap();
             assert_eq!(plan.refusal, None);
             let check = to.check_handoff(&plan, "this Mac", label).unwrap();
             eprintln!("check: {:#?}", check.items);
             assert!(check.ok, "{check:?}");
             let request = HandoffRequest { handoff_id: new_handoff_id(), destination: label.into(), full_bundle: check.full_bundle.clone() };
             let steps = std::sync::Mutex::new(Vec::new());
-            let imported = move_card(from, to, &feature, &request, &AtomicBool::new(false), |s| steps.lock().unwrap().push(s)).unwrap();
+            let imported = move_card(from, to, &subject, &request, "this Mac", &AtomicBool::new(false), |s| steps.lock().unwrap().push(s)).unwrap();
             let steps = steps.into_inner().unwrap();
             eprintln!("steps: {steps:?}");
             assert!(steps.contains(&Step::Saving) && steps.contains(&Step::SettingUp) && steps.contains(&Step::HandingOver));

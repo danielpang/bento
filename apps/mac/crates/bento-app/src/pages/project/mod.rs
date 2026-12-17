@@ -4,7 +4,7 @@
 
 pub mod news;
 pub mod workstreams;
-mod scenes;
+pub(crate) mod scenes;
 mod view;
 
 use bento_client::{AgentChoice, ChatLink, ChatSession, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
@@ -266,7 +266,25 @@ pub fn listed(s: &State) -> Vec<(Option<&str>, &ChatSession, &[bento_client::Cha
     }
     let order = |m: Option<&str>| m.map_or(0, |m| 1 + s.machines.list.iter().position(|x| x.id == m).unwrap_or(usize::MAX - 1));
     all.sort_by_key(|(m, _)| order(*m));
-    all.into_iter().flat_map(|(m, c)| c.sessions.iter().map(move |x| (m, x, c.threads.as_slice()))).collect()
+    let rows: Vec<_> = all.into_iter().flat_map(|(m, c)| c.sessions.iter().map(move |x| (m, x, c.threads.as_slice()))).collect();
+    // A moved workstream's pointer is listed only while the copy it points at is not: one row per workstream.
+    let live: std::collections::HashSet<&str> = rows.iter().filter(|(_, x, _)| x.moved_to.is_none()).map(|(_, x, _)| x.id.as_str()).collect();
+    rows.into_iter().filter(|(_, x, _)| x.moved_to.is_none() || !live.contains(x.id.as_str())).collect()
+}
+
+/// The open project's id on `machine`, which may differ from this Mac's.
+pub fn project_on(s: &State, machine: Option<&str>) -> Option<String> {
+    let project = s.project.clone()?;
+    match machine {
+        None => Some(project),
+        Some(m) => Some(crate::placement::counterpart(s, m, &project)?.id.clone()),
+    }
+}
+
+/// Opens the move sheet for one of the project's workstreams, on the machine it is on.
+pub fn move_workstream(s: &mut State, machine: Option<&str>, x: &ChatSession) {
+    let Some(project) = project_on(s, machine) else { return };
+    crate::handoff::open_workstream(s, machine, &project, &x.id, &x.feature_id, &x.title);
 }
 
 /// While the list shows, GitHub is asked again this often.

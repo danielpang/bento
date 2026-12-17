@@ -444,7 +444,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
         match o.detail.as_ref().and_then(|d| d.feature.moved_to.as_deref()) {
-            Some(place) => pane = pane.child(moved_bar(s, o, place, t, k)),
+            Some(place) => pane = pane.child(moved_bar(s, o, place, chat, t, k)),
             None => pane = pane.child(composer_bar(o, agent_picker, t, k)),
         }
     }
@@ -452,7 +452,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
 }
 
 /// In place of the composer on a session that moved away: where it went, and a way there.
-fn moved_bar(s: &State, o: &Open, place: &str, t: &Tokens, k: &Kit) -> El {
+fn moved_bar(s: &State, o: &Open, place: &str, chat: bool, t: &Tokens, k: &Kit) -> El {
     // The pointer names the machine as the move did; this Mac's own name is not in the machine list.
     let target = match s.machines.list.iter().find(|m| m.name == place) {
         Some(m) => Some(Some(m.id.clone())),
@@ -469,13 +469,19 @@ fn moved_bar(s: &State, o: &Open, place: &str, t: &Tokens, k: &Kit) -> El {
         .center_y()
         .border(1.0, t.line)
         .child(rune::icon(&icons::MOVE, 14.0).color(t.dim))
-        .child(label(format!("This session moved to {place}. It continues there."), 13.0, 450.0, t.dim).wrap().grow(1.0).shrink());
+        .child(label(format!("This {} moved to {place}. It continues there.", if chat { "workstream" } else { "session" }), 13.0, 450.0, t.dim).wrap().grow(1.0).shrink());
     if let Some(machine) = target {
         let (feature, name) = (o.feature.clone(), machine.as_deref().map_or("this Mac".to_owned(), |m| s.machines.name(m).to_owned()));
         line = line.child(
             Button::new(format!("Open on {name}"))
                 .variant(ButtonVariant::Neutral)
-                .on_press(move |s: &mut State| super::open_on(s, machine.as_deref(), &feature))
+                .on_press(move |s: &mut State| {
+                    if chat {
+                        crate::pages::project::open_chat_on(s, machine.as_deref(), &feature);
+                    } else {
+                        super::open_on(s, machine.as_deref(), &feature);
+                    }
+                })
                 .build(k)
                 .key("session-moved-open"),
         );

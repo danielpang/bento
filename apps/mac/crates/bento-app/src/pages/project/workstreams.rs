@@ -50,7 +50,7 @@ pub fn view(s: &State, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El {
         top = top.child(label(goal.to_owned(), 13.0, 400.0, t.dim).wrap().max_lines(2).max_w(640.0));
     }
     let now = now_unix();
-    let list = all.into_iter().fold(col().key("workstreams-list").w_full().gap(10.0), |c, (m, x, threads)| c.child(card(s, m, x, threads, now, t)));
+    let list = all.into_iter().fold(col().key("workstreams-list").w_full().gap(10.0), |c, (m, x, threads)| c.child(card(s, m, x, threads, now, t, k)));
     let page = col().key("workstreams-page").w_full().max_w(860.0).gap(20.0).px(32.0).pt(28.0).pb(32.0).child(top).child(list);
     col().key("workstreams").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).child(page)
 }
@@ -67,7 +67,10 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
-fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread], now: i64, t: &Tokens) -> El {
+fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread], now: i64, t: &Tokens, k: &Kit) -> El {
+    if let Some(place) = x.moved_to.as_deref() {
+        return pointer(s, machine, x, place, t);
+    }
     let mine: Vec<&ChatThread> = threads.iter().filter(|th| th.session_id.as_deref() == Some(x.id.as_str())).collect();
     let count = |state: ThreadState| mine.iter().filter(|th| th.state == state).count();
     let (needs, working, review) = (count(ThreadState::NeedsYou), count(ThreadState::Working), count(ThreadState::ReviewReady));
@@ -85,17 +88,9 @@ fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread
     if current {
         name = name.child(label("Open", 11.0, 500.0, t.faint));
     }
-    let place = match machine {
-        Some(m) => Some((&icons::SERVER, s.machines.name(m).to_owned())),
-        None if crate::placement::active(s) && !s.chat.remote.is_empty() => Some((&icons::LAPTOP, "This Mac".to_owned())),
-        None => None,
-    };
     name = name.child(spacer());
-    if let Some((glyph, text)) = place {
-        let help = format!("On {text}");
-        name = name.child(
-            row().gap(4.0).center_y().key("workstream-machine").help(help).child(rune::icon(glyph, 11.0).color(t.faint)).child(label(text, 11.5, 450.0, t.faint)),
-        );
+    if let Some(mark) = place_mark(s, machine, t) {
+        name = name.child(mark);
     }
     if let Some(at) = x.last_activity_at.as_deref() {
         name = name.child(label(ago(at, now), 11.5, 400.0, t.faint));
@@ -111,6 +106,9 @@ fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread
         text = text.child(row().gap(6.0).center_y().child(mark).child(label(line, 11.5, 400.0, t.faint).truncate().shrink().min_w(0.0)));
     }
     let mut chips = row().gap(6.0).center_y().flex_wrap().mt(6.0);
+    if x.moving {
+        chips = chips.child(chip("Moving to another machine".to_owned(), t.gated, t));
+    }
     if x.waiting_for_person {
         chips = chips.child(chip("Waiting for you to write".to_owned(), t.gated, t));
     }
@@ -133,11 +131,20 @@ fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread
     text = text.child(chips);
     let feature = x.feature_id.clone();
     let on = machine.map(str::to_owned);
+    let mut tail = row().h_full().gap(4.0).center_y();
+    if crate::placement::active(s) && !x.moving {
+        let (on, session) = (on.clone(), x.clone());
+        let name = if machine.is_some() { "Move to this Mac or another machine" } else { "Move to another machine" };
+        tail = tail.child(
+            icons::button(&icons::MOVE, name)
+                .on_press(move |s: &mut State| super::move_workstream(s, on.as_deref(), &session))
+                .build(k)
+                .key(row_key("workstream-move", machine, &x.id)),
+        );
+    }
+    tail = tail.child(icons::chevron(false, 11.0, t.faint));
     row()
-        .key(match machine {
-            Some(m) => format!("workstreams-{m}-{}", x.id),
-            None => format!("workstreams-{}", x.id),
-        })
+        .key(row_key("workstreams", machine, &x.id))
         .w_full()
         .gap(14.0)
         .px(16.0)
@@ -153,5 +160,66 @@ fn card(s: &State, machine: Option<&str>, x: &ChatSession, threads: &[ChatThread
         .on_press(move |s: &mut State| super::open_chat_on(s, on.as_deref(), &feature))
         .child(col().pt(2.0).child(orb(material, flow, 20.0)))
         .child(text)
+        .child(tail)
+}
+
+fn row_key(prefix: &str, machine: Option<&str>, id: &str) -> String {
+    match machine {
+        Some(m) => format!("{prefix}-{m}-{id}"),
+        None => format!("{prefix}-{id}"),
+    }
+}
+
+/// Where a row lives, when machines are in play.
+fn place_mark(s: &State, machine: Option<&str>, t: &Tokens) -> Option<El> {
+    let (glyph, text) = match machine {
+        Some(m) => (&icons::SERVER, s.machines.name(m).to_owned()),
+        None if crate::placement::active(s) && !s.chat.remote.is_empty() => (&icons::LAPTOP, "This Mac".to_owned()),
+        None => return None,
+    };
+    Some(
+        row()
+            .gap(4.0)
+            .center_y()
+            .key("workstream-machine")
+            .help(format!("On {text}"))
+            .child(rune::icon(glyph, 11.0).color(t.faint))
+            .child(label(text, 11.5, 450.0, t.faint)),
+    )
+}
+
+/// A workstream that moved, while the machine it went to is not listed: a quiet row that opens what was left here.
+fn pointer(s: &State, machine: Option<&str>, x: &ChatSession, place: &str, t: &Tokens) -> El {
+    let mut name = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(label(x.title.clone(), 14.5, 600.0, t.dim).truncate().shrink().min_w(40.0))
+        .child(spacer());
+    if let Some(mark) = place_mark(s, machine, t) {
+        name = name.child(mark);
+    }
+    let line = row()
+        .gap(6.0)
+        .center_y()
+        .child(rune::icon(&icons::MOVE, 12.0).color(t.faint))
+        .child(label(format!("Moved to {place}. It continues there."), 11.5, 400.0, t.faint).truncate().shrink().min_w(0.0));
+    let (feature, on) = (x.feature_id.clone(), machine.map(str::to_owned));
+    row()
+        .key(row_key("workstreams", machine, &x.id))
+        .w_full()
+        .gap(14.0)
+        .px(16.0)
+        .py(12.0)
+        .radius(10.0)
+        .border(1.0, t.line)
+        .role("button")
+        .label(format!("{}, moved to {place}", x.title))
+        .focusable(true)
+        .touch(t)
+        .hover_fill(t.panel)
+        .on_press(move |s: &mut State| super::open_chat_on(s, on.as_deref(), &feature))
+        .child(col().pt(2.0).child(orb(metal::GUNMETAL, 0.0, 20.0)).opacity(0.5))
+        .child(col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(name).child(line))
         .child(col().h_full().center().child(icons::chevron(false, 11.0, t.faint)))
 }

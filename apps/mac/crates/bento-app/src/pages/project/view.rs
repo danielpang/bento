@@ -1104,5 +1104,18 @@ pub fn toolbar(s: &State, _cx: &mut Cx<State>, _t: &Tokens, k: &Kit) -> Option<E
     }
     s.chat.chat.as_ref()?;
     let name = if s.chat.form.is_some() { "Show threads" } else { "Project settings" };
-    Some(icons::button(&icons::SETTINGS, name).on_press(super::toggle_form).build(k).key("project-settings-toggle"))
+    let settings = icons::button(&icons::SETTINGS, name).on_press(super::toggle_form).build(k).key("project-settings-toggle");
+    let shown = super::shown(&s.chat).filter(|x| x.moved_to.is_none() && !x.moving && !s.chat.new_chat);
+    match shown {
+        Some(x) if crate::placement::active(s) => {
+            let (machine, session) = (s.chat.machine.clone(), x.clone());
+            let name = if machine.is_some() { "Move workstream to this Mac or another machine" } else { "Move workstream to another machine" };
+            let mv = icons::button(&icons::MOVE, name)
+                .on_press(move |s: &mut State| super::move_workstream(s, machine.as_deref(), &session))
+                .build(k)
+                .key("workstream-move");
+            Some(rune::row().gap(4.0).center_y().child(mv).child(settings))
+        }
+        _ => Some(settings),
+    }
 }
