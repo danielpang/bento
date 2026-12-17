@@ -76,6 +76,9 @@ services:
       - PORT=4400
       # Loopback inside a container is unreachable from outside it.
       - BENTO_HOST=0.0.0.0
+      # The port above is published to the host's loopback only, which is
+      # what lets local mode bind every interface in here without a token.
+      - BENTO_PUBLISHED_TO_LOOPBACK=true
       - BENTO_MODE=${BENTO_MODE:-local}
       - BENTO_WEB_DIR=/app/apps/web/dist
       - BENTO_SANDBOX_DRIVER=${BENTO_SANDBOX_DRIVER:-docker}

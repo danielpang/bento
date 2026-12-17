@@ -37,6 +37,23 @@ async function appliedWatermark(pool: pg.Pool): Promise<number | null> {
   }
 }
 
+export interface MigrationStatus {
+  /** Journal entries the database has applied. */
+  applied: number;
+  /** Journal entries this build ships. */
+  known: number;
+  /** The newest applied entry's tag, or null on a fresh database. */
+  latest: string | null;
+}
+
+/** How far the database is through the migrations this build knows. */
+export async function migrationStatus(pool: pg.Pool): Promise<MigrationStatus> {
+  const entries = readJournal();
+  const watermark = await appliedWatermark(pool);
+  const applied = entries.filter((e) => watermark !== null && e.when <= watermark);
+  return { applied: applied.length, known: entries.length, latest: applied.at(-1)?.tag ?? null };
+}
+
 export async function runMigrations(databaseUrl: string): Promise<void> {
   const pool = createPool(databaseUrl);
   try {

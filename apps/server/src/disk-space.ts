@@ -96,7 +96,8 @@ export function createDiskSpaceMonitor(input: {
   };
 }
 
-async function readHostFree(path: string): Promise<number | null> {
+/** Free bytes on the disk holding `path`, for an unprivileged writer. */
+export async function readHostFree(path: string): Promise<number | null> {
   const stats = await statfs(path);
   return Number(stats.bavail) * Number(stats.bsize);
 }

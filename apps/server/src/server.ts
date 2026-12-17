@@ -25,7 +25,8 @@ import {
   type AppContext,
 } from "./context.js";
 import { EventBus, recordedRunEvent } from "./events.js";
-import { loadEnv, posthogApiKey, runSlots, type Env } from "./env.js";
+import { loadEnv, posthogApiKey, remoteAccessEnabled, runSlots, type Env } from "./env.js";
+import { hasRemoteToken, remoteAccessFile, remoteAccessVerifier } from "./remote-access.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { releaseOwnedRuns } from "./orchestrator/run-ownership.js";
 import { refreshModelCatalog } from "./orchestrator/model-catalog.js";
@@ -44,6 +45,8 @@ export interface StartOptions {
   initialShareAgentAuth?: boolean;
   /** An embedded caller can reserve its HTTP port before booting the stack. */
   listener?: Server;
+  /** Reported by GET /api/machine, so a client can compare it with its own. */
+  version?: string;
 }
 
 /**
@@ -69,6 +72,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // Kept for the cloud module, whose variables this schema does not know.
   const rawEnv = { ...process.env, ...options.env } as NodeJS.ProcessEnv;
   const env = loadEnv(rawEnv);
+  // Before anything starts: a server that would answer without its token must not come up.
+  if (remoteAccessEnabled(env) && !hasRemoteToken(env.BENTO_DATA_DIR)) {
+    throw new Error(
+      `Remote access is on but ${remoteAccessFile(env.BENTO_DATA_DIR)} holds no token. Create one with: bento remote token`,
+    );
+  }
   await applyInitialAgentAuthSharing({ env }, options.initialShareAgentAuth);
 
   // Migrations hold a session advisory lock, which a transaction mode pooler
@@ -193,6 +202,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       liveInputs: new Map(),
       userId,
       draining: false,
+      ...(remoteAccessEnabled(env) ? { remoteAccess: remoteAccessVerifier(env.BENTO_DATA_DIR) } : {}),
+      ...(options.version ? { version: options.version } : {}),
     };
     if (env.BENTO_MODE === "local" && ctx.drivers.default.provider !== "sprite") {
       ctx.diskSpace = createDiskSpaceMonitor({

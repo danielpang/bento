@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { isLoopbackBind } from "./remote-access.js";
 
 const envSchema = z.object({
   BENTO_MODE: z.enum(["local", "multi"]).default("local"),
@@ -137,6 +138,24 @@ const envSchema = z.object({
   BENTO_HOST: z.string().optional(),
 
   /**
+   * Local mode only: every API request must carry the access token in
+   * BENTO_DATA_DIR/remote-access.json. Required to bind off loopback.
+   */
+  BENTO_REMOTE_ACCESS: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+
+  /**
+   * Set by a container whose port is published to the host's loopback only,
+   * so binding every interface inside it is not on the network.
+   */
+  BENTO_PUBLISHED_TO_LOOPBACK: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+
+  /**
    * Share the user's agent logins with sandboxes. Local mode only: an
    * operator's logins must never reach a tenant's sandbox.
    */
@@ -250,7 +269,28 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       "BENTO_MODEL_PROXY=false applies to local mode only. In multi mode provider keys always go through Bento's model proxy, so unset it.",
     );
   }
+  if (env.BENTO_MODE === "multi" && env.BENTO_REMOTE_ACCESS !== undefined) {
+    throw new Error(
+      "BENTO_REMOTE_ACCESS applies to local mode only. Multi mode has its own sign in, so unset it.",
+    );
+  }
+  if (
+    env.BENTO_MODE === "local" &&
+    env.BENTO_HOST !== undefined &&
+    !isLoopbackBind(env.BENTO_HOST) &&
+    !env.BENTO_REMOTE_ACCESS &&
+    !env.BENTO_PUBLISHED_TO_LOOPBACK
+  ) {
+    throw new Error(
+      `BENTO_HOST=${env.BENTO_HOST} would put a local mode server, which has no sign in, on the network. Turn on remote access so every request needs a token (bento serve --remote, or BENTO_REMOTE_ACCESS=true), or bind 127.0.0.1.`,
+    );
+  }
   return env;
+}
+
+/** Whether this server asks every API request for the remote access token. */
+export function remoteAccessEnabled(env: Pick<Env, "BENTO_MODE" | "BENTO_REMOTE_ACCESS">): boolean {
+  return env.BENTO_MODE === "local" && env.BENTO_REMOTE_ACCESS === true;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { drivesRuns, loadEnv, logExportTarget, modelProxyEnabled, parseOtlpHeaders, posthogApiKey, runSlots } from "./env.js";
+import { drivesRuns, loadEnv, logExportTarget, modelProxyEnabled, parseOtlpHeaders, posthogApiKey, remoteAccessEnabled, runSlots } from "./env.js";
 
 test("posthogApiKey is null when the key is unset", () => {
   assert.equal(posthogApiKey(loadEnv({ BENTO_MODE: "multi" })), null);
@@ -131,4 +131,24 @@ test("BENTO_MODEL_PROXY cannot turn the proxy off in multi mode", () => {
   // An environment that bypassed loadEnv is still always proxied in multi
   // mode.
   assert.equal(modelProxyEnabled({ BENTO_MODE: "multi", BENTO_MODEL_PROXY: false }), true);
+});
+
+test("a local server binds off loopback only with remote access or a loopback published container", () => {
+  assert.equal(loadEnv({ BENTO_MODE: "local", BENTO_HOST: "127.0.0.1" }).BENTO_HOST, "127.0.0.1");
+  assert.equal(loadEnv({ BENTO_MODE: "local", BENTO_HOST: "::1" }).BENTO_HOST, "::1");
+  assert.throws(() => loadEnv({ BENTO_MODE: "local", BENTO_HOST: "0.0.0.0" }), /bento serve --remote/);
+  assert.throws(() => loadEnv({ BENTO_MODE: "local", BENTO_HOST: "192.168.1.4", BENTO_REMOTE_ACCESS: "false" }), /no sign in/);
+  assert.equal(loadEnv({ BENTO_MODE: "local", BENTO_HOST: "0.0.0.0", BENTO_REMOTE_ACCESS: "true" }).BENTO_REMOTE_ACCESS, true);
+  assert.equal(
+    loadEnv({ BENTO_MODE: "local", BENTO_HOST: "0.0.0.0", BENTO_PUBLISHED_TO_LOOPBACK: "true" }).BENTO_HOST,
+    "0.0.0.0",
+  );
+  assert.equal(loadEnv({ BENTO_MODE: "multi", BENTO_HOST: "0.0.0.0" }).BENTO_HOST, "0.0.0.0", "multi mode has sign in");
+});
+
+test("remote access is refused in multi mode and on only when asked in local mode", () => {
+  assert.throws(() => loadEnv({ BENTO_MODE: "multi", BENTO_REMOTE_ACCESS: "true" }), /local mode only/);
+  assert.throws(() => loadEnv({ BENTO_MODE: "multi", BENTO_REMOTE_ACCESS: "false" }), /local mode only/);
+  assert.equal(remoteAccessEnabled(loadEnv({ BENTO_MODE: "local" })), false);
+  assert.equal(remoteAccessEnabled(loadEnv({ BENTO_MODE: "local", BENTO_REMOTE_ACCESS: "true" })), true);
 });

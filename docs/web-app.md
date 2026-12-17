@@ -260,7 +260,7 @@ The boot summary prints the destination as `log export: ...`.
 | `EADDRINUSE` on 4400/4401                 | Stale process. `lsof -ti:4400 | xargs kill`              |
 | Postgres connection refused               | Start postgres: `docker compose ps` (port 5439)          |
 | Relation does not exist                   | Run `pnpm db:migrate`                                    |
-| Container server not reachable on 4400    | `BENTO_HOST=0.0.0.0`; published as `127.0.0.1:4400:4400` |
+| Container server not reachable on 4400    | `BENTO_HOST=0.0.0.0` and `BENTO_PUBLISHED_TO_LOOPBACK=true`; published as `127.0.0.1:4400:4400` |
 
 
 
