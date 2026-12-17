@@ -63,6 +63,7 @@ export async function projectHasRepositories(db: Db, projectId: string): Promise
 
 /** CARD_BUSY for a delete, where "wait for it to finish" is the wrong advice. */
 export const CARD_BUSY_DELETE = "An agent is working this card. Stop it first, then delete.";
+export const CARD_BUSY_ARCHIVE = "An agent is working this session. Stop it first, then archive.";
 
 /**
  * Inserts a run only when the feature has no run queued or working. The

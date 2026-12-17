@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, desc, eq, inArray, isNull, max, ne, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, max, ne, sql, sum } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { TERMINAL_RUN_STATUSES, WORKSPACE_ARTIFACT_DIR, agentCli, checkAgentPairing, modelGuidanceFor } from "@bento/core";
@@ -567,7 +567,8 @@ export function projectRoutes(ctx: AppContext) {
       return c.json(project);
     })
     /**
-     * One entry per card that has runs, judge runs left out. Two queries
+     * One entry per card that has runs, judge runs left out; archived cards
+     * only with `?archived=true`, and `q` matches titles. Two queries
      * sized by card count: a grouped rollup, and the newest run per card by
      * DISTINCT ON over the (feature, queued_at) index.
      */
@@ -575,7 +576,16 @@ export function projectRoutes(ctx: AppContext) {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
 
-      const conversationRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
+      const archived = c.req.query("archived") === "true";
+      const q = c.req.query("q")?.trim();
+      const pattern = q ? `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%` : null;
+      const conversationRuns = and(
+        eq(features.projectId, projectId),
+        NOT_COORDINATOR,
+        ne(agentRuns.role, "judge"),
+        archived ? isNotNull(features.archivedAt) : isNull(features.archivedAt),
+        pattern ? ilike(features.title, pattern) : undefined,
+      );
       const [totals, latest] = await Promise.all([
         db(c, ctx)
           .select({

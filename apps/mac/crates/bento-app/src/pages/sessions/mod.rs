@@ -216,9 +216,19 @@ pub(crate) fn starting_model(cli: &str, recent: Option<(&str, &str)>) -> String 
     }
 }
 
+/// The Archived view: archived conversations, filtered by title.
+pub struct Archive {
+    pub query: TextEdit,
+    pub list: List,
+    /// The newest search asked for, so an older answer is dropped.
+    asked: u64,
+}
+
 pub struct PageState {
     pub project: Option<String>,
     pub list: List,
+    /// Some while the list shows archived conversations instead.
+    pub archive: Option<Archive>,
     list_loading: bool,
     list_dirty: bool,
     /// What the board last said about every card's run, so a change refreshes the list.
@@ -233,6 +243,7 @@ impl Default for PageState {
         PageState {
             project: None,
             list: List::Loading,
+            archive: None,
             list_loading: false,
             list_dirty: false,
             board_seen: 0,
@@ -267,6 +278,8 @@ pub enum Msg {
     Started(Result<StartedSession, String>),
     CanPublish(Option<bool>),
     Published { feature: String, result: Result<Published, String> },
+    ArchiveListed { project: String, asked: u64, result: Result<Vec<ProjectSession>, String> },
+    Archived { feature: String, archived: bool, result: Result<(), String> },
 }
 
 /// The page whose conversation is showing.
@@ -318,6 +331,43 @@ fn refresh_list(s: &mut State) {
     if !spawned {
         page!(s).list_loading = false;
     }
+}
+
+/// Shows the Archived view, or goes back to the conversations.
+pub fn toggle_archive(s: &mut State) {
+    if page!(s).archive.take().is_some() {
+        return;
+    }
+    let mut query = TextEdit::new("");
+    query.focused = true;
+    page!(s).archive = Some(Archive { query, list: List::Loading, asked: 0 });
+    load_archive(s);
+}
+
+pub fn load_archive(s: &mut State) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(a) = page!(s).archive.as_mut() else { return };
+    a.asked += 1;
+    let (asked, query) = (a.asked, a.query.text.trim().to_owned());
+    s.conn.spawn(move |c| Msg::ArchiveListed { result: c.list_archived_sessions(&project, &query).map_err(err), project, asked });
+}
+
+/// Archives or restores a conversation. Its row leaves the list it was in at once; the
+/// server's answer refreshes both.
+pub fn set_archived(s: &mut State, feature: &str, archived: bool) {
+    let p = &mut page!(s);
+    let from = if archived { Some(&mut p.list) } else { p.archive.as_mut().map(|a| &mut a.list) };
+    if let Some(List::Ready(rows)) = from {
+        rows.retain(|r| r.feature_id != feature);
+    }
+    if archived && p.open.as_ref().is_some_and(|o| o.feature == feature) {
+        close(s);
+    }
+    let f = feature.to_owned();
+    s.conn.spawn(move |c| {
+        let result = if archived { c.archive_session(&f) } else { c.unarchive_session(&f) };
+        Msg::Archived { result: result.map(|_| ()).map_err(err), feature: f, archived }
+    });
 }
 
 pub(crate) fn load_detail(s: &mut State, feature: &str) {
@@ -678,6 +728,29 @@ pub fn apply(s: &mut State, m: Msg) {
                 }
             }
         }
+        Msg::ArchiveListed { project, asked, result } => {
+            if s.project.as_deref() != Some(&project) {
+                return;
+            }
+            let Some(a) = page!(s).archive.as_mut().filter(|a| a.asked == asked) else { return };
+            match result {
+                Ok(rows) => a.list = List::Ready(rows),
+                Err(e) => match a.list {
+                    List::Ready(_) => s.toast(e),
+                    _ => a.list = List::Failed(e),
+                },
+            }
+        }
+        Msg::Archived { feature, archived, result } => {
+            if let Err(e) = result {
+                s.toast(e);
+            } else if !archived && let Some(o) = page!(s).open.as_ref().filter(|o| o.feature == feature) {
+                let feature = o.feature.clone();
+                load_detail(s, &feature);
+            }
+            refresh_list(s);
+            load_archive(s);
+        }
         Msg::Started(result) => {
             let Some(c) = page!(s).compose.as_mut() else { return };
             match result {
@@ -752,6 +825,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if showing(s).open.is_some() {
             close(s);
+            return true;
+        }
+        if s.screen == Screen::Sessions && page!(s).archive.take().is_some() {
             return true;
         }
         return false;

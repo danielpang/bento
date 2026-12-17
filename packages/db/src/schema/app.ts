@@ -215,6 +215,8 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** Set when a person archived the session; Sessions lists it only under Archived. */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,
   },
   // Postgres does not index FK columns. Boards read by project, groups by

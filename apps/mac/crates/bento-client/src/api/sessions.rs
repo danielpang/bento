@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::client::{Client, encode};
 use crate::error::Result;
-use crate::types::{AgentRun, RunStatus};
+use crate::types::{AgentRun, Feature, RunStatus};
 
 fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<f64>, D::Error> {
     Ok(match Option::<Value>::deserialize(d)? {
@@ -113,6 +113,24 @@ impl Client {
     /// Every conversation in the project, newest activity first.
     pub fn list_sessions(&self, project_id: &str) -> Result<Vec<ProjectSession>> {
         Ok(self.get::<Sessions>(&format!("/api/projects/{}/sessions", encode(project_id)))?.sessions)
+    }
+
+    /// Archived conversations whose title contains `query`, any case; every one when it is empty.
+    pub fn list_archived_sessions(&self, project_id: &str, query: &str) -> Result<Vec<ProjectSession>> {
+        let mut path = format!("/api/projects/{}/sessions?archived=true", encode(project_id));
+        if !query.is_empty() {
+            path.push_str(&format!("&q={}", encode(query)));
+        }
+        Ok(self.get::<Sessions>(&path)?.sessions)
+    }
+
+    /// Takes a conversation out of the Sessions list. Refused while its agent is working.
+    pub fn archive_session(&self, feature_id: &str) -> Result<Feature> {
+        self.post_empty(&format!("/api/features/{}/archive", encode(feature_id)))
+    }
+
+    pub fn unarchive_session(&self, feature_id: &str) -> Result<Feature> {
+        self.post_empty(&format!("/api/features/{}/unarchive", encode(feature_id)))
     }
 
     /// Starts an agent with no stage: a standalone card in the backlog and its first run.
