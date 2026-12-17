@@ -79,6 +79,26 @@ For a project that is on both, the app shows one project:
 - **Board** puts the machine's cards in this Mac's lanes, matched by stage name, each marked with its machine. A stage only the machine has gets a lane of its own, labelled "Only on devbox". Opening a card, moving it, messaging, stopping, answering its questions, its artifacts and its pull requests all go to the card's own machine, and Move offers that machine's stages.
 - **Workstreams** lists every machine's workstreams with a mark. Opening one routes its chat, threads, settings and pull requests to that machine.
 
+## Move a session or card to another machine
+
+A session or a card can move to another machine and come back: the button with an arrow out of a box in the session's header or the card's drawer ("Move to machine", or "Move to this Mac" for one that is on a machine). It is a move, not a copy. Afterwards the card lives on the other machine, and the machine it left keeps a pointer that refuses new work and says where the card went.
+
+The sheet lists where the card can go, each place that cannot take it with the reason, then what the chosen machine said about it:
+
+- The project is there (the same repositories, by remote), and each repository has the commit the card's branch starts from. When it does not, even after a fetch from its remote, the whole history travels and the sheet says how much.
+- No other branch of the same name with other commits is there.
+- The card's agent is installed and signed in there. Both Bento versions and their databases match; otherwise the sheet says which machine to update.
+- Whether the agent's own session travels (Claude Code on the local process driver, on both sides), or whether the agent starts a new session there, given the conversation so far, with the stage's prompt.
+- MCP servers the card used that the machine does not have, and whether it has room.
+
+One click moves it. The steps are Saving work, Sending, and Setting up on the machine, and Cancel works until the machine has everything. While the agent is in the middle of a turn the sheet says "Moves when this turn ends" and waits, or "Stop and move now" stops the turn first. An agent held open between turns is let go, and keeps its session. A failure leaves the card where it was, working as before, and offers Retry.
+
+What travels: the card, its conversation (every run, event, message, question and artifact, with the same ids), its pull request records, and its repositories. The branch goes as a git bundle; work the agent did not commit is carried in a temporary commit that never touches the branch, and arrives as it was: changed files still changed, new files still untracked. What never travels: keys of any kind, sign ins, MCP credentials, run tokens, and the sandbox. The archive goes from one machine to the other through the app, which never holds it in memory.
+
+Once moved, the row in Sessions or on the board stays where it was with the other machine's mark, and an open conversation follows it. The machine it left keeps the old checkout for five days, then removes it.
+
+Workstreams (coordinator chats and their threads) and swarms do not move yet, and neither does a card on a runner or a hosted sandbox.
+
 ## What is not there yet
 
 - Swarms, Artifacts and Analytics show this Mac only.
