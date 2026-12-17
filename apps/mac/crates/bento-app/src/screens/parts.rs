@@ -149,31 +149,23 @@ pub fn section(name: &str, t: &Tokens) -> El {
     el().key(format!("section-{name}")).pt(18.0).pb(6.0).px(10.0).child(label(name.to_owned(), 11.0, 500.0, t.faint))
 }
 
-/// The plus that attaches files, for the left of a chat composer.
-pub fn attach_button(key: &str, disabled: bool, k: &rune_kit::Kit, on_press: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    crate::icons::button(&crate::icons::ATTACH, "Attach files")
-        .variant(rune_kit::IconButtonVariant::GhostMuted)
-        .disabled(disabled)
-        .on_press_tx(on_press)
-        .build(k)
-        .size(28.0, 28.0)
-        .radius(8.0)
-        .key(key.to_owned())
-}
-
 /// A chat composer's box: the attach plus, a plain `TextArea` grown from one
-/// line, and the send keys. One line tall they share a center line; a longer
-/// message grows up from the buttons, which stay at the bottom.
-pub fn chat_box(attach: El, field: El, keys: El, k: &rune_kit::Kit, focused: bool) -> El {
-    let shell = row()
+/// line, and the send keys, under the files waiting to go. One line tall they
+/// share a center line; a longer message grows up from the buttons, which stay
+/// at the bottom.
+pub fn chat_box(attach: El, field: El, keys: El, chips: Option<El>, k: &rune_kit::Kit, focused: bool) -> El {
+    let line = row()
         .px(7.0)
         .gap(2.0)
         .w_full()
         .min_h(46.0)
-        .radius(k.radius.md)
-        .fill(k.c.bg_base)
         .child(row().self_end().pb(9.0).child(attach))
         .child(field.self_center().grow(1.0).shrink().min_w(0.0))
         .child(row().self_end().pb(8.0).child(keys));
+    let shell = rune::col().w_full().radius(k.radius.md).fill(k.c.bg_base);
+    let shell = match chips {
+        Some(c) => shell.child(c).child(line),
+        None => shell.child(line),
+    };
     if focused { shell.outline(1.0, -1.0, k.c.border_focus) } else { k.elevate(shell, k.elevation.input()) }
 }

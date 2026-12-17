@@ -346,7 +346,7 @@ fn a_live_run_streams_typing_and_can_be_cancelled() {
 
     // An idle card hears a message as a new run on the latest session.
     wait_idle(&client, &card.id);
-    let sent = client.message_feature(&card.id, "and one more thing").expect("message");
+    let sent = client.message_feature(&card.id, "and one more thing", &[]).expect("message");
     assert!(!sent.queued);
     let follow_up = sent.run.expect("the message started a run");
     cancel_active_runs(&client, &card.id);

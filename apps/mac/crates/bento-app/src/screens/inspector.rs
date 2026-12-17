@@ -20,11 +20,11 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// A project's thread in place of the thread list: the card drawer without the board's lane
 /// actions, since a thread has no stage, and with a way back to the list.
-pub fn thread(s: &State, t: &Tokens, k: &Kit) -> El {
-    pane(s, t, k, None, Some(crate::pages::project::close_thread))
+pub fn thread(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    pane(s, t, k, Some(layer), Some(crate::pages::project::close_thread))
 }
 
-fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Option<fn(&mut State)>) -> El {
+fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: Option<fn(&mut State)>) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
@@ -59,7 +59,9 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
     if !c.note.is_empty() && c.status != Status::Running {
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
     }
-    if let Some(layer) = layer {
+    if let Some(layer) = layer.as_deref_mut()
+        && back.is_none()
+    {
         head = head.child(card::actions(s, c, t, k, layer));
     }
     let conversation = s.review.of(&c.id).is_none_or(|r| r.tab == Tab::Conversation);
@@ -75,7 +77,8 @@ fn pane(s: &State, t: &Tokens, k: &Kit, layer: Option<&mut Vec<El>>, back: Optio
         .child(drawer::tabs(s, &c.id, t))
         .child(drawer::body(s, &c.id, t, k));
     if conversation {
-        pane = pane.child(composer(s, t, k));
+        let mut scratch = Vec::new();
+        pane = pane.child(composer(s, t, k, layer.unwrap_or(&mut scratch)));
     }
     pane
 }
@@ -199,9 +202,9 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
     c
 }
 
-fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
+fn composer(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let send = |s: &mut State, _: &mut Tx| data::send_message(s);
-    let empty = s.composer.text.trim().is_empty();
+    let empty = s.composer.text.trim().is_empty() && !crate::attach::has_files(s, crate::attach::Target::Card);
     let field = TextArea::new(&s.composer)
         .label("Send a message")
         .placeholder("Send a message…")
@@ -211,8 +214,9 @@ fn composer(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_submit(send)
         .plain()
         .build(k);
-    let attach = crate::screens::parts::attach_button("attach", false, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Card));
+    let attach = crate::attach::control(s, crate::attach::Target::Card, "attach", s.transcript.sending, k, layer);
+    let chips = crate::attach::chips(s, crate::attach::Target::Card, "composer", t, k);
     let keys = icons::send("Send", t, (!empty).then_some(send)).key("send");
-    let field = crate::screens::parts::chat_box(attach, field, keys, k, s.composer.focused).key("composer");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.composer.focused).key("composer");
     col().key("composer-box").w_full().child(field)
 }

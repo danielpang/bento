@@ -70,6 +70,8 @@ pub struct NewSession {
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::Attachment>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -168,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_session_without_a_title_sends_none() {
-        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None }).unwrap();
+        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None, attachments: Vec::new() }).unwrap();
         assert_eq!(body, serde_json::json!({"cli": "fake", "model": "fake-1", "prompt": "hi"}));
     }
 }

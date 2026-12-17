@@ -36,7 +36,7 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
     let scroll = col().key("drawer-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(body);
     // The message bar stays at the pane's foot, outside what scrolls.
     let bar = match &s.swarms.selected {
-        Some(Selection::Task(id)) => d.tasks.iter().find(|x| &x.id == id).and_then(|task| compose(s, task, t, k)),
+        Some(Selection::Task(id)) => d.tasks.iter().find(|x| &x.id == id).and_then(|task| compose(s, task, t, k, layer)),
         _ => None,
     };
     let mut pane = col().key("drawer-pane").w_full().h_full().child(scroll);
@@ -451,12 +451,12 @@ fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> Option<El> {
     Some(c)
 }
 
-fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
+fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     if !task.is_leaf() || matches!(task.status.as_str(), "done" | "cancelled") {
         return None;
     }
     let send = |s: &mut State, _: &mut Tx| super::send_task(s);
-    let empty = s.swarms.task_text.text.trim().is_empty();
+    let empty = s.swarms.task_text.text.trim().is_empty() && !crate::attach::has_files(s, crate::attach::Target::SwarmTask);
     let field = TextArea::new(&s.swarms.task_text)
         .label("Message the worker")
         .placeholder("Message the worker")
@@ -466,9 +466,10 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
         .on_submit(send)
         .plain()
         .build(k);
-    let attach = crate::screens::parts::attach_button("task-attach", s.swarms.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::SwarmTask));
+    let attach = crate::attach::control(s, crate::attach::Target::SwarmTask, "task-attach", s.swarms.busy, k, layer);
+    let chips = crate::attach::chips(s, crate::attach::Target::SwarmTask, "task", t, k);
     let keys = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send");
-    let field = crate::screens::parts::chat_box(attach, field, keys, k, s.swarms.task_text.focused).key("task-composer");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.swarms.task_text.focused).key("task-composer");
     let mut c = col().key("task-compose").w_full().gap(6.0).child(field);
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));

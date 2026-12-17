@@ -82,7 +82,7 @@ fn centered(key: &str, text: impl Into<String>, t: &Tokens) -> El {
     col().key(key).w_full().h_full().center().child(label(text, 13.0, 400.0, t.faint).wrap().align(Align::Center).max_w(420.0))
 }
 
-pub fn main(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
+pub fn main(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.project.is_none() {
         return centered("swarms-none", "Choose a project to see its swarms.", t);
     }
@@ -95,7 +95,7 @@ pub fn main(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Ve
                     super::open_swarm(s, &id);
                 }
             }),
-            Load::Ready(d) => detail(s, d, t, k),
+            Load::Ready(d) => detail(s, d, t, k, layer),
         },
     }
 }
@@ -367,7 +367,7 @@ fn stat(name: &str, value: String, sub: String, t: &Tokens) -> El {
         .child(if sub.is_empty() { el() } else { label(sub, 11.0, 400.0, t.faint).truncate() })
 }
 
-fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
+fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let sw = &d.swarm;
     let status = words::status_of(sw);
     let h = header(d);
@@ -445,7 +445,7 @@ fn detail(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
         .gap(14.0)
         .child(head)
         .child(col().key("tree-scroll").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(tree))
-        .child(composer(s, d, k, t))
+        .child(composer(s, d, k, t, layer))
 }
 
 fn stats(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
@@ -631,7 +631,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
     r.child(lead).child(body).child(chip(&capitalise(&words), tone, t))
 }
 
-fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
+fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens, layer: &mut Vec<El>) -> El {
     let send = |s: &mut State, _: &mut Tx| super::send_planner(s);
     let field = TextArea::new(&s.swarms.planner_text)
         .label("Message the planner")
@@ -642,7 +642,7 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
         .on_submit(send)
         .plain()
         .build(k);
-    let empty = s.swarms.planner_text.text.trim().is_empty();
+    let empty = s.swarms.planner_text.text.trim().is_empty() && !crate::attach::has_files(s, crate::attach::Target::Planner);
     let status = words::status_of(&d.swarm);
     let run = d.planner_run.as_ref().map(|r| r.status);
     let helper = if status == SwarmStatus::Paused {
@@ -660,9 +660,10 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens) -> El {
         .w_full()
         .gap(6.0)
         .child(crate::screens::parts::chat_box(
-            crate::screens::parts::attach_button("planner-attach", s.swarms.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Planner)),
+            crate::attach::control(s, crate::attach::Target::Planner, "planner-attach", s.swarms.busy, k, layer),
             field,
             send_button,
+            crate::attach::chips(s, crate::attach::Target::Planner, "planner", t, k),
             k,
             s.swarms.planner_text.focused,
         ).key("planner-composer"));

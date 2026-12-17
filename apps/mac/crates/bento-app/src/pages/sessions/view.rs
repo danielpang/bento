@@ -4,6 +4,7 @@ use rune_kit::diff::DiffView;
 use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
 
 use super::{Archive, Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
+use crate::attach::Target;
 use crate::icons;
 use crate::data;
 use crate::metal::{self, orb};
@@ -41,7 +42,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     let alone = p.alone();
     let pane = match (&p.compose, &p.open) {
         (Some(c), _) => Some(composer(s, c, alone && p.archive.is_none(), "What should the agent do?", t, k, layer)),
-        (None, Some(o)) => Some(session(s, o, t, k)),
+        (None, Some(o)) => Some(session(s, o, t, k, layer)),
         _ => None,
     };
     if let Some(a) = &p.archive {
@@ -328,13 +329,13 @@ fn agent_chip(cli: &str, t: &Tokens) -> El {
         .child(label(harness_name(cli), 11.0, 450.0, t.dim))
 }
 
-pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
-    session_with(s, o, None, None, t, k)
+pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    session_with(s, o, None, None, t, k, layer)
 }
 
 /// `agent` takes the place of the line naming the agent under the composer.
 /// `title` stands in for the card's title: the project's chat switcher.
-pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title: Option<El>, t: &Tokens, k: &Kit) -> El {
+pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title: Option<El>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     // A project's chat is never closed.
     let chat = s.screen == Screen::Project;
     let (material, flow) = metal_for(o);
@@ -437,7 +438,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
-        pane = pane.child(composer_bar(o, agent_picker, t, k));
+        pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer));
     }
     pane
 }
@@ -483,7 +484,7 @@ fn agent_line(o: &Open, t: &Tokens) -> Option<El> {
     Some(row().key("session-hint").gap(6.0).center_y().child(mark).child(label(format!("{} · {}", harness_name(&a.cli), a.model), 11.5, 400.0, t.faint).truncate()))
 }
 
-fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
+fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let queues = o.run_active() && o.live_kind() != Some("steer");
     let (placeholder, name) = if queues { ("Queue a message…", "Queue a message") } else { ("Send a message…", "Send a message") };
     let send = |s: &mut State, _: &mut Tx| super::send(s);
@@ -503,7 +504,7 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
             .key("session-stop");
         keys = keys.child(stop);
     }
-    let empty = o.composer.text.trim().is_empty();
+    let empty = o.composer.text.trim().is_empty() && !crate::attach::has_files(s, Target::Session);
     keys = keys.child(icons::send("Send", t, (!(empty || o.busy)).then_some(send)).key("session-send"));
     let field = TextArea::new(&o.composer)
         .label(name)
@@ -522,8 +523,9 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
         .on_submit(send)
         .plain()
         .build(k);
-    let attach = crate::screens::parts::attach_button("session-attach", o.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Session));
-    let field = crate::screens::parts::chat_box(attach, field, keys, k, o.composer.focused).key("session-composer");
+    let attach = crate::attach::control(s, Target::Session, "session-attach", o.busy, k, layer);
+    let chips = crate::attach::chips(s, Target::Session, "session", t, k);
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused).key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
     if let Some(line) = agent.or_else(|| agent_line(o, t)) {
         c = c.child(row().w_full().center().child(line));
@@ -586,7 +588,7 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .gap(8.0)
         .center_y()
         .flex_wrap()
-        .child(crate::screens::parts::attach_button("compose-attach", c.busy, k, |s: &mut State, tx: &mut Tx| crate::attach::open_menu(s, tx, crate::attach::Target::Compose)))
+        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer))
         .child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness))
         .child(row().gap(6.0).center_y().child(tool_key("Model")).child(model))
         .child(spacer());
@@ -598,6 +600,9 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
     let missing = crate::pages::settings::agent_form::missing_tool_note(s, c.cli, "compose", not_installed, t, k);
     tools = tools.child(icons::send("Start session", t, (c.ready() && missing.is_none()).then_some(start)).key("compose-start"));
     let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
+    if let Some(chips) = crate::attach::chips(s, Target::Compose, "compose", t, k) {
+        card = card.child(chips.px(0.0).pt(0.0));
+    }
     if let Some(note) = missing {
         card = card.child(note);
     }

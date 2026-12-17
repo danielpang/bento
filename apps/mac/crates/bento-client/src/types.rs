@@ -973,3 +973,17 @@ mod tests {
         assert_eq!(ids(Box::new(board.completed())), ["c", "d"]);
     }
 }
+
+/// A file sent with a message, its bytes in base64 as the server takes them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub data: String,
+}
+
+impl Attachment {
+    pub fn new(name: impl Into<String>, mime: impl Into<String>, bytes: &[u8]) -> Attachment {
+        Attachment { name: name.into(), mime: mime.into(), data: crate::api::project_chat::base64(bytes) }
+    }
+}

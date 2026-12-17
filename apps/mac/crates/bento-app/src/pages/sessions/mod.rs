@@ -455,17 +455,18 @@ pub fn pick_harness(s: &mut State, label: &str) {
 pub fn start(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
     let missing = showing(s).compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
-    let Some(c) = page!(s).compose.as_mut() else { return };
-    if !c.ready() || missing {
+    if !page!(s).compose.as_ref().is_some_and(|c| c.ready()) || missing {
         return;
     }
-    let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None };
+    let attachments = crate::attach::outgoing(s, crate::attach::Target::Compose);
+    let Some(c) = page!(s).compose.as_mut() else { return };
+    let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None, attachments };
     c.busy = true;
     c.error = None;
     let chat = s.screen == Screen::Project;
     let started = s.conn.spawn(move |client| {
         let result = if chat {
-            client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model })
+            client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model, attachments: input.attachments })
         } else {
             client.start_session(&project, &input)
         };
@@ -479,15 +480,16 @@ pub fn start(s: &mut State) {
 }
 
 pub fn send(s: &mut State) {
+    let files = crate::attach::outgoing(s, crate::attach::Target::Session);
     let Some(o) = page!(s).open.as_mut() else { return };
     let text = o.composer.text.trim().to_owned();
-    if text.is_empty() || o.busy {
+    if (text.is_empty() && files.is_empty()) || o.busy {
         return;
     }
     o.busy = true;
     o.problem = None;
     let feature = o.feature.clone();
-    if !s.conn.spawn(move |c| Msg::Sent { result: c.message_feature(&feature, &text).map_err(err), feature, text })
+    if !s.conn.spawn(move |c| Msg::Sent { result: c.message_feature(&feature, &text, &files).map_err(err), feature, text })
         && let Some(o) = page!(s).open.as_mut()
     {
         o.busy = false;
@@ -672,6 +674,10 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Sent { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Sent { feature, text, result } => {
+            let shown = result.is_ok().then(|| crate::attach::sent_line(s, crate::attach::Target::Session, text.clone()));
+            if shown.is_some() {
+                crate::attach::clear(s, crate::attach::Target::Session);
+            }
             let Some(o) = page!(s).open.as_mut() else { return };
             o.busy = false;
             match result {
@@ -681,7 +687,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     }
                     // A live delivery echoes back through the stream; anything else shows now.
                     if sent.live != Some(true) {
-                        o.transcript.sent.push(text);
+                        o.transcript.sent.push(shown.unwrap_or(text));
                     }
                     load_detail(s, &feature);
                     refresh_list(s);
@@ -764,6 +770,9 @@ pub fn apply(s: &mut State, m: Msg) {
             load_archive(s);
         }
         Msg::Started(result) => {
+            if result.is_ok() {
+                crate::attach::clear(s, crate::attach::Target::Compose);
+            }
             let Some(c) = page!(s).compose.as_mut() else { return };
             match result {
                 Ok(started) => {
