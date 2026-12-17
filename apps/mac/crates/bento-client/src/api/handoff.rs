@@ -186,6 +186,11 @@ impl Client {
         self.post(&format!("/api/features/{}/handoff/complete", encode(feature_id)), Some(&Handover { handoff_id, destination: Some(destination) }))
     }
 
+    /// Keeps the source's lock while the destination is still setting the card up.
+    pub fn keep_handoff(&self, feature_id: &str, handoff_id: &str) -> Result<serde_json::Value> {
+        self.post(&format!("/api/features/{}/handoff/keep", encode(feature_id)), Some(&Handover { handoff_id, destination: None }))
+    }
+
     pub fn cancel_handoff(&self, feature_id: &str, handoff_id: &str) -> Result<serde_json::Value> {
         self.post(&format!("/api/features/{}/handoff/cancel", encode(feature_id)), Some(&Handover { handoff_id, destination: None }))
     }
@@ -217,7 +222,23 @@ pub fn relay_handoff(
         return Err(Error::Transport(CANCELLED.into()));
     }
     let reader = Counted { inner: export.into_reader(), sent: 0, reported: 0, progress: &mut progress, cancel };
-    let imported = slow(to, "POST", "/api/handoff/import").set("content-type", "application/octet-stream").send(reader);
+    // The source renews its lock only while its export streams; a long import must not outlast it.
+    let done = AtomicBool::new(false);
+    let imported = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut waited = 0u32;
+            while !done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(250));
+                waited += 1;
+                if waited.is_multiple_of(4 * 60) {
+                    let _ = from.keep_handoff(feature_id, &request.handoff_id);
+                }
+            }
+        });
+        let imported = slow(to, "POST", "/api/handoff/import").set("content-type", "application/octet-stream").send(reader);
+        done.store(true, Ordering::Relaxed);
+        imported
+    });
     match imported {
         Ok(res) => Client::decode(read_body(res)?),
         Err(_) if cancel.load(Ordering::Relaxed) => Err(Error::Transport(CANCELLED.into())),

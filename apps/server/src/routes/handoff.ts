@@ -1,14 +1,14 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { agentRuns, features, projects, type Db } from "@bento/db";
+import { agentRuns, featureMessages, features, projects, type Db } from "@bento/db";
 import { getAccessibleFeature } from "../access.js";
 import type { AppContext } from "../context.js";
 import { HandoffRefused } from "../handoff/archive.js";
 import { AGENT_WORKING, cardRefusal, handoffPlan, prepareExport } from "../handoff/export.js";
 import { checkHandoff, checkInput, importHandoff } from "../handoff/import.js";
-import { CARD_MOVING, moveLocked } from "../handoff/lock.js";
+import { CARD_MOVING, HANDOFF_STALE, MOVE_LOCK_MS, moveLocked } from "../handoff/lock.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 
@@ -88,14 +88,44 @@ export function featureHandoffRoutes(ctx: AppContext) {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
-      const [done] = await ctx.db
-        .update(features)
-        .set({ movingSince: null, movedTo: body.destination ?? "another machine", movedAt: new Date() })
-        .where(and(eq(features.id, feature.id), eq(features.handoffId, body.handoffId)))
-        .returning({ id: features.id, movedTo: features.movedTo });
-      if (!done) return c.json({ error: "This card is not moving under that handoff.", code: "HANDOFF_UNKNOWN" }, 409);
+      const done = await ctx.db.transaction(async (tx) => {
+        const [card] = await tx.select().from(features).where(eq(features.id, feature.id)).for("update");
+        if (!card || card.handoffId !== body.handoffId) return "unknown" as const;
+        if (card.movedTo) return card.movedTo;
+        if (!card.movingSince) return "unknown" as const;
+        // A lock that lapsed while the other machine set the card up let work start here again.
+        if (await usedSince(tx as unknown as Db, card.id, card.movingSince)) return "stale" as const;
+        const movedTo = body.destination ?? "another machine";
+        await tx.update(features).set({ movingSince: null, movedTo, movedAt: new Date() }).where(eq(features.id, card.id));
+        return movedTo;
+      });
+      if (done === "unknown") return c.json({ error: "This card is not moving under that handoff.", code: "HANDOFF_UNKNOWN" }, 409);
+      if (done === "stale") {
+        await unlock(ctx.db, feature.id, body.handoffId);
+        return c.json({ error: "This card was used here again before the move finished, so it stays here.", code: HANDOFF_STALE }, 409);
+      }
       ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
-      return c.json({ movedTo: done.movedTo });
+      return c.json({ movedTo: done });
+    })
+    .post("/:id/handoff/keep", zValidator("json", handoverBody), async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      const body = c.req.valid("json");
+      // Only a lock still held is kept: one that lapsed may already have let work start.
+      const [kept] = await ctx.db
+        .update(features)
+        .set({ movingSince: new Date() })
+        .where(
+          and(
+            eq(features.id, feature.id),
+            eq(features.handoffId, body.handoffId),
+            isNull(features.movedTo),
+            gt(features.movingSince, new Date(Date.now() - MOVE_LOCK_MS)),
+          ),
+        )
+        .returning({ id: features.id });
+      if (!kept) return c.json({ error: "This card is not moving under that handoff.", code: "HANDOFF_UNKNOWN" }, 409);
+      return c.json({ kept: true });
     })
     .post("/:id/handoff/cancel", zValidator("json", handoverBody), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -145,6 +175,22 @@ async function activeRun(db: Db, featureId: string): Promise<string | null> {
     .where(and(eq(agentRuns.featureId, featureId), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
     .limit(1);
   return row?.id ?? null;
+}
+
+/** A run or a message that arrived after the lock was last renewed. */
+async function usedSince(db: Db, featureId: string, since: Date): Promise<boolean> {
+  const [run] = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(and(eq(agentRuns.featureId, featureId), gt(agentRuns.queuedAt, since)))
+    .limit(1);
+  if (run || (await activeRun(db, featureId))) return true;
+  const [message] = await db
+    .select({ id: featureMessages.id })
+    .from(featureMessages)
+    .where(and(eq(featureMessages.featureId, featureId), gt(featureMessages.createdAt, since)))
+    .limit(1);
+  return Boolean(message);
 }
 
 /** Every active run is a held agent waiting for its next message. */

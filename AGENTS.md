@@ -1739,8 +1739,12 @@ message route and the gate evaluator refuse a card that is moving or moved,
 with a sentence that names where it went (`moveRefusal` in
 `handoff/lock.ts`). The lock lapses after `MOVE_LOCK_MS` (ten minutes, kept
 fresh while the export streams), so a client that vanished mid move leaves
-a card that works again by itself. Complete matches on the handoff id; a
-cancel is the same unlock. The source keeps the old worktree for
+a card that works again by itself. The app keeps the lock alive while the destination sets the card
+up (`.../handoff/keep`, which never takes back a lock that lapsed). Complete
+matches on the handoff id and, under the row lock, refuses a card that was
+cancelled or that took a run or a message since the lock was last renewed
+(`HANDOFF_STALE`): the app then removes the copy it just made and the card
+stays where it was. A cancel is the same unlock. The source keeps the old worktree for
 `MOVED_WORKSPACE_KEEP_MS` (five days, `reapMovedCardWorkspaces` at boot and
 nightly) in case someone needs it.
 

@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   agentProfiles,
   agentRuns,
@@ -518,7 +518,7 @@ function archiveStream(ctx: AppContext, featureId: string, handoffId: string, en
     void ctx.db
       .update(features)
       .set({ movingSince: new Date() })
-      .where(and(eq(features.id, featureId), eq(features.handoffId, handoffId)))
+      .where(and(eq(features.id, featureId), eq(features.handoffId, handoffId), isNotNull(features.movingSince), isNull(features.movedTo)))
       .catch(() => {});
   }, Math.min(60_000, MOVE_LOCK_MS / 4));
   renew.unref?.();

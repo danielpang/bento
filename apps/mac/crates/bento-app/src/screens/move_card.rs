@@ -37,7 +37,13 @@ pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         ),
         Phase::Moving(step) => (format!("Moving to {dest}"), m.title.clone(), steps(Some(*step), &dest, t, k), moving_buttons(Some(*step), k)),
         Phase::Cancelling => (format!("Moving to {dest}"), "Cancelling. The card stays where it was.".to_owned(), steps(None, &dest, t, k), moving_buttons(None, k)),
-        Phase::Failed(why) => (format!("Could not move to {dest}"), "The card is still where it was, and works as before.".to_owned(), failed(why, t), failed_buttons(t, k)),
+        Phase::Failed(why) => (format!("Could not move to {dest}"), "The card is still where it was, and works as before.".to_owned(), failed(why, t), failed_buttons("Retry", t, k)),
+        Phase::Unfinished(why) => (
+            format!("Almost on {dest}"),
+            format!("The card is set up on {dest}, but {} could not be told it moved. Finish the move so only one copy takes work.", handoff::place_name(s, m.from.as_deref())),
+            failed(why, t),
+            failed_buttons("Finish move", t, k),
+        ),
     };
     let busy = matches!(m.phase, Phase::Moving(_) | Phase::Cancelling);
     Dialog::new("move-card", title)
@@ -238,10 +244,10 @@ fn failed(why: &str, t: &Tokens) -> El {
     col().key("move-body").w_full().px(16.0).child(item_row("move-error", CheckStatus::Refused, why, t))
 }
 
-fn failed_buttons(t: &Tokens, k: &Kit) -> El {
+fn failed_buttons(again: &str, t: &Tokens, k: &Kit) -> El {
     footer()
         .child(Button::new("Close").variant(ButtonVariant::Ghost).on_press(handoff::close).build(k).key("move-close"))
-        .child(primary("Retry", t, true, |s: &mut State, _: &mut Tx| handoff::retry(s)).key("move-retry"))
+        .child(primary(again, t, true, |s: &mut State, _: &mut Tx| handoff::retry(s)).key("move-retry"))
 }
 
 pub const SCENES: &[crate::pages::Scene] = &[
@@ -253,6 +259,7 @@ pub const SCENES: &[crate::pages::Scene] = &[
     ("move/failed", |s| {
         scene(s, Phase::Failed("devbox refused the archive: the bundle for bento does not hold the commit the card is on. (HTTP 400)".into()), clean())
     }),
+    ("move/unfinished", |s| scene(s, Phase::Unfinished("Bento cannot reach this Mac's server right now.".into()), clean())),
     ("move/waiting", |s| scene(s, Phase::Waiting { stopping: false }, clean())),
     ("move/to-this-mac", |s| {
         crate::pages::sessions::scenes::moved_list(s);

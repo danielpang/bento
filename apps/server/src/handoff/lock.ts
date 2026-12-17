@@ -9,6 +9,7 @@ export const MOVED_WORKSPACE_KEEP_MS = 5 * 24 * 60 * 60_000;
 
 export const CARD_MOVED = "CARD_MOVED";
 export const CARD_MOVING = "CARD_MOVING";
+export const HANDOFF_STALE = "HANDOFF_STALE";
 
 export interface MoveState {
   movingSince: Date | string | null;

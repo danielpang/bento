@@ -38,6 +38,8 @@ pub enum Phase {
     Moving(Step),
     Cancelling,
     Failed(String),
+    /// The destination has the card; the source has not been told yet.
+    Unfinished(String),
 }
 
 pub struct Sheet {
@@ -53,6 +55,8 @@ pub struct Sheet {
     pub phase: Phase,
     /// Kept across retries, so a retry finishes the same move rather than starting a second.
     pub handoff_id: String,
+    /// The destination's answer, once it has the card.
+    landed: Option<HandoffImported>,
     cancel: Arc<AtomicBool>,
     generation: u64,
 }
@@ -65,6 +69,7 @@ pub enum Msg {
     TurnEnded { generation: u64 },
     Stopped { generation: u64, result: Result<(), String> },
     Finished { generation: u64, result: Result<HandoffImported, String> },
+    Unfinished { generation: u64, imported: HandoffImported, why: String },
 }
 
 impl From<Msg> for AppMsg {
@@ -129,6 +134,7 @@ pub fn open(s: &mut State, from: Option<&str>, feature: &str, title: &str) {
         check: None,
         phase: Phase::Choosing,
         handoff_id: new_handoff_id(),
+        landed: None,
         cancel: Arc::new(AtomicBool::new(false)),
         generation: next_generation(s),
     });
@@ -223,6 +229,7 @@ pub fn confirm(s: &mut State) {
         let step = |step: Step| bus.send(Msg::Step { generation, step });
         match move_card(&from_client, &to_client, &feature, &request, &cancel, step) {
             Err(Failure::Working) => bus.send(Msg::Working { generation }),
+            Err(Failure::Unfinished(imported, why)) => bus.send(Msg::Unfinished { generation, imported, why }),
             result => bus.send(Msg::Finished { generation, result: result.map_err(|f| f.to_string()) }),
         }
     });
@@ -233,13 +240,15 @@ pub enum Failure {
     /// The agent is mid turn; nothing was locked.
     Working,
     Failed(String),
+    /// The destination took the card and the source could not be told.
+    Unfinished(HandoffImported, String),
 }
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Failure::Working => f.write_str("The agent is in the middle of a turn."),
-            Failure::Failed(why) => f.write_str(why),
+            Failure::Failed(why) | Failure::Unfinished(_, why) => f.write_str(why),
         }
     }
 }
@@ -274,21 +283,69 @@ pub fn move_card(from: &Client, to: &Client, feature: &str, request: &HandoffReq
         }
     };
     step(Step::HandingOver);
-    let mut last = None;
+    match hand_over(from, feature, request) {
+        Ok(()) => Ok(imported),
+        Err(HandOver::Stale) => {
+            // The copy made a moment ago is behind the card it came from, which stays live.
+            let removed = to.delete_feature(&imported.feature_id).is_ok();
+            Err(Failure::Failed(stale_words(&request.destination, removed)))
+        }
+        Err(HandOver::Failed(why)) => Err(Failure::Unfinished(imported, why)),
+    }
+}
+
+enum HandOver {
+    /// The source was used again while the destination set the card up.
+    Stale,
+    Failed(String),
+}
+
+fn hand_over(from: &Client, feature: &str, request: &HandoffRequest) -> Result<(), HandOver> {
+    let mut last = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
         match from.complete_handoff(feature, &request.handoff_id, &request.destination) {
-            Ok(_) => return Ok(imported),
-            Err(e) => last = Some(err(e)),
+            Ok(_) => return Ok(()),
+            Err(e) if e.code() == Some("HANDOFF_STALE") => return Err(HandOver::Stale),
+            Err(e) => last = err(e),
         }
     }
-    Err(Failure::Failed(format!(
-        "The card is set up on {}, but its old copy could not be marked as moved. Try again to finish. {}",
-        request.destination,
-        last.unwrap_or_default()
-    )))
+    Err(HandOver::Failed(last))
+}
+
+fn stale_words(destination: &str, removed: bool) -> String {
+    let copy = if removed { format!("The copy on {destination} was removed.") } else { format!("A copy is still on {destination}. Delete it there.") };
+    format!("The card was used again where it was before the move finished, so it stays there. {copy}")
+}
+
+/// Tells the source again, for a move whose card already landed.
+fn finish(s: &mut State) {
+    let Some(m) = s.moving.as_ref() else { return };
+    let (Some(imported), Some(to)) = (m.landed.clone(), m.to.clone()) else { return };
+    let Some(from_client) = placement::client_for(s, m.from.as_deref()) else {
+        let name = place_name(s, m.from.as_deref());
+        if let Some(m) = sheet(s) {
+            m.phase = Phase::Unfinished(format!("Bento cannot reach {name} right now."));
+        }
+        return;
+    };
+    let destination = match to.as_deref() {
+        Some(machine) => s.machines.name(machine).to_owned(),
+        None => this_mac_label(),
+    };
+    let request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: Vec::new() };
+    let (generation, feature, bus) = (m.generation, m.feature.clone(), s.conn.bus.clone());
+    if let Some(m) = sheet(s) {
+        m.phase = Phase::Moving(Step::HandingOver);
+    }
+    std::thread::spawn(move || match hand_over(&from_client, &feature, &request) {
+        Ok(()) => bus.send(Msg::Finished { generation, result: Ok(imported) }),
+        // Left in place: this copy may have been worked on since it landed.
+        Err(HandOver::Stale) => bus.send(Msg::Finished { generation, result: Err(stale_words(&request.destination, false)) }),
+        Err(HandOver::Failed(why)) => bus.send(Msg::Unfinished { generation, imported, why }),
+    });
 }
 
 /// Stops the agent's turn, and the move goes ahead once it has stopped.
@@ -344,6 +401,9 @@ pub fn cancel(s: &mut State) {
 
 pub fn retry(s: &mut State) {
     let Some(m) = sheet(s) else { return };
+    if matches!(m.phase, Phase::Unfinished(_)) {
+        return finish(s);
+    }
     m.phase = Phase::Choosing;
     m.plan = None;
     m.check = None;
@@ -360,7 +420,8 @@ pub fn apply(s: &mut State, msg: Msg) {
         | Msg::Working { generation }
         | Msg::TurnEnded { generation }
         | Msg::Stopped { generation, .. }
-        | Msg::Finished { generation, .. } => *generation,
+        | Msg::Finished { generation, .. }
+        | Msg::Unfinished { generation, .. } => *generation,
     };
     if generation != m.generation {
         return;
@@ -397,7 +458,12 @@ pub fn apply(s: &mut State, msg: Msg) {
             follow(s, from.as_deref(), to.as_deref(), &feature);
             s.toast(format!("Moved to {name}."));
         }
+        Msg::Unfinished { imported, why, .. } => {
+            m.landed = Some(imported);
+            m.phase = Phase::Unfinished(why);
+        }
         Msg::Finished { result: Err(why), .. } => {
+            m.landed = None;
             if why == CANCELLED {
                 s.moving = None;
             } else {
@@ -449,6 +515,7 @@ pub fn fixture(s: &mut State, from: Option<&str>, to: Option<&str>, phase: Phase
         check: check.map(Ok),
         phase,
         handoff_id: "00000000-0000-4000-8000-000000000000".into(),
+        landed: None,
         cancel: Arc::new(AtomicBool::new(false)),
         generation: 1,
     });

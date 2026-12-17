@@ -373,6 +373,7 @@ async function apply(ctx: AppContext, staged: Staged): Promise<ImportResult> {
       await ctx.worktrees.removeWorkspace(repoRows.map(({ row }) => ({ name: row.name, localPath: row.localPath })), existing.id);
     }
     for (const { spec, row } of repoRows) {
+      if (spec.branch === row.defaultBranch) throw new HandoffRefused(`A card cannot arrive on ${row.name}'s default branch.`, "HANDOFF_INVALID");
       const file = staged.bundles.get(spec.name)!;
       await verifyBundle(row.localPath, file, { branch: spec.branch, handoffId: manifest.handoffId, head: spec.head, work: spec.work });
       await fetchBundle(row.localPath, file, manifest.handoffId, spec.head, spec.work);

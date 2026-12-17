@@ -329,4 +329,34 @@ test("a failed import leaves the source usable once the move is cancelled", { ti
   assert.equal(cardA!.movingSince, null);
   assert.equal(cardA!.movedTo, null);
   await runToEnd(a, card.id, profile, "still mine");
+
+  const late = await post(a, `/api/features/${card.id}/handoff/complete`, { handoffId, destination: "b" });
+  assert.equal(late.status, 409, "a cancelled move cannot be completed");
+  const [still] = await a.ctx.db.select().from(features).where(eq(features.id, card.id));
+  assert.equal(still!.movedTo, null);
+});
+
+test("a move whose lock lapsed does not take a card that was used again", { timeout: 120_000 }, async () => {
+  const [project] = await a.ctx.db.select({ id: features.projectId }).from(features).limit(1);
+  const card = await json<{ id: string }>(await post(a, "/api/features", { projectId: project!.id, title: "Lapse", description: "x" }));
+  await json(await post(a, `/api/features/${card.id}/advance`, {}));
+  const profile = await fakeProfile(a);
+  await runToEnd(a, card.id, profile, "first");
+
+  const handoffId = randomUUID();
+  const exported = await post(a, `/api/features/${card.id}/handoff/export`, { handoffId, destination: "b", fullBundle: [] });
+  await exported.arrayBuffer();
+  await json(await post(a, `/api/features/${card.id}/handoff/keep`, { handoffId }));
+
+  await a.ctx.db.update(features).set({ movingSince: new Date(Date.now() - 11 * 60_000) }).where(eq(features.id, card.id));
+  const kept = await post(a, `/api/features/${card.id}/handoff/keep`, { handoffId });
+  assert.equal(kept.status, 409, "a lapsed lock is not taken back");
+  await runToEnd(a, card.id, profile, "used again");
+
+  const done = await post(a, `/api/features/${card.id}/handoff/complete`, { handoffId, destination: "b" });
+  assert.equal(done.status, 409);
+  assert.equal(((await done.json()) as { code: string }).code, "HANDOFF_STALE");
+  const [cardA] = await a.ctx.db.select().from(features).where(eq(features.id, card.id));
+  assert.equal(cardA!.movedTo, null);
+  assert.equal(cardA!.movingSince, null);
 });
