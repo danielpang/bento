@@ -1019,7 +1019,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         };
         let count = f.max_threads.to_string();
         let at_once = Select::new("chat-max-threads", &THREADS_AT_ONCE)
-            .label("Threads at once")
+            .label("Max number of threads")
             .current(Some(count.as_str()))
             .open(f.max_open)
             .width(72.0)
@@ -1057,7 +1057,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
                 vec![
                     setting("chat-coordinator-row", "Coordinator", coordinator_help, coordinator, t),
                     setting("chat-thread-row", "Threads", "The agent each new thread runs on.", threads, t),
-                    inline_setting("chat-max-row", "Threads at once", "More wait their turn.", at_once, t),
+                    inline_setting("chat-max-row", "Max number of threads", "More wait their turn.", at_once, t),
                 ],
                 t,
             ))
