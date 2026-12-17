@@ -134,6 +134,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
+    let side = side.map(|e| theme::floating_pane(e, t, k));
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);

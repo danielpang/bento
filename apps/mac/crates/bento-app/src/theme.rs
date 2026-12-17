@@ -156,7 +156,37 @@ pub fn kit(t: &Tokens) -> Kit {
     // so a dark theme needs more.
     let dark = t.bg.luminance() < 0.2;
     k.c.scrim = Color::BLACK.alpha(if dark { 0.62 } else { 0.28 });
+    // Panes float as cards over a backdrop a step deeper than the window's color.
+    let dark = t.text.luminance() > t.bg.luminance();
+    k.c.bg_base = if dark { mix(t.bg, t.text, 0.045) } else { t.raised };
+    k.c.bg_deep = if dark { mix(t.bg, Color::BLACK, 0.55) } else { mix(t.bg, t.text, 0.05) };
+    k.c.border_muted = rune::theme::for_blend(t.text.alpha(if dark { 0.12 } else { 0.13 }), k.c.bg_base);
     k
+}
+
+/// A pane's drop shadows: a far and a near drop, and in dark themes a lit top edge.
+pub fn elevation(t: &Tokens) -> [rune::Shadow; 3] {
+    let drop = |y: f32, blur: f32, spread: f32, color| rune::Shadow { x: 0.0, y, blur, spread, color, inset: false };
+    if t.text.luminance() > t.bg.luminance() {
+        [drop(8.0, 16.0, 0.0, Color::BLACK.alpha(0.45)), drop(4.0, 8.0, 0.0, Color::BLACK.alpha(0.35)), drop(-0.5, 0.0, 0.0, Color::WHITE.alpha(0.07))]
+    } else {
+        [drop(8.0, 16.0, 0.0, Color::BLACK.alpha(0.06)), drop(4.0, 8.0, -1.0, Color::BLACK.alpha(0.10)), drop(0.0, 0.0, 0.0, Color::TRANSPARENT)]
+    }
+}
+
+/// `content` as a card of its own beside the main pane, the way the window shows a side drawer.
+pub fn floating_pane(content: El, t: &Tokens, k: &Kit) -> El {
+    let card = rune::col()
+        .key("floating-pane")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .radius(k.radius.lg)
+        .border(1.0, k.c.border_muted)
+        .clip_rounded(k.radius.lg)
+        .child(content.grow(1.0).min_h(0.0));
+    let card = elevation(t).into_iter().fold(card, El::box_shadow);
+    rune::col().w_full().h_full().px(8.0).pb(8.0).child(card)
 }
 
 pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
