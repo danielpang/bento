@@ -38,6 +38,11 @@ glyph!(FEEDBACK, "bento-feedback", r#"<g stroke="currentColor" stroke-width="1.5
 glyph!(ARCHIVE, "bento-archive", r#"<g stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2.5" y="3" width="11" height="3" rx="0.8"/><path d="M3.5 6V12.2C3.5 12.6 3.9 13 4.3 13H11.7C12.1 13 12.5 12.6 12.5 12.2V6M6.5 8.5H9.5"/></g>"#);
 glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10 10L13 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#);
 
+glyph!(ATTACH, "bento-attach", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="8" r="6"/><path d="M8 5.2V10.8M5.2 8H10.8"/></g>"#);
+
+glyph!(IMAGE, "bento-image", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.6"/><circle cx="5.75" cy="6.25" r="1.1"/><path d="M2.6 12.6L7.4 8.2C7.9 7.8 8.6 7.8 9.1 8.2L13.6 12.2"/></g>"#);
+glyph!(AUDIO, "bento-audio", r#"<path d="M2.5 7V9M5 5V11M7.5 3V13M10 5.5V10.5M12.5 7V9M14.5 7.75V8.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/>"#);
+glyph!(PDF, "bento-pdf", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9.5 1.75H4.5C3.8 1.75 3.25 2.3 3.25 3V13C3.25 13.7 3.8 14.25 4.5 14.25H11.5C12.2 14.25 12.75 13.7 12.75 13V5Z"/><path d="M9.5 1.75V5H12.75"/><path d="M5.75 8.5H10.25M5.75 11H8.75"/></g>"#);
 glyph!(CHEVRON, "bento-chevron", r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(AGENT, "bento-agent", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="3" y="5" width="10" height="8" rx="2"/><path d="M8 5V2.5M6.2 8.8V9.4M9.8 8.8V9.4"/></g>"#);
 glyph!(FOLDER, "bento-folder", r#"<path d="M2 4.5C2 3.9 2.4 3.5 3 3.5H6.2L7.7 5H13C13.6 5 14 5.4 14 6V11.5C14 12.1 13.6 12.5 13 12.5H3C2.4 12.5 2 12.1 2 11.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"#);

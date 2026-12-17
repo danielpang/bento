@@ -538,6 +538,30 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.equal(refused.status, 400);
 });
 
+test("files sent with a session's first message reach its workspace and its prompt", { timeout: 90_000 }, async () => {
+  const { project } = await setupProject("Session first message files");
+  const res = await app.request(`/api/projects/${project.id}/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      cli: "fake",
+      model: "fake-session-files",
+      prompt: "What is in this file?",
+      attachments: [{ name: "notes one.txt", mime: "text/plain", data: Buffer.from("attached bytes").toString("base64") }],
+    }),
+  });
+  assert.equal(res.status, 201, await res.clone().text());
+  const { run } = (await res.json()) as { run: { id: string } };
+  assert.equal(await waitForRun(run.id), "succeeded");
+
+  const [row] = await ctx.db.select({ inputFiles: agentRuns.inputFiles, featureId: agentRuns.featureId }).from(agentRuns).where(eq(agentRuns.id, run.id));
+  assert.equal(row?.inputFiles, null, "placed files are no longer waiting");
+  const workspace = ctx.worktrees.workspacePath(row!.featureId!);
+  const inputs = (await readdir(workspace)).filter((name) => name.startsWith(".bento-input-"));
+  assert.equal(inputs.length, 1, "the files are in one folder of the workspace");
+  assert.equal(await readFile(path.join(workspace, inputs[0]!, "1-notes_one.txt"), "utf8"), "attached bytes");
+});
+
 test("GET /api/projects/:id/artifacts aggregates pipeline cards without leaking content", async () => {
   const { project, stages: projectStages } = await setupProject("Artifact aggregate");
   const older = await createFeature(project.id, "Older card");

@@ -5,7 +5,7 @@ import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToC
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { messageAttachments, writeMessageAttachments } from "../message-attachments.js";
+import { attachToMessage, messageAttachments } from "../message-attachments.js";
 import { z } from "zod";
 import { continuedRunIds, parentDeleteRefusal, withoutBootSteps } from "@bento/core";
 import {
@@ -613,7 +613,6 @@ export function featureRoutes(ctx: AppContext) {
       }
       let text = body.text.trim();
       if (!text && !body.attachments?.length) return c.json({ error: "Enter a message or attach a file." }, 400);
-      if (body.attachments?.length && !(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
       const [newest] = await db(c, ctx)
         .select()
         .from(agentRuns)
@@ -635,19 +634,9 @@ export function featureRoutes(ctx: AppContext) {
         const [sandbox] = await db(c, ctx).select().from(sandboxes)
           .where(and(eq(sandboxes.featureId, feature.id), ne(sandboxes.status, "destroyed")))
           .orderBy(desc(sandboxes.createdAt)).limit(1);
-        if (!sandbox) return c.json({ error: "This card has no available agent workspace. Start an agent before attaching files." }, 409);
-        try {
-          const driver = driverForSandbox(ctx.drivers, sandbox, ctx);
-          const files = await writeMessageAttachments(driver, { externalId: sandbox.externalId, provider: driver.provider, workdir: sandbox.workdir }, body.attachments);
-          text = `${text || "Please review the attached files."}\n\nAttached files in your workspace (use your file or image-reading tools to inspect them):\n${files.map(file => JSON.stringify(file)).join("\n")}`;
-        } catch (error) {
-          // A missing driver will not succeed on a retry. 503 is the
-          // transfer failure, which might.
-          if (error instanceof SandboxDriverUnavailable) {
-            return c.json({ error: "This workspace cannot receive attachments from this server." }, 409);
-          }
-          return c.json({ error: error instanceof Error ? error.message : "Could not attach files." }, 503);
-        }
+        const attached = await attachToMessage(ctx, sandbox, body.attachments, text);
+        if ("error" in attached) return c.json({ error: attached.error }, attached.status);
+        text = attached.text;
       }
 
       /**

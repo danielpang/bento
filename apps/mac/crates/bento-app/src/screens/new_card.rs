@@ -58,7 +58,7 @@ fn submit(s: &mut State) {
     form.busy = true;
     form.error = None;
     let now = &s.card.start_now;
-    let input = NewSession { cli: now.cli.to_owned(), model: now.model.text.trim().to_owned(), prompt, title: Some(title) };
+    let input = NewSession { cli: now.cli.to_owned(), model: now.model.text.trim().to_owned(), prompt, title: Some(title), attachments: Vec::new() };
     if !s.conn.spawn(move |c| Msg::SessionStarted(c.start_session(&project, &input).map_err(err)))
         && let Some(form) = s.new_card.as_mut()
     {

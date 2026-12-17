@@ -207,6 +207,32 @@ pub const SCENES: &[Scene] = &[
             });
         }
     }),
+    ("sessions/attach-menu", |s| {
+        base(s);
+        open(s, "running", true);
+        s.attach.menu = Some(crate::attach::Target::Session);
+    }),
+    ("sessions/attached", |s| {
+        base(s);
+        open(s, "running", true);
+        crate::attach::fixture(s, crate::attach::Target::Session);
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.composer = rune::TextEdit::new("Match the checkout to this screenshot and the spec.");
+        }
+    }),
+    ("sessions/attach-refused", |s| {
+        base(s);
+        open(s, "running", true);
+        crate::attach::fixture(s, crate::attach::Target::Session);
+        s.attach.note = Some((crate::attach::Target::Session, "A message carries at most 3 files.".into()));
+    }),
+    ("sessions/compose-attached", |s| {
+        base(s);
+        let mut c = Compose::new(Some(("claude-code", "claude-sonnet-5")));
+        c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
+        s.sessions.compose = Some(c);
+        crate::attach::fixture(s, crate::attach::Target::Compose);
+    }),
     ("sessions/list", base),
     ("sessions/finished", |s| {
         base(s);

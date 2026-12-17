@@ -150,6 +150,10 @@ fn tab(s: &mut State, tab: Tab) {
 
 pub const SCENES: &[Scene] = &[
     ("drawer", fixture),
+    ("drawer/attached", |s| {
+        fixture(s);
+        crate::attach::fixture(s, crate::attach::Target::Card);
+    }),
     ("drawer/changes", |s| tab(s, Tab::Changes)),
     ("drawer/artifacts", |s| tab(s, Tab::Artifacts)),
     ("drawer/artifact", |s| {

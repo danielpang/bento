@@ -179,6 +179,8 @@ pub struct State {
     pub transcript: Transcript,
     pub new_card: Option<NewCard>,
     pub composer: TextEdit,
+    /// Files waiting in each composer, and the plus's menu.
+    pub attach: crate::attach::Attach,
     pub busy: bool,
     pub toasts: Vec<Toast>,
     next_toast: u64,
@@ -260,6 +262,7 @@ impl State {
             transcript: Transcript::default(),
             new_card: None,
             composer: TextEdit::new(""),
+            attach: Default::default(),
             busy: false,
             toasts: Vec::new(),
             next_toast: 0,

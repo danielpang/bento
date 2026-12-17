@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, max, ne, sql, sum } from "drizzle-orm";
+import { bodyLimit } from "hono/body-limit";
+import { messageAttachments, stashRunInputs } from "../message-attachments.js";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { TERMINAL_RUN_STATUSES, WORKSPACE_ARTIFACT_DIR, agentCli, checkAgentPairing, modelGuidanceFor } from "@bento/core";
@@ -49,6 +51,7 @@ const startSession = z.object({
   model: z.string().trim().min(1).max(200),
   prompt: z.string().trim().min(1).max(20000),
   title: z.string().trim().max(200).optional(),
+  attachments: messageAttachments.optional(),
 });
 
 /** Shared by the add and edit routes. Blank arrives as null: no such step. */
@@ -647,10 +650,11 @@ export function projectRoutes(ctx: AppContext) {
      * stage only because every card run names one. The agent is a bare one
      * with that tool and model, reused or created.
      */
-    .post("/:id/sessions", zValidator("json", startSession), async (c) => {
+    .post("/:id/sessions", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", startSession), async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
+      if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
       const pairing = checkAgentPairing(body.cli, body.model);
       if (pairing.status === "impossible") return c.json({ error: pairing.detail }, 400);
       const tx = db(c, ctx);
@@ -712,6 +716,10 @@ export function projectRoutes(ctx: AppContext) {
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the session; try again" }, 500);
+      }
+      if (body.attachments?.length) {
+        const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
+        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
       }
       const startedBy = actor(c);
       deferAfterCommit(c, async () => {

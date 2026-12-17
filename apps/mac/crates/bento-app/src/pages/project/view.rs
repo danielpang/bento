@@ -60,7 +60,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         (Some(o), _) => {
             let title = o.detail.as_ref().map_or_else(|| super::shown(p).map_or(String::new(), |x| x.title.clone()), |d| d.feature.title.clone());
             let switcher = chat_switcher(s, chat, title, t, k, layer);
-            session_with(s, o, coordinator_model(s, t, k, layer), Some(switcher), t, k)
+            let model = coordinator_model(s, t, k, layer);
+            session_with(s, o, model, Some(switcher), t, k, layer)
         }
         (None, Some(c)) if chat.sessions.is_empty() => composer(s, c, true, "What are we working on?", t, k, layer),
         (None, Some(c)) => {
@@ -98,7 +99,7 @@ pub fn side(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let chat = p.chat.as_ref().filter(|_| !p.hidden && !super::workstreams::showing(p))?;
     let side_body = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
-        None if super::side_thread(s).is_some() => crate::screens::inspector::thread(s, t, k),
+        None if super::side_thread(s).is_some() => crate::screens::inspector::thread(s, t, k, layer),
         None if p.pulls_open => pulls(p, t, k),
         None => threads(p, chat, t, k),
     };

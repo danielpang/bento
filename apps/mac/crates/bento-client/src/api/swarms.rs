@@ -492,15 +492,17 @@ impl Client {
     }
 
     /// To the planner, or to the agent on one task when `task_id` is given.
-    pub fn message_swarm(&self, swarm_id: &str, task_id: Option<&str>, text: &str) -> Result<MessageReceipt> {
+    pub fn message_swarm(&self, swarm_id: &str, task_id: Option<&str>, text: &str, attachments: &[crate::Attachment]) -> Result<MessageReceipt> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Body<'a> {
             text: &'a str,
             #[serde(skip_serializing_if = "Option::is_none")]
             task_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            attachments: &'a [crate::Attachment],
         }
-        self.post(&format!("/api/swarms/{}/messages", encode(swarm_id)), Some(&Body { text, task_id }))
+        self.post(&format!("/api/swarms/{}/messages", encode(swarm_id)), Some(&Body { text, task_id, attachments }))
     }
 
     pub fn stream_swarm(&self, swarm_id: &str, on_update: impl FnMut(SwarmUpdate) + Send + 'static) -> Result<StreamHandle> {
