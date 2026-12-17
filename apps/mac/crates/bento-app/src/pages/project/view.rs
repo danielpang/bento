@@ -10,8 +10,9 @@ use crate::pages::sessions::{HARNESSES, ago, now_unix};
 use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
-const SIDE_W: f32 = 320.0;
-const THREAD_W: f32 = 440.0;
+/// The side panel's widths until dragged: a thread's conversation reads wider than its row.
+pub const SIDE_W: f32 = 320.0;
+pub const THREAD_W: f32 = 440.0;
 
 fn centered(body: El) -> El {
     col().key("project").w_full().h_full().center().gap(10.0).padding(24.0).child(body)
@@ -77,15 +78,36 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         }
         _ => super::workstreams::loading(t),
     };
-    let open = super::thread_open(s).filter(|id| p.form.is_none() && s.card(id).is_some());
+    col()
+        .key("project")
+        .w_full()
+        .h_full()
+        .on_drop_files(drop_files)
+        .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over)
+        .child(main)
+}
+
+fn drop_files(s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx) {
+    s.chat.drop_over = false;
+    super::upload(s, paths.to_vec());
+}
+
+/// The threads, pull requests, an open thread or the settings, in a pane of its own beside the chat.
+pub fn side(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let p = &s.chat;
+    let chat = p.chat.as_ref().filter(|_| !p.hidden && !super::workstreams::showing(p))?;
     let side_body = match &p.form {
         Some(f) => settings(s, f, chat, t, k, layer),
-        None if open.is_some() => crate::screens::inspector::thread(s, t, k),
+        None if super::side_thread(s).is_some() => crate::screens::inspector::thread(s, t, k),
         None if p.pulls_open => pulls(p, t, k),
         None => threads(p, chat, t, k),
     };
-    let width = side_width(p, open.is_some());
-    let mut side = col().key("project-side-column").w_full().h_full();
+    let mut side = col()
+        .key("project-side-column")
+        .w_full()
+        .h_full()
+        .on_drop_files(drop_files)
+        .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over);
     if p.drop_over || p.files_busy {
         let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
         side = side.child(banner("project-drop", note(text, t), t));
@@ -104,53 +126,12 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
             .child(row().w_full().child(add.build(k).key("project-keep-link")));
         side = side.child(banner("project-link", body, t));
     }
-    side = side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full());
-    let side = crate::theme::floating_pane(side, t, k).w(width).pl(0.0).child(grip(width, t));
-    row()
-        .key("project")
-        .w_full()
-        .h_full()
-        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
-            s.chat.drop_over = false;
-            super::upload(s, paths.to_vec());
-        })
-        .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over)
-        .child(col().key("project-chat").grow(1.0).shrink().min_w(0.0).h_full().child(main))
-        .child(side)
+    Some(side.child(side_body.grow(1.0).shrink().min_h(0.0).w_full()))
 }
 
 /// The panel's narrowest and widest. Past the widest the chat beside it gets too narrow to read.
 pub const SIDE_MIN: f32 = 280.0;
 pub const SIDE_MAX: f32 = 760.0;
-
-/// The side panel's width: what the person dragged it to, else what its content reads best at.
-fn side_width(p: &super::PageState, thread: bool) -> f32 {
-    // A thread's conversation reads wider than its row.
-    p.side_w.unwrap_or(if thread { THREAD_W } else { SIDE_W })
-}
-
-/// The panel's leading edge, dragged to resize it. A double click puts it back.
-fn grip(width: f32, t: &Tokens) -> El {
-    el()
-        .key("project-side-grip")
-        .role("separator")
-        .label("Resize the side panel")
-        .help("Drag to resize. Double-click to reset.")
-        .range_value(f64::from(width), f64::from(SIDE_MIN), f64::from(SIDE_MAX))
-        .w(6.0)
-        .pin(Some(-3.0), Some(0.0), None, Some(0.0))
-        .cursor(rune::Cursor::ResizeColumn)
-        .hover_fill(t.brand.alpha(0.35))
-        .on_drag(move |s: &mut State, d: &mut rune::Drag, tx: &mut Tx| {
-            if d.phase == rune::Phase::Down {
-                d.data = width;
-            }
-            // The panel is on the right, so dragging left widens it.
-            s.chat.side_w = Some((d.data - d.dx).clamp(SIDE_MIN, SIDE_MAX));
-            tx.instant();
-        })
-        .on_double_press(|s: &mut State| s.chat.side_w = None)
-}
 
 /// Back to the project's workstreams.
 pub fn all_workstreams(k: &Kit) -> El {
@@ -936,7 +917,7 @@ fn settings_head(f: &Form, t: &Tokens, k: &Kit) -> El {
 
 fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     // The panel's padding and the card's leave this much for a control.
-    let inner = side_width(&s.chat, false) - 2.0 * 16.0 - 2.0 * 12.0 - 2.0;
+    let inner = if s.narrow() { SIDE_MIN } else { s.chat.side.list.width() } - 2.0 * 16.0 - 2.0 * 12.0 - 2.0;
     let harnesses: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
     let goal = TextArea::new(&f.goal)
         .label("Goal")

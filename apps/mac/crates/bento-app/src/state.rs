@@ -204,7 +204,11 @@ pub struct State {
 impl State {
     /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
     pub fn inspector_mut(&mut self) -> &mut PaneState {
-        if matches!(self.screen, Screen::Sessions | Screen::Project) { &mut self.session_inspector } else { &mut self.inspector }
+        match self.screen {
+            Screen::Project => crate::pages::project::side_pane_mut(self),
+            Screen::Sessions => &mut self.session_inspector,
+            _ => &mut self.inspector,
+        }
     }
 
     /// Below this width the sidebar shows as its rail and the side pane at
