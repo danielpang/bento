@@ -298,14 +298,14 @@ fn heading(p: &super::PageState, chat: Option<&ProjectChat>, t: &Tokens, k: &Kit
             None => limit,
         });
     }
-    row().w_full().px(10.0).pb(6.0).center_y().child(name).child(spacer()).child(switch)
+    crate::theme::pane_head(row().px(10.0).child(name).child(spacer()).child(switch))
 }
 
 fn threads(p: &super::PageState, chat: &ProjectChat, t: &Tokens, k: &Kit) -> El {
     let (open, closed_open) = (p.drawer.as_deref(), p.closed_open);
     let now = now_unix();
     let mine: Vec<&ChatThread> = chat.threads.iter().filter(|x| super::in_shown_chat(p, x)).collect();
-    let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
+    let mut list = col().key("project-threads").w_full().gap(2.0).px(8.0).pb(12.0);
     list = list.child(heading(p, Some(chat), t, k));
     if let Some(c) = context(chat, t) {
         list = list.child(c);
@@ -405,7 +405,7 @@ fn disclosure(key: &str, name: String, help: &str, open: bool, on_press: impl Fn
 /// Every pull request the project's threads opened, as GitHub last said.
 fn pulls(p: &super::PageState, t: &Tokens, k: &Kit) -> El {
     let now = now_unix();
-    let mut list = col().key("project-pulls").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0).child(heading(p, None, t, k));
+    let mut list = col().key("project-pulls").w_full().gap(2.0).px(8.0).pb(12.0).child(heading(p, None, t, k));
     let Some(all) = p.pulls.as_ref() else {
         return col().key("project-side").child(list.child(el().px(10.0).pt(8.0).child(note("Reading the project's pull requests.", t))));
     };
@@ -906,13 +906,8 @@ fn settings_head(f: &Form, t: &Tokens, k: &Kit) -> El {
         ("Project settings", "Shared by the coordinator and every thread.")
     };
     let close = icons::button(&icons::CLOSE, if f.brief { "Skip for now" } else { "Close without saving" }).disabled(f.busy).on_press(super::toggle_form).build(k).key("chat-cancel");
-    row()
-        .key("chat-settings-head")
-        .w_full()
-        .gap(8.0)
-        .items_start()
-        .child(col().gap(3.0).grow(1.0).shrink().min_w(0.0).child(label(title, 14.0, 600.0, t.text)).child(label(sub, 11.5, 400.0, t.faint).wrap()))
-        .child(close)
+    let top = crate::theme::pane_head(row().gap(8.0).child(label(title, 14.0, 600.0, t.text).truncate().shrink()).child(spacer()).child(close));
+    col().key("chat-settings-head").w_full().child(top).child(label(sub, 11.5, 400.0, t.faint).wrap())
 }
 
 fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -1063,7 +1058,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         .key("project-settings-panel")
         .w_full()
         .h_full()
-        .child(el().w_full().px(16.0).pt(14.0).pb(14.0).child(settings_head(f, t, k)))
+        .child(el().w_full().px(16.0).pb(14.0).child(settings_head(f, t, k)))
         .child(body)
         .child(foot)
 }
