@@ -59,7 +59,7 @@ import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
-import { recordMerged } from "../orchestrator/project-pulls.js";
+import { finishMergedSession, recordEnded, recordMerged } from "../orchestrator/project-pulls.js";
 import { GITHUB_NOT_CONNECTED, publishCard } from "../orchestrator/publish-card.js";
 import { startFeatureFollowUpRun, startFeatureRebaseRun } from "../orchestrator/rebase-run.js";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
@@ -600,10 +600,17 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({ text: z.string().max(20000), attachments: messageAttachments.optional() })), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      if (feature.status === "done" || feature.status === "cancelled") {
+      const body = c.req.valid("json");
+      // A session finished by its merge is reopened by the next message; any other finished card is reopened by hand.
+      const reopens = feature.status === "done" && isSessionCard(feature) && !isCoordinatorCard(feature) && Boolean(body.text.trim() || body.attachments?.length);
+      if (feature.status === "cancelled" || (feature.status === "done" && !reopens)) {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
-      const body = c.req.valid("json");
+      if (reopens) {
+        const refused = await activationRefusal(ctx, feature);
+        if (refused) return c.json({ error: refused }, 402);
+        if (!(await reopenFeature(ctx, feature.id, actor(c)))) return c.json({ error: "the card moved while you were looking at it" }, 409);
+      }
       let text = body.text.trim();
       if (!text && !body.attachments?.length) return c.json({ error: "Enter a message or attach a file." }, 400);
       if (body.attachments?.length && !(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
@@ -952,7 +959,21 @@ export function featureRoutes(ctx: AppContext) {
       const rows = await featurePullRequestHistory(db(c, ctx), feature);
       if (rows.length === 0) return c.json([]);
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
-      return c.json(await readPullRequestStates(connection, rows));
+      const states = await readPullRequestStates(connection, rows);
+      const ended = (state: "merged" | "closed") => states.filter((pr) => pr.state === state).map((pr) => pr.number);
+      const merged = ended("merged");
+      if (merged.length > 0) {
+        const by = actor(c);
+        // A merge on GitHub is often seen here first. Not awaited: letting a held agent go takes seconds.
+        deferAfterCommit(c, async () => {
+          void (async () => {
+            await recordEnded(ctx.db, feature.id, merged, "merged");
+            await recordEnded(ctx.db, feature.id, ended("closed"), "closed");
+            await finishMergedSession(ctx, feature.id, by);
+          })().catch((err: unknown) => console.warn(`could not finish merged session ${feature.id}:`, err));
+        });
+      }
+      return c.json(states);
     })
     .get("/:id/check-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));

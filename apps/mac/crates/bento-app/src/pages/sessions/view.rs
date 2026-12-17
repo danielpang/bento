@@ -281,7 +281,7 @@ fn close_button(k: &Kit) -> El {
 }
 
 fn metal_for(o: &Open) -> (u32, f32) {
-    if o.run_active() {
+    if o.run_active() && !o.held() {
         return (metal::CHROME, 1.0);
     }
     match o.detail.as_ref().map(|d| d.feature.status) {
@@ -302,6 +302,7 @@ fn chip(o: &Open, t: &Tokens) -> El {
         FeatureStatus::Gated => "Waiting for input",
         FeatureStatus::Done => "Done",
         FeatureStatus::Cancelled => "Cancelled",
+        _ if o.held() => crate::screens::inspector::HELD,
         _ if o.run_active() => "Running",
         FeatureStatus::Backlog => "Not started",
         _ => "Idle",

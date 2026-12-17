@@ -118,6 +118,11 @@ impl Open {
         self.latest_run().is_some_and(|r| r.status.is_active())
     }
 
+    /// The agent finished its turn and is held open for the next message: it is not working.
+    pub fn held(&self) -> bool {
+        self.latest_run().is_some_and(|r| r.status.is_active() && r.live_session == Some(true)) && self.turn.waiting()
+    }
+
     pub fn agent(&self, profile_id: &str) -> Option<&AgentProfile> {
         self.profiles.iter().find(|p| p.id == profile_id)
     }

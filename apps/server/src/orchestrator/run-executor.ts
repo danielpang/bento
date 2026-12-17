@@ -98,6 +98,7 @@ import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, projectChatStarted, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { finishMergedSessions } from "./project-pulls.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
 import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, THREAD_PULL_REQUEST_TOOL } from "./project-chat-prompt.js";
 import {
@@ -3764,6 +3765,7 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     await pruneSandboxUsage(ctx);
     // The backstop for a thread report no event delivered.
     await tellAllCoordinators(ctx);
+    await finishMergedSessions(ctx);
     const cutoff = new Date(Date.now() - ctx.env.BENTO_RUNNER_CLAIM_TIMEOUT_MIN * 60_000);
     const stale = await ctx.db
       .update(agentRuns)
