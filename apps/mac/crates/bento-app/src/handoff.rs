@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bento_client::{CANCELLED, Client, HandoffCheck, HandoffImported, HandoffPlan, HandoffRequest, HandoffSubject, RelayPhase, new_handoff_id, relay_handoff};
+use bento_client::{CANCELLED, CheckStatus, Client, HandoffCheck, HandoffImported, HandoffPlan, HandoffRequest, HandoffSubject, RelayPhase, new_handoff_id, relay_handoff};
 
 use crate::data::{self, Msg as AppMsg, err};
 use crate::machines::Status;
@@ -17,6 +17,8 @@ use crate::state::{Screen, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// The destination lacks the project and is cloning it.
+    Cloning,
     Saving,
     Sending(u64),
     SettingUp,
@@ -26,7 +28,7 @@ pub enum Step {
 impl Step {
     /// Until the destination has the whole archive, a cancel undoes everything.
     pub fn cancellable(self) -> bool {
-        matches!(self, Step::Saving | Step::Sending(_))
+        matches!(self, Step::Cloning | Step::Saving | Step::Sending(_))
     }
 }
 
@@ -66,6 +68,8 @@ pub struct Sheet {
     pub phase: Phase,
     /// Kept across retries, so a retry finishes the same move rather than starting a second.
     pub handoff_id: String,
+    /// What the destination is doing to get the project, while it clones.
+    pub cloning: Option<String>,
     /// The destination's answer, once it has the card.
     landed: Option<HandoffImported>,
     cancel: Arc<AtomicBool>,
@@ -76,6 +80,7 @@ pub enum Msg {
     Plan { generation: u64, result: Box<Result<HandoffPlan, String>> },
     Check { generation: u64, result: Result<HandoffCheck, String> },
     Step { generation: u64, step: Step },
+    Cloning { generation: u64, words: String },
     Working { generation: u64 },
     TurnEnded { generation: u64 },
     Stopped { generation: u64, result: Result<(), String> },
@@ -316,6 +321,7 @@ fn open_sheet(s: &mut State, from: Option<&str>, feature: &str, workstream: Opti
         check: None,
         phase: Phase::Choosing,
         handoff_id: new_handoff_id(),
+        cloning: None,
         landed: None,
         cancel: Arc::new(AtomicBool::new(false)),
         generation: next_generation(s),
@@ -400,8 +406,12 @@ pub fn confirm(s: &mut State) {
         Some(machine) => s.machines.name(machine).to_owned(),
         None => this_mac_label(),
     };
-    let request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: check.full_bundle.clone() };
+    let mut request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: check.full_bundle.clone() };
     let source = label_of(s, m.from.as_deref());
+    let clone_first = match (&m.plan, check.project_missing) {
+        (Some(Ok(plan)), true) => Some((plan.clone(), place_name(s, m.from.as_deref()), place_name(s, to.as_deref()))),
+        _ => None,
+    };
     let (generation, subject, bus) = (m.generation, m.subject(), s.conn.bus.clone());
     let pending = Pending {
         handoff_id: m.handoff_id.clone(),
@@ -416,13 +426,26 @@ pub fn confirm(s: &mut State) {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(m) = sheet(s) {
         m.cancel = cancel.clone();
-        m.phase = Phase::Moving(Step::Saving);
+        m.phase = Phase::Moving(if clone_first.is_some() { Step::Cloning } else { Step::Saving });
     }
     journal::add(&pending);
     journal::drive(&pending.handoff_id);
     std::thread::spawn(move || {
         let step = |step: Step| bus.send(Msg::Step { generation, step });
-        let result = move_card(&from_client, &to_client, &subject, &request, &source, &cancel, step);
+        // Nothing is locked or sent until the destination has the project.
+        let cloned = clone_first.map_or(Ok(None), |(plan, from_name, to_name)| {
+            let said = |words: String| bus.send(Msg::Cloning { generation, words });
+            clone_project(&from_client, &to_client, &plan, &from_name, &to_name, &cancel, &said).map(Some)
+        });
+        let result = match cloned {
+            Ok(full_bundle) => {
+                if let Some(full_bundle) = full_bundle {
+                    request.full_bundle = full_bundle;
+                }
+                move_card(&from_client, &to_client, &subject, &request, &source, &cancel, step)
+            }
+            Err(why) => Err(Failure::Failed(why)),
+        };
         journal::release(&request.handoff_id);
         // Only a move the destination has and the source does not know of is left for later.
         if !matches!(result, Err(Failure::Unfinished(..))) {
@@ -434,6 +457,46 @@ pub fn confirm(s: &mut State) {
             result => bus.send(Msg::Finished { generation, result: result.map_err(|f| f.to_string()) }),
         }
     });
+}
+
+/// Puts the plan's project on the destination and asks it again, now that it
+/// can say which histories it lacks. Answers the repositories to send whole.
+fn clone_project(
+    from: &Client,
+    to: &Client,
+    plan: &HandoffPlan,
+    source: &str,
+    destination: &str,
+    cancel: &AtomicBool,
+    said: &impl Fn(String),
+) -> Result<Vec<String>, String> {
+    let keys: std::collections::BTreeSet<&str> = plan.repositories.iter().map(|r| r.key.as_str()).collect();
+    let mine = placement::catalogue(from)?
+        .into_iter()
+        .find(|p| p.keys().as_ref() == Some(&keys))
+        .ok_or_else(|| format!("Bento could not find this project on {source}."))?;
+    let send = |step: placement::Step| said(placement::step_words(&step, destination));
+    if let Err(why) = placement::put_on(from, to, &mine, &send, &|| cancel.load(Ordering::Relaxed)) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        return Err(clone_failed(destination, &why));
+    }
+    let check = to.check_handoff(plan, source, destination).map_err(err)?;
+    if check.project_missing {
+        return Err(clone_failed(destination, "The project is still not there."));
+    }
+    if let Some(refused) = check.items.iter().find(|i| i.status == CheckStatus::Refused) {
+        return Err(refused.message.clone());
+    }
+    Ok(check.full_bundle)
+}
+
+/// A clone that failed ends the move before anything left the source.
+pub fn clone_failed(destination: &str, why: &str) -> String {
+    let why = why.trim().replace("This machine", destination).replace("the machine", destination);
+    let why = if why.ends_with(['.', '!', '?']) { why.to_owned() } else { format!("{why}.") };
+    format!("{destination} could not clone the project, so nothing was moved. {why} Or clone the repository on {destination} yourself, then move again.")
 }
 
 #[derive(Debug)]
@@ -680,6 +743,7 @@ pub fn apply(s: &mut State, msg: Msg) {
         Msg::Plan { generation, .. }
         | Msg::Check { generation, .. }
         | Msg::Step { generation, .. }
+        | Msg::Cloning { generation, .. }
         | Msg::Working { generation }
         | Msg::TurnEnded { generation }
         | Msg::Stopped { generation, .. }
@@ -696,6 +760,7 @@ pub fn apply(s: &mut State, msg: Msg) {
             run_check(s);
         }
         Msg::Check { result, .. } => m.check = Some(result),
+        Msg::Cloning { words, .. } => m.cloning = Some(words),
         Msg::Step { step, .. } => {
             if matches!(m.phase, Phase::Moving(_)) {
                 m.phase = Phase::Moving(step);
@@ -820,6 +885,7 @@ pub fn fixture(s: &mut State, from: Option<&str>, to: Option<&str>, phase: Phase
         check: check.map(Ok),
         phase,
         handoff_id: "00000000-0000-4000-8000-000000000000".into(),
+        cloning: None,
         landed: None,
         cancel: Arc::new(AtomicBool::new(false)),
         generation: 1,
@@ -904,6 +970,35 @@ mod tests {
     }
 
     /// The same servers and session: a move this app never saw finish is settled from the journal's entry.
+    /// BENTO_HANDOFF_TEST_FRESH names a remote that does not have the project yet.
+    #[test]
+    fn a_session_moves_to_a_machine_that_clones_the_project_first() {
+        let (Some(local), Some(remote), Ok(feature)) =
+            (server("BENTO_HANDOFF_TEST_LOCAL", None), server("BENTO_HANDOFF_TEST_FRESH", Some("BENTO_HANDOFF_TEST_TOKEN")), std::env::var("BENTO_HANDOFF_TEST_FEATURE"))
+        else {
+            return;
+        };
+        let subject = HandoffSubject::Card(feature.clone());
+        let plan = local.handoff_plan(&subject).unwrap();
+        let check = remote.check_handoff(&plan, "this Mac", "devbox").unwrap();
+        assert!(check.ok && check.project_missing, "{check:?}");
+        let said = std::sync::Mutex::new(Vec::new());
+        let full_bundle = clone_project(&local, &remote, &plan, "this Mac", "devbox", &AtomicBool::new(false), &|w| said.lock().unwrap().push(w)).unwrap();
+        eprintln!("said: {:?}", said.into_inner().unwrap());
+        let request = HandoffRequest { handoff_id: new_handoff_id(), destination: "devbox".into(), full_bundle };
+        let imported = move_card(&local, &remote, &subject, &request, "this Mac", &AtomicBool::new(false), |_| {}).unwrap();
+        assert!(!imported.already_here);
+        assert_eq!(local.get_feature(&feature).unwrap().feature.moved_to.as_deref(), Some("devbox"));
+        assert_eq!(remote.get_feature(&feature).unwrap().feature.moved_to, None);
+    }
+
+    #[test]
+    fn a_clone_that_fails_names_the_machine_and_what_to_do() {
+        let words = clone_failed("devbox", "This machine could not reach the repository's host. Check its network, then try again.");
+        assert!(words.starts_with("devbox could not clone the project, so nothing was moved. devbox could not reach"), "{words}");
+        assert!(words.ends_with("Or clone the repository on devbox yourself, then move again."), "{words}");
+    }
+
     #[test]
     fn a_move_cut_off_is_settled_on_the_next_launch() {
         let (Some(local), Some(remote), Ok(feature)) =

@@ -1,5 +1,5 @@
 //! The Move to machine sheet: where the card or workstream goes, what that
-//! machine said about taking it, then the move's steps. One confirm;
+//! machine refuses, then the move's steps. One confirm;
 //! cancellable until the destination has everything.
 
 use bento_client::{CheckStatus, HandoffCheck, HandoffPlan};
@@ -25,7 +25,13 @@ pub fn button(s: &State, machine: Option<&str>, feature: &str, title: &str, key:
 
 /// What moves, in words: "card" or "workstream".
 fn noun(m: &Sheet) -> &'static str {
-    if m.workstream.is_some() { "workstream" } else { "card" }
+    if m.workstream.is_some() {
+        "workstream"
+    } else if matches!(&m.plan, Some(Ok(p)) if !p.standalone) {
+        "card"
+    } else {
+        "session"
+    }
 }
 
 pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
@@ -34,26 +40,29 @@ pub fn sheet(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let dest = to.clone().unwrap_or_else(|| "another machine".into());
     let what = noun(m);
     let (title, description, body, buttons) = match &m.phase {
-        Phase::Choosing => (format!("Move to {dest}"), choosing_description(s, m), choosing(s, m, t, k), choosing_buttons(m, &dest, t, k)),
+        Phase::Choosing => (format!("Move to {dest}"), None, choosing(s, m, &dest, t, k), choosing_buttons(m, &dest, t, k)),
         Phase::Waiting { stopping } => (
             "Moves when this turn ends".to_owned(),
-            format!("{} in the middle of a turn. The {what} moves to {dest} as soon as the turn ends.", who_is_working(m)),
+            Some(format!("{} in the middle of a turn. The {what} moves to {dest} as soon as the turn ends.", who_is_working(m))),
             waiting(*stopping, t, k),
             waiting_buttons(*stopping, t, k),
         ),
-        Phase::Moving(step) => (format!("Moving to {dest}"), m.title.clone(), steps(Some(*step), &dest, t, k), moving_buttons(Some(*step), k)),
-        Phase::Cancelling => (format!("Moving to {dest}"), format!("Cancelling. The {what} stays where it was."), steps(None, &dest, t, k), moving_buttons(None, k)),
-        Phase::Failed(why) => (format!("Could not move to {dest}"), format!("The {what} is still where it was, and works as before."), failed(why, t), failed_buttons("Retry", t, k)),
+        Phase::Moving(step) => (format!("Moving to {dest}"), Some(m.title.clone()), steps(Some(*step), m.cloning.as_deref(), &dest, t, k), moving_buttons(Some(*step), k)),
+        Phase::Cancelling => (format!("Moving to {dest}"), Some(format!("Cancelling. The {what} stays where it was.")), steps(None, m.cloning.as_deref(), &dest, t, k), moving_buttons(None, k)),
+        Phase::Failed(why) => (format!("Could not move to {dest}"), Some(format!("The {what} is still where it was, and works as before.")), failed(why, t), failed_buttons("Retry", t, k)),
         Phase::Unfinished(why) => (
             format!("Almost on {dest}"),
-            format!("The {what} is set up on {dest}, but {} could not be told it moved. Finish the move so only one copy takes work.", handoff::place_name(s, m.from.as_deref())),
+            Some(format!("The {what} is set up on {dest}, but {} could not be told it moved. Finish the move so only one copy takes work.", handoff::place_name(s, m.from.as_deref()))),
             failed(why, t),
             failed_buttons("Finish move", t, k),
         ),
     };
     let busy = matches!(m.phase, Phase::Moving(_) | Phase::Cancelling);
-    Dialog::new("move-card", title)
-        .description(description)
+    let mut dialog = Dialog::new("move-card", title);
+    if let Some(description) = description {
+        dialog = dialog.description(description);
+    }
+    dialog
         .width(crate::theme::dialog::FORM)
         .fit()
         .open(true)
@@ -79,31 +88,50 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
-fn choosing_description(s: &State, m: &Sheet) -> String {
+/// What moves, named first and set apart, then what the move carries.
+fn subject(s: &State, m: &Sheet, dest: &str, t: &Tokens) -> El {
     let from = handoff::place_name(s, m.from.as_deref());
-    if m.workstream.is_some() {
-        let threads = match &m.plan {
-            Some(Ok(p)) if !p.threads.is_empty() => {
-                let working = p.threads.iter().filter(|t| t.working).count();
-                let open = p.threads.iter().filter(|t| !t.finished).count();
-                let detail = if working > 0 { format!(", {working} working") } else if open > 0 && open < p.threads.len() { format!(", {open} open") } else { String::new() };
-                format!(", with {}{detail}", plural(p.threads.len(), "thread", "threads"))
-            }
-            Some(Ok(_)) => ", with no threads yet".to_owned(),
-            _ => String::new(),
-        };
-        return format!("{} is on {from}{threads}. The chat and every thread move together, with their branches and the files their agents have not committed.", m.title);
+    let what = noun(m);
+    let mut about = format!("{}{} on {from}", what[..1].to_uppercase(), &what[1..]);
+    match &m.plan {
+        Some(Ok(p)) if m.workstream.is_some() && !p.threads.is_empty() => about.push_str(&format!(" · {}", plural(p.threads.len(), "thread", "threads"))),
+        Some(Ok(p)) if m.workstream.is_none() && p.turns > 0 => about.push_str(&format!(" · {}", plural(p.turns as usize, "run", "runs"))),
+        _ => {}
     }
-    let turns = match &m.plan {
-        Some(Ok(p)) if p.turns == 1 => ", 1 run".to_owned(),
-        Some(Ok(p)) if p.turns > 1 => format!(", {} runs", p.turns),
-        _ => String::new(),
+    let carries = if m.workstream.is_some() {
+        format!("Moving this workstream to {dest} will transfer its chat, every thread, their files, the repository, and each branch with its uncommitted changes.")
+    } else {
+        format!("Moving this {what} to {dest} will transfer its conversation, files, repository, and branch with its uncommitted changes.")
     };
-    format!("{} is on {from}{turns}. It moves with its conversation, its branch, and the files the agent has not committed.", m.title)
+    col()
+        .key("move-subject")
+        .w_full()
+        .gap(10.0)
+        .child(
+            row()
+                .key("move-subject-name")
+                .w_full()
+                .radius(8.0)
+                .fill(t.text.alpha(0.06))
+                .clip_rounded(8.0)
+                .child(el().w(3.0).h_full().fill(t.brand))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .px(12.0)
+                        .py(9.0)
+                        .gap(2.0)
+                        .child(label(m.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true))
+                        .child(label(about, 11.5, 400.0, t.faint)),
+                ),
+        )
+        .child(label(carries, 12.5, 400.0, t.dim).wrap())
 }
 
-fn choosing(s: &State, m: &Sheet, t: &Tokens, k: &Kit) -> El {
-    let mut body = col().key("move-body").w_full().px(16.0).gap(14.0).child(places(s, m, t));
+fn choosing(s: &State, m: &Sheet, dest: &str, t: &Tokens, k: &Kit) -> El {
+    let mut body = col().key("move-body").w_full().px(16.0).gap(14.0).child(subject(s, m, dest, t)).child(places(s, m, t));
     let answer = match (&m.plan, &m.check) {
         (None, _) => waiting_line("move-reading", &format!("Reading the {} on {}", noun(m), handoff::place_name(s, m.from.as_deref())), t, k),
         (Some(Err(e)), _) => item_row("move-plan-error", CheckStatus::Refused, e, t),
@@ -111,7 +139,7 @@ fn choosing(s: &State, m: &Sheet, t: &Tokens, k: &Kit) -> El {
         (Some(Ok(_)), None) if m.to.is_some() => waiting_line("move-asking", &format!("Asking {}", handoff::place_name(s, m.to.clone().flatten().as_deref())), t, k),
         (Some(Ok(_)), None) => el(),
         (Some(Ok(_)), Some(Err(e))) => item_row("move-check-error", CheckStatus::Refused, e, t),
-        (Some(Ok(p)), Some(Ok(c))) => answer(p, c, t),
+        (Some(Ok(p)), Some(Ok(c))) => refusals(p, c, t),
     };
     if let Some(Ok(p)) = &m.plan
         && p.is_workstream()
@@ -161,7 +189,7 @@ fn places(s: &State, m: &Sheet, t: &Tokens) -> El {
         let note = why.clone().unwrap_or_else(|| match &place {
             Some(id) => s.machines.version_note(id).unwrap_or_else(|| match s.project.as_deref().and_then(|p| placement::counterpart(s, id, p)) {
                 Some(_) => "Has this project".into(),
-                None => "Does not have this project yet".into(),
+                None => "Clones the project there first".into(),
             }),
             None => "Your own Bento".into(),
         });
@@ -197,29 +225,15 @@ fn places(s: &State, m: &Sheet, t: &Tokens) -> El {
     list
 }
 
-fn answer(plan: &HandoffPlan, check: &HandoffCheck, t: &Tokens) -> El {
+/// Only what stops the move is said here: the rest it simply does.
+fn refusals(plan: &HandoffPlan, check: &HandoffCheck, t: &Tokens) -> El {
     let mut items = col().key("move-check").w_full().gap(8.0);
-    let mut sorted: Vec<_> = check.items.iter().collect();
-    sorted.sort_by_key(|i| match i.status {
-        CheckStatus::Refused => 0,
-        CheckStatus::Warning => 1,
-        CheckStatus::Ok => 2,
-    });
-    for (n, i) in sorted.into_iter().enumerate() {
+    for (n, i) in check.items.iter().filter(|i| i.status == CheckStatus::Refused).enumerate() {
         items = items.child(item_row(&format!("move-item-{n}"), i.status, &i.message, t));
     }
     if check.already_here {
         let words = if plan.is_workstream() { "The workstream is already there." } else { "The card is already there." };
         items = items.child(item_row("move-already", CheckStatus::Ok, words, t));
-    }
-    if check.ok && !check.already_here {
-        let dirty: u64 = plan.repositories.iter().map(|r| r.dirty_files).sum();
-        let mut words = format!("Sends about {}", handoff::size_words(check.bytes.max(1)));
-        if dirty > 0 {
-            words.push_str(&format!(", with {dirty} uncommitted {}", if dirty == 1 { "file" } else { "files" }));
-        }
-        words.push('.');
-        items = items.child(label(words, 12.0, 400.0, t.faint).wrap().key("move-size"));
     }
     items
 }
@@ -271,19 +285,26 @@ fn waiting_buttons(stopping: bool, t: &Tokens, k: &Kit) -> El {
         .child(primary("Stop and move now", t, !stopping, tx(handoff::stop_and_move)).key("move-stop"))
 }
 
-/// The move's three steps, the current one spinning. None is a move being cancelled.
-fn steps(step: Option<Step>, dest: &str, t: &Tokens, k: &Kit) -> El {
+/// The move's steps, the current one spinning. None is a move being cancelled.
+fn steps(step: Option<Step>, cloning: Option<&str>, dest: &str, t: &Tokens, k: &Kit) -> El {
+    // A move that cloned keeps the clone as its first step.
+    let cloned = usize::from(cloning.is_some() || step == Some(Step::Cloning));
     let at = match step {
-        Some(Step::Saving) => 0,
-        Some(Step::Sending(_)) => 1,
-        Some(Step::SettingUp | Step::HandingOver) => 2,
-        None => 3,
+        Some(Step::Cloning) => 0,
+        Some(Step::Saving) => cloned,
+        Some(Step::Sending(_)) => cloned + 1,
+        Some(Step::SettingUp | Step::HandingOver) => cloned + 2,
+        None => cloned + 3,
     };
     let sending = match step {
         Some(Step::Sending(n)) => format!("Sending, {} so far", handoff::size_words(n)),
         _ => "Sending".to_owned(),
     };
-    let names = ["Saving work".to_owned(), sending, format!("Setting up on {dest}")];
+    let mut names = vec!["Saving work".to_owned(), sending, format!("Setting up on {dest}")];
+    if cloned == 1 {
+        let words = if step == Some(Step::Cloning) { cloning.map(str::to_owned) } else { None };
+        names.insert(0, words.unwrap_or_else(|| format!("Cloning the project on {dest}")));
+    }
     let mut list = col().key("move-body").w_full().px(16.0).gap(10.0);
     for (i, name) in names.into_iter().enumerate() {
         let key = format!("move-step-{i}");
@@ -324,6 +345,16 @@ pub const SCENES: &[crate::pages::Scene] = &[
     ("move/check-clean", |s| scene(s, Phase::Choosing, clean())),
     ("move/check-warnings", |s| scene(s, Phase::Choosing, warnings())),
     ("move/refused", |s| scene(s, Phase::Choosing, refused())),
+    ("move/cloning", |s| {
+        scene(s, Phase::Moving(Step::Cloning), clean());
+        if let Some(m) = s.moving.as_mut() {
+            m.cloning = Some("Cloning bento on devbox: receiving objects 45%".into());
+        }
+    }),
+    ("move/clone-failed", |s| {
+        let why = "This machine could not sign in to the repository's host. Check the address, then give the machine access: sign in with gh auth login, or add its SSH key to your git host.";
+        scene(s, Phase::Failed(handoff::clone_failed("devbox", why)), clean())
+    }),
     ("move/moving", |s| scene(s, Phase::Moving(Step::Sending(18_400_000)), clean())),
     ("move/setting-up", |s| scene(s, Phase::Moving(Step::SettingUp), clean())),
     ("move/failed", |s| {

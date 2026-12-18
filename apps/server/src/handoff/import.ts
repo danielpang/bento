@@ -113,6 +113,8 @@ export interface CheckItem {
 export interface CheckResult {
   ok: boolean;
   projectId: string | null;
+  /** The project is not here: the client clones it before it sends anything. */
+  projectMissing: boolean;
   /** Repositories whose bundle must carry the whole history. */
   fullBundle: string[];
   /** Bytes the move will send, with fullBundle applied. */
@@ -178,7 +180,7 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
   const refuse = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "refused", message });
   const warn = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "warning", message });
   const ok = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "ok", message });
-  const result: CheckResult = { ok: false, projectId: null, fullBundle: [], bytes: 0, alreadyHere: false, replacesPointer: false, items };
+  const result: CheckResult = { ok: false, projectId: null, projectMissing: false, fullBundle: [], bytes: 0, alreadyHere: false, replacesPointer: false, items };
 
   if (plan.refusal) refuse("card", plan.refusal);
   if (plan.format !== HANDOFF_FORMAT) {
@@ -197,7 +199,12 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
 
   const project = plan.repositories.length ? await projectByKeys(ctx, plan.repositories.map((r) => r.key)) : null;
   if (!project) {
-    refuse("project", plan.repositories.length ? `The project is not on ${here} yet. Start a session there once, which puts it there.` : "The card has no repository to move.");
+    if (plan.repositories.length) {
+      result.projectMissing = true;
+      warn("project", `The project is not on ${here} yet, so it is cloned there first.`);
+    } else {
+      refuse("project", "The card has no repository to move.");
+    }
   } else {
     result.projectId = project.projectId;
     ok("project", `The project is on ${here}.`);

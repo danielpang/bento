@@ -137,6 +137,9 @@ pub struct HandoffCheck {
     pub ok: bool,
     #[serde(default)]
     pub project_id: Option<String>,
+    /// The destination lacks the project, which is cloned there before anything is sent.
+    #[serde(default)]
+    pub project_missing: bool,
     /// Repositories whose whole history must travel, because the destination lacks the base.
     #[serde(default)]
     pub full_bundle: Vec<String>,

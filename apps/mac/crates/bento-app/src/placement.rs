@@ -23,7 +23,7 @@ pub struct Catalogued {
 
 impl Catalogued {
     /// The keys of every repository, or None when one has no remote: such a project matches nothing.
-    fn keys(&self) -> Option<BTreeSet<&str>> {
+    pub fn keys(&self) -> Option<BTreeSet<&str>> {
         if self.repositories.is_empty() {
             return None;
         }
@@ -248,6 +248,8 @@ pub fn refresh_local(s: &mut State) {
     s.conn.spawn(|c| Msg::Local(catalogue(&c)));
 }
 
+pub const STOPPED: &str = "Cancelled.";
+
 /// Puts this Mac's open project on `machine`: clones each repository there,
 /// creates the project with the same repository names, and copies the
 /// pipeline and its agents (never keys or sign ins). False when it cannot start.
@@ -267,7 +269,7 @@ pub fn provision(s: &mut State, machine: &str, after: After) -> bool {
     let (bus, machine) = (s.conn.bus.clone(), machine.to_owned());
     std::thread::spawn(move || {
         let send = |step: Step| bus.send(Msg::Step { machine: machine.clone(), project: project.clone(), step });
-        send(match put_on(&local, &remote, &mine, &send) {
+        send(match put_on(&local, &remote, &mine, &send, &|| false) {
             Ok(id) => Step::Done(id),
             Err(why) => Step::Failed(why),
         });
@@ -275,7 +277,8 @@ pub fn provision(s: &mut State, machine: &str, after: After) -> bool {
     true
 }
 
-fn put_on(local: &Client, remote: &Client, mine: &Catalogued, send: &impl Fn(Step)) -> Result<String, String> {
+/// `stop` is asked between polls of a clone; the machine finishes a clone it started either way.
+pub fn put_on(local: &Client, remote: &Client, mine: &Catalogued, send: &impl Fn(Step), stop: &dyn Fn() -> bool) -> Result<String, String> {
     // A project made there since the last check is used, not made twice.
     let there = catalogue(remote)?;
     if let Some(id) = match_projects(std::slice::from_ref(mine), &there).remove(&mine.id) {
@@ -288,6 +291,9 @@ fn put_on(local: &Client, remote: &Client, mine: &Catalogued, send: &impl Fn(Ste
         let mut job = remote.start_clone(url, Some(&r.name)).map_err(err)?;
         while job.status == CloneStatus::Cloning {
             std::thread::sleep(std::time::Duration::from_millis(600));
+            if stop() {
+                return Err(STOPPED.into());
+            }
             job = remote.clone_status(&job.id).map_err(err)?;
             send(Step::Cloning { repo: r.name.clone(), phase: job.phase.clone(), percent: job.percent });
         }
@@ -502,14 +508,14 @@ mod tests {
         let mine = catalogue(&local).unwrap().into_iter().find(|p| p.id == project).expect("the local project");
         assert!(mine.unplaceable().is_none(), "{mine:?}");
         let steps = std::sync::Mutex::new(Vec::new());
-        let id = put_on(&local, &remote, &mine, &|step| steps.lock().unwrap().push(step)).unwrap();
+        let id = put_on(&local, &remote, &mine, &|step| steps.lock().unwrap().push(step), &|| false).unwrap();
         let steps = steps.into_inner().unwrap();
         eprintln!("steps: {steps:?}");
         assert!(steps.iter().any(|s| matches!(s, Step::Cloning { .. })));
         assert!(steps.contains(&Step::Copying));
         let there = catalogue(&remote).unwrap();
         assert_eq!(match_projects(std::slice::from_ref(&mine), &there).get(&mine.id), Some(&id));
-        assert_eq!(put_on(&local, &remote, &mine, &|_| {}).unwrap(), id, "a second put finds the first");
+        assert_eq!(put_on(&local, &remote, &mine, &|_| {}, &|| false).unwrap(), id, "a second put finds the first");
         let ours = local.export_pipeline(&mine.id).unwrap();
         let theirs = remote.export_pipeline(&id).unwrap();
         eprintln!("local pipeline:\n{ours}\nremote pipeline:\n{theirs}");

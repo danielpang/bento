@@ -330,6 +330,14 @@ test("a failed import leaves the source usable once the move is cancelled", { ti
     check.items.some((i) => i.status === "warning" && i.message === "Files git ignores (secret.env) stay on a."),
     `the check names what stays behind: ${JSON.stringify(check.items)}`,
   );
+
+  const elsewhere = { ...plan, repositories: (plan.repositories as { key: string }[]).map((r) => ({ ...r, key: "example.test/none/none" })) };
+  const missing = await json<{ ok: boolean; projectMissing: boolean; projectId: string | null }>(await post(b, "/api/handoff/check", { plan: elsewhere, source: "a" }));
+  assert.deepEqual(
+    { ok: missing.ok, projectMissing: missing.projectMissing, projectId: missing.projectId },
+    { ok: true, projectMissing: true, projectId: null },
+    "a machine without the project says to clone it first, and does not refuse",
+  );
   const handoffId = randomUUID();
   const exported = await post(a, `/api/features/${card.id}/handoff/export`, { handoffId, destination: "b", fullBundle: check.fullBundle });
   const archive = Buffer.from(await exported.arrayBuffer());

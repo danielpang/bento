@@ -85,15 +85,13 @@ For a project that is on both, the app shows one project:
 
 A session or a card can move to another machine and come back: the button with an arrow out of a box in the session's header or the card's drawer ("Move to machine", or "Move to this Mac" for one that is on a machine). It is a move, not a copy. Afterwards the card lives on the other machine, and the machine it left keeps a pointer that refuses new work and says where the card went.
 
-The sheet lists where the card can go, each place that cannot take it with the reason, then what the chosen machine said about it:
+The sheet names what moves, says what the move carries, and lists where it can go, each place that cannot take it with the reason. Before anything moves the chosen machine is asked whether it can take it, and the sheet shows only what stops the move: another branch of the same name with other commits, an agent that is not installed or signed in there, Bento versions or databases that do not match, or no room.
 
-- The project is there (the same repositories, by remote), and each repository has the commit the card's branch starts from. When it does not, even after a fetch from its remote, the whole history travels and the sheet says how much.
-- No other branch of the same name with other commits is there.
-- The card's agent is installed and signed in there. Both Bento versions and their databases match; otherwise the sheet says which machine to update.
-- Whether the agent's own session travels (Claude Code on the local process driver, on both sides), or whether the agent starts a new session there, given the conversation so far, with the stage's prompt.
-- MCP servers the card used that the machine does not have, and whether it has room.
+A machine that does not have the project yet says "Clones the project there first". The move then starts by cloning each repository there with the machine's own git credentials and creating the project, the same way starting a session on that machine does. If the clone fails, nothing is moved: the session stays where it was, and the sheet gives git's reason and says to give the machine access to the repository or clone it there yourself, then move again.
 
-One click moves it. The steps are Saving work, Sending, and Setting up on the machine, and Cancel works until the machine has everything. While the agent is in the middle of a turn the sheet says "Moves when this turn ends" and waits, or "Stop and move now" stops the turn first. An agent held open between turns is let go, and keeps its session. A failure leaves the card where it was, working as before, and offers Retry.
+Where the machine lacks the commit the branch starts from, even after a fetch, the whole history travels. The agent's own session travels too where it can (Claude Code on the local process driver, on both sides); otherwise the agent starts a new session there, given the conversation so far.
+
+One click moves it. The steps are Cloning (when the project is not there), Saving work, Sending, and Setting up on the machine, and Cancel works until the machine has everything. While the agent is in the middle of a turn the sheet says "Moves when this turn ends" and waits, or "Stop and move now" stops the turn first. An agent held open between turns is let go, and keeps its session. A failure leaves the card where it was, working as before, and offers Retry.
 
 What travels: the card, its conversation (every run, event, message, question and artifact, with the same ids), its pull request records, and its repositories. The branch goes as a git bundle; work the agent did not commit is carried in a temporary commit that never touches the branch, and arrives as it was: changed files still changed, new files still untracked. What never travels: keys of any kind, sign ins, MCP credentials, run tokens, and the sandbox. The archive goes from one machine to the other through the app, which never holds it in memory.
 
@@ -107,7 +105,7 @@ Swarms do not move yet, and neither does a card on a runner or a hosted sandbox.
 
 ## Move a workstream to another machine
 
-A workstream (a chat, its coordinator, and every thread it started) moves as one: the Move button at the end of its row on Workstreams, or in the open workstream's header. The sheet is the same one a card uses. It lists the threads that go with the chat and which of them are working, and the chosen machine's answer adds:
+A workstream (a chat, its coordinator, and every thread it started) moves as one: the Move button at the end of its row on Workstreams, or in the open workstream's header. The sheet is the same one a card uses. It lists the threads that go with the chat and which of them are working. The chosen machine also checks:
 
 - How many threads move, and how many of them are finished.
 - The coordinator's agent and the agent of every thread still open, installed and signed in there.

@@ -1773,6 +1773,13 @@ card that did not arrive is the card lost. Deleting a card in flight is refused
 `MOVED_WORKSPACE_KEEP_MS` (five days, `reapMovedCardWorkspaces` at boot and
 nightly) in case someone needs it.
 
+A destination without the project does not refuse: its check answers
+`projectMissing`, and the app clones the project there (`clone_project` in
+`handoff.rs`, which is `placement::put_on`, the composer's own path) before
+the source locks anything, then asks the check again for the histories to send whole. A clone that fails ends the move with
+nothing sent. The sheet shows only refusals under the machine list; the notes a
+check also returns are for the log and the tests.
+
 The archive (`handoff/archive.ts`) is one stream of a header line and its
 bytes per entry. It carries the card's rows with their ids unchanged
 (feature, messages, runs, run events, questions, artifacts with their bytes,
