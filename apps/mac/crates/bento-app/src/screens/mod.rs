@@ -16,7 +16,7 @@ mod sidebar;
 
 use rune::{Cx, El, Tx};
 use rune_kit::shell::{PaneState, SplitView, Toolbar};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Toast};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 use crate::icons;
 use crate::metal;
@@ -37,7 +37,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let update = s.updates.notice();
     if !s.toasts.is_empty() || update.is_some() {
-        let mut toasts: Vec<El> = update.map(|n| update_toast(&n, &k)).into_iter().collect();
+        let mut toasts: Vec<El> = update.map(|n| update_toast(&n, &t, &k)).into_iter().collect();
         for toast in &s.toasts {
             let id = toast.id;
             toasts.push(message_toast(id, &toast.text, &k));
@@ -81,18 +81,56 @@ fn message_toast(id: u64, text: &str, k: &Kit) -> El {
         .motion(rune::Spring::new(0.28, 0.0))
 }
 
-/// The update toast stays until the person restarts or dismisses it (`updates.rs`).
-fn update_toast(n: &crate::updates::Notice, k: &Kit) -> El {
-    // The icon gives the action the indent the kit lines it up with.
-    let mut toast = Toast::new(format!("update-{}", n.version), n.title()).description(n.description()).icon(k, &icons::DOWNLOAD);
+fn update_toast(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
+    use crate::updates::NoticeAction;
+
+    let title = n.title();
+    let description = n.description();
+    let glyph = match (n.busy, n.action) {
+        (true, _) => &icons::RETRY,
+        (false, NoticeAction::Restart) => &icons::CHECK,
+        (false, NoticeAction::Review) => &icons::DOWNLOAD,
+    };
+    let mark = if n.busy && !t.still {
+        Spinner::new().size(18.0).color(t.brand).build(k)
+    } else {
+        rune::icon(glyph, 18.0).color(t.brand)
+    };
+    let badge = rune::row().key("update-mark").size(32.0, 32.0).radius(8.0).center()
+        .fill(theme::mix(t.raised, t.brand, 0.12)).child(mark).a11y_hidden();
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Dismiss update notice")
+        .on_press(|s: &mut State| s.updates.dismiss())
+        .build(k)
+        .key("update-dismiss");
+    let header = rune::row().w_full().gap(10.0).center_y()
+        .child(badge)
+        .child(theme::label(title.clone(), 15.0, 650.0, t.text).wrap().grow(1.0).shrink().a11y_hidden())
+        .child(close);
+    let detail = theme::label(description, 13.0, 400.0, t.dim).wrap().w_full().a11y_hidden();
+    let root = rune::col().key(format!("update-{}", n.version)).role("status").label(title).description(description)
+        .w(344.0).padding(14.0).gap(10.0).radius(12.0).fill(t.raised).border(1.0, t.line);
+    let mut toast = k.elevate(root, &k.elevation.floating).child(header).child(detail);
     if let Some(label) = n.button() {
-        toast = toast.action(k, label, true, |s: &mut State, _| {
-            if let Some(r) = s.updates.restart() {
-                crate::request_update(s, r);
-            }
-        });
+        let action = Button::new(label)
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| {
+                if let Some(r) = s.updates.restart() {
+                    crate::request_update(s, r);
+                }
+            })
+            .build(k)
+            .key("update-action");
+        toast = toast
+            .child(rune::el().w_full().h(1.0).fill(t.line).a11y_hidden())
+            .child(rune::row().w_full().justify_end().child(action));
     }
-    toast.on_close(|s: &mut State| s.updates.dismiss()).build(k)
+    if !t.still {
+        toast = toast.transition(rune::Transition::move_edge(rune::Edge::Bottom)).motion(rune::Spring::new(0.28, 0.0));
+    }
+    toast
 }
 
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
