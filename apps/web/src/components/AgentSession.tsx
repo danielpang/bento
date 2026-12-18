@@ -1,6 +1,6 @@
 import { foldProgress, isSandboxCapacityError, withoutBootSteps, type RecordedRunEvent } from "@bento/core";
 import { CapacityNotice } from "./CapacityNotice.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { ThinkingOrb } from "thinking-orbs";
 import type { AgentProfile, AgentRun, BentoClient, ConversationBlock, RunQuestion, Stage } from "@bento/api-client";
@@ -25,6 +25,8 @@ import { toolActivity, type ToolActivity } from "../tool-activity.js";
 import { ToolActivityGroup } from "./ToolActivityGroup.js";
 import { REDUCED_MOTION, orbStateFor } from "./AgentOrb.js";
 import { SendMark, growComposer } from "./ChatComposer.js";
+import { copyText } from "../clipboard.js";
+import { dayDividers, fullTime, timeOfDay } from "../chat-time.js";
 
 const TERMINAL_RUN = new Set(["succeeded", "failed", "cancelled"]);
 /** How long Stop rests after an interrupt whose turn end never arrived. */
@@ -35,7 +37,15 @@ const AT_BOTTOM_SLACK = 120;
 
 /** The conversation renders from these rows, never from raw events. */
 export type ChatItem =
-  | { key: string; kind: "message"; role: "assistant" | "user" | "system"; text: string; speaker: string }
+  | {
+      key: string;
+      kind: "message";
+      role: "assistant" | "user" | "system";
+      text: string;
+      speaker: string;
+      /** When the server recorded it, in epoch milliseconds. */
+      at?: number | undefined;
+    }
   | { key: string; kind: "tools"; calls: ToolCall[] }
   | {
       key: string;
@@ -427,6 +437,7 @@ export function AgentSession({
     }
     return out;
   }, [events, blocks, viewedRunId, viewedRun, latestRun, runActive, viewedAgent?.name, latestAgent?.name, profiles, runs]);
+  const days = useMemo(() => dayDividers(sections.flatMap((section) => section.items.filter((item) => item.kind === "message")), Date.now()), [sections]);
 
   /** Counts occurrences, so identical messages reconcile one at a time. */
   const visiblePending = useMemo(() => {
@@ -562,8 +573,13 @@ export function AgentSession({
         ) : (
           <div className="chat" ref={paneRef} onScroll={readPosition}>
             {sections.length === 0 && !hasMessages && !draft && !quietTool && <p className="muted">Waiting for output...</p>}
-            {sections.map((section, index) => (
+            {sections.map((section, index) => {
+              // A day that opens with this run is drawn above its header.
+              const opening = section.items.find((item) => item.kind === "message" && item.at !== undefined);
+              const openingDay = opening ? days.get(opening.key) : undefined;
+              return (
               <div className="chat-section" key={section.key}>
+                {openingDay && <DayDivider label={openingDay} />}
                 {/* A follow-up answered in the same session gets no header.
                     The first section shown always has one. */}
                 {(!section.continues || index === 0) && (
@@ -587,10 +603,14 @@ export function AgentSession({
                   </button>
                 )}
                 {section.items.map((item) => (
-                  <ChatRow key={item.key} item={item} showDetail={showDetail} />
+                  <Fragment key={item.key}>
+                    {item !== opening && days.has(item.key) && <DayDivider label={days.get(item.key)!} />}
+                    <ChatRow item={item} showDetail={showDetail} />
+                  </Fragment>
                 ))}
               </div>
-            ))}
+              );
+            })}
             {quietTool && runActive && !viewedRunId && (
               <div className="quiet-run" role="status" aria-label={quietRunMessage(quietLabel)}>
                 <ThinkingOrb state="shaping" size={64} paused={REDUCED_MOTION} />
@@ -776,11 +796,14 @@ export function MessageBubble({
   speaker,
   text,
   state,
+  at,
 }: {
   role: "assistant" | "user";
   speaker: string;
   text: string;
   state?: "pending" | "draft";
+  /** When it was said, in epoch milliseconds. */
+  at?: number | undefined;
 }) {
   return (
     <div className={`chat-row chat-row-${role}`}>
@@ -791,7 +814,55 @@ export function MessageBubble({
       >
         <span className="chat-meta">{speaker}</span>
         <span className="chat-text">{text}</span>
+        {!state && <MessageActions text={text} at={at} />}
       </div>
+    </div>
+  );
+}
+
+/** Shown over a message's top corner while the pointer is on it: when it was said, and a copy of it. */
+export function MessageActions({ text, at }: { text: string; at?: number | undefined }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const label = copied ? "Copied" : "Copy message";
+  return (
+    <span className="chat-actions">
+      {at !== undefined && (
+        <time className="chat-time" dateTime={new Date(at).toISOString()} title={fullTime(at)}>
+          {timeOfDay(at)}
+        </time>
+      )}
+      <button
+        type="button"
+        className="chat-action"
+        title={label}
+        aria-label={label}
+        onClick={() => void copyText(text.trim()).then(() => setCopied(true), () => setCopied(false))}
+      >
+        {copied ? (
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+            <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+            <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" />
+            <path d="M10.5 3.5v-.3c0-.4-.3-.7-.7-.7H3.7c-.4 0-.7.3-.7.7v6.1c0 .4.3.7.7.7h.3" />
+          </svg>
+        )}
+      </button>
+    </span>
+  );
+}
+
+/** Where a conversation that runs over several days picks up on a new one. */
+export function DayDivider({ label }: { label: string }) {
+  return (
+    <div className="chat-day" role="separator" aria-label={label}>
+      <span>{label}</span>
     </div>
   );
 }
@@ -799,7 +870,7 @@ export function MessageBubble({
 export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: boolean }) {
   if (item.kind === "message") {
     if (item.role === "user") {
-      return <MessageBubble role="user" speaker="you" text={item.text} />;
+      return <MessageBubble role="user" speaker="you" text={item.text} at={item.at} />;
     }
     if (item.role === "system") {
       return (
@@ -808,7 +879,7 @@ export function ChatRow({ item, showDetail }: { item: ChatItem; showDetail: bool
         </div>
       );
     }
-    return <MessageBubble role="assistant" speaker={item.speaker} text={item.text} />;
+    return <MessageBubble role="assistant" speaker={item.speaker} text={item.text} at={item.at} />;
   }
   if (item.kind === "tools") {
     return <ToolActivityGroup calls={item.calls} showDetail={showDetail} />;
@@ -902,6 +973,7 @@ export function toChatItems(
         role: poolThought ? "assistant" : event.role,
         text: event.text,
         speaker: poolThought ? `${agentName} thinking` : event.role === "assistant" ? agentName : event.role === "user" ? "you" : "bento",
+        at: stamp(event),
       });
       n += 1;
       continue;

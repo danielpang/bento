@@ -11,6 +11,7 @@ use super::words::{self, Landing, TaskAction};
 use super::{Act, Confirm, Load, Output, Selection, open_detail};
 use crate::icons;
 use crate::screens::menu;
+use crate::screens::message::Days;
 use crate::metal::{self, orb};
 use crate::model::{Entry, Status};
 use crate::state::State;
@@ -99,9 +100,13 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         return label(empty.to_owned(), 12.0, 400.0, t.faint).wrap().key("output-empty");
     };
     let mut c = col().w_full().gap(12.0).pr(4.0).selection_group(true);
+    let mut days = Days::new([&out.entries[..]]);
     for (n, e) in out.entries.iter().enumerate() {
         if matches!(e, Entry::Step(_)) && out.ended.is_some() {
             continue;
+        }
+        if let Some(day) = days.before(e, &format!("{}-{n}", out.run_id), t) {
+            c = c.child(day);
         }
         c = c.child(match e {
             Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t, k),

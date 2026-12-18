@@ -603,7 +603,7 @@ pub fn apply(s: &mut State, m: Msg) {
             t.blocks = conversation
                 .blocks
                 .iter()
-                .map(|b| Block { agent: b.agent_name.clone(), status: b.status, continues: b.continues, entries: data::entries(&b.events) })
+                .map(|b| Block { agent: b.agent_name.clone(), status: b.status, continues: b.continues, entries: data::entries_at(&b.events, &b.recorded_at) })
                 .collect();
             o.tokens = conversation.blocks.iter().flat_map(|b| &b.events).map(tokens_of).sum();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
@@ -655,14 +655,14 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Run { update, .. } => {
             let Some(o) = page!(s).open.as_mut() else { return };
             match update {
-                RunUpdate::Event { event, .. } => {
+                RunUpdate::Event { event, recorded_at, .. } => {
                     if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
                         o.transcript.draft.clear();
                     }
                     o.turn.on_event(&event);
                     o.live_tokens += tokens_of(&event);
                     if let Some(live) = o.transcript.live.as_mut() {
-                        model::push_event(&mut live.entries, &event);
+                        model::push_recorded(&mut live.entries, &event, recorded_at.as_deref());
                     }
                     if matches!(event, AgentEvent::Media { .. }) {
                         let feature = o.feature.clone();

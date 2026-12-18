@@ -601,7 +601,7 @@ pub fn started_thread(s: &State, entries: &[crate::model::Entry], n: usize, t: &
     let title = started_title(&entries[n])?;
     let chat = s.chat.chat.as_ref()?;
     let find = |title: &str| chat.threads.iter().rev().find(|x| x.title == title);
-    let user = |e: &crate::model::Entry| matches!(e, crate::model::Entry::User(_));
+    let user = |e: &crate::model::Entry| matches!(e, crate::model::Entry::User(..));
     let from = entries[..n].iter().rposition(user).map_or(0, |i| i + 1);
     let to = entries[n..].iter().position(user).map_or(entries.len(), |i| n + i);
     let titles: Vec<&str> = entries[from..to].iter().filter_map(started_title).collect();

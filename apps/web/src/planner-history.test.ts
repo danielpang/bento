@@ -239,7 +239,7 @@ test("load earlier prepends one page, and a failed page stays for retry", () => 
     assert.equal(count(html, "earlier line"), 1);
     assert.equal(count(html, "later line"), 1);
     assert.equal(count(html, "Could not load earlier planner output."), 0);
-    assert.equal(container.querySelectorAll("button").length, 0);
+    assert.equal(container.querySelectorAll("button:not(.chat-action)").length, 0, "every page is loaded, so only the messages' own copy buttons are left");
   } finally {
     await act(async () => { root.unmount(); });
     await dom.window.happyDOM.abort();

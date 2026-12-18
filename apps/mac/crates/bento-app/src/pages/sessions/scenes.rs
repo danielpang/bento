@@ -177,7 +177,26 @@ fn archive_view(s: &mut State, query: &str) {
     s.sessions.archive = Some(Archive { query: edit, list: List::Ready(rows), asked: 1 });
 }
 
+/// The finished session picked up a day later: its first run said yesterday, the follow up today.
+fn over_two_days(s: &mut State) {
+    base(s);
+    open(s, "succeeded", false);
+    let now = super::now_unix();
+    let Some(o) = s.sessions.open.as_mut() else { return };
+    for (i, b) in o.transcript.blocks.iter_mut().enumerate() {
+        let start = if i == 0 { now - 22 * 3600 } else { now - 40 * 60 };
+        let mut n = 0;
+        for e in &mut b.entries {
+            if let crate::model::Entry::User(_, at) | crate::model::Entry::Agent(_, at) = e {
+                *at = Some(start + n * 90);
+                n += 1;
+            }
+        }
+    }
+}
+
 pub const SCENES: &[Scene] = &[
+    ("sessions/days", over_two_days),
     ("sessions/archived-footer", base),
     ("sessions/archived-footer-empty", |s| {
         base(s);

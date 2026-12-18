@@ -78,7 +78,7 @@ impl Transcript {
             .iter()
             .flat_map(|b| &b.entries)
             .filter_map(|e| match e {
-                Entry::User(text) => Some(text.as_str()),
+                Entry::User(text, _) => Some(text.as_str()),
                 _ => None,
             })
             .collect();
@@ -183,6 +183,8 @@ pub struct State {
     pub attach: crate::attach::Attach,
     pub busy: bool,
     pub toasts: Vec<Toast>,
+    /// The message whose copy button shows its check, and until when (`screens::message`).
+    pub copied: Option<(String, Option<f64>)>,
     next_toast: u64,
     /// Which example an empty composer shows (`suggestions.rs`).
     pub suggestion: usize,
@@ -267,6 +269,7 @@ impl State {
             attach: Default::default(),
             busy: false,
             toasts: Vec::new(),
+            copied: None,
             next_toast: 0,
             suggestion: 0,
             conn: Conn::default(),
@@ -346,7 +349,7 @@ mod tests {
     }
 
     fn live(lines: &[&str]) -> Option<Block> {
-        let entries = lines.iter().map(|l| Entry::User((*l).to_owned())).collect();
+        let entries = lines.iter().map(|l| Entry::User((*l).to_owned(), None)).collect();
         Some(Block { agent: "Engineer".into(), status: RunStatus::Running, continues: false, entries })
     }
 

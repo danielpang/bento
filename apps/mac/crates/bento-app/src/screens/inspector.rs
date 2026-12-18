@@ -10,6 +10,7 @@ use crate::metal::orb;
 use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
+use crate::screens::message::{self, Days};
 use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
@@ -125,9 +126,16 @@ fn description(id: &str, text: &str, open: bool, t: &Tokens) -> El {
 /// One transcript line, the same on every page that shows a conversation.
 pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
     match e {
-        Entry::User(text) => user(text, &format!("user-{n}"), t, k),
+        Entry::User(text, said) => {
+            let key = format!("user-{n}");
+            let words = text.strip_prefix(THREAD_REPORT).unwrap_or_else(|| crate::media::split_attached(text).0);
+            message::with_actions(user(text, &key, t, k), true, words, *said, &key, s, t, k)
+        }
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
-        Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
+        Entry::Agent(text, said) => {
+            let key = format!("agent-{n}");
+            message::with_actions(col().key(key.clone()).w_full().child(prose(text.clone(), k).w_full()), false, text, *said, &key, s, t, k)
+        }
         Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
         Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
@@ -192,10 +200,17 @@ pub(crate) fn headed(c: El, b: &Block, t: &Tokens) -> El {
 
 /// A run's lines, its tool calls opening to their input and output. `scope` keeps one
 /// conversation's open rows apart from another's.
-pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+pub(crate) fn block(b: &Block, i: usize, scope: &str, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
     let running = matches!(b.status, RunStatus::Queued | RunStatus::Starting | RunStatus::Running);
-    let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
+    let mut c = col().key(format!("block-{i}")).w_full().gap(10.0);
+    if let Some(day) = days.opening(&b.entries, &format!("{scope}-{i}"), t) {
+        c = c.child(day);
+    }
+    c = headed(c, b, t);
     for (n, e) in b.entries.iter().enumerate() {
+        if let Some(day) = days.before(e, &format!("{scope}-{i}-{n}"), t) {
+            c = c.child(day);
+        }
         if let Some(started) = crate::pages::project::started_thread(s, &b.entries, n, t) {
             if let Some(el) = started {
                 c = c.child(el.key(format!("started-{scope}-{i}-{n}")));

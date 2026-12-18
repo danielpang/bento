@@ -4,6 +4,7 @@
 mod data;
 mod agent_marks;
 mod attach;
+mod clock;
 mod fixtures;
 mod icons;
 mod instance;
@@ -72,13 +73,17 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if let Some(next) = next {
         tx.wake_after(Duration::from_secs_f64(next.max(0.05)));
     }
+    let (uncopied, again) = screens::message::age_copied(s, t);
+    if let Some(again) = again {
+        tx.wake_after(Duration::from_secs_f64(again.max(0.05)));
+    }
     let paged = pages::poll(s, t, tx);
     let carded = screens::card::poll(s, t, tx);
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
     let suggested = suggestions::poll(s, t, tx);
     badge(pages::project::waiting_on_person(s));
-    changed || aged || paged || carded || updated || onboarded || suggested
+    changed || aged || uncopied || paged || carded || updated || onboarded || suggested
 }
 
 /// Shows on the Dock how many threads wait on the person.

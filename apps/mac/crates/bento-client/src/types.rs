@@ -380,23 +380,66 @@ pub struct InterruptResult {
 
 /// One finished run in a card's conversation: the tail of its events.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "RawConversationBlock")]
 pub struct ConversationBlock {
     pub run_id: String,
     pub agent_name: String,
-    #[serde(default)]
     pub queued_at: Option<String>,
     pub status: RunStatus,
     /// Whether this run carries on the conversation of the run before it.
-    #[serde(default)]
     pub continues: bool,
     pub events: Vec<AgentEvent>,
+    /// When the server recorded each of `events`, at the same index.
+    pub recorded_at: Vec<Option<String>>,
     /// The seq of `events[0]`; page earlier lines from there.
-    #[serde(default)]
     pub first_seq: Option<u64>,
     /// How many lines precede `events[0]`.
-    #[serde(default)]
     pub earlier: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawConversationBlock {
+    run_id: String,
+    agent_name: String,
+    #[serde(default)]
+    queued_at: Option<String>,
+    status: RunStatus,
+    #[serde(default)]
+    continues: bool,
+    events: Vec<Value>,
+    #[serde(default)]
+    first_seq: Option<u64>,
+    #[serde(default)]
+    earlier: u64,
+}
+
+impl From<RawConversationBlock> for ConversationBlock {
+    fn from(r: RawConversationBlock) -> Self {
+        let (events, recorded_at) = recorded_events(r.events);
+        ConversationBlock {
+            run_id: r.run_id,
+            agent_name: r.agent_name,
+            queued_at: r.queued_at,
+            status: r.status,
+            continues: r.continues,
+            events,
+            recorded_at,
+            first_seq: r.first_seq,
+            earlier: r.earlier,
+        }
+    }
+}
+
+/// Recorded run events as events, and each one's `recordedAt` beside it.
+pub(crate) fn recorded_events(values: Vec<Value>) -> (Vec<AgentEvent>, Vec<Option<String>>) {
+    values
+        .into_iter()
+        .map(|v| {
+            let at = v.get("recordedAt").and_then(Value::as_str).map(str::to_owned);
+            (AgentEvent::from_value(v), at)
+        })
+        .unzip()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -891,7 +934,7 @@ mod tests {
     #[test]
     fn conversation() {
         let c: Conversation = serde_json::from_str(r#"{"blocks":[{"runId":"b267ea2b","agentName":"Software Engineer","queuedAt":"2026-11-27T06:24:08.100Z","status":"failed","events":[
-            {"role":"system","text":"MCP servers are not attached when agents run as a local process.","type":"message"},
+            {"role":"system","text":"MCP servers are not attached when agents run as a local process.","type":"message","recordedAt":"2026-11-27T06:24:08.200Z"},
             {"type":"init","sessionId":"s-1","model":"claude-sonnet-5"},
             {"type":"tool","name":"Bash","phase":"start","detail":{"command":"ls"}},
             {"type":"result","ok":false,"error":"boom","interrupted":true,"costUsd":0.01,"numTurns":2},
@@ -900,6 +943,9 @@ mod tests {
         let block = &c.blocks[0];
         assert_eq!(block.agent_name, "Software Engineer");
         assert_eq!(block.first_seq, Some(1));
+        assert_eq!(block.recorded_at.len(), block.events.len());
+        assert_eq!(block.recorded_at[0].as_deref(), Some("2026-11-27T06:24:08.200Z"));
+        assert_eq!(block.recorded_at[1], None);
         assert!(matches!(&block.events[0], AgentEvent::Message { role: MessageRole::System, .. }));
         assert_eq!(block.events[1], AgentEvent::Init { session_id: Some("s-1".into()), model: Some("claude-sonnet-5".into()) });
         assert!(matches!(&block.events[2], AgentEvent::Tool { name, phase: ToolPhase::Start, detail: Some(_), .. } if name == "Bash"));
