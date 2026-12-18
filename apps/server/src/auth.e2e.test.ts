@@ -3677,9 +3677,37 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.equal(callback.status, 302);
   assert.match(callback.headers.get("location") ?? "", /error=state_mismatch/);
   assert.equal(events[6]?.event, "sign in failed");
-  assert.deepEqual(events[6]?.properties, { method: "github", route: "/callback/:id", status: 302, code: "state_mismatch" });
+  assert.deepEqual(events[6]?.properties, {
+    method: "github",
+    route: "/callback/:id",
+    status: 302,
+    code: "state_mismatch",
+    has_code: true,
+    has_state: true,
+    has_installation_id: false,
+  });
   assert.equal(exceptions.length, 2);
   assert.equal(exceptions[1].properties?.$exception_fingerprint, "sign in failed:github:state_mismatch");
+
+  // A callback with no state was not started here: counted with its shape, never an issue.
+  const bare = await socialApp.request("/api/auth/callback/google?code=abc&installation_id=42&setup_action=install", {
+    headers: { "user-agent": "probe/1.0" },
+  });
+  assert.equal(bare.status, 302);
+  assert.match(bare.headers.get("location") ?? "", /error=state_not_found/);
+  assert.equal(events[7]?.event, "sign in failed");
+  assert.deepEqual(events[7]?.properties, {
+    method: "unknown",
+    route: "/callback/:id",
+    status: 302,
+    code: "state_not_found",
+    has_code: true,
+    has_state: false,
+    has_installation_id: true,
+    setup_action: "install",
+    user_agent: "probe/1.0",
+  });
+  assert.equal(exceptions.length, 2);
 
   // The same refusal while signed in is the account-link flow, which is not a sign in.
   const sessionCookie = right.headers
@@ -3689,12 +3717,12 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.ok(sessionCookie, "signing in sets the session cookie");
   const linking = await socialApp.request("/api/auth/callback/github?code=abc&state=nope", { headers: { cookie: sessionCookie } });
   assert.equal(linking.status, 302);
-  assert.equal(events.length, 7, "a refused link is not a failed sign in");
+  assert.equal(events.length, 8, "a refused link is not a failed sign in");
 
   const token = right.headers.get("set-auth-token")!;
   const session = await socialApp.request("/api/auth/get-session", { headers: { authorization: `Bearer ${token}` } });
   assert.equal(session.status, 200);
-  assert.equal(events.length, 7);
+  assert.equal(events.length, 8);
 
   // Nothing that identifies the person rides along on a failure.
   for (const event of events) {
