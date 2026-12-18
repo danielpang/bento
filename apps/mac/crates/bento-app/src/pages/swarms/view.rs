@@ -147,7 +147,7 @@ fn list(s: &State, t: &Tokens, k: &Kit) -> El {
 /// Metal says the swarm is alive (chrome, flowing) or waiting on a person (gold, still).
 fn swarm_ring(status: SwarmStatus, radius: f32) -> Option<El> {
     match words::swarm_tone(status) {
-        Status::Running => Some(ring(metal::CHROME, 2.0, 1.0, radius)),
+        Status::Running => Some(metal::halo(1.0, radius)),
         Status::Gated => Some(ring(metal::GOLD, 2.0, 0.0, radius)),
         _ => None,
     }

@@ -82,7 +82,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     match c.status {
         _ if asks => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
         Status::Running if c.held => {}
-        Status::Running => card = card.child(ring(metal::CHROME, 2.0, 1.0, 10.0)),
+        Status::Running => card = card.child(metal::halo(1.0, 10.0)),
         Status::Gated => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
         _ => {}
     }
