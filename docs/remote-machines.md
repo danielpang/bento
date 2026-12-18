@@ -16,6 +16,8 @@ This creates an access token, installs `bento serve --remote` as a systemd user 
 
 `bento serve --remote` does the same thing in the foreground, and `--port` changes the port.
 
+The machine does not need Docker. When Docker is not running, `bento serve` keeps its data in a Postgres it runs itself from the data directory (nothing to install), and agents run as ordinary processes under your account, in a git worktree each, with no sandbox around them. It says so when it starts. That suits a machine that is yours alone. With Docker running, agents get a container each, and `--sandbox docker` refuses to start without it. A database the server once made in the data directory stays its database if you install Docker later.
+
 | Command | What it does |
 |---|---|
 | `bento remote setup` | Creates a token if there is none, installs and starts the service. |

@@ -27,3 +27,8 @@ test("the connection lines name the SSH login, the port, and a connection string
   assert.match(lines[2]!, /bento:\/\/192\.168\.1\.9:4400#bnt_abc/);
   assert.equal(connectionLines("bnt_abc", 4400).length, 2, "on loopback only SSH reaches it");
 });
+
+test("the service leaves the sandbox open when nobody chose one", () => {
+  const command = serveCommand({ port: 4400, dataDir: "/d", sandbox: "docker", sandboxChosen: false });
+  assert.equal(command.includes("--sandbox"), false);
+});

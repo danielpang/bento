@@ -1679,6 +1679,13 @@ authenticates on its own; a new route is guarded by default, and a new
 exemption needs that same reason. The folder picker is closed with
 remote access on, because a tunnel makes every request look local.
 
+A machine needs no Docker: `bento serve` on a machine where Docker does not
+answer runs the bundled Postgres from the data directory
+(`ensureEmbeddedPostgres`, the Mac sidecar's) and, when `--sandbox` was not
+given, the local process driver, and says so (`servePlan` in
+`apps/tui/src/embedded.ts`). A cluster it once made there stays the database
+when Docker appears later. The interactive TUI still asks for Docker.
+
 A local server names itself by the port it bound (`BETTER_AUTH_URL`, unless
 one was given), because a coordinator's thread commands and the model proxy
 are called at that address, and `bento serve --port` once left it at 4400.
