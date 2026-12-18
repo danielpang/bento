@@ -777,8 +777,10 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, _k: &Kit, _layer: &
     let mut c = col()
         .key("artifact-inspector")
         .w_full()
-        .padding(16.0)
+        .px(16.0)
+        .pb(16.0)
         .gap(14.0)
+        .child(crate::theme::pane_head(row().child(label("Details", 13.0, 600.0, t.text))))
         .child(fact("Card", card, false))
         .child(fact("Stage", a.stage_name.clone(), false))
         .child(fact("Run", run, true));

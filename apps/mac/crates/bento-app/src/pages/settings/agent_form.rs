@@ -177,10 +177,10 @@ pub(crate) fn catalog_for<'a>(s: &'a State, cli: &str) -> &'a [CatalogProvider] 
     s.settings.agents.listed.get(cli).map_or_else(|| catalog(s), Vec::as_slice)
 }
 
-/// Custom providers are beta, and their list is the one Settings, Providers loads.
+/// Custom providers' list is the one Settings, Providers loads.
 pub(crate) fn custom(s: &State) -> &[CustomProvider] {
     match &s.settings.providers.list {
-        Load::Ready(list) if s.settings.beta => list,
+        Load::Ready(list) => list,
         _ => &[],
     }
 }

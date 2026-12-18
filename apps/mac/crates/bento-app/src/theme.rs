@@ -5,6 +5,7 @@ use rune::{El, TextStyle, text};
 use rune_kit::{Kit, Markdown, PaletteSeed};
 
 pub mod catalog;
+pub mod custom;
 
 /// `base` with `f` of `over` mixed in, as CSS `color-mix(in srgb, over f, base)`.
 pub fn mix(base: Color, over: Color, f: f32) -> Color {
@@ -17,6 +18,12 @@ pub fn mix(base: Color, over: Color, f: f32) -> Color {
 pub fn c(hex: u32) -> Color {
     let ch = |shift: u32| rune::color::srgb_decode(((hex >> shift) & 0xff) as f32 / 255.0);
     Color { r: ch(16), g: ch(8), b: ch(0), a: 1.0 }
+}
+
+/// `c`'s `0xrrggbb` code.
+pub fn to_hex(c: Color) -> u32 {
+    let ch = |v: f32| (rune::color::srgb_encode(v.clamp(0.0, 1.0)) * 255.0).round() as u32;
+    (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
 }
 
 pub struct Tokens {
@@ -41,8 +48,12 @@ pub struct Tokens {
     pub still: bool,
 }
 
-/// The tokens of theme `id` (see [`catalog::THEMES`]), dark or light; an unknown id is Bento's.
-pub fn tokens(id: &str, dark: bool) -> Tokens {
+/// The tokens of theme `id`, one of `custom` or [`catalog::THEMES`], dark or light; an unknown
+/// id is Bento's.
+pub fn tokens(id: &str, dark: bool, custom: &[custom::Custom]) -> Tokens {
+    if let Some(t) = custom.iter().find(|t| t.id == id) {
+        return derive(t.palette(dark), dark);
+    }
     match &catalog::find(id).variants {
         None => bento(dark),
         Some((d, l)) => derive(if dark { d } else { l }, dark),
@@ -64,7 +75,8 @@ fn legible(color: Color, surfaces: &[Color], ratio: f32, dark: bool) -> Color {
         .unwrap_or(end)
 }
 
-fn derive(p: &catalog::Palette, dark: bool) -> Tokens {
+/// The tokens a palette paints with, each color lifted until it reads on the surfaces.
+pub fn derive(p: &catalog::Palette, dark: bool) -> Tokens {
     let (bg, panel, raised) = (c(p.bg), c(p.panel), c(p.raised));
     let on = [bg, panel, raised];
     let read = |color: Color, ratio: f32| legible(color, &on, ratio, dark);
@@ -189,6 +201,11 @@ pub fn floating_pane(content: El, t: &Tokens, k: &Kit) -> El {
     rune::col().w_full().h_full().px(8.0).pb(8.0).child(card)
 }
 
+/// A drawer's first row, as tall as the page's toolbar, so its title sits on the page title's line.
+pub fn pane_head(head: El) -> El {
+    head.w_full().min_h(rune_kit::shell::TOOLBAR_HEIGHT).center_y()
+}
+
 pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
     text(s).font(TextStyle::new(size, weight)).color(color)
 }
@@ -286,7 +303,7 @@ mod theme_tests {
     fn every_theme_reads_in_both_modes() {
         for theme in THEMES {
             for dark in [true, false] {
-                let t = tokens(theme.id, dark);
+                let t = tokens(theme.id, dark, &[]);
                 let at = |what: &str, color, ratio: f32| {
                     for (name, surface) in [("bg", t.bg), ("panel", t.panel), ("raised", t.raised)] {
                         let got = contrast(color, surface);
@@ -308,7 +325,20 @@ mod theme_tests {
 
     #[test]
     fn an_unknown_theme_is_bento() {
-        assert_eq!(tokens("gone", true).brand, tokens("bento", true).brand);
+        assert_eq!(tokens("gone", true, &[]).brand, tokens("bento", true, &[]).brand);
+    }
+
+    #[test]
+    fn a_custom_theme_paints_with_its_own_colors() {
+        use super::custom::{Custom, set};
+        use super::{c, to_hex};
+        let mut mine = Custom::new("custom-1".into(), "Mine".into(), super::catalog::variants("nord"));
+        set(&mut mine.dark, 0, 0x101820);
+        set(&mut mine.dark, 6, 0xffb3d9);
+        let t = tokens("custom-1", true, std::slice::from_ref(&mine));
+        assert_eq!(to_hex(t.bg), 0x101820);
+        assert_eq!(to_hex(t.brand), 0xffb3d9);
+        assert_eq!(to_hex(c(0x3a7bd5)), 0x3a7bd5);
     }
 }
 

@@ -250,8 +250,8 @@ fn list_sessions(c: &Client) -> Result<Vec<RemoteGroup>, String> {
     let mut groups = Vec::new();
     for p in c.list_projects().map_err(data::err)? {
         let sessions = c.list_sessions(&p.id).map_err(data::err)?;
-        if !sessions.is_empty() {
-            groups.push(RemoteGroup { project: p.name, sessions });
+        if !sessions.sessions.is_empty() {
+            groups.push(RemoteGroup { project: p.name, sessions: sessions.sessions });
         }
     }
     Ok(groups)

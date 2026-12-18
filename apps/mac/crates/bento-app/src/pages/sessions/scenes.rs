@@ -4,7 +4,7 @@ use bento_client::{AgentEvent, AgentProfile, FeatureChanges, FeatureDetail, Mess
 use rune_kit::diff::DiffState;
 use serde_json::json;
 
-use super::{Compose, List, Open, Pane};
+use super::{Archive, Compose, List, Open, Pane};
 use crate::data;
 use crate::pages::Scene;
 use crate::state::{Block, Screen, State, Transcript};
@@ -136,6 +136,25 @@ fn base(s: &mut State) {
     s.screen = Screen::Sessions;
     s.sessions.project = s.project.clone();
     s.sessions.list = List::Ready(sessions());
+    s.sessions.archived_count = Some(3);
+}
+
+fn archived() -> Vec<ProjectSession> {
+    vec![
+        session("webhooks", "Retry failed webhook deliveries", "succeeded", "Software Engineer", 3 * 86_400, 2, Some(1.84)),
+        session("webhook-docs", "Document the webhook payloads", "succeeded", "Product Manager", 12 * 86_400, 1, Some(0.22)),
+        session("copy", "Rename stage gate copy", "cancelled", "Software Engineer", 20 * 86_400, 1, Some(0.12)),
+    ]
+}
+
+/// The Archived view with `query` typed, its rows filtered as the server filters titles.
+fn archive_view(s: &mut State, query: &str) {
+    base(s);
+    let q = query.to_lowercase();
+    let rows = archived().into_iter().filter(|r| r.title.to_lowercase().contains(&q)).collect();
+    let mut edit = rune::TextEdit::new(query);
+    edit.focused = true;
+    s.sessions.archive = Some(Archive { query: edit, list: List::Ready(rows), asked: 1 });
 }
 
 fn remote(project: &str, rows: Vec<ProjectSession>) -> crate::machines::RemoteGroup {
@@ -172,6 +191,28 @@ pub const SCENES: &[Scene] = &[
             }
         }
     }),
+    ("sessions/archived-footer", base),
+    ("sessions/archived-footer-empty", |s| {
+        base(s);
+        s.sessions.list = List::Ready(Vec::new());
+        s.sessions.compose = Some(Compose::new(None));
+    }),
+    ("sessions/archive-header", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+    }),
+    ("sessions/archived", |s| archive_view(s, "")),
+    ("sessions/archived-search", |s| archive_view(s, "webhook")),
+    ("sessions/archived-search-empty", |s| archive_view(s, "billing")),
+    ("sessions/archived-open", |s| {
+        archive_view(s, "webhook");
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+        if let Some(d) = s.sessions.open.as_mut().and_then(|o| o.detail.as_mut()) {
+            d.feature.archived_at = Some(iso(3 * 86_400));
+        }
+    }),
     ("sessions", |s| {
         base(s);
         open(s, "running", true);
@@ -198,6 +239,32 @@ pub const SCENES: &[Scene] = &[
                 ]),
             });
         }
+    }),
+    ("sessions/attach-menu", |s| {
+        base(s);
+        open(s, "running", true);
+        s.attach.menu = Some(crate::attach::Target::Session);
+    }),
+    ("sessions/attached", |s| {
+        base(s);
+        open(s, "running", true);
+        crate::attach::fixture(s, crate::attach::Target::Session);
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.composer = rune::TextEdit::new("Match the checkout to this screenshot and the spec.");
+        }
+    }),
+    ("sessions/attach-refused", |s| {
+        base(s);
+        open(s, "running", true);
+        crate::attach::fixture(s, crate::attach::Target::Session);
+        s.attach.note = Some((crate::attach::Target::Session, "A message carries at most 3 files.".into()));
+    }),
+    ("sessions/compose-attached", |s| {
+        base(s);
+        let mut c = Compose::new(Some(("claude-code", "claude-sonnet-5")));
+        c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
+        s.sessions.compose = Some(c);
+        crate::attach::fixture(s, crate::attach::Target::Compose);
     }),
     ("sessions/list", base),
     ("sessions/finished", |s| {

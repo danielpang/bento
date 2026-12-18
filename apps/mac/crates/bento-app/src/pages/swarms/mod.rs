@@ -336,24 +336,26 @@ pub fn publish_shown(s: &State) -> Option<&Publish> {
 
 pub fn send_planner(s: &mut State) {
     let text = s.swarms.planner_text.text.trim().to_owned();
+    let files = crate::attach::outgoing(s, crate::attach::Target::Planner);
     let Some(swarm) = s.swarms.open.clone() else { return };
-    if text.is_empty() || s.swarms.busy {
+    if (text.is_empty() && files.is_empty()) || s.swarms.busy {
         return;
     }
     let sw = swarm.clone();
-    if s.conn.spawn(move |c| Msg::Messaged { swarm: sw, task: None, result: c.message_swarm(&swarm, None, &text).map_err(data::err) }) {
+    if s.conn.spawn(move |c| Msg::Messaged { swarm: sw, task: None, result: c.message_swarm(&swarm, None, &text, &files).map_err(data::err) }) {
         s.swarms.busy = true;
     }
 }
 
 pub fn send_task(s: &mut State) {
     let text = s.swarms.task_text.text.trim().to_owned();
+    let files = crate::attach::outgoing(s, crate::attach::Target::SwarmTask);
     let (Some(swarm), Some(Selection::Task(task))) = (s.swarms.open.clone(), s.swarms.selected.clone()) else { return };
-    if text.is_empty() || s.swarms.busy {
+    if (text.is_empty() && files.is_empty()) || s.swarms.busy {
         return;
     }
     let (sw, t) = (swarm.clone(), task.clone());
-    if s.conn.spawn(move |c| Msg::Messaged { swarm: sw, task: Some(t), result: c.message_swarm(&swarm, Some(&task), &text).map_err(data::err) }) {
+    if s.conn.spawn(move |c| Msg::Messaged { swarm: sw, task: Some(t), result: c.message_swarm(&swarm, Some(&task), &text, &files).map_err(data::err) }) {
         s.swarms.busy = true;
         s.swarms.task_note = None;
     }
@@ -501,12 +503,14 @@ pub fn apply(s: &mut State, m: Msg) {
             let here = s.swarms.open.as_deref() == Some(&swarm);
             match (result, task) {
                 (Ok(_), None) => {
+                    crate::attach::clear(s, crate::attach::Target::Planner);
                     if here {
                         s.swarms.planner_text.clear();
                         load_detail(s);
                     }
                 }
                 (Ok(receipt), Some(_)) => {
+                    crate::attach::clear(s, crate::attach::Target::SwarmTask);
                     if here {
                         s.swarms.task_text.clear();
                         s.swarms.task_note = Some((true, if receipt.live { "Sent." } else { "Queued." }.into()));

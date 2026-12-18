@@ -155,6 +155,7 @@ fn open_thread(s: &mut State) {
         run_status: Some(RunStatus::Running),
         pr: None,
         stageless: true,
+        held: false,
     };
     if let Some(lane) = s.lanes.first_mut() {
         lane.cards.push(card);
@@ -202,7 +203,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("project/thread-wide", |s| {
         detailed_thread(s);
-        s.chat.side_w = Some(620.0);
+        s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
     ("project/workstreams", workstreams),

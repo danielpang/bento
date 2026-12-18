@@ -81,6 +81,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let asks = s.card.asks(c);
     match c.status {
         _ if asks => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
+        Status::Running if c.held => {}
         Status::Running => card = card.child(ring(metal::CHROME, 2.0, 1.0, 10.0)),
         Status::Gated => card = card.child(ring(metal::GOLD, 2.0, 0.0, 10.0)),
         _ => {}
@@ -89,7 +90,8 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     card = card.child(label(c.title.clone(), 13.0, 500.0, t.text).wrap());
     let mut foot = row().w_full().gap(8.0).center_y();
     let pill_status = if asks { Status::Gated } else { c.status };
-    foot = foot.child(pill(pill_word(c.status, c.run_status.is_some(), asks), status_color(pill_status, t), t));
+    let word = if c.held && !asks { crate::screens::inspector::HELD } else { pill_word(c.status, c.run_status.is_some(), asks) };
+    foot = foot.child(pill(word, status_color(pill_status, t), t));
     // A session's agent works with its card in the backlog; the chip says that is on purpose.
     if c.stageless {
         foot = foot.child(no_stage_chip(t));
@@ -132,6 +134,7 @@ pub fn spoken(c: &Card, asks: bool) -> String {
         _ if asks => "waiting for your answer",
         Status::Idle if c.run_status.is_some() => "idle",
         Status::Idle => "not started",
+        Status::Running if c.held => "waiting for a message",
         Status::Running => "running",
         Status::Gated => "ready for review",
         Status::Failed => "failed",

@@ -24,6 +24,7 @@ fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card 
         run_status,
         pr: None,
         stageless: false,
+        held: false,
     }
 }
 

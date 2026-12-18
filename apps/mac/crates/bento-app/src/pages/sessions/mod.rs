@@ -17,7 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bento_client::{
     AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, InterruptResult, MessageResult, MessageRole, NewSession,
-    ProjectSession, Published, RunStatus, RunUpdate, StartedSession,
+    ProjectSession, Published, RunStatus, RunUpdate, SessionList, StartedSession,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::DiffState;
@@ -121,6 +121,11 @@ impl Open {
         self.latest_run().is_some_and(|r| r.status.is_active())
     }
 
+    /// The agent finished its turn and is held open for the next message: it is not working.
+    pub fn held(&self) -> bool {
+        self.latest_run().is_some_and(|r| r.status.is_active() && r.live_session == Some(true)) && self.turn.waiting()
+    }
+
     pub fn agent(&self, profile_id: &str) -> Option<&AgentProfile> {
         self.profiles.iter().find(|p| p.id == profile_id)
     }
@@ -219,9 +224,21 @@ pub(crate) fn starting_model(cli: &str, recent: Option<(&str, &str)>) -> String 
     }
 }
 
+/// The Archived view: archived conversations, filtered by title.
+pub struct Archive {
+    pub query: TextEdit,
+    pub list: List,
+    /// The newest search asked for, so an older answer is dropped.
+    asked: u64,
+}
+
 pub struct PageState {
     pub project: Option<String>,
     pub list: List,
+    /// Some while the list shows archived conversations instead.
+    pub archive: Option<Archive>,
+    /// Archived conversations, for the footer; None until the list has loaded.
+    pub archived_count: Option<u64>,
     list_loading: bool,
     list_dirty: bool,
     /// What the board last said about every card's run, so a change refreshes the list.
@@ -238,6 +255,8 @@ impl Default for PageState {
         PageState {
             project: None,
             list: List::Loading,
+            archive: None,
+            archived_count: None,
             list_loading: false,
             list_dirty: false,
             board_seen: 0,
@@ -264,7 +283,7 @@ impl PageState {
 }
 
 pub enum Msg {
-    Listed { project: String, result: Result<Vec<ProjectSession>, String> },
+    Listed { project: String, result: Result<SessionList, String> },
     Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation, Vec<AgentProfile>), bento_client::Error> },
     Changes { feature: String, result: Result<FeatureChanges, String> },
     Run { run: String, update: RunUpdate },
@@ -273,6 +292,8 @@ pub enum Msg {
     Started(Result<StartedSession, String>),
     CanPublish(Option<bool>),
     Published { feature: String, result: Result<Published, String> },
+    ArchiveListed { project: String, asked: u64, result: Result<Vec<ProjectSession>, String> },
+    Archived { feature: String, archived: bool, result: Result<(), String> },
 }
 
 /// The page whose conversation is showing.
@@ -339,6 +360,46 @@ fn refresh_list(s: &mut State) {
     if !spawned {
         page!(s).list_loading = false;
     }
+}
+
+/// Shows the Archived view, or goes back to the conversations.
+pub fn toggle_archive(s: &mut State) {
+    if page!(s).archive.take().is_some() {
+        return;
+    }
+    let mut query = TextEdit::new("");
+    query.focused = true;
+    page!(s).archive = Some(Archive { query, list: List::Loading, asked: 0 });
+    load_archive(s);
+}
+
+pub fn load_archive(s: &mut State) {
+    let Some(project) = s.project.clone() else { return };
+    let Some(a) = page!(s).archive.as_mut() else { return };
+    a.asked += 1;
+    let (asked, query) = (a.asked, a.query.text.trim().to_owned());
+    s.conn.spawn(move |c| Msg::ArchiveListed { result: c.list_archived_sessions(&project, &query).map_err(err), project, asked });
+}
+
+/// Archives or restores a conversation. Its row leaves the list it was in at once; the
+/// server's answer refreshes both.
+pub fn set_archived(s: &mut State, feature: &str, archived: bool) {
+    let p = &mut page!(s);
+    let from = if archived { Some(&mut p.list) } else { p.archive.as_mut().map(|a| &mut a.list) };
+    if let Some(List::Ready(rows)) = from {
+        rows.retain(|r| r.feature_id != feature);
+    }
+    if let Some(n) = p.archived_count.as_mut() {
+        *n = if archived { *n + 1 } else { n.saturating_sub(1) };
+    }
+    if archived && p.open.as_ref().is_some_and(|o| o.feature == feature) {
+        close(s);
+    }
+    let f = feature.to_owned();
+    s.conn.spawn(move |c| {
+        let result = if archived { c.archive_session(&f) } else { c.unarchive_session(&f) };
+        Msg::Archived { result: result.map(|_| ()).map_err(err), feature: f, archived }
+    });
 }
 
 pub(crate) fn load_detail(s: &mut State, feature: &str) {
@@ -426,17 +487,18 @@ pub fn pick_harness(s: &mut State, label: &str) {
 pub fn start(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
     let missing = showing(s).compose.as_ref().is_some_and(|c| crate::pages::settings::agent_form::tool_missing(s, c.cli));
-    let Some(c) = page!(s).compose.as_mut() else { return };
-    if !c.ready() || missing {
+    if !page!(s).compose.as_ref().is_some_and(|c| c.ready()) || missing {
         return;
     }
-    let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None };
+    let attachments = crate::attach::outgoing(s, crate::attach::Target::Compose);
+    let Some(c) = page!(s).compose.as_mut() else { return };
+    let input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: c.prompt.text.trim().to_owned(), title: None, attachments };
     c.busy = true;
     c.error = None;
     let chat = s.screen == Screen::Project;
     let started = s.conn.spawn(move |client| {
         let result = if chat {
-            client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model })
+            client.start_project_chat(&project, &bento_client::NewChat { prompt: input.prompt, cli: input.cli, model: input.model, attachments: input.attachments })
         } else {
             client.start_session(&project, &input)
         };
@@ -450,15 +512,16 @@ pub fn start(s: &mut State) {
 }
 
 pub fn send(s: &mut State) {
+    let files = crate::attach::outgoing(s, crate::attach::Target::Session);
     let Some(o) = page!(s).open.as_mut() else { return };
     let text = o.composer.text.trim().to_owned();
-    if text.is_empty() || o.busy {
+    if (text.is_empty() && files.is_empty()) || o.busy {
         return;
     }
     o.busy = true;
     o.problem = None;
     let feature = o.feature.clone();
-    if !spawn(s, move |c| Msg::Sent { result: c.message_feature(&feature, &text).map_err(err), feature, text })
+    if !spawn(s, move |c| Msg::Sent { result: c.message_feature(&feature, &text, &files).map_err(err), feature, text })
         && let Some(o) = page!(s).open.as_mut()
     {
         o.busy = false;
@@ -526,8 +589,9 @@ pub fn apply(s: &mut State, m: Msg) {
             let p = &mut page!(s);
             p.list_loading = false;
             match result {
-                Ok(rows) => {
-                    p.list = List::Ready(rows);
+                Ok(listed) => {
+                    p.list = List::Ready(listed.sessions);
+                    p.archived_count = Some(listed.archived_count);
                     if p.alone() && p.compose.is_none() {
                         p.compose = Some(Compose::new(None));
                     }
@@ -643,6 +707,10 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Sent { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
         Msg::Sent { feature, text, result } => {
+            let shown = result.is_ok().then(|| crate::attach::sent_line(s, crate::attach::Target::Session, text.clone()));
+            if shown.is_some() {
+                crate::attach::clear(s, crate::attach::Target::Session);
+            }
             let Some(o) = page!(s).open.as_mut() else { return };
             o.busy = false;
             match result {
@@ -652,7 +720,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     }
                     // A live delivery echoes back through the stream; anything else shows now.
                     if sent.live != Some(true) {
-                        o.transcript.sent.push(text);
+                        o.transcript.sent.push(shown.unwrap_or(text));
                     }
                     load_detail(s, &feature);
                     refresh_list(s);
@@ -711,7 +779,33 @@ pub fn apply(s: &mut State, m: Msg) {
                 }
             }
         }
+        Msg::ArchiveListed { project, asked, result } => {
+            if s.project.as_deref() != Some(&project) {
+                return;
+            }
+            let Some(a) = page!(s).archive.as_mut().filter(|a| a.asked == asked) else { return };
+            match result {
+                Ok(rows) => a.list = List::Ready(rows),
+                Err(e) => match a.list {
+                    List::Ready(_) => s.toast(e),
+                    _ => a.list = List::Failed(e),
+                },
+            }
+        }
+        Msg::Archived { feature, archived, result } => {
+            if let Err(e) = result {
+                s.toast(e);
+            } else if !archived && let Some(o) = page!(s).open.as_ref().filter(|o| o.feature == feature) {
+                let feature = o.feature.clone();
+                load_detail(s, &feature);
+            }
+            refresh_list(s);
+            load_archive(s);
+        }
         Msg::Started(result) => {
+            if result.is_ok() {
+                crate::attach::clear(s, crate::attach::Target::Compose);
+            }
             let Some(c) = page!(s).compose.as_mut() else { return };
             match result {
                 Ok(started) => {
@@ -785,6 +879,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if showing(s).open.is_some() {
             close(s);
+            return true;
+        }
+        if s.screen == Screen::Sessions && page!(s).archive.take().is_some() {
             return true;
         }
         return false;

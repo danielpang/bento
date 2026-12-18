@@ -48,6 +48,8 @@ pub struct Card {
     pub pr: Option<(u64, Option<String>)>,
     /// A session's card: its agent works while the card waits in the backlog, in no stage.
     pub stageless: bool,
+    /// Its agent finished a turn and is held open for the next message.
+    pub held: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +125,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             run_status: run.map(|r| r.status),
             pr: f.pr_number.map(|n| (n, f.pr_url.clone())),
             stageless: stageless(f),
+            held: status == Status::Running && run.is_some_and(|r| r.waiting),
         }
     };
     fn sorted<'a>(it: impl Iterator<Item = &'a Feature>) -> Vec<&'a Feature> {
@@ -277,7 +280,7 @@ mod tests {
     }
 
     fn run(status: RunStatus, output: Option<&str>) -> CardRun {
-        CardRun { run_id: Some("r".into()), status, cost_usd: None, output: output.map(Into::into) }
+        CardRun { run_id: Some("r".into()), status, cost_usd: None, output: output.map(Into::into), waiting: false }
     }
 
     #[test]
