@@ -28,6 +28,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Tokens { still: cx.is_reduced_motion(), ..pages::settings::window_tokens(s, cx.system_dark()) };
     let k = theme::kit(&t);
     metal::set_key(t.key);
+    metal::set_running(t.running, k.c.bg_base);
     cx.focus_ring(2.0, 2.0, t.focus);
     let mut layer = Vec::new();
     let base = match &s.phase {
