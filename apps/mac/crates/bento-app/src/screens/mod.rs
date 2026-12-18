@@ -27,7 +27,7 @@ use crate::state::{Phase, Screen, State};
 use crate::theme::{self, Tokens};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = Tokens { still: cx.is_reduced_motion(), ..theme::tokens(s.settings.theme, pages::settings::dark(s, cx.system_dark())) };
+    let t = Tokens { still: cx.is_reduced_motion(), ..pages::settings::window_tokens(s, cx.system_dark()) };
     let k = theme::kit(&t);
     metal::set_key(t.key);
     cx.focus_ring(2.0, 2.0, t.focus);
@@ -152,7 +152,11 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         split = split.hide_sidebar_toggle();
     }
     if let Some(side) = side {
-        let mut pane = if matches!(s.screen, Screen::Sessions | Screen::Project) { s.session_inspector } else { s.inspector };
+        let mut pane = match s.screen {
+            Screen::Project => pages::project::side_pane(s),
+            Screen::Sessions => s.session_inspector,
+            _ => s.inspector,
+        };
         // A narrow window shows the pane at its narrowest. Dragging still
         // sets the width kept for a wider window.
         if s.narrow() {

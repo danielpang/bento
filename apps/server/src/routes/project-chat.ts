@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { messageAttachments, stashRunInputs } from "../message-attachments.js";
 import { z } from "zod";
 import { agentCli, checkAgentPairing } from "@bento/core";
 import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projectSessions, projects, stages } from "@bento/db";
@@ -78,6 +79,7 @@ const start = z.object({
   prompt: z.string().trim().min(1).max(20000),
   cli: agentCli.optional(),
   model: z.string().trim().min(1).max(200).optional(),
+  attachments: messageAttachments.optional(),
 });
 
 /**
@@ -277,10 +279,11 @@ export function projectChatRoutes(ctx: AppContext) {
      * A new chat's first message: makes its coordinator card and starts its
      * agent. Later messages go to that card.
      */
-    .post("/:id/chat/start", zValidator("json", start), async (c) => {
+    .post("/:id/chat/start", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", start), async (c) => {
       const projectId = c.req.param("id");
       if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
+      if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
@@ -343,6 +346,10 @@ export function projectChatRoutes(ctx: AppContext) {
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
+      }
+      if (body.attachments?.length) {
+        const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
+        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
       }
       if (executor === "server") await enqueueRun(ctx, run.id);
       return c.json({ featureId: feature.id, sessionId: session.id, run }, 201);

@@ -50,7 +50,6 @@ pub struct Page {
 
 pub enum Msg {
     Listed(Result<CustomProviderList, String>),
-    BetaOff,
     Saved { edited: bool, result: Result<(), String> },
     Removed(Result<(), String>),
     KeySaved { id: String, result: Result<(), String> },
@@ -69,7 +68,6 @@ pub fn apply(s: &mut State, m: Msg) {
             }
             p.list = r.map(|l| l.providers).into();
         }
-        Msg::BetaOff => page(s).list = Load::Loading,
         Msg::Saved { edited, result } => {
             page(s).busy = false;
             match result {
@@ -109,17 +107,13 @@ pub fn apply(s: &mut State, m: Msg) {
     }
 }
 
-/// The routes answer only with beta on, so the flag is asked first.
 pub fn enter(s: &mut State) {
     let p = page(s);
     p.list = Load::Loading;
     p.busy = false;
     p.removing = None;
     reset(s);
-    s.conn.spawn(|c| match c.flags() {
-        Ok(f) if f.beta_testers => Msg::Listed(c.list_custom_providers().map_err(data::err)),
-        _ => Msg::BetaOff,
-    });
+    load(s);
 }
 
 impl From<Msg> for data::Msg {

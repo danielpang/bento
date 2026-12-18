@@ -482,13 +482,14 @@ pub fn act(s: &mut State, feature: &str, action: Action) {
 /// The composer keeps the text until the server has it, so a refusal loses nothing.
 pub fn send_message(s: &mut State) {
     let text = s.composer.text.trim().to_owned();
+    let files = crate::attach::outgoing(s, crate::attach::Target::Card);
     let (Some(c), Some(feature)) = (selected_client(s), s.selected.clone()) else { return };
-    if text.is_empty() || s.transcript.sending {
+    if (text.is_empty() && files.is_empty()) || s.transcript.sending {
         return;
     }
     s.transcript.sending = true;
     s.conn.bus.spawn(move || {
-        let result = c.message_feature(&feature, &text).map_err(err);
+        let result = c.message_feature(&feature, &text, &files).map_err(err);
         Msg::Sent { feature, text, result }
     });
 }
@@ -712,9 +713,11 @@ fn apply(s: &mut State, m: Msg) {
                     if s.composer.text.trim() == text {
                         s.composer.clear();
                     }
+                    let shown = crate::attach::sent_line(s, crate::attach::Target::Card, text);
+                    crate::attach::clear(s, crate::attach::Target::Card);
                     // A live delivery comes back through the run's stream.
                     if sent.live != Some(true) {
-                        s.transcript.sent.push(text);
+                        s.transcript.sent.push(shown);
                     }
                     load_detail(s);
                     refetch_board(s);

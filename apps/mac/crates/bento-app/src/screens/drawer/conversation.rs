@@ -178,7 +178,7 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         let mut b = entries(headed(col().key("block-live").w_full().gap(10.0), live, t), &live.entries, "live", true, s, t, k);
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
-        } else {
+        } else if !s.card.held() {
             b = b.child(working(&live.agent, &live.entries, t));
         }
         c = c.child(b);

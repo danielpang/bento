@@ -2,6 +2,7 @@
 //! with a dark and a light variant. Colors are the theme's own; `tokens` lifts any that would
 //! read too faintly in Bento's places.
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Palette {
     /// The window behind everything.
     pub bg: u32,
@@ -130,6 +131,20 @@ pub static THEMES: &[Theme] = &[
         )),
     },
 ];
+
+/// Bento's own colors as a palette, for a custom theme that starts from them.
+const BENTO_VARIANTS: (Palette, Palette) = (
+    p!(0x0e0d0b 0x161411 0x1d1b17 0x2a2722 ; 0xededed Some(0xa8a49b) ; 0xff8a3d 0x4da3ff 0x3fbf7f 0xff6b5e 0xf2c40d),
+    p!(0xf2f1ed 0xf9f8f5 0xffffff 0xe2dfd8 ; 0x1d1a14 Some(0x575145) ; 0xb34a00 0x0f62d6 0x0d7a4a 0xc22f21 0x806000),
+);
+
+/// Theme `id`'s dark and light palettes; Bento's for an unknown id.
+pub fn variants(id: &str) -> (Palette, Palette) {
+    match &find(id).variants {
+        Some((d, l)) => (*d, *l),
+        None => BENTO_VARIANTS,
+    }
+}
 
 pub fn find(id: &str) -> &'static Theme {
     THEMES.iter().find(|t| t.id == id).unwrap_or(&THEMES[0])

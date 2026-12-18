@@ -10,7 +10,7 @@ import { ContactDialog } from "./ContactDialog.js";
 import { PersonalAgentAccounts } from "./PersonalAgentAccounts.js";
 import { ProviderKeysCard } from "./Credentials.js";
 import { CustomProviderKeys } from "./CustomProviders.js";
-import { BetaOnly, useBetaTesters } from "../beta.js";
+import { useBetaTesters } from "../beta.js";
 import { ProviderMark, providerLogoUrl } from "./ProviderMark.js";
 import { SecretField } from "./SecretField.js";
 import { YamlFileActions, downloadYaml } from "./YamlFileActions.js";
@@ -103,9 +103,8 @@ export function AgentsPanel({
   }, [listedForCli]);
   const [customProviders, setCustomProviders] = useState<CustomModelProvider[]>([]);
   useEffect(() => {
-    if (!beta) return;
     void client.listCustomProviders().then((result) => setCustomProviders(result.providers)).catch(() => setCustomProviders([]));
-  }, [client, beta]);
+  }, [client]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [requestAgentOpen, setRequestAgentOpen] = useState(false);
@@ -156,16 +155,15 @@ export function AgentsPanel({
 
   const guidance = modelGuidanceFor(cli);
   /** For the free text path, where a typed model may not suit the tool. */
-  const customOptionsFor = (tool: AgentCli) => beta
-    ? customProviders.filter((entry) => supportsCustomProvider(tool, entry.protocol)).map((entry) => ({
+  const customOptionsFor = (tool: AgentCli) =>
+    customProviders.filter((entry) => supportsCustomProvider(tool, entry.protocol)).map((entry) => ({
       id: entry.slug, name: entry.name, env: [] as string[], logo: "", models: entry.models,
-    }))
-    : [];
+    }));
   const modelFor = (tool: AgentCli, providerId: string, modelId: string) =>
     customProviders.some((entry) => entry.slug === providerId)
       ? customModelStringFor(providerId, modelId)
       : modelStringFor(tool, providerId, modelId);
-  const selectedCustom = beta && customProviders.find((entry) =>
+  const selectedCustom = customProviders.find((entry) =>
     supportsCustomProvider(cli, entry.protocol)
     && entry.models.some((item) => customModelStringFor(entry.slug, item.id) === model.trim()));
   const pairing = selectedCustom
@@ -437,7 +435,7 @@ export function AgentsPanel({
 
         {/* Credentials live here in every mode, local and hosted. */}
         <ProviderKeysCard client={client} />
-        <BetaOnly><CustomProviderKeys client={client} /></BetaOnly>
+        <CustomProviderKeys client={client} />
         </div>
 
         {formOpen && (

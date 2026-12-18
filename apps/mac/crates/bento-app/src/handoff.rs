@@ -886,10 +886,10 @@ mod tests {
         let there = go(&local, &remote, "devbox");
         let pointer = local.get_feature(&feature).unwrap();
         assert_eq!(pointer.feature.moved_to.as_deref(), Some("devbox"));
-        let refused = local.message_feature(&feature, "still here?").unwrap_err();
+        let refused = local.message_feature(&feature, "still here?", &[]).unwrap_err();
         assert_eq!(refused.code(), Some("CARD_MOVED"), "{refused}");
-        assert!(remote.list_sessions(&there.project_id).unwrap().iter().any(|r| r.feature_id == feature && r.moved_to.is_none()));
-        remote.message_feature(&feature, "say hello again").unwrap();
+        assert!(remote.list_sessions(&there.project_id).unwrap().sessions.iter().any(|r| r.feature_id == feature && r.moved_to.is_none()));
+        remote.message_feature(&feature, "say hello again", &[]).unwrap();
         for _ in 0..120 {
             let d = remote.get_feature(&feature).unwrap();
             if d.runs.first().is_some_and(|r| !r.status.is_active()) && d.runs.len() >= 2 {
@@ -940,7 +940,7 @@ mod tests {
         let request = start(&local, &remote, "devbox");
         relay_handoff(&local, &remote, &subject, &request, |_| {}, &AtomicBool::new(false)).unwrap();
         assert_eq!(settle(&local, &remote, &pending(&request.handoff_id)), Settled::Finished);
-        assert_eq!(local.message_feature(&feature, "still here?").unwrap_err().code(), Some("CARD_MOVED"));
+        assert_eq!(local.message_feature(&feature, "still here?", &[]).unwrap_err().code(), Some("CARD_MOVED"));
         assert_eq!(settle(&local, &remote, &pending(&request.handoff_id)), Settled::Finished, "settling twice changes nothing");
 
         let back = start(&remote, &local, "this Mac");
@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(pointer.moved_to.as_deref(), Some("devbox"));
         let own = |chat: &bento_client::ProjectChat| chat.threads.iter().filter(|t| t.session_id.as_deref() == Some(session.as_str())).count();
         assert_eq!(own(&here), 0, "a moved workstream's threads leave the source's list");
-        let refused = local.message_feature(&pointer.feature_id, "still here?").unwrap_err();
+        let refused = local.message_feature(&pointer.feature_id, "still here?", &[]).unwrap_err();
         assert_eq!(refused.code(), Some("CARD_MOVED"), "{refused}");
         let chat = remote.project_chat(&there.project_id).unwrap();
         assert!(chat.sessions.iter().any(|s| s.id == session && s.moved_to.is_none()));
