@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -78,6 +78,41 @@ export async function snapshotWorkAt(worktree: string, ref: string): Promise<Wor
   } finally {
     await rm(index, { force: true });
   }
+}
+
+/**
+ * Moves what git ignores in `worktree` (a .env, node_modules) into `keep`,
+ * so a worktree about to be made again does not take them with it. Returns
+ * the paths moved, relative to the worktree.
+ */
+export async function setAsideIgnored(worktree: string, keep: string): Promise<string[]> {
+  const listed = await git(worktree, ["status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal"]).catch(() => "");
+  const moved: string[] = [];
+  for (const entry of listed.split("\0")) {
+    if (!entry.startsWith("!! ")) continue;
+    const relative = path.normalize(entry.slice(3).replace(/\/$/, ""));
+    if (!relative || path.isAbsolute(relative) || relative.startsWith("..")) continue;
+    const to = path.join(keep, relative);
+    try {
+      await mkdir(path.dirname(to), { recursive: true });
+      await rename(path.join(worktree, relative), to);
+      moved.push(relative);
+    } catch {
+      // Left where it was; the worktree's removal decides.
+    }
+  }
+  return moved;
+}
+
+/** Puts back what setAsideIgnored moved, never over a file the new worktree has. */
+export async function putBackIgnored(worktree: string, keep: string, moved: string[]): Promise<void> {
+  for (const relative of moved) {
+    const to = path.join(worktree, relative);
+    if (await stat(to).then(() => true, () => false)) continue;
+    await mkdir(path.dirname(to), { recursive: true }).catch(() => {});
+    await rename(path.join(keep, relative), to).catch(() => {});
+  }
+  await rm(keep, { recursive: true, force: true });
 }
 
 export async function dropHandoffRef(repo: string, handoffId: string): Promise<void> {

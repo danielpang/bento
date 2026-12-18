@@ -49,7 +49,7 @@ import {
   type WorkstreamManifest,
   type WorkstreamRows,
 } from "./archive.js";
-import { agentCwd, sessionFile } from "./export.js";
+import { agentCwd, ignoredSentence, sessionFile } from "./export.js";
 import {
   branchHead,
   deleteBranch,
@@ -61,6 +61,8 @@ import {
   restoreWork,
   setBranch,
   verifyBundle,
+  putBackIgnored,
+  setAsideIgnored,
 } from "./repo-work.js";
 
 type Repository = typeof repositories.$inferSelect;
@@ -91,6 +93,7 @@ export const checkInput = z.object({
           bundleBytes: z.number().min(0),
           fullBundleBytes: z.number().min(0),
           dirtyFiles: z.number().int().min(0),
+          ignored: z.array(z.string().max(200)).max(10).default([]),
         }),
       )
       .max(50),
@@ -216,7 +219,11 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
       if (there && there !== repo.head && !ownPointer && !((await hasCommit(row.localPath, repo.head)) && (await isAncestor(row.localPath, there, repo.head)))) {
         refuse("branch", `${row.name} on ${here} has a branch named ${repo.branch} with other commits. Rename or delete it there, then try again.`);
       }
-      if (repo.dirtyFiles > 0) ok("branch", `${repo.dirtyFiles} uncommitted ${repo.dirtyFiles === 1 ? "file" : "files"} in ${row.name} travel as they are.`);
+      if (repo.dirtyFiles > 0) ok("branch", repo.dirtyFiles === 1
+        ? `1 uncommitted file in ${row.name} travels as it is.`
+        : `${repo.dirtyFiles} uncommitted files in ${row.name} travel as they are.`);
+      const ignored = ignoredSentence(repo.ignored, source);
+      if (ignored) warn("branch", ignored);
     }
     const pipeline = await pipelineStages(ctx.db, project.projectId);
     const missing = plan.stages.filter((name) => !pipeline || !stageFor(pipeline.stages, { name }));
@@ -450,7 +457,13 @@ export async function applyCard(ctx: AppContext, staged: Staged): Promise<Import
 
   const undo: (() => Promise<void>)[] = [];
   try {
+    // What git ignores never left this machine, so it outlives the pointer's worktree.
+    const kept = new Map<string, { keep: string; moved: string[] }>();
     if (existing) {
+      for (const { row } of repoRows) {
+        const keep = `${ctx.worktrees.workspacePath(existing.id)}.kept-${manifest.handoffId}-${row.name}`;
+        kept.set(row.name, { keep, moved: await setAsideIgnored(ctx.worktrees.worktreePath(existing.id, row.name), keep) });
+      }
       // The pointer's worktree is the card as it left; the archive is newer.
       await ctx.worktrees.removeWorkspace(repoRows.map(({ row }) => ({ name: row.name, localPath: row.localPath })), existing.id);
     }
@@ -478,7 +491,10 @@ export async function applyCard(ctx: AppContext, staged: Staged): Promise<Import
         branch,
       );
       for (const { spec, row } of repoRows) {
-        await restoreWork(prepared.find((p) => p.name === row.name)!.worktreePath, spec.work);
+        const worktree = prepared.find((p) => p.name === row.name)!.worktreePath;
+        await restoreWork(worktree, spec.work);
+        const aside = kept.get(row.name);
+        if (aside) await putBackIgnored(worktree, aside.keep, aside.moved);
         await dropHandoffRef(row.localPath, manifest.handoffId);
       }
     }

@@ -23,7 +23,15 @@ export async function reapMovedCardWorkspaces(ctx: AppContext, now = new Date())
         .select({ name: repositories.name, localPath: repositories.localPath })
         .from(repositories)
         .where(eq(repositories.projectId, card.projectId));
-      await ctx.worktrees.removeWorkspace(repos, card.id);
+      // Under the card's row lock, which an import takes: a card that came back keeps its worktree.
+      await ctx.db.transaction(async (tx) => {
+        const [still] = await tx
+          .select({ id: features.id })
+          .from(features)
+          .where(and(eq(features.id, card.id), isNotNull(features.movedTo), lt(features.movedAt, cutoff)))
+          .for("update");
+        if (still) await ctx.worktrees.removeWorkspace(repos, card.id);
+      });
     } catch (err) {
       console.warn(`could not remove the worktree of moved card ${card.id}:`, err);
     }

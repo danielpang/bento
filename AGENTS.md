@@ -1671,6 +1671,10 @@ authenticates on its own; a new route is guarded by default, and a new
 exemption needs that same reason. The folder picker is closed with
 remote access on, because a tunnel makes every request look local.
 
+A local server names itself by the port it bound (`BETTER_AUTH_URL`, unless
+one was given), because a coordinator's thread commands and the model proxy
+are called at that address, and `bento serve --port` once left it at 4400.
+
 Two refusals at boot back this up: remote access in multi mode (which
 has real sign in), and a local server bound off loopback without
 remote access. `BENTO_PUBLISHED_TO_LOOPBACK` is for a container whose
@@ -1744,7 +1748,13 @@ up (`.../handoff/keep`, which never takes back a lock that lapsed). Complete
 matches on the handoff id and, under the row lock, refuses a card that was
 cancelled or that took a run or a message since the lock was last renewed
 (`HANDOFF_STALE`): the app then removes the copy it just made and the card
-stays where it was. A cancel is the same unlock. The source keeps the old worktree for
+stays where it was. A cancel is the same unlock. The app journals a move before
+it starts (`pending-moves.json`, `handoff::resume`): one it never saw finish is
+settled when both machines answer again, by asking the destination whether the
+move arrived (`POST /api/handoff/arrived`) and then completing or cancelling on
+the source. Never complete on the source without that answer: a pointer to a
+card that did not arrive is the card lost. Deleting a card in flight is refused
+(`CARD_MOVING`); deleting a pointer is not. The source keeps the old worktree for
 `MOVED_WORKSPACE_KEEP_MS` (five days, `reapMovedCardWorkspaces` at boot and
 nightly) in case someone needs it.
 
@@ -1758,8 +1768,10 @@ one by one so a new credential column cannot ride along. Uncommitted and
 untracked files travel as a commit built through a temporary index on
 `refs/bento/handoff/<id>`, never on the branch, and are put back with
 `read-tree` so they arrive uncommitted (`handoff/repo-work.ts`); the ref
-is dropped on both sides. A bundle is cut from the branch's base unless the
-check found the destination lacks it.
+is dropped on both sides. Files git ignores stay behind on purpose (a `.env`
+is a key), and the plan names a few (`ignoredNames`) so the check can say so.
+A bundle is cut from the branch's base unless the check found the destination
+lacks it.
 
 The import treats the archive as hostile: every entry is a zod schema with
 size limits, every row must belong to the one card in the manifest, a

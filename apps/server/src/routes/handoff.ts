@@ -23,6 +23,7 @@ const exportBody = z.object({
   fullBundle: z.array(z.string().max(64)).max(50).default([]),
 });
 const handoverBody = z.object({ handoffId: z.string().uuid(), destination: label.optional() });
+const arrivedBody = z.object({ kind: z.enum(["card", "workstream"]), id: z.string().uuid(), handoffId: z.string().uuid() });
 const discardBody = z.object({ kind: z.literal("workstream"), sessionId: z.string().uuid(), handoffId: z.string().uuid(), source: label });
 
 const WORKING_MESSAGE = "The agent is in the middle of a turn. The card moves when the turn ends, or stop the agent first.";
@@ -177,6 +178,17 @@ export function handoffRoutes(ctx: AppContext) {
         const message = err instanceof Error ? err.message : String(err);
         return c.json({ error: `Could not set it up here: ${message}`, code: "IMPORT_FAILED" }, 500);
       }
+    })
+    // Asked before a source is told a move it did not see finish is done.
+    .post("/arrived", zValidator("json", arrivedBody), async (c) => {
+      const body = c.req.valid("json");
+      const table = body.kind === "card" ? features : projectSessions;
+      const [row] = await ctx.db
+        .select({ projectId: table.projectId })
+        .from(table)
+        .where(and(eq(table.id, body.id), eq(table.handoffId, body.handoffId), isNull(table.movedTo)))
+        .limit(1);
+      return c.json({ arrived: Boolean(row && (await canAccessProject(ctx, c, row.projectId))) });
     })
     .post("/discard", zValidator("json", discardBody), async (c) => {
       const body = c.req.valid("json");

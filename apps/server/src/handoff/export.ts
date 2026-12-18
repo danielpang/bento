@@ -74,6 +74,8 @@ export interface HandoffPlan {
     bundleBytes: number;
     fullBundleBytes: number;
     dirtyFiles: number;
+    /** Files and folders git ignores, which stay behind: a few names for the person. */
+    ignored: string[];
   }[];
 }
 
@@ -186,6 +188,7 @@ export async function handoffPlan(ctx: AppContext, feature: Feature, project: { 
         bundleBytes: checkedOut ? await bundleEstimate(at, base) : 0,
         fullBundleBytes: checkedOut ? await bundleEstimate(at, null) : 0,
         dirtyFiles: checkedOut ? await dirtyCount(worktree) : 0,
+        ignored: checkedOut ? await ignoredNames(worktree) : [],
       });
     }
   }
@@ -219,6 +222,33 @@ export async function dirtyCount(worktree: string): Promise<number> {
       resolve(err ? 0 : stdout.split("\0").filter((entry) => /^.. /.test(entry)).length);
     });
   });
+}
+
+export const IGNORED_NAMES_SHOWN = 3;
+
+/** The first few paths git ignores in the worktree, folders as one entry. */
+export async function ignoredNames(worktree: string): Promise<string[]> {
+  const { execFile } = await import("node:child_process");
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      ["-C", worktree, "status", "--porcelain=v1", "-z", "--ignored=traditional", "--untracked-files=normal"],
+      { maxBuffer: 64 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err) return resolve([]);
+        const names = stdout.split("\0").filter((entry) => entry.startsWith("!! ")).map((entry) => entry.slice(3).replace(/\/$/, "").slice(0, 200));
+        resolve(names.slice(0, IGNORED_NAMES_SHOWN + 1));
+      },
+    );
+  });
+}
+
+/** What the destination's check says about files that do not travel, or null. */
+export function ignoredSentence(names: string[], source: string): string | null {
+  if (names.length === 0) return null;
+  const shown = names.slice(0, IGNORED_NAMES_SHOWN).join(", ");
+  const more = names.length > IGNORED_NAMES_SHOWN ? " and more" : "";
+  return `Files git ignores (${shown}${more}) stay on ${source}.`;
 }
 
 /** Every row the card's conversation and history hang off, ready for the archive. */

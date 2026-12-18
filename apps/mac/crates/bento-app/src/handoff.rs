@@ -81,6 +81,8 @@ pub enum Msg {
     Stopped { generation: u64, result: Result<(), String> },
     Finished { generation: u64, result: Result<HandoffImported, String> },
     Unfinished { generation: u64, imported: HandoffImported, why: String },
+    /// A move this app did not see finish was settled in the background.
+    Resumed { pending: Pending, result: Result<(), String> },
 }
 
 impl From<Msg> for AppMsg {
@@ -123,6 +125,155 @@ pub fn destinations(s: &State, from: Option<&str>) -> Vec<(Option<String>, Strin
         out.push((Some(m.id.clone()), m.name.clone(), why));
     }
     out
+}
+
+/// A move in flight, kept on disk: if the app goes away after the destination
+/// has the card and before the source is told, the next launch settles it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pending {
+    pub handoff_id: String,
+    pub feature: String,
+    /// A workstream's project and chat on the source.
+    pub workstream: Option<(String, String)>,
+    pub title: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// Each side as the other's pointer names it.
+    pub source: String,
+    pub destination: String,
+}
+
+impl Pending {
+    fn subject(&self) -> HandoffSubject {
+        match &self.workstream {
+            Some((project, session)) => HandoffSubject::Workstream { project: project.clone(), session: session.clone() },
+            None => HandoffSubject::Card(self.feature.clone()),
+        }
+    }
+}
+
+mod journal {
+    use super::Pending;
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    static LOCK: Mutex<()> = Mutex::new(());
+    /// Moves a thread of this app is driving now.
+    static DRIVEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    fn file() -> std::path::PathBuf {
+        crate::data::data_dir().join("mac-app").join("pending-moves.json")
+    }
+
+    pub fn load() -> Vec<Pending> {
+        std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn save(list: &[Pending]) {
+        let path = file();
+        if list.is_empty() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(list) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    pub fn add(p: &Pending) {
+        let _held = LOCK.lock();
+        let mut list = load();
+        list.retain(|x| x.handoff_id != p.handoff_id);
+        list.push(p.clone());
+        save(&list);
+    }
+
+    pub fn remove(handoff_id: &str) {
+        let _held = LOCK.lock();
+        let mut list = load();
+        let before = list.len();
+        list.retain(|x| x.handoff_id != handoff_id);
+        if list.len() != before {
+            save(&list);
+        }
+    }
+
+    /// False when another thread already drives this move.
+    pub fn drive(handoff_id: &str) -> bool {
+        DRIVEN.lock().is_ok_and(|mut d| d.get_or_insert_with(HashSet::new).insert(handoff_id.to_owned()))
+    }
+
+    pub fn release(handoff_id: &str) {
+        if let Ok(mut d) = DRIVEN.lock() {
+            d.get_or_insert_with(HashSet::new).remove(handoff_id);
+        }
+    }
+}
+
+/// What became of a move found in the journal.
+#[derive(Debug, PartialEq)]
+enum Settled {
+    /// The source was told; the move is done.
+    Finished,
+    /// The destination never had it, so the source keeps it.
+    Undone,
+    /// Both sides were used: the source keeps it, and the words say what became of the copy.
+    Stale(String),
+    /// A machine did not answer; ask again later.
+    Later,
+}
+
+fn settle(from: &Client, to: &Client, p: &Pending) -> Settled {
+    let subject = p.subject();
+    let request = HandoffRequest { handoff_id: p.handoff_id.clone(), destination: p.destination.clone(), full_bundle: Vec::new() };
+    match to.handoff_arrived(&subject, &p.handoff_id) {
+        Err(_) => Settled::Later,
+        Ok(false) => match from.cancel_handoff(&subject, &p.handoff_id) {
+            Err(e) if e.status().is_none() => Settled::Later,
+            _ => Settled::Undone,
+        },
+        Ok(true) => match hand_over(from, &subject, &request) {
+            Ok(()) => Settled::Finished,
+            Err(HandOver::Stale) => {
+                // A card's copy is left: it may have been worked on since it landed.
+                let removed = p.workstream.is_some() && to.discard_workstream(&p.workstream.as_ref().unwrap().1, &p.handoff_id, &p.source).is_ok();
+                Settled::Stale(stale_words(&subject, &p.destination, removed))
+            }
+            Err(HandOver::Failed(_)) => Settled::Later,
+        },
+    }
+}
+
+/// Settles every journaled move whose two machines answer. Called as machines connect.
+pub fn resume(s: &mut State) {
+    for p in journal::load() {
+        let known = |m: &Option<String>| m.as_ref().is_none_or(|id| s.machines.list.iter().any(|x| &x.id == id));
+        if !known(&p.from) || !known(&p.to) {
+            journal::remove(&p.handoff_id);
+            continue;
+        }
+        let (Some(from), Some(to)) = (placement::client_for(s, p.from.as_deref()), placement::client_for(s, p.to.as_deref())) else { continue };
+        if !journal::drive(&p.handoff_id) {
+            continue;
+        }
+        let bus = s.conn.bus.clone();
+        std::thread::spawn(move || {
+            let settled = settle(&from, &to, &p);
+            journal::release(&p.handoff_id);
+            if settled == Settled::Later {
+                return;
+            }
+            journal::remove(&p.handoff_id);
+            match settled {
+                Settled::Finished => bus.send(Msg::Resumed { pending: p, result: Ok(()) }),
+                Settled::Stale(why) => bus.send(Msg::Resumed { pending: p, result: Err(why) }),
+                Settled::Undone | Settled::Later => {}
+            }
+        });
+    }
 }
 
 fn sheet(s: &mut State) -> Option<&mut Sheet> {
@@ -252,14 +403,32 @@ pub fn confirm(s: &mut State) {
     let request = HandoffRequest { handoff_id: m.handoff_id.clone(), destination, full_bundle: check.full_bundle.clone() };
     let source = label_of(s, m.from.as_deref());
     let (generation, subject, bus) = (m.generation, m.subject(), s.conn.bus.clone());
+    let pending = Pending {
+        handoff_id: m.handoff_id.clone(),
+        feature: m.feature.clone(),
+        workstream: m.workstream.as_ref().map(|w| (w.project.clone(), w.session.clone())),
+        title: m.title.clone(),
+        from: m.from.clone(),
+        to: to.clone(),
+        source: source.clone(),
+        destination: request.destination.clone(),
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(m) = sheet(s) {
         m.cancel = cancel.clone();
         m.phase = Phase::Moving(Step::Saving);
     }
+    journal::add(&pending);
+    journal::drive(&pending.handoff_id);
     std::thread::spawn(move || {
         let step = |step: Step| bus.send(Msg::Step { generation, step });
-        match move_card(&from_client, &to_client, &subject, &request, &source, &cancel, step) {
+        let result = move_card(&from_client, &to_client, &subject, &request, &source, &cancel, step);
+        journal::release(&request.handoff_id);
+        // Only a move the destination has and the source does not know of is left for later.
+        if !matches!(result, Err(Failure::Unfinished(..))) {
+            journal::remove(&request.handoff_id);
+        }
+        match result {
             Err(Failure::Working) => bus.send(Msg::Working { generation }),
             Err(Failure::Unfinished(imported, why)) => bus.send(Msg::Unfinished { generation, imported, why }),
             result => bus.send(Msg::Finished { generation, result: result.map_err(|f| f.to_string()) }),
@@ -365,7 +534,8 @@ fn hand_over(from: &Client, subject: &HandoffSubject, request: &HandoffRequest) 
         }
         match from.complete_handoff(subject, &request.handoff_id, &request.destination) {
             Ok(_) => return Ok(()),
-            Err(e) if e.code() == Some("HANDOFF_STALE") => return Err(HandOver::Stale),
+            // Unknown: the source let this move go, so it kept the card.
+            Err(e) if matches!(e.code(), Some("HANDOFF_STALE" | "HANDOFF_UNKNOWN")) => return Err(HandOver::Stale),
             Err(e) => last = err(e),
         }
     }
@@ -411,14 +581,24 @@ fn finish(s: &mut State) {
     if let Some(m) = sheet(s) {
         m.phase = Phase::Moving(Step::HandingOver);
     }
-    std::thread::spawn(move || match hand_over(&from_client, &subject, &request) {
-        Ok(()) => bus.send(Msg::Finished { generation, result: Ok(imported) }),
-        Err(HandOver::Stale) => {
-            // A card's copy is left: it may have been worked on since it landed. A workstream's is set aside only if it was not.
-            let removed = matches!(subject, HandoffSubject::Workstream { .. }) && to_client.is_some_and(|c| set_aside(&c, &subject, &imported, &request, &source));
-            bus.send(Msg::Finished { generation, result: Err(stale_words(&subject, &request.destination, removed)) })
+    if !journal::drive(&request.handoff_id) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let handed = hand_over(&from_client, &subject, &request);
+        journal::release(&request.handoff_id);
+        if !matches!(handed, Err(HandOver::Failed(_))) {
+            journal::remove(&request.handoff_id);
         }
-        Err(HandOver::Failed(why)) => bus.send(Msg::Unfinished { generation, imported, why }),
+        match handed {
+            Ok(()) => bus.send(Msg::Finished { generation, result: Ok(imported) }),
+            Err(HandOver::Stale) => {
+                // A card's copy is left: it may have been worked on since it landed. A workstream's is set aside only if it was not.
+                let removed = matches!(subject, HandoffSubject::Workstream { .. }) && to_client.is_some_and(|c| set_aside(&c, &subject, &imported, &request, &source));
+                bus.send(Msg::Finished { generation, result: Err(stale_words(&subject, &request.destination, removed)) })
+            }
+            Err(HandOver::Failed(why)) => bus.send(Msg::Unfinished { generation, imported, why }),
+        }
     });
 }
 
@@ -491,6 +671,10 @@ pub fn retry(s: &mut State) {
 }
 
 pub fn apply(s: &mut State, msg: Msg) {
+    let msg = match msg {
+        Msg::Resumed { pending, result } => return resumed(s, pending, result),
+        other => other,
+    };
     let Some(m) = s.moving.as_mut() else { return };
     let generation = match &msg {
         Msg::Plan { generation, .. }
@@ -501,6 +685,7 @@ pub fn apply(s: &mut State, msg: Msg) {
         | Msg::Stopped { generation, .. }
         | Msg::Finished { generation, .. }
         | Msg::Unfinished { generation, .. } => *generation,
+        Msg::Resumed { .. } => return,
     };
     if generation != m.generation {
         return;
@@ -552,6 +737,28 @@ pub fn apply(s: &mut State, msg: Msg) {
             } else {
                 m.phase = Phase::Failed(why);
             }
+        }
+        Msg::Resumed { .. } => {}
+    }
+}
+
+fn resumed(s: &mut State, p: Pending, result: Result<(), String>) {
+    if s.moving.as_ref().is_some_and(|m| m.handoff_id == p.handoff_id) {
+        s.moving = None;
+    }
+    match result {
+        Ok(()) => {
+            if p.workstream.is_some() {
+                follow_workstream(s, p.from.as_deref(), p.to.as_deref(), &p.feature);
+            } else {
+                follow(s, p.from.as_deref(), p.to.as_deref(), &p.feature);
+            }
+            let name = place_name(s, p.to.as_deref());
+            s.toast(format!("Finished moving \u{201c}{}\u{201d} to {name}.", p.title));
+        }
+        Err(why) => {
+            crate::machines::refresh_sessions(s);
+            s.toast(why);
         }
     }
 }
@@ -696,6 +903,50 @@ mod tests {
         assert_eq!(remote.get_feature(&feature).unwrap().feature.moved_to.as_deref(), Some("this Mac"));
     }
 
+    /// The same servers and session: a move this app never saw finish is settled from the journal's entry.
+    #[test]
+    fn a_move_cut_off_is_settled_on_the_next_launch() {
+        let (Some(local), Some(remote), Ok(feature)) =
+            (server("BENTO_HANDOFF_TEST_LOCAL", None), server("BENTO_HANDOFF_TEST_REMOTE", Some("BENTO_HANDOFF_TEST_TOKEN")), std::env::var("BENTO_HANDOFF_TEST_FEATURE"))
+        else {
+            return;
+        };
+        let subject = HandoffSubject::Card(feature.clone());
+        let pending = |handoff_id: &str| Pending {
+            handoff_id: handoff_id.into(),
+            feature: feature.clone(),
+            workstream: None,
+            title: "t".into(),
+            from: None,
+            to: Some("m".into()),
+            source: "this Mac".into(),
+            destination: "devbox".into(),
+        };
+        let start = |from: &Client, to: &Client, label: &str| {
+            let plan = from.handoff_plan(&subject).unwrap();
+            let check = to.check_handoff(&plan, "x", label).unwrap();
+            assert!(check.ok, "{check:?}");
+            HandoffRequest { handoff_id: new_handoff_id(), destination: label.into(), full_bundle: check.full_bundle }
+        };
+
+        // The app went away while the source was still saving: nothing arrived, so the source keeps the card, unlocked.
+        let request = start(&local, &remote, "devbox");
+        let cut = AtomicBool::new(true);
+        assert!(relay_handoff(&local, &remote, &subject, &request, |_| {}, &cut).is_err());
+        assert_eq!(settle(&local, &remote, &pending(&request.handoff_id)), Settled::Undone);
+        assert!(local.handoff_plan(&subject).unwrap().refusal.is_none());
+
+        // The app went away after the destination had it: the source is told, and only then points there.
+        let request = start(&local, &remote, "devbox");
+        relay_handoff(&local, &remote, &subject, &request, |_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(settle(&local, &remote, &pending(&request.handoff_id)), Settled::Finished);
+        assert_eq!(local.message_feature(&feature, "still here?").unwrap_err().code(), Some("CARD_MOVED"));
+        assert_eq!(settle(&local, &remote, &pending(&request.handoff_id)), Settled::Finished, "settling twice changes nothing");
+
+        let back = start(&remote, &local, "this Mac");
+        move_card(&remote, &local, &subject, &back, "devbox", &AtomicBool::new(false), |_| {}).unwrap();
+    }
+
     /// As above, with BENTO_HANDOFF_TEST_PROJECT and BENTO_HANDOFF_TEST_SESSION
     /// naming a workstream on the local server, with the same project (by its
     /// repositories) on the remote one. Moves it there and back.
@@ -730,16 +981,17 @@ mod tests {
         let here = local.project_chat(&project).unwrap();
         let pointer = here.sessions.iter().find(|s| s.id == session).unwrap();
         assert_eq!(pointer.moved_to.as_deref(), Some("devbox"));
-        assert!(here.threads.is_empty(), "a moved workstream's threads leave the source's list");
+        let own = |chat: &bento_client::ProjectChat| chat.threads.iter().filter(|t| t.session_id.as_deref() == Some(session.as_str())).count();
+        assert_eq!(own(&here), 0, "a moved workstream's threads leave the source's list");
         let refused = local.message_feature(&pointer.feature_id, "still here?").unwrap_err();
         assert_eq!(refused.code(), Some("CARD_MOVED"), "{refused}");
         let chat = remote.project_chat(&there.project_id).unwrap();
         assert!(chat.sessions.iter().any(|s| s.id == session && s.moved_to.is_none()));
-        assert_eq!(chat.threads.len(), plan.threads.len());
+        assert_eq!(own(&chat), plan.threads.len());
         let (_, back) = go(&remote, &local, &there.project_id, "this Mac");
         assert_eq!(back.project_id, project);
         let home = local.project_chat(&project).unwrap();
         assert_eq!(home.sessions.iter().find(|s| s.id == session).unwrap().moved_to, None);
-        assert_eq!(home.threads.len(), plan.threads.len());
+        assert_eq!(own(&home), plan.threads.len());
     }
 }

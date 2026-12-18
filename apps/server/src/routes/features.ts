@@ -1,7 +1,7 @@
 import { recordedRunEvent } from "../events.js";
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { moveRefusal } from "../handoff/lock.js";
+import { CARD_MOVING, moveLocked, moveRefusal } from "../handoff/lock.js";
 import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToCoordinator, tellCoordinator } from "../orchestrator/project-chat.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -374,11 +374,13 @@ export function featureRoutes(ctx: AppContext) {
         .transaction(async (tx) => {
           /** The row lock startRunIfIdle takes, so a delete and a run start serialize. */
           const [locked] = await tx
-            .select({ id: features.id })
+            .select({ id: features.id, movingSince: features.movingSince })
             .from(features)
             .where(eq(features.id, feature.id))
             .for("update");
           if (!locked) return "gone" as const;
+          // A pointer to a moved card may go; a card in flight would take its export with it.
+          if (moveLocked({ movingSince: locked.movingSince, movedTo: null })) return "moving" as const;
 
           // After the lock, so a part filed this instant is counted, not a
           // 500.
@@ -461,6 +463,9 @@ export function featureRoutes(ctx: AppContext) {
       // yours".
       if (outcome === "gone") return c.json({ error: "not found" }, 404);
       if (outcome === "busy") return c.json({ error: CARD_BUSY_DELETE }, 409);
+      if (outcome === "moving") {
+        return c.json({ error: "This card is moving to another machine. Delete it once the move ends.", code: CARD_MOVING }, 409);
+      }
       if (typeof outcome === "object" && "refused" in outcome) {
         return c.json({ error: outcome.refused }, 409);
       }
@@ -1092,7 +1097,10 @@ export function featureRoutes(ctx: AppContext) {
       return c.json(result.run, 201);
     })
     .post("/:id/link-pr", zValidator("json", z.object({ prNumber: z.number().int().positive() })), async (c) => {
-      if (!(await getAccessibleFeature(ctx, c, c.req.param("id")))) return c.json({ error: "not found" }, 404);
+      const linked = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!linked) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(linked);
+      if (moved) return c.json(moved, 409);
       const [updated] = await db(c, ctx)
         .update(features)
         .set({ prNumber: c.req.valid("json").prNumber, updatedAt: new Date() })

@@ -211,6 +211,19 @@ struct Discard<'a> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrived<'a> {
+    kind: &'static str,
+    id: &'a str,
+    handoff_id: &'a str,
+}
+
+#[derive(Deserialize)]
+struct ArrivedAnswer {
+    arrived: bool,
+}
+
+#[derive(Serialize)]
 struct CheckBody<'a> {
     plan: &'a HandoffPlan,
     source: &'a str,
@@ -263,6 +276,16 @@ impl Client {
 
     pub fn cancel_handoff(&self, subject: &HandoffSubject, handoff_id: &str) -> Result<serde_json::Value> {
         self.post(&format!("{}/cancel", subject.path()), Some(&Handover { handoff_id, destination: None }))
+    }
+
+    /// On the destination: whether the card or workstream is there under this move.
+    pub fn handoff_arrived(&self, subject: &HandoffSubject, handoff_id: &str) -> Result<bool> {
+        let (kind, id) = match subject {
+            HandoffSubject::Card(feature) => ("card", feature.as_str()),
+            HandoffSubject::Workstream { session, .. } => ("workstream", session.as_str()),
+        };
+        let answer: ArrivedAnswer = self.post("/api/handoff/arrived", Some(&Arrived { kind, id, handoff_id }))?;
+        Ok(answer.arrived)
     }
 
     /// On the destination: turns a workstream that just arrived into pointers back to `source`, unless it was used since.

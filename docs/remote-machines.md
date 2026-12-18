@@ -95,6 +95,10 @@ One click moves it. The steps are Saving work, Sending, and Setting up on the ma
 
 What travels: the card, its conversation (every run, event, message, question and artifact, with the same ids), its pull request records, and its repositories. The branch goes as a git bundle; work the agent did not commit is carried in a temporary commit that never touches the branch, and arrives as it was: changed files still changed, new files still untracked. What never travels: keys of any kind, sign ins, MCP credentials, run tokens, and the sandbox. The archive goes from one machine to the other through the app, which never holds it in memory.
 
+Files git ignores (a `.env`, `node_modules`, build output) stay where they were, and the sheet names a few of them so you know what to set up again on the other machine. They are still in place when the card comes back within the five days the old checkout is kept. Keys belong in Settings on each machine, not in the checkout.
+
+If Bento Native quits or loses a machine in the last moment of a move, after the other machine has the card and before the first one was told, nothing is lost: the next time both machines are connected the app finishes the move by itself and says so. A move that had not arrived yet is undone the same way, and the card stays where it was.
+
 Once moved, the row in Sessions or on the board stays where it was with the other machine's mark, and an open conversation follows it. The machine it left keeps the old checkout for five days, then removes it.
 
 Swarms do not move yet, and neither does a card on a runner or a hosted sandbox. A thread moves only with its workstream, and a workstream's chat card only as part of it.

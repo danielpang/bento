@@ -1061,6 +1061,7 @@ test("every entity route refuses a foreign tenant", async () => {
       "/api/handoff/discard",
       { body: JSON.stringify({ kind: "workstream", sessionId: chatSession!.id, handoffId: crypto.randomUUID(), source: "elsewhere" }) },
     ],
+    ["POST", "/api/handoff/arrived", { body: JSON.stringify({ kind: "card", id: feature.id, handoffId: crypto.randomUUID() }) }],
     ["GET", `/api/features/${feature.id}/transitions`],
     ["GET", `/api/features/${feature.id}/history`],
     ["GET", `/api/stages/${stageId}`],
@@ -1214,6 +1215,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `${workstreamHandoff}/keep`, { handoffId }],
     ["POST", `${workstreamHandoff}/cancel`, { handoffId }],
     ["POST", "/api/handoff/discard", { kind: "workstream", sessionId: chatSession!.id, handoffId, source: "elsewhere" }],
+    ["POST", "/api/handoff/arrived", { kind: "card", id: feature.id, handoffId }],
   ] as const) {
     const res = await asOwner(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     assert.equal(res.status, 404, `${method} ${path} is not served on a shared server`);

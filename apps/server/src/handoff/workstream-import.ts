@@ -19,7 +19,7 @@ import { artifactStorageKey } from "../orchestrator/capture-artifacts.js";
 import { ensureCoordinator } from "../orchestrator/project-chat.js";
 import { PROJECT_FILES_MAX, projectFileKey } from "../orchestrator/project-context.js";
 import { HandoffRefused, WORKSTREAM_FORMAT, type WorkstreamCardRows } from "./archive.js";
-import { agentCwd, sessionFile } from "./export.js";
+import { agentCwd, ignoredSentence, sessionFile } from "./export.js";
 import {
   checkAgent,
   checkDisk,
@@ -38,7 +38,7 @@ import {
   type StagedWorkstream,
 } from "./import.js";
 import { usedSince } from "./lock.js";
-import { branchHead, deleteBranch, dropRef, fetchBundleRefs, hasCommit, isAncestor, refreshFromRemote, restoreWork, setBranch, verifyBundleRefs, workstreamRef } from "./repo-work.js";
+import { branchHead, deleteBranch, dropRef, fetchBundleRefs, hasCommit, isAncestor, putBackIgnored, refreshFromRemote, restoreWork, setAsideIgnored, setBranch, verifyBundleRefs, workstreamRef } from "./repo-work.js";
 import { contextHash } from "./workstream-export.js";
 
 type Feature = typeof features.$inferSelect;
@@ -89,6 +89,7 @@ export const workstreamCheckInput = z.object({
           bundleBytes: z.number().min(0),
           fullBundleBytes: z.number().min(0),
           dirtyFiles: z.number().int().min(0),
+          ignored: z.array(z.string().max(200)).max(10).default([]),
         }),
       )
       .max(50),
@@ -144,6 +145,7 @@ export async function checkWorkstream(ctx: AppContext, input: WorkstreamCheckInp
       refuse("card", `This workstream's id belongs to another project on ${here}.`);
     }
     let dirty = 0;
+    const ignored: string[] = [];
     for (const repo of plan.repositories) {
       const row = project.byKey.get(repo.key)!;
       let bytes = repo.bundleBytes;
@@ -161,6 +163,7 @@ export async function checkWorkstream(ctx: AppContext, input: WorkstreamCheckInp
       }
       result.bytes += bytes;
       dirty += repo.dirtyFiles;
+      for (const name of repo.ignored) if (!ignored.includes(name)) ignored.push(name);
       for (const card of repo.cards) {
         const there = await branchHead(row.localPath, card.branch);
         const pointer = existingCards.find((c) => c.id === card.featureId && c.movedTo && c.branchName === card.branch);
@@ -170,6 +173,8 @@ export async function checkWorkstream(ctx: AppContext, input: WorkstreamCheckInp
       }
     }
     if (dirty > 0) ok("branch", `${plural(dirty, "uncommitted file travels", "uncommitted files travel")} as ${dirty === 1 ? "it is" : "they are"}.`);
+    const left = ignoredSentence(ignored, source);
+    if (left) warn("branch", left);
     const pipeline = await pipelineStages(ctx.db, project.projectId);
     const missing = plan.stages.filter((name) => !pipeline || !stageFor(pipeline.stages, { name }));
     if (missing.length) refuse("stage", `The pipeline on ${here} has no stage named ${missing.join(", ")}. Add it in Settings, Pipeline there, then try again.`);
@@ -267,7 +272,15 @@ export async function applyWorkstream(ctx: AppContext, staged: StagedWorkstream)
 
   const undo: (() => Promise<void>)[] = [];
   try {
-    for (const card of existingCards) await ctx.worktrees.removeWorkspace(workspaceRepos, card.id);
+    // What git ignores never left this machine, so it outlives a pointer's worktree.
+    const kept = new Map<string, { keep: string; moved: string[] }>();
+    for (const card of existingCards) {
+      for (const repo of workspaceRepos) {
+        const keep = `${ctx.worktrees.workspacePath(card.id)}.kept-${manifest.handoffId}-${repo.name}`;
+        kept.set(`${card.id}/${repo.name}`, { keep, moved: await setAsideIgnored(ctx.worktrees.worktreePath(card.id, repo.name), keep) });
+      }
+      await ctx.worktrees.removeWorkspace(workspaceRepos, card.id);
+    }
     for (const { spec, row } of repoRows) {
       const refs = spec.branches.map((b) => ({ branch: b.branch, head: b.head, workRef: workstreamRef(manifest.handoffId, b.featureId), work: b.work }));
       for (const ref of refs) {
@@ -294,7 +307,10 @@ export async function applyWorkstream(ctx: AppContext, staged: StagedWorkstream)
       const prepared = await ctx.worktrees.ensureAll(workspaceRepos, featureId, byCard.get(featureId)!.feature.branchName!);
       for (const { spec, row } of repoRows) {
         const branch = spec.branches.find((b) => b.featureId === featureId)!;
-        await restoreWork(prepared.find((p) => p.name === row.name)!.worktreePath, branch.work);
+        const worktree = prepared.find((p) => p.name === row.name)!.worktreePath;
+        await restoreWork(worktree, branch.work);
+        const aside = kept.get(`${featureId}/${row.name}`);
+        if (aside) await putBackIgnored(worktree, aside.keep, aside.moved);
         await dropRef(row.localPath, workstreamRef(manifest.handoffId, featureId));
       }
     }

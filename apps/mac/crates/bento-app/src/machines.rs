@@ -352,6 +352,9 @@ pub fn apply(s: &mut State, m: Msg) {
                 s.machines.sessions.insert(id, groups);
             }
             s.sessions.remote = s.machines.sessions.values().any(|g| !g.is_empty());
+            if s.machines.status.values().any(|st| *st == Status::Connected) {
+                crate::handoff::resume(s);
+            }
         }
     }
 }

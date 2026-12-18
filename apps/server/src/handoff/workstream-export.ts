@@ -32,6 +32,8 @@ import {
   cardRepositories,
   cardRows,
   dirtyCount,
+  IGNORED_NAMES_SHOWN,
+  ignoredNames,
   exists,
   keyOf,
   referencedStages,
@@ -176,6 +178,7 @@ export async function workstreamPlan(
         bundleBytes: 0,
         fullBundleBytes: 0,
         dirtyFiles: 0,
+        ignored: [] as string[],
         bases: [],
         cards: [],
       };
@@ -198,6 +201,9 @@ export async function workstreamPlan(
           entry.bundleBytes += await bundleEstimate(worktree, base);
           entry.fullBundleBytes = Math.max(entry.fullBundleBytes, await bundleEstimate(worktree, null));
           entry.dirtyFiles += await dirtyCount(worktree);
+          for (const name of await ignoredNames(worktree)) {
+            if (!entry.ignored.includes(name) && entry.ignored.length <= IGNORED_NAMES_SHOWN) entry.ignored.push(name);
+          }
         }
         if (card.id === coordinator.id) {
           entry.head = tip;
