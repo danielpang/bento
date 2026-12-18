@@ -7,6 +7,7 @@ pub(crate) mod drawer;
 mod empty;
 pub(crate) mod feedback;
 pub(crate) mod inspector;
+pub(crate) mod machine_picker;
 pub(crate) mod menu;
 pub(crate) mod model_picker;
 pub(crate) mod new_card;

@@ -175,7 +175,13 @@ pub struct State {
     /// The board for the open project has arrived at least once.
     pub loaded: bool,
     pub lanes: Vec<Lane>,
+    /// This Mac's board as last read, which `lanes` merges with the machines'.
+    pub local_board: Option<(bento_client::Board, Vec<bento_client::AgentProfile>)>,
+    /// This Mac's lanes alone: what a card on this Mac can move to.
+    pub local_lanes: Vec<crate::model::Lane>,
     pub selected: Option<String>,
+    /// The machine the selected card lives on; None for this Mac.
+    pub selected_machine: Option<String>,
     pub transcript: Transcript,
     pub new_card: Option<NewCard>,
     pub composer: TextEdit,
@@ -260,7 +266,10 @@ impl State {
             creating_project: false,
             loaded: false,
             lanes: Vec::new(),
+            local_board: None,
+            local_lanes: Vec::new(),
             selected: None,
+            selected_machine: None,
             transcript: Transcript::default(),
             new_card: None,
             composer: TextEdit::new(""),

@@ -1171,6 +1171,13 @@ test("every entity route refuses a foreign tenant", async () => {
       `${method} ${path} answered ${res.status} to a foreign tenant; it must refuse`,
     );
   }
+  // A list route: it answers, without the owner's project.
+  const identities = (await (await asIntruder("/api/projects/identities")).json()) as { projectId: string }[];
+  assert.ok(!identities.some((p) => p.projectId === project.id), "a foreign project's repositories are not listed");
+  const ownIdentities = (await (await asOwner("/api/projects/identities")).json()) as { projectId: string }[];
+  assert.ok(ownIdentities.some((p) => p.projectId === project.id), "the owner's are");
+  // Local mode only: a shared server has no folder of its own to clone into.
+  assert.equal((await asOwner("/api/clones", { method: "POST", body: JSON.stringify({ url: "https://github.com/acme/app.git" }) })).status, 404);
   await ctx.pool.query(
     `update identity.session set active_organization_id = $1 where user_id = (select id from identity."user" where email = $2)`,
     [teams[1]!, "matrix-intruder@bento.test"],

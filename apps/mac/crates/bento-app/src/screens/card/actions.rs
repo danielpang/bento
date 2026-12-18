@@ -34,7 +34,7 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
     let Some(feature) = s.card.feature.clone() else { return };
     s.busy = true;
     s.card.dialog = None;
-    if !s.conn.spawn(move |c| data::Msg::Acted { result: work(&c).map_err(err), feature }) {
+    if !s.conn.spawn_on(crate::data::selected_client(s), move |c| data::Msg::Acted { result: work(&c).map_err(err), feature }) {
         s.busy = false;
     }
 }
@@ -49,8 +49,9 @@ fn bar_room(s: &State) -> usize {
 pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
     let mut buttons: Vec<El> = Vec::new();
-    let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return row().key("actions").w_full() };
-    let lane = &s.lanes[index];
+    let lanes = data::home_lanes(s, c.machine.as_deref());
+    let Some(index) = lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return row().key("actions").w_full() };
+    let lane = &lanes[index];
     let no_repos = s.card.no_repositories();
     match &lane.kind {
         LaneKind::Backlog => {
@@ -66,7 +67,7 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
                 let approve = (!busy).then(|| action(&c.id, Action::Approve));
                 buttons.push(key("Approve", metal::KEY_GOLD, t, approve).key("approve"));
                 buttons.push(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
-            } else if let Some(next) = s.lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
+            } else if let Some(next) = lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
                 buttons.push(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
             }
         }
@@ -260,7 +261,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                     s.busy = true;
                     s.card.dialog = None;
                     let (feature, title, active) = (id.clone(), title.clone(), active.clone());
-                    s.conn.spawn(move |c| Msg::Deleted { result: delete_card(&c, &feature, active.as_deref()), feature, title });
+                    s.conn.spawn_on(crate::data::selected_client(s), move |c| Msg::Deleted { result: delete_card(&c, &feature, active.as_deref()), feature, title });
                 })
                 .build(k)
                 .key("delete-confirm");
@@ -286,9 +287,10 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .build(k, layer);
         }
         Dialog::Move => {
-            let here = s.lane_of(&feature.feature.id).map(|l| l.key());
+            let lanes = data::home_lanes(s, s.selected_machine.as_deref());
+            let here = lanes.iter().find(|l| l.cards.iter().any(|c| c.id == feature.feature.id)).map(|l| l.key());
             let mut list = col().w_full().px(16.0).gap(6.0);
-            for lane in &s.lanes {
+            for lane in lanes {
                 let dest = lane.kind.clone();
                 let current = here.as_deref() == Some(lane.key().as_str());
                 let name = if current { format!("{} (here now)", lane.name) } else { lane.name.clone() };

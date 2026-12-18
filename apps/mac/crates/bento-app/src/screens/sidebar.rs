@@ -93,6 +93,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         // A session's card works in the backlog without a stage, and the row says so.
         let place = if card.stageless { crate::screens::parts::NO_STAGE.to_owned() } else { lane.name.clone() };
         let detail = if card.agent.is_empty() { place } else { format!("{place} · {}", card.agent) };
+        let detail = on_machine(s, card, detail);
         sb = sb.child(live(card, &detail, metal::CHROME, 1.0, s, t));
     }
     if !waiting.is_empty() {
@@ -100,6 +101,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     for (lane, card) in waiting {
         let detail = if s.card.asks(card) { "Waiting for your answer".to_owned() } else { lane.rule.clone() };
+        let detail = on_machine(s, card, detail);
         sb = sb.child(live(card, &detail, metal::GOLD, 0.0, s, t));
     }
     let settings = SidebarRow::new("Settings")
@@ -112,6 +114,14 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         .key("settings");
     sb.footer(row().key("sidebar-footer").w_full().gap(2.0).center_y().child(settings.grow(1.0).shrink()).child(crate::screens::feedback::button(k)))
         .build(k)
+}
+
+/// A live card from another machine names it first.
+fn on_machine(s: &State, card: &Card, detail: String) -> String {
+    match &card.machine {
+        Some(m) => format!("{} · {detail}", s.machines.name(m)),
+        None => detail,
+    }
 }
 
 type Live<'a> = Vec<(&'a Lane, &'a Card)>;

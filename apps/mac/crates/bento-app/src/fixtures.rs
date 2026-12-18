@@ -6,7 +6,7 @@ use crate::data;
 use crate::model::{AUTO_RULE, Card, Lane, LaneKind, NO_AGENT, REVIEW_RULE, Status};
 use crate::state::{Block, NewCard, Phase, ProjectRow, State, Transcript};
 
-fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card {
+pub(crate) fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card {
     let run_status = match status {
         Status::Running => Some(RunStatus::Running),
         Status::Gated | Status::Succeeded => Some(RunStatus::Succeeded),
@@ -24,11 +24,12 @@ fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card 
         run_status,
         pr: None,
         stageless: false,
+        machine: None,
         held: false,
     }
 }
 
-fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Card>) -> Lane {
+pub(crate) fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Card>) -> Lane {
     Lane {
         kind: LaneKind::Stage(id.into()),
         name: name.into(),
@@ -36,6 +37,7 @@ fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Car
         agent: agent.unwrap_or(NO_AGENT).into(),
         agent_profile_id: agent.map(|_| format!("agent-{id}")),
         cards,
+        machine: None,
     }
 }
 
@@ -93,7 +95,7 @@ pub fn board(s: &mut State) {
     s.project = Some("bento".into());
     model_catalog(s);
     listed_models(s);
-    let other = |id, name| Lane { kind: id, name, rule: String::new(), agent: String::new(), agent_profile_id: None, cards: Vec::new() };
+    let other = |id, name| Lane { kind: id, name, rule: String::new(), agent: String::new(), agent_profile_id: None, cards: Vec::new(), machine: None };
     let mut backlog = other(LaneKind::Backlog, "Backlog".into());
     backlog.cards = vec![card("image", "Audit sandbox image size", "", "", Status::Idle)];
     let mut completed = other(LaneKind::Completed, "Completed".into());
@@ -229,4 +231,72 @@ pub fn update_installing(s: &mut State) {
     update_ready(s);
     s.updates.restart();
     s.toast("Copied the branch name.");
+}
+
+/// devbox's lanes for the open project: a stage this Mac also has, and one it does not.
+fn devbox_lanes() -> Vec<Lane> {
+    let other = |id, name: &str, cards| Lane { kind: id, name: name.into(), rule: String::new(), agent: String::new(), agent_profile_id: None, cards, machine: None };
+    vec![
+        other(LaneKind::Backlog, "Backlog", vec![card("devbox-driver", "Upgrade the Postgres driver", "", "", Status::Idle)]),
+        stage(
+            "devbox-implementation",
+            "Implementation",
+            false,
+            Some("Software Engineer"),
+            vec![card("devbox-import", "Profile the nightly import", "Running the import against a copy of production", "Software Engineer", Status::Running)],
+        ),
+        stage(
+            "devbox-security",
+            "Security review",
+            true,
+            Some("Security Reviewer"),
+            vec![card("devbox-tokens", "Audit the API token scopes", "Three scopes are wider than they need to be.", "Security Reviewer", Status::Gated)],
+        ),
+        other(LaneKind::Completed, "Completed", Vec::new()),
+    ]
+}
+
+/// The board with devbox's cards in this Mac's lanes, and its extra stage in a lane of its own.
+pub fn machines_board(s: &mut State) {
+    board(s);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+    crate::placement::sample(s, None);
+    let lanes = devbox_lanes();
+    s.local_lanes = s.lanes.clone();
+    crate::model::merge(&mut s.lanes, "devbox", lanes.clone());
+    let mut theirs = lanes;
+    for c in theirs.iter_mut().flat_map(|l| l.cards.iter_mut()) {
+        c.machine = Some("devbox".into());
+    }
+    s.machines.boards.insert("devbox".into(), crate::placement::RemoteBoard { local: "bento".into(), project: "devbox-bento".into(), lanes: theirs });
+    s.selected = None;
+}
+
+pub fn machines_board_selected(s: &mut State) {
+    machines_board(s);
+    s.selected = Some("devbox-import".into());
+    s.selected_machine = Some("devbox".into());
+    s.transcript.feature = "devbox-import".into();
+}
+
+/// New card, with the machine picker open: devbox has the project, gpu-box would clone it, nas is unreachable.
+pub fn machines_new_card(s: &mut State) {
+    new_card_typed(s);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+    crate::placement::sample(s, None);
+    s.card.start_now.on = true;
+    s.machines.picker_open = true;
+}
+
+/// New card going to gpu-box, which is cloning the project first.
+pub fn machines_new_card_cloning(s: &mut State) {
+    new_card_typed(s);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+    crate::placement::sample(s, Some("gpu"));
+    s.card.start_now.on = true;
+    if let Some(f) = s.new_card.as_mut() {
+        f.busy = true;
+    }
+    let step = crate::placement::Step::Cloning { repo: "bento".into(), phase: Some("Receiving objects".into()), percent: Some(45) };
+    s.machines.provisions.insert(("gpu".into(), "bento".into()), crate::placement::Provision { step, after: crate::placement::After::Card });
 }

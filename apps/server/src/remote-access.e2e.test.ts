@@ -158,6 +158,7 @@ const GUARDED = [
   "/api/profiles",
   "/api/settings",
   "/api/machine",
+  "/api/clones/x",
   "/api/flags",
   "/api/catalog/models",
   "/api/swarms",

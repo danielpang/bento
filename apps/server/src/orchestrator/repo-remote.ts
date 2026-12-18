@@ -25,6 +25,15 @@ export async function githubRemoteOf(localPath: string): Promise<string | null> 
   return null;
 }
 
+/** The first remote's URL as configured, origin first, or null. */
+export async function firstRemoteUrl(localPath: string): Promise<string | null> {
+  for (const name of await remoteNames(localPath)) {
+    const url = await gitOutput(localPath, ["remote", "get-url", name]);
+    if (url) return url;
+  }
+  return null;
+}
+
 /** Origin first. */
 async function remoteNames(localPath: string): Promise<string[]> {
   try {

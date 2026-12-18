@@ -138,7 +138,7 @@ pub enum Msg {
     /// Fix conflicts or Fix CI started; the toast says what happens next.
     Started { feature: String, note: &'static str, result: Result<(), String> },
     Deleted { feature: String, title: String, result: Result<(), bento_client::Error> },
-    SessionStarted(Result<StartedSession, String>),
+    SessionStarted(Option<String>, Result<StartedSession, String>),
 }
 
 pub struct Loaded {
@@ -181,8 +181,8 @@ pub fn select(s: &mut State) {
 }
 
 pub fn load(s: &mut State) {
-    let (Some(feature), Some(project)) = (s.card.feature.clone(), s.project.clone()) else { return };
-    s.conn.spawn(move |c| {
+    let (Some(feature), Some(project)) = (s.card.feature.clone(), crate::data::selected_project(s)) else { return };
+    s.conn.spawn_on(crate::data::selected_client(s), move |c| {
         let result = c
             .card_detail(&feature)
             .and_then(|detail| {
@@ -207,7 +207,7 @@ fn load_pulls(s: &mut State) {
     }
     let feature = d.feature.id.clone();
     // Failure is "unknown", which shows nothing rather than a stale chip.
-    s.conn.spawn(move |c| Msg::Pulls {
+    s.conn.spawn_on(crate::data::selected_client(s), move |c| Msg::Pulls {
         merge: live.then(|| c.merge_status(&feature).unwrap_or_default()),
         checks: live.then(|| c.check_status(&feature).unwrap_or_default()),
         ended: history.then(|| c.pull_request_status(&feature).unwrap_or_default()),
@@ -228,7 +228,7 @@ fn follow(s: &mut State) {
     if s.card.streaming.as_deref() == Some(&run) && s.conn.holds(host(s), STREAM) {
         return;
     }
-    let Some(client) = s.conn.client.clone() else { return };
+    let Some(client) = crate::data::selected_client(s) else { return };
     s.card.turn = Turn::default();
     s.card.streaming = Some(run.clone());
     let (bus, id) = (s.conn.bus.clone(), run.clone());
@@ -340,7 +340,7 @@ pub fn apply(s: &mut State, m: Msg) {
             }
             data::refetch_board(s);
         }
-        Msg::SessionStarted(result) => crate::screens::new_card::session_started(s, result),
+        Msg::SessionStarted(machine, result) => crate::screens::new_card::session_started(s, machine, result),
     }
 }
 
@@ -388,7 +388,7 @@ pub fn stop(s: &mut State, now: f64) {
         StopDoes::Interrupt if !s.card.stopping => {
             s.card.stopping = true;
             s.card.turn.interrupt_sent = Some(now);
-            s.conn.spawn(move |c| Msg::Stopped { result: c.interrupt_run(&run).map_err(err), feature });
+            s.conn.spawn_on(crate::data::selected_client(s), move |c| Msg::Stopped { result: c.interrupt_run(&run).map_err(err), feature });
         }
         StopDoes::Interrupt => {}
     }

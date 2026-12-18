@@ -59,7 +59,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     let main = match (&p.page.open, &p.page.compose) {
         (Some(o), _) => {
             let title = o.detail.as_ref().map_or_else(|| super::shown(p).map_or(String::new(), |x| x.title.clone()), |d| d.feature.title.clone());
-            let switcher = chat_switcher(s, chat, title, t, k, layer);
+            let switcher = chat_switcher(s, title, t, k, layer);
             let model = coordinator_model(s, t, k, layer);
             session_with(s, o, model, Some(switcher), t, k, layer)
         }
@@ -74,7 +74,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .center_y()
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.line)
                 .child(all_workstreams(k))
-                .child(chat_switcher(s, chat, "New workstream".to_owned(), t, k, layer));
+                .child(chat_switcher(s, "New workstream".to_owned(), t, k, layer));
             col().w_full().h_full().child(head).child(composer(s, c, true, "What are we working on?", t, k, layer).grow(1.0).shrink().min_h(0.0))
         }
         _ => super::workstreams::loading(t),
@@ -141,7 +141,7 @@ pub fn all_workstreams(k: &Kit) -> El {
 
 /// The workstream's title, which lists the project's workstreams to switch between, and a new one beside it.
 
-fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+fn chat_switcher(s: &State, title: String, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let p = &s.chat;
     let open = p.chats_open;
     let trigger = row()
@@ -175,23 +175,34 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
         .open(open)
         .on_close(|s: &mut State| s.chat.chats_open = false)
         .item(MenuItem::new("New workstream").key("chat-menu-new").icon(&icons::NEW_CHAT).on_select(super::new_chat));
-    if !chat.sessions.is_empty() {
+    let all = super::listed(s);
+    if !all.is_empty() {
         menu = menu.separator_keyed("chat-menu-divider");
     }
-    for x in &chat.sessions {
+    let marked = all.iter().any(|(m, _, _)| m.is_some());
+    for (machine, x, _) in all {
         let feature = x.feature_id.clone();
+        let on = machine.map(str::to_owned);
         let working = x.run.as_ref().is_some_and(|r| !r.status.is_terminal());
         let when = x.last_activity_at.as_deref().map(|at| ago(at, now)).unwrap_or_default();
-        let detail = match &x.agent {
+        let mut detail = match &x.agent {
             Some(a) if !when.is_empty() => format!("{} · {when}", crate::screens::model_picker::model_name(s, &a.cli, &a.model)),
             Some(a) => crate::screens::model_picker::model_name(s, &a.cli, &a.model),
             None => when,
         };
+        if marked {
+            let place = machine.map_or("This Mac", |m| s.machines.name(m));
+            detail = if detail.is_empty() { place.to_owned() } else { format!("{place} · {detail}") };
+        }
+        let key = match machine {
+            Some(m) => format!("chat-menu-{m}-{}", x.id),
+            None => format!("chat-menu-{}", x.id),
+        };
         let mut item = MenuItem::new(x.title.clone())
-            .key(format!("chat-menu-{}", x.id))
-            .checked(shown == Some(x.id.as_str()))
+            .key(key)
+            .checked(p.machine.as_deref() == machine && shown == Some(x.id.as_str()))
             .lead(orb(if working { metal::CHROME } else { metal::GUNMETAL }, if working { 1.0 } else { 0.0 }, 14.0))
-            .on_select(move |s: &mut State| super::open_chat(s, &feature));
+            .on_select(move |s: &mut State| super::open_chat_on(s, on.as_deref(), &feature));
         if !detail.is_empty() {
             item = item.description(detail);
         }

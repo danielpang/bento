@@ -158,7 +158,7 @@ fn archive_view(s: &mut State, query: &str) {
 }
 
 fn remote(project: &str, rows: Vec<ProjectSession>) -> crate::machines::RemoteGroup {
-    crate::machines::RemoteGroup { project: project.into(), sessions: rows }
+    crate::machines::RemoteGroup { project_id: format!("remote-{project}"), project: project.into(), sessions: rows }
 }
 
 /// This Mac's sessions, then devbox's two projects, then the last list read from a machine that went away.
@@ -178,7 +178,51 @@ fn machines(s: &mut State) {
     }
 }
 
+/// A composer with the machines in play for the open project, `cli` on `machine`.
+fn placed(s: &mut State, cli: &'static str, model: &str, machine: Option<&str>) {
+    base(s);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+    crate::placement::sample(s, machine);
+    let mut c = Compose::new(Some((cli, model)));
+    c.prompt = rune::TextEdit::new("Profile the nightly import and find out why it takes four hours.");
+    s.sessions.compose = Some(c);
+}
+
+fn provisioning(s: &mut State, step: crate::placement::Step) {
+    placed(s, "claude-code", "claude-sonnet-5", Some("gpu"));
+    if let Some(c) = s.sessions.compose.as_mut() {
+        c.busy = !matches!(step, crate::placement::Step::Failed(_));
+    }
+    s.machines.provisions.insert(("gpu".into(), "bento".into()), crate::placement::Provision { step, after: crate::placement::After::Start });
+}
+
 pub const SCENES: &[Scene] = &[
+    ("machines/picker", |s| {
+        placed(s, "claude-code", "claude-sonnet-5", None);
+        s.machines.picker_open = true;
+    }),
+    ("machines/agent-not-ready", |s| {
+        placed(s, "opencode", "anthropic/claude-sonnet-5", None);
+        s.machines.picker_open = true;
+    }),
+    ("machines/agent-not-ready-chosen", |s| placed(s, "opencode", "anthropic/claude-sonnet-5", Some("devbox"))),
+    ("machines/cloning", |s| {
+        provisioning(s, crate::placement::Step::Cloning { repo: "bento".into(), phase: Some("Receiving objects".into()), percent: Some(45) })
+    }),
+    ("machines/clone-failed", |s| {
+        provisioning(s, crate::placement::Step::Failed("git@github.com: Permission denied (publickey). fatal: Could not read from remote repository.".into()))
+    }),
+    ("machines/sessions-merged", |s| {
+        machines(s);
+        crate::placement::sample(s, None);
+        if let Some(groups) = s.machines.sessions.get_mut("devbox") {
+            groups.insert(0, crate::machines::RemoteGroup {
+                project_id: "devbox-bento".into(),
+                project: "bento".into(),
+                sessions: vec![session("devbox-4", "Speed up the board query", "running", "Software Engineer", 600, 2, Some(1.37))],
+            });
+        }
+    }),
     ("sessions/machines", machines),
     ("sessions/machines-open", |s| {
         machines(s);

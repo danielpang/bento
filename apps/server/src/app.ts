@@ -39,6 +39,7 @@ import { accountRoutes } from "./routes/account.js";
 import { flagRoutes } from "./routes/flags.js";
 import { swarmWaitlistRoutes } from "./routes/swarm-waitlist.js";
 import { feedbackRoutes } from "./routes/feedback.js";
+import { cloneRoutes } from "./routes/clones.js";
 import { machineRoutes } from "./routes/machine.js";
 import { remoteAccessGuard } from "./middleware/remote-access.js";
 import { warmSwarmAccess } from "./swarm-access.js";
@@ -297,6 +298,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
   app.route("/api/flags", flagRoutes(ctx));
   // Asks sandboxes and CLIs, so it too sits outside the tenant transaction.
   app.route("/api/machine", new Hono().use("*", actorMiddleware(ctx)).route("/", machineRoutes(ctx)));
+  // A clone can take minutes, so it too sits outside the tenant transaction.
+  app.route("/api/clones", new Hono().use("*", actorMiddleware(ctx)).route("/", cloneRoutes(ctx)));
   app.route("/api/swarm-waitlist", new Hono().use("*", actorMiddleware(ctx)).route("/", swarmWaitlistRoutes(ctx)));
   // Waits on GitHub, so it too sits outside the tenant transaction.
   app.route("/api/feedback", new Hono().use("*", actorMiddleware(ctx)).route("/", feedbackRoutes(ctx)));

@@ -12,6 +12,7 @@ mod machines;
 mod metal;
 mod model;
 mod pages;
+mod placement;
 mod screens;
 mod shell_env;
 mod shortcuts;
@@ -170,6 +171,10 @@ const SCENES: &[pages::Scene] = &[
     ("new-card", fixtures::new_card),
     ("new-card-typed", fixtures::new_card_typed),
     ("new-card-missing-tool", fixtures::new_card_missing_tool),
+    ("machines/board", fixtures::machines_board),
+    ("machines/board-selected", fixtures::machines_board_selected),
+    ("machines/new-card", fixtures::machines_new_card),
+    ("machines/new-card-cloning", fixtures::machines_new_card_cloning),
     ("boot-cancelled", boot_cancelled),
     ("update-ready", fixtures::update_ready),
     ("update-available", fixtures::update_available),

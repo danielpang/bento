@@ -1,3 +1,4 @@
+import type { CloneJobs } from "./clone-repository.js";
 import type { RemoteAccessVerifier } from "./remote-access.js";
 import type { Db } from "@bento/db";
 import { user } from "@bento/db";
@@ -141,6 +142,8 @@ export interface AppContext {
   remoteAccess?: RemoteAccessVerifier;
   /** The release or revision this server was started as, when its caller knows it. */
   version?: string;
+  /** Clones in flight or recently finished. Local mode only; made on first use. */
+  clones?: CloneJobs;
 }
 
 /**
