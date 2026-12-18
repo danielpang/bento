@@ -352,7 +352,7 @@ pub const SCENES: &[crate::pages::Scene] = &[
         }
     }),
     ("move/clone-failed", |s| {
-        let why = "This machine could not sign in to the repository's host. Check the address, then give the machine access: sign in with gh auth login, or add its SSH key to your git host.";
+        let why = "This machine has no git credentials that can read the repository. Check the address, then give the machine access: sign in with gh auth login, or add its SSH key to your git host.";
         scene(s, Phase::Failed(handoff::clone_failed("devbox", why)), clean())
     }),
     ("move/moving", |s| scene(s, Phase::Moving(Step::Sending(18_400_000)), clean())),

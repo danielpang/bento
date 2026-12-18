@@ -138,7 +138,7 @@ test("a clone that fails says why and leaves nothing behind", async () => {
   const started = (await (await post("/api/clones", { url: MISSING })).json()) as CloneJob;
   const job = await settled(started.id);
   assert.equal(job.status, "failed");
-  assert.match(job.error ?? "", /was not found from this machine|could not sign in/, job.error ?? "");
+  assert.match(job.error ?? "", /was not found from this machine|has no git credentials/, job.error ?? "");
   assert.equal(job.path, null);
   assert.deepEqual(await readdir(path.join(dataDir, "repos")), before, "no partial clone is left");
 });
