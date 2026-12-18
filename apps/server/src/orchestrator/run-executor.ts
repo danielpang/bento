@@ -90,7 +90,7 @@ import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
 import { recoverAncestryPublishFailures } from "./rebase-run.js";
 import { runRepositorySetup } from "./repo-setup.js";
-import { captureRunArtifacts } from "./capture-artifacts.js";
+import { captureRunArtifacts, type CaptureArgs } from "./capture-artifacts.js";
 import {
   SandboxProvisionError,
   provisionFailureCause,
@@ -842,9 +842,13 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    * what ends the process.
    */
   if (live && liveChannel && wire) {
-    const conversation = withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0), {
-      publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
-    });
+    const conversation = withTurnCapture(
+      withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0), {
+        publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
+      }),
+      runId,
+      () => captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows)),
+    );
     const liveHold = attachLiveConversation({
       runId,
       wire,
@@ -1213,6 +1217,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
   // A finished turn's push holds the branch's lease; the publish below takes
   // it after.
   await settleTurnPushes(runId);
+  await settleTurnCaptures(runId);
   const { profile } = subject;
   const runRole = subject.run.role;
   const saySystem = (text: string) =>
@@ -1376,31 +1381,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
 
   // Artifacts are captured while the sandbox is still there, and before the
   // gate evaluates.
-  await captureRunArtifacts(ctx, {
-    driver: settlement.driver,
-    runId,
-    organizationId: subject.organizationId,
-    ...(subject.kind === "pipeline"
-      ? {
-          owner: { featureId: subject.feature.id },
-          // A session's files belong to the session, not the stage its runs
-          // name.
-          ...(isSessionCard(subject.feature)
-            ? { stageSlug: "session", stageName: "Session" }
-            : { stageSlug: subject.stage.slug, stageName: subject.stage.name }),
-        }
-      : {
-          owner: { swarmId: subject.swarm.id, swarmTaskId: subject.task?.id ?? null },
-          stageSlug: subject.task ? "task" : subject.run.role,
-          stageName: subject.task?.title ?? subject.swarm.title,
-        }),
-    handle,
-    repositories: repoRows.map((row) => ({
-      name: row.name,
-      mountPath: repositoryPathIn(handle.workdir, row.name),
-    })),
-    say: saySystem,
-  });
+  await captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, settlement.driver, handle, repoRows));
 
   /** Only a card publishes. A swarm's work reaches its branch through the merge queue. */
   if (subject.kind === "pipeline") {
@@ -1693,6 +1674,70 @@ async function liveConversationFor(
     return conversation;
   }
   return swarmLiveConversation(ctx, subject, driver.provider);
+}
+
+/**
+ * Where a run's artifacts go and how the transcript announces them, for the
+ * capture at the run's end and after each live turn.
+ */
+function artifactCapture(
+  ctx: AppContext,
+  runId: string,
+  subject: RunSubject,
+  driver: SandboxDriver,
+  handle: SandboxHandle,
+  repoRows: { name: string }[],
+): CaptureArgs {
+  return {
+    driver,
+    runId,
+    organizationId: subject.organizationId,
+    ...(subject.kind === "pipeline"
+      ? {
+          owner: { featureId: subject.feature.id },
+          // A session's files belong to the session, not the stage its runs
+          // name.
+          ...(isSessionCard(subject.feature)
+            ? { stageSlug: "session", stageName: "Session" }
+            : { stageSlug: subject.stage.slug, stageName: subject.stage.name }),
+        }
+      : {
+          owner: { swarmId: subject.swarm.id, swarmTaskId: subject.task?.id ?? null },
+          stageSlug: subject.task ? "task" : subject.run.role,
+          stageName: subject.task?.title ?? subject.swarm.title,
+        }),
+    handle,
+    repositories: repoRows.map((row) => ({
+      name: row.name,
+      mountPath: repositoryPathIn(handle.workdir, row.name),
+    })),
+    say: (text) => appendRunEvent(ctx, runId, { type: "message", role: "system", text }),
+    sayKept: (text, artifacts) => appendRunEvent(ctx, runId, { type: "message", role: "system", text, artifacts }),
+  };
+}
+
+/** The capture each finished turn started, so the run's own capture waits for it. */
+const turnCaptures = new Map<string, Promise<void>>();
+
+async function settleTurnCaptures(runId: string): Promise<void> {
+  await turnCaptures.get(runId);
+  turnCaptures.delete(runId);
+}
+
+/**
+ * Captures what a turn left in the artifacts directory as the session waits,
+ * so a held conversation shows its images then, not when the run ends.
+ */
+function withTurnCapture(conversation: LiveConversation | null, runId: string, capture: () => Promise<void>): LiveConversation | null {
+  if (!conversation) return conversation;
+  return {
+    ...conversation,
+    onWaiting: async () => {
+      await conversation.onWaiting?.();
+      const next = (turnCaptures.get(runId) ?? Promise.resolve()).then(capture);
+      turnCaptures.set(runId, next);
+    },
+  };
 }
 
 /**
@@ -3479,9 +3524,13 @@ async function resumeInterruptedRun(
   let liveSession: LiveConversationHandle | null = null;
   let lastTurnInterrupted = false;
   if (live && liveChannel && wire) {
-    const conversation = withTurnPush(ctx, run.id, subject, await liveConversationFor(ctx, subject, driver), {
-      publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
-    });
+    const conversation = withTurnCapture(
+      withTurnPush(ctx, run.id, subject, await liveConversationFor(ctx, subject, driver), {
+        publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
+      }),
+      run.id,
+      () => captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows)),
+    );
     liveSession = attachLiveConversation({
       runId: run.id,
       wire,

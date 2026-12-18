@@ -77,6 +77,8 @@ pub struct Open {
     pub busy: bool,
     pub problem: Option<String>,
     pub changes: Option<FeatureChanges>,
+    /// What the conversation's runs saved, newest first. None until read.
+    pub artifacts: Option<Vec<bento_client::RunArtifact>>,
     pub pane: Pane,
     /// None until read, or when the read failed.
     pub can_publish: Option<bool>,
@@ -103,6 +105,7 @@ impl Open {
             busy: false,
             problem: None,
             changes: None,
+            artifacts: None,
             pane: Pane::Conversation,
             can_publish: None,
             publishing: false,
@@ -280,6 +283,7 @@ pub enum Msg {
     Listed { project: String, result: Result<SessionList, String> },
     Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation, Vec<AgentProfile>), bento_client::Error> },
     Changes { feature: String, result: Result<FeatureChanges, String> },
+    Artifacts { feature: String, result: Result<Vec<bento_client::RunArtifact>, String> },
     Run { run: String, update: RunUpdate },
     Sent { feature: String, text: String, result: Result<MessageResult, String> },
     Stopped { feature: String, result: Result<Option<InterruptResult>, String> },
@@ -391,8 +395,14 @@ pub(crate) fn load_detail(s: &mut State, feature: &str) {
 }
 
 fn load_changes(s: &mut State, feature: &str) {
+    let f = feature.to_owned();
+    s.conn.spawn(move |c| Msg::Changes { result: c.feature_changes(&f).map_err(err), feature: f });
+    load_artifacts(s, feature);
+}
+
+fn load_artifacts(s: &mut State, feature: &str) {
     let feature = feature.to_owned();
-    s.conn.spawn(move |c| Msg::Changes { result: c.feature_changes(&feature).map_err(err), feature });
+    s.conn.spawn(move |c| Msg::Artifacts { result: c.feature_artifacts(&feature).map_err(err), feature });
 }
 
 pub fn open_session(s: &mut State, feature: &str) {
@@ -633,6 +643,14 @@ pub fn apply(s: &mut State, m: Msg) {
                 Err(_) => o.changes = None,
             }
         }
+        Msg::Artifacts { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
+        Msg::Artifacts { result, .. } => {
+            let Some(o) = page!(s).open.as_mut() else { return };
+            // A failed refresh keeps the list on screen.
+            if let Ok(list) = result {
+                o.artifacts = Some(list);
+            }
+        }
         Msg::Run { run, .. } if page!(s).open.as_ref().is_none_or(|o| o.streaming.as_deref() != Some(&run)) => {}
         Msg::Run { update, .. } => {
             let Some(o) = page!(s).open.as_mut() else { return };
@@ -645,6 +663,10 @@ pub fn apply(s: &mut State, m: Msg) {
                     o.live_tokens += tokens_of(&event);
                     if let Some(live) = o.transcript.live.as_mut() {
                         model::push_event(&mut live.entries, &event);
+                    }
+                    if matches!(event, AgentEvent::Media { .. }) {
+                        let feature = o.feature.clone();
+                        load_artifacts(s, &feature);
                     }
                     crate::screens::card::session_event(s, &event);
                 }

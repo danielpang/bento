@@ -150,6 +150,14 @@ fn tab(s: &mut State, tab: Tab) {
 
 pub const SCENES: &[Scene] = &[
     ("drawer", fixture),
+    ("drawer/media", |s| {
+        fixture(s);
+        let turn = crate::media::scenes::turn(s);
+        if let Some(b) = s.transcript.blocks.first_mut() {
+            b.entries = data::entries(&turn);
+        }
+        s.review.pages = vec![RunPage::new("run-contributing", Some(1), 0, turn)];
+    }),
     ("drawer/attached", |s| {
         fixture(s);
         crate::attach::fixture(s, crate::attach::Target::Card);

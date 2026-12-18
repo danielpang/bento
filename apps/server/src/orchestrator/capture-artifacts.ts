@@ -16,6 +16,9 @@ import type { AppContext } from "../context.js";
 export const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
 /** Per run cap on captured files. */
 export const MAX_ARTIFACTS_PER_RUN = 20;
+/** What an agent leaves untracked in a checkout that is kept as an artifact. */
+const UNTRACKED_MEDIA = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.pdf"];
+const MAX_UNTRACKED_PER_REPO = 10;
 /** Text up to this size stays inline in Postgres. */
 const INLINE_CAP_BYTES = 1024 * 1024;
 const EXEC_TIMEOUT_MS = 60_000;
@@ -56,6 +59,8 @@ export function classifyArtifact(path: string): Classified {
       return { kind: "image", mime: "image/webp", text: false };
     case ".txt":
       return { kind: "file", mime: "text/plain", text: true };
+    case ".pdf":
+      return { kind: "file", mime: "application/pdf", text: false };
     default:
       return { kind: "file", mime: "application/octet-stream", text: false };
   }
@@ -91,7 +96,11 @@ export interface CaptureArgs {
   handle: SandboxHandle;
   repositories: { name: string; mountPath: string }[];
   say: (text: string) => Promise<void>;
+  /** Writes a system line that names the files it announces. */
+  sayKept?: (text: string, artifacts: KeptArtifact[]) => Promise<void>;
 }
+
+export type KeptArtifact = { id: string; path: string; kind: string; mime: string };
 
 export async function captureRunArtifacts(ctx: AppContext, args: CaptureArgs): Promise<void> {
   try {
@@ -116,7 +125,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
 
   /** Candidate files, write-ups first so the cap falls on extras. */
   const writeUp = stageArtifactPath(args.stageSlug);
-  const candidates: { abs: string; display: string; fromArtifactDir: boolean }[] = args.repositories.map((repo) => ({
+  const candidates: { abs: string; display: string; fromArtifactDir: boolean; untracked?: boolean }[] = args.repositories.map((repo) => ({
     abs: `${repo.mountPath}/${writeUp}`,
     display: args.repositories.length > 1 ? `${repo.name}/${writeUp}` : writeUp,
     fromArtifactDir: false,
@@ -142,6 +151,25 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
     });
   }
 
+  // Images and PDFs the agent made in a checkout instead of the artifacts
+  // directory. They stay where they are: the agent may mean to commit them.
+  for (const repo of args.repositories) {
+    const untracked = await sh(
+      `cd ${shellQuote(repo.mountPath)} 2>/dev/null && git ls-files --others --exclude-standard -- ${UNTRACKED_MEDIA.map((glob) => shellQuote(`:(icase)${glob}`)).join(" ")} 2>/dev/null | head -n ${MAX_UNTRACKED_PER_REPO}`,
+    );
+    if (untracked.exitCode !== 0) continue;
+    for (const rel of untracked.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
+      // git quotes a path with unusual characters; such a path is skipped.
+      if (rel.startsWith('"')) continue;
+      candidates.push({
+        abs: `${repo.mountPath}/${rel}`,
+        display: args.repositories.length > 1 ? `${repo.name}/${rel}` : rel,
+        fromArtifactDir: false,
+        untracked: true,
+      });
+    }
+  }
+
   const overflow = candidates.length - MAX_ARTIFACTS_PER_RUN;
   if (overflow > 0) {
     candidates.length = MAX_ARTIFACTS_PER_RUN;
@@ -150,7 +178,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
     );
   }
 
-  const kept: string[] = [];
+  const kept: KeptArtifact[] = [];
   const captured: { abs: string }[] = [];
   for (const candidate of candidates) {
     /**
@@ -198,6 +226,10 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
       continue;
     }
 
+    // An untracked file is listed again after every turn; one already kept at
+    // this size is the same file.
+    if (candidate.untracked && latest && latest.size === data.byteLength) continue;
+
     const classified = classifyArtifact(candidate.display);
     const id = randomUUID();
     const inline = classified.text && data.byteLength <= INLINE_CAP_BYTES;
@@ -230,7 +262,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
       content: inline ? data.toString("utf8") : null,
       storageKey,
     });
-    kept.push(candidate.display);
+    kept.push({ id, path: candidate.display, kind: classified.kind, mime: classified.mime });
     if (candidate.fromArtifactDir) captured.push({ abs: candidate.abs });
   }
 
@@ -243,9 +275,10 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   }
 
   if (kept.length > 0) {
-    const named = kept.slice(0, 5).join(", ");
-    await args.say(
+    const named = kept.slice(0, 5).map((a) => a.path).join(", ");
+    await (args.sayKept ?? args.say)(
       `Kept ${kept.length} artifact${kept.length === 1 ? "" : "s"} from this run: ${named}${kept.length > 5 ? ", ..." : ""}. They are on the card under Artifacts.`,
+      kept,
     );
   }
 }

@@ -37,12 +37,19 @@ pub enum Msg {
     Review(crate::screens::drawer::Msg),
     Onboarding(crate::screens::onboarding::Msg),
     Feedback(crate::screens::feedback::Msg),
+    Media(crate::media::Msg),
     Restarted(u64),
 }
 
 impl From<crate::pages::project::Msg> for Msg {
     fn from(m: crate::pages::project::Msg) -> Msg {
         Msg::Project(m)
+    }
+}
+
+impl From<crate::media::Msg> for Msg {
+    fn from(m: crate::media::Msg) -> Msg {
+        Msg::Media(m)
     }
 }
 
@@ -614,6 +621,10 @@ fn apply(s: &mut State, m: Msg) {
                     if let Some(live) = t.live.as_mut() {
                         model::push_event(&mut live.entries, &event);
                     }
+                    // A held run saves files after each turn, so the drawer's list grows before the run ends.
+                    if matches!(event, AgentEvent::Media { .. }) {
+                        crate::screens::drawer::refresh(s);
+                    }
                 }
                 RunUpdate::Delta(d) if d.channel == "text" => {
                     let offset = d.offset as usize;
@@ -687,6 +698,7 @@ fn apply(s: &mut State, m: Msg) {
         }
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
+        Msg::Media(m) => crate::media::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),

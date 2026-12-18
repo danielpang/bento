@@ -206,6 +206,21 @@ pub const SCENES: &[Scene] = &[
         s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/media", |s| {
+        base(s, true);
+        let turn = crate::media::scenes::turn(s);
+        if let Some(b) = s.chat.page.open.as_mut().and_then(|o| o.transcript.blocks.first_mut()) {
+            b.entries = data::entries(&turn);
+        }
+    }),
+    ("project/thread-media", |s| {
+        base(s, true);
+        open_thread(s);
+        let turn = crate::media::scenes::turn(s);
+        if let Some(b) = s.transcript.blocks.first_mut() {
+            b.entries = data::entries(&turn);
+        }
+    }),
     ("project/workstreams", workstreams),
     ("project/chats", |s| {
         base(s, true);

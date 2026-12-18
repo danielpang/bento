@@ -70,11 +70,7 @@ pub fn outgoing(s: &State, target: Target) -> Vec<Attachment> {
 /// The line drawn for a sent message until the server's copy arrives: its words, or the files when it had none.
 pub fn sent_line(s: &State, target: Target, text: String) -> String {
     let names: Vec<&str> = files(s, target).iter().map(|p| p.name.as_str()).collect();
-    match (text.is_empty(), names.is_empty()) {
-        (_, true) => text,
-        (true, false) => format!("Attached {}", names.join(", ")),
-        (false, false) => format!("{text}\n\nAttached {}", names.join(", ")),
-    }
+    crate::media::with_attached(&text, &names)
 }
 
 pub fn clear(s: &mut State, target: Target) {
@@ -164,18 +160,6 @@ pub fn mime_of(path: &Path) -> &'static str {
     }
 }
 
-fn glyph_for(mime: &str) -> &'static rune::Icon {
-    if mime.starts_with("image/") {
-        &icons::IMAGE
-    } else if mime.starts_with("audio/") {
-        &icons::AUDIO
-    } else if mime == "application/pdf" {
-        &icons::PDF
-    } else {
-        &icons::ARTIFACTS
-    }
-}
-
 /// The plus, and while open its menu of what to attach. The menu opens upward: composers sit at a pane's foot.
 pub fn control(s: &State, target: Target, key: &str, disabled: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let open = s.attach.menu == Some(target);
@@ -227,19 +211,8 @@ pub fn chips(s: &State, target: Target, key: &str, t: &Tokens, k: &Kit) -> Optio
             .radius(6.0)
             .key(format!("{key}-chip-{i}-remove"));
         chips = chips.child(
-            row()
-                .key(format!("{key}-chip-{i}"))
-                .h(30.0)
-                .pl(8.0)
+            crate::media::chip(format!("{key}-chip-{i}"), &p.attachment.mime, &p.name, t)
                 .pr(4.0)
-                .gap(6.0)
-                .center_y()
-                .radius(8.0)
-                .fill(t.raised)
-                .border(1.0, t.line)
-                .max_w(240.0)
-                .child(rune::icon(glyph_for(&p.attachment.mime), 14.0).color(t.dim))
-                .child(label(p.name.clone(), 12.5, 500.0, t.text).truncate().shrink().min_w(0.0))
                 .child(label(size(p.size), 11.5, 400.0, t.faint))
                 .child(close),
         );

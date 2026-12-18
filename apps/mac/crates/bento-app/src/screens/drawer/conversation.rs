@@ -119,7 +119,7 @@ fn entries(out: El, items: &[Entry], prefix: &str, running: bool, s: &State, t: 
         // The live block's working line says it instead.
         Entry::Step(_) => out,
         Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
-        other => out.child(entry(other, &format!("{prefix}-{n}"), t, k)),
+        other => out.child(entry(other, &format!("{prefix}-{n}"), s, t, k)),
     })
 }
 

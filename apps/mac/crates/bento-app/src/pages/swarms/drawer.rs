@@ -12,9 +12,9 @@ use super::{Act, Confirm, Load, Output, Selection, open_detail};
 use crate::icons;
 use crate::screens::menu;
 use crate::metal::{self, orb};
-use crate::model::{Entry, Status, tools_line};
+use crate::model::{Entry, Status};
 use crate::state::State;
-use crate::theme::{Tokens, label, mono, prose};
+use crate::theme::{Tokens, label, mono};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let d = open_detail(s)?;
@@ -94,17 +94,6 @@ fn queue(d: &SwarmDetail, t: &Tokens) -> El {
     queue(c)
 }
 
-fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
-    match e {
-        Entry::User(text) => crate::screens::inspector::user(text, &format!("user-{n}"), t, k),
-        Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
-        Entry::System(text) => crate::theme::linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
-        Entry::Tools(names) => crate::screens::parts::tool_summary(names.len(), tools_line(names), t, k).key(format!("tools-{n}")),
-        Entry::Failed(text) => label(text.clone(), 12.0, 450.0, t.failed).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
-        Entry::Step(words) => crate::screens::parts::live_label(words.clone(), 12.0, 400.0, t).key(format!("step-{n}")),
-    }
-}
-
 fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> El {
     let Some(out) = out else {
         return label(empty.to_owned(), 12.0, 400.0, t.faint).wrap().key("output-empty");
@@ -116,7 +105,7 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         }
         c = c.child(match e {
             Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t, k),
-            other => entry(other, n, t, k),
+            other => crate::screens::inspector::entry(other, &format!("{}-{n}", out.run_id), s, t, k),
         });
     }
     if !out.draft.is_empty() {

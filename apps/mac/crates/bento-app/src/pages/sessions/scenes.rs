@@ -131,6 +131,26 @@ fn outside_pipeline(s: &mut State) {
     }
 }
 
+/// A finished turn that sent a mockup and got a screenshot and a PDF back.
+fn session_media(s: &mut State) {
+    base(s);
+    open(s, "succeeded", false);
+    let turn = crate::media::scenes::turn(s);
+    if let Some(o) = s.sessions.open.as_mut() {
+        if let Some(b) = o.transcript.blocks.last_mut() {
+            b.entries = data::entries(&turn);
+        }
+        let row = |id: &str, path: &str, kind: &str, mime: &str| -> bento_client::RunArtifact {
+            serde_json::from_value(json!({"id": id, "runId": "run-webhooks", "stageSlug": "session", "stageName": "Session", "path": path, "kind": kind, "mime": mime, "size": 1024, "createdAt": iso(60)})).unwrap()
+        };
+        o.artifacts = Some(vec![
+            row("shot", "artifacts/board-header.png", "image", "image/png"),
+            row("notes", "artifacts/review-notes.pdf", "file", "application/pdf"),
+            row("plan", "artifacts/retry-plan.md", "markdown", "text/markdown"),
+        ]);
+    }
+}
+
 fn base(s: &mut State) {
     crate::fixtures::board(s);
     s.screen = Screen::Sessions;
@@ -183,6 +203,11 @@ pub const SCENES: &[Scene] = &[
     ("sessions", |s| {
         base(s);
         open(s, "running", true);
+    }),
+    ("sessions/media", session_media),
+    ("sessions/media-zoom", |s| {
+        session_media(s);
+        s.media.zoomed = Some(crate::media::scenes::image(s, "shot", "board-header.png"));
     }),
     ("sessions/sidebar-hidden", |s| {
         base(s);

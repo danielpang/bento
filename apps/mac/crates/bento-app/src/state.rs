@@ -201,6 +201,8 @@ pub struct State {
     pub onboarding: crate::screens::onboarding::Onboarding,
     /// The Send feedback dialog, while it is open.
     pub feedback: Option<crate::screens::feedback::Form>,
+    /// Files drawn in conversations, fetched as they appear.
+    pub media: crate::media::Media,
 }
 
 impl State {
@@ -280,6 +282,7 @@ impl State {
             updates: crate::updates::Updates::new(crate::sparkle::policy()),
             onboarding: Default::default(),
             feedback: None,
+            media: crate::media::Media::default(),
         }
     }
 

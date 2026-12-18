@@ -15,6 +15,13 @@ pub const SCENES: &[Scene] = &[
     ("swarms/error", error),
     ("swarms/detail", detail),
     ("swarms/planner", planner),
+    ("swarms/media", |s| {
+        planner(s);
+        let turn = crate::media::scenes::turn(s);
+        if let Some(out) = s.swarms.output.as_mut() {
+            out.entries = data::entries(&turn);
+        }
+    }),
     ("swarms/planning", planning),
     ("swarms/waiting", waiting),
     ("swarms/failed-task", failed_task),
