@@ -80,8 +80,8 @@ test("a clone's folder is named after the repository, never a path out of the fo
 });
 
 test("git's common refusals are put in words a person can act on", () => {
-  assert.match(cloneFailureWords("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), /could not sign in/);
-  assert.match(cloneFailureWords("git@github.com: Permission denied (publickey). fatal: Could not read from remote repository."), /could not sign in/);
+  assert.match(cloneFailureWords("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), /has no git credentials/);
+  assert.match(cloneFailureWords("git@github.com: Permission denied (publickey). fatal: Could not read from remote repository."), /has no git credentials/);
   assert.match(cloneFailureWords("remote: Repository not found. fatal: repository 'https://x/y.git/' not found"), /was not found/);
   assert.match(cloneFailureWords("fatal: unable to access 'https://x/': Could not resolve host: x"), /could not reach/);
   assert.equal(cloneFailureWords("fatal: something else"), "fatal: something else");
