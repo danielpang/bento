@@ -196,6 +196,32 @@ fn provisioning(s: &mut State, step: crate::placement::Step) {
     s.machines.provisions.insert(("gpu".into(), "bento".into()), crate::placement::Provision { step, after: crate::placement::After::Start });
 }
 
+/// This Mac's session open, with machines in play: the Move to machine sheet's backdrop.
+pub(crate) fn machines_open(s: &mut State) {
+    machines(s);
+    crate::placement::sample(s, None);
+    open(s, "succeeded", false);
+}
+
+/// The list once "webhooks" moved to devbox: this Mac keeps a pointer, devbox has the
+/// session, and the row stays where it was with devbox's mark, open on devbox.
+pub(crate) fn moved_list(s: &mut State) {
+    machines_open(s);
+    if let List::Ready(rows) = &mut s.sessions.list
+        && let Some(r) = rows.iter_mut().find(|r| r.feature_id == "webhooks")
+    {
+        r.moved_to = Some("devbox".into());
+    }
+    let mut moved = sessions().into_iter().find(|r| r.feature_id == "webhooks").expect("fixture row");
+    moved.latest_run.status = RunStatus::Succeeded;
+    if let Some(groups) = s.machines.sessions.get_mut("devbox") {
+        groups.insert(0, crate::machines::RemoteGroup { project_id: "devbox-bento".into(), project: "bento".into(), sessions: vec![moved] });
+    }
+    if let Some(o) = s.sessions.open.as_mut() {
+        o.machine = Some("devbox".into());
+    }
+}
+
 pub const SCENES: &[Scene] = &[
     ("machines/picker", |s| {
         placed(s, "claude-code", "claude-sonnet-5", None);

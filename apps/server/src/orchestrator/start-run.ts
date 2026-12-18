@@ -6,6 +6,7 @@ import { personalEndpointRedirected, personalProvider } from "../agent-accounts/
 import { pinPersonalCredentials } from "../agent-accounts/credentials.js";
 import { budgetRefusal } from "./swarm/ledger.js";
 import { plannerSessionToCarry } from "./swarm/planner-session.js";
+import { moveRefusal } from "../handoff/lock.js";
 
 type AgentRun = typeof agentRuns.$inferSelect;
 type PipelineNewRun = typeof agentRuns.$inferInsert & {
@@ -144,11 +145,13 @@ async function insertPipelineRun(
    * locked row is the only place to read it before the insert.
    */
   const locked = await tx.execute(
-    sql`select organization_id from features where id = ${values.featureId} for update`,
+    sql`select organization_id, moving_since, moved_to from features where id = ${values.featureId} for update`,
   );
   if (locked.rows.length === 0) return "gone" as const;
-  const organizationId =
-    (locked.rows[0] as { organization_id: string | null } | undefined)?.organization_id ?? null;
+  const card = locked.rows[0] as { organization_id: string | null; moving_since: Date | string | null; moved_to: string | null };
+  // A card that moved, or is moving, to another machine starts nothing here.
+  if (moveRefusal({ movingSince: card.moving_since, movedTo: card.moved_to })) return "gone" as const;
+  const organizationId = card.organization_id ?? null;
 
   const [active] = await tx
     .select({ id: agentRuns.id })

@@ -10,7 +10,7 @@ macro_rules! page {
 }
 pub(crate) use page;
 
-mod scenes;
+pub(crate) mod scenes;
 pub(crate) mod view;
 
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -151,6 +151,11 @@ export const claudeCodeAdapter: AgentAdapter = {
       return ["sh", "-c", `cat "$HOME/.claude/projects/${slug}/${sessionId}.jsonl"`];
     },
 
+    /** Copied as is, the record resumes from another directory (checked against the real CLI). */
+    hostLogPath(sessionId: string, cwd: string, home: string): string {
+      return `${home.replace(/\/+$/, "")}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, "-")}/${sessionId}.jsonl`;
+    },
+
     parseLog(raw: string): RecoveredMessage[] {
       const order: string[] = [];
       const texts = new Map<string, string>();

@@ -144,6 +144,15 @@ fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
         }
         here.sort_by(|a, b| b.0.latest_run.queued_at.cmp(&a.0.latest_run.queued_at));
     }
+    // A session that moved is listed once, from where it is now.
+    let live: std::collections::HashSet<&str> = here
+        .iter()
+        .map(|(r, _)| *r)
+        .chain(elsewhere.iter().flat_map(|(_, g)| g.sessions.iter()))
+        .filter(|r| r.moved_to.is_none())
+        .map(|r| r.feature_id.as_str())
+        .collect();
+    here.retain(|(r, _)| r.moved_to.is_none() || !live.contains(r.feature_id.as_str()));
     let mut items = col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0);
     if marked && !here.is_empty() {
         let mut places = vec!["This Mac".to_owned()];
@@ -165,7 +174,7 @@ fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
         let reason = reason_of(&machine.id);
         let key = format!("session-group-{}-{g}", machine.id);
         items = items.child(group_head(&key, &icons::SERVER, &machine.name, &group.project, reason.as_deref(), t));
-        for r in &group.sessions {
+        for r in group.sessions.iter().filter(|r| r.moved_to.is_none() || !live.contains(r.feature_id.as_str())) {
             let selected = open == Some((Some(machine.id.as_str()), r.feature_id.as_str()));
             items = items.child(list_row(r, selected, false, now, t, None, Origin { machine: Some(&machine.id), mark: Some((&icons::SERVER, help_for(&machine.name, &reason))), reason: reason.clone() }));
         }
@@ -319,6 +328,9 @@ fn list_row(r: &ProjectSession, selected: bool, archived: bool, now: i64, t: &To
     if let Some((glyph, help)) = origin.mark {
         let key = format!("session-mark-{}", r.feature_id);
         top = top.child(rune::icon(glyph, 12.0).color(if origin.reason.is_some() { t.failed } else { t.faint }).key(key).help(help));
+    }
+    if let Some(place) = &r.moved_to {
+        top = top.child(label(format!("Moved to {place}"), 11.5, 450.0, t.faint).key(format!("session-moved-{}", r.feature_id)));
     }
     let top = top.child(label(time, 11.5, 400.0, t.faint));
     let sub = row()
@@ -505,6 +517,12 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             icons::button(&icons::ARCHIVE, "Archive").on_press(move |s: &mut State| super::set_archived(s, &id, true)).build(k).key("session-archive")
         });
     }
+    if !chat
+        && let Some(d) = o.detail.as_ref().filter(|d| d.feature.moved_to.is_none() && d.feature.archived_at.is_none() && !o.deleted)
+        && let Some(b) = crate::screens::move_card::button(s, o.machine.as_deref(), &o.feature, &d.feature.title, "session-move", k)
+    {
+        head = head.child(b);
+    }
     if !chat {
         head = head.child(close_button(k));
     }
@@ -552,9 +570,44 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
-        pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer));
+        match o.detail.as_ref().and_then(|d| d.feature.moved_to.as_deref()) {
+            Some(place) => pane = pane.child(moved_bar(s, o, place, t, k)),
+            None => pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer)),
+        }
     }
     pane
+}
+
+/// In place of the composer on a session that moved away: where it went, and a way there.
+fn moved_bar(s: &State, o: &Open, place: &str, t: &Tokens, k: &Kit) -> El {
+    // The pointer names the machine as the move did; this Mac's own name is not in the machine list.
+    let target = match s.machines.list.iter().find(|m| m.name == place) {
+        Some(m) => Some(Some(m.id.clone())),
+        None if o.machine.is_some() => Some(None),
+        None => None,
+    };
+    let mut line = row()
+        .w_full()
+        .max_w(READING_W)
+        .px(16.0)
+        .py(12.0)
+        .gap(10.0)
+        .radius(10.0)
+        .center_y()
+        .border(1.0, t.line)
+        .child(rune::icon(&icons::MOVE, 14.0).color(t.dim))
+        .child(label(format!("This session moved to {place}. It continues there."), 13.0, 450.0, t.dim).wrap().grow(1.0).shrink());
+    if let Some(machine) = target {
+        let (feature, name) = (o.feature.clone(), machine.as_deref().map_or("this Mac".to_owned(), |m| s.machines.name(m).to_owned()));
+        line = line.child(
+            Button::new(format!("Open on {name}"))
+                .variant(ButtonVariant::Neutral)
+                .on_press(move |s: &mut State| super::open_on(s, machine.as_deref(), &feature))
+                .build(k)
+                .key("session-moved-open"),
+        );
+    }
+    col().key("session-moved").w_full().items_center().px(24.0).pb(16.0).pt(8.0).child(line)
 }
 
 fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {

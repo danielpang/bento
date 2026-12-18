@@ -1,6 +1,7 @@
 import { recordedRunEvent } from "../events.js";
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { moveRefusal } from "../handoff/lock.js";
 import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToCoordinator, tellCoordinator } from "../orchestrator/project-chat.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -600,6 +601,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({ text: z.string().max(20000), attachments: messageAttachments.optional() })), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       const body = c.req.valid("json");
       // A session finished by its merge is reopened by the next message; any other finished card is reopened by hand.
       const reopens = feature.status === "done" && isSessionCard(feature) && !isCoordinatorCard(feature) && Boolean(body.text.trim() || body.attachments?.length);
@@ -778,6 +781,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/advance", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
@@ -794,6 +799,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/back", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (feature.status === "cancelled") return c.json({ error: "feature is cancelled" }, 409);
 
       /**
@@ -821,6 +828,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/finish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (feature.status === "done") return c.json({ error: "feature is already done" }, 409);
       if (feature.status === "cancelled") return c.json({ error: "feature is cancelled; reopen it first" }, 409);
       // No activation check: a done card is not live, and the plan counts
@@ -840,6 +849,8 @@ export function featureRoutes(ctx: AppContext) {
       async (c) => {
         const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
         if (!feature) return c.json({ error: "not found" }, 404);
+        const moved = moveRefusal(feature);
+        if (moved) return c.json(moved, 409);
         if (feature.status === "done" || feature.status === "cancelled") {
           return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
         }
@@ -858,6 +869,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/approve", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (!feature.currentStageId) return c.json({ error: "feature is not in a stage" }, 400);
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
@@ -876,6 +889,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/reject", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (!feature.currentStageId) return c.json({ error: "feature is not in a stage" }, 400);
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
@@ -904,6 +919,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/recheck", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       // Refused out loud: the evaluator would quietly skip these.
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
@@ -924,6 +941,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/publish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       const result = await publishCard(ctx, db(c, ctx), feature, actor(c), (task) => deferAfterCommit(c, async () => task()));
       if ("refused" in result) return c.json({ error: result.refused }, 409);
       return c.json(result);
@@ -982,6 +1001,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/merge", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (!(await mayMerge(ctx, c, feature))) {
         return c.json({ error: "Only the project's owner or a team owner or admin can merge from Bento." }, 403);
       }
@@ -1021,6 +1042,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/fix-ci-tests", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
@@ -1076,6 +1099,8 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/resolve-conflicts", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       if (feature.status === "done" || feature.status === "cancelled") {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }

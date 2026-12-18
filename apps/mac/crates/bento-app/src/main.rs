@@ -5,6 +5,7 @@ mod data;
 mod agent_marks;
 mod attach;
 mod fixtures;
+mod handoff;
 mod icons;
 mod instance;
 mod keychain;
@@ -266,6 +267,7 @@ fn main() {
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())
             .chain(screens::feedback::SCENES.iter().copied())
+            .chain(screens::move_card::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
         ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)

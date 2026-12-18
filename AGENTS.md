@@ -1725,6 +1725,69 @@ the URL rule to make a setup work: a machine's git credentials are the
 person's, and the URL comes over the network.
 The feature is beta, and the guide is `docs/remote-machines.md`.
 
+## A card moves between machines, it is never synced, and it travels without a key
+
+Moving a card or session to another machine is a move: one machine has the
+card, the other a pointer (`features.moved_to`). Two writable copies would
+need a merge nobody can do for an agent's transcript or a branch with
+uncommitted work, so there is never a moment when both take work. The two
+servers never call each other either. The Mac app reads the source's plan
+(`GET /api/features/:id/handoff`), asks the destination
+(`POST /api/handoff/check`), streams the source's export into the
+destination's import, and tells the source to finish
+(`.../handoff/complete`) or let go (`.../handoff/cancel`). All of it is
+local mode only and 404 elsewhere, and outside the tenant transaction,
+because an export streams for as long as its repositories take.
+
+The source locks the card for the move (`moving_since`, `handoff_id`)
+under its row lock, after `releaseHeldRuns` let any held agent go; a turn
+in progress answers `AGENT_WORKING` and the app waits for the turn to end.
+`insertPipelineRun` (so `startRunIfIdle`), every card route that acts, the
+message route and the gate evaluator refuse a card that is moving or moved,
+with a sentence that names where it went (`moveRefusal` in
+`handoff/lock.ts`). The lock lapses after `MOVE_LOCK_MS` (ten minutes, kept
+fresh while the export streams), so a client that vanished mid move leaves
+a card that works again by itself. The app keeps the lock alive while the destination sets the card
+up (`.../handoff/keep`, which never takes back a lock that lapsed). Complete
+matches on the handoff id and, under the row lock, refuses a card that was
+cancelled or that took a run or a message since the lock was last renewed
+(`HANDOFF_STALE`): the app then removes the copy it just made and the card
+stays where it was. A cancel is the same unlock. The source keeps the old worktree for
+`MOVED_WORKSPACE_KEEP_MS` (five days, `reapMovedCardWorkspaces` at boot and
+nightly) in case someone needs it.
+
+The archive (`handoff/archive.ts`) is one stream of a header line and its
+bytes per entry. It carries the card's rows with their ids unchanged
+(feature, messages, runs, run events, questions, artifacts with their bytes,
+feature events, pull request records, gate checks) and a git bundle per
+repository. It never carries a secret, a user key, an agent account, an MCP
+credential, a run grant or a sandbox row, and `cardRows` names its columns
+one by one so a new credential column cannot ride along. Uncommitted and
+untracked files travel as a commit built through a temporary index on
+`refs/bento/handoff/<id>`, never on the branch, and are put back with
+`read-tree` so they arrive uncommitted (`handoff/repo-work.ts`); the ref
+is dropped on both sides. A bundle is cut from the branch's base unless the
+check found the destination lacks it.
+
+The import treats the archive as hostile: every entry is a zod schema with
+size limits, every row must belong to the one card in the manifest, a
+bundle may hold only that card's branch and handoff ref with the commits
+the manifest names, and every path on disk is derived by the server, never
+read from the archive. Stages map by name and agents by name and harness,
+the rows go in in one transaction, and a failure undoes the branch and the
+workspace. The same handoff twice is "already here"; a card that exists and
+is not a pointer is refused. A pointer is replaced when the card comes back.
+
+A session record travels only where an adapter can say where its file is
+on the host (`SessionRecovery.hostLogPath`, Claude Code today) and both
+sides run the local process driver; the file is placed verbatim, which the
+real CLI resumes from another directory. Anywhere else the run's session id
+is cleared, and the next run starts fresh with the stage's prompt and the
+transcript's tail, the way a lost session already does. Coordinator cards,
+threads, swarms and cards on a runner or a hosted sandbox are refused for
+now. The test is `handoff.e2e.test.ts`, two servers with their own
+databases and data directories.
+
 ## Only large features go behind beta features
 
 A large feature, one on the scale of Bento Swarm, goes behind beta

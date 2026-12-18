@@ -1,5 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { moveRefusal } from "../handoff/lock.js";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -41,6 +42,8 @@ export function runRoutes(ctx: AppContext) {
       const body = c.req.valid("json");
       const feature = await getAccessibleFeature(ctx, c, body.featureId);
       if (!feature) return c.json({ error: "feature not found" }, 404);
+      const moved = moveRefusal(feature);
+      if (moved) return c.json(moved, 409);
       const stageId = body.stageId ?? feature.currentStageId;
       if (!stageId) return c.json({ error: "feature has no current stage; advance it first" }, 400);
       // A done card keeps the stage it finished in, so the stage check alone
@@ -97,6 +100,8 @@ export function runRoutes(ctx: AppContext) {
       if (!TERMINAL.has(previous.status)) return c.json({ error: "run is still active" }, 409);
       // Same rule as starting a run: not on a card that has already finished.
       const [owner] = await db(c, ctx).select().from(features).where(eq(features.id, previous.featureId));
+      const moved = owner ? moveRefusal(owner) : null;
+      if (moved) return c.json(moved, 409);
       if (owner && (owner.status === "done" || owner.status === "cancelled")) {
         return c.json({ error: `feature is ${owner.status}; reopen it first` }, 409);
       }

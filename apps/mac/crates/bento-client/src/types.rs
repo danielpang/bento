@@ -209,6 +209,9 @@ pub struct Feature {
     /// Started from the Sessions tab rather than the board.
     #[serde(default)]
     pub standalone: bool,
+    /// The machine this card moved to; the row here is only a pointer.
+    #[serde(default)]
+    pub moved_to: Option<String>,
     /// Set while the session is archived, out of the Sessions list.
     #[serde(default)]
     pub archived_at: Option<String>,

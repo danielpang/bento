@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { NOT_MOVED } from "../handoff/lock.js";
 import { agentRuns, featurePullRequests, features, projects, repositories, type Db } from "@bento/db";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
 import type { AppContext } from "../context.js";
@@ -58,7 +59,7 @@ export async function listProjectPullRequests(db: Db, projectId: string): Promis
     .from(featurePullRequests)
     .innerJoin(features, eq(features.id, featurePullRequests.featureId))
     .leftJoin(repositories, eq(repositories.id, featurePullRequests.repositoryId))
-    .where(and(eq(features.projectId, projectId), NOT_COORDINATOR))
+    .where(and(eq(features.projectId, projectId), NOT_COORDINATOR, NOT_MOVED))
     .orderBy(desc(featurePullRequests.createdAt))
     .limit(LIST_MAX);
   return rows.map(({ pr, feature, repository, working }) => ({
@@ -115,6 +116,7 @@ export async function refreshProjectPullRequests(
       and(
         eq(features.projectId, projectId),
         NOT_COORDINATOR,
+        NOT_MOVED,
         eq(featurePullRequests.state, "open"),
         or(isNull(featurePullRequests.stateCheckedAt), lt(featurePullRequests.stateCheckedAt, new Date(Date.now() - REFRESH_EVERY_MS))),
       ),

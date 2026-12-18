@@ -1041,6 +1041,11 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/features/${feature.id}/resolve-conflicts`],
     ["POST", `/api/features/${feature.id}/fix-ci-tests`],
     ["POST", `/api/features/${feature.id}/merge`],
+    ["GET", `/api/features/${feature.id}/handoff`],
+    ["POST", `/api/features/${feature.id}/handoff/export`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `/api/features/${feature.id}/handoff/complete`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `/api/features/${feature.id}/handoff/keep`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
+    ["POST", `/api/features/${feature.id}/handoff/cancel`, { body: JSON.stringify({ handoffId: crypto.randomUUID() }) }],
     ["GET", `/api/features/${feature.id}/transitions`],
     ["GET", `/api/features/${feature.id}/history`],
     ["GET", `/api/stages/${stageId}`],
@@ -1178,6 +1183,20 @@ test("every entity route refuses a foreign tenant", async () => {
   assert.ok(ownIdentities.some((p) => p.projectId === project.id), "the owner's are");
   // Local mode only: a shared server has no folder of its own to clone into.
   assert.equal((await asOwner("/api/clones", { method: "POST", body: JSON.stringify({ url: "https://github.com/acme/app.git" }) })).status, 404);
+  // Moving a card between machines is local mode only, for the owner too.
+  const handoffId = crypto.randomUUID();
+  for (const [method, path, body] of [
+    ["GET", `/api/features/${feature.id}/handoff`, undefined],
+    ["POST", `/api/features/${feature.id}/handoff/export`, { handoffId }],
+    ["POST", `/api/features/${feature.id}/handoff/complete`, { handoffId }],
+    ["POST", `/api/features/${feature.id}/handoff/keep`, { handoffId }],
+    ["POST", `/api/features/${feature.id}/handoff/cancel`, { handoffId }],
+    ["POST", "/api/handoff/import", undefined],
+    ["POST", "/api/handoff/check", {}],
+  ] as const) {
+    const res = await asOwner(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+    assert.equal(res.status, 404, `${method} ${path} is not served on a shared server`);
+  }
   await ctx.pool.query(
     `update identity.session set active_organization_id = $1 where user_id = (select id from identity."user" where email = $2)`,
     [teams[1]!, "matrix-intruder@bento.test"],

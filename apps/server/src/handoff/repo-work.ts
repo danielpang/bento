@@ -1,0 +1,171 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+/** No prompt, no pager, no hooks a checkout might carry. */
+function gitEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes", ...extra };
+}
+
+async function git(cwd: string, args: string[], options: { env?: Record<string, string>; timeout?: number } = {}): Promise<string> {
+  const { stdout } = await run("git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", ...args], {
+    env: gitEnv(options.env),
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: options.timeout ?? 10 * 60_000,
+  });
+  return stdout;
+}
+
+async function gitOk(cwd: string, args: string[]): Promise<boolean> {
+  return git(cwd, args).then(
+    () => true,
+    () => false,
+  );
+}
+
+export function handoffRef(handoffId: string): string {
+  return `refs/bento/handoff/${handoffId}`;
+}
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "Bento",
+  GIT_AUTHOR_EMAIL: "bento@localhost",
+  GIT_COMMITTER_NAME: "Bento",
+  GIT_COMMITTER_EMAIL: "bento@localhost",
+};
+
+export const HANDOFF_WORK_MESSAGE = "Uncommitted work carried to another machine by Bento";
+
+export interface WorkSnapshot {
+  head: string;
+  /** A commit on head whose tree is the worktree as it is, untracked files included. */
+  work: string;
+  dirtyFiles: number;
+}
+
+/**
+ * Records the worktree's uncommitted and untracked files (not ignored ones)
+ * as a commit under a temporary ref. A throwaway index keeps the person's
+ * branch, index and files exactly as they were, whatever fails.
+ */
+export async function snapshotWork(worktree: string, handoffId: string): Promise<WorkSnapshot> {
+  const head = (await git(worktree, ["rev-parse", "HEAD"])).trim();
+  const index = path.join(tmpdir(), `bento-handoff-index-${randomUUID()}`);
+  try {
+    const env = { GIT_INDEX_FILE: index };
+    await git(worktree, ["read-tree", "HEAD"], { env });
+    await git(worktree, ["add", "-A", "--", "."], { env });
+    const tree = (await git(worktree, ["write-tree"], { env })).trim();
+    const work = (await git(worktree, ["commit-tree", tree, "-p", head, "-m", HANDOFF_WORK_MESSAGE], { env: IDENTITY })).trim();
+    await git(worktree, ["update-ref", handoffRef(handoffId), work]);
+    const status = await git(worktree, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    const dirtyFiles = status.split("\0").filter((entry) => /^.. /.test(entry)).length;
+    return { head, work, dirtyFiles };
+  } finally {
+    await rm(index, { force: true });
+  }
+}
+
+export async function dropHandoffRef(repo: string, handoffId: string): Promise<void> {
+  await git(repo, ["update-ref", "-d", handoffRef(handoffId)]).catch(() => {});
+}
+
+/** Where the branch left the base branch, or null when the base is not here. */
+export async function branchBase(worktree: string, defaultBranch: string): Promise<string | null> {
+  for (const ref of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
+    if (!(await gitOk(worktree, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]))) continue;
+    const base = await git(worktree, ["merge-base", "HEAD", ref]).then((out) => out.trim(), () => "");
+    if (base) return base;
+  }
+  return null;
+}
+
+/** About what the bundle will weigh, from git's own count of the objects. */
+export async function bundleEstimate(worktree: string, base: string | null): Promise<number> {
+  const args = ["rev-list", "--objects", "--disk-usage", "HEAD", ...(base ? [`^${base}`] : [])];
+  return git(worktree, args).then((out) => Number(out.trim()) || 0, () => 0);
+}
+
+/**
+ * The branch and the work commit, from `base` (excluded) or, with no base,
+ * the whole history. A branch still at its base is left out by git; the
+ * work commit names it as its parent.
+ */
+export async function createBundle(worktree: string, file: string, branch: string, handoffId: string, base: string | null): Promise<void> {
+  await git(worktree, ["bundle", "create", "-q", file, `refs/heads/${branch}`, handoffRef(handoffId), ...(base ? [`^${base}`] : [])]);
+}
+
+export async function hasCommit(repo: string, sha: string): Promise<boolean> {
+  return gitOk(repo, ["cat-file", "-e", `${sha}^{commit}`]);
+}
+
+/** Fetches what the remote has, so a base commit pushed there is found. Best effort. */
+export async function refreshFromRemote(repo: string): Promise<void> {
+  const remotes = await git(repo, ["remote"]).catch(() => "");
+  if (!remotes.split("\n").includes("origin")) return;
+  await git(repo, ["fetch", "--no-tags", "--quiet", "origin"], { timeout: 60_000 }).catch(() => {});
+}
+
+export async function branchHead(repo: string, branch: string): Promise<string | null> {
+  return git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]).then((out) => out.trim() || null, () => null);
+}
+
+export async function isAncestor(repo: string, older: string, newer: string): Promise<boolean> {
+  return gitOk(repo, ["merge-base", "--is-ancestor", older, newer]);
+}
+
+/**
+ * The bundle's heads, which must be the card's branch and this move's work
+ * ref and nothing else, with the work ref at the commit the manifest names.
+ */
+export async function verifyBundle(repo: string, file: string, expected: { branch: string; handoffId: string; head: string; work: string }): Promise<void> {
+  const listed = await git(repo, ["bundle", "list-heads", file]).catch(() => {
+    throw new Error("The repository bundle is not readable.");
+  });
+  const heads = new Map<string, string>();
+  for (const line of listed.split("\n").filter(Boolean)) {
+    const [sha, ref] = line.split(" ");
+    if (!sha || !ref) throw new Error("The repository bundle lists a head this machine does not accept.");
+    heads.set(ref, sha);
+  }
+  const allowed = new Set([`refs/heads/${expected.branch}`, handoffRef(expected.handoffId)]);
+  for (const ref of heads.keys()) {
+    if (!allowed.has(ref)) throw new Error(`The repository bundle carries ${ref}, which this move does not.`);
+  }
+  if (heads.get(handoffRef(expected.handoffId)) !== expected.work) throw new Error("The repository bundle's work does not match its manifest.");
+  const branchSha = heads.get(`refs/heads/${expected.branch}`);
+  if (branchSha && branchSha !== expected.head) throw new Error("The repository bundle's branch does not match its manifest.");
+  await git(repo, ["bundle", "verify", "-q", file]).catch((err: unknown) => {
+    throw new Error(`This machine lacks the commit the bundle starts from: ${String((err as { stderr?: string }).stderr ?? err).trim().split("\n").pop()}`);
+  });
+}
+
+/** Takes the work commit in under the move's ref, and checks its parent is the head. */
+export async function fetchBundle(repo: string, file: string, handoffId: string, head: string, work: string): Promise<void> {
+  await git(repo, ["fetch", "--no-tags", "--quiet", file, `+${handoffRef(handoffId)}:${handoffRef(handoffId)}`]);
+  const parent = (await git(repo, ["rev-parse", `${work}^`])).trim();
+  if (parent !== head) throw new Error("The carried work is not on the branch's head.");
+}
+
+export async function setBranch(repo: string, branch: string, head: string, previous: string | null): Promise<void> {
+  await git(repo, ["update-ref", `refs/heads/${branch}`, head, ...(previous ? [previous] : ["0000000000000000000000000000000000000000"])]);
+}
+
+export async function deleteBranch(repo: string, branch: string): Promise<void> {
+  await git(repo, ["update-ref", "-d", `refs/heads/${branch}`]).catch(() => {});
+}
+
+/**
+ * Puts the work commit's files in the worktree and leaves them uncommitted:
+ * tracked changes modified, new files untracked, deletions deleted. The
+ * branch stays at head.
+ */
+export async function restoreWork(worktree: string, work: string): Promise<void> {
+  await git(worktree, ["read-tree", "-u", "--reset", work]);
+  await git(worktree, ["reset", "-q"]);
+}
