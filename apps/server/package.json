@@ -55,6 +55,10 @@
     ".": {
       "types": "./dist/lib.d.ts",
       "default": "./dist/lib.js"
+    },
+    "./remote-access": {
+      "types": "./dist/remote-access.d.ts",
+      "default": "./dist/remote-access.js"
     }
   },
   "optionalDependencies": {

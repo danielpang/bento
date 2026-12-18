@@ -75,6 +75,9 @@ if (options.command === "update") {
   process.exitCode = 1;
 } else if (options.command === "mcp") {
   await runMcp(options);
+} else if (options.command === "remote") {
+  const { runRemote } = await import("./remote.js");
+  await runRemote(options);
 } else {
   await runBoard();
 }

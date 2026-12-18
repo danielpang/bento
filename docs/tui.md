@@ -161,6 +161,24 @@ bento runner --server https://bento.example.com
 
 Work waits when your runner is offline. The remote server cannot publish local worktrees; use server-side agents for Bento's automatic GitHub PR publication.
 
+### Your own machine
+
+A VM or a second computer can run Bento for you: its own database, sandboxes, and agent logins, reached from this machine. On that machine:
+
+```bash
+bento remote setup
+```
+
+It makes an access token, keeps `bento serve --remote` running as a systemd user service on `127.0.0.1:4400`, and prints the token once. Without systemd it prints the command to keep running yourself. From your laptop, forward the port over SSH and save the token:
+
+```bash
+ssh -N -L 4400:127.0.0.1:4400 you@vm &
+bento login --server http://127.0.0.1:4400 --token bnt_...
+bento --server http://127.0.0.1:4400
+```
+
+On a private network or Tailscale, a server started with `bento serve --remote --host 0.0.0.0` can be reached directly with its connection string: `bento login --server bento://10.0.0.5:4400#bnt_...`. `bento remote token --rotate` replaces the token, and `bento remote status` shows what the server reports. See [remote-machines.md](./remote-machines.md).
+
 ## Set up your project
 
 Open **Settings** with `,` or `bento setup`.

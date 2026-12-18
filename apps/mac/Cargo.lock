@@ -409,6 +409,7 @@ dependencies = [
  "rune-fx",
  "rune-kit",
  "rune-notify",
+ "serde",
  "serde_json",
  "wgpu",
 ]

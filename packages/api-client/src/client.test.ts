@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BentoClient } from "./client.js";
+import { ApiError, BentoClient } from "./client.js";
 
 test("relatedFeatures names the card in the path", async () => {
   let url = "";
@@ -229,4 +229,11 @@ test("account, organization and billing mutations use authenticated JSON and sig
       { path: "/api/auth/sign-out", body: {} },
     ],
   );
+});
+
+test("a refusal's code rides on the ApiError beside its sentence", () => {
+  const refused = new ApiError(401, JSON.stringify({ error: "access token required", code: "REMOTE_TOKEN" }));
+  assert.equal(refused.message, "access token required");
+  assert.equal(refused.code, "REMOTE_TOKEN");
+  assert.equal(new ApiError(500, "Internal Server Error").code, null);
 });

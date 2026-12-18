@@ -9,6 +9,7 @@ mod github;
 mod keyboard;
 mod linear;
 mod local;
+mod machines;
 mod mcp;
 mod projects;
 mod providers;
@@ -38,12 +39,13 @@ pub enum Section {
     Config,
     Providers,
     Local,
+    Machines,
     Appearance,
     Shortcuts,
     Account,
 }
 
-const SECTIONS: [(Section, &str, &str); 11] = [
+const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Agents, "agents", "Agents"),
     (Section::Projects, "projects", "Projects"),
     (Section::Github, "github", "GitHub"),
@@ -52,6 +54,7 @@ const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Config, "config", "Config"),
     (Section::Providers, "providers", "Providers"),
     (Section::Local, "local", "Local Bento"),
+    (Section::Machines, "machines", "Machines"),
     (Section::Appearance, "appearance", "Appearance"),
     (Section::Shortcuts, "shortcuts", "Keyboard shortcuts"),
     (Section::Account, "account", "Account"),
@@ -94,6 +97,7 @@ pub enum Pending {
     /// A custom theme, by id.
     RemoveTheme(String),
     Restart,
+    RemoveMachine(String),
 }
 
 pub struct Confirm {
@@ -151,7 +155,8 @@ pub enum Msg {
     Pipeline { project: String, result: Result<(Pipeline, Vec<Feature>), String> },
     Cards { project: String, result: Result<usize, String> },
     Health(Result<Health, String>),
-    Flags(bool),
+    /// None when the server could not be asked: nothing changes on a failed read.
+    Flags(Option<bool>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
     Renamed(Result<(), String>),
@@ -192,7 +197,15 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Health(r) => s.settings.local.health = r.into(),
-        Msg::Flags(beta) => s.settings.beta = beta,
+        Msg::Flags(None) => {}
+        Msg::Flags(Some(beta)) => {
+            s.settings.beta = beta;
+            if beta {
+                crate::machines::start(s);
+            } else {
+                crate::machines::stop(s);
+            }
+        }
         Msg::Saved { name, result } => agents::saved(s, name, result),
         Msg::Acted { reload, result } => {
             s.settings.busy = false;
@@ -284,7 +297,7 @@ pub fn enter(s: &mut State) {
     config::enter(s);
     providers::enter(s);
     crate::screens::onboarding::load_flag(s);
-    s.conn.spawn(|c| Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
+    s.conn.spawn(|c| Msg::Flags(c.flags().ok().map(|f| f.beta_testers)));
 }
 
 /// The API key each provider tab is lit by, as the console's
@@ -515,6 +528,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Config => config::view(s, t, k, layer),
         Section::Providers => providers::view(s, t, k, layer),
         Section::Local => local::view(s, t, k, layer),
+        Section::Machines => machines::view(s, t, k, layer),
         Section::Appearance => appearance(s, t, k),
         Section::Shortcuts => keyboard::view(t),
         Section::Account => crate::screens::onboarding::account(s, t, k),
@@ -540,6 +554,7 @@ fn nav_icon(section: Section) -> &'static rune::Icon {
         Section::Config => &icons::SLIDERS,
         Section::Providers => &icons::SWARMS,
         Section::Local => &icons::LAPTOP,
+        Section::Machines => &icons::SERVER,
         Section::Appearance => &icons::PALETTE,
         Section::Shortcuts => &icons::KEYBOARD,
         Section::Account => &icons::PERSON,
@@ -566,6 +581,10 @@ fn nav_row(key: String, name: &str, glyph: &'static rune::Icon, on: bool, t: &To
 fn nav(s: &State, t: &Tokens) -> El {
     let mut n = col().key("settings-nav").w(196.0).h_full().padding(12.0).gap(2.0);
     for (section, id, name) in SECTIONS {
+        // Machines is a beta section.
+        if section == Section::Machines && !s.settings.beta {
+            continue;
+        }
         n = n.child(nav_row(format!("settings-nav-{id}"), name, nav_icon(section), s.settings.section == section, t).on_press(move |s: &mut State| {
             s.settings.section = section;
             s.settings.open_select = None;
@@ -591,6 +610,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             Pending::RemoveStage(id) => spawn(s, Reload::Pipeline, Box::new(move |c| c.delete_stage(&id).map_err(data::err))),
             Pending::RemoveTheme(id) => theme_editor::remove(s, &id),
             Pending::Restart => local::check_and_restart(s),
+            Pending::RemoveMachine(id) => crate::machines::remove(s, &id),
         }
     };
     let buttons = row()
@@ -808,6 +828,10 @@ const SCENES: &[Scene] = &[
     ("settings/remove-project", fixtures::remove_project),
     ("settings/local", fixtures::local),
     ("settings/local-changed", fixtures::local_changed),
+    ("settings/machines", fixtures::machines),
+    ("settings/machines-empty", fixtures::machines_empty),
+    ("settings/machines-add", fixtures::machines_add),
+    ("settings/machines-add-direct", fixtures::machines_add_direct),
     ("settings/appearance", fixtures::appearance),
     ("settings/appearance-light", fixtures::appearance_light),
     ("settings/appearance-custom", fixtures::appearance_custom),

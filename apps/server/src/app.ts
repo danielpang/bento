@@ -39,6 +39,8 @@ import { accountRoutes } from "./routes/account.js";
 import { flagRoutes } from "./routes/flags.js";
 import { swarmWaitlistRoutes } from "./routes/swarm-waitlist.js";
 import { feedbackRoutes } from "./routes/feedback.js";
+import { machineRoutes } from "./routes/machine.js";
+import { remoteAccessGuard } from "./middleware/remote-access.js";
 import { warmSwarmAccess } from "./swarm-access.js";
 import { posthogApiKey } from "./env.js";
 import { accountDeletionBlockedReason } from "./auth.js";
@@ -80,6 +82,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     console.error(`unhandled error on ${c.req.method} ${c.req.path}:`, err);
     return c.json({ error: "internal server error" }, 500);
   });
+
+  if (ctx.remoteAccess) app.use("*", remoteAccessGuard(ctx.remoteAccess));
 
   // CORS before the routes. set-auth-token must be exposed or browsers drop
   // the bearer token.
@@ -291,6 +295,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
    * whole check.
    */
   app.route("/api/flags", flagRoutes(ctx));
+  // Asks sandboxes and CLIs, so it too sits outside the tenant transaction.
+  app.route("/api/machine", new Hono().use("*", actorMiddleware(ctx)).route("/", machineRoutes(ctx)));
   app.route("/api/swarm-waitlist", new Hono().use("*", actorMiddleware(ctx)).route("/", swarmWaitlistRoutes(ctx)));
   // Waits on GitHub, so it too sits outside the tenant transaction.
   app.route("/api/feedback", new Hono().use("*", actorMiddleware(ctx)).route("/", feedbackRoutes(ctx)));

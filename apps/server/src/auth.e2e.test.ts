@@ -2213,6 +2213,11 @@ test("machine settings are absent on a shared server", async () => {
     body: JSON.stringify({ shareAgentAuth: true }),
   });
   assert.equal(write.status, 400, "a shared server has no machine settings to change");
+
+  // Nor does it describe the computer it runs on.
+  const machine = await app.request("/api/machine", { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(machine.status, 404);
+  assert.equal((await app.request("/api/machine")).status, 401, "and asks for sign in first");
 });
 
 /** A stub proves the invite and go-live doors both consult ctx.entitlements. */

@@ -38,6 +38,7 @@ pub enum Msg {
     Onboarding(crate::screens::onboarding::Msg),
     Feedback(crate::screens::feedback::Msg),
     Restarted(u64),
+    Machines(crate::machines::Msg),
 }
 
 impl From<crate::pages::project::Msg> for Msg {
@@ -96,7 +97,7 @@ impl Bus {
         }
     }
 
-    fn spawn(&self, work: impl FnOnce() -> Msg + Send + 'static) {
+    pub(crate) fn spawn(&self, work: impl FnOnce() -> Msg + Send + 'static) {
         let bus = self.clone();
         std::thread::spawn(move || bus.send(work()));
     }
@@ -162,6 +163,19 @@ impl Conn {
         let bus = self.bus.clone();
         std::thread::spawn(move || bus.send(work(c)));
         true
+    }
+
+    /// `spawn` with a given client, such as another machine's. False when there is none.
+    pub fn spawn_on<M: Into<Msg> + Send + 'static>(&self, client: Option<Client>, work: impl FnOnce(Client) -> M + Send + 'static) -> bool {
+        let Some(c) = client else { return false };
+        let bus = self.bus.clone();
+        std::thread::spawn(move || bus.send(work(c)));
+        true
+    }
+
+    #[cfg(test)]
+    pub fn next(&self, wait: std::time::Duration) -> Option<Msg> {
+        self.rx.recv_timeout(wait).ok()
     }
 
     pub fn base_url(&self) -> Option<&str> {
@@ -300,7 +314,7 @@ fn connected(s: &mut State, url: &str) {
                 });
             }
             // The sidebar lists the Project page only with beta features on.
-            s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
+            s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().ok().map(|f| f.beta_testers)));
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
     }
@@ -689,6 +703,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
+        Msg::Machines(m) => crate::machines::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }
 }

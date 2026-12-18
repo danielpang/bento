@@ -157,7 +157,40 @@ fn archive_view(s: &mut State, query: &str) {
     s.sessions.archive = Some(Archive { query: edit, list: List::Ready(rows), asked: 1 });
 }
 
+fn remote(project: &str, rows: Vec<ProjectSession>) -> crate::machines::RemoteGroup {
+    crate::machines::RemoteGroup { project: project.into(), sessions: rows }
+}
+
+/// This Mac's sessions, then devbox's two projects, then the last list read from a machine that went away.
+fn machines(s: &mut State) {
+    base(s);
+    let devbox = vec![
+        remote("api", vec![
+            session("devbox-1", "Migrate the job queue to Postgres", "running", "Software Engineer", 120, 3, Some(4.12)),
+            session("devbox-2", "Profile the nightly import", "succeeded", "Software Engineer", 5400, 1, Some(0.66)),
+        ]),
+        remote("infra", vec![session("devbox-3", "Rotate the staging certificates", "succeeded", "Software Engineer", 2 * 86_400, 1, Some(0.21))]),
+    ];
+    let nas = vec![remote("media", vec![session("nas-1", "Transcode the archive to AV1", "running", "Software Engineer", 3 * 3600, 2, None)])];
+    crate::machines::sample(s, devbox, nas);
+    if let List::Ready(rows) = &mut s.sessions.list {
+        rows.truncate(3);
+    }
+}
+
 pub const SCENES: &[Scene] = &[
+    ("sessions/machines", machines),
+    ("sessions/machines-open", |s| {
+        machines(s);
+        open(s, "running", true);
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.machine = Some("devbox".into());
+            o.feature = "devbox-1".into();
+            if let Some(d) = o.detail.as_mut() {
+                d.feature.title = "Migrate the job queue to Postgres".into();
+            }
+        }
+    }),
     ("sessions/archived-footer", base),
     ("sessions/archived-footer-empty", |s| {
         base(s);

@@ -220,6 +220,32 @@ pub fn local_changed(s: &mut State) {
     s.settings.local.draft = Some(Options { docker: true, beta: true, model_proxy: true });
 }
 
+pub fn machines(s: &mut State) {
+    base(s, Section::Machines);
+    crate::machines::sample(s, Vec::new(), Vec::new());
+}
+
+pub fn machines_empty(s: &mut State) {
+    base(s, Section::Machines);
+    s.settings.beta = true;
+}
+
+pub fn machines_add(s: &mut State) {
+    machines_empty(s);
+    let mut f = crate::machines::AddForm::new();
+    f.target = TextEdit::new("me@devbox.tail1234.ts.net");
+    f.token = TextEdit::new("bnt_q4XyZb0exampleexampleexample00");
+    s.machines.form = Some(f);
+}
+
+pub fn machines_add_direct(s: &mut State) {
+    machines(s);
+    let mut f = crate::machines::AddForm { via: crate::machines::Via::Direct, ..crate::machines::AddForm::new() };
+    f.connection = TextEdit::new("bento://8.8.8.8:4400#bnt_q4XyZb0exampleexampleexample00");
+    f.error = crate::machines::parse_form(&f).err();
+    s.machines.form = Some(f);
+}
+
 pub fn appearance(s: &mut State) {
     base(s, Section::Appearance);
     s.settings.mode = Mode::Dark;
