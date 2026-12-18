@@ -323,6 +323,12 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         handle.once("error", reject);
       });
 
+    // An agent on this machine reaches the server (thread commands, the model
+    // proxy) at this address, and the default names a port nobody chose.
+    if (env.BENTO_MODE === "local" && !rawEnv.BETTER_AUTH_URL) {
+      env.BETTER_AUTH_URL = `http://127.0.0.1:${server.port}`;
+    }
+
     if (!options.quiet) {
       console.log(
         `bento server listening on http://${hostname}:${server.port} (${env.BENTO_MODE} mode, ${env.BENTO_ROLE} role, ${env.BENTO_SANDBOX_DRIVER} sandboxes, ${slots} run workers)`,

@@ -40,10 +40,16 @@ import {
   parseJsonEntry,
   rows as rowsSchema,
   validateArchive,
+  validateWorkstream,
+  WORKSTREAM_FORMAT,
+  workstreamManifest as workstreamManifestSchema,
+  workstreamRows as workstreamRowsSchema,
   type HandoffRows,
   type Manifest,
+  type WorkstreamManifest,
+  type WorkstreamRows,
 } from "./archive.js";
-import { agentCwd, sessionFile } from "./export.js";
+import { agentCwd, ignoredSentence, sessionFile } from "./export.js";
 import {
   branchHead,
   deleteBranch,
@@ -55,6 +61,8 @@ import {
   restoreWork,
   setBranch,
   verifyBundle,
+  putBackIgnored,
+  setAsideIgnored,
 } from "./repo-work.js";
 
 type Repository = typeof repositories.$inferSelect;
@@ -85,6 +93,7 @@ export const checkInput = z.object({
           bundleBytes: z.number().min(0),
           fullBundleBytes: z.number().min(0),
           dirtyFiles: z.number().int().min(0),
+          ignored: z.array(z.string().max(200)).max(10).default([]),
         }),
       )
       .max(50),
@@ -97,13 +106,15 @@ export type CheckInput = z.infer<typeof checkInput>;
 
 export type CheckStatus = "ok" | "warning" | "refused";
 export interface CheckItem {
-  kind: "card" | "version" | "project" | "repository" | "branch" | "stage" | "agent" | "session" | "mcp" | "disk";
+  kind: "card" | "version" | "project" | "repository" | "branch" | "stage" | "agent" | "session" | "mcp" | "disk" | "context" | "threads";
   status: CheckStatus;
   message: string;
 }
 export interface CheckResult {
   ok: boolean;
   projectId: string | null;
+  /** The project is not here: the client clones it before it sends anything. */
+  projectMissing: boolean;
   /** Repositories whose bundle must carry the whole history. */
   fullBundle: string[];
   /** Bytes the move will send, with fullBundle applied. */
@@ -134,7 +145,7 @@ export async function projectByKeys(ctx: AppContext, keys: string[]): Promise<{ 
   return null;
 }
 
-async function pipelineStages(db: Db, projectId: string) {
+export async function pipelineStages(db: Db, projectId: string) {
   const [pipeline] = await db
     .select()
     .from(pipelines)
@@ -146,12 +157,12 @@ async function pipelineStages(db: Db, projectId: string) {
   return { pipeline: defaultPipeline, stages: rows };
 }
 
-function stageFor<T extends { name: string; slug: string }>(rows: T[], wanted: { name: string; slug?: string }): T | undefined {
+export function stageFor<T extends { name: string; slug: string }>(rows: T[], wanted: { name: string; slug?: string }): T | undefined {
   const name = wanted.name.trim().toLowerCase();
   return rows.find((s) => s.name.trim().toLowerCase() === name) ?? (wanted.slug ? rows.find((s) => s.slug === wanted.slug) : undefined);
 }
 
-function formatBytes(n: number): string {
+export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
   if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
@@ -169,18 +180,13 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
   const refuse = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "refused", message });
   const warn = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "warning", message });
   const ok = (kind: CheckItem["kind"], message: string) => items.push({ kind, status: "ok", message });
-  const result: CheckResult = { ok: false, projectId: null, fullBundle: [], bytes: 0, alreadyHere: false, replacesPointer: false, items };
+  const result: CheckResult = { ok: false, projectId: null, projectMissing: false, fullBundle: [], bytes: 0, alreadyHere: false, replacesPointer: false, items };
 
   if (plan.refusal) refuse("card", plan.refusal);
   if (plan.format !== HANDOFF_FORMAT) {
     refuse("version", `Bento on ${here} reads moves in another format. Update Bento on ${plan.format > HANDOFF_FORMAT ? here : source}.`);
   }
-  const migrations = await migrationStatus(ctx.pool).then((m) => m.applied, () => 0);
-  if (migrations !== plan.migrations) {
-    refuse("version", `Bento's database differs between the two machines. Update Bento on ${migrations < plan.migrations ? here : source}.`);
-  } else if (plan.version && ctx.version && plan.version !== ctx.version) {
-    refuse("version", `Bento ${plan.version} on ${source} and ${ctx.version} on ${here}. Update the older one so both match.`);
-  }
+  await checkVersions(ctx, plan, source, here, refuse);
 
   const [existing] = await ctx.db.select().from(features).where(eq(features.id, plan.featureId)).limit(1);
   if (existing) {
@@ -193,7 +199,12 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
 
   const project = plan.repositories.length ? await projectByKeys(ctx, plan.repositories.map((r) => r.key)) : null;
   if (!project) {
-    refuse("project", plan.repositories.length ? `The project is not on ${here} yet. Start a session there once, which puts it there.` : "The card has no repository to move.");
+    if (plan.repositories.length) {
+      result.projectMissing = true;
+      warn("project", `The project is not on ${here} yet, so it is cloned there first.`);
+    } else {
+      refuse("project", "The card has no repository to move.");
+    }
   } else {
     result.projectId = project.projectId;
     ok("project", `The project is on ${here}.`);
@@ -215,7 +226,11 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
       if (there && there !== repo.head && !ownPointer && !((await hasCommit(row.localPath, repo.head)) && (await isAncestor(row.localPath, there, repo.head)))) {
         refuse("branch", `${row.name} on ${here} has a branch named ${repo.branch} with other commits. Rename or delete it there, then try again.`);
       }
-      if (repo.dirtyFiles > 0) ok("branch", `${repo.dirtyFiles} uncommitted ${repo.dirtyFiles === 1 ? "file" : "files"} in ${row.name} travel as they are.`);
+      if (repo.dirtyFiles > 0) ok("branch", repo.dirtyFiles === 1
+        ? `1 uncommitted file in ${row.name} travels as it is.`
+        : `${repo.dirtyFiles} uncommitted files in ${row.name} travel as they are.`);
+      const ignored = ignoredSentence(repo.ignored, source);
+      if (ignored) warn("branch", ignored);
     }
     const pipeline = await pipelineStages(ctx.db, project.projectId);
     const missing = plan.stages.filter((name) => !pipeline || !stageFor(pipeline.stages, { name }));
@@ -225,38 +240,57 @@ export async function checkHandoff(ctx: AppContext, input: CheckInput): Promise<
   }
 
   const agent = plan.agent;
-  if (agent && agent.cli !== "fake") {
-    const cli = agentCli.safeParse(agent.cli);
-    const guidance = modelGuidanceFor(agent.cli);
-    if (!cli.success || !guidance) {
-      refuse("agent", `${agent.cli} is not a harness ${here} knows.`);
-    } else {
-      const found = await toolAvailability(ctx, ctx.drivers.default, [guidance.binary]);
-      const login = await localLoginStatus(cli.data, os.homedir()).catch(() => null);
-      if (found && found[guidance.binary] === false) refuse("agent", `${guidance.label} is not installed on ${here}. Install it there, sign in, then try again.`);
-      else if (!login?.signedIn) refuse("agent", `${guidance.label} is not signed in on ${here}. Sign in there, then try again.`);
-      else ok("agent", `${guidance.label} is installed and signed in on ${here}.`);
-    }
-  }
+  if (agent) await checkAgent(ctx, agent.cli, here, { refuse, ok });
   if (agent) {
     const record = plan.sessionRecord && takesSessionRecords(ctx, agent.cli);
     if (record) ok("session", "The agent's own session moves too, so it remembers the conversation.");
     else warn("session", `The agent starts a new session on ${here}, given the conversation so far.`);
   }
-  const servers = new Set((await ctx.db.select({ name: mcpServers.name }).from(mcpServers)).map((s) => s.name));
-  const lacking = plan.mcpServers.filter((name) => !servers.has(name));
-  if (lacking.length) warn("mcp", `${lacking.join(", ")} ${lacking.length === 1 ? "is" : "are"} not set up on ${here}, so the agent works without ${lacking.length === 1 ? "it" : "them"}.`);
-
-  const free = await readHostFree(ctx.env.BENTO_DATA_DIR).catch(() => null);
-  if (free !== null && free < result.bytes * 3 + 256 * 1024 * 1024) {
-    refuse("disk", `Only ${formatBytes(free)} is free on ${here}, too little for ${formatBytes(result.bytes)} of work. Free some space, then try again.`);
-  }
+  await checkMcp(ctx, plan.mcpServers, here, warn);
+  await checkDisk(ctx, result.bytes, here, refuse);
 
   result.ok = !items.some((i) => i.status === "refused");
   return result;
 }
 
-function takesSessionRecords(ctx: AppContext, cli: string): boolean {
+type Say = (kind: CheckItem["kind"], message: string) => void;
+
+export async function checkVersions(ctx: AppContext, plan: { migrations: number; version: string | null }, source: string, here: string, refuse: Say): Promise<void> {
+  const migrations = await migrationStatus(ctx.pool).then((m) => m.applied, () => 0);
+  if (migrations !== plan.migrations) {
+    refuse("version", `Bento's database differs between the two machines. Update Bento on ${migrations < plan.migrations ? here : source}.`);
+  } else if (plan.version && ctx.version && plan.version !== ctx.version) {
+    refuse("version", `Bento ${plan.version} on ${source} and ${ctx.version} on ${here}. Update the older one so both match.`);
+  }
+}
+
+/** Whether this machine can run the harness: installed, and signed in. */
+export async function checkAgent(ctx: AppContext, harness: string, here: string, say: { refuse: Say; ok: Say }): Promise<void> {
+  if (harness === "fake") return;
+  const cli = agentCli.safeParse(harness);
+  const guidance = modelGuidanceFor(harness);
+  if (!cli.success || !guidance) return say.refuse("agent", `${harness} is not a harness ${here} knows.`);
+  const found = await toolAvailability(ctx, ctx.drivers.default, [guidance.binary]);
+  const login = await localLoginStatus(cli.data, os.homedir()).catch(() => null);
+  if (found && found[guidance.binary] === false) say.refuse("agent", `${guidance.label} is not installed on ${here}. Install it there, sign in, then try again.`);
+  else if (!login?.signedIn) say.refuse("agent", `${guidance.label} is not signed in on ${here}. Sign in there, then try again.`);
+  else say.ok("agent", `${guidance.label} is installed and signed in on ${here}.`);
+}
+
+export async function checkMcp(ctx: AppContext, names: string[], here: string, warn: Say): Promise<void> {
+  const servers = new Set((await ctx.db.select({ name: mcpServers.name }).from(mcpServers)).map((s) => s.name));
+  const lacking = names.filter((name) => !servers.has(name));
+  if (lacking.length) warn("mcp", `${lacking.join(", ")} ${lacking.length === 1 ? "is" : "are"} not set up on ${here}, so the agent works without ${lacking.length === 1 ? "it" : "them"}.`);
+}
+
+export async function checkDisk(ctx: AppContext, bytes: number, here: string, refuse: Say): Promise<void> {
+  const free = await readHostFree(ctx.env.BENTO_DATA_DIR).catch(() => null);
+  if (free !== null && free < bytes * 3 + 256 * 1024 * 1024) {
+    refuse("disk", `Only ${formatBytes(free)} is free on ${here}, too little for ${formatBytes(bytes)} of work. Free some space, then try again.`);
+  }
+}
+
+export function takesSessionRecords(ctx: AppContext, cli: string): boolean {
   return sessionFile(ctx, cli, "probe", "/") !== null;
 }
 
@@ -278,50 +312,112 @@ export interface Staged {
 
 /** Reads and checks the whole archive before anything here changes. */
 export async function readArchive(body: ReadableStream<Uint8Array>): Promise<Staged> {
+  const read = await readAnyArchive(body);
+  if (read.kind !== "card") {
+    await rm(read.staged.dir, { recursive: true, force: true });
+    throw new HandoffRefused("This archive holds a workstream, not a card.");
+  }
+  return read.staged;
+}
+
+export interface StagedWorkstream {
+  manifest: WorkstreamManifest;
+  rows: WorkstreamRows;
+  dir: string;
+  bundles: Map<string, string>;
+  artifacts: Map<string, Buffer>;
+  sessions: Map<string, Buffer>;
+  files: Map<string, Buffer>;
+}
+
+export type StagedArchive = { kind: "card"; staged: Staged } | { kind: "workstream"; staged: StagedWorkstream };
+
+/** A card's archive or a workstream's, by the manifest's format, read and checked whole before anything here changes. */
+export async function readAnyArchive(body: ReadableStream<Uint8Array>): Promise<StagedArchive> {
   const reader = new ArchiveReader(body);
   const dir = await mkdtemp(path.join(os.tmpdir(), "bento-handoff-in-"));
   try {
     await reader.magic();
     const first = await reader.header();
     if (first.name !== "manifest") throw new HandoffRefused("The archive does not start with its manifest.");
-    const manifest = parseJsonEntry(manifestSchema, await reader.bytes(first.size), "manifest");
-    const second = await reader.header();
-    if (second.name !== "rows") throw new HandoffRefused("The archive's rows are missing.");
-    const rows = parseJsonEntry(rowsSchema, await reader.bytes(second.size), "rows");
-    validateArchive(manifest, rows);
-
-    const wantedRepos = new Set(manifest.repositories.map((r) => r.name));
-    const wantedArtifacts = new Set(manifest.artifacts);
-    const wantedSessions = new Set(manifest.sessions.map((s) => s.sessionId));
-    const staged: Staged = { manifest, rows, dir, bundles: new Map(), artifacts: new Map(), sessions: new Map() };
-    for (let i = 0; ; i++) {
-      if (i > LIMITS.entries) throw new HandoffRefused("The archive has too many entries.");
+    const manifestBytes = await reader.bytes(first.size);
+    const format = parseJsonEntry(z.object({ format: z.number().int() }).passthrough(), manifestBytes, "manifest").format;
+    const second = async () => {
       const header = await reader.header();
-      if (header.name === "end") break;
-      if (header.name === "manifest" || header.name === "rows") throw new HandoffRefused("The archive repeats its manifest or rows.");
-      if (header.name === "bundle") {
-        if (!wantedRepos.has(header.repository) || staged.bundles.has(header.repository)) throw new HandoffRefused("The archive has a repository its manifest does not list.");
-        const file = path.join(dir, `${staged.bundles.size}.bundle`);
-        await reader.toFile(header.size, file);
-        staged.bundles.set(header.repository, file);
-      } else if (header.name === "artifact") {
-        if (!wantedArtifacts.has(header.id) || staged.artifacts.has(header.id)) throw new HandoffRefused("The archive has an artifact its manifest does not list.");
-        staged.artifacts.set(header.id, await reader.bytes(header.size));
-      } else if (header.name === "session") {
-        if (!wantedSessions.has(header.sessionId) || staged.sessions.has(header.sessionId)) throw new HandoffRefused("The archive has a session its manifest does not list.");
-        staged.sessions.set(header.sessionId, await reader.bytes(header.size));
+      if (header.name !== "rows") throw new HandoffRefused("The archive's rows are missing.");
+      return reader.bytes(header.size);
+    };
+    if (format === WORKSTREAM_FORMAT) {
+      const manifest = parseJsonEntry(workstreamManifestSchema, manifestBytes, "manifest");
+      const rows = parseJsonEntry(workstreamRowsSchema, await second(), "rows");
+      validateWorkstream(manifest, rows);
+      const entries = await readEntries(reader, dir, {
+        repos: manifest.repositories.map((r) => r.name),
+        artifacts: manifest.artifacts,
+        sessions: manifest.sessions.map((s) => s.sessionId),
+        files: manifest.files.map((f) => f.id),
+      });
+      for (const file of manifest.files) {
+        if (entries.files.get(file.id)!.byteLength !== file.size) throw new HandoffRefused("A project file's size does not match the manifest.");
       }
+      return { kind: "workstream", staged: { manifest, rows, dir, ...entries } };
     }
-    await reader.finish();
-    if (staged.bundles.size !== wantedRepos.size) throw new HandoffRefused("A repository the manifest lists is missing from the archive.");
-    if (staged.artifacts.size !== wantedArtifacts.size) throw new HandoffRefused("An artifact the manifest lists is missing from the archive.");
-    if (staged.sessions.size !== wantedSessions.size) throw new HandoffRefused("A session the manifest lists is missing from the archive.");
-    return staged;
+    if (format !== HANDOFF_FORMAT) throw new HandoffRefused("This archive is in a format this machine does not read. Update Bento here.");
+    const manifest = parseJsonEntry(manifestSchema, manifestBytes, "manifest");
+    const rows = parseJsonEntry(rowsSchema, await second(), "rows");
+    validateArchive(manifest, rows);
+    const entries = await readEntries(reader, dir, {
+      repos: manifest.repositories.map((r) => r.name),
+      artifacts: manifest.artifacts,
+      sessions: manifest.sessions.map((s) => s.sessionId),
+      files: [],
+    });
+    return { kind: "card", staged: { manifest, rows, dir, bundles: entries.bundles, artifacts: entries.artifacts, sessions: entries.sessions } };
   } catch (err) {
     await reader.cancel();
     await rm(dir, { recursive: true, force: true });
     throw err;
   }
+}
+
+/** Every entry after the rows, each one the manifest names and each exactly once, up to `end`. */
+async function readEntries(
+  reader: ArchiveReader,
+  dir: string,
+  wanted: { repos: string[]; artifacts: string[]; sessions: string[]; files: string[] },
+): Promise<Pick<StagedWorkstream, "bundles" | "artifacts" | "sessions" | "files">> {
+  const repos = new Set(wanted.repos);
+  const artifacts = new Set(wanted.artifacts);
+  const sessions = new Set(wanted.sessions);
+  const files = new Set(wanted.files);
+  const out = { bundles: new Map<string, string>(), artifacts: new Map<string, Buffer>(), sessions: new Map<string, Buffer>(), files: new Map<string, Buffer>() };
+  for (let i = 0; ; i++) {
+    if (i > LIMITS.entries) throw new HandoffRefused("The archive has too many entries.");
+    const header = await reader.header();
+    if (header.name === "end") break;
+    if (header.name === "manifest" || header.name === "rows") throw new HandoffRefused("The archive repeats its manifest or rows.");
+    if (header.name === "bundle") {
+      if (!repos.has(header.repository) || out.bundles.has(header.repository)) throw new HandoffRefused("The archive has a repository its manifest does not list.");
+      const file = path.join(dir, `${out.bundles.size}.bundle`);
+      await reader.toFile(header.size, file);
+      out.bundles.set(header.repository, file);
+    } else if (header.name === "artifact") {
+      if (!artifacts.has(header.id) || out.artifacts.has(header.id)) throw new HandoffRefused("The archive has an artifact its manifest does not list.");
+      out.artifacts.set(header.id, await reader.bytes(header.size));
+    } else if (header.name === "session") {
+      if (!sessions.has(header.sessionId) || out.sessions.has(header.sessionId)) throw new HandoffRefused("The archive has a session its manifest does not list.");
+      out.sessions.set(header.sessionId, await reader.bytes(header.size));
+    } else if (header.name === "file") {
+      if (!files.has(header.id) || out.files.has(header.id)) throw new HandoffRefused("The archive has a project file its manifest does not list.");
+      out.files.set(header.id, await reader.bytes(header.size));
+    }
+  }
+  await reader.finish();
+  if (out.bundles.size !== repos.size) throw new HandoffRefused("A repository the manifest lists is missing from the archive.");
+  if (out.artifacts.size !== artifacts.size) throw new HandoffRefused("An artifact the manifest lists is missing from the archive.");
+  if (out.sessions.size !== sessions.size) throw new HandoffRefused("A session the manifest lists is missing from the archive.");
+  if (out.files.size !== files.size) throw new HandoffRefused("A project file the manifest lists is missing from the archive.");
+  return out;
 }
 
 /**
@@ -333,13 +429,13 @@ export async function readArchive(body: ReadableStream<Uint8Array>): Promise<Sta
 export async function importHandoff(ctx: AppContext, body: ReadableStream<Uint8Array>): Promise<ImportResult> {
   const staged = await readArchive(body);
   try {
-    return await apply(ctx, staged);
+    return await applyCard(ctx, staged);
   } finally {
     await rm(staged.dir, { recursive: true, force: true });
   }
 }
 
-async function apply(ctx: AppContext, staged: Staged): Promise<ImportResult> {
+export async function applyCard(ctx: AppContext, staged: Staged): Promise<ImportResult> {
   const { manifest, rows } = staged;
   const migrations = await migrationStatus(ctx.pool).then((m) => m.applied, () => 0);
   if (migrations !== manifest.source.migrations) {
@@ -368,7 +464,13 @@ async function apply(ctx: AppContext, staged: Staged): Promise<ImportResult> {
 
   const undo: (() => Promise<void>)[] = [];
   try {
+    // What git ignores never left this machine, so it outlives the pointer's worktree.
+    const kept = new Map<string, { keep: string; moved: string[] }>();
     if (existing) {
+      for (const { row } of repoRows) {
+        const keep = `${ctx.worktrees.workspacePath(existing.id)}.kept-${manifest.handoffId}-${row.name}`;
+        kept.set(row.name, { keep, moved: await setAsideIgnored(ctx.worktrees.worktreePath(existing.id, row.name), keep) });
+      }
       // The pointer's worktree is the card as it left; the archive is newer.
       await ctx.worktrees.removeWorkspace(repoRows.map(({ row }) => ({ name: row.name, localPath: row.localPath })), existing.id);
     }
@@ -396,7 +498,10 @@ async function apply(ctx: AppContext, staged: Staged): Promise<ImportResult> {
         branch,
       );
       for (const { spec, row } of repoRows) {
-        await restoreWork(prepared.find((p) => p.name === row.name)!.worktreePath, spec.work);
+        const worktree = prepared.find((p) => p.name === row.name)!.worktreePath;
+        await restoreWork(worktree, spec.work);
+        const aside = kept.get(row.name);
+        if (aside) await putBackIgnored(worktree, aside.keep, aside.moved);
         await dropHandoffRef(row.localPath, manifest.handoffId);
       }
     }
@@ -453,7 +558,7 @@ async function apply(ctx: AppContext, staged: Staged): Promise<ImportResult> {
 }
 
 /** Everything hanging off a pointer card, before the card that came back is written in its place. */
-async function clearCard(db: Db, featureId: string): Promise<void> {
+export async function clearCard(db: Db, featureId: string): Promise<void> {
   await db.delete(featureMessages).where(eq(featureMessages.featureId, featureId));
   await db.delete(runArtifacts).where(eq(runArtifacts.featureId, featureId));
   await db.delete(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, featureId));
@@ -481,35 +586,9 @@ async function writeRows(
   },
 ): Promise<void> {
   const { manifest, rows } = staged;
-  const stage = (id: string) => map.stageMap.get(id)!;
-  const stageOrNull = (id: string | null) => (id ? stage(id) : null);
-  // Each server has its own user ids; local mode has the one.
-  const person = (id: string | null) => (id ? ctx.userId : null);
+  const stageOrNull = (id: string | null) => (id ? map.stageMap.get(id)! : null);
 
-  const profileMap = new Map<string, string>();
-  for (const p of manifest.profiles) {
-    const cli = agentCli.safeParse(p.cli);
-    if (!cli.success) throw new HandoffRefused(`${p.cli} is not a harness this machine knows.`, "AGENT_MISSING");
-    const found = (await db.select().from(agentProfiles).where(eq(agentProfiles.name, p.name))).find((r) => r.cli === cli.data);
-    if (found) {
-      profileMap.set(p.id, found.id);
-      continue;
-    }
-    const [made] = await db
-      .insert(agentProfiles)
-      .values({
-        ownerId: ctx.userId,
-        organizationId: map.organizationId,
-        name: p.name,
-        cli: cli.data,
-        model: p.model,
-        skill: p.skill,
-        permissionPreset: p.permissionPreset,
-        extraArgs: p.extraArgs,
-      })
-      .returning({ id: agentProfiles.id });
-    profileMap.set(p.id, made!.id);
-  }
+  const profileMap = await mapProfiles(ctx, db, manifest.profiles, map.organizationId);
 
   const f = rows.feature;
   let parentId: string | null = null;
@@ -541,7 +620,51 @@ async function writeRows(
   };
   if (map.existing) await db.update(features).set(card).where(eq(features.id, f.id));
   else await db.insert(features).values({ id: f.id, ...card });
+  await writeCardHistory(ctx, db, rows, { stageMap: map.stageMap, profileMap, placed: map.placed, organizationId: map.organizationId, repoIds: map.repoIds });
+}
 
+/** Agents by name and harness: this machine's own when it has one, else made from the archive's. */
+export async function mapProfiles(ctx: AppContext, db: Db, profiles: Manifest["profiles"], organizationId: string | null): Promise<Map<string, string>> {
+  const profileMap = new Map<string, string>();
+  for (const p of profiles) {
+    const cli = agentCli.safeParse(p.cli);
+    if (!cli.success) throw new HandoffRefused(`${p.cli} is not a harness this machine knows.`, "AGENT_MISSING");
+    const found = (await db.select().from(agentProfiles).where(eq(agentProfiles.name, p.name))).find((r) => r.cli === cli.data);
+    if (found) {
+      profileMap.set(p.id, found.id);
+      continue;
+    }
+    const [made] = await db
+      .insert(agentProfiles)
+      .values({
+        ownerId: ctx.userId,
+        organizationId,
+        name: p.name,
+        cli: cli.data,
+        model: p.model,
+        skill: p.skill,
+        permissionPreset: p.permissionPreset,
+        extraArgs: p.extraArgs,
+      })
+      .returning({ id: agentProfiles.id });
+    profileMap.set(p.id, made!.id);
+  }
+  return profileMap;
+}
+
+/** A card's runs and everything hanging off it, after the card's own row is written. */
+export async function writeCardHistory(
+  ctx: AppContext,
+  db: Db,
+  rows: Omit<HandoffRows, "feature" | "messages"> & { feature: { id: string }; messages: (HandoffRows["messages"][number] & { sourceFeatureId?: string | null })[] },
+  map: { stageMap: Map<string, string>; profileMap: Map<string, string>; placed: Set<string>; organizationId: string | null; repoIds: Map<string, string> },
+): Promise<void> {
+  const f = rows.feature;
+  const profileMap = map.profileMap;
+  const stage = (id: string) => map.stageMap.get(id)!;
+  const stageOrNull = (id: string | null) => (id ? stage(id) : null);
+  // Each server has its own user ids; local mode has the one.
+  const person = (id: string | null) => (id ? ctx.userId : null);
   if (rows.runs.length) {
     await db.insert(agentRuns).values(
       rows.runs.map((r) => ({
@@ -591,6 +714,7 @@ async function writeRows(
         source: m.source,
         status: m.status,
         runId: m.runId,
+        sourceFeatureId: m.sourceFeatureId ?? null,
         createdAt: date(m.createdAt),
         sentAt: maybeDate(m.sentAt),
         deliveredAt: maybeDate(m.deliveredAt),

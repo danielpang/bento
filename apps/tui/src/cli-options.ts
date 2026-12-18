@@ -16,7 +16,9 @@ export interface CliOptions {
   mode: Mode;
   server?: string;
   sandbox: "docker" | "local-process";
-  /** Database URL for local mode. Absent means "manage one with Docker". */
+  /** False when --sandbox was left out, so `serve` may pick for a machine with no Docker. */
+  sandboxChosen?: boolean;
+  /** Database URL for local mode. Absent means bento manages one itself. */
   db?: string;
   dataDir: string;
   port: number;
@@ -139,10 +141,12 @@ Options
   --run-agents <host>  Which machine runs agents: local or server.
                        Defaults to local without --server, server with it.
   --sandbox <driver>   How local agents are isolated: docker (default) or
-                       local-process. local-process gives agents no isolation,
-                       so use it only for development.
+                       local-process. local-process gives agents no isolation.
+                       bento serve picks local-process by itself on a machine
+                       with no Docker, and says so.
   --db <url>           Postgres for local data. Without this, bento manages its
-                       own Postgres container.
+                       own Postgres: a container, or for bento serve on a
+                       machine with no Docker, one it runs from the data folder.
   --data-dir <path>    Where worktrees and state live (default ~/.bento)
   --port <number>      Port for the local server (default: any free port, or
                        ${REMOTE_DEFAULT_PORT} with --remote)
@@ -348,6 +352,7 @@ export function parseCliOptions(argv: string[]): CliOptions {
     mode: command === "runner" ? "runner" : mode,
     ...(server ? { server } : {}),
     sandbox,
+    sandboxChosen: values.sandbox !== undefined,
     ...(values.db ? { db: values.db } : {}),
     dataDir: values["data-dir"] ?? path.join(os.homedir(), ".bento"),
     port,

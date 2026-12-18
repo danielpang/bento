@@ -98,6 +98,12 @@ pub struct ChatSession {
     pub run: Option<ChatRun>,
     #[serde(default)]
     pub last_activity_at: Option<String>,
+    /// The machine it moved to: this row is a pointer, and the work goes on there.
+    #[serde(default)]
+    pub moved_to: Option<String>,
+    /// On its way to another machine.
+    #[serde(default)]
+    pub moving: bool,
 }
 
 /// A link a person gave the project as reference.

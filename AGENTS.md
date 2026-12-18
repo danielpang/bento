@@ -1679,6 +1679,17 @@ authenticates on its own; a new route is guarded by default, and a new
 exemption needs that same reason. The folder picker is closed with
 remote access on, because a tunnel makes every request look local.
 
+A machine needs no Docker: `bento serve` on a machine where Docker does not
+answer runs the bundled Postgres from the data directory
+(`ensureEmbeddedPostgres`, the Mac sidecar's) and, when `--sandbox` was not
+given, the local process driver, and says so (`servePlan` in
+`apps/tui/src/embedded.ts`). A cluster it once made there stays the database
+when Docker appears later. The interactive TUI still asks for Docker.
+
+A local server names itself by the port it bound (`BETTER_AUTH_URL`, unless
+one was given), because a coordinator's thread commands and the model proxy
+are called at that address, and `bento serve --port` once left it at 4400.
+
 Two refusals at boot back this up: remote access in multi mode (which
 has real sign in), and a local server bound off loopback without
 remote access. `BENTO_PUBLISHED_TO_LOOPBACK` is for a container whose
@@ -1752,9 +1763,22 @@ up (`.../handoff/keep`, which never takes back a lock that lapsed). Complete
 matches on the handoff id and, under the row lock, refuses a card that was
 cancelled or that took a run or a message since the lock was last renewed
 (`HANDOFF_STALE`): the app then removes the copy it just made and the card
-stays where it was. A cancel is the same unlock. The source keeps the old worktree for
+stays where it was. A cancel is the same unlock. The app journals a move before
+it starts (`pending-moves.json`, `handoff::resume`): one it never saw finish is
+settled when both machines answer again, by asking the destination whether the
+move arrived (`POST /api/handoff/arrived`) and then completing or cancelling on
+the source. Never complete on the source without that answer: a pointer to a
+card that did not arrive is the card lost. Deleting a card in flight is refused
+(`CARD_MOVING`); deleting a pointer is not. The source keeps the old worktree for
 `MOVED_WORKSPACE_KEEP_MS` (five days, `reapMovedCardWorkspaces` at boot and
 nightly) in case someone needs it.
+
+A destination without the project does not refuse: its check answers
+`projectMissing`, and the app clones the project there (`clone_project` in
+`handoff.rs`, which is `placement::put_on`, the composer's own path) before
+the source locks anything, then asks the check again for the histories to send whole. A clone that fails ends the move with
+nothing sent. The sheet shows only refusals under the machine list; the notes a
+check also returns are for the log and the tests.
 
 The archive (`handoff/archive.ts`) is one stream of a header line and its
 bytes per entry. It carries the card's rows with their ids unchanged
@@ -1766,8 +1790,10 @@ one by one so a new credential column cannot ride along. Uncommitted and
 untracked files travel as a commit built through a temporary index on
 `refs/bento/handoff/<id>`, never on the branch, and are put back with
 `read-tree` so they arrive uncommitted (`handoff/repo-work.ts`); the ref
-is dropped on both sides. A bundle is cut from the branch's base unless the
-check found the destination lacks it.
+is dropped on both sides. Files git ignores stay behind on purpose (a `.env`
+is a key), and the plan names a few (`ignoredNames`) so the check can say so.
+A bundle is cut from the branch's base unless the check found the destination
+lacks it.
 
 The import treats the archive as hostile: every entry is a zod schema with
 size limits, every row must belong to the one card in the manifest, a
@@ -1783,10 +1809,36 @@ on the host (`SessionRecovery.hostLogPath`, Claude Code today) and both
 sides run the local process driver; the file is placed verbatim, which the
 real CLI resumes from another directory. Anywhere else the run's session id
 is cleared, and the next run starts fresh with the stage's prompt and the
-transcript's tail, the way a lost session already does. Coordinator cards,
-threads, swarms and cards on a runner or a hosted sandbox are refused for
-now. The test is `handoff.e2e.test.ts`, two servers with their own
-databases and data directories.
+transcript's tail, the way a lost session already does. A coordinator card
+or a thread is refused as a card (it moves only with its workstream), and
+so are swarms and cards on a runner or a hosted sandbox. The test is
+`handoff.e2e.test.ts`, two servers with their own databases and data
+directories.
+
+A workstream moves the same way, as one archive of format 2
+(`handoff/workstream-export.ts`, `handoff/workstream-import.ts`, routes
+under `/api/projects/:id/chat/sessions/:sessionId/handoff`): the chat's
+`project_sessions` row, its coordinator card and every thread, locked
+together in id order, with one bundle per repository holding each
+card's branch and its work ref (`refs/bento/workstream/<handoff>/<card>`).
+A card archive is still format 1, and a server refuses a format it does
+not know. Rows keep their ids, run events are exported in id order, and
+`coordinator_told` is remapped by run and sequence, so the coordinator
+is never told again about a thread it heard from. The project's goal,
+instructions and memory fill only what the destination left empty, and
+files are copied by name, never over one already there: the destination's
+project is the person's, and a move must not rewrite it. The session's
+`session_since` and summary travel as they are; when the session file
+cannot, the CLI session id is cleared, so the next run starts fresh with
+the chat's tail and the summary if it is not owed. The source keeps
+pointers (`project_sessions.moved_to`, `features.moved_to` on every
+card), and `listThreads`, `projectUsage`, `tellCoordinator` and the
+project tools leave a moved workstream alone. A complete that finds the
+workstream used since the lock (a new thread, a run, a message) is
+`HANDOFF_STALE`, and the app asks the destination to discard its copy
+(`POST /api/handoff/discard`), which turns it into pointers back unless it
+was used after it arrived (`arrived_at`). The test is
+`handoff-workstream.e2e.test.ts`.
 
 ## Only large features go behind beta features
 

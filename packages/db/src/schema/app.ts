@@ -285,6 +285,13 @@ export const projectSessions = pgTable(
     /** What the coordinator's session wrote for the one that replaces it. */
     summary: text("summary"),
     summaryAt: timestamp("summary_at", { withTimezone: true }),
+    /** The machine it moved to, as the app named it. Set: this chat and its cards are pointers. */
+    movedTo: text("moved_to"),
+    movedAt: timestamp("moved_at", { withTimezone: true }),
+    /** The move this chat last took part in, leaving or arriving. */
+    handoffId: uuid("handoff_id"),
+    /** When it arrived from another machine. */
+    arrivedAt: timestamp("arrived_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("project_sessions_feature_idx").on(t.featureId), index("project_sessions_project_idx").on(t.projectId)],

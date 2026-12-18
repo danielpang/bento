@@ -45,6 +45,43 @@ pub struct HandoffPlan {
     pub turns: u64,
     #[serde(default)]
     pub repositories: Vec<PlanRepository>,
+    /// "workstream" for a project chat with its threads; absent for a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The first of the workstream's cards whose agent is mid turn, by its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<PlanThread>,
+    /// Whatever else the source said, sent back to the destination unread.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
+}
+
+impl HandoffPlan {
+    pub fn is_workstream(&self) -> bool {
+        self.kind.as_deref() == Some("workstream")
+    }
+}
+
+/// One of a workstream's threads, as its plan lists it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanThread {
+    pub feature_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub finished: bool,
+    #[serde(default)]
+    pub working: bool,
+    #[serde(default)]
+    pub agent: Option<PlanAgent>,
+    #[serde(default)]
+    pub carries_branch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -74,6 +111,8 @@ pub struct PlanRepository {
     pub bundle_bytes: u64,
     pub full_bundle_bytes: u64,
     pub dirty_files: u64,
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -98,6 +137,9 @@ pub struct HandoffCheck {
     pub ok: bool,
     #[serde(default)]
     pub project_id: Option<String>,
+    /// The destination lacks the project, which is cloned there before anything is sent.
+    #[serde(default)]
+    pub project_missing: bool,
     /// Repositories whose whole history must travel, because the destination lacks the base.
     #[serde(default)]
     pub full_bundle: Vec<String>,
@@ -120,6 +162,28 @@ pub struct HandoffImported {
     pub already_here: bool,
     #[serde(default)]
     pub session_moved: bool,
+    /// A workstream's chat, by its id on the destination (the same as the source's).
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub threads: u64,
+}
+
+/// What moves: one card, or a workstream (a project chat with every thread it started).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandoffSubject {
+    Card(String),
+    /// The project's and the chat's ids, both on the source.
+    Workstream { project: String, session: String },
+}
+
+impl HandoffSubject {
+    fn path(&self) -> String {
+        match self {
+            HandoffSubject::Card(feature) => format!("/api/features/{}/handoff", encode(feature)),
+            HandoffSubject::Workstream { project, session } => format!("/api/projects/{}/chat/sessions/{}/handoff", encode(project), encode(session)),
+        }
+    }
 }
 
 /// One move: its id names the lock on the source and makes a second import a no-op.
@@ -138,6 +202,28 @@ struct Handover<'a> {
     handoff_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     destination: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Discard<'a> {
+    kind: &'static str,
+    session_id: &'a str,
+    handoff_id: &'a str,
+    source: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrived<'a> {
+    kind: &'static str,
+    id: &'a str,
+    handoff_id: &'a str,
+}
+
+#[derive(Deserialize)]
+struct ArrivedAnswer {
+    arrived: bool,
 }
 
 #[derive(Serialize)]
@@ -173,8 +259,8 @@ pub fn new_handoff_id() -> String {
 }
 
 impl Client {
-    pub fn handoff_plan(&self, feature_id: &str) -> Result<HandoffPlan> {
-        self.get(&format!("/api/features/{}/handoff", encode(feature_id)))
+    pub fn handoff_plan(&self, subject: &HandoffSubject) -> Result<HandoffPlan> {
+        self.get(&subject.path())
     }
 
     /// `source` and `destination` are the machines as the person knows them, for the answer's sentences.
@@ -182,35 +268,50 @@ impl Client {
         self.post("/api/handoff/check", Some(&CheckBody { plan, source, destination }))
     }
 
-    pub fn complete_handoff(&self, feature_id: &str, handoff_id: &str, destination: &str) -> Result<serde_json::Value> {
-        self.post(&format!("/api/features/{}/handoff/complete", encode(feature_id)), Some(&Handover { handoff_id, destination: Some(destination) }))
+    pub fn complete_handoff(&self, subject: &HandoffSubject, handoff_id: &str, destination: &str) -> Result<serde_json::Value> {
+        self.post(&format!("{}/complete", subject.path()), Some(&Handover { handoff_id, destination: Some(destination) }))
     }
 
-    /// Keeps the source's lock while the destination is still setting the card up.
-    pub fn keep_handoff(&self, feature_id: &str, handoff_id: &str) -> Result<serde_json::Value> {
-        self.post(&format!("/api/features/{}/handoff/keep", encode(feature_id)), Some(&Handover { handoff_id, destination: None }))
+    /// Keeps the source's lock while the destination is still setting the move up.
+    pub fn keep_handoff(&self, subject: &HandoffSubject, handoff_id: &str) -> Result<serde_json::Value> {
+        self.post(&format!("{}/keep", subject.path()), Some(&Handover { handoff_id, destination: None }))
     }
 
-    pub fn cancel_handoff(&self, feature_id: &str, handoff_id: &str) -> Result<serde_json::Value> {
-        self.post(&format!("/api/features/{}/handoff/cancel", encode(feature_id)), Some(&Handover { handoff_id, destination: None }))
+    pub fn cancel_handoff(&self, subject: &HandoffSubject, handoff_id: &str) -> Result<serde_json::Value> {
+        self.post(&format!("{}/cancel", subject.path()), Some(&Handover { handoff_id, destination: None }))
+    }
+
+    /// On the destination: whether the card or workstream is there under this move.
+    pub fn handoff_arrived(&self, subject: &HandoffSubject, handoff_id: &str) -> Result<bool> {
+        let (kind, id) = match subject {
+            HandoffSubject::Card(feature) => ("card", feature.as_str()),
+            HandoffSubject::Workstream { session, .. } => ("workstream", session.as_str()),
+        };
+        let answer: ArrivedAnswer = self.post("/api/handoff/arrived", Some(&Arrived { kind, id, handoff_id }))?;
+        Ok(answer.arrived)
+    }
+
+    /// On the destination: turns a workstream that just arrived into pointers back to `source`, unless it was used since.
+    pub fn discard_workstream(&self, session_id: &str, handoff_id: &str, source: &str) -> Result<serde_json::Value> {
+        self.post("/api/handoff/discard", Some(&Discard { kind: "workstream", session_id, handoff_id, source }))
     }
 }
 
-/// Streams `from`'s export of the card into `to`'s import. Nothing is held in
+/// Streams `from`'s export of the card or workstream into `to`'s import. Nothing is held in
 /// memory past one read. `cancel` stops it before the destination answers;
 /// the caller then cancels on the source. The source keeps the card until
 /// `complete_handoff`.
 pub fn relay_handoff(
     from: &Client,
     to: &Client,
-    feature_id: &str,
+    subject: &HandoffSubject,
     request: &HandoffRequest,
     mut progress: impl FnMut(RelayPhase),
     cancel: &AtomicBool,
 ) -> Result<HandoffImported> {
     progress(RelayPhase::Saving);
     let body = serde_json::to_string(request).map_err(|e| Error::Decode { message: e.to_string(), body: String::new() })?;
-    let export = slow(from, "POST", &format!("/api/features/{}/handoff/export", encode(feature_id)))
+    let export = slow(from, "POST", &format!("{}/export", subject.path()))
         .set("content-type", "application/json")
         .send_string(&body);
     let export = match export {
@@ -231,7 +332,7 @@ pub fn relay_handoff(
                 std::thread::sleep(Duration::from_millis(250));
                 waited += 1;
                 if waited.is_multiple_of(4 * 60) {
-                    let _ = from.keep_handoff(feature_id, &request.handoff_id);
+                    let _ = from.keep_handoff(subject, &request.handoff_id);
                 }
             }
         });
@@ -312,6 +413,21 @@ mod tests {
         .unwrap();
         assert_eq!(check.items[0].status, CheckStatus::Refused);
         assert_eq!(check.full_bundle, vec!["app"]);
+    }
+
+    #[test]
+    fn a_workstream_plan_goes_back_to_the_check_whole() {
+        let raw = r#"{"kind":"workstream","sessionId":"s","featureId":"f","title":"Ship it","refusal":null,"agentWorking":true,"workingThread":"Fix login","version":null,"migrations":91,"format":2,"agent":null,"profiles":[],"stages":[],"mcpServers":[],"sessionRecord":false,"threads":[{"featureId":"t","title":"Fix login","status":"active","finished":false,"working":true,"agent":null,"carriesBranch":true}],"context":{"goal":"abc","instructions":null,"memory":null,"links":0,"files":[]},"repositories":[{"name":"app","key":"github.com/acme/app","branch":"bento/c","head":"h","base":null,"bundleBytes":1,"fullBundleBytes":2,"dirtyFiles":0,"bases":["b"],"cards":[{"featureId":"t","branch":"bento/t","head":"h"}]}]}"#;
+        let plan: HandoffPlan = serde_json::from_str(raw).unwrap();
+        assert!(plan.is_workstream());
+        assert_eq!(plan.threads[0].title, "Fix login");
+        let back = serde_json::to_value(&plan).unwrap();
+        let sent: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for key in ["context", "kind", "sessionId", "workingThread", "threads"] {
+            assert_eq!(back[key], sent[key], "{key} goes back as it came");
+        }
+        assert_eq!(back["repositories"][0]["cards"], sent["repositories"][0]["cards"]);
+        assert_eq!(back["repositories"][0]["bases"], sent["repositories"][0]["bases"]);
     }
 
     #[test]

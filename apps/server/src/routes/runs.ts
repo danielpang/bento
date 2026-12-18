@@ -240,6 +240,8 @@ export function runRoutes(ctx: AppContext) {
         .where(eq(sandboxes.id, run.sandboxId ?? ""))
         .limit(1);
       const [feature] = await db(c, ctx).select().from(features).where(eq(features.id, run.featureId));
+      const moved = feature ? moveRefusal(feature) : null;
+      if (moved) return c.json(moved, 409);
       const externalId = sandbox?.externalId ?? (feature ? `bento-${feature.id}` : "");
       if (!externalId) return c.json({ error: "no sandbox to roll back" }, 409);
 

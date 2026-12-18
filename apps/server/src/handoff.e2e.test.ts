@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -50,6 +50,7 @@ async function makeServer(name: string, repo: string): Promise<Server> {
   const dataDir = await mkdtemp(path.join(tmpdir(), `bento-handoff-${name}-`));
   const env = loadEnv({
     BENTO_MODE: "local",
+    BENTO_BETA_FEATURES: "true",
     DATABASE_URL: url,
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
@@ -183,8 +184,11 @@ async function move(from: Server, to: Server, featureId: string): Promise<{ arch
   });
   assert.equal(exported.status, 200, "the export streams");
   const archive = Buffer.from(await exported.arrayBuffer());
+  const arrived = async () => (await json<{ arrived: boolean }>(await post(to, "/api/handoff/arrived", { kind: "card", id: featureId, handoffId }))).arrived;
+  assert.equal(await arrived(), false, "nothing arrived before the import");
   const imported = await to.app.request("/api/handoff/import", { method: "POST", body: archive });
   assert.equal(imported.status, 201, `the import lands: ${await imported.clone().text()}`);
+  assert.equal(await arrived(), true, "the destination says the move arrived");
   await json(await post(from, `/api/features/${featureId}/handoff/complete`, { handoffId, destination: to.name }));
   return { archive, handoffId };
 }
@@ -231,6 +235,11 @@ test("a card moves to another machine, works there, and comes back", { timeout: 
   await git("git", ["-C", worktreeA, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "work on a"]);
   await writeFile(path.join(worktreeA, "README.md"), "fixture\nchanged, not committed\n");
   await writeFile(path.join(worktreeA, "scratch.txt"), "untracked\n");
+  // And what git ignores, which is this machine's own.
+  await writeFile(path.join(a.repo, ".git", "info", "exclude"), "local.env\ndeps/\n");
+  await writeFile(path.join(worktreeA, "local.env"), "KEY=a\n");
+  await mkdir(path.join(worktreeA, "deps", "pkg"), { recursive: true });
+  await writeFile(path.join(worktreeA, "deps", "pkg", "index.js"), "installed on a\n");
   const [cardA] = await a.ctx.db.select().from(features).where(eq(features.id, card.id));
   const branch = cardA!.branchName!;
   const headA = await head(a.repo, branch);
@@ -289,6 +298,9 @@ test("a card moves to another machine, works there, and comes back", { timeout: 
   const worktreeBack = await worktreeOf(a, card.id);
   assert.deepEqual(await status(worktreeBack), statusB);
   assert.equal(await readFile(path.join(worktreeBack, "from-b.txt"), "utf8"), "untracked on b\n");
+  assert.equal(await readFile(path.join(worktreeBack, "local.env"), "utf8"), "KEY=a\n", "a's ignored files are still there when the card comes back");
+  assert.equal(await readFile(path.join(worktreeBack, "deps", "pkg", "index.js"), "utf8"), "installed on a\n");
+  assert.equal(await readFile(path.join(worktreeB, "local.env"), "utf8").catch(() => null), null, "and never went to b");
   const [back] = await a.ctx.db.select().from(features).where(eq(features.id, card.id));
   assert.equal(back!.movedTo, null, "a's pointer was replaced by the card");
   const [pointer] = await b.ctx.db.select().from(features).where(eq(features.id, card.id));
@@ -308,8 +320,24 @@ test("a failed import leaves the source usable once the move is cancelled", { ti
   const profile = await fakeProfile(a);
   await runToEnd(a, card.id, profile, "first");
 
+  const worktree = await worktreeOf(a, card.id);
+  await writeFile(path.join(worktree, ".gitignore"), "secret.env\n");
+  await writeFile(path.join(worktree, "secret.env"), "KEY=1\n");
+
   const plan = await json<Record<string, unknown>>(await a.app.request(`/api/features/${card.id}/handoff`));
-  const check = await json<{ fullBundle: string[] }>(await post(b, "/api/handoff/check", { plan }));
+  const check = await json<{ fullBundle: string[]; items: { status: string; message: string }[] }>(await post(b, "/api/handoff/check", { plan, source: "a" }));
+  assert.ok(
+    check.items.some((i) => i.status === "warning" && i.message === "Files git ignores (secret.env) stay on a."),
+    `the check names what stays behind: ${JSON.stringify(check.items)}`,
+  );
+
+  const elsewhere = { ...plan, repositories: (plan.repositories as { key: string }[]).map((r) => ({ ...r, key: "example.test/none/none" })) };
+  const missing = await json<{ ok: boolean; projectMissing: boolean; projectId: string | null }>(await post(b, "/api/handoff/check", { plan: elsewhere, source: "a" }));
+  assert.deepEqual(
+    { ok: missing.ok, projectMissing: missing.projectMissing, projectId: missing.projectId },
+    { ok: true, projectMissing: true, projectId: null },
+    "a machine without the project says to clone it first, and does not refuse",
+  );
   const handoffId = randomUUID();
   const exported = await post(a, `/api/features/${card.id}/handoff/export`, { handoffId, destination: "b", fullBundle: check.fullBundle });
   const archive = Buffer.from(await exported.arrayBuffer());
@@ -318,6 +346,12 @@ test("a failed import leaves the source usable once the move is cancelled", { ti
   const busy = await post(a, "/api/runs", { featureId: card.id, agentProfileId: profile, prompt: "now?" });
   assert.equal(busy.status, 409);
   assert.equal(((await busy.json()) as { code: string }).code, "CARD_MOVING");
+
+  const removed = await a.app.request(`/api/features/${card.id}`, { method: "DELETE" });
+  assert.equal(removed.status, 409, "a card in flight cannot be deleted");
+  assert.equal(((await removed.json()) as { code: string }).code, "CARD_MOVING");
+  const linked = await post(a, `/api/features/${card.id}/link-pr`, { prNumber: 7 });
+  assert.equal(linked.status, 409, "nor relinked");
 
   const cut = await b.app.request("/api/handoff/import", { method: "POST", body: archive.subarray(0, archive.length - 40) });
   assert.equal(cut.status, 400, "a cut archive is refused");

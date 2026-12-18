@@ -247,9 +247,23 @@ function runGit(
       if (code === 0 && !stopped) return resolve({ ok: true });
       if (stopped) return resolve({ ok: false, error: stopped });
       const words = said.slice(-6).join(" ");
-      resolve({ ok: false, error: words || `git clone exited with code ${code}.` });
+      resolve({ ok: false, error: cloneFailureWords(words) || `git clone exited with code ${code}.` });
     });
   });
+}
+
+/** Git's refusal in words a person can act on, when it is one of the common ones. */
+export function cloneFailureWords(said: string): string {
+  if (/could not read Username|Authentication failed|terminal prompts disabled|Permission denied \(publickey|Host key verification failed/i.test(said)) {
+    return "This machine has no git credentials that can read the repository. Check the address, then give the machine access: sign in with gh auth login, or add its SSH key to your git host.";
+  }
+  if (/Repository not found|repository '.*' not found|does not appear to be a git repository/i.test(said)) {
+    return "The repository was not found from this machine. Check the address, and that the machine's git account can see it.";
+  }
+  if (/Could not resolve host|unable to access|Connection (timed out|refused)|Network is unreachable/i.test(said)) {
+    return "This machine could not reach the repository's host. Check its network, then try again.";
+  }
+  return said;
 }
 
 async function exists(target: string): Promise<boolean> {
