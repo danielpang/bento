@@ -28,13 +28,13 @@ fn kind_words(kind: &str) -> &'static str {
 }
 
 /// The newest capture of each path.
-fn newest(list: &[RunArtifact]) -> Vec<&RunArtifact> {
+pub(crate) fn newest(list: &[RunArtifact]) -> Vec<&RunArtifact> {
     let mut seen = Vec::new();
     list.iter().filter(|a| !seen.contains(&a.path.as_str()) && { seen.push(a.path.as_str()); true }).collect()
 }
 
-fn artifact_row(a: &RunArtifact, t: &Tokens) -> El {
-    let id = a.id.clone();
+/// One artifact in a list: its kind, its name and the stage that made it. Every side panel lists them this way.
+pub(crate) fn artifact_row(a: &RunArtifact, t: &Tokens, on_press: impl Fn(&mut State, &mut rune::Tx) + 'static) -> El {
     row()
         .key(format!("drawer-artifact-{}", a.id))
         .w_full()
@@ -47,10 +47,11 @@ fn artifact_row(a: &RunArtifact, t: &Tokens) -> El {
         .role("button")
         .label(base_name(&a.path).to_owned())
         .focusable(true).pressable(t)
-        .on_press(move |s: &mut State| read(s, &id))
+        .on_press_tx(on_press)
         .child(row().w(KIND_W).h(20.0).radius(10.0).center().border(1.0, t.line).child(label(kind_words(&a.kind), 10.5, 500.0, t.dim)))
         .child(label(base_name(&a.path).to_owned(), 12.5, 450.0, t.text).truncate().grow(1.0).shrink())
-        .child(label(a.stage_name.clone(), 11.0, 400.0, t.faint).truncate().max_w(140.0))
+        // Every file of a session comes from the session, so naming it says nothing.
+        .children((a.stage_slug != "session").then(|| label(a.stage_name.clone(), 11.0, 400.0, t.faint).truncate().max_w(140.0)))
 }
 
 fn reader(s: &State, r: &Review, a: &RunArtifact, t: &Tokens, k: &Kit) -> El {
@@ -103,7 +104,8 @@ pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let total = shown.len();
     let mut rows = col().key("drawer-artifact-list").w_full().gap(1.0);
     for a in shown.iter().take(if r.all_artifacts { total } else { PREVIEW }) {
-        rows = rows.child(artifact_row(a, t));
+        let id = a.id.clone();
+        rows = rows.child(artifact_row(a, t, move |s: &mut State, _: &mut rune::Tx| read(s, &id)));
     }
     if total > PREVIEW {
         let words = if r.all_artifacts { "Show less".to_owned() } else { format!("Show all {total}") };

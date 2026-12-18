@@ -100,6 +100,23 @@ fn hand_off(s: &mut State, file: &MediaFile, bytes: &[u8]) {
     }
 }
 
+/// Shows an artifact from a list: an image over the window, a page or document in the browser's
+/// reader, anything else in its Mac app.
+pub fn show_artifact(s: &mut State, a: &bento_client::RunArtifact, tx: &mut Tx) {
+    let file = MediaFile { id: a.id.clone(), path: a.path.clone(), kind: a.kind.clone(), mime: a.mime.clone() };
+    if file.is_image() {
+        request(s, &file);
+        s.media.zoomed = Some(file);
+    } else if matches!(a.kind.as_str(), "markdown" | "mermaid" | "html") {
+        let Some(url) = s.conn.client.as_ref().map(|c| c.artifact_console_url(&a.id)) else { return };
+        if let Err(e) = tx.open_url(&url) {
+            s.toast(e.to_string());
+        }
+    } else {
+        open(s, &file);
+    }
+}
+
 /// The glyph for a file by its MIME type.
 pub fn glyph(mime: &str) -> &'static rune::Icon {
     if mime.starts_with("image/") {

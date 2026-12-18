@@ -678,8 +678,22 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
     if let Some(prs) = pull_requests(o, &d.pull_requests, t, k) {
         body = body.child(prs);
     }
+    if let Some(list) = o.artifacts.as_deref().filter(|l| !l.is_empty()) {
+        body = body.child(artifacts(list, t));
+    }
     let body = body.child(files);
     Some(col().key("session-inspector").w_full().h_full().px(16.0).pb(16.0).gap(4.0).child(head).child(body).scroll(ScrollSpec { stick_bottom: false }))
+}
+
+/// What the conversation's agents saved: images open over the window, the rest where they read best.
+fn artifacts(list: &[bento_client::RunArtifact], t: &Tokens) -> El {
+    let shown = crate::screens::drawer::artifacts::newest(list);
+    let mut c = col().key("session-artifacts").w_full().gap(2.0).child(label("Artifacts", 11.0, 500.0, t.faint).pb(4.0));
+    for a in shown {
+        let artifact = a.clone();
+        c = c.child(crate::screens::drawer::artifacts::artifact_row(a, t, move |s: &mut State, tx: &mut Tx| crate::media::show_artifact(s, &artifact, tx)));
+    }
+    c
 }
 
 /// The conversation's pull requests, and Create PR when nothing publishes its

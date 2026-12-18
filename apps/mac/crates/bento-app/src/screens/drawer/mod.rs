@@ -2,7 +2,7 @@
 //! Each tab's data loads when the card's detail does, so it is fresh after
 //! every run, move and approval.
 
-mod artifacts;
+pub(crate) mod artifacts;
 pub(crate) mod changes;
 pub(crate) mod conversation;
 mod details;

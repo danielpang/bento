@@ -1,5 +1,9 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import pg from "pg";
 import { asc, eq } from "drizzle-orm";
 import {
@@ -188,4 +192,55 @@ test("the line announcing kept files names each saved row", async () => {
     kept[0]!.artifacts,
     rows.map((row) => ({ id: row.id, path: row.path, kind: row.kind, mime: row.mime })),
   );
+});
+
+/** A driver that runs each script in a real shell, against a real git checkout. */
+function shellDriver(): SandboxDriver {
+  return {
+    provider: "docker" as const,
+    workspace: "host" as const,
+    exec(_handle: SandboxHandle, argv: string[]) {
+      return {
+        async *[Symbol.asyncIterator]() {
+          const out = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8" });
+          if (out.stdout) yield { kind: "stdout", data: out.stdout } as ExecChunk;
+          yield { kind: "exit", exitCode: out.status ?? 1 } as ExecChunk;
+        },
+      };
+    },
+  } as SandboxDriver;
+}
+
+test("an image the agent left untracked in a checkout is kept once, and left in place", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "capture-"));
+  const repo = join(workdir, "api");
+  mkdirSync(join(repo, "docs"), { recursive: true });
+  spawnSync("git", ["init", "-q", repo]);
+  writeFileSync(join(repo, ".gitignore"), "ignored.png\n");
+  writeFileSync(join(repo, "docs", "header.PNG"), "png bytes");
+  writeFileSync(join(repo, "ignored.png"), "never kept");
+  writeFileSync(join(repo, "notes.txt"), "not media");
+  const { swarm, first, run } = await swarmWithTwoLeaves();
+  const firstRun = await run(first.id);
+  const capture = () =>
+    captureRunArtifacts(ctx, {
+      driver: shellDriver(),
+      runId: firstRun.id,
+      owner: { swarmId: swarm.id, swarmTaskId: first.id },
+      organizationId: null,
+      stageSlug: "leaf",
+      stageName: "Leaf",
+      handle: { ...HANDLE, workdir },
+      repositories: [{ name: "api", mountPath: repo }],
+      say: async () => {},
+    });
+  const store = new Map<string, Buffer>();
+  ctx = { ...ctx, artifacts: { put: async (key: string, data: Buffer) => void store.set(key, data) } } as unknown as AppContext;
+
+  await capture();
+  await capture();
+
+  const rows = await db.select().from(runArtifacts).where(eq(runArtifacts.swarmId, swarm.id));
+  assert.deepEqual(rows.map((row) => [row.path, row.kind]), [["docs/header.PNG", "image"]]);
+  assert.ok(existsSync(join(repo, "docs", "header.PNG")), "the agent's file stays in its checkout");
 });
