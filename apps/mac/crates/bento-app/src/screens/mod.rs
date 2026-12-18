@@ -29,6 +29,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = Tokens { still: cx.is_reduced_motion(), ..pages::settings::window_tokens(s, cx.system_dark()) };
     let k = theme::kit(&t);
     metal::set_key(t.key);
+    metal::set_running(t.running, k.c.bg_base);
     cx.focus_ring(2.0, 2.0, t.focus);
     let mut layer = Vec::new();
     let base = match &s.phase {
@@ -190,7 +191,14 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
-    let side = side.map(|e| theme::floating_pane(e, t, k));
+    // A glass or picture background shows through the frame and, as much as the slider says, the panes.
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t);
+    let mut frame = k.clone();
+    if under.is_some() {
+        frame.c.bg_deep = rune::Color::TRANSPARENT;
+        frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
+    }
+    let side = side.map(|e| theme::floating_pane(e, t, &frame));
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
@@ -218,17 +226,21 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         }
         split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
     }
-    split
+    let shell = split
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
         .toolbar_in_panel()
         .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
         .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+        .build(&frame)
         .on_layout(|s: &mut State, r: [f32; 4]| {
             if (s.window_w - r[2]).abs() >= 1.0 {
                 s.window_w = r[2];
             }
-        })
+        });
+    match under {
+        Some(under) => rune::el().key("window").w_full().h_full().child(under).child(shell.w_full().h_full()),
+        None => shell,
+    }
 }

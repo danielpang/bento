@@ -205,6 +205,7 @@ pub struct State {
     pub feedback: Option<crate::screens::feedback::Form>,
     /// Files drawn in conversations, fetched as they appear.
     pub media: crate::media::Media,
+    pub backdrop: crate::backdrop::Backdrop,
 }
 
 impl State {
@@ -286,6 +287,7 @@ impl State {
             onboarding: Default::default(),
             feedback: None,
             media: crate::media::Media::default(),
+            backdrop: crate::backdrop::Backdrop::default(),
         }
     }
 

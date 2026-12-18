@@ -38,6 +38,7 @@ pub enum Msg {
     Onboarding(crate::screens::onboarding::Msg),
     Feedback(crate::screens::feedback::Msg),
     Media(crate::media::Msg),
+    Backdrop(crate::backdrop::Msg),
     Restarted(u64),
 }
 
@@ -50,6 +51,12 @@ impl From<crate::pages::project::Msg> for Msg {
 impl From<crate::media::Msg> for Msg {
     fn from(m: crate::media::Msg) -> Msg {
         Msg::Media(m)
+    }
+}
+
+impl From<crate::backdrop::Msg> for Msg {
+    fn from(m: crate::backdrop::Msg) -> Msg {
+        Msg::Backdrop(m)
     }
 }
 
@@ -693,6 +700,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
+        Msg::Backdrop(m) => crate::backdrop::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
