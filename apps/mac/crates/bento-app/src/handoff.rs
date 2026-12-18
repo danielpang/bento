@@ -580,10 +580,10 @@ mod tests {
         let there = go(&local, &remote, "devbox");
         let pointer = local.get_feature(&feature).unwrap();
         assert_eq!(pointer.feature.moved_to.as_deref(), Some("devbox"));
-        let refused = local.message_feature(&feature, "still here?").unwrap_err();
+        let refused = local.message_feature(&feature, "still here?", &[]).unwrap_err();
         assert_eq!(refused.code(), Some("CARD_MOVED"), "{refused}");
-        assert!(remote.list_sessions(&there.project_id).unwrap().iter().any(|r| r.feature_id == feature && r.moved_to.is_none()));
-        remote.message_feature(&feature, "say hello again").unwrap();
+        assert!(remote.list_sessions(&there.project_id).unwrap().sessions.iter().any(|r| r.feature_id == feature && r.moved_to.is_none()));
+        remote.message_feature(&feature, "say hello again", &[]).unwrap();
         for _ in 0..120 {
             let d = remote.get_feature(&feature).unwrap();
             if d.runs.first().is_some_and(|r| !r.status.is_active()) && d.runs.len() >= 2 {

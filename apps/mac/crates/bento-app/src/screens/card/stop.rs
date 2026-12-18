@@ -57,6 +57,11 @@ impl Turn {
         }
     }
 
+    /// Between turns, held open for the next message, with no stop on the way.
+    pub fn waiting(&self) -> bool {
+        !self.working() && self.interrupt_sent.is_none()
+    }
+
     /// Clears an interrupt that never heard back. Returns whether it did, and
     /// otherwise how long until it would.
     pub fn settle(&mut self, now: f64) -> (bool, Option<f64>) {
@@ -106,6 +111,18 @@ mod tests {
 
     fn run(live: Option<bool>, role: Option<&'static str>, cli: &'static str) -> Option<RunFacts<'static>> {
         Some(RunFacts { active: true, live_session: live, role, cli: Some(cli) })
+    }
+
+    #[test]
+    fn an_agent_is_waiting_only_between_turns_with_no_stop_on_the_way() {
+        let mut t = Turn::default();
+        assert!(!t.waiting(), "a run that said nothing yet is working");
+        t.on_turn(TurnState::Waiting);
+        assert!(t.waiting());
+        t.interrupt_sent = Some(1.0);
+        assert!(!t.waiting());
+        t.on_turn(TurnState::Working);
+        assert!(!t.waiting());
     }
 
     #[test]

@@ -1,9 +1,10 @@
 use bento_client::{FeatureStatus, ProjectSession, PullRequest, RunStatus};
-use rune::{Cx, El, Key, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
+use rune::{Cx, El, Key, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
-use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
 
-use super::{Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
+use super::{Archive, Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
+use crate::attach::Target;
 use crate::icons;
 use crate::data;
 use crate::metal::{self, orb};
@@ -40,12 +41,31 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
     let alone = p.alone();
     let pane = match (&p.compose, &p.open) {
-        (Some(c), _) => Some(composer(s, c, alone, "What should the agent do?", t, k, layer)),
-        (None, Some(o)) => Some(session(s, o, t, k)),
+        (Some(c), _) => Some(composer(s, c, alone && p.archive.is_none(), "What should the agent do?", t, k, layer)),
+        (None, Some(o)) => Some(session(s, o, t, k, layer)),
         _ => None,
     };
+    if let Some(a) = &p.archive {
+        return match pane {
+            Some(pane) if s.narrow() => pane,
+            Some(pane) => row()
+                .key("sessions")
+                .w_full()
+                .h_full()
+                .child(archive_list(s, a, t, k).w(LIST_W).border_sides([0.0, 1.0, 0.0, 0.0], t.line))
+                .child(col().key("sessions-pane").grow(1.0).shrink().min_w(0.0).h_full().child(pane)),
+            None => col().key("sessions").w_full().h_full().items_center().child(archive_list(s, a, t, k).max_w(READING_W)),
+        };
+    }
     match (&p.list, pane) {
         // A narrow window gives the open conversation the whole pane; closing it brings the list.
+        // An empty list still leads to the archive, under the composer.
+        (List::Ready(_), Some(pane)) if alone && p.archived_count.is_some_and(|n| n > 0) => col()
+            .key("sessions")
+            .w_full()
+            .h_full()
+            .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(pane))
+            .child(archived_footer(p.archived_count, t)),
         (List::Ready(_), Some(pane)) if alone || s.narrow() => pane,
         (List::Ready(rows), None) if rows.is_empty() && !p.remote => centered("sessions", note("Loading sessions.", t)),
         (List::Ready(rows), None) => col()
@@ -148,7 +168,7 @@ fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
             }
         };
         let selected = open == Some((machine, r.feature_id.as_str()));
-        items = items.child(list_row(r, selected, now, t, origin));
+        items = items.child(list_row(r, selected, false, now, t, None, origin));
     }
     for (g, (machine, group)) in elsewhere.into_iter().enumerate() {
         let reason = reason_of(&machine.id);
@@ -156,10 +176,86 @@ fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
         items = items.child(group_head(&key, &icons::SERVER, &machine.name, &group.project, reason.as_deref(), t));
         for r in group.sessions.iter().filter(|r| r.moved_to.is_none() || !live.contains(r.feature_id.as_str())) {
             let selected = open == Some((Some(machine.id.as_str()), r.feature_id.as_str()));
-            items = items.child(list_row(r, selected, now, t, Origin { machine: Some(&machine.id), mark: Some((&icons::SERVER, help_for(&machine.name, &reason))), reason: reason.clone() }));
+            items = items.child(list_row(r, selected, false, now, t, None, Origin { machine: Some(&machine.id), mark: Some((&icons::SERVER, help_for(&machine.name, &reason))), reason: reason.clone() }));
         }
     }
-    col().key("session-list-scroll").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items)
+    let scroll = col().key("session-list-scroll").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items);
+    col().w_full().h_full().min_h(0.0).child(scroll).child(archived_footer(s.sessions.archived_count, t))
+}
+
+/// The way into the Archived view, pinned under the list whatever it scrolls to.
+fn archived_footer(count: Option<u64>, t: &Tokens) -> El {
+    let mut r = row()
+        .key("archived-footer")
+        .w_full()
+        .px(18.0)
+        .py(12.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+        .role("button")
+        .label(match count {
+            Some(n) => format!("Archived, {n}"),
+            None => "Archived".to_owned(),
+        })
+        .focusable(true)
+        .pressable(t)
+        .hover_fill(t.text.alpha(0.04))
+        .on_press(|s: &mut State| super::toggle_archive(s))
+        .child(rune::icon(&icons::ARCHIVE, 15.0).color(t.dim))
+        .child(label("Archived".to_owned(), 13.0, 500.0, t.dim))
+        .child(spacer());
+    if let Some(n) = count {
+        r = r.child(label(n.to_string(), 12.0, 500.0, t.faint).key("archived-count"));
+    }
+    r
+}
+
+fn archive_list(s: &State, a: &Archive, t: &Tokens, k: &Kit) -> El {
+    let back = icons::button(&icons::BACK, "Back to sessions").on_press(|s: &mut State| super::toggle_archive(s)).build(k).key("archive-back");
+    let head = row().w_full().gap(6.0).center_y().child(back).child(label("Archived", 14.0, 600.0, t.text));
+    let search = TextInput::new(&a.query)
+        .label("Search archived sessions")
+        .placeholder("Search archived sessions")
+        .leading_icon(&icons::SEARCH)
+        .width(None)
+        .on_edit(|s: &mut State| &mut super::page!(s).archive.as_mut().expect("the archive is open").query)
+        .on_change(|s: &mut State, _: &mut Tx| super::load_archive(s))
+        .build(k)
+        .key("archive-search");
+    let now = now_unix();
+    // The archive is this Mac's own.
+    let open = s.sessions.open.as_ref().filter(|o| o.machine.is_none()).map(|o| o.feature.as_str());
+    let mut items = col().key("archive-list").w_full().gap(2.0).px(8.0).pb(12.0);
+    items = match &a.list {
+        List::Loading => items.child(note("Loading archived sessions.", t).px(10.0)),
+        List::Failed(e) => items.child(label(e.clone(), 12.5, 400.0, t.failed).wrap().selectable(true).px(10.0)),
+        List::Ready(rows) if rows.is_empty() => {
+            let empty = if a.query.text.trim().is_empty() { "No archived sessions." } else { "No archived sessions match." };
+            items.child(note(empty, t).px(10.0).key("archive-empty"))
+        }
+        List::Ready(rows) => rows.iter().fold(items, |c, r| c.child(list_row(r, open == Some(r.feature_id.as_str()), true, now, t, Some(k), Origin { machine: None, mark: None, reason: None }))),
+    };
+    col()
+        .key("archive")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(col().w_full().gap(10.0).px(16.0).pt(12.0).pb(10.0).child(head).child(search))
+        .child(col().key("archive-scroll").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items))
+}
+
+/// Right click on a conversation: Archive, or Restore in the Archived view.
+fn row_menu(feature: String, archived: bool) -> impl Fn(&mut State, PointerPress, &mut Tx) + 'static {
+    move |_: &mut State, press: PointerPress, tx: &mut Tx| {
+        let (id, name) = if archived { ("restore", "Restore") } else { ("archive", "Archive") };
+        let feature = feature.clone();
+        tx.popup_menu(PopupMenu::new().item(PopupItem::new(id, name)), press, move |s: &mut State, picked, _| {
+            if picked.is_some() {
+                super::set_archived(s, &feature, !archived);
+            }
+        });
+    }
 }
 
 /// A machine and project heading over its rows. A machine that cannot be reached says why.
@@ -209,7 +305,8 @@ pub fn harness_name(cli: &str) -> &str {
     HARNESSES.iter().find(|h| h.0 == cli).map_or(cli, |h| h.1)
 }
 
-fn list_row(r: &ProjectSession, selected: bool, now: i64, t: &Tokens, origin: Origin) -> El {
+/// `restore` draws the Restore button, for a row in the Archived view.
+fn list_row(r: &ProjectSession, selected: bool, archived: bool, now: i64, t: &Tokens, restore: Option<&Kit>, origin: Origin) -> El {
     let run = &r.latest_run;
     let agent = run.agent_name.clone().unwrap_or_else(|| "agent".into());
     let cli = run.agent_cli.as_deref();
@@ -262,10 +359,25 @@ fn list_row(r: &ProjectSession, selected: bool, now: i64, t: &Tokens, origin: Or
         return item.opacity(0.5);
     }
     let machine = origin.machine.map(str::to_owned);
+    // Archiving is this Mac's: another machine's row has no menu.
+    if machine.is_none() {
+        item = item.on_secondary_press(row_menu(r.feature_id.clone(), archived));
+    }
     item = item.role("button").label(r.title.clone()).focusable(true).pressable(t).on_press(move |s: &mut State| match &machine {
         Some(m) => super::open_remote(s, m, &id),
         None => super::open_session(s, &id),
     });
+    if let Some(k) = restore {
+        let id = r.feature_id.clone();
+        item = item.child(
+            Button::new("Restore")
+                .variant(ButtonVariant::Neutral)
+                .help("Put this session back in the sessions list")
+                .on_press(move |s: &mut State| super::set_archived(s, &id, false))
+                .build(k)
+                .key(format!("restore-{}", r.feature_id)),
+        );
+    }
     // A plain fill, so the open conversation reads as selected even among
     // rows ringed by working agents.
     item = if selected { item.fill(t.text.alpha(0.10)) } else { item.hover_fill(t.text.alpha(0.04)) };
@@ -277,7 +389,7 @@ fn close_button(k: &Kit) -> El {
 }
 
 fn metal_for(o: &Open) -> (u32, f32) {
-    if o.run_active() {
+    if o.run_active() && !o.held() {
         return (metal::CHROME, 1.0);
     }
     match o.detail.as_ref().map(|d| d.feature.status) {
@@ -298,6 +410,7 @@ fn chip(o: &Open, t: &Tokens) -> El {
         FeatureStatus::Gated => "Waiting for input",
         FeatureStatus::Done => "Done",
         FeatureStatus::Cancelled => "Cancelled",
+        _ if o.held() => crate::screens::inspector::HELD,
         _ if o.run_active() => "Running",
         FeatureStatus::Backlog => "Not started",
         _ => "Idle",
@@ -338,13 +451,13 @@ fn machine_chip(name: &str, t: &Tokens) -> El {
         .help(format!("Runs on {name}"))
 }
 
-pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
-    session_with(s, o, None, None, t, k)
+pub(crate) fn session(s: &State, o: &Open, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    session_with(s, o, None, None, t, k, layer)
 }
 
 /// `agent` takes the place of the line naming the agent under the composer.
 /// `title` stands in for the card's title: the project's chat switcher.
-pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title: Option<El>, t: &Tokens, k: &Kit) -> El {
+pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title: Option<El>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     // A project's chat is never closed.
     let chat = s.screen == Screen::Project;
     let (material, flow) = metal_for(o);
@@ -390,8 +503,21 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             .key("session-pane");
         head = head.child(toggle);
     }
+    if !chat && let Some(d) = &o.detail {
+        let id = d.feature.id.clone();
+        head = head.child(if d.feature.archived_at.is_some() {
+            Button::new("Restore")
+                .variant(ButtonVariant::Neutral)
+                .help("Put this session back in the sessions list")
+                .on_press(move |s: &mut State| super::set_archived(s, &id, false))
+                .build(k)
+                .key("session-restore")
+        } else {
+            icons::button(&icons::ARCHIVE, "Archive").on_press(move |s: &mut State| super::set_archived(s, &id, true)).build(k).key("session-archive")
+        });
+    }
     if !chat
-        && let Some(d) = o.detail.as_ref().filter(|d| d.feature.moved_to.is_none() && !o.deleted)
+        && let Some(d) = o.detail.as_ref().filter(|d| d.feature.moved_to.is_none() && d.feature.archived_at.is_none() && !o.deleted)
         && let Some(b) = crate::screens::move_card::button(s, o.machine.as_deref(), &o.feature, &d.feature.title, "session-move", k)
     {
         head = head.child(b);
@@ -445,7 +571,7 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         }
         match o.detail.as_ref().and_then(|d| d.feature.moved_to.as_deref()) {
             Some(place) => pane = pane.child(moved_bar(s, o, place, t, k)),
-            None => pane = pane.child(composer_bar(o, agent_picker, t, k)),
+            None => pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer)),
         }
     }
     pane
@@ -524,7 +650,7 @@ fn agent_line(o: &Open, t: &Tokens) -> Option<El> {
     Some(row().key("session-hint").gap(6.0).center_y().child(mark).child(label(format!("{} · {}", harness_name(&a.cli), a.model), 11.5, 400.0, t.faint).truncate()))
 }
 
-fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
+fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let queues = o.run_active() && o.live_kind() != Some("steer");
     let (placeholder, name) = if queues { ("Queue a message…", "Queue a message") } else { ("Send a message…", "Send a message") };
     let send = |s: &mut State, _: &mut Tx| super::send(s);
@@ -544,13 +670,13 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
             .key("session-stop");
         keys = keys.child(stop);
     }
-    let empty = o.composer.text.trim().is_empty();
+    let empty = o.composer.text.trim().is_empty() && !crate::attach::has_files(s, Target::Session);
     keys = keys.child(icons::send("Send", t, (!(empty || o.busy)).then_some(send)).key("session-send"));
     let field = TextArea::new(&o.composer)
         .label(name)
         .placeholder(placeholder)
         .width(None)
-        .auto_grow(2, 8)
+        .auto_grow(1, 8)
         .disabled(o.busy)
         .on_edit(|s: &mut State| &mut open_mut(s).composer)
         .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
@@ -561,9 +687,11 @@ fn composer_bar(o: &Open, agent: Option<El>, t: &Tokens, k: &Kit) -> El {
             false
         })
         .on_submit(send)
-        .trailing(keys)
-        .build(k)
-        .key("session-composer");
+        .plain()
+        .build(k);
+    let attach = crate::attach::control(s, Target::Session, "session-attach", o.busy, k, layer);
+    let chips = crate::attach::chips(s, Target::Session, "session", t, k);
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused).key("session-composer");
     let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
     if let Some(line) = agent.or_else(|| agent_line(o, t)) {
         c = c.child(row().w_full().center().child(line));
@@ -626,6 +754,7 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .gap(8.0)
         .center_y()
         .flex_wrap()
+        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer))
         .child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness))
         .child(row().gap(6.0).center_y().child(tool_key("Model")).child(model));
     if let Some(machine) = crate::screens::machine_picker::picker(s, "compose-machine", Some(c.cli), c.busy, t, k, layer) {
@@ -642,6 +771,9 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
     let missing = if elsewhere { None } else { crate::pages::settings::agent_form::missing_tool_note(s, c.cli, "compose", not_installed, t, k) };
     tools = tools.child(icons::send("Start session", t, (c.ready() && missing.is_none()).then_some(start)).key("compose-start"));
     let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
+    if let Some(chips) = crate::attach::chips(s, Target::Compose, "compose", t, k) {
+        card = card.child(chips.px(0.0).pt(0.0));
+    }
     if let Some(note) = missing {
         card = card.child(note);
     }
@@ -685,7 +817,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
     let cost = if costs.is_empty() { "Not reported".to_owned() } else { format!("${:.2}", costs.iter().sum::<f64>()) };
     let tokens = o.tokens + o.live_tokens;
     let tokens = if tokens == 0 { "Not reported".to_owned() } else { token_count(tokens) };
-    let mut head = row().w_full().gap(8.0).center_y().child(chip(o, t)).child(spacer());
+    let mut head = row().gap(8.0).child(chip(o, t)).child(spacer());
     // A card on another machine is not on this Mac's board.
     if o.machine.is_none() {
         let id = f.id.clone();
@@ -699,6 +831,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
             .key("session-open-card");
         head = head.child(open_card);
     }
+    let head = crate::theme::pane_head(head);
     let field = |name: &str, value: El| row().w_full().gap(12.0).items_start().child(label(name.to_owned(), 12.0, 400.0, t.faint).w(72.0)).child(value.grow(1.0).shrink());
     let text = |v: String| label(v, 12.5, 400.0, t.text).wrap();
     let figure = |key: &str, v: String| crate::screens::parts::rolling(key, v, rune::TextStyle::new(12.5, 400.0), t.text, t);
@@ -726,11 +859,12 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         Some(c) if changes::is_empty(c) => files = files.child(label("No changes yet.", 12.5, 400.0, t.faint)),
         Some(c) => files = files.child(changes::files(c, t, show_file)),
     }
-    let mut body = col().key("session-inspector").w_full().h_full().padding(16.0).gap(18.0).child(head).child(facts);
+    let mut body = col().w_full().gap(18.0).child(facts);
     if let Some(prs) = pull_requests(o, &d.pull_requests, t, k) {
         body = body.child(prs);
     }
-    Some(body.child(files).scroll(ScrollSpec { stick_bottom: false }))
+    let body = body.child(files);
+    Some(col().key("session-inspector").w_full().h_full().px(16.0).pb(16.0).gap(4.0).child(head).child(body).scroll(ScrollSpec { stick_bottom: false }))
 }
 
 /// The conversation's pull requests, and Create PR when nothing publishes its

@@ -27,7 +27,7 @@ Keys are encrypted and **personal by default**, including keys saved through the
 
 ## Personal and shared API keys
 
-Open **Agents → Model provider keys**, select the provider, paste the key, and save. New keys and endpoint settings belong to you. With beta features on, you can also save your own key for a custom provider under **Agents → Custom provider keys** after an owner or admin defines the provider.
+Open **Agents → Model provider keys**, select the provider, paste the key, and save. New keys and endpoint settings belong to you. You can also save your own key for a custom provider under **Agents → Custom provider keys** after an owner or admin defines the provider.
 
 Owners and admins can turn on **Shared organization key** before saving. With the toggle off, the field is labeled **Personal API key**. Enabling the toggle shares that credential with the current team. The toggle selects where the next save goes; it does not move an existing key. To change an existing key's scope, save it in the desired scope and remove the old copy. Members can always manage their own keys, but cannot manage shared keys or anyone else's personal keys. Only share credentials licensed for team use; a subscription key intended for one person must remain personal.
 
@@ -58,7 +58,7 @@ The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own UR
 
 ## Custom model providers
 
-With beta features on (locally, the launcher's **Try beta and experimental features** box; on hosted Bento, allowed by the team in **Settings, Team** and turned on by you in **Settings, Account**), you can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there or in **Agents, Custom provider keys**. In multi mode, owners and admins manage provider definitions. Each user can save a personal key; only owners and admins can save a shared key. An agent model is selected as `provider-id/model-id`.
+You can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there or in **Agents, Custom provider keys**. In multi mode, owners and admins manage provider definitions. Each user can save a personal key; only owners and admins can save a shared key. An agent model is selected as `provider-id/model-id`.
 
 | Protocol | Harnesses |
 | --- | --- |

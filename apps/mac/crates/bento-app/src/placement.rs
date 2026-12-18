@@ -513,11 +513,11 @@ mod tests {
         let ours = local.export_pipeline(&mine.id).unwrap();
         let theirs = remote.export_pipeline(&id).unwrap();
         eprintln!("local pipeline:\n{ours}\nremote pipeline:\n{theirs}");
-        let input = bento_client::NewSession { cli: "fake".into(), model: "fake".into(), prompt: "say hello".into(), title: Some("Placement test".into()) };
+        let input = bento_client::NewSession { cli: "fake".into(), model: "fake".into(), prompt: "say hello".into(), title: Some("Placement test".into()), attachments: Vec::new() };
         let started = remote.start_session(&id, &input).unwrap();
         let listed = remote.list_sessions(&id).unwrap();
-        assert!(listed.iter().any(|r| r.feature_id == started.feature_id));
-        assert!(local.list_sessions(&mine.id).unwrap().iter().all(|r| r.feature_id != started.feature_id), "the session is not on this Mac");
+        assert!(listed.sessions.iter().any(|r| r.feature_id == started.feature_id));
+        assert!(local.list_sessions(&mine.id).unwrap().sessions.iter().all(|r| r.feature_id != started.feature_id), "the session is not on this Mac");
         eprintln!("started {} on the machine's project {id}", started.feature_id);
     }
 }

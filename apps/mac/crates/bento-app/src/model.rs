@@ -52,6 +52,8 @@ pub struct Card {
     pub machine: Option<String>,
     /// Where the card moved; this one is only a pointer.
     pub moved_to: Option<String>,
+    /// Its agent finished a turn and is held open for the next message.
+    pub held: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +139,7 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             stageless: stageless(f),
             machine: None,
             moved_to: f.moved_to.clone(),
+            held: status == Status::Running && run.is_some_and(|r| r.waiting),
         }
     };
     fn sorted<'a>(it: impl Iterator<Item = &'a Feature>) -> Vec<&'a Feature> {
@@ -348,7 +351,7 @@ mod tests {
     }
 
     fn run(status: RunStatus, output: Option<&str>) -> CardRun {
-        CardRun { run_id: Some("r".into()), status, cost_usd: None, output: output.map(Into::into) }
+        CardRun { run_id: Some("r".into()), status, cost_usd: None, output: output.map(Into::into), waiting: false }
     }
 
     #[test]

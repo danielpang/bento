@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
 import PgBoss from "pg-boss";
@@ -18,7 +18,7 @@ import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
 import { THREAD_STARTED_PREFIX, coordinatorFollowUp, memoryVersion, sessionOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
-import { refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
+import { finishMergedSessions, refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
@@ -594,6 +594,35 @@ test("a thread opens its own pull request, and the project lists what its thread
   await ctx.db.update(featurePullRequests).set({ stateCheckedAt: null }).where(eq(featurePullRequests.featureId, thread.feature.id));
   await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7, 3]));
   assert.equal(await status(), "done", "a thread whose pull requests all merged on GitHub is finished");
+
+  // Merged while its agent was mid turn: the refresh lets it be, and the reap's sweep finishes it once the turn is over.
+  await ctx.db.update(features).set({ status: "running" }).where(eq(features.id, thread.feature.id));
+  await ctx.db.update(featurePullRequests).set({ state: "open", stateCheckedAt: null }).where(eq(featurePullRequests.featureId, thread.feature.id));
+  await setStatus("running");
+  try {
+    ctx.bus.deliverRunTurn(thread.run.id, "working");
+    await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7, 3]));
+    assert.equal(await status(), "running", "an agent mid turn is not cut off");
+    await finishMergedSessions(ctx);
+    assert.equal(await status(), "running");
+    const board = async () => (await app.request(`/api/projects/${projectId}/board/plain`)).text();
+    assert.doesNotMatch(await board(), /^waiting\|/m, "an agent mid turn is working");
+    ctx.bus.deliverRunTurn(thread.run.id, "waiting");
+    assert.match(await board(), new RegExp(`^waiting\\|${thread.feature.id}$`, "m"), "the board says a held agent waits");
+    ctx.bus.deliverRunTurn(thread.run.id, "working");
+  } finally {
+    await setStatus("succeeded");
+  }
+  await finishMergedSessions(ctx);
+  assert.equal(await status(), "done", "a merged thread whose agent is done is finished by the sweep");
+
+  // A message reopens it, and the agent takes the message.
+  const sent = await post(`/api/features/${thread.feature.id}/message`, { text: "One more thing." });
+  assert.equal(sent.status, 201, await sent.clone().text());
+  assert.notEqual(await status(), "done");
+  const [next] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id)).orderBy(desc(agentRuns.queuedAt)).limit(1);
+  assert.notEqual(next!.id, thread.run.id, "the message started a run");
+  await runEnded(next!.id);
 });
 
 test("the commands serve no run in a project whose chat has not started", { timeout: 120_000 }, async () => {

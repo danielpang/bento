@@ -222,6 +222,8 @@ export const features = pgTable(
   movedAt: timestamp("moved_at", { withTimezone: true }),
   /** The move this card last took part in, leaving or arriving. */
   handoffId: uuid("handoff_id"),
+  /** Set when a person archived the session; Sessions lists it only under Archived. */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,
   },
   // Postgres does not index FK columns. Boards read by project, groups by
@@ -465,6 +467,11 @@ export const agentRuns = pgTable(
     .notNull()
     .default("queued"),
   prompt: text("prompt").notNull(),
+  /**
+   * Files sent with a session's first message, waiting in the artifact store
+   * until the run has a workspace to put them in. Cleared once placed.
+   */
+  inputFiles: jsonb("input_files").$type<{ name: string; mime: string; key: string }[]>(),
   /** Which board. `role` cannot say (both have judges). No default, on purpose. */
   type: text("type", { enum: ["pipeline", "swarm"] }).notNull(),
   /**

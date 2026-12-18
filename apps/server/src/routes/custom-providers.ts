@@ -6,7 +6,6 @@ import { CUSTOM_PROVIDER_PROTOCOLS, MODEL_CATALOG } from "@bento/core";
 import { customModelProviders, userSecrets } from "@bento/db";
 import { getAccessibleCustomProvider, getActiveOrganizationMembership } from "../access.js";
 import type { AppContext } from "../context.js";
-import { getBetaTester } from "../feature-flags.js";
 import { actor, activeOrg } from "../middleware/actor.js";
 import { tenantDb as db } from "../middleware/tenant.js";
 import { customKeyName } from "../agent-accounts/credentials.js";
@@ -35,7 +34,6 @@ function publicProvider(row: typeof customModelProviders.$inferSelect) {
 
 export function customProviderRoutes(ctx: AppContext) {
   const scope = async (c: Context) => {
-    if (!(await getBetaTester(ctx, c))) return null;
     if (ctx.env.BENTO_MODE !== "multi") return { orgId: null, where: isNull(customModelProviders.organizationId), canManage: true };
     if (!activeOrg(c)) return null;
     const membership = await getActiveOrganizationMembership(ctx, c);

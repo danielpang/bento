@@ -1003,8 +1003,16 @@ then asks GitHub about the open ones after its transaction commits
 (`refreshProjectPullRequests`, at most every thirty seconds a row) and
 replaces the answer if anything changed. The read is the sync because
 the Mac app's local server receives no webhooks. A session whose pull
-requests all merged on GitHub, with no agent working, is finished by
-that refresh, as a merge from Bento finishes it.
+requests all merged on GitHub is finished by that refresh, as a merge
+from Bento finishes it, and so is one the drawer's
+`/pull-request-status` read finds merged, since a person looking at the
+thread often sees the merge first. An agent held between turns is let
+go first (`finishMergedSession`); one mid turn is not cut off, and the
+`runner.reap` sweep (`finishMergedSessions`) finishes the session once
+its turn is over, because each refresh sees a merge only once. A
+finished session is not closed for good: a message to it reopens it
+and starts the agent on the message, so a thread resolved by its merge
+takes a follow up without a reopen button.
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 

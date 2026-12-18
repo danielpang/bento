@@ -7,7 +7,7 @@ use super::agent_form;
 use super::connections::Login;
 use super::local::Options;
 use super::projects::{Remove, StageDraft};
-use super::{Load, Mode, Section};
+use super::{Load, Mode, Section, theme_editor};
 use crate::state::{Screen, State};
 
 macro_rules! from {
@@ -94,10 +94,9 @@ pub fn agent_typed(s: &mut State) {
     agent_form::open_edit(s, &p);
 }
 
-/// Beta on, with the custom providers Settings, Providers would have loaded.
+/// The custom providers Settings, Providers would have loaded.
 fn with_custom(s: &mut State) {
     agents(s);
-    s.settings.beta = true;
     s.settings.providers.list = Load::Ready(from!(json!([
         {"id": "p1", "slug": "gpu-box", "name": "GPU box", "protocol": "openai", "baseUrl": "https://inference.example.com/v1",
          "models": [{"id": "qwen3-coder", "name": "Qwen3 Coder"}, {"id": "glm-5", "name": "GLM 5"}]},
@@ -129,7 +128,6 @@ pub fn agent_custom_fx(s: &mut State) {
 /// The agent's custom provider was removed since: its model string stays, typed.
 pub fn agent_custom_removed(s: &mut State) {
     agents(s);
-    s.settings.beta = true;
     s.settings.providers.list = Load::Ready(Vec::new());
     let p = from!(json!({"id": "gb", "name": "GPU agent", "cli": "pi", "model": "gpu-box/glm-5"}));
     agent_form::open_edit(s, &p);
@@ -251,13 +249,53 @@ pub fn machines_add_direct(s: &mut State) {
 pub fn appearance(s: &mut State) {
     base(s, Section::Appearance);
     s.settings.mode = Mode::Dark;
-    s.settings.theme = "catppuccin";
+    s.settings.theme = "catppuccin".into();
 }
 
 pub fn appearance_light(s: &mut State) {
     base(s, Section::Appearance);
     s.settings.mode = Mode::Light;
-    s.settings.theme = "gruvbox";
+    s.settings.theme = "gruvbox".into();
+}
+
+fn customs(s: &mut State) {
+    use crate::theme::custom::{Custom, set};
+    let mut ember = Custom::new("custom-1".into(), "Ember".into(), crate::theme::catalog::variants("bento"));
+    for (i, v) in [(0, 0x120d14), (1, 0x1a1320), (2, 0x221a2a), (3, 0x33283d), (6, 0xff5f8f), (7, 0x6fb7ff)] {
+        set(&mut ember.dark, i, v);
+    }
+    let sea = Custom::new("custom-2".into(), "Deep sea".into(), crate::theme::catalog::variants("nord"));
+    s.settings.custom = vec![ember, sea];
+}
+
+pub fn appearance_custom(s: &mut State) {
+    base(s, Section::Appearance);
+    s.settings.mode = Mode::Dark;
+    customs(s);
+    s.settings.theme = "custom-1".into();
+}
+
+pub fn appearance_editor(s: &mut State) {
+    appearance_custom(s);
+    theme_editor::edit(s, "custom-1", true);
+    if let Some(e) = s.settings.editor.as_mut() {
+        e.style = 6;
+        e.hsv = rune_kit::Hsv::from_hex("#ff5f8f").unwrap_or(e.hsv);
+    }
+    s.settings.theme_code = rune::TextEdit::new("#ff5f8f");
+}
+
+pub fn appearance_editor_new(s: &mut State) {
+    base(s, Section::Appearance);
+    s.settings.mode = Mode::Light;
+    s.settings.theme = "github".into();
+    theme_editor::create(s, "github", false);
+    if let Some(e) = s.settings.editor.as_mut() {
+        crate::theme::custom::set(&mut e.draft.light, 4, 0x8a8a8a);
+        e.style = 4;
+        e.hsv = rune_kit::Hsv::from_hex("#8a8a8a").unwrap_or(e.hsv);
+    }
+    s.settings.theme_code = rune::TextEdit::new("138, 138, 138");
 }
 
 pub fn shortcuts(s: &mut State) {
