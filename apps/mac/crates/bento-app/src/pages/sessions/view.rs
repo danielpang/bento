@@ -491,7 +491,8 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
             .key("session-pane");
         head = head.child(toggle);
     }
-    if !chat && let Some(d) = &o.detail {
+    // The archive is this Mac's list; another machine's session has no button for it.
+    if !chat && o.machine.is_none() && let Some(d) = &o.detail {
         let id = d.feature.id.clone();
         head = head.child(if d.feature.archived_at.is_some() {
             Button::new("Restore")
