@@ -232,6 +232,16 @@ pub fn appearance_light(s: &mut State) {
     s.settings.theme = "gruvbox".into();
 }
 
+pub fn appearance_glass(s: &mut State) {
+    appearance(s);
+    crate::backdrop::fixtures::glass(s);
+}
+
+pub fn appearance_picture(s: &mut State) {
+    appearance(s);
+    crate::backdrop::fixtures::picture(s);
+}
+
 fn customs(s: &mut State) {
     use crate::theme::custom::{Custom, set};
     let mut ember = Custom::new("custom-1".into(), "Ember".into(), crate::theme::catalog::variants("bento"));

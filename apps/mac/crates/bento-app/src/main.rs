@@ -4,6 +4,7 @@
 mod data;
 mod agent_marks;
 mod attach;
+mod backdrop;
 mod fixtures;
 mod icons;
 mod instance;
@@ -156,6 +157,8 @@ fn on_quit(s: &mut State, _: &mut Tx) {
 const SCENES: &[pages::Scene] = &[
     ("board", fixtures::board),
     ("no-inspector", fixtures::no_inspector),
+    ("board-glass", board_glass),
+    ("board-picture", board_picture),
     ("sidebar-hidden", fixtures::sidebar_hidden),
     ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
@@ -171,6 +174,16 @@ const SCENES: &[pages::Scene] = &[
     ("update-available", fixtures::update_available),
     ("update-installing", fixtures::update_installing),
 ];
+
+fn board_glass(s: &mut State) {
+    fixtures::board(s);
+    backdrop::fixtures::glass(s);
+}
+
+fn board_picture(s: &mut State) {
+    fixtures::board(s);
+    backdrop::fixtures::picture(s);
+}
 
 fn boot_cancelled(s: &mut State) {
     s.phase = Phase::Failed(sidecar::CANCELLED.into());
@@ -283,6 +296,8 @@ fn main() {
     app.keep_running()
         .standard_menus()
         .chrome(chrome)
+        // Transparent from the start, so Liquid Glass can be turned on without reopening the window.
+        .window_options(rune::WindowOptions { transparent: true, ..Default::default() })
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
         // The server starts after the first frame, so the window shows at once.
