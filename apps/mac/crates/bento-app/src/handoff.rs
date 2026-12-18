@@ -494,9 +494,11 @@ fn clone_project(
 
 /// A clone that failed ends the move before anything left the source.
 pub fn clone_failed(destination: &str, why: &str) -> String {
-    let why = why.trim().replace("This machine", destination).replace("the machine", destination);
-    let why = if why.ends_with(['.', '!', '?']) { why.to_owned() } else { format!("{why}.") };
-    format!("{destination} could not clone the project, so nothing was moved. {why} Or clone the repository on {destination} yourself, then move again.")
+    // Only the cause: the server's own advice repeats what the last sentence says.
+    let cause = why.trim().split_inclusive(['.', '!', '?']).next().unwrap_or("").trim_end_matches(['.', '!', '?']);
+    let cause = cause.replace("This machine", destination).replace("the machine", destination);
+    let cause = if cause.is_empty() { format!("{destination} could not clone the project") } else { cause };
+    format!("{cause}. Clone the repository on {destination}, then move again.")
 }
 
 #[derive(Debug)]
@@ -995,8 +997,7 @@ mod tests {
     #[test]
     fn a_clone_that_fails_names_the_machine_and_what_to_do() {
         let words = clone_failed("devbox", "This machine could not reach the repository's host. Check its network, then try again.");
-        assert!(words.starts_with("devbox could not clone the project, so nothing was moved. devbox could not reach"), "{words}");
-        assert!(words.ends_with("Or clone the repository on devbox yourself, then move again."), "{words}");
+        assert_eq!(words, "devbox could not reach the repository's host. Clone the repository on devbox, then move again.");
     }
 
     #[test]

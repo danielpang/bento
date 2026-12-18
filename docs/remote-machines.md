@@ -87,7 +87,7 @@ A session or a card can move to another machine and come back: the button with a
 
 The sheet names what moves, says what the move carries, and lists where it can go, each place that cannot take it with the reason. Before anything moves the chosen machine is asked whether it can take it, and the sheet shows only what stops the move: another branch of the same name with other commits, an agent that is not installed or signed in there, Bento versions or databases that do not match, or no room.
 
-A machine that does not have the project yet says "Clones the project there first". The move then starts by cloning each repository there with the machine's own git credentials and creating the project, the same way starting a session on that machine does. If the clone fails, nothing is moved: the session stays where it was, and the sheet gives git's reason and says to give the machine access to the repository or clone it there yourself, then move again.
+A machine that does not have the project yet says "Clones the project there first". The move then starts by cloning each repository there with the machine's own git credentials and creating the project, the same way starting a session on that machine does. If the clone fails, nothing is moved: the session stays where it was, and the sheet says why in one sentence and to clone the repository on the machine, then move again.
 
 Where the machine lacks the commit the branch starts from, even after a fetch, the whole history travels. The agent's own session travels too where it can (Claude Code on the local process driver, on both sides); otherwise the agent starts a new session there, given the conversation so far.
 
