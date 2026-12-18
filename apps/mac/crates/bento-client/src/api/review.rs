@@ -70,13 +70,30 @@ pub struct FeatureEvent {
 
 /// A page of a run's events before a sequence number, oldest first.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "RawEventsPage")]
 pub struct EventsPage {
     pub events: Vec<AgentEvent>,
-    #[serde(default)]
+    /// When the server recorded each of `events`, at the same index.
+    pub recorded_at: Vec<Option<String>>,
     pub first_seq: Option<u64>,
-    #[serde(default)]
     pub earlier: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawEventsPage {
+    events: Vec<serde_json::Value>,
+    #[serde(default)]
+    first_seq: Option<u64>,
+    #[serde(default)]
+    earlier: u64,
+}
+
+impl From<RawEventsPage> for EventsPage {
+    fn from(r: RawEventsPage) -> Self {
+        let (events, recorded_at) = crate::types::recorded_events(r.events);
+        EventsPage { events, recorded_at, first_seq: r.first_seq, earlier: r.earlier }
+    }
 }
 
 impl Client {

@@ -51,14 +51,16 @@ pub struct RunPage {
     /// Lines still above what is shown.
     pub earlier: u64,
     pub events: Vec<AgentEvent>,
+    /// When each of `events` was recorded, at the same index.
+    pub recorded_at: Vec<Option<String>>,
     pub entries: Vec<Entry>,
     pub paged: bool,
     pub loading: bool,
 }
 
 impl RunPage {
-    fn new(run: &str, first_seq: Option<u64>, earlier: u64, events: Vec<AgentEvent>) -> RunPage {
-        RunPage { run: run.to_owned(), first_seq, earlier, entries: data::entries(&events), events, paged: false, loading: false }
+    fn new(run: &str, first_seq: Option<u64>, earlier: u64, events: Vec<AgentEvent>, recorded_at: Vec<Option<String>>) -> RunPage {
+        RunPage { run: run.to_owned(), first_seq, earlier, entries: data::entries_at(&events, &recorded_at), events, recorded_at, paged: false, loading: false }
     }
 }
 
@@ -163,7 +165,7 @@ pub fn loaded(s: &mut State, detail: FeatureDetail, conversation: &Conversation)
         .iter()
         .map(|b| match old.iter().find(|p| p.run == b.run_id && p.paged) {
             Some(kept) => kept.clone(),
-            None => RunPage::new(&b.run_id, b.first_seq, b.earlier, b.events.clone()),
+            None => RunPage::new(&b.run_id, b.first_seq, b.earlier, b.events.clone(), b.recorded_at.clone()),
         })
         .collect();
     r.detail = Some(detail);
@@ -235,9 +237,12 @@ pub fn apply(s: &mut State, m: Msg) {
             page.loading = false;
             match result {
                 Ok(got) => {
-                    let mut events = got.events;
+                    let (mut events, mut recorded_at) = (got.events, got.recorded_at);
+                    // A page's times line up with its events only when every earlier one had one.
+                    recorded_at.resize(events.len(), None);
                     events.append(&mut page.events);
-                    *page = RunPage { paged: true, ..RunPage::new(&page.run, got.first_seq.or(page.first_seq), got.earlier, events) };
+                    recorded_at.append(&mut page.recorded_at);
+                    *page = RunPage { paged: true, ..RunPage::new(&page.run, got.first_seq.or(page.first_seq), got.earlier, events, recorded_at) };
                 }
                 Err(e) => s.toast(e),
             }

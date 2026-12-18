@@ -7,7 +7,8 @@ import type { SwarmApi, SwarmPlannerMessage } from "../swarm/client.js";
 import type { SwarmPlannerHistoryRun, SwarmStatus } from "../swarm/types.js";
 import { plannerConversationEvents, plannerMessageRun } from "../swarm/planner-conversation.js";
 import { plannerFailure } from "../swarm/failures.js";
-import { ChatRow, toChatItems } from "./AgentSession.js";
+import { ChatRow, DayDivider, MessageActions, toChatItems } from "./AgentSession.js";
+import { dayDividers } from "../chat-time.js";
 import { AgentOrb } from "./AgentOrb.js";
 import { ChatComposer } from "./ChatComposer.js";
 import { useDismissable } from "./ui.js";
@@ -176,11 +177,17 @@ export function RunConversationRows({ events: recorded, runId, agentName, messag
   const events = continues ? withoutBootSteps(recorded, !running) : recorded;
   const conversation = messages ? plannerConversationEvents(events, messages) : null;
   let nextMessage = 0;
-  return <>{toChatItems(conversation?.events ?? events, agentName, runId, running).map((item) => {
+  const items = toChatItems(conversation?.events ?? events, agentName, runId, running);
+  const days = dayDividers(items.filter((item) => item.kind === "message"), Date.now());
+  return <>{items.map((item) => {
     const message = conversation && item.kind === "message" && item.role === "user" ? conversation.messages[nextMessage++] : null;
-    return message
-      ? <PlannerMessageRow key={message.id} message={message} />
-      : <ChatRow key={item.key} item={item} showDetail={false} />;
+    const day = days.get(item.key);
+    return (
+      <Fragment key={message ? message.id : item.key}>
+        {day && <DayDivider label={day} />}
+        {message ? <PlannerMessageRow message={message} /> : <ChatRow item={item} showDetail={false} />}
+      </Fragment>
+    );
   })}</>;
 }
 
@@ -350,6 +357,7 @@ function PlannerMessageRow({ message }: { message: SwarmPlannerMessage }) {
       <div className="chat-bubble chat-bubble-user" data-pending={message.status === "queued" || undefined}>
         <span className="chat-meta">You · {status}</span>
         <span className="chat-text">{message.text}</span>
+        {message.status !== "queued" && <MessageActions text={message.text} at={Number.isNaN(Date.parse(message.createdAt)) ? undefined : Date.parse(message.createdAt)} />}
       </div>
     </div>
   );

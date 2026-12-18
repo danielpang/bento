@@ -167,8 +167,9 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
-    User(String),
-    Agent(String),
+    /// A person's message, and when it was recorded (`Said`).
+    User(String, Said),
+    Agent(String, Said),
     System(String),
     Tools(Vec<ToolCall>),
     Failed(String),
@@ -188,7 +189,18 @@ pub fn step_label(text: &str) -> &'static str {
     }
 }
 
+/// Seconds since the epoch a message was recorded at, when the server said.
+pub type Said = Option<i64>;
+
 impl Entry {
+    /// When a message was said. Only messages carry it: a day divider stands before one.
+    pub fn said(&self) -> Said {
+        match self {
+            Entry::User(_, at) | Entry::Agent(_, at) => *at,
+            _ => None,
+        }
+    }
+
     /// The status line still showing at the end of a run's entries.
     pub fn trailing_step(entries: &[Entry]) -> Option<&str> {
         match entries.last() {
@@ -202,7 +214,13 @@ impl Entry {
 /// Bookkeeping an older server wrote into the transcript that a person has no use for.
 const HIDDEN_SYSTEM_LINES: [&str; 1] = ["The coordinator started a fresh session. It was given the recent conversation and the open threads."];
 
-pub fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
+#[cfg(test)]
+fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
+    push_recorded(entries, event, None);
+}
+
+/// [`push_event`] for an event the server recorded at `at` (its `recordedAt`).
+pub fn push_recorded(entries: &mut Vec<Entry>, event: &AgentEvent, at: Option<&str>) {
     if let AgentEvent::Step(text) = event {
         if let Some(Entry::Step(_)) = entries.last() {
             entries.pop();
@@ -221,15 +239,15 @@ pub fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
     if said && matches!(entries.last(), Some(Entry::Step(_))) {
         entries.pop();
     }
-    push_line(entries, event);
+    push_line(entries, event, at.and_then(crate::pages::sessions::unix_of));
 }
 
-fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent) {
+fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent, said: Said) {
     match event {
         AgentEvent::Message { role: MessageRole::System, text } if HIDDEN_SYSTEM_LINES.contains(&text.trim()) => {}
         AgentEvent::Message { role, text } if !text.trim().is_empty() => entries.push(match role {
-            MessageRole::User => Entry::User(text.clone()),
-            MessageRole::Assistant => Entry::Agent(text.clone()),
+            MessageRole::User => Entry::User(text.clone(), said),
+            MessageRole::Assistant => Entry::Agent(text.clone(), said),
             _ => Entry::System(text.clone()),
         }),
         AgentEvent::Media { files, .. } => entries.push(Entry::Media(files.clone())),
@@ -358,7 +376,17 @@ mod tests {
         }
         assert_eq!(Entry::trailing_step(&entries), Some("Thinking…"), "an init is not the agent saying anything");
         push_event(&mut entries, &AgentEvent::Message { role: MessageRole::Assistant, text: "On it.".into() });
-        assert_eq!(entries, [Entry::System("pi does not support remote MCP servers yet.".into()), Entry::Agent("On it.".into())]);
+        assert_eq!(entries, [Entry::System("pi does not support remote MCP servers yet.".into()), Entry::Agent("On it.".into(), None)]);
+    }
+
+    #[test]
+    fn a_message_keeps_when_it_was_recorded() {
+        let mut entries = Vec::new();
+        let said = AgentEvent::Message { role: MessageRole::User, text: "hi".into() };
+        push_recorded(&mut entries, &said, Some("2026-12-18T11:32:00.000Z"));
+        push_recorded(&mut entries, &AgentEvent::Message { role: MessageRole::Assistant, text: "Hello.".into() }, None);
+        assert_eq!(entries, [Entry::User("hi".into(), Some(1_797_593_520)), Entry::Agent("Hello.".into(), None)]);
+        assert_eq!(entries[0].said(), Some(1_797_593_520));
     }
 
     #[test]
@@ -384,9 +412,9 @@ mod tests {
         assert_eq!(
             entries,
             [
-                Entry::User("do it".into()),
+                Entry::User("do it".into(), None),
                 Entry::Tools(vec![named("Bash"), ToolCall { done: true, ..named("Bash") }, named("Read"), named("Read")]),
-                Entry::Agent("Done.".into()),
+                Entry::Agent("Done.".into(), None),
                 Entry::Tools(vec![named("Edit")]),
                 Entry::Failed("boom".into()),
             ]

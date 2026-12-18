@@ -9,6 +9,7 @@ use crate::icons;
 use crate::metal::{self, orb};
 use crate::model::{Entry, ToolCall, tools_line};
 use crate::screens::inspector::{entry, headed, user};
+use crate::screens::message::Days;
 use crate::state::{Block, State};
 use crate::theme::{Tokens, label, mono, Touch};
 
@@ -114,17 +115,34 @@ pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: 
     c
 }
 
-fn entries(out: El, items: &[Entry], prefix: &str, running: bool, s: &State, t: &Tokens, k: &Kit) -> El {
-    items.iter().enumerate().fold(out, |out, (n, e)| match e {
-        // The live block's working line says it instead.
-        Entry::Step(_) => out,
-        Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
-        other => out.child(entry(other, &format!("{prefix}-{n}"), s, t, k)),
+fn entries(out: El, items: &[Entry], prefix: &str, running: bool, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
+    items.iter().enumerate().fold(out, |out, (n, e)| {
+        let out = match days.before(e, &format!("{prefix}-{n}"), t) {
+            Some(day) => out.child(day),
+            None => out,
+        };
+        match e {
+            // The live block's working line says it instead.
+            Entry::Step(_) => out,
+            Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
+            other => out.child(entry(other, &format!("{prefix}-{n}"), s, t, k)),
+        }
     })
 }
 
-fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, k: &Kit) -> El {
-    let mut c = headed(col().key(format!("block-{i}")).w_full().gap(10.0), b, t);
+/// A run's column, opening with the day it starts on when that is a new one, then its header.
+fn opened(key: &str, b: &Block, lines: &[Entry], days: &mut Days, t: &Tokens) -> El {
+    let c = col().key(key.to_owned()).w_full().gap(10.0);
+    let c = match days.opening(lines, key, t) {
+        Some(day) => c.child(day),
+        None => c,
+    };
+    headed(c, b, t)
+}
+
+fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, days: &mut Days, t: &Tokens, k: &Kit) -> El {
+    let lines = page.map_or(&b.entries[..], |p| &p.entries[..]);
+    let mut c = opened(&format!("block-{i}"), b, lines, days, t);
     if let Some(p) = page {
         if p.earlier > 0 && p.first_seq.is_some() {
             let words = if p.loading {
@@ -150,9 +168,9 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, t: &Tokens, 
             let more = row().w_full().center().child(pill);
             c = c.child(more);
         }
-        return entries(c, &p.entries, &i.to_string(), false, s, t, k);
+        return entries(c, &p.entries, &i.to_string(), false, days, s, t, k);
     }
-    entries(c, &b.entries, &i.to_string(), false, s, t, k)
+    entries(c, &b.entries, &i.to_string(), false, days, s, t, k)
 }
 
 /// The agent is in its run and has nothing on the way yet. A boot step names where it is.
@@ -170,12 +188,15 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let tr = &s.transcript;
     let pages = s.review.of(card).map_or(&[][..], |r| &r.pages[..]);
     let mut c = col().key("transcript").w_full().gap(16.0).pr(4.0).selection_group(true);
+    let shown = tr.blocks.iter().enumerate().map(|(i, b)| pages.get(i).map_or(&b.entries[..], |p| &p.entries[..]));
+    let mut days = Days::new(shown.chain(tr.live.iter().map(|b| &b.entries[..])));
     for (i, b) in tr.blocks.iter().enumerate() {
         let page = pages.get(i);
-        c = c.child(finished(s, b, i, page, t, k));
+        c = c.child(finished(s, b, i, page, &mut days, t, k));
     }
     if let Some(live) = &tr.live {
-        let mut b = entries(headed(col().key("block-live").w_full().gap(10.0), live, t), &live.entries, "live", true, s, t, k);
+        let head = opened("block-live", live, &live.entries, &mut days, t);
+        let mut b = entries(head, &live.entries, "live", true, &mut days, s, t, k);
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         } else if !s.card.held() {

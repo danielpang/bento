@@ -12,6 +12,7 @@ use crate::model::LaneKind;
 use crate::pages;
 use crate::screens::drawer::changes;
 use crate::screens::inspector::{block, user};
+use crate::screens::message::Days;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, mono, Touch};
 
@@ -446,11 +447,12 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
 fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let tr = &o.transcript;
     let mut c = col().key("session-transcript").w_full().max_w(READING_W).gap(18.0).px(24.0).py(20.0).selection_group(true);
+    let mut days = Days::new(tr.blocks.iter().chain(&tr.live).map(|b| &b.entries[..]));
     for (i, b) in tr.blocks.iter().enumerate() {
-        c = c.child(block(b, i, &o.feature, s, t, k));
+        c = c.child(block(b, i, &o.feature, &mut days, s, t, k));
     }
     if let Some(live) = &tr.live {
-        let mut b = block(live, tr.blocks.len(), &o.feature, s, t, k).key("block-live");
+        let mut b = block(live, tr.blocks.len(), &o.feature, &mut days, s, t, k).key("block-live");
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         }

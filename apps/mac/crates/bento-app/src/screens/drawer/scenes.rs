@@ -137,7 +137,7 @@ fn fixture(s: &mut State) {
         artifact("a-old", "docs/bento/product-investigation.md", "markdown", "text/markdown"),
     ]);
     r.tokens = 48_211;
-    r.pages = vec![RunPage::new("run-contributing", Some(213), 212, events.to_vec())];
+    r.pages = vec![RunPage::new("run-contributing", Some(213), 212, events.to_vec(), Vec::new())];
     r.open.insert("tools-0-1".into());
     r.open.insert("tools-0-1-0".into());
     s.review = r;
@@ -156,7 +156,7 @@ pub const SCENES: &[Scene] = &[
         if let Some(b) = s.transcript.blocks.first_mut() {
             b.entries = data::entries(&turn);
         }
-        s.review.pages = vec![RunPage::new("run-contributing", Some(1), 0, turn)];
+        s.review.pages = vec![RunPage::new("run-contributing", Some(1), 0, turn, Vec::new())];
     }),
     ("drawer/attached", |s| {
         fixture(s);

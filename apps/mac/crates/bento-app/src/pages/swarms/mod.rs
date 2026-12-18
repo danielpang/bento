@@ -441,11 +441,11 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Run { run, update } => {
             let Some(out) = s.swarms.output.as_mut().filter(|o| o.run_id == run) else { return };
             match update {
-                RunUpdate::Event { event, .. } => {
+                RunUpdate::Event { event, recorded_at, .. } => {
                     if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
                         out.draft.clear();
                     }
-                    model::push_event(&mut out.entries, &event);
+                    model::push_recorded(&mut out.entries, &event, recorded_at.as_deref());
                 }
                 RunUpdate::Delta(d) if d.channel == "text" => {
                     let offset = d.offset as usize;
