@@ -17,9 +17,8 @@ use crate::pages::artifacts::Load;
 use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
-/// The box a thumbnail fits in, in points.
-const THUMB_W: f32 = 320.0;
-const THUMB_H: f32 = 220.0;
+/// The tallest an image is drawn in a conversation, in points. Its width is the conversation's.
+const PREVIEW_H: f32 = 480.0;
 
 pub struct Loaded {
     bytes: Arc<[u8]>,
@@ -134,7 +133,8 @@ pub fn chip(key: impl Into<String>, mime: &str, name: &str, t: &Tokens) -> El {
 /// The files a run saved, in its transcript: images as thumbnails that open full size, the rest
 /// as chips that open in their app.
 pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
-    let mut r = row().key(key.to_owned()).w_full().gap(8.0).flex_wrap().items_start();
+    let mut images = col().w_full().gap(8.0).items_start();
+    let mut chips = row().w_full().gap(8.0).flex_wrap().items_start();
     for (i, f) in files.iter().enumerate() {
         let k = format!("{key}-{i}");
         let loaded = s.media.files.get(&f.id);
@@ -145,6 +145,7 @@ pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
             _ => None,
         };
         let file = f.clone();
+        let is_preview = shown.is_some();
         let el = match shown {
             Some(thumb) => thumb
                 .role("button")
@@ -162,9 +163,14 @@ pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
                 .on_press(move |s: &mut State| open(s, &file)),
         };
         let wanted = f.clone();
-        r = r.child(if wanted.is_image() { el.on_mount(move |s: &mut State, _: &mut Tx| request(s, &wanted)) } else { el });
+        let el = if wanted.is_image() { el.on_mount(move |s: &mut State, _: &mut Tx| request(s, &wanted)) } else { el };
+        if is_preview {
+            images = images.child(el);
+        } else {
+            chips = chips.child(el);
+        }
     }
-    r
+    col().key(key.to_owned()).w_full().gap(8.0).child(images).child(chips)
 }
 
 fn fit(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
@@ -175,8 +181,16 @@ fn fit(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
 
 fn thumbnail(img: &Image, key: &str, t: &Tokens) -> El {
     let Some([w, h]) = img.size().filter(|[w, h]| *w > 0 && *h > 0) else { return placeholder(key, t) };
-    let (tw, th) = fit(w, h, THUMB_W, THUMB_H);
-    el().key(key.to_owned()).w(tw).h(th).radius(8.0).border(1.0, t.line).pixels_fit(img.pixels(), SurfaceFit::Fill)
+    // Never drawn past its own size, so a small image stays sharp.
+    let (_, max_h) = fit(w, h, w as f32, PREVIEW_H);
+    el().key(key.to_owned())
+        .w_full()
+        .max_w(w as f32)
+        .max_h(max_h)
+        .aspect_fit(w as f32 / h as f32)
+        .radius(8.0)
+        .border(1.0, t.line)
+        .pixels_fit(img.pixels(), SurfaceFit::Fill)
 }
 
 fn placeholder(key: &str, t: &Tokens) -> El {
@@ -274,6 +288,7 @@ mod tests {
         assert_eq!(fit(640, 440, 320.0, 220.0), (320.0, 220.0));
         assert_eq!(fit(100, 50, 320.0, 220.0), (100.0, 50.0));
         assert_eq!(fit(1000, 2000, 320.0, 220.0), (110.0, 220.0));
+        assert_eq!(fit(1000, 2000, 1000.0, PREVIEW_H), (240.0, 480.0));
     }
 }
 
