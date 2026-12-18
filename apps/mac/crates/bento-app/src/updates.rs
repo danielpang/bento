@@ -76,11 +76,11 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> &'static str {
         match (self.busy, self.action) {
-            (true, _) => format!("Installing Bento {}", self.version),
-            (false, NoticeAction::Restart) => format!("Bento {} is ready", self.version),
-            (false, NoticeAction::Review) => format!("Bento {} is available", self.version),
+            (true, _) => "Installing update",
+            (false, NoticeAction::Restart) => "Update ready",
+            (false, NoticeAction::Review) => "Update available",
         }
     }
 
@@ -450,12 +450,13 @@ mod tests {
         assert_eq!(u.phase(), Phase::Ready);
         assert_eq!(u.menu(), ("Restart to Update…", true));
         let n = u.notice().expect("a toast");
-        assert_eq!(n.title(), "Bento 1.3.0 is ready");
+        assert_eq!(n.title(), "Update ready");
         assert_eq!(n.button(), Some("Restart"));
         assert_eq!(u.restart(), Some(Request::Install));
         assert_eq!(u.menu(), ("Preparing Update…", false));
         let n = u.notice().expect("still shown");
         assert!(n.busy && n.button().is_none());
+        assert_eq!(n.title(), "Installing update");
         assert_eq!(u.restart(), None);
         u.install_failed();
         assert_eq!(u.phase(), Phase::Ready);
@@ -533,7 +534,7 @@ mod tests {
         let mut u = Updates::new(None);
         u.apply(Event::Available("1.3.0".into()));
         let n = u.notice().expect("a toast");
-        assert_eq!((n.title().as_str(), n.button()), ("Bento 1.3.0 is available", Some("Update")));
+        assert_eq!((n.title(), n.button()), ("Update available", Some("Update")));
         assert_eq!(u.restart(), Some(Request::CheckWithWindow));
         // Sparkle's window took it: the toast goes, and comes back with the next reminder.
         u.apply(Event::Attended);
@@ -560,7 +561,7 @@ mod tests {
         for phase in [Phase::Ready, Phase::Installing, Phase::Available] {
             u.phase = phase;
             let n = u.notice().unwrap();
-            texts.extend([n.title(), n.description().into(), n.button().unwrap_or("").into(), u.menu().0.into()]);
+            texts.extend([n.title().into(), n.description().into(), n.button().unwrap_or("").into(), u.menu().0.into()]);
         }
         for t in texts {
             assert!(!t.contains('—') && !t.contains('–') && !t.contains(" - "), "{t}");

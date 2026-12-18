@@ -87,7 +87,7 @@ fn update_indicator(s: &State, k: &Kit) -> Option<El> {
     let glyph = if n.busy { &icons::RETRY } else { &icons::DOWNLOAD };
     Some(IconButton::new(glyph)
         .variant(IconButtonVariant::GhostMuted)
-        .label(title.clone())
+        .label(title)
         .help(title)
         .on_press(|s: &mut State| s.updates.toggle_details())
         .build(k)
@@ -124,7 +124,7 @@ fn update_details(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
         .key("update-dismiss");
     let header = rune::row().w_full().gap(10.0).center_y()
         .child(badge)
-        .child(theme::label(title.clone(), 15.0, 650.0, t.text).wrap().grow(1.0).shrink().a11y_hidden())
+        .child(theme::label(title, 15.0, 650.0, t.text).wrap().grow(1.0).shrink().a11y_hidden())
         .child(close);
     let detail = theme::label(description, 13.0, 400.0, t.dim).wrap().w_full().a11y_hidden();
     let root = rune::col().key(format!("update-{}", n.version)).role("status").label(title).description(description)
