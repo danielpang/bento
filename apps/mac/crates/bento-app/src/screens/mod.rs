@@ -35,14 +35,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Phase::Failed(message) => boot::failed(message, &t, &k),
         Phase::Ready => shell(s, cx, &t, &k, &mut layer),
     };
-    let update = s.updates.notice();
+    let update = s.updates.notice().filter(|_| s.phase == Phase::Ready && s.updates.details_open());
     if !s.toasts.is_empty() || update.is_some() {
-        let mut toasts: Vec<El> = update.map(|n| update_toast(&n, &t, &k)).into_iter().collect();
-        for toast in &s.toasts {
-            let id = toast.id;
-            toasts.push(message_toast(id, &toast.text, &k));
+        let mut toasts: Vec<El> = s.toasts.iter().map(|toast| message_toast(toast.id, &toast.text, &k)).collect();
+        let bottom = if update.is_some() && !s.sidebar_shown() { 124.0 } else { 56.0 };
+        if let Some(n) = update {
+            toasts.push(update_details(&n, &t, &k));
         }
-        layer.push(toast_region(toasts));
+        layer.push(toast_region(toasts, bottom));
     }
     rune_kit::root(base, layer)
 }
@@ -50,8 +50,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// Notices sit at the bottom left, above Settings. The kit's bottom right
 /// region would cover message boxes and send buttons, and the top right holds
 /// the drawer's actions.
-fn toast_region(toasts: Vec<El>) -> El {
-    rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(56.0)).gap(12.0).children(toasts)
+fn toast_region(toasts: Vec<El>, bottom: f32) -> El {
+    rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(bottom)).gap(12.0).items_start().children(toasts)
 }
 
 /// A notice is a whole sentence, so it wraps and the toast grows, where the
@@ -81,7 +81,21 @@ fn message_toast(id: u64, text: &str, k: &Kit) -> El {
         .motion(rune::Spring::new(0.28, 0.0))
 }
 
-fn update_toast(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
+fn update_indicator(s: &State, k: &Kit) -> Option<El> {
+    let n = s.updates.notice()?;
+    let title = n.title();
+    let glyph = if n.busy { &icons::RETRY } else { &icons::DOWNLOAD };
+    Some(IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(title.clone())
+        .help(title)
+        .on_press(|s: &mut State| s.updates.toggle_details())
+        .build(k)
+        .expanded(s.updates.details_open())
+        .key("update-indicator"))
+}
+
+fn update_details(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
     use crate::updates::NoticeAction;
 
     let title = n.title();
@@ -101,8 +115,11 @@ fn update_toast(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
     let close = IconButton::new(k.glyph.close)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label("Dismiss update notice")
-        .on_press(|s: &mut State| s.updates.dismiss())
+        .label("Close update details")
+        .on_press_tx(|s: &mut State, tx| {
+            s.updates.close_details();
+            tx.focus("update-indicator", true);
+        })
         .build(k)
         .key("update-dismiss");
     let header = rune::row().w_full().gap(10.0).center_y()
@@ -111,7 +128,7 @@ fn update_toast(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
         .child(close);
     let detail = theme::label(description, 13.0, 400.0, t.dim).wrap().w_full().a11y_hidden();
     let root = rune::col().key(format!("update-{}", n.version)).role("status").label(title).description(description)
-        .w(344.0).padding(14.0).gap(10.0).radius(12.0).fill(t.raised).border(1.0, t.line);
+        .w(272.0).padding(12.0).gap(8.0).radius(10.0).fill(t.raised).border(1.0, t.line);
     let mut toast = k.elevate(root, &k.elevation.floating).child(header).child(detail);
     if let Some(label) = n.button() {
         let action = Button::new(label)
