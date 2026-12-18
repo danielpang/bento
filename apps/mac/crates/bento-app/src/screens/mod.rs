@@ -139,6 +139,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);
+    crate::media::lightbox(s, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an
     // open pane the rail's width.
     let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);

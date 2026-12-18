@@ -116,7 +116,7 @@ export function buildStagePrompt(
    */
   if (artifactsDir) {
     lines.push(
-      `If your work here produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the feature card. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
+      `If your work here produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the feature card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
   /**
@@ -195,7 +195,7 @@ export function buildSessionPrompt(
   }
   if (artifactsDir) {
     lines.push(
-      `If your work produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the card. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
+      `If your work produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
   lines.push(

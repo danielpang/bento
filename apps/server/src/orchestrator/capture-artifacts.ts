@@ -56,6 +56,8 @@ export function classifyArtifact(path: string): Classified {
       return { kind: "image", mime: "image/webp", text: false };
     case ".txt":
       return { kind: "file", mime: "text/plain", text: true };
+    case ".pdf":
+      return { kind: "file", mime: "application/pdf", text: false };
     default:
       return { kind: "file", mime: "application/octet-stream", text: false };
   }
@@ -91,7 +93,11 @@ export interface CaptureArgs {
   handle: SandboxHandle;
   repositories: { name: string; mountPath: string }[];
   say: (text: string) => Promise<void>;
+  /** Writes a system line that names the files it announces. */
+  sayKept?: (text: string, artifacts: KeptArtifact[]) => Promise<void>;
 }
+
+export type KeptArtifact = { id: string; path: string; kind: string; mime: string };
 
 export async function captureRunArtifacts(ctx: AppContext, args: CaptureArgs): Promise<void> {
   try {
@@ -150,7 +156,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
     );
   }
 
-  const kept: string[] = [];
+  const kept: KeptArtifact[] = [];
   const captured: { abs: string }[] = [];
   for (const candidate of candidates) {
     /**
@@ -230,7 +236,7 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
       content: inline ? data.toString("utf8") : null,
       storageKey,
     });
-    kept.push(candidate.display);
+    kept.push({ id, path: candidate.display, kind: classified.kind, mime: classified.mime });
     if (candidate.fromArtifactDir) captured.push({ abs: candidate.abs });
   }
 
@@ -243,9 +249,10 @@ async function capture(ctx: AppContext, args: CaptureArgs): Promise<void> {
   }
 
   if (kept.length > 0) {
-    const named = kept.slice(0, 5).join(", ");
-    await args.say(
+    const named = kept.slice(0, 5).map((a) => a.path).join(", ");
+    await (args.sayKept ?? args.say)(
       `Kept ${kept.length} artifact${kept.length === 1 ? "" : "s"} from this run: ${named}${kept.length > 5 ? ", ..." : ""}. They are on the card under Artifacts.`,
+      kept,
     );
   }
 }

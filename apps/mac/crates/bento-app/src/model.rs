@@ -172,6 +172,8 @@ pub enum Entry {
     System(String),
     Tools(Vec<ToolCall>),
     Failed(String),
+    /// Files the run saved, drawn as the files themselves (`media::strip`).
+    Media(Vec<bento_client::MediaFile>),
     /// The boot's status line in plain words (`step_label`). Only ever the last entry: the next
     /// step replaces it, and anything else takes it away.
     Step(String),
@@ -212,7 +214,7 @@ pub fn push_event(entries: &mut Vec<Entry>, event: &AgentEvent) {
     let said = match event {
         AgentEvent::Message { role: MessageRole::System, text } => !text.trim().is_empty() && !HIDDEN_SYSTEM_LINES.contains(&text.trim()),
         AgentEvent::Message { text, .. } => !text.trim().is_empty(),
-        AgentEvent::Tool { .. } => true,
+        AgentEvent::Tool { .. } | AgentEvent::Media { .. } => true,
         AgentEvent::Result { ok: false, error: Some(e), interrupted: false, .. } => !e.trim().is_empty(),
         _ => false,
     };
@@ -230,6 +232,7 @@ fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent) {
             MessageRole::Assistant => Entry::Agent(text.clone()),
             _ => Entry::System(text.clone()),
         }),
+        AgentEvent::Media { files, .. } => entries.push(Entry::Media(files.clone())),
         AgentEvent::Tool { name, phase, detail, raw } => {
             let call = tools::activity(name, *phase == ToolPhase::End, detail.as_ref(), raw.as_ref());
             // An end, or a start repeated by a resumed stream, lands on the call it names.

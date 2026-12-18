@@ -523,6 +523,8 @@ pub enum AgentEvent {
     },
     /// A routine boot line ("Starting sandbox.") that the next one replaces on screen.
     Step(String),
+    /// A system line announcing files the run saved, which a conversation draws as the files.
+    Media { text: String, files: Vec<MediaFile> },
     Tool {
         name: String,
         phase: ToolPhase,
@@ -558,6 +560,8 @@ enum KnownAgentEvent {
         text: String,
         #[serde(default)]
         progress: bool,
+        #[serde(default)]
+        artifacts: Vec<MediaFile>,
     },
     Tool {
         name: String,
@@ -591,6 +595,7 @@ impl AgentEvent {
         match KnownAgentEvent::deserialize(&value) {
             Ok(KnownAgentEvent::Init { session_id, model }) => AgentEvent::Init { session_id, model },
             Ok(KnownAgentEvent::Message { text, progress: true, .. }) => AgentEvent::Step(text),
+            Ok(KnownAgentEvent::Message { text, artifacts, .. }) if !artifacts.is_empty() => AgentEvent::Media { text, files: artifacts },
             Ok(KnownAgentEvent::Message { role, text, .. }) => AgentEvent::Message { role, text },
             Ok(KnownAgentEvent::Tool { name, phase, detail, raw }) => AgentEvent::Tool { name, phase, detail, raw },
             Ok(KnownAgentEvent::Result {
@@ -620,6 +625,26 @@ impl AgentEvent {
 impl<'de> Deserialize<'de> for AgentEvent {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Value::deserialize(d).map(AgentEvent::from_value)
+    }
+}
+
+/// A saved artifact a transcript line names: enough to fetch and draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MediaFile {
+    pub id: String,
+    pub path: String,
+    pub kind: String,
+    pub mime: String,
+}
+
+impl MediaFile {
+    /// A raster image the app decodes into pixels. SVG is never one: it can carry script.
+    pub fn is_image(&self) -> bool {
+        self.kind == "image" && self.mime != "image/svg+xml"
+    }
+
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 }
 
@@ -887,6 +912,8 @@ mod tests {
     fn malformed_known_event_falls_back_to_unknown() {
         let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"assistant"}"#).unwrap();
         assert!(matches!(e, AgentEvent::Unknown(_)));
+        let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"system","text":"Kept 1 artifact from this run: artifacts/shot.png.","artifacts":[{"id":"a1","path":"artifacts/shot.png","kind":"image","mime":"image/png"}]}"#).unwrap();
+        assert!(matches!(&e, AgentEvent::Media { files, .. } if files.len() == 1 && files[0].is_image() && files[0].name() == "shot.png"));
         let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"system","text":"Agent started.","progress":true}"#).unwrap();
         assert_eq!(e, AgentEvent::Step("Agent started.".into()));
         let e: AgentEvent = serde_json::from_str(r#"{"type":"message","role":"narrator","text":"hi"}"#).unwrap();

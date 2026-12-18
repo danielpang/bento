@@ -7,6 +7,7 @@ mod attach;
 mod fixtures;
 mod icons;
 mod instance;
+mod media;
 mod metal;
 mod model;
 mod pages;

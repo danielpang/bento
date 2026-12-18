@@ -122,9 +122,11 @@ fn description(id: &str, text: &str, open: bool, t: &Tokens) -> El {
     col().key("description-box").w_full().gap(4.0).items_start().child(body).child(toggle)
 }
 
-pub(crate) fn entry(e: &Entry, n: &str, t: &Tokens, k: &Kit) -> El {
+/// One transcript line, the same on every page that shows a conversation.
+pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
     match e {
         Entry::User(text) => user(text, &format!("user-{n}"), t, k),
+        Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text) => prose(text.clone(), k).key(format!("agent-{n}")).w_full(),
         Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
@@ -152,14 +154,23 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
             .child(label("From your threads", 11.0, 500.0, t.faint))
             .child(prose(report.trim(), k).w_full().opacity(0.8));
     }
-    let bubble = col()
-        .padding(10.0)
-        .radius(8.0)
-        .fill(mix(t.raised, t.brand, 0.08))
-        .border(1.0, mix(t.line, t.brand, 0.28))
-        .shrink()
-        .child(prose(text, k));
-    row().key(key).w_full().pl(48.0).justify_end().child(bubble)
+    let (words, files) = crate::media::split_attached(text);
+    let mut c = col().key(key).w_full().pl(48.0).gap(6.0).items_end();
+    if !words.trim().is_empty() {
+        c = c.child(
+            col()
+                .padding(10.0)
+                .radius(8.0)
+                .fill(mix(t.raised, t.brand, 0.08))
+                .border(1.0, mix(t.line, t.brand, 0.28))
+                .shrink()
+                .child(prose(words, k)),
+        );
+    }
+    if !files.is_empty() {
+        c = c.child(crate::media::sent_files(&files, &format!("{key}-files"), t));
+    }
+    c
 }
 
 pub(crate) fn block_head(b: &Block, t: &Tokens) -> El {
@@ -196,7 +207,7 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, s: &State, t: &Tokens, k: 
         }
         c = c.child(match e {
             Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t, k),
-            other => entry(other, &n.to_string(), t, k),
+            other => entry(other, &n.to_string(), s, t, k),
         });
     }
     c

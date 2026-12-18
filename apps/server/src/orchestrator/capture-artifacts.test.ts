@@ -12,6 +12,7 @@ test("artifacts are classified by extension, and only into safe viewers", () => 
   assert.deepEqual(classifyArtifact("artifacts/preview.HTML").kind, "html");
   assert.deepEqual(classifyArtifact("artifacts/shot.png"), { kind: "image", mime: "image/png", text: false });
   assert.equal(classifyArtifact("artifacts/notes.txt").kind, "file");
+  assert.deepEqual(classifyArtifact("artifacts/spec.pdf"), { kind: "file", mime: "application/pdf", text: false });
 
   // SVG can carry script, so it must never classify as an image rendered
   // inline.

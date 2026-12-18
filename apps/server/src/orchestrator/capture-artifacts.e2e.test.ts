@@ -91,6 +91,7 @@ async function captureFor(
   taskId: string | null,
   runId: string,
   content: string,
+  kept?: { text: string; artifacts: { id: string; path: string; kind: string; mime: string }[] }[],
 ): Promise<void> {
   await captureRunArtifacts(ctx, {
     driver: driverWith(content),
@@ -102,6 +103,7 @@ async function captureFor(
     handle: HANDLE,
     repositories: [{ name: "api", mountPath: "/workspace/api" }],
     say: async () => {},
+    ...(kept ? { sayKept: async (text, artifacts) => void kept.push({ text, artifacts }) } : {}),
   });
 }
 
@@ -171,4 +173,19 @@ test("the same leaf writing the same file twice records it once", async () => {
   const third = await run(first.id);
   await captureFor(swarm.id, first.id, third.id, "# changed\n");
   assert.equal((await db.select().from(runArtifacts).where(eq(runArtifacts.swarmTaskId, first.id))).length, 2);
+});
+
+test("the line announcing kept files names each saved row", async () => {
+  const { swarm, first, run } = await swarmWithTwoLeaves();
+  const firstRun = await run(first.id);
+  const kept: { text: string; artifacts: { id: string; path: string; kind: string; mime: string }[] }[] = [];
+
+  await captureFor(swarm.id, first.id, firstRun.id, "# write up\n", kept);
+
+  const rows = await db.select().from(runArtifacts).where(eq(runArtifacts.swarmId, swarm.id));
+  assert.equal(kept.length, 1);
+  assert.deepEqual(
+    kept[0]!.artifacts,
+    rows.map((row) => ({ id: row.id, path: row.path, kind: row.kind, mime: row.mime })),
+  );
 });

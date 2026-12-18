@@ -18,6 +18,10 @@ export const agentEvent = z.discriminatedUnion("type", [
      * last.
      */
     progress: z.boolean().optional(),
+    /** Files this line announces, which a console draws in place of the words. */
+    artifacts: z
+      .array(z.object({ id: z.string(), path: z.string(), kind: z.string(), mime: z.string() }))
+      .optional(),
     raw: z.unknown().optional(),
   }),
   z.object({
