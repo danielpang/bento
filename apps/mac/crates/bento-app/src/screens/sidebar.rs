@@ -110,8 +110,11 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_select(|s: &mut State, _: &mut Tx| pages::show(s, Screen::Settings))
         .build(k)
         .key("settings");
-    sb.footer(row().key("sidebar-footer").w_full().gap(2.0).center_y().child(settings.grow(1.0).shrink()).child(crate::screens::feedback::button(k)))
-        .build(k)
+    let mut footer = row().key("sidebar-footer").w_full().gap(2.0).center_y().child(settings.grow(1.0).shrink());
+    if let Some(update) = super::update_indicator(s, k) {
+        footer = footer.child(update);
+    }
+    sb.footer(footer.child(crate::screens::feedback::button(k))).build(k)
 }
 
 type Live<'a> = Vec<(&'a Lane, &'a Card)>;
@@ -166,8 +169,11 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
         }
         r = r.child(o);
     }
-    r.child(spacer())
-        .child(rail_item(&icons::FEEDBACK, "Send feedback", false, t, crate::screens::feedback::open).key("rail-feedback"))
+    r = r.child(spacer());
+    if let Some(update) = super::update_indicator(s, k) {
+        r = r.child(update);
+    }
+    r.child(rail_item(&icons::FEEDBACK, "Send feedback", false, t, crate::screens::feedback::open).key("rail-feedback"))
         .child(rail_item(&icons::SETTINGS, "Settings", s.screen == Screen::Settings, t, |s| pages::show(s, Screen::Settings)).key("rail-settings").mb(10.0))
 }
 

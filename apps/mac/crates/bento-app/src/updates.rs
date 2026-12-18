@@ -1,7 +1,7 @@
 //! Automatic updates, as the Electron app has them
 //! (`apps/desktop/src/updates.ts`): a check 30 seconds after launch and then
-//! every six hours, stable releases only, never a downgrade, and a toast
-//! until the person restarts or dismisses it. Installing always waits for the
+//! every six hours, stable releases only, never a downgrade. An update indicator
+//! opens details on request. Installing always waits for the
 //! person. Sparkle does the work (`sparkle.rs`); the rules here are plain
 //! Rust so they are tested on every platform.
 
@@ -76,11 +76,11 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> &'static str {
         match (self.busy, self.action) {
-            (true, _) => format!("Installing Bento {}", self.version),
-            (false, NoticeAction::Restart) => format!("Bento {} is ready", self.version),
-            (false, NoticeAction::Review) => format!("Bento {} is available", self.version),
+            (true, _) => "Installing update",
+            (false, NoticeAction::Restart) => "Update ready",
+            (false, NoticeAction::Review) => "Update available",
         }
     }
 
@@ -104,7 +104,7 @@ impl Notice {
 pub struct Updates {
     phase: Phase,
     version: String,
-    dismissed: Option<String>,
+    details_open: bool,
     /// Why this build does not update, said when the person asks to check.
     disabled: Option<String>,
     /// Clock seconds the launch check is due; `None` once asked for.
@@ -116,7 +116,7 @@ pub struct Updates {
 
 impl Updates {
     pub fn new(disabled: Option<String>) -> Updates {
-        Updates { phase: Phase::Idle, version: String::new(), dismissed: None, disabled, first_check: None, started: false, windowed: false }
+        Updates { phase: Phase::Idle, version: String::new(), details_open: false, disabled, first_check: None, started: false, windowed: false }
     }
 
     #[cfg(test)]
@@ -140,9 +140,8 @@ impl Updates {
         (label, self.phase != Phase::Installing)
     }
 
-    /// The toast, while there is an update the person has not dismissed.
     pub fn notice(&self) -> Option<Notice> {
-        if self.disabled.is_some() || self.version.is_empty() || self.dismissed.as_deref() == Some(self.version.as_str()) {
+        if self.disabled.is_some() || self.version.is_empty() {
             return None;
         }
         let action = match self.phase {
@@ -153,11 +152,16 @@ impl Updates {
         Some(Notice { version: self.version.clone(), action, busy: self.phase == Phase::Installing })
     }
 
-    /// Hides the toast for this version only; a newer one shows again.
-    pub fn dismiss(&mut self) {
-        if !self.version.is_empty() {
-            self.dismissed = Some(self.version.clone());
-        }
+    pub fn details_open(&self) -> bool {
+        self.details_open
+    }
+
+    pub fn toggle_details(&mut self) {
+        self.details_open = !self.details_open && self.notice().is_some();
+    }
+
+    pub fn close_details(&mut self) {
+        self.details_open = false;
     }
 
     /// Arms the launch check on the first call. Returns the check once due,
@@ -221,24 +225,31 @@ impl Updates {
         }
     }
 
+    fn set_version(&mut self, version: String) {
+        if self.version != version {
+            self.close_details();
+            self.version = version;
+        }
+    }
+
     pub fn apply(&mut self, e: Event) {
         match e {
             Event::Found(v) => {
                 // The menu's check shows the update in Sparkle's window instead of downloading.
                 if self.phase == Phase::Idle || self.phase == Phase::Checking && !self.windowed {
-                    self.version = v;
+                    self.set_version(v);
                     self.phase = Phase::Downloading;
                 }
             }
             Event::Ready(v) => {
                 if self.phase != Phase::Installing {
-                    self.version = v;
+                    self.set_version(v);
                     self.phase = Phase::Ready;
                 }
             }
             Event::Available(v) => {
                 if !matches!(self.phase, Phase::Ready | Phase::Installing) {
-                    self.version = v;
+                    self.set_version(v);
                     self.phase = Phase::Available;
                 }
             }
@@ -256,6 +267,7 @@ impl Updates {
             Event::SessionEnded | Event::Attended => {
                 if self.phase == Phase::Available {
                     self.phase = Phase::Idle;
+                    self.close_details();
                 }
             }
         }
@@ -438,12 +450,13 @@ mod tests {
         assert_eq!(u.phase(), Phase::Ready);
         assert_eq!(u.menu(), ("Restart to Update…", true));
         let n = u.notice().expect("a toast");
-        assert_eq!(n.title(), "Bento 1.3.0 is ready");
+        assert_eq!(n.title(), "Update ready");
         assert_eq!(n.button(), Some("Restart"));
         assert_eq!(u.restart(), Some(Request::Install));
         assert_eq!(u.menu(), ("Preparing Update…", false));
         let n = u.notice().expect("still shown");
         assert!(n.busy && n.button().is_none());
+        assert_eq!(n.title(), "Installing update");
         assert_eq!(u.restart(), None);
         u.install_failed();
         assert_eq!(u.phase(), Phase::Ready);
@@ -481,13 +494,20 @@ mod tests {
     }
 
     #[test]
-    fn dismissing_hides_that_version_only() {
+    fn update_details_start_closed_and_can_be_reopened() {
         let mut u = Updates::new(None);
+        u.toggle_details();
+        assert!(!u.details_open());
         ready(&mut u);
-        u.dismiss();
-        assert_eq!(u.notice(), None);
-        assert_eq!(u.menu(), ("Restart to Update…", true));
+        assert!(!u.details_open());
+        u.toggle_details();
+        assert!(u.details_open());
+        u.close_details();
+        assert!(!u.details_open());
+        assert!(u.notice().is_some());
+        u.toggle_details();
         u.apply(Event::Ready("1.4.0".into()));
+        assert!(!u.details_open());
         assert_eq!(u.notice().map(|n| n.version), Some("1.4.0".into()));
     }
 
@@ -514,7 +534,7 @@ mod tests {
         let mut u = Updates::new(None);
         u.apply(Event::Available("1.3.0".into()));
         let n = u.notice().expect("a toast");
-        assert_eq!((n.title().as_str(), n.button()), ("Bento 1.3.0 is available", Some("Update")));
+        assert_eq!((n.title(), n.button()), ("Update available", Some("Update")));
         assert_eq!(u.restart(), Some(Request::CheckWithWindow));
         // Sparkle's window took it: the toast goes, and comes back with the next reminder.
         u.apply(Event::Attended);
@@ -541,7 +561,7 @@ mod tests {
         for phase in [Phase::Ready, Phase::Installing, Phase::Available] {
             u.phase = phase;
             let n = u.notice().unwrap();
-            texts.extend([n.title(), n.description().into(), n.button().unwrap_or("").into(), u.menu().0.into()]);
+            texts.extend([n.title().into(), n.description().into(), n.button().unwrap_or("").into(), u.menu().0.into()]);
         }
         for t in texts {
             assert!(!t.contains('—') && !t.contains('–') && !t.contains(" - "), "{t}");
