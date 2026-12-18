@@ -3,7 +3,7 @@ import { repositories, sandboxes, type Db, type features } from "@bento/db";
 import type { SandboxDriver, SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
-import { shouldIncludeStageNotes } from "../settings.js";
+import { pullRequestTemplateFor, shouldIncludeStageNotes } from "../settings.js";
 import { driverForSandbox } from "./sandbox-driver.js";
 import { publishFeatureBranches, type PublishableRepository } from "./publish.js";
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
@@ -42,6 +42,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   const repoRows =
     ctx.env.BENTO_MODE === "multi" ? selected : await linkGitHubRemotes(tx, selected);
   const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
+  const template = await pullRequestTemplateFor(ctx, feature.organizationId);
 
   // The row picks the driver: a clone driver exports bundles, a host
   // driver reads its worktrees.
@@ -107,6 +108,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
     featureTitle: feature.title,
     branch: feature.branchName,
     repositories: publishable,
+    template,
   }, { includeStageNotes });
   const rebaseTargets: RebaseTarget[] = failures.map((f) => ({
     name: f.name,
@@ -123,6 +125,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
       branch: feature.branchName,
       repositories: publishable,
       includeStageNotes,
+      template,
     },
     by,
     defer,

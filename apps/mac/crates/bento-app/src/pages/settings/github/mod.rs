@@ -1,5 +1,6 @@
 //! The GitHub section of Settings: the push token, whether stage write-ups
-//! ride into pull requests, and commit attribution. The token is one of the
+//! ride into pull requests, the pull request description template, and
+//! commit attribution. The token is one of the
 //! saved secrets the Agents section loads, and shares its list, drafts and
 //! save path.
 
@@ -7,7 +8,7 @@ mod fixtures;
 
 use bento_client::{GITHUB_TOKEN, GithubCommitIdentity, GithubPrSettings};
 use rune::{El, TextEdit, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit, Switch, TextInput};
+use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit, Switch, TextArea, TextInput};
 
 use super::agents::{input, save, saved_secret};
 use super::{Confirm, Load, Pending, heading, line, note, panel, state_line, title_row};
@@ -24,6 +25,8 @@ pub struct Page {
     /// A failure hides the switch: an older server has no such route.
     pub notes: Load<GithubPrSettings>,
     pub notes_busy: bool,
+    pub template: TextEdit,
+    pub template_busy: bool,
     /// A failure, or a server that is not local, hides the card.
     pub identity: Load<GithubCommitIdentity>,
     pub name: TextEdit,
@@ -34,6 +37,8 @@ pub struct Page {
 pub enum Msg {
     Notes(Result<GithubPrSettings, String>),
     NotesSaved { previous: bool, result: Result<(), String> },
+    /// `reset` when the default was put back.
+    TemplateSaved { reset: bool, result: Result<String, String> },
     Identity(Result<GithubCommitIdentity, String>),
     IdentitySaved(Result<(), String>),
 }
@@ -44,7 +49,27 @@ fn page(s: &mut State) -> &mut Page {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Notes(r) => page(s).notes = r.into(),
+        Msg::Notes(r) => {
+            let p = page(s);
+            if let Ok(n) = &r {
+                p.template = TextEdit::new(n.pull_request_template.clone().unwrap_or_default());
+            }
+            p.notes = r.into();
+        }
+        Msg::TemplateSaved { reset, result } => {
+            let p = page(s);
+            p.template_busy = false;
+            match result {
+                Ok(saved) => {
+                    p.template = TextEdit::new(saved.clone());
+                    if let Load::Ready(n) = &mut p.notes {
+                        n.pull_request_template = Some(saved);
+                    }
+                    s.toast(if reset { "Pull requests use Bento's template again." } else { "Pull requests use this template from the next run." });
+                }
+                Err(e) => s.toast(e),
+            }
+        }
         Msg::NotesSaved { previous, result } => {
             page(s).notes_busy = false;
             if let Err(e) = result {
@@ -104,6 +129,38 @@ fn set_notes(s: &mut State, include: bool) {
     }
 }
 
+fn saved_template(p: &Page) -> Option<&str> {
+    match &p.notes {
+        Load::Ready(n) => n.pull_request_template.as_deref(),
+        _ => None,
+    }
+}
+
+fn template_dirty(p: &Page) -> bool {
+    saved_template(p).is_some_and(|saved| saved.trim() != p.template.text.trim())
+}
+
+fn save_template(s: &mut State, reset: bool) {
+    let p = page(s);
+    if p.template_busy || (!reset && (!template_dirty(p) || p.template.text.trim().is_empty())) {
+        return;
+    }
+    let text = (!reset).then(|| p.template.text.clone());
+    p.template_busy = true;
+    if !s.conn.spawn(move |c| {
+        super::Msg::Github(Msg::TemplateSaved { reset, result: c.set_github_pull_request_template(text.as_deref()).map_err(data::err) })
+    }) {
+        page(s).template_busy = false;
+    }
+}
+
+fn discard_template(s: &mut State) {
+    let p = page(s);
+    if let Some(saved) = saved_template(p) {
+        p.template = TextEdit::new(saved);
+    }
+}
+
 fn stored(i: &GithubCommitIdentity) -> (&str, &str) {
     (i.git_author_name.as_deref().unwrap_or(""), i.git_author_email.as_deref().unwrap_or(""))
 }
@@ -141,6 +198,9 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
         .gap(14.0)
         .child(heading("GitHub", "Needs a fine grained token with Contents and Pull requests write access.", t))
         .child(token(s, t, k));
+    if let Some(p) = template(s, t, k) {
+        c = c.child(p);
+    }
     if let Some(i) = identity(s, t, k) {
         c = c.child(i);
     }
@@ -269,6 +329,49 @@ fn stage_notes(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     )
 }
 
+/// Hidden while loading and on a server older than the template, like the switch.
+fn template(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+    let g = &s.settings.github;
+    let Load::Ready(n) = &g.notes else { return None };
+    let saved = n.pull_request_template.as_deref()?;
+    let busy = g.template_busy;
+    let manage = n.can_manage;
+    let is_default = n.default_pull_request_template.as_deref().is_some_and(|d| d.trim() == saved.trim());
+    let changed = template_dirty(g);
+    let reset = (manage && !is_default && !changed).then(|| {
+        icons::button(&icons::RETRY, "Use Bento's template")
+            .disabled(busy)
+            .on_press(|s: &mut State| save_template(s, true))
+            .build(k)
+            .key("github-template-reset")
+    });
+    let title = title_row("Pull request description", reset, t);
+    let field = TextArea::new(&g.template)
+        .label("Template")
+        .width(None)
+        .auto_grow(7, 18)
+        .spellcheck(false)
+        .disabled(busy || !manage)
+        .on_edit(|s: &mut State| &mut page(s).template)
+        .build(k)
+        .key("github-template-input");
+    let mut p = panel("github-template", t)
+        .child(title)
+        .child(note("Agents fill in this template when they describe the pull requests Bento opens. Markdown.", t))
+        .child(field);
+    if !manage {
+        return Some(p.child(note("Only an owner or admin can change this.", t)));
+    }
+    let go = |s: &mut State, _: &mut Tx| save_template(s, false);
+    let ready = !busy && changed && !g.template.text.trim().is_empty();
+    let mut actions = row().w_full().gap(8.0).center_y().child(spacer());
+    if changed {
+        actions = actions.child(Button::new("Discard").variant(ButtonVariant::Ghost).disabled(busy).on_press(discard_template).build(k).key("github-template-discard"));
+    }
+    p = p.child(actions.child(key("Save template", metal::KEY, t, ready.then_some(go)).key("github-template-save")));
+    Some(p)
+}
+
 fn identity(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let g = &s.settings.github;
     let mut p = panel("github-identity", t).child(title_row("Commit identity", None, t));
@@ -326,4 +429,6 @@ pub const SCENES: &[Scene] = &[
     ("settings/github-edited", fixtures::edited),
     ("settings/github-remove", fixtures::remove),
     ("settings/github-attributed", fixtures::attributed),
+    ("settings/github-template-edited", fixtures::template_edited),
+    ("settings/github-template-custom", fixtures::template_custom),
 ];

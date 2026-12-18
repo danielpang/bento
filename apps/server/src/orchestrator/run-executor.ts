@@ -80,6 +80,11 @@ import { isBillable, provisionFault, type RunFault } from "./run-fault.js";
 import { githubConnectionFor, reviewForBranch } from "../github.js";
 import { createRepositorySeed, publishFeatureBranches } from "./publish.js";
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
+import {
+  applyToOpenPullRequests,
+  captureRunPullRequestDescription,
+  workspacePullRequestFile,
+} from "./pull-request-description.js";
 import { publishableRepositories, pushAfterEachTurn, pushToOpenPullRequests, settleTurnPushes, type CardPublishTarget } from "./pull-request-follow-up.js";
 import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
@@ -102,7 +107,7 @@ import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, c
 import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, THREAD_PULL_REQUEST_TOOL } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, mentionsThreadPullRequestTool, threadPullRequestTool } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -136,7 +141,7 @@ import {
   sweepExpiredGrants,
 } from "../mcp/grants.js";
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
-import { shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
+import { pullRequestTemplateFor, shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
 import { captureRunQueueDepth } from "./queue-snapshot.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
@@ -1404,6 +1409,11 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     // before the gate so checks_pass has one to read. A rebase run always
     // publishes. A backlog session publishes only when its person asks.
     const mustPublish = runRole === "rebase" || (stage.createPr && !isSessionCard(feature));
+    const describedPullRequest =
+      runRole === "stage" &&
+      (await captureRunPullRequestDescription(ctx, { driver: settlement.driver, handle, feature, runId }));
+    // A publish below applies it to what it opens; otherwise only a pull request already open takes it now.
+    if (describedPullRequest && !mustPublish) await applyToOpenPullRequests(ctx, feature, saySystem);
     const wording =
       runRole === "rebase"
         ? {
@@ -1423,12 +1433,14 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     }
     if (mustPublish && publisher) {
       const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
+      const template = await pullRequestTemplateFor(ctx, feature.organizationId);
       const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
         featureId: feature.id,
         featureTitle: feature.title,
         branch,
         repositories: publishables,
+        template,
       }, { includeStageNotes });
       const [runRow] = await ctx.db
         .select({ startedBy: agentRuns.startedBy })
@@ -1449,6 +1461,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           branch,
           repositories: publishables,
           includeStageNotes,
+          template,
         },
         runRow?.startedBy ?? "system",
       );
@@ -1797,7 +1810,7 @@ async function buildRunCommand(
       : "";
   // A session resumed from before it had the command, or from a run that could not reach it.
   const pullRequestTool =
-    !coordinator && input.projectTools === true && resume && run.prompt && !basePrompt.includes(THREAD_PULL_REQUEST_TOOL) ? THREAD_PULL_REQUEST_TOOL : "";
+    !coordinator && input.projectTools === true && resume && run.prompt && !mentionsThreadPullRequestTool(basePrompt) ? threadPullRequestTool(workspacePullRequestFile(handle.workdir)) : "";
   const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, pullRequestTool, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
@@ -2026,13 +2039,18 @@ async function buildSubjectPrompt(
   /** The run holds the project's commands, which for a session is the one that opens its pull request. */
   projectTools = false,
 ): Promise<string> {
-  if (subject.kind === "pipeline" && isSessionCard(subject.feature)) {
+  const pullRequest =
+    subject.kind === "pipeline"
+      ? { template: await pullRequestTemplateFor(ctx, subject.feature.organizationId), file: workspacePullRequestFile(handle.workdir) }
+      : undefined;
+  if (subject.kind === "pipeline" && pullRequest && isSessionCard(subject.feature)) {
     return buildSessionPrompt(
       mounted,
       { name: subject.profile.name, skill: subject.profile.skill },
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
-      projectTools ? THREAD_PULL_REQUEST_TOOL : null,
+      projectTools ? threadPullRequestTool(pullRequest.file) : null,
+      pullRequest,
     );
   }
   if (subject.kind === "pipeline") {
@@ -2049,6 +2067,7 @@ async function buildSubjectPrompt(
       { name: subject.profile.name, skill: subject.profile.skill },
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
+      pullRequest,
     );
   }
   const agent = { name: subject.profile.name, skill: subject.profile.skill };

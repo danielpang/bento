@@ -160,6 +160,8 @@ export const organizationPolicies = pgTable("organization_policies", {
   allowedHosts: text("allowed_hosts").array().notNull().default(sql`'{}'::text[]`),
   /** Whether docs/bento/ write-ups go into pull requests. They stay on the branch. */
   includeStageNotesInPr: boolean("include_stage_notes_in_pr").notNull().default(false),
+  /** The team's pull request description template. Null is Bento's default. */
+  pullRequestTemplate: text("pull_request_template"),
   ...timestamps,
 });
 

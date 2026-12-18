@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, storedPullRequestTemplate } from "@bento/core";
 import { organizationPolicies } from "@bento/db";
 import type { AppContext } from "./context.js";
 
@@ -16,9 +17,17 @@ export interface MachineSettings {
   gitAuthorEmail: string;
   /** Whether stage write-ups go into pull requests (local mode's setting). */
   includeStageNotesInPr: boolean;
+  /** The pull request description template. Null is Bento's default. */
+  pullRequestTemplate: string | null;
 }
 
-const DEFAULTS: MachineSettings = { shareAgentAuth: false, gitAuthorName: "", gitAuthorEmail: "", includeStageNotesInPr: false };
+const DEFAULTS: MachineSettings = {
+  shareAgentAuth: false,
+  gitAuthorName: "",
+  gitAuthorEmail: "",
+  includeStageNotesInPr: false,
+  pullRequestTemplate: null,
+};
 
 type SettingsContext = Pick<AppContext, "env">;
 
@@ -35,6 +44,7 @@ export async function readSettings(ctx: SettingsContext): Promise<MachineSetting
       gitAuthorName: typeof parsed.gitAuthorName === "string" ? parsed.gitAuthorName : "",
       gitAuthorEmail: typeof parsed.gitAuthorEmail === "string" ? parsed.gitAuthorEmail : "",
       includeStageNotesInPr: parsed.includeStageNotesInPr === true,
+      pullRequestTemplate: typeof parsed.pullRequestTemplate === "string" ? storedPullRequestTemplate(parsed.pullRequestTemplate) : null,
     };
   } catch {
     return { ...DEFAULTS };
@@ -76,4 +86,21 @@ export async function shouldIncludeStageNotes(
   }
   if (ctx.env.BENTO_MODE === "multi") return false;
   return (await readSettings(ctx)).includeStageNotesInPr;
+}
+
+/** The template every pull request description follows: the team's, else Bento's default. */
+export async function pullRequestTemplateFor(
+  ctx: AppContext,
+  organizationId: string | null,
+): Promise<string> {
+  if (organizationId) {
+    const [row] = await ctx.db
+      .select({ template: organizationPolicies.pullRequestTemplate })
+      .from(organizationPolicies)
+      .where(eq(organizationPolicies.organizationId, organizationId))
+      .limit(1);
+    return row?.template ?? DEFAULT_PULL_REQUEST_TEMPLATE;
+  }
+  if (ctx.env.BENTO_MODE === "multi") return DEFAULT_PULL_REQUEST_TEMPLATE;
+  return (await readSettings(ctx)).pullRequestTemplate ?? DEFAULT_PULL_REQUEST_TEMPLATE;
 }

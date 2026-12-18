@@ -9,7 +9,7 @@ import { BillingCard } from "./BillingCard.js";
 import { BrandLockup } from "./BrandLockup.js";
 import { ConfigSettings } from "./ConfigSettings.js";
 import { CustomProvidersSettings } from "./CustomProviders.js";
-import { GitHubTokenCard, GitIdentityCard } from "./Credentials.js";
+import { GitHubTokenCard, GitIdentityCard, PullRequestTemplateCard } from "./Credentials.js";
 import { GitHubAccountCard, useGitHubOutcome } from "./GitHubIdentity.js";
 import { LinearPanel } from "./LinearPanel.js";
 import { McpPanel } from "./McpPanel.js";
@@ -157,6 +157,7 @@ export function SettingsPage({ client }: { client: BentoClient }) {
           <Tabs.Content value="github" className="settings-body">
             {mode === "multi" && <GitHubAccountCard client={client} />}
             <GitHubTokenCard client={client} />
+            <PullRequestTemplateCard client={client} />
             {mode === "local" && <GitIdentityCard client={client} />}
           </Tabs.Content>
           <Tabs.Content value="linear" className="settings-body">
