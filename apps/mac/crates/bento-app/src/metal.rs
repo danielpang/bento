@@ -44,11 +44,16 @@ const LAP: f32 = 6.0;
 
 fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)> {
     let metal = |p: LiquidMetalParams| {
-        // The ripple alone barely reads on a 2 point tube, so a flowing ring
-        // also turns its highlights, a lap every LAP seconds.
         let ring = d[0] > 0.0;
-        let angle = if ring && d[1] > 0.0 { p.angle + t * std::f32::consts::TAU / LAP * d[1] } else { p.angle };
-        let p = LiquidMetalParams { flow: p.flow * d[1], bevel: if ring { p.bevel } else { 5.0 }, angle, ..p };
+        let p = if ring {
+            // A ripple or a dome on a 2 point tube tips stretches of it into the
+            // studio's black floor, which reads as gaps. A ring stays still and
+            // flat, and flows by turning its lights, a lap every LAP seconds.
+            let angle = p.angle + t * std::f32::consts::TAU / LAP * d[1];
+            LiquidMetalParams { flow: 0.0, dome: 0.0, angle, ..p }
+        } else {
+            LiquidMetalParams { flow: p.flow * d[1], bevel: 5.0, ..p }
+        };
         let fx = if d[0] > 0.0 { Fx::fill(p.border(d[0])) } else { Fx::fill(p) };
         Some((fx.on(shape).at(t), d[1] > 0.0))
     };
