@@ -16,6 +16,18 @@ pub struct GithubPrSettings {
     pub include_stage_notes_in_pr: bool,
     #[serde(default = "yes")]
     pub can_manage: bool,
+    /// The description template pull requests follow. `None` from a server older than it.
+    #[serde(default)]
+    pub pull_request_template: Option<String>,
+    #[serde(default)]
+    pub default_pull_request_template: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateSaved {
+    #[serde(default)]
+    pull_request_template: Option<String>,
 }
 
 fn yes() -> bool {
@@ -59,6 +71,18 @@ impl Client {
         self.call::<serde_json::Value>("PATCH", "/api/github/settings", Some(body)).map(drop)
     }
 
+    /// `None` puts Bento's default back. Answers the template now in effect.
+    pub fn set_github_pull_request_template(&self, template: Option<&str>) -> Result<String> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            pull_request_template: Option<&'a str>,
+        }
+        let body = Self::json(&Body { pull_request_template: template })?;
+        let saved: TemplateSaved = self.call("PATCH", "/api/github/settings", Some(body))?;
+        Ok(saved.pull_request_template.unwrap_or_default())
+    }
+
     pub fn git_identity(&self) -> Result<GithubCommitIdentity> {
         self.get("/api/settings")
     }
@@ -97,5 +121,10 @@ mod tests {
     fn pull_request_settings_read() {
         let s: GithubPrSettings = serde_json::from_str(r#"{"includeStageNotesInPr":true,"canManage":false}"#).unwrap();
         assert!(s.include_stage_notes_in_pr && !s.can_manage);
+        assert!(s.pull_request_template.is_none());
+        let s: GithubPrSettings =
+            serde_json::from_str(r###"{"includeStageNotesInPr":false,"pullRequestTemplate":"## What","defaultPullRequestTemplate":"## Why"}"###).unwrap();
+        assert_eq!(s.pull_request_template.as_deref(), Some("## What"));
+        assert_eq!(s.default_pull_request_template.as_deref(), Some("## Why"));
     }
 }

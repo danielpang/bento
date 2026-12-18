@@ -20,3 +20,4 @@ export * from "./network-allowlist.js";
 export * from "./sandbox-capacity.js";
 export * from "./swarm-access.js";
 export * from "./console-routes.js";
+export * from "./pull-request-template.js";

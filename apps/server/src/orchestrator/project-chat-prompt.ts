@@ -22,11 +22,19 @@ const TOOLS = [
 const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
 /** What a thread is told about opening its own pull request. */
-export const THREAD_PULL_REQUEST_TOOL = [
-  "You can open this conversation's pull request yourself. Commit your work first, then run this exactly:",
-  call("open_pull_request", []),
-  "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review. It needs no GitHub token, and it replaces gh pr create.",
-].join("\n");
+const THREAD_PULL_REQUEST_LEAD = "You can open this conversation's pull request yourself.";
+
+export function threadPullRequestTool(descriptionFile: string): string {
+  return [
+    `${THREAD_PULL_REQUEST_LEAD} Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
+    call("open_pull_request", [`description@${descriptionFile}`]),
+    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review. It needs no GitHub token, and it replaces gh pr create.",
+  ].join("\n");
+}
+
+export function mentionsThreadPullRequestTool(prompt: string): boolean {
+  return prompt.includes(THREAD_PULL_REQUEST_LEAD);
+}
 
 export const PROJECT_TOOLS_UNREACHABLE_NOTE =
   "This run's sandbox could not reach Bento, so the coordinator cannot start or manage threads in this run.";

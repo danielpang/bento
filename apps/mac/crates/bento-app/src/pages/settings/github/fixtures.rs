@@ -12,10 +12,18 @@ macro_rules! from {
     };
 }
 
+const DEFAULT_TEMPLATE: &str =
+    "## What changes does this PR add?\n\n## How did we implement the changes?\n\n## How can we test the changes?\n";
+
+fn notes(include: bool, template: &str) -> serde_json::Value {
+    json!({"includeStageNotesInPr": include, "canManage": true, "pullRequestTemplate": template, "defaultPullRequestTemplate": DEFAULT_TEMPLATE})
+}
+
 pub fn empty(s: &mut State) {
     super::super::fixtures::base(s, Section::Github);
     let g = &mut s.settings.github;
-    g.notes = Load::Ready(from!(json!({"includeStageNotesInPr": false, "canManage": true})));
+    g.notes = Load::Ready(from!(notes(false, DEFAULT_TEMPLATE)));
+    g.template = TextEdit::new(DEFAULT_TEMPLATE);
     g.identity = Load::Ready(from!(json!({"mode": "local", "gitAuthorName": "", "gitAuthorEmail": "", "gitIdentity": null})));
 }
 
@@ -29,7 +37,7 @@ pub fn saved(s: &mut State) {
     empty(s);
     with_token(s);
     let g = &mut s.settings.github;
-    g.notes = Load::Ready(from!(json!({"includeStageNotesInPr": true, "canManage": true})));
+    g.notes = Load::Ready(from!(notes(true, DEFAULT_TEMPLATE)));
     g.identity = Load::Ready(from!(json!({"mode": "local", "gitAuthorName": "Ada Lovelace", "gitAuthorEmail": "ada@example.com",
         "gitIdentity": {"name": "Ada Lovelace", "email": "ada@example.com"}})));
     g.name = TextEdit::new("Ada Lovelace");
@@ -72,4 +80,18 @@ pub fn attributed(s: &mut State) {
     with_token(s);
     s.settings.github.identity =
         Load::Ready(from!(json!({"mode": "local", "gitAuthorName": "", "gitAuthorEmail": "", "gitIdentity": {"name": "Ada Lovelace", "email": "ada@example.com"}})));
+}
+
+/// Typed into, not saved yet: Discard and Save show.
+pub fn template_edited(s: &mut State) {
+    saved(s);
+    s.settings.github.template = TextEdit::new(format!("{DEFAULT_TEMPLATE}\n## Screenshots\n"));
+}
+
+/// A team's own template: the reset button shows.
+pub fn template_custom(s: &mut State) {
+    saved(s);
+    let custom = "## Summary\n\n## Risk\n\n## Rollout\n";
+    s.settings.github.notes = Load::Ready(from!(notes(true, custom)));
+    s.settings.github.template = TextEdit::new(custom);
 }

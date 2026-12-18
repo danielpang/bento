@@ -39,7 +39,7 @@ const SET_PULL_REQUEST_DESCRIPTION = [
   "Set the title and description of the pull request for the card you are working.",
   "",
   "Bento opens and updates the pull request with its own GitHub connection; you have none. If the card already has a pull request, this is applied to it at once. Otherwise it is kept and applied when the branch is next published, which happens when this run finishes if the stage is set to create a pull request.",
-  "Calling it again before it is applied replaces the parts you give again and keeps the rest. Write the description for the reviewer: what changed, why, and how to verify it.",
+  "Calling it again before it is applied replaces the parts you give again and keeps the rest. Write the description for the reviewer, following the template in your instructions.",
 ].join("\n");
 
 const ADD_PULL_REQUEST_COMMENT_DESCRIPTION = [

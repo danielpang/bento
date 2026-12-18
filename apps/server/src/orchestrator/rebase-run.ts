@@ -201,6 +201,8 @@ export async function recoverAncestryPublishFailures(
     branch: string;
     repositories: PublishableRepository[];
     includeStageNotes?: boolean;
+    /** The team's pull request description template. */
+    template?: string | null;
   },
   startedBy: string,
   defer?: (task: () => void) => void,
@@ -229,6 +231,7 @@ export async function recoverAncestryPublishFailures(
       featureTitle: feature.title,
       branch: publish.branch,
       repositories: publish.repositories,
+      template: publish.template ?? null,
     },
     {
       ...(publish.includeStageNotes !== undefined ? { includeStageNotes: publish.includeStageNotes } : {}),

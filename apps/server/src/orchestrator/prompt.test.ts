@@ -9,6 +9,7 @@ type Stage = typeof stages.$inferSelect;
 
 const feature = { title: "Add search", description: "Users cannot find anything" } as Feature;
 const stage = { name: "Build", slug: "build", description: "Write the code", position: 0 } as Stage;
+const pullRequest = { template: "## What changes does this PR add?\n\n## How can we test the changes?", file: "/workspace/pull-request.md" };
 
 test("the prompt tells the agent how to check its work", () => {
   const prompt = buildStagePrompt(feature, stage, [stage], [
@@ -81,15 +82,15 @@ test("an agent without the tool is never told about splitting", () => {
 });
 
 test("an agent with the card tools is asked to set the pull request text", () => {
-  const publishing = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, true);
+  const publishing = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, true, pullRequest);
   assert.match(publishing, /set_pull_request/);
   assert.match(publishing, /add_pull_request_comment/);
   assert.match(publishing, /Bento applies it when this run publishes/);
   assert.match(publishing, /write a concise summary of your work/);
 
-  const notPublishing = buildStagePrompt(feature, { ...stage, createPr: false }, [stage], [], undefined, undefined, true);
+  const notPublishing = buildStagePrompt(feature, { ...stage, createPr: false }, [stage], [], undefined, undefined, true, pullRequest);
   assert.match(notPublishing, /set_pull_request/);
-  assert.match(notPublishing, /keeps them until the branch is published/);
+  assert.match(notPublishing, /keeps it until the branch is published/);
 });
 
 test("an agent without the tools is never asked to set the pull request text", () => {
@@ -97,6 +98,29 @@ test("an agent without the tools is never asked to set the pull request text", (
   const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage]);
   assert.doesNotMatch(prompt, /set_pull_request/);
   assert.doesNotMatch(prompt, /add_pull_request_comment/);
+});
+
+test("a publishing stage without the card tools writes the description, in the team's template, to the workspace file", () => {
+  const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, false, pullRequest);
+  assert.match(prompt, /Before you finish, write a description to \/workspace\/pull-request\.md/);
+  assert.match(prompt, /never committed/);
+  assert.match(prompt, /## What changes does this PR add\?\n\n## How can we test the changes\?/);
+  assert.doesNotMatch(prompt, /set_pull_request/);
+});
+
+test("a stage with the card tools fills the same template through set_pull_request", () => {
+  const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, true, pullRequest);
+  assert.match(prompt, /Before you finish, call the set_pull_request tool/);
+  assert.match(prompt, /## How can we test the changes\?/);
+  assert.doesNotMatch(prompt, /pull-request\.md/);
+});
+
+test("a stage that does not publish, and a session, describe the pull request only when they committed code", () => {
+  const stagePrompt = buildStagePrompt(feature, { ...stage, createPr: false }, [stage], [], undefined, undefined, false, pullRequest);
+  assert.match(stagePrompt, /If you committed code changes, write a description to \/workspace\/pull-request\.md/);
+  const session = buildSessionPrompt([], undefined, undefined, false, null, pullRequest);
+  assert.match(session, /If you committed code changes, write a description/);
+  assert.match(session, /## What changes does this PR add\?/);
 });
 
 test("the merge prohibition still comes last, after the split paragraph", () => {

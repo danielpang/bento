@@ -222,6 +222,21 @@ export async function recordFeaturePush(
     .where(eq(features.id, featureId));
 }
 
+/**
+ * What a card's pull request says when it opens: the team's template, for a
+ * person to fill in, until an agent's own description replaces it.
+ */
+export function defaultFeaturePullRequestBody(title: string, template: string | null, draft: boolean): string {
+  const lines = [`Opened by Bento for "${title}".`];
+  if (draft) {
+    lines.push(
+      "",
+      "This pull request is a draft because the branch could not be rebased onto the base branch automatically. It may have merge conflicts until the branch is rebased.",
+    );
+  }
+  return template?.trim() ? `${template.trim()}\n\n---\n\n${lines.join("\n")}` : lines.join("\n");
+}
+
 /** A branch pushed again after its pull request closed gets a new one, which is open. */
 const STATE_UNLESS_SAME_NUMBER = sql`case when ${featurePullRequests.number} = excluded.number then ${featurePullRequests.state} else 'open' end`;
 
@@ -233,6 +248,8 @@ export async function publishFeatureBranches(
     featureTitle: string;
     branch: string;
     repositories: PublishableRepository[];
+    /** The team's description template, shown until an agent's description replaces it. */
+    template?: string | null;
   },
   options: {
     remoteUrl?: (owner: string, repo: string) => string;
@@ -247,13 +264,7 @@ export async function publishFeatureBranches(
   const result = await publishBranches(publisher, {
     branch: args.branch,
     title: args.featureTitle,
-    body: options.draft
-      ? [
-          `Opened by Bento for "${args.featureTitle}".`,
-          "",
-          "This pull request is a draft because the branch could not be rebased onto the base branch automatically. It may have merge conflicts until the branch is rebased.",
-        ].join("\n")
-      : `Opened by Bento for "${args.featureTitle}".`,
+    body: defaultFeaturePullRequestBody(args.featureTitle, args.template ?? null, options.draft === true),
     repositories: args.repositories,
     protectedBranchRefusal: (branch) =>
       `the card's branch is named ${branch}, which is a protected branch. Rename the feature branch, then run again.`,

@@ -20,6 +20,7 @@ import {
 } from "../orchestrator/project-chat.js";
 import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
 import { publishCard } from "../orchestrator/publish-card.js";
+import { recordPullRequestDescription } from "../orchestrator/pull-request-description.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { appendRunEvent } from "../orchestrator/transcript.js";
@@ -132,6 +133,8 @@ export function projectToolRoutes(ctx: AppContext) {
 
     if (!session) {
       if (c.req.param("tool") !== "open_pull_request") return say("Unknown command. The command is open_pull_request.");
+      const description = arg("description");
+      if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
       return say(await openPullRequest(who.feature, run.startedBy, true));
     }
 

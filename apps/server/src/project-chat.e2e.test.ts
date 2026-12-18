@@ -7,8 +7,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
-import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
+import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { LocalProcessDriver, WorktreeManager, type SandboxHandle } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
 import { createApp } from "./app.js";
@@ -22,6 +22,7 @@ import { finishMergedSessions, refreshProjectPullRequests } from "./orchestrator
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
+import { captureRunPullRequestDescription } from "./orchestrator/pull-request-description.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
 
@@ -553,7 +554,8 @@ test("a thread opens its own pull request, and the project lists what its thread
   const thread = await startThread(ctx, { coordinator: coordinator!, session: session!, callerRun: callerRun!, title: "Ship it", brief: "Do the work." });
   assert.ok(thread.ok);
   await runEnded(thread.run.id);
-  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request/);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request.*description@.*pull-request\.md/);
+  assert.match(await lastPrompt(thread.feature.id), /## How can we test the changes\?/);
 
   const setStatus = (status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, thread.run.id));
   await setStatus("running");
@@ -563,6 +565,29 @@ test("a thread opens its own pull request, and the project lists what its thread
   try {
     // No GitHub connection here: the refusal is in words, and no other command answers a thread.
     assert.match(await call("open_pull_request"), /No pull request was opened: no GitHub connection/);
+    // A description sent with the command waits for the pull request it will open.
+    const described = await fetch(`${serverUrl}/api/project-tools/open_pull_request`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ description: "## What changes does this PR add?\nA search box." }),
+    });
+    assert.match(await described.text(), /No pull request was opened/);
+    const kept = await ctx.db.select().from(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, thread.feature.id));
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.kind, "description");
+    assert.equal(kept[0]!.body, "## What changes does this PR add?\nA search box.");
+    assert.equal(kept[0]!.appliedAt, null);
+    // The same text read back from the workspace as the run ends is not kept twice.
+    const workdir = await mkdtemp(path.join(tmpdir(), "bento-pr-file-"));
+    await writeFile(path.join(workdir, "pull-request.md"), "## What changes does this PR add?\nA search box.\n");
+    const handle = { externalId: "local", provider: "local-process", workdir } as SandboxHandle;
+    assert.equal(await captureRunPullRequestDescription(ctx, { driver: ctx.drivers.default, handle, feature: thread.feature, runId: thread.run.id }), false);
+    await assert.rejects(access(path.join(workdir, "pull-request.md")));
+    await writeFile(path.join(workdir, "pull-request.md"), "## What changes does this PR add?\nA search box, and filters.\n");
+    assert.equal(await captureRunPullRequestDescription(ctx, { driver: ctx.drivers.default, handle, feature: thread.feature, runId: thread.run.id }), true);
+    const amended = await ctx.db.select().from(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, thread.feature.id));
+    assert.equal(amended.length, 1);
+    assert.match(amended[0]!.body, /and filters/);
     assert.match(await call("start_thread"), /Unknown command/);
     assert.match(await call("list_threads"), /Unknown command/);
   } finally {
@@ -650,4 +675,25 @@ test("the chat is hidden without beta features", async () => {
   } finally {
     ctx.env.BENTO_BETA_FEATURES = true;
   }
+});
+
+test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {
+  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string; includeStageNotesInPr: boolean };
+  const first = await read();
+  assert.equal(first.pullRequestTemplate, first.defaultPullRequestTemplate);
+  assert.match(first.pullRequestTemplate, /How can we test the changes\?/);
+
+  const saved = await post("/api/github/settings", { pullRequestTemplate: "## Summary\n\n## Risk\n" }, "PATCH");
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.equal(((await saved.json()) as { pullRequestTemplate: string }).pullRequestTemplate, "## Summary\n\n## Risk");
+  assert.equal((await read()).pullRequestTemplate, "## Summary\n\n## Risk");
+
+  // The stage notes switch alone leaves the template alone.
+  await post("/api/github/settings", { includeStageNotesInPr: true }, "PATCH");
+  const both = await read();
+  assert.equal(both.includeStageNotesInPr, true);
+  assert.equal(both.pullRequestTemplate, "## Summary\n\n## Risk");
+
+  await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
+  assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
 });

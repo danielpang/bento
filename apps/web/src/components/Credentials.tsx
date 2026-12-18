@@ -376,6 +376,96 @@ function StageNotesSetting({ client }: { client: BentoClient }) {
   );
 }
 
+/**
+ * The template every pull request Bento opens is described with. Agents fill
+ * it in; a pull request opened before one has shows it for a person to fill.
+ */
+export function PullRequestTemplateCard({ client }: { client: BentoClient }) {
+  const toast = useToast();
+  const [saved, setSaved] = useState<string | null>(null);
+  const [fallback, setFallback] = useState("");
+  const [draft, setDraft] = useState("");
+  const [canManage, setCanManage] = useState(true);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void client
+      .githubSettings()
+      .then((settings) => {
+        if (settings.pullRequestTemplate === undefined) return;
+        setSaved(settings.pullRequestTemplate);
+        setDraft(settings.pullRequestTemplate);
+        setFallback(settings.defaultPullRequestTemplate ?? "");
+        setCanManage(settings.canManage);
+      })
+      // An older server has no template, so no card is shown.
+      .catch(() => setSaved(null))
+      .finally(() => setReady(true));
+  }, [client]);
+
+  if (!ready) return <SettingsCardSkeleton rows={4} />;
+  if (saved === null) return null;
+
+  const dirty = draft.trim() !== saved.trim();
+  const isDefault = saved.trim() === fallback.trim();
+
+  async function save(next: string | null) {
+    setBusy(true);
+    try {
+      const result = await client.setGitHubSettings({ pullRequestTemplate: next });
+      const stored = result.pullRequestTemplate ?? next ?? fallback;
+      setSaved(stored);
+      setDraft(stored);
+      toast.note(next === null ? "Pull requests use Bento's template again." : "Pull requests use this template from the next run.");
+    } catch (err) {
+      toast.fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="section settings-card">
+      <h3 className="settings-title">Pull request description</h3>
+      <p className="muted">
+        Agents fill in this template when they describe the pull requests Bento opens. Markdown.
+      </p>
+      <label className="field">
+        <span className="label">Template</span>
+        <textarea
+          className="input skill-input pr-template-input"
+          rows={8}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          disabled={busy || !canManage}
+          spellCheck={false}
+          aria-label="Pull request description template"
+        />
+      </label>
+      {canManage ? (
+        <div className="actions">
+          <button className="btn btn-primary" disabled={busy || !dirty || !draft.trim()} onClick={() => void save(draft)}>
+            Save template
+          </button>
+          {dirty && (
+            <button className="btn" disabled={busy} onClick={() => setDraft(saved)}>
+              Discard
+            </button>
+          )}
+          {!isDefault && !dirty && (
+            <button className="btn btn-ghost" disabled={busy} onClick={() => void save(null)}>
+              Use Bento's template
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="muted">Only an owner or admin can change this.</p>
+      )}
+    </section>
+  );
+}
+
 type MachineSettings = Awaited<ReturnType<BentoClient["getMachineSettings"]>>;
 
 /** Commit attribution. Local mode only; renders nothing on a shared server. */

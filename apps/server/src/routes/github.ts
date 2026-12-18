@@ -3,13 +3,14 @@ import { zValidator } from "@hono/zod-validator";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { DEFAULT_PULL_REQUEST_TEMPLATE, PULL_REQUEST_TEMPLATE_MAX_CHARS, storedPullRequestTemplate } from "@bento/core";
 import { githubInstallations, member, organizationPolicies } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { actor, activeOrg } from "../middleware/actor.js";
 import { tenantDb as db } from "../middleware/tenant.js";
 import { githubConnectionFor } from "../github.js";
 import { githubUserHeaders, linkedGitHubToken } from "../github-user.js";
-import { readSettings, shouldIncludeStageNotes, writeSettings } from "../settings.js";
+import { pullRequestTemplateFor, readSettings, shouldIncludeStageNotes, writeSettings } from "../settings.js";
 
 type InstallState = { userId: string; organizationId: string; expiresAt: number };
 
@@ -54,8 +55,11 @@ export function githubRoutes(ctx: AppContext) {
   /** What Bento puts into a pull request. One route in both modes. */
   routes.get("/settings", async (c) => {
     const membership = await currentMembership(ctx, c);
+    const organizationId = membership?.organizationId ?? null;
     return c.json({
-      includeStageNotesInPr: await shouldIncludeStageNotes(ctx, membership?.organizationId ?? null),
+      includeStageNotesInPr: await shouldIncludeStageNotes(ctx, organizationId),
+      pullRequestTemplate: await pullRequestTemplateFor(ctx, organizationId),
+      defaultPullRequestTemplate: DEFAULT_PULL_REQUEST_TEMPLATE,
       // A shared server settles this per organization, so a member who cannot
       // manage it sees it read only.
       canManage: membership ? canManage(membership.role) : ctx.env.BENTO_MODE !== "multi",
@@ -64,24 +68,45 @@ export function githubRoutes(ctx: AppContext) {
 
   routes.patch(
     "/settings",
-    zValidator("json", z.object({ includeStageNotesInPr: z.boolean() })),
+    zValidator(
+      "json",
+      z.object({
+        includeStageNotesInPr: z.boolean().optional(),
+        /** Null or empty puts Bento's default back. */
+        pullRequestTemplate: z.string().max(PULL_REQUEST_TEMPLATE_MAX_CHARS).nullable().optional(),
+      }),
+    ),
     async (c) => {
-      const { includeStageNotesInPr } = c.req.valid("json");
+      const input = c.req.valid("json");
+      const changes = {
+        ...(input.includeStageNotesInPr !== undefined ? { includeStageNotesInPr: input.includeStageNotesInPr } : {}),
+        ...(input.pullRequestTemplate !== undefined
+          ? { pullRequestTemplate: storedPullRequestTemplate(input.pullRequestTemplate) }
+          : {}),
+      };
       const membership = await currentMembership(ctx, c);
       if (membership) {
         if (!canManage(membership.role)) return c.json({ error: "organization admin required" }, 403);
-        await db(c, ctx)
+        const [row] = await db(c, ctx)
           .insert(organizationPolicies)
-          .values({ organizationId: membership.organizationId, includeStageNotesInPr })
+          .values({ organizationId: membership.organizationId, ...changes })
           .onConflictDoUpdate({
             target: organizationPolicies.organizationId,
-            set: { includeStageNotesInPr, updatedAt: new Date() },
-          });
-        return c.json({ includeStageNotesInPr });
+            set: { ...changes, updatedAt: new Date() },
+          })
+          .returning();
+        return c.json({
+          includeStageNotesInPr: row?.includeStageNotesInPr ?? false,
+          pullRequestTemplate: row?.pullRequestTemplate ?? DEFAULT_PULL_REQUEST_TEMPLATE,
+        });
       }
       if (ctx.env.BENTO_MODE === "multi") return c.json({ error: "not found" }, 404);
-      await writeSettings(ctx, { ...(await readSettings(ctx)), includeStageNotesInPr });
-      return c.json({ includeStageNotesInPr });
+      const next = { ...(await readSettings(ctx)), ...changes };
+      await writeSettings(ctx, next);
+      return c.json({
+        includeStageNotesInPr: next.includeStageNotesInPr,
+        pullRequestTemplate: next.pullRequestTemplate ?? DEFAULT_PULL_REQUEST_TEMPLATE,
+      });
     },
   );
 
