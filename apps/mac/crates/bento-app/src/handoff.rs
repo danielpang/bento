@@ -498,7 +498,7 @@ pub fn clone_failed(destination: &str, why: &str) -> String {
     let cause = why.trim().split_inclusive(['.', '!', '?']).next().unwrap_or("").trim_end_matches(['.', '!', '?']);
     let cause = cause.replace("This machine", destination).replace("the machine", destination);
     let cause = if cause.is_empty() { format!("{destination} could not clone the project") } else { cause };
-    format!("{cause}. Clone the repository on {destination}, then move again.")
+    format!("{cause}. Clone the repository on {destination}, then try again.")
 }
 
 #[derive(Debug)]
@@ -997,7 +997,7 @@ mod tests {
     #[test]
     fn a_clone_that_fails_names_the_machine_and_what_to_do() {
         let words = clone_failed("devbox", "This machine could not reach the repository's host. Check its network, then try again.");
-        assert_eq!(words, "devbox could not reach the repository's host. Clone the repository on devbox, then move again.");
+        assert_eq!(words, "devbox could not reach the repository's host. Clone the repository on devbox, then try again.");
     }
 
     #[test]
