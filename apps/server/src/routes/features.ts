@@ -5,7 +5,7 @@ import { NOT_COORDINATOR, coordinatorFollowUp, isCoordinatorCard, personWroteToC
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { messageAttachments, writeMessageAttachments } from "../message-attachments.js";
+import { attachToMessage, messageAttachments } from "../message-attachments.js";
 import { z } from "zod";
 import { continuedRunIds, parentDeleteRefusal, withoutBootSteps } from "@bento/core";
 import {
@@ -44,7 +44,7 @@ import {
   reopenFeature,
   activationRefusal,
 } from "../orchestrator/gate-evaluator.js";
-import { ACTIVE_RUN_STATUSES, CARD_BUSY_DELETE, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
+import { ACTIVE_RUN_STATUSES, CARD_BUSY_ARCHIVE, CARD_BUSY_DELETE, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { liveDeliveryOf, nudgeAndAwaitSent } from "../orchestrator/remote-live.js";
 import { queueLinearIssueCreate } from "../orchestrator/linear-sync.js";
@@ -59,7 +59,7 @@ import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
-import { recordMerged } from "../orchestrator/project-pulls.js";
+import { finishMergedSession, recordEnded, recordMerged } from "../orchestrator/project-pulls.js";
 import { GITHUB_NOT_CONNECTED, publishCard } from "../orchestrator/publish-card.js";
 import { startFeatureFollowUpRun, startFeatureRebaseRun } from "../orchestrator/rebase-run.js";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
@@ -471,6 +471,51 @@ export function featureRoutes(ctx: AppContext) {
       });
       return c.json({ ok: true });
     })
+    /**
+     * Hides a session from Sessions until it is restored. A held agent is let
+     * go first; one in the middle of a turn is refused, not stopped.
+     */
+    .post("/:id/archive", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      if (isCoordinatorCard(feature)) return c.json({ error: "A workstream cannot be archived." }, 400);
+      if (feature.archivedAt) return c.json(feature);
+
+      await releaseHeldRuns(ctx, feature.id);
+      const outcome = await db(c, ctx).transaction(async (tx) => {
+        const [locked] = await tx.select({ id: features.id }).from(features).where(eq(features.id, feature.id)).for("update");
+        if (!locked) return "gone" as const;
+        const [active] = await tx
+          .select({ id: agentRuns.id })
+          .from(agentRuns)
+          .where(and(eq(agentRuns.featureId, feature.id), inArray(agentRuns.status, ACTIVE_RUN_STATUSES)))
+          .limit(1);
+        if (active) return "busy" as const;
+        const [updated] = await tx
+          .update(features)
+          .set({ archivedAt: new Date() })
+          .where(eq(features.id, feature.id))
+          .returning();
+        return updated ?? ("gone" as const);
+      });
+      if (outcome === "gone") return c.json({ error: "not found" }, 404);
+      if (outcome === "busy") return c.json({ error: CARD_BUSY_ARCHIVE, code: "CARD_BUSY" }, 409);
+      ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
+      return c.json(outcome);
+    })
+    .post("/:id/unarchive", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      if (!feature.archivedAt) return c.json(feature);
+      const [updated] = await db(c, ctx)
+        .update(features)
+        .set({ archivedAt: null })
+        .where(eq(features.id, feature.id))
+        .returning();
+      if (!updated) return c.json({ error: "not found" }, 404);
+      ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
+      return c.json(updated);
+    })
     /** Every finished run's events in order. The live run is streamed instead. */
     .get("/:id/conversation", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -555,13 +600,19 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({ text: z.string().max(20000), attachments: messageAttachments.optional() })), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      if (feature.status === "done" || feature.status === "cancelled") {
+      const body = c.req.valid("json");
+      // A session finished by its merge is reopened by the next message; any other finished card is reopened by hand.
+      const reopens = feature.status === "done" && isSessionCard(feature) && !isCoordinatorCard(feature) && Boolean(body.text.trim() || body.attachments?.length);
+      if (feature.status === "cancelled" || (feature.status === "done" && !reopens)) {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
-      const body = c.req.valid("json");
+      if (reopens) {
+        const refused = await activationRefusal(ctx, feature);
+        if (refused) return c.json({ error: refused }, 402);
+        if (!(await reopenFeature(ctx, feature.id, actor(c)))) return c.json({ error: "the card moved while you were looking at it" }, 409);
+      }
       let text = body.text.trim();
       if (!text && !body.attachments?.length) return c.json({ error: "Enter a message or attach a file." }, 400);
-      if (body.attachments?.length && !(await getBetaTester(ctx, c))) return c.json({ error: "not found" }, 404);
       const [newest] = await db(c, ctx)
         .select()
         .from(agentRuns)
@@ -583,19 +634,9 @@ export function featureRoutes(ctx: AppContext) {
         const [sandbox] = await db(c, ctx).select().from(sandboxes)
           .where(and(eq(sandboxes.featureId, feature.id), ne(sandboxes.status, "destroyed")))
           .orderBy(desc(sandboxes.createdAt)).limit(1);
-        if (!sandbox) return c.json({ error: "This card has no available agent workspace. Start an agent before attaching files." }, 409);
-        try {
-          const driver = driverForSandbox(ctx.drivers, sandbox, ctx);
-          const files = await writeMessageAttachments(driver, { externalId: sandbox.externalId, provider: driver.provider, workdir: sandbox.workdir }, body.attachments);
-          text = `${text || "Please review the attached files."}\n\nAttached files in your workspace (use your file or image-reading tools to inspect them):\n${files.map(file => JSON.stringify(file)).join("\n")}`;
-        } catch (error) {
-          // A missing driver will not succeed on a retry. 503 is the
-          // transfer failure, which might.
-          if (error instanceof SandboxDriverUnavailable) {
-            return c.json({ error: "This workspace cannot receive attachments from this server." }, 409);
-          }
-          return c.json({ error: error instanceof Error ? error.message : "Could not attach files." }, 503);
-        }
+        const attached = await attachToMessage(ctx, sandbox, body.attachments, text);
+        if ("error" in attached) return c.json({ error: attached.error }, attached.status);
+        text = attached.text;
       }
 
       /**
@@ -907,7 +948,21 @@ export function featureRoutes(ctx: AppContext) {
       const rows = await featurePullRequestHistory(db(c, ctx), feature);
       if (rows.length === 0) return c.json([]);
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
-      return c.json(await readPullRequestStates(connection, rows));
+      const states = await readPullRequestStates(connection, rows);
+      const ended = (state: "merged" | "closed") => states.filter((pr) => pr.state === state).map((pr) => pr.number);
+      const merged = ended("merged");
+      if (merged.length > 0) {
+        const by = actor(c);
+        // A merge on GitHub is often seen here first. Not awaited: letting a held agent go takes seconds.
+        deferAfterCommit(c, async () => {
+          void (async () => {
+            await recordEnded(ctx.db, feature.id, merged, "merged");
+            await recordEnded(ctx.db, feature.id, ended("closed"), "closed");
+            await finishMergedSession(ctx, feature.id, by);
+          })().catch((err: unknown) => console.warn(`could not finish merged session ${feature.id}:`, err));
+        });
+      }
+      return c.json(states);
     })
     .get("/:id/check-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));

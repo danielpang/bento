@@ -3,6 +3,7 @@
 
 mod data;
 mod agent_marks;
+mod attach;
 mod fixtures;
 mod icons;
 mod instance;

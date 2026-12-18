@@ -25,6 +25,7 @@ pub(crate) fn card(id: &str, title: &str, note: &str, agent: &str, status: Statu
         pr: None,
         stageless: false,
         machine: None,
+        held: false,
     }
 }
 

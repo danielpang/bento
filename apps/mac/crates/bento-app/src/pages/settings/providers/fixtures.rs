@@ -9,7 +9,6 @@ use crate::state::State;
 
 fn start(s: &mut State) {
     base(s, Section::Providers);
-    s.settings.beta = true;
     s.settings.providers.can_manage = true;
 }
 

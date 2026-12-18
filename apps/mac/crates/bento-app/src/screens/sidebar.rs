@@ -129,7 +129,7 @@ type Live<'a> = Vec<(&'a Lane, &'a Card)>;
 /// The cards an agent is working on, and the ones waiting on a person.
 fn live_cards(s: &State) -> (Live<'_>, Live<'_>) {
     let cards = || s.lanes.iter().flat_map(|l| l.cards.iter().map(move |c| (l, c)));
-    let running = cards().filter(|(_, c)| c.status == Status::Running && !s.card.asks(c)).collect();
+    let running = cards().filter(|(_, c)| c.status == Status::Running && !c.held && !s.card.asks(c)).collect();
     let waiting = cards().filter(|(_, c)| c.status == Status::Gated || s.card.asks(c)).collect();
     (running, waiting)
 }

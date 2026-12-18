@@ -32,11 +32,11 @@ pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<
             None => col(),
         },
     };
-    let body = col().key("drawer").w_full().padding(16.0).gap(18.0).child(queue(d, t)).child(selection);
+    let body = col().key("drawer").w_full().px(16.0).pb(16.0).gap(18.0).child(queue(d, t)).child(selection);
     let scroll = col().key("drawer-scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(body);
     // The message bar stays at the pane's foot, outside what scrolls.
     let bar = match &s.swarms.selected {
-        Some(Selection::Task(id)) => d.tasks.iter().find(|x| &x.id == id).and_then(|task| compose(s, task, t, k)),
+        Some(Selection::Task(id)) => d.tasks.iter().find(|x| &x.id == id).and_then(|task| compose(s, task, t, k, layer)),
         _ => None,
     };
     let mut pane = col().key("drawer-pane").w_full().h_full().child(scroll);
@@ -51,13 +51,15 @@ fn heading(name: &str, t: &Tokens) -> El {
 }
 
 fn queue(d: &SwarmDetail, t: &Tokens) -> El {
-    let mut head = row().w_full().gap(8.0).center_y().child(label("Merge queue", 13.0, 600.0, t.text)).child(spacer());
+    let mut head = row().gap(8.0).child(label("Merge queue", 13.0, 600.0, t.text)).child(spacer());
     if let Some(branch) = &d.swarm.branch_name {
         head = head.child(mono(branch.clone(), 11.0, t.faint).truncate().shrink());
     }
-    let mut c = col().key("queue").w_full().gap(8.0).pb(14.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).child(head);
+    let head = crate::theme::pane_head(head);
+    let queue = |list: El| col().key("queue").w_full().pb(14.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).child(head).child(list);
+    let mut c = col().w_full().gap(8.0);
     if d.landings.is_empty() {
-        return c.child(label("No branches", 12.0, 400.0, t.faint).key("queue-empty"));
+        return queue(c.child(label("No branches", 12.0, 400.0, t.faint).key("queue-empty")));
     }
     for (n, l) in d.landings.iter().enumerate() {
         let (words, tone) = words::landing_label(&l.status);
@@ -89,7 +91,7 @@ fn queue(d: &SwarmDetail, t: &Tokens) -> El {
     if summary.total as usize > d.landings.len() {
         c = c.child(label(format!("{} branches", summary.total), 11.5, 400.0, t.faint));
     }
-    c
+    queue(c)
 }
 
 fn entry(e: &Entry, n: usize, t: &Tokens, k: &Kit) -> El {
@@ -449,12 +451,12 @@ fn commits(s: &State, task: &SwarmTask, t: &Tokens) -> Option<El> {
     Some(c)
 }
 
-fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
+fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     if !task.is_leaf() || matches!(task.status.as_str(), "done" | "cancelled") {
         return None;
     }
     let send = |s: &mut State, _: &mut Tx| super::send_task(s);
-    let empty = s.swarms.task_text.text.trim().is_empty();
+    let empty = s.swarms.task_text.text.trim().is_empty() && !crate::attach::has_files(s, crate::attach::Target::SwarmTask);
     let field = TextArea::new(&s.swarms.task_text)
         .label("Message the worker")
         .placeholder("Message the worker")
@@ -462,9 +464,12 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit) -> Option<El> {
         .auto_grow(1, 4)
         .on_edit(|s: &mut State| &mut s.swarms.task_text)
         .on_submit(send)
-        .trailing(icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send"))
-        .build(k)
-        .key("task-composer");
+        .plain()
+        .build(k);
+    let attach = crate::attach::control(s, crate::attach::Target::SwarmTask, "task-attach", s.swarms.busy, k, layer);
+    let chips = crate::attach::chips(s, crate::attach::Target::SwarmTask, "task", t, k);
+    let keys = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.swarms.task_text.focused).key("task-composer");
     let mut c = col().key("task-compose").w_full().gap(6.0).child(field);
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));
