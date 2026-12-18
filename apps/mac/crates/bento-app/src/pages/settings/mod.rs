@@ -2,6 +2,7 @@
 
 pub(crate) mod agent_form;
 pub(crate) mod agents;
+mod background;
 mod config;
 mod connections;
 mod fixtures;
@@ -408,6 +409,7 @@ fn rail_live_file() -> std::path::PathBuf {
 }
 
 pub fn load_appearance(s: &mut State) {
+    crate::backdrop::load(s);
     s.settings.rail_live = rail_live_file().exists();
     s.settings.mode = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
         Ok("dark") => Mode::Dark,
@@ -706,6 +708,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(note("Ports of popular open source editor themes, each with a light and a dark variant, or one of your own. System follows your Mac.", t))
                 .child(grid),
         )
+        .child(background::view(s, t, k))
         .child(rail)
 }
 
@@ -810,6 +813,8 @@ const SCENES: &[Scene] = &[
     ("settings/local-changed", fixtures::local_changed),
     ("settings/appearance", fixtures::appearance),
     ("settings/appearance-light", fixtures::appearance_light),
+    ("settings/appearance-glass", fixtures::appearance_glass),
+    ("settings/appearance-picture", fixtures::appearance_picture),
     ("settings/appearance-custom", fixtures::appearance_custom),
     ("settings/appearance-editor", fixtures::appearance_editor),
     ("settings/appearance-editor-new", fixtures::appearance_editor_new),

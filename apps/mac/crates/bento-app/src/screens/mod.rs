@@ -218,17 +218,27 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         }
         split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
     }
-    split
+    // A glass or picture background shows through the frame around the panes.
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t);
+    let mut frame = k.clone();
+    if under.is_some() {
+        frame.c.bg_deep = rune::Color::TRANSPARENT;
+    }
+    let shell = split
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
         .toolbar_in_panel()
         .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
         .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+        .build(&frame)
         .on_layout(|s: &mut State, r: [f32; 4]| {
             if (s.window_w - r[2]).abs() >= 1.0 {
                 s.window_w = r[2];
             }
-        })
+        });
+    match under {
+        Some(under) => rune::el().key("window").w_full().h_full().child(under).child(shell.w_full().h_full()),
+        None => shell,
+    }
 }
