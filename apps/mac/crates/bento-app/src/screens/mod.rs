@@ -190,7 +190,14 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
     };
-    let side = side.map(|e| theme::floating_pane(e, t, k));
+    // A glass or picture background shows through the frame and, as much as the slider says, the panes.
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t);
+    let mut frame = k.clone();
+    if under.is_some() {
+        frame.c.bg_deep = rune::Color::TRANSPARENT;
+        frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
+    }
+    let side = side.map(|e| theme::floating_pane(e, t, &frame));
     card::dialogs(s, t, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
@@ -217,12 +224,6 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             pane.set_width(pane.min_width());
         }
         split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
-    }
-    // A glass or picture background shows through the frame around the panes.
-    let under = crate::backdrop::layer(s, k.c.bg_deep, t);
-    let mut frame = k.clone();
-    if under.is_some() {
-        frame.c.bg_deep = rune::Color::TRANSPARENT;
     }
     let shell = split
         .toolbar(toolbar)

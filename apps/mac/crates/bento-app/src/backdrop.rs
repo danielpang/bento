@@ -1,5 +1,5 @@
-//! What the window shows behind its panes: Bento's own color, Liquid Glass over the desktop, or
-//! a picture. The panes stay opaque in every mode, so text always reads on the theme's surfaces.
+//! What the window shows behind everything: Bento's own color, Liquid Glass over the desktop, or
+//! a picture. The frame and the panes take the theme's color at the chosen opacity over it.
 //!
 //! The pictures are pixel art from Unsplash. They are not bundled: the first pick downloads the
 //! picture (and the picker its thumbnail) into `mac-app/backgrounds`, which Unsplash's own
@@ -55,8 +55,8 @@ impl Default for Picture {
 }
 
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
-pub const GLASS_TINT: f32 = 0.55;
-pub const IMAGE_TINT: f32 = 0.35;
+pub const GLASS_TINT: f32 = 0.6;
+pub const IMAGE_TINT: f32 = 0.7;
 
 pub struct Backdrop {
     pub kind: Kind,

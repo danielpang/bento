@@ -29,9 +29,9 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     let kinds = kinds.on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, KINDS[i].0)).build(k).key("background-kind");
     let about = match b.kind {
-        Kind::Solid => "Your theme's own color behind the sidebar and around the panes.",
-        Kind::Glass => "Liquid Glass behind the sidebar and around the panes, with your desktop showing through. The panes stay solid, so text always reads.",
-        Kind::Image => "Pixel art from Unsplash, or a picture of your own, behind the sidebar and around the panes. Bento downloads a picture the first time you pick it.",
+        Kind::Solid => "Your theme's own colors, solid.",
+        Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
+        Kind::Image => "Pixel art from Unsplash, or a picture of your own, across the whole window. Bento downloads a picture the first time you pick it.",
     };
     let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
     if b.kind != Kind::Solid {
@@ -46,9 +46,10 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
 /// How much of the theme's color covers the glass or the picture.
 fn tint_row(s: &State, t: &Tokens, k: &Kit) -> El {
     let b = &s.backdrop;
-    let (name, help) = match b.kind {
-        Kind::Glass => ("Opacity", "How much of your theme's color covers the glass. Lower shows more of the desktop."),
-        _ => ("Dim", "How much of your theme's color covers the picture. Higher keeps the sidebar easier to read."),
+    let name = "Opacity";
+    let help = match b.kind {
+        Kind::Glass => "How much of your theme's color covers the glass. Lower shows more of your desktop.",
+        _ => "How much of your theme's color covers the picture. Higher keeps text easier to read.",
     };
     let value = b.tint();
     let percent = format!("{:.0}%", value * 100.0);
