@@ -161,8 +161,9 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v7
         with:
-          name: mac-native
+          pattern: mac-native-*
           path: artifacts
+          merge-multiple: true
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,7 +186,7 @@ jobs:
             echo
             echo "See [the CLI guide](https://github.com/$REPO/blob/$TAG/docs/tui.md) for local Docker setup and hosted connections."
             echo
-            echo 'The macOS app (Bento Native, for Apple Silicon) uses the same release version. Download the DMG, then drag Bento Native to Applications.'
+            echo 'The macOS app (Bento Native) uses the same release version. Download the arm64 DMG for Apple Silicon or the x64 DMG for Intel, then drag Bento Native to Applications.'
             echo 'The app bundles its runtime, so it does not need a separate Node.js installation. It is signed and notarized, and updates itself from stable releases.'
             echo "See [the Mac app guide](https://github.com/$REPO/blob/$TAG/apps/mac/scripts/README.md) for packaging and signing details."
           } > notes.md

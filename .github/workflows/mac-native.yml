@@ -27,8 +27,16 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
     steps:
       - uses: actions/checkout@v5
         with:
@@ -153,7 +161,7 @@ jobs:
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
           cd apps/mac/target/bundle
-          shasum -a 256 -- *.dmg *.zip > mac-native.sha256
+          shasum -a 256 -- *.dmg *.zip > "mac-native-${{ matrix.arch }}.sha256"
       # A prerelease is packaged without the update feed and offered to no one.
       - name: Sign the update and write its Sparkle feed
         if: ${{ !contains(inputs.tag, '-') }}
@@ -198,10 +206,10 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v6
         with:
-          name: mac-native
+          name: mac-native-${{ matrix.arch }}
           if-no-files-found: error
           path: |
             apps/mac/target/bundle/*.dmg
             apps/mac/target/bundle/*.zip
-            apps/mac/target/bundle/mac-native.sha256
+            apps/mac/target/bundle/mac-native-${{ matrix.arch }}.sha256
             apps/mac/target/bundle/appcast-*.xml

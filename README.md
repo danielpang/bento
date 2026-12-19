@@ -19,7 +19,7 @@ With Bento, You define the stages of your software development process, for exam
 
 ## Mac application
 
-[Download Bento for Mac](https://usebento.ai/download) (Apple Silicon). The Mac app (`apps/mac`) is a native app that runs Bento locally.
+[Download Bento for Mac](https://usebento.ai/download) (Apple Silicon and Intel). The Mac app (`apps/mac`) is a native app that runs Bento locally.
 
 See the [Mac app guide](./apps/mac/scripts/README.md) for packaging and signing, and the [sidecar guide](./apps/mac/sidecar/README.md) for how it runs the local server.
 
