@@ -207,11 +207,11 @@ pub fn pane_head(head: El) -> El {
 }
 
 pub fn label(s: impl Into<String>, size: f32, weight: f32, color: Color) -> El {
-    text(s).font(TextStyle::new(size, weight)).color(color)
+    text(s.into()).font(TextStyle::new(size, weight)).color(color)
 }
 
 pub fn mono(s: impl Into<String>, size: f32, color: Color) -> El {
-    text(s).font(TextStyle::new(size, 450.0).mono()).color(color)
+    text(s.into()).font(TextStyle::new(size, 450.0).mono()).color(color)
 }
 
 /// Pointer feedback for a clickable element the kit did not build.

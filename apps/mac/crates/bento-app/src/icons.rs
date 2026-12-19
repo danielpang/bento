@@ -81,7 +81,7 @@ pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press
         .child(face(material, 0.0, 9.0))
         .child(icon(glyph, 16.0).color(t.on_key(material)));
     match on_press {
-        Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
+        Some(f) => k.focusable(true).press_scale(0.97).on_press(f),
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
         None => k.opacity(0.45).disabled(true),
     }

@@ -214,7 +214,7 @@ fn list(s: &State, t: &Tokens, k: &Kit) -> El {
     let new = icons::button(&icons::PLUS, "New project")
         .variant(IconButtonVariant::Neutral)
         .disabled(busy || s.creating_project)
-        .on_press_tx(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
+        .on_press(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
         .build(k)
         .key("project-new-button");
     let mut out = panel("projects-list", t).child(title_row("Your projects", Some(new), t));
@@ -258,9 +258,9 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
         s.conn.spawn(move |c| Msg::Cards { result: c.list_features(&project).map(|f| f.len()).map_err(data::err), project });
     };
     let ghost = |name: &str, key: String, f: Press| {
-        Button::new(name).variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(f).build(k).key(key)
+        Button::new(name).variant(ButtonVariant::Ghost).disabled(busy).on_press(f).build(k).key(key)
     };
-    let glyph = |glyph: &'static rune::Icon, name: &str, key: String, f: Press| icons::button(glyph, name).disabled(busy).on_press_tx(f).build(k).key(key);
+    let glyph = |glyph: &'static rune::Icon, name: &str, key: String, f: Press| icons::button(glyph, name).disabled(busy).on_press(f).build(k).key(key);
     row()
         .key(format!("project-row-{}", project.id))
         .w_full()
@@ -275,7 +275,7 @@ fn project_row(project: &Project, busy: bool, t: &Tokens, k: &Kit) -> El {
 
 fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.settings.busy;
-    let back = icons::button(&icons::BACK, "Back").on_press_tx(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
+    let back = icons::button(&icons::BACK, "Back").on_press(|s: &mut State, _: &mut Tx| open(s, None)).build(k).key("project-back");
     let title = row().w_full().gap(8.0).center_y().child(back).child(label(project.name.clone(), 13.5, 600.0, t.text).truncate().shrink());
     let mut head = panel("project-head", t).child(title);
     if let Some(path) = &project.local_path {
@@ -285,7 +285,7 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     let add = icons::button(&icons::PLUS, "Add stage")
         .variant(IconButtonVariant::Neutral)
         .disabled(!can_add)
-        .on_press_tx(|s: &mut State, _: &mut Tx| {
+        .on_press(|s: &mut State, _: &mut Tx| {
             let mut name = TextEdit::new("");
             name.focused = true;
             requirements::reset(s);
@@ -367,8 +367,8 @@ fn stage_row(s: &State, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit
         .gap(10.0)
         .center_y()
         .child(col().grow(1.0).shrink().gap(3.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(label(meta, 12.0, 400.0, t.faint).wrap()))
-        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press_tx(edit).build(k).key(format!("stage-edit-{}", stage.id)).group_opacity(0.45, 1.0))
-        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press_tx(remove).build(k).key(format!("stage-remove-{}", stage.id)).group_opacity(0.45, 1.0))
+        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press(edit).build(k).key(format!("stage-edit-{}", stage.id)).group_opacity(0.45, 1.0))
+        .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press(remove).build(k).key(format!("stage-remove-{}", stage.id)).group_opacity(0.45, 1.0))
 }
 
 fn buttons(cancel: El, primary: El) -> El {
@@ -434,7 +434,7 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             .child(col().w_full().px(16.0).child(field))
             .child(buttons(
                 Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.projects.remove = None).build(k).key("remove-cancel"),
-                Button::new("Remove project").variant(ButtonVariant::Danger).disabled(!ready).on_press_tx(submit).build(k).key("remove-submit"),
+                Button::new("Remove project").variant(ButtonVariant::Danger).disabled(!ready).on_press(submit).build(k).key("remove-submit"),
             ))
             .build(k, layer);
     }

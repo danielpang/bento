@@ -145,8 +145,8 @@ fn actions(key: &str, busy: bool, disabled: bool, on_export: impl Fn(&mut State,
     row()
         .key(format!("{key}-actions"))
         .gap(8.0)
-        .child(Button::new("Export…").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_export).build(k).key(format!("{key}-export")))
-        .child(Button::new("Import…").variant(ButtonVariant::Neutral).disabled(off).on_press_tx(on_import).build(k).key(format!("{key}-import")))
+        .child(Button::new("Export…").variant(ButtonVariant::Neutral).disabled(off).on_press(on_export).build(k).key(format!("{key}-export")))
+        .child(Button::new("Import…").variant(ButtonVariant::Neutral).disabled(off).on_press(on_import).build(k).key(format!("{key}-import")))
 }
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {

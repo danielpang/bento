@@ -112,7 +112,7 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .help("Use a picture from your Mac")
             .focusable(true)
             .touch(t)
-            .on_press_tx(choose_file)
+            .on_press(choose_file)
             .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::PLUS, 16.0).color(t.dim)))
             .child(label("Your own", 12.5, 450.0, t.dim)),
     )

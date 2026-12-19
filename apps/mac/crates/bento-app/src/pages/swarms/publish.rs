@@ -110,7 +110,7 @@ fn pr_link(name: String, number: u64, url: Option<String>, key: String, t: &Toke
         Some(url) => Button::new(format!("#{number}"))
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{number} on GitHub"))
-            .on_press_tx(open(url))
+            .on_press(open(url))
             .build(k),
         None => label(format!("#{number}"), 12.5, 500.0, t.dim).help("This pull request's address is not a web link, so it is shown without one."),
     };

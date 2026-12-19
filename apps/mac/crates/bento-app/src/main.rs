@@ -248,21 +248,13 @@ fn starts_server() -> bool {
     !attached && (!rune::is_headless() || std::env::args().any(|a| a == "--realtime"))
 }
 
-/// Keeps Rune's macOS launch in AppKit's own order. Rune's parallel warm-up and its first window
-/// drawn inside `applicationWillFinishLaunching:` can break the app's Dock connection on macOS 27,
-/// so the Dock shows a responsive app as "Application Not Responding" (fixed upstream in Rune
-/// 657ec3e90e, after the revision this app pins).
-fn plain_launch() {
-    for name in ["RUNE_LAUNCH_PLAIN", "RUNE_WINDOW_AFTER_LAUNCH"] {
-        if std::env::var_os(name).is_none() {
-            // SAFETY: the first thing `main` does, before any thread starts.
-            unsafe { std::env::set_var(name, "1") };
-        }
-    }
+fn transparent_window() -> rune::WindowOptions {
+    let mut options = rune::WindowOptions::default();
+    options.transparent = true;
+    options
 }
 
 fn main() {
-    plain_launch();
     telemetry::load();
     let mut instance = None;
     if starts_server() {
@@ -321,7 +313,7 @@ fn main() {
         .standard_menus()
         .chrome(chrome)
         // Transparent from the start, so Liquid Glass can be turned on without reopening the window.
-        .window_options(rune::WindowOptions { transparent: true, ..Default::default() })
+        .window_options(transparent_window())
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
         // The server starts after the first frame, so the window shows at once.

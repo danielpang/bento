@@ -171,7 +171,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
     let a = &s.settings.agents;
     let busy = s.settings.busy;
     let add = |s: &mut State, _: &mut Tx| agent_form::open_new(s);
-    let new = icons::button(&icons::PLUS, "New agent").variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(add).build(k).key("agent-new");
+    let new = icons::button(&icons::PLUS, "New agent").variant(IconButtonVariant::Neutral).disabled(busy).on_press(add).build(k).key("agent-new");
     let mut p = panel("agents-roster", t).child(title_row("Your agents", Some(new), t));
     match &a.profiles {
         Load::Loading => p = p.child(state_line("Loading the agents.", t)),
@@ -230,7 +230,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                         .child(
                             icons::button(&icons::EDIT, "Edit")
                                 .disabled(busy)
-                                .on_press_tx(edit)
+                                .on_press(edit)
                                 .build(k)
                                 .key(format!("agent-edit-{}", profile.id))
                                 .group_opacity(0.45, 1.0),
@@ -238,7 +238,7 @@ fn roster(s: &State, t: &Tokens, k: &Kit) -> El {
                         .child(
                             icons::button(&icons::REMOVE, "Remove")
                                 .disabled(busy)
-                                .on_press_tx(remove)
+                                .on_press(remove)
                                 .build(k)
                                 .key(format!("agent-remove-{}", profile.id))
                                 .group_opacity(0.45, 1.0),
@@ -331,7 +331,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
                     .fill(t.raised)
                     .child(mono(format!("Saved {}", x.hint.clone().unwrap_or_default()), 12.0, t.dim).shrink())
                     .child(spacer())
-                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press_tx(remove).build(k).key(format!("remove-{name}")).group_opacity(0.45, 1.0)),
+                    .child(icons::button(&icons::REMOVE, "Remove").disabled(busy).on_press(remove).build(k).key(format!("remove-{name}")).group_opacity(0.45, 1.0)),
             )
         }
         None => f.child(note(if base { "Not set: requests go to the provider directly." } else { "Not set." }, t)),
@@ -374,7 +374,7 @@ fn key_field(s: &State, secrets: &[SavedSecret], name: &'static str, t: &Tokens,
                 Button::new(if saved.is_some() { "Replace" } else { "Save" })
                     .variant(ButtonVariant::Neutral)
                     .disabled(!ready)
-                    .on_press_tx(move |s: &mut State, _: &mut Tx| save(s, name))
+                    .on_press(move |s: &mut State, _: &mut Tx| save(s, name))
                     .build(k)
                     .key(format!("save-{name}")),
             ),
