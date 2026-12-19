@@ -31,7 +31,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let about = match b.kind {
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
-        Kind::Image => "Pixel art from Unsplash, or a picture of your own, across the whole window. Bento downloads a picture the first time you pick it.",
+        Kind::Image => "Art and photos from Unsplash, or a picture of your own, across the whole window. Bento downloads a picture the first time you pick it.",
     };
     let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
     if b.kind != Kind::Solid {
