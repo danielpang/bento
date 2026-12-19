@@ -30,7 +30,8 @@
   },
   "pnpm": {
     "patchedDependencies": {
-      "@electron/notarize@2.5.0": "patches/@electron__notarize@2.5.0.patch"
+      "@electron/notarize@2.5.0": "patches/@electron__notarize@2.5.0.patch",
+      "@fly/sprites@0.3.0": "patches/@fly__sprites@0.3.0.patch"
     }
   }
 }

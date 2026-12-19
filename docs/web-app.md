@@ -138,6 +138,14 @@ The board loads without a sandbox. Agent runs require one.
 | `local-process`    | No isolation. Development and CI only                            |
 | `sprite`           | Hosted (Fly) deployments. Needs `SPRITES_TOKEN`                  |
 
+The Fly web, worker, and development configs use `SPRITES_API_VERSION=2026-12-01`.
+Before deploying, [enable Sprites 2](https://docs.fly.io/sprites/sprites-2/overview#get-access)
+for the organization that owns `SPRITES_TOKEN`. Use an organization-wide token
+that can manage both generations if you already have Bento workspaces there.
+Existing Sprites 1 workspaces remain in place and Bento continues to use them;
+Fly creates new workspaces on Sprites 2 in `iad`. `SPRITES_REGION` applies only
+to legacy creation, not Sprites 2.
+
 With `sprite` as the driver and `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` also set, new sandboxes try a Fly Sprite first and fall back to a Modal sandbox when the sprite cannot be made. A team with the network lock on runs on Modal, because a sprite cannot restrict egress. A `docker` or `local-process` deployment keeps its driver even when it holds those tokens.
 
 ### Web and worker processes

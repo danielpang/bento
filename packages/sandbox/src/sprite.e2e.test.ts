@@ -9,8 +9,7 @@ import { SpritesClient } from "@fly/sprites";
 import { writeFileCommand } from "@bento/agents";
 import { AGENT_BINARIES, TOOLCHAIN_LEGACY_MARKER, TOOLCHAIN_STAMPS } from "./agent-toolchain.js";
 import { collectExec, type ExecChunk, type SandboxHandle } from "./driver.js";
-import { taskRequest } from "./keep-awake.js";
-import { SpriteDriver, spriteExistsWithRetry, spriteName, stagedCommandLine } from "./sprite.js";
+import { SPRITES_2_API_VERSION, SpriteDriver, spriteExistsWithRetry, spriteName, stagedCommandLine } from "./sprite.js";
 
 /**
  * Provisions a real Fly Sprite and installs the real agent CLIs. Outside
@@ -82,7 +81,7 @@ createServer(async (request, response) => {
 `;
 
 test("a real sprite ends up with every agent CLI, and heals when one goes missing", { skip }, async (t) => {
-  const driver = new SpriteDriver({ token: token!, timeoutMs: PROVISION_TIMEOUT_MS });
+  const driver = new SpriteDriver({ token: token!, apiVersion: SPRITES_2_API_VERSION, timeoutMs: PROVISION_TIMEOUT_MS });
   const handle: SandboxHandle = {
     externalId: spriteName(workspaceKey),
     provider: "sprite",
@@ -93,7 +92,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
    * whether the machine survived. The lookup is retried when aborted and
    * throws when unanswered.
    */
-  const client = new SpritesClient(token!, { timeout: 60_000 });
+  const client = new SpritesClient(token!, { apiVersion: SPRITES_2_API_VERSION, timeout: 60_000 });
   const exists = () =>
     spriteExistsWithRetry(client, handle.externalId, (err) => {
       const detail = err instanceof Error ? err.message : String(err);
@@ -168,7 +167,9 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     assert.equal(await exists(), false, "a sprite with this run's name already existed");
     const cold = await provision();
     assert.equal(cold.externalId, handle.externalId);
-    assert.equal(await exists(), true, "provisioning returned a handle for a sprite that is not there");
+    const info = await client.getSprite(handle.externalId);
+    assert.equal(info.backend, "sprites_2", "enable Sprites 2 for the organization that owns SPRITES_TOKEN");
+    assert.equal((await shell("id -u")).out.trim(), "0", "toolchain commands must still run as root");
     assert.ok(
       said.some((message) => message.includes("Installing tools")),
       "a brand new sprite should have said it was installing",
@@ -606,38 +607,7 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     }
   });
 
-  /**
-   * The request shapes came from documentation and a wrong one fails
-   * silently, so the production builder is run against the real management
-   * socket.
-   */
-  await t.test("the management socket accepts the requests that hold a sandbox awake", { skip: needsSprite() }, async () => {
-    const name = "bento-e2e-probe";
-    const listed = async () => (await shell(taskRequest("GET", "/v1/tasks"))).out;
-
-    const registered = await shell(taskRequest("POST", "/v1/tasks", { name, expire: "5m" }));
-    assert.equal(
-      registered.exitCode,
-      0,
-      `the sandbox refused the registration that keeps it awake: ${registered.stderr || registered.out}`,
-    );
-    assert.match(await listed(), new RegExp(name), "the task was accepted but is not held");
-
-    // Renewal carries a hold past the platform's per task cap.
-    const renewed = await shell(taskRequest("PUT", `/v1/tasks/${name}`, { expire: "5m" }));
-    assert.equal(renewed.exitCode, 0, `the sandbox refused a renewal: ${renewed.stderr || renewed.out}`);
-
-    // Without release a machine bills until the task expires.
-    const released = await shell(taskRequest("DELETE", `/v1/tasks/${name}`));
-    assert.equal(released.exitCode, 0, `the sandbox refused to release the hold: ${released.stderr || released.out}`);
-    assert.doesNotMatch(await listed(), new RegExp(name), "the hold outlived the release that was supposed to drop it");
-  });
-
-  /**
-   * A command silent for longer than any plausible idle window, as an agent
-   * is while a model thinks. Without a hold the machine pauses and the
-   * process dies.
-   */
+  // An open Sprites 2 exec session should count as activity without a lease.
   await t.test("a command that goes quiet outlives the sandbox's idle window", { skip: needsSprite() }, async () => {
     const quiet = 150;
     const started = Date.now();

@@ -6,7 +6,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { APIError, FilesystemError, Sprite as SpriteClass, SpriteCommand, type Sprite } from "@fly/sprites";
+import { APIError, FilesystemError, Sprite as SpriteClass, SpriteCommand, SpritesClient, type Sprite } from "@fly/sprites";
 import { AGENT_BINARIES, agentToolchainScript } from "./agent-toolchain.js";
 
 /**
@@ -18,6 +18,7 @@ const isInstall = (script: string): boolean => script.includes("\nSTAMPS=") && !
 import { LineChannel, ProvisionFailure, collectExec, type ToolchainInstallFailure } from "./driver.js";
 import {
   FILESYSTEM_RETRY_DELAYS_MS,
+  SPRITES_2_API_VERSION,
   SpriteDriver,
   selectSpriteSession,
   EXEC_HANDSHAKE_RETRY_DELAYS_MS,
@@ -130,7 +131,6 @@ type FakeChild = EventEmitter & {
   stdout: PassThrough;
   stderr: PassThrough;
   kill(): void;
-  wsCmd?: { resetKeepalive: () => void };
 };
 
 function fakeChild(): FakeChild {
@@ -967,46 +967,33 @@ test("Sprite provisioning failures carry the script's stderr on the error", asyn
   );
 });
 
-/**
- * The SDK's WSCommand declares a connection dead after 45 silent seconds. See
- * defuseKeepalive.
- */
-test("Sprite exec keeps resetting the SDK inactivity clock while the agent is quiet", async (t) => {
+test("Sprites 2 exec remains open through a minute of silence without a legacy keep-awake task", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
-  let resets = 0;
   const child = fakeChild();
-  child.wsCmd = {
-    resetKeepalive() {
-      resets += 1;
-    },
-  };
+  let legacyHolds = 0;
   const sprite = {
+    backend: "sprites_2",
     spawn() {
       return child;
+    },
+    async execFileHTTP() {
+      legacyHolds += 1;
     },
   };
   const driver = new SpriteDriver({ token: "token" });
   stubClient(driver, sprite);
 
-  const iterator = driver
-    .exec({ externalId: "sprite", provider: "sprite", workdir: "/workspace" }, ["pi"])
-    [Symbol.asyncIterator]();
+  const iterator = driver.exec({ externalId: "sprite", provider: "sprite", workdir: "/workspace" }, ["pi"]);
   const first = iterator.next();
-  // Let the generator get past its awaits and start its interval.
   await new Promise((resolve) => setImmediate(resolve));
-
   t.mock.timers.tick(60_000);
-  assert.ok(resets >= 5, `expected the clock to be reset through a minute of silence, saw ${resets}`);
 
   child.emit("exit", 0);
   const chunk = await first;
   assert.deepEqual(chunk.value, { kind: "exit", exitCode: 0 });
   await iterator.return?.(undefined);
 
-  // The guard dies with the stream: no timer may outlive the run.
-  const after = resets;
-  t.mock.timers.tick(60_000);
-  assert.equal(resets, after);
+  assert.equal(legacyHolds, 0);
 });
 
 /**
@@ -1956,7 +1943,7 @@ test("the installed SDK still forwards stdin writes to the socket", async () => 
   const ws = (command as unknown as { wsCmd?: { writeStdin?: unknown } }).wsCmd;
   assert.equal(typeof ws?.writeStdin, "function");
   const written: string[] = [];
-  (ws as { writeStdin: (data: Buffer) => void }).writeStdin = (data) => {
+  (ws as { writeStdin: (data: Buffer) => Promise<void> }).writeStdin = async (data) => {
     written.push(data.toString());
   };
   command.stdin.write("a user message\n");
@@ -1964,10 +1951,6 @@ test("the installed SDK still forwards stdin writes to the socket", async () => 
   assert.deepEqual(written, ["a user message\n"]);
 });
 
-/**
- * defuseKeepalive removes the SDK's only half open socket detector, so
- * runScript carries its own deadline.
- */
 test("Sprite provisioning gives up on a script whose connection went silent", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const child = fakeChild();
@@ -2570,21 +2553,45 @@ test("Sprite provisioning blames a checkout whose socket closed on the provider"
   assert.equal(cloneSpawns, 1 + EXEC_HANDSHAKE_RETRY_DELAYS_MS.length);
 });
 
-/**
- * Pins the private SDK names (SpriteCommand.wsCmd, WSCommand.resetKeepalive)
- * the keepalive reset reaches by duck type.
- */
-test("the installed SDK still exposes the inactivity clock the driver resets", () => {
+test("the SDK versions Sprites 2 creation and binary file writes", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ name: "pin", backend: "sprites_2" }));
+  const client = new SpritesClient("test-token", { apiVersion: SPRITES_2_API_VERSION });
+  const sprite = await client.createSprite("pin", { maxCpus: 2, maxRamGb: 4 });
+  assert.equal(sprite.backend, "sprites_2");
+  const bytes = Buffer.from([0, 0x80, 0xff]);
+  await sprite.filesystem("/").writeFile("/tmp/test", bytes, { mode: 0o600 });
+  assert.equal(fetch.mock.callCount(), 2);
+  const [[, create], [writeUrl, write]] = fetch.mock.calls.map(({ arguments: args }) => args);
+  assert.equal(new Headers(create.headers).get("Sprites-Api-Version"), SPRITES_2_API_VERSION);
+  assert.deepEqual(JSON.parse(create.body), { name: "pin", config: { max_cpus: 2, max_ram_gb: 4 } });
+  assert.equal(new Headers(write.headers).get("Sprites-Api-Version"), SPRITES_2_API_VERSION);
+  assert.equal(new Headers(write.headers).get("Content-Type"), "application/octet-stream");
+  assert.equal(new URL(writeUrl).searchParams.get("mode"), "0600");
+  assert.deepEqual(write.body, bytes);
+});
+
+test("Sprites 2 stages an argument above Fly's per-argument byte limit", () => {
+  assert.equal(planExecLaunch(["echo", "x".repeat(8192)], undefined, true).launcher, undefined);
+  assert.ok(planExecLaunch(["echo", "x".repeat(8193)], undefined, true).launcher);
+});
+
+test("the SDK requests root only for a new Sprites 2 exec", () => {
   const sprite = {
     name: "pin",
+    backend: "sprites_2",
     client: { token: "token", baseURL: "https://example.invalid" },
   } as unknown as Sprite;
-  // Constructing a SpriteCommand builds its WSCommand without opening
-  // a connection; nothing here touches the network.
-  const command = new SpriteCommand(sprite, "true");
-  const ws = (command as unknown as { wsCmd?: { resetKeepalive?: unknown } }).wsCmd;
-  assert.equal(typeof ws?.resetKeepalive, "function");
-  (ws as { resetKeepalive: () => void }).resetKeepalive();
+  const wire = (command: SpriteCommand) =>
+    (command as unknown as { wsCmd: { url: string; headers: Record<string, string> } }).wsCmd;
+  const fresh = wire(new SpriteCommand(sprite, "true"));
+  assert.equal(fresh.headers["Sprites-Api-Version"], "2026-12-01");
+  assert.equal(new URL(fresh.url).searchParams.get("user"), "root");
+  const attach = wire(new SpriteCommand(sprite, "true", [], { sessionId: "sess-9" }));
+  assert.equal(attach.headers["Sprites-Api-Version"], "2026-12-01");
+  assert.equal(new URL(attach.url).searchParams.has("user"), false);
+  const legacy = wire(new SpriteCommand({ ...sprite, backend: "sprites_1" } as Sprite, "true"));
+  assert.equal(legacy.headers["Sprites-Api-Version"], undefined);
+  assert.equal(new URL(legacy.url).searchParams.has("user"), false);
 });
 
 /**

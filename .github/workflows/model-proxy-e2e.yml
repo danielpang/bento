@@ -39,6 +39,8 @@ on:
       - apps/server/src/orchestrator/sandbox-network.ts
       - packages/core/src/model-providers.ts
       - packages/sandbox/src/modal.ts
+      - packages/sandbox/src/sprite.ts
+      - 'patches/@fly__sprites@*.patch'
       - apps/server/src/model-proxy-sandbox.e2e.test.ts
       - .github/workflows/model-proxy-e2e.yml
   workflow_dispatch:

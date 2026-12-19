@@ -1,6 +1,6 @@
 import { WORKSPACE_ARTIFACT_DIR } from "@bento/core";
-import { APIError, FilesystemError, SpritesClient, type Sprite, type SpriteCommand } from "@fly/sprites";
-import { randomUUID } from "node:crypto";
+import { APIError, ExecError, FilesystemError, SpritesClient, type Sprite, type SpriteCommand } from "@fly/sprites";
+import { createHash, randomUUID } from "node:crypto";
 import {
   AGENT_BINARIES,
   agentToolchainScript,
@@ -119,7 +119,8 @@ export const SPRITE_DESTROY_RETRY_DELAYS_MS = [2_000, 8_000];
 function spriteControlIsRetriable(err: unknown): boolean {
   if (err instanceof APIError) {
     const status = err.statusCode;
-    if (status === 408 || status === 429 || (status !== undefined && status >= 500 && status <= 599)) return true;
+    if (status === 408 || status === 429 || err.errorCode === "name_being_deleted" ||
+      (status !== undefined && status >= 500 && status <= 599)) return true;
     return /temporarily unavailable|please retry|internal server error/i.test(err.message);
   }
   if (!(err instanceof Error)) return false;
@@ -143,7 +144,7 @@ export type SandboxErrorKind = "capacity" | "rate_limited" | "control_plane" | "
 
 export function sandboxErrorKind(err: unknown): SandboxErrorKind {
   if (err instanceof APIError) {
-    if (err.isConcurrentLimitExceeded()) return "capacity";
+    if (err.isConcurrentLimitExceeded() || err.errorCode === "org_limit_exceeded") return "capacity";
     if (err.isRateLimitError()) return "rate_limited";
   }
   if (err instanceof Error && /\(status 429\)/.test(err.message)) {
@@ -168,7 +169,7 @@ function spriteAcquireDelay(err: unknown, failureIndex: number, rateLimitIndex: 
 
 /** A create that lost a race with a sprite that is already there. */
 function isSpriteConflict(err: unknown): boolean {
-  if (err instanceof APIError) return err.statusCode === 409;
+  if (err instanceof APIError) return err.statusCode === 409 && err.errorCode !== "name_being_deleted";
   return err instanceof Error && /\(status 409\)|already exists/i.test(err.message);
 }
 
@@ -216,7 +217,10 @@ export function execHandshakeIsRetriable(err: unknown): boolean {
   );
 }
 
+export const SPRITES_2_API_VERSION = "2026-12-01";
+
 export interface SpriteDriverOptions {
+  apiVersion?: typeof SPRITES_2_API_VERSION;
   token: string;
   /** Sprite size. Agents are IO heavy rather than CPU heavy. */
   ramMB?: number;
@@ -290,7 +294,10 @@ export class SpriteDriver implements SandboxDriver {
   constructor(private options: SpriteDriverOptions) {
     // Thirty seconds by default, too short for installing CLIs into a fresh
     // sprite.
-    this.client = new SpritesClient(options.token, { timeout: options.timeoutMs ?? 15 * 60_000 });
+    this.client = new SpritesClient(options.token, {
+      ...(options.apiVersion ? { apiVersion: options.apiVersion } : {}),
+      timeout: options.timeoutMs ?? 15 * 60_000,
+    });
     this.workdir = options.workdir ?? "/workspace";
   }
 
@@ -440,13 +447,13 @@ export class SpriteDriver implements SandboxDriver {
           );
         } finally {
           await callFilesystem(
-            () => sprite.filesystem("/").rm(bundlePath),
+            () => removeSpriteFile(sprite, bundlePath),
             "removing the seed bundle",
             sayFilesystemRetry,
           ).catch(() => {});
           if (repo.startBundle) {
             await callFilesystem(
-              () => sprite.filesystem("/").rm(startPath),
+              () => removeSpriteFile(sprite, startPath),
               "removing the starting branch bundle",
               sayFilesystemRetry,
             ).catch(() => {});
@@ -476,6 +483,18 @@ export class SpriteDriver implements SandboxDriver {
     // agents could still read it. The artifacts directory is Bento's own and
     // is kept.
     const keep = new Set([WORKSPACE_ARTIFACT_DIR, ...(spec.repositories ?? []).map((repo) => repo.name)]);
+    if (sprite.backend === "sprites_2") {
+      await runScript(sprite, [
+        "# bento-clean-checkouts",
+        "set -eu",
+        `for candidate in ${shellQuote(this.workdir)}/* ${shellQuote(this.workdir)}/.[!.]* ${shellQuote(this.workdir)}/..?*; do`,
+        '  [ -d "$candidate" ] && [ -e "$candidate/.git" ] || continue',
+        `  case "\${candidate##*/}" in ${[...keep].map(shellQuote).join("|")}) continue ;; esac`,
+        '  rm -rf -- "$candidate"',
+        "done",
+      ].join("\n"));
+      return;
+    }
     const filesystem = sprite.filesystem("/");
     /**
      * The API answers an empty directory with entries null and the SDK's
@@ -532,11 +551,11 @@ export class SpriteDriver implements SandboxDriver {
     name: string,
     say: (message: string) => Promise<void>,
   ): Promise<{ sprite: Sprite; created: boolean }> {
-    const config = {
-      ramMB: this.options.ramMB ?? 4096,
-      cpus: this.options.cpus ?? 2,
-      ...(this.options.region ? { region: this.options.region } : {}),
-    } as Parameters<SpritesClient["createSprite"]>[1];
+    const cpus = this.options.cpus ?? 2;
+    const ramMB = this.options.ramMB ?? 4096;
+    const config = this.options.apiVersion === SPRITES_2_API_VERSION
+      ? { maxCpus: cpus, maxRamGb: ramMB / 1024 }
+      : { ramMB, cpus, ...(this.options.region ? { region: this.options.region } : {}) };
 
     let failures = 0;
     let rateLimits = 0;
@@ -651,6 +670,11 @@ export class SpriteDriver implements SandboxDriver {
         throw err;
       }
     }
+    // A name-only handle cannot select the right exec protocol for a mixed organization.
+    if (this.options.apiVersion) {
+      report("failed");
+      throw new APIError(`Sprite ${name} was not found`, { statusCode: 404 });
+    }
     report("addressed_by_name");
     console.warn(`sprite ${name} was not found after ${attempts} lookups; addressing it by name`);
     return this.client.sprite(name);
@@ -678,7 +702,7 @@ export class SpriteDriver implements SandboxDriver {
     const sprite = await this.openSprite(handle.externalId);
     // Measured with the directory the spawn will use, so the budget
     // and the URL cannot drift apart for a caller that leaves cwd out.
-    const launch = planExecLaunch(argv, { ...opts, cwd: opts?.cwd ?? handle.workdir });
+    const launch = planExecLaunch(argv, { ...opts, cwd: opts?.cwd ?? handle.workdir }, sprite.backend === "sprites_2");
     if (launch.launcher) {
       const { path, script } = launch.launcher;
       try {
@@ -708,7 +732,7 @@ export class SpriteDriver implements SandboxDriver {
     if (opts?.signal?.aborted) {
       if (launch.launcher) {
         // No stream was opened to run its usual staged-secret cleanup.
-        void bounded(sprite.filesystem("/").rm(launch.launcher.path, { force: true }), FILESYSTEM_TIMEOUT_MS, "removing the launcher").catch(() => {});
+        void bounded(removeSpriteFile(sprite, launch.launcher.path), FILESYSTEM_TIMEOUT_MS, "removing the launcher").catch(() => {});
       }
       opts.signal.throwIfAborted();
     }
@@ -736,11 +760,9 @@ export class SpriteDriver implements SandboxDriver {
 
     await opts?.onExecution?.({ provider: "sprite", id: mine.id });
     const child = sprite.spawn(command, [], { sessionId: mine.id });
-    const guard = defuseKeepalive(child);
     try {
       await openedWithin(child, ATTACH_TIMEOUT_MS);
     } catch (err) {
-      guard();
       // The session exists; a connection that would not open is a
       // transport failure, not "no session", so the caller may retry.
       closeQuietly(child);
@@ -752,7 +774,7 @@ export class SpriteDriver implements SandboxDriver {
      * lands.
      */
     const session = this.openSession(handle, launch, { ...opts, execution: { provider: "sprite", id: mine.id } }, sprite);
-    session.adoptAttached(child, guard);
+    session.adoptAttached(child);
     return session.stream();
   }
 
@@ -786,7 +808,7 @@ export class SpriteDriver implements SandboxDriver {
      * finds the session by its command line (see planExecLaunch). Released in
      * stream()'s finally.
      */
-    const awake = holdSpriteAwake(sprite, launch.label);
+    const awake = sprite.backend === "sprites_2" ? undefined : holdSpriteAwake(sprite, launch.label);
     /**
      * To tell a sandbox that paused mid command from one that never did. See
      * reattach.
@@ -807,7 +829,6 @@ export class SpriteDriver implements SandboxDriver {
      */
     let latest: SpriteCommand | null = null;
     let active: SpriteCommand | null = null;
-    let stopKeepaliveGuard: () => void = () => {};
     let killed = false;
     /**
      * Set once any connection reaches "spawn". Before it, a failed handshake
@@ -884,7 +905,6 @@ export class SpriteDriver implements SandboxDriver {
       if (handshakeRecovery || done || killed || connectionOpened) return;
       const delay = EXEC_HANDSHAKE_RETRY_DELAYS_MS[handshakeRetries];
       if (delay === undefined) {
-        stopKeepaliveGuard();
         conclude(-1, EXEC_REFUSED_AFTER_RETRIES, "refused");
         return;
       }
@@ -907,11 +927,9 @@ export class SpriteDriver implements SandboxDriver {
             return;
           }
           const attach = fresh.spawn(command, [], { sessionId: mine.id });
-          const guard = defuseKeepalive(attach);
           try {
             await openedWithin(attach, ATTACH_TIMEOUT_MS);
           } catch (err) {
-            guard();
             closeQuietly(attach);
             if (execHandshakeIsRetriable(err)) {
               recoverInitialHandshake();
@@ -931,13 +949,10 @@ export class SpriteDriver implements SandboxDriver {
             return;
           }
           if (done || killed) {
-            guard();
             closeQuietly(attach);
             return;
           }
           latest = attach;
-          stopKeepaliveGuard();
-          stopKeepaliveGuard = guard;
           wire(attach, true);
           push({ kind: "stderr", data: "reattached to the running command" });
         } catch (err) {
@@ -982,20 +997,17 @@ export class SpriteDriver implements SandboxDriver {
             return;
           }
           const attach = fresh.spawn(command, [], { sessionId: mine.id });
-          const guard = defuseKeepalive(attach);
           try {
             await openedWithin(attach, ATTACH_TIMEOUT_MS);
           } catch (err) {
-            guard();
+            closeQuietly(attach);
             throw err;
           }
           if (done || killed) {
-            guard();
             closeQuietly(attach);
             return;
           }
           latest = attach;
-          stopKeepaliveGuard = guard;
           wire(attach, true);
           push({ kind: "stderr", data: "reattached to the running command" });
           return;
@@ -1088,7 +1100,6 @@ export class SpriteDriver implements SandboxDriver {
       child.on("exit", (code: number | null) => {
         if (retired) return;
         retire();
-        stopKeepaliveGuard();
         // A real exit is an unsigned byte, so a negative or missing code
         // means the socket closed without one. Said in words, because "exit
         // code -1" reads as the agent failing.
@@ -1145,7 +1156,6 @@ export class SpriteDriver implements SandboxDriver {
       : null;
 
     const adoptInitial = (sprite: Sprite) => {
-      stopKeepaliveGuard();
       const child = sprite.spawn(launch.spawn.command, launch.spawn.args, {
         cwd: opts?.cwd ?? handle.workdir,
         // The environment, IS_SANDBOX included, is planExecLaunch's;
@@ -1154,13 +1164,11 @@ export class SpriteDriver implements SandboxDriver {
         maxRunAfterDisconnect: EXEC_DISCONNECT_GRACE,
       });
       latest = child;
-      stopKeepaliveGuard = defuseKeepalive(child);
       wire(child, false);
     };
 
-    const adoptAttached = (child: SpriteCommand, guard: () => void) => {
+    const adoptAttached = (child: SpriteCommand) => {
       latest = child;
-      stopKeepaliveGuard = guard;
       wire(child, true);
     };
 
@@ -1182,10 +1190,9 @@ export class SpriteDriver implements SandboxDriver {
       } finally {
         done = true;
         wakeStdin();
-        stopKeepaliveGuard();
         // Released as soon as the command is over: holding the machine awake
         // longer is billed time.
-        awake.release();
+        awake?.release();
         /**
          * A launcher that ran removed itself (see launcherScript). This
          * removes one the sandbox never started, whose credentials would
@@ -1194,7 +1201,7 @@ export class SpriteDriver implements SandboxDriver {
          */
         if (launch.launcher) {
           const stale = launch.launcher.path;
-          void bounded(sprite.filesystem("/").rm(stale, { force: true }), FILESYSTEM_TIMEOUT_MS, "removing the launcher").catch(
+          void bounded(removeSpriteFile(sprite, stale), FILESYSTEM_TIMEOUT_MS, "removing the launcher").catch(
             () => {},
           );
         }
@@ -1399,7 +1406,7 @@ export class SpriteDriver implements SandboxDriver {
         : { ok: false, reason: "error", detail };
     } finally {
       if (!options.signal?.aborted) await callFilesystem(
-        () => { options.signal?.throwIfAborted(); return sprite.filesystem("/").rm(bundlePath); },
+        () => { options.signal?.throwIfAborted(); return removeSpriteFile(sprite, bundlePath); },
         `removing the landing bundle for ${repositoryName}`,
       ).catch(() => {});
     }
@@ -1477,10 +1484,7 @@ const SPRITE_LOOKUP_DELAYS_MS = [200, 500, 1_000, 2_000];
 export const SPRITE_LOOKUP_TIMEOUT_MS = 2 * 60_000;
 
 /**
- * Bound for a script run through `sh -c` (`sprite.exec(string)` is not a
- * shell: the SDK splits on whitespace). spawn, not execFile, so
- * defuseKeepalive reaches the connection. Bounded because that removes the
- * SDK's only half open socket detector.
+ * Bound for provisioning, including a command whose socket stops answering.
  */
 const PROVISION_SCRIPT_TIMEOUT_MS = 20 * 60_000;
 
@@ -1556,6 +1560,7 @@ function asExportBytes(data: unknown): Buffer {
 }
 
 async function readSpriteText(sprite: Sprite, path: string): Promise<string | null> {
+  if (sprite.backend === "sprites_2") return (await readSpriteBytes(sprite, path, "null"))?.toString("utf8") ?? null;
   try {
     const data = await callFilesystem(() => sprite.filesystem("/").readFile(path, "utf8"), "reading an export file");
     return data;
@@ -1567,7 +1572,19 @@ async function readSpriteText(sprite: Sprite, path: string): Promise<string | nu
 
 async function readSpriteBytes(sprite: Sprite, path: string, missing: "null" | "throw"): Promise<Buffer | null> {
   try {
-    const data = await callFilesystem(() => sprite.filesystem("/").readFile(path), "reading an export file");
+    const data = await callFilesystem(async () => {
+      if (sprite.backend !== "sprites_2") return sprite.filesystem("/").readFile(path);
+      // Use a distinct exit code for a missing file, not a parsed stderr string.
+      try {
+        const result = await sprite.execFile("sh", ["-c", '[ -e "$1" ] || exit 44; exec cat -- "$1"', "sh", path], {
+          encoding: "buffer", maxBuffer: Infinity, input: "", signal: AbortSignal.timeout(FILESYSTEM_TIMEOUT_MS),
+        });
+        return result.stdout;
+      } catch (err) {
+        if (err instanceof ExecError && err.exitCode === 44) throw new FilesystemError("Export file not found", "ENOENT", path);
+        throw err;
+      }
+    }, "reading an export file");
     return asExportBytes(data);
   } catch (err) {
     if (missing === "null" && exportFileMissing(err)) return null;
@@ -1628,9 +1645,17 @@ async function exportSessionListed(sprite: Sprite, gitLine: string, bundlePath: 
   }
 }
 
+async function removeSpriteFile(sprite: Sprite, path: string): Promise<void> {
+  if (sprite.backend === "sprites_2") {
+    await sprite.execFile("rm", ["-f", "--", path], { input: "", signal: AbortSignal.timeout(FILESYSTEM_TIMEOUT_MS) });
+  } else {
+    await sprite.filesystem("/").rm(path, { force: true });
+  }
+}
+
 async function removeExportFiles(sprite: Sprite, bundlePath: string, metaPath: string): Promise<void> {
   for (const path of [bundlePath, metaPath]) {
-    await callFilesystem(() => sprite.filesystem("/").rm(path, { force: true }), "removing an export file").catch(() => {});
+    await callFilesystem(() => removeSpriteFile(sprite, path), "removing an export file").catch(() => {});
   }
 }
 
@@ -1656,12 +1681,16 @@ function sessionCommandLines(command: string, opts: ExecOptions | undefined): st
   return lines;
 }
 
-export function planExecLaunch(argv: string[], opts: ExecOptions | undefined): ExecLaunch {
+function fitsSprite2Args(argv: string[]): boolean {
+  return argv.length <= 128 && argv.every((arg) => Buffer.byteLength(arg) <= 8192);
+}
+
+export function planExecLaunch(argv: string[], opts: ExecOptions | undefined, sprites2 = false): ExecLaunch {
   const [command, ...args] = argv;
   if (!command) throw new Error("empty argv");
   const env = execEnvironment(opts);
   const lines = sessionCommandLines(command, opts);
-  if (execUrlBytes(command, args, env, opts?.cwd) <= EXEC_URL_MAX_BYTES) {
+  if ((!sprites2 || fitsSprite2Args(argv)) && execUrlBytes(command, args, env, opts?.cwd) <= EXEC_URL_MAX_BYTES) {
     return { label: command, spawn: { command, args, env }, commandLines: lines };
   }
   const path = launcherPath(opts?.sessionKey ?? randomUUID());
@@ -1866,7 +1895,7 @@ function bounded<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
  */
 interface OpenSession {
   adoptInitial(sprite: Sprite): void;
-  adoptAttached(child: SpriteCommand, guard: () => void): void;
+  adoptAttached(child: SpriteCommand): void;
   stream(): AsyncGenerator<ExecChunk, void>;
 }
 
@@ -1961,7 +1990,7 @@ function sleep(ms: number, keepAlive = false): Promise<void> {
  * since a second copy would race it on the same `.git`. "unknown" means the
  * listing failed, which is not "no such session".
  */
-async function findProvisionSession(sprite: Sprite, script: string): Promise<{ id: string } | null | "unknown"> {
+async function findProvisionSession(sprite: Sprite, script: string, path?: string): Promise<{ id: string } | null | "unknown"> {
   try {
     const sessions = await sessionsOf(sprite);
     const needle = script.slice(0, 80);
@@ -1971,8 +2000,8 @@ async function findProvisionSession(sprite: Sprite, script: string): Promise<{ i
           (session) =>
             !session.tty &&
             session.isActive !== false &&
-            session.command.startsWith("sh ") &&
-            session.command.includes(needle),
+            (path ? sessionCommandMatches(session.command, launcherCommandLine(path)) :
+              sessionCommandMatches(session.command, "sh") && session.command.includes(needle)),
         )
         .sort((a, b) => b.created.getTime() - a.created.getTime())[0] ?? null
     );
@@ -2016,7 +2045,6 @@ function collectProvisionSpawn(
     args,
     options?.sessionId ? options : { maxRunAfterDisconnect: EXEC_DISCONNECT_GRACE },
   );
-  const stopKeepaliveGuard = defuseKeepalive(child);
   feedStdin(child);
   return new Promise((resolve, reject) => {
     let stdout = "";
@@ -2025,7 +2053,6 @@ function collectProvisionSpawn(
     const settle = (finish: () => void) => {
       if (settled) return;
       settled = true;
-      stopKeepaliveGuard();
       clearTimeout(deadline);
       finish();
     };
@@ -2089,7 +2116,13 @@ function runScript(
    * Provisioning also goes quiet for minutes (an installer, a large clone),
    * and a sandbox pausing under it would leave a half installed toolchain.
    */
-  const awake = holdSpriteAwake(sprite, "provision");
+  // Sprites 2 counts open exec sessions as activity, even when they are silent.
+  const sprites2 = sprite.backend === "sprites_2";
+  const awake = sprites2 ? undefined : holdSpriteAwake(sprite, "provision");
+  const staged = sprites2 && (!fitsSprite2Args(["sh", "-c", script]) ||
+    execUrlBytes("sh", ["-c", script], {}) > EXEC_URL_MAX_BYTES)
+    ? `/tmp/bento-provision-${createHash("sha256").update(script).digest("hex")}.sh`
+    : undefined;
   const run = (async () => {
     /**
      * Set once a socket closed after the script was running, and kept until a
@@ -2114,7 +2147,7 @@ function runScript(
          * refused upgrade, a dropped socket, or a previous run, the script
          * may still be alive, and another `sh -c` would race it.
          */
-        const existing = await findProvisionSession(sprite, script);
+        const existing = await findProvisionSession(sprite, script, staged);
         // The latch stays set here: only a listing that says the process is
         // gone clears it.
         if (existing && existing !== "unknown") {
@@ -2130,7 +2163,10 @@ function runScript(
           );
         }
         reattachOnly = false;
-        return await collectProvisionSpawn(sprite, "sh", ["-c", script]);
+        if (staged) {
+          await callFilesystem(() => sprite.filesystem("/").writeFile(staged, script, { mode: 0o600 }), "staging provisioning");
+        }
+        return await collectProvisionSpawn(sprite, "sh", staged ? [staged] : ["-c", script]);
       } catch (err) {
         absorb(err);
         const closed = provisionConnectionClosed(err);
@@ -2148,7 +2184,10 @@ function runScript(
       }
     }
   })();
-  return run.finally(() => awake.release());
+  return run.finally(() => {
+    awake?.release();
+    if (staged) void removeSpriteFile(sprite, staged).catch(() => {});
+  });
 }
 
 /**
@@ -2202,21 +2241,6 @@ function scrubExecUrl(message: string): string {
   // Stops before a closing parenthesis: the SDK wraps the URL in "(url:
   // ...)".
   return message.replace(/wss?:\/\/[^\s)]+/g, "[sandbox exec url]");
-}
-
-/**
- * Stops the SDK's keepalive from killing a quiet command: @fly/sprites never
- * pings and closes a connection after 45 seconds without output. Real error
- * and close events still surface. The clock is private, reached by duck type,
- * and pinned by a test in sprite.test.ts.
- */
-function defuseKeepalive(child: unknown): () => void {
-  const timer = setInterval(() => {
-    const ws = (child as { wsCmd?: { resetKeepalive?: () => void } }).wsCmd;
-    ws?.resetKeepalive?.();
-  }, 10_000);
-  timer.unref?.();
-  return () => clearInterval(timer);
 }
 
 /**

@@ -24,6 +24,7 @@ const envSchema = z.object({
   BENTO_LOW_DISK_WARNING_GB: z.coerce.number().min(0).default(10),
   /** Required when BENTO_SANDBOX_DRIVER=sprite. */
   SPRITES_TOKEN: z.string().optional(),
+  SPRITES_API_VERSION: z.literal("2026-12-01").optional(),
   SPRITES_REGION: z.string().optional(),
   /** Both token vars are required for a Modal driver. Never copied into a sandbox. */
   MODAL_TOKEN_ID: z.string().optional(),

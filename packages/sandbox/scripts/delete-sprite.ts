@@ -5,7 +5,7 @@
  * node --import tsx scripts/delete-sprite.ts bento-e2e-123-1
  */
 import { SpritesClient } from "@fly/sprites";
-import { spriteExistsWithRetry } from "../src/sprite.js";
+import { SPRITES_2_API_VERSION, spriteExistsWithRetry } from "../src/sprite.js";
 
 const name = process.argv[2];
 const token = process.env.SPRITES_TOKEN;
@@ -19,7 +19,7 @@ if (!token) {
   process.exit(2);
 }
 
-const client = new SpritesClient(token, { timeout: 60_000 });
+const client = new SpritesClient(token, { apiVersion: SPRITES_2_API_VERSION, timeout: 60_000 });
 
 const lookup = (spriteName: string) =>
   spriteExistsWithRetry(client, spriteName, (err) => {
