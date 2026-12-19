@@ -12,6 +12,8 @@ import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
+import { sessionTitle } from "../orchestrator/session-card.js";
 import { listProjectPullRequests, refreshProjectPullRequests } from "../orchestrator/project-pulls.js";
 import {
   DEFAULT_MAX_THREADS,
@@ -23,6 +25,9 @@ import {
   ensureCoordinator,
   listThreads,
   projectUsage,
+  startThread,
+  THREAD_BRIEF_MAX,
+  THREAD_TITLE_MAX,
 } from "../orchestrator/project-chat.js";
 import {
   PROJECT_FILES_MAX,
@@ -72,6 +77,13 @@ const upload = z.object({
     .max(Math.ceil(PROJECT_FILE_MAX_BYTES / 3) * 4)
     .regex(/^[A-Za-z0-9+/]*={0,2}$/)
     .refine((data) => data.length % 4 === 0 && Buffer.byteLength(data, "base64") <= PROJECT_FILE_MAX_BYTES, "A file is at most 5 MB"),
+});
+
+const personThread = z.object({
+  session: z.string().uuid(),
+  agentProfileId: z.string().uuid(),
+  prompt: z.string().trim().min(1).max(THREAD_BRIEF_MAX),
+  attachments: messageAttachments.optional(),
 });
 
 const start = z.object({
@@ -150,6 +162,42 @@ export function projectChatRoutes(ctx: AppContext) {
   };
 
   return new Hono()
+    /**
+     * `/agent-<name>` in a chat: the message becomes a new thread on that
+     * agent, and the coordinator hears of it like any other thread.
+     */
+    .post("/:id/chat/threads", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", personThread), async (c) => {
+      const projectId = c.req.param("id");
+      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      const body = c.req.valid("json");
+      if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
+      const tx = db(c, ctx);
+      const [session] = await tx
+        .select()
+        .from(projectSessions)
+        .where(and(eq(projectSessions.id, body.session), eq(projectSessions.projectId, projectId)))
+        .limit(1);
+      if (!session) return c.json({ error: "not found" }, 404);
+      const profile = await ownedProfile(tx, actor(c), body.agentProfileId);
+      if (!profile) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      const coordinator = await ensureCoordinator(tx, projectId);
+      const person = actor(c);
+      // After commit: startThread writes on its own connection.
+      respondAfterCommit(c, async () => {
+        const started = await startThread(ctx, {
+          coordinator,
+          session,
+          person,
+          profileId: profile.id,
+          attachments: body.attachments,
+          title: sessionTitle(body.prompt).slice(0, THREAD_TITLE_MAX),
+          brief: body.prompt,
+        });
+        if (!started.ok) return c.json({ error: started.reason.charAt(0).toUpperCase() + started.reason.slice(1) }, 409);
+        return c.json({ featureId: started.feature.id, run: started.run }, 201);
+      });
+      return c.json({ error: "The thread could not be started; try once more." }, 500);
+    })
     .get("/:id/chat", async (c) => {
       const projectId = c.req.param("id");
       if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);

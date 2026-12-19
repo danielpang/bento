@@ -134,6 +134,8 @@ pub struct PageState {
     /// Whether the hidden sidebar's rail shows the live cards as orbs. Off by
     /// default.
     pub rail_live: bool,
+    /// The notice that `/agent-<name>` moves a conversation is not shown.
+    pub agent_switch_quiet: bool,
     pub agents: agents::Agents,
     pub projects: projects::Projects,
     pub local: local::Local,
@@ -411,6 +413,7 @@ fn rail_live_file() -> std::path::PathBuf {
 pub fn load_appearance(s: &mut State) {
     crate::backdrop::load(s);
     s.settings.rail_live = rail_live_file().exists();
+    crate::agent_command::load_quiet(s);
     s.settings.mode = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
         Ok("dark") => Mode::Dark,
         Ok("light") => Mode::Light,

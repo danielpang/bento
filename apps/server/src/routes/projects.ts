@@ -42,6 +42,7 @@ import { enqueueRun } from "../orchestrator/queue.js";
 import { NOT_COORDINATOR, bareProfileFor } from "../orchestrator/project-chat.js";
 import { defaultFeatureBranch } from "../orchestrator/gate-evaluator.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
+import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
 import { duplicateRepositoryLocation, sameRepositoryLocation } from "../repository-identity.js";
 import { projectAnalytics, resolveAnalyticsWindow } from "../project-analytics.js";
 
@@ -52,6 +53,8 @@ const startSession = z.object({
   prompt: z.string().trim().min(1).max(20000),
   title: z.string().trim().max(200).optional(),
   attachments: messageAttachments.optional(),
+  /** A saved agent, `/agent-<name>` in the composer: its skill comes along, and its tool and model win over cli and model. */
+  agentProfileId: z.string().uuid().optional(),
 });
 
 /** Shared by the add and edit routes. Blank arrives as null: no such step. */
@@ -655,6 +658,9 @@ export function projectRoutes(ctx: AppContext) {
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
       if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
+      const named = body.agentProfileId ? await ownedProfile(db(c, ctx), actor(c), body.agentProfileId) : null;
+      if (body.agentProfileId && !named) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      if (named) Object.assign(body, { cli: named.cli, model: named.model });
       const pairing = checkAgentPairing(body.cli, body.model);
       if (pairing.status === "impossible") return c.json({ error: pairing.detail }, 400);
       const tx = db(c, ctx);
@@ -663,6 +669,7 @@ export function projectRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       const [pipeline] = await tx.select().from(pipelines).where(eq(pipelines.projectId, projectId)).limit(1);
       if (!project || !pipeline) return c.json({ error: "project has no pipeline" }, 400);
+      if (named && named.organizationId !== project.organizationId) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
       // A CLI this computer does not have is refused now, before a card
       // exists.
       if ((project.executor ?? "server") === "server") {
@@ -677,7 +684,7 @@ export function projectRoutes(ctx: AppContext) {
         .limit(1);
       if (!firstStage) return c.json({ error: "Add a stage to this project's pipeline before starting a session." }, 400);
 
-      const profileId = await bareProfileFor(tx, {
+      const profileId = named?.id ?? await bareProfileFor(tx, {
         organizationId: project.organizationId,
         ownerId: actor(c),
         cli: body.cli,

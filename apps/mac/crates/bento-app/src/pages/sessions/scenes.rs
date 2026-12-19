@@ -195,9 +195,35 @@ fn over_two_days(s: &mut State) {
     }
 }
 
+/// The finished session with `text` in its composer and the saved agents read.
+fn agent_typed(s: &mut State, text: &str) {
+    base(s);
+    open(s, "succeeded", false);
+    outside_pipeline(s);
+    crate::agent_command::scenes::agents(s);
+    if let Some(o) = s.sessions.open.as_mut() {
+        o.composer = crate::agent_command::scenes::typed(text);
+    }
+}
+
 pub const SCENES: &[Scene] = &[
     ("sessions/days", over_two_days),
     ("sessions/archived-footer", base),
+    ("sessions/agent-menu", |s| agent_typed(s, "/agent-")),
+    ("sessions/agent-menu-typed", |s| agent_typed(s, "/agent-re")),
+    ("sessions/agent-switch", |s| agent_typed(s, "/agent-reviewer Review the retry change before I merge it.")),
+    ("sessions/agent-same-harness", |s| agent_typed(s, "/agent-release-notes Draft the notes for this change.")),
+    ("sessions/agent-switch-quiet", |s| {
+        agent_typed(s, "/agent-reviewer Review the retry change before I merge it.");
+        s.settings.agent_switch_quiet = true;
+    }),
+    ("sessions/agent-new", |s| {
+        base(s);
+        crate::agent_command::scenes::agents(s);
+        let mut c = Compose::new(None);
+        c.prompt = crate::agent_command::scenes::typed("/agent-ui-designer Tighten the spacing on the settings page.");
+        s.sessions.compose = Some(c);
+    }),
     ("sessions/archived-footer-empty", |s| {
         base(s);
         s.sessions.list = List::Ready(Vec::new());

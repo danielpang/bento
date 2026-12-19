@@ -206,6 +206,20 @@ pub const SCENES: &[Scene] = &[
         s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/agent-menu", |s| {
+        base(s, true);
+        crate::agent_command::scenes::agents(s);
+        if let Some(o) = s.chat.page.open.as_mut() {
+            o.composer = crate::agent_command::scenes::typed("/agent-r");
+        }
+    }),
+    ("project/agent-thread", |s| {
+        base(s, true);
+        crate::agent_command::scenes::agents(s);
+        if let Some(o) = s.chat.page.open.as_mut() {
+            o.composer = crate::agent_command::scenes::typed("/agent-reviewer Review the rate limit pull request against the partner spec.");
+        }
+    }),
     ("project/media", |s| {
         base(s, true);
         let turn = crate::media::scenes::turn(s);

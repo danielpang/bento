@@ -56,6 +56,7 @@ import {
 } from "../orchestrator/messages.js";
 import { latestConversationRun, resolveFollowUpRun } from "../orchestrator/stage-agent.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { AGENT_SWITCH_WHILE_WORKING, UNKNOWN_AGENT, ownedProfile, switchedFollowUp } from "../orchestrator/agent-switch.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
@@ -597,10 +598,21 @@ export function featureRoutes(ctx: AppContext) {
      * A message to the card's agent. Idle: it resumes the latest session now.
      * Working: it waits and is delivered as a resume when the run ends.
      */
-    .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({ text: z.string().max(20000), attachments: messageAttachments.optional() })), async (c) => {
+    .post("/:id/message", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", z.object({
+      text: z.string().max(20000),
+      attachments: messageAttachments.optional(),
+      /** The agent that answers, from here on: `/agent-<name>` in a composer. */
+      agentProfileId: z.string().uuid().optional(),
+    })), async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
+      const owned = body.agentProfileId ? await ownedProfile(db(c, ctx), actor(c), body.agentProfileId) : null;
+      // Another team's agent would carry that team's keys into this card's run.
+      const switchTo = owned && owned.organizationId === feature.organizationId ? owned : null;
+      if (body.agentProfileId && !switchTo) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      // A chat's coordinator keeps its own agent: `/agent-<name>` there starts a thread (POST /api/projects/:id/chat/threads).
+      if (switchTo && isCoordinatorCard(feature)) return c.json({ error: "In a project chat, naming an agent starts a thread on it." }, 400);
       // A session finished by its merge is reopened by the next message; any other finished card is reopened by hand.
       const reopens = feature.status === "done" && isSessionCard(feature) && !isCoordinatorCard(feature) && Boolean(body.text.trim() || body.attachments?.length);
       if (feature.status === "cancelled" || (feature.status === "done" && !reopens)) {
@@ -613,12 +625,25 @@ export function featureRoutes(ctx: AppContext) {
       }
       let text = body.text.trim();
       if (!text && !body.attachments?.length) return c.json({ error: "Enter a message or attach a file." }, 400);
-      const [newest] = await db(c, ctx)
-        .select()
-        .from(agentRuns)
-        .where(and(eq(agentRuns.featureId, feature.id), eq(agentRuns.type, "pipeline")))
-        .orderBy(desc(agentRuns.queuedAt))
-        .limit(1);
+      const newestRun = () =>
+        db(c, ctx)
+          .select()
+          .from(agentRuns)
+          .where(and(eq(agentRuns.featureId, feature.id), eq(agentRuns.type, "pipeline")))
+          .orderBy(desc(agentRuns.queuedAt))
+          .limit(1);
+      let [newest] = await newestRun();
+      /*
+       * Another agent cannot speak into this one's process, so a held agent is
+       * let go first and the message starts the new one. One mid turn is not
+       * cut off.
+       */
+      if (switchTo && newest && newest.agentProfileId !== switchTo.id && (ACTIVE_RUN_STATUSES as readonly string[]).includes(newest.status)) {
+        if ((await releaseHeldRuns(ctx, feature.id)) !== "idle") {
+          return c.json({ error: AGENT_SWITCH_WHILE_WORKING, code: "CARD_BUSY" }, 409);
+        }
+        [newest] = await newestRun();
+      }
       if (!newest) {
         return c.json({ error: "no agent has run on this card yet; start one first" }, 400);
       }
@@ -688,7 +713,13 @@ export function featureRoutes(ctx: AppContext) {
        * card has moved stage, whose pipeline agent then takes over.
        */
       const conversation = await latestConversationRun(db(c, ctx), feature.id);
-      const resumeFrom = await coordinatorFollowUp(db(c, ctx), feature, await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest), ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
+      const followUp = await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest);
+      const resumeFrom = await coordinatorFollowUp(
+        db(c, ctx),
+        feature,
+        switchTo ? await switchedFollowUp(db(c, ctx), followUp, switchTo) : followUp,
+        ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS,
+      );
       // Only this person's messages may spend this person's connection.
       // Legacy local messages have no author, but local mode has one user.
       const claimed = await claimQueuedMessages(db(c, ctx), feature.id, {

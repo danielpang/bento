@@ -2,6 +2,7 @@
 //! `-- --snap board.png --scene board` renders a fixture scene headless with no server.
 
 mod data;
+mod agent_command;
 mod agent_marks;
 mod attach;
 mod clock;

@@ -27,6 +27,12 @@ fn compose_mut(s: &mut State) -> &mut Compose {
     super::page!(s).compose.as_mut().expect("the composer is open")
 }
 
+const SESSION_AGENTS: crate::agent_command::Field =
+    crate::agent_command::Field { edit: |s| &mut open_mut(s).composer, menu: |s| &mut open_mut(s).agents };
+
+const COMPOSE_AGENTS: crate::agent_command::Field =
+    crate::agent_command::Field { edit: |s| &mut compose_mut(s).prompt, menu: |s| &mut compose_mut(s).agents };
+
 fn centered(key: &str, body: El) -> El {
     col().key(key).w_full().h_full().center().gap(10.0).padding(24.0).child(body)
 }
@@ -515,7 +521,11 @@ fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, lay
         .auto_grow(1, 8)
         .disabled(o.busy)
         .on_edit(|s: &mut State| &mut open_mut(s).composer)
+        .on_change(|s: &mut State, _: &mut Tx| crate::agent_command::edited(s, SESSION_AGENTS))
         .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| {
+            if crate::agent_command::on_key(s, SESSION_AGENTS, ev) {
+                return true;
+            }
             if ev.key == Key::Enter && !ev.mods.shift && !ev.mods.alt {
                 super::send(s);
                 return true;
@@ -528,8 +538,21 @@ fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, lay
     let attach = crate::attach::control(s, Target::Session, "session-attach", o.busy, k, layer);
     let chips = crate::attach::chips(s, Target::Session, "session", t, k);
     let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused).key("session-composer");
-    let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0).child(field);
-    if let Some(line) = agent.or_else(|| agent_line(o, t)) {
+    crate::agent_command::popup(s, "session-agents", "session-composer", &o.composer.text, &o.agents, SESSION_AGENTS, t, k, layer);
+    let thread = s.screen == Screen::Project;
+    let named = crate::agent_command::agent_in(&o.composer.text, crate::agent_command::profiles(s));
+    let mut c = col().w_full().max_w(READING_W).px(24.0).pb(16.0).pt(10.0).gap(8.0);
+    if let Some(p) = named.filter(|_| !thread)
+        && let Some(notice) = crate::agent_command::notice(s, o.latest_agent().map(|a| (a.cli.as_str(), a.model.as_str())), p, t, k)
+    {
+        c = c.child(notice);
+    }
+    c = c.child(field);
+    let line = match named {
+        Some(p) => Some(crate::agent_command::line(p, if thread { "Starts a thread on" } else { "Hands this conversation to" }, t)),
+        None => agent.or_else(|| agent_line(o, t)),
+    };
+    if let Some(line) = line {
         c = c.child(row().w_full().center().child(line));
     }
     if let Some(p) = &o.problem {
@@ -554,9 +577,15 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .auto_grow(4, 12)
         .disabled(c.busy)
         .on_edit(|s: &mut State| &mut compose_mut(s).prompt)
+        .on_change(|s: &mut State, _: &mut Tx| crate::agent_command::edited(s, COMPOSE_AGENTS))
+        .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| s.screen != Screen::Project && crate::agent_command::on_key(s, COMPOSE_AGENTS, ev))
         .on_submit(start)
         .build(k)
         .key("compose-message");
+    let named = (s.screen != Screen::Project).then(|| crate::agent_command::agent_in(&c.prompt.text, crate::agent_command::profiles(s))).flatten();
+    if s.screen != Screen::Project {
+        crate::agent_command::popup(s, "compose-agents", "compose-message", &c.prompt.text, &c.agents, COMPOSE_AGENTS, t, k, layer);
+    }
     let labels: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
     let harness = Select::new("compose-harness", &labels)
         .label("Harness")
@@ -590,16 +619,18 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .gap(8.0)
         .center_y()
         .flex_wrap()
-        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer))
-        .child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness))
-        .child(row().gap(6.0).center_y().child(tool_key("Model")).child(model))
-        .child(spacer());
+        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer));
+    tools = match named {
+        Some(p) => tools.child(crate::agent_command::line(p, "Starts a session with", t)),
+        None => tools.child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness)).child(row().gap(6.0).center_y().child(tool_key("Model")).child(model)),
+    };
+    tools = tools.child(spacer());
     if !alone {
         tools = tools.child(
             icons::button(&icons::CLOSE, "Cancel").disabled(c.busy).on_press(|s: &mut State| super::page!(s).compose = None).build(k).key("compose-cancel"),
         );
     }
-    let missing = crate::pages::settings::agent_form::missing_tool_note(s, c.cli, "compose", not_installed, t, k);
+    let missing = crate::pages::settings::agent_form::missing_tool_note(s, named.map_or(c.cli, |p| p.cli.as_str()), "compose", not_installed, t, k);
     tools = tools.child(icons::send("Start session", t, (c.ready() && missing.is_none()).then_some(start)).key("compose-start"));
     let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
     if let Some(chips) = crate::attach::chips(s, Target::Compose, "compose", t, k) {

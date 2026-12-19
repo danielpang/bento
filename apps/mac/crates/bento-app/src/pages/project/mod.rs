@@ -206,6 +206,7 @@ pub fn enter(s: &mut State) {
     refresh(s);
     load_pulls(s);
     crate::pages::settings::agents::load_tools(s);
+    crate::agent_command::load(s);
     if let Some(o) = s.chat.page.open.as_mut() {
         o.streaming = None;
         let feature = o.feature.clone();
