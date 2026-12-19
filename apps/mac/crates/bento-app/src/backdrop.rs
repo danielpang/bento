@@ -41,7 +41,6 @@ pub const ART: &[Art] = &[
     Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None },
     Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None },
     Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360) },
-    Art { id: "back-alley", name: "Back alley", photo: "photo-1635205411883-ae35d1169f60", page: "photos/a-dark-alley-with-a-person-standing-in-the-dark-nheWMnzmGZ4", pixels: Some(360) },
 ];
 
 /// The picture behind the window: one of [`ART`] by id, or a file of the person's own.
