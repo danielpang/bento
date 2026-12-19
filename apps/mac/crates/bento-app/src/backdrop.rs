@@ -40,6 +40,7 @@ pub const ART: &[Art] = &[
     Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", pixels: None },
     Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None },
     Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None },
+    Art { id: "marble", name: "Marble", photo: "photo-1797440701761-0cd2e578b601", page: "photos/swirling-blue-and-purple-abstract-pattern-0XpgMf6BXwI", pixels: None },
     Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360) },
     Art { id: "harbour-dusk", name: "Harbour dusk", photo: "photo-1789024254860-0896a9b189a2", page: "photos/hong-kong-skyline-at-night-rvlur_Z0JP4", pixels: Some(360) },
     Art { id: "harbour-lights", name: "Harbour lights", photo: "photo-1750700206243-52c6e2e87632", page: "photos/nighttime-skyline-of-hong-kong-lit-up-cZ2PwQJ8Fpw", pixels: Some(360) },
