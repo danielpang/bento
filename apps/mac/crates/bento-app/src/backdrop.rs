@@ -30,15 +30,28 @@ pub struct Art {
     photo: &'static str,
     /// Its page on unsplash.com, after `/illustrations/` or `/photos/`.
     pub page: &'static str,
+    /// A photo is fetched this many pixels wide and drawn with nearest filtering, which turns
+    /// it into pixel art. PNG, because JPEG's blocks would show at that scale.
+    pixels: Option<u32>,
 }
 
 pub const ART: &[Art] = &[
-    Art { id: "sunset", name: "Low sun", photo: "vector-1781768177994-51791ce7e9f1", page: "illustrations/pixel-art-landscape-with-low-sun-vlhTe4FKKyA" },
-    Art { id: "forest", name: "Pink forest", photo: "vector-1777393500711-d582236df4bc", page: "illustrations/forest-with-dark-trees-and-pink-foliage-RqK9eJ_YCWk" },
-    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM" },
-    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM" },
-    Art { id: "confetti", name: "Confetti", photo: "vector-1765956990591-a8817f69c8d4", page: "illustrations/colorful-pixelated-shapes-on-dark-background-VFD7Njx03Ss" },
-    Art { id: "glitch", name: "Glitch city", photo: "photo-1765445774015-da30988cd25f", page: "photos/glitchy-abstract-cityscape-with-vibrant-colors-0RRmG9HvbzE" },
+    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM", pixels: None },
+    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", pixels: None },
+    Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None },
+    Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None },
+    Art { id: "marble", name: "Marble", photo: "photo-1797440701761-0cd2e578b601", page: "photos/swirling-blue-and-purple-abstract-pattern-0XpgMf6BXwI", pixels: None },
+    Art { id: "deep-sea", name: "Deep sea", photo: "photo-1640697687394-d02650d7ecc6", page: "photos/a-blue-and-black-abstract-painting-cMcIlCyA1Bw", pixels: None },
+    Art { id: "lava", name: "Lava", photo: "photo-1553949345-eb786bb3f7ba", page: "photos/blue-and-orange-abstract-painting-yn97LNy0bao", pixels: None },
+    Art { id: "seafoam", name: "Seafoam", photo: "photo-1596468138838-0f34c2d0773b", page: "photos/blue-and-white-abstract-painting-wtljKRoxsZE", pixels: None },
+    Art { id: "canyon", name: "Canyon", photo: "photo-1643048529646-0b457e105e37", page: "photos/a-close-up-of-an-abstract-painting-with-blue-red-and-yellow-colors-vuQpEYEP11M", pixels: None },
+    Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360) },
+    Art { id: "harbour-dusk", name: "Harbour dusk", photo: "photo-1789024254860-0896a9b189a2", page: "photos/hong-kong-skyline-at-night-rvlur_Z0JP4", pixels: Some(360) },
+    Art { id: "harbour-lights", name: "Harbour lights", photo: "photo-1750700206243-52c6e2e87632", page: "photos/nighttime-skyline-of-hong-kong-lit-up-cZ2PwQJ8Fpw", pixels: Some(360) },
+    Art { id: "kowloon", name: "Kowloon", photo: "photo-1620002741994-40bee45a74a7", page: "photos/aerial-view-of-city-buildings-during-night-time-E4ZSF_ohe-E", pixels: Some(360) },
+    Art { id: "tokyo-tower", name: "Tokyo tower", photo: "photo-1544768784-2d876c85ff15", page: "photos/city-during-nighttime-plX7xeNb3Yo", pixels: Some(360) },
+    Art { id: "blue-hour", name: "Blue hour", photo: "photo-1660292318896-0c684c801e3f", page: "photos/a-city-at-night-BpuF14DFbYs", pixels: Some(360) },
+    Art { id: "river-city", name: "River city", photo: "photo-1578592325919-ca966e981cb5", page: "photos/aerial-view-photography-of-city-truHgj5kdDA", pixels: Some(360) },
 ];
 
 /// The picture behind the window: one of [`ART`] by id, or a file of the person's own.
@@ -93,7 +106,8 @@ pub enum Msg {
 
 /// Where a picture or its thumbnail is kept once downloaded.
 pub fn art_file(art: &Art, thumb: bool) -> PathBuf {
-    folder().join(if thumb { format!("{}-thumb.jpg", art.id) } else { format!("{}.jpg", art.id) })
+    let ext = if art.pixels.is_some() { "png" } else { "jpg" };
+    folder().join(if thumb { format!("{}-thumb.{ext}", art.id) } else { format!("{}.{ext}", art.id) })
 }
 
 fn folder() -> PathBuf {
@@ -105,8 +119,13 @@ fn settings_file() -> PathBuf {
 }
 
 fn url(art: &Art, thumb: bool) -> String {
-    let width = if thumb { 480 } else { 2560 };
-    format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
+    match art.pixels {
+        Some(width) => format!("https://images.unsplash.com/{}?w={width}&fm=png", art.photo),
+        None => {
+            let width = if thumb { 480 } else { 2560 };
+            format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
+        }
+    }
 }
 
 pub fn find(id: &str) -> Option<&'static Art> {
