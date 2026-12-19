@@ -29,14 +29,16 @@ pub struct Launch {
     pub script: PathBuf,
 }
 
-/// Where the sidecar is: the environment, then a `.app` bundle's Resources, then this repo.
+/// Where the sidecar is: the environment, then a `.app` bundle's Resources, then the
+/// `resources` folder beside a Linux package's binary, then this repo.
 pub fn resolve(env: impl Fn(&str) -> Option<String>, exe: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Result<Launch, String> {
     let env_path = |name: &str| env(name).filter(|v| !v.trim().is_empty()).map(PathBuf::from);
     let node_override = env_path("BENTO_NODE");
     if let Some(script) = env_path("BENTO_SIDECAR_JS") {
         return Ok(Launch { node: node_override.unwrap_or_else(|| "node".into()), script });
     }
-    if let Some(resources) = exe.and_then(Path::parent).map(|macos| macos.join("../Resources")) {
+    let packaged = exe.and_then(Path::parent).map(|dir| [dir.join("../Resources"), dir.join("resources")]);
+    for resources in packaged.into_iter().flatten() {
         let script = resources.join("sidecar/bin/sidecar.mjs");
         if exists(&script) {
             let bundled = ["sidecar/bin/node", "node/bin/node", "bin/node"].map(|p| resources.join(p)).into_iter().find(|p| exists(p));
@@ -263,6 +265,11 @@ mod tests {
         let js = bundle_js.clone();
         let l = resolve(env(&[]), Some(exe), move |p| p == js).unwrap();
         assert_eq!(l.node, PathBuf::from("node"));
+
+        let linux = Path::new("/opt/bento-native/bento-native");
+        let (js, node) = (Path::new("/opt/bento-native/resources/sidecar/bin/sidecar.mjs"), Path::new("/opt/bento-native/resources/sidecar/bin/node"));
+        let l = resolve(env(&[]), Some(linux), move |p| p == js || p == node).unwrap();
+        assert_eq!(l, Launch { node: node.into(), script: js.into() });
 
         let l = resolve(env(&[("BENTO_NODE", "/opt/node")]), None, |p| p.ends_with("sidecar/dist/bin/sidecar.mjs")).unwrap();
         assert_eq!(l.node, PathBuf::from("/opt/node"));

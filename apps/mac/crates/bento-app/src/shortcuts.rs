@@ -5,11 +5,11 @@ use rune::{Chord, KeyEvent, KeyPlatform, Tx};
 
 use crate::state::Screen;
 
-pub const NEW_CARD: &str = "cmd+n";
+pub const NEW_CARD: &str = "mod+n";
 /// N alone on the board, when no field has the keys.
 pub const NEW_CARD_ON_BOARD: &str = "n";
-pub const SETTINGS: &str = "cmd+comma";
-pub const INSPECTOR: &str = "cmd+alt+i";
+pub const SETTINGS: &str = "mod+comma";
+pub const INSPECTOR: &str = "mod+alt+i";
 /// rune-kit's sidebar toggle (`shell::is_sidebar_toggle`), which also takes ⇧⌘B.
 pub const SIDEBAR: &str = "cmd+ctrl+s";
 
@@ -24,7 +24,7 @@ pub const PAGES: [(Screen, &str); 6] = [
 ];
 
 pub fn page(n: usize) -> String {
-    format!("cmd+{}", n + 1)
+    format!("mod+{}", n + 1)
 }
 
 pub struct Binding {
@@ -45,14 +45,14 @@ pub fn groups() -> Vec<Group> {
     let mut general = vec![
         bind(&[NEW_CARD], "New card"),
         bind(&[SETTINGS], "Settings"),
-        bind(&[SIDEBAR, "cmd+shift+b"], "Show or hide the sidebar"),
+        bind(&[SIDEBAR, "mod+shift+b"], "Show or hide the sidebar"),
         bind(&[INSPECTOR], "Show or hide the inspector"),
     ];
     for (n, (_, name)) in PAGES.iter().enumerate() {
         general.push(Binding { keys: vec![page(n)], action: format!("Go to {name}") });
     }
-    general.push(bind(&["cmd+w"], "Close the window (agents keep working)"));
-    general.push(bind(&["cmd+q"], "Quit Bento"));
+    general.push(bind(&["mod+w"], "Close the window (agents keep working)"));
+    general.push(bind(&["mod+q"], "Quit Bento"));
     vec![
         Group { title: "General", bindings: general },
         Group {
@@ -65,7 +65,7 @@ pub fn groups() -> Vec<Group> {
         Group {
             title: "Writing",
             bindings: vec![
-                bind(&["cmd+enter"], "Add the new card, or start a session"),
+                bind(&["mod+enter"], "Add the new card, or start a session"),
                 bind(&["enter"], "Send a message to an open session"),
                 bind(&["shift+enter"], "New line in a session message"),
                 bind(&["escape"], "Close an empty new session"),
@@ -74,7 +74,7 @@ pub fn groups() -> Vec<Group> {
         Group {
             title: "Artifacts and Swarms",
             bindings: vec![
-                bind(&["cmd+f"], "Search artifacts"),
+                bind(&["mod+f"], "Search artifacts"),
                 bind(&["up", "down"], "Previous or next file, or swarm task"),
                 bind(&["escape"], "Close the file or task"),
             ],
@@ -82,10 +82,15 @@ pub fn groups() -> Vec<Group> {
     ]
 }
 
-/// The keycaps a chord is drawn as, in macOS's order and glyphs ("⌘", "N").
+/// The keycaps a chord is drawn as on this platform: macOS's order and glyphs ("⌘", "N"),
+/// elsewhere its names ("Ctrl", "N").
 pub fn keycaps(chord: &str) -> Vec<String> {
+    keycaps_on(chord, KeyPlatform::current())
+}
+
+fn keycaps_on(chord: &str, platform: KeyPlatform) -> Vec<String> {
     // ⎋ is the standard glyph, but few people read it; the menu bar never shows Escape.
-    let caps = Chord::parse(chord).expect("a valid chord").keycaps_on(KeyPlatform::Mac);
+    let caps = Chord::parse(chord).expect("a valid chord").keycaps_on(platform);
     caps.into_iter().map(|c| if c == "⎋" { "Esc".to_owned() } else { c }).collect()
 }
 
@@ -113,10 +118,12 @@ mod tests {
 
     #[test]
     fn keycaps_read_as_the_menu_bar_does() {
-        assert_eq!(keycaps(NEW_CARD), ["⌘", "N"]);
-        assert_eq!(keycaps(INSPECTOR), ["⌥", "⌘", "I"]);
-        assert_eq!(keycaps(NEW_CARD_ON_BOARD), ["N"]);
-        assert_eq!(keycaps("escape"), ["Esc"]);
+        assert_eq!(keycaps_on(NEW_CARD, KeyPlatform::Mac), ["⌘", "N"]);
+        assert_eq!(keycaps_on(INSPECTOR, KeyPlatform::Mac), ["⌥", "⌘", "I"]);
+        assert_eq!(keycaps_on(NEW_CARD_ON_BOARD, KeyPlatform::Mac), ["N"]);
+        assert_eq!(keycaps_on("escape", KeyPlatform::Mac), ["Esc"]);
+        assert_eq!(keycaps_on(NEW_CARD, KeyPlatform::Linux), ["Ctrl", "N"]);
+        assert_eq!(keycaps_on(&page(0), KeyPlatform::Mac), ["⌘", "1"]);
     }
 
     #[test]

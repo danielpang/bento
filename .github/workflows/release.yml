@@ -150,10 +150,19 @@ jobs:
       commit: ${{ needs.resolve.outputs.commit }}
     secrets: inherit
 
+  linux_native:
+    name: Package the Linux native app
+    needs: [resolve, verify]
+    uses: ./.github/workflows/linux-native.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+      commit: ${{ needs.resolve.outputs.commit }}
+    secrets: inherit
+
   release:
     name: Publish Bento release
-    needs: [resolve, cli, mac, mac_native]
-    # The Mac native app is new: a release goes out without it when its build fails.
+    needs: [resolve, cli, mac, mac_native, linux_native]
+    # The native apps are new: a release goes out without one whose build failed.
     if: ${{ !cancelled() && needs.cli.result == 'success' && needs.mac.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
@@ -179,6 +188,12 @@ jobs:
         with:
           name: mac-native
           path: artifacts
+      - uses: actions/download-artifact@v7
+        if: needs.linux_native.result == 'success'
+        with:
+          pattern: linux-native-*
+          path: artifacts
+          merge-multiple: true
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,6 +225,10 @@ jobs:
             echo 'The app bundles its runtime, so it does not need a separate Node.js installation.'
             echo 'This macOS release is signed and notarized. It downloads stable updates automatically. Choose Bento > Restart to Update when you are ready. Existing unsigned builds need a one-time manual replacement with this signed app.'
             echo "See [the Mac application guide](https://github.com/$REPO/blob/$TAG/apps/desktop/README.md) for setup and signing details."
+            if compgen -G 'artifacts/*.AppImage' > /dev/null; then
+              echo
+              echo 'On Linux, download the AppImage for your architecture (x64 or arm64), make it executable, and run it. It updates itself to stable releases. On Debian or Ubuntu, the deb installs Bento Native to /opt/bento-native; install a newer deb to update.'
+            fi
           } > notes.md
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
@@ -219,14 +238,15 @@ jobs:
           if [ "$STATE" = missing ]; then
             gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "$TAG" --notes-file notes.md "${flags[@]}"
           fi
-          gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest-mac.yml artifacts/install.sh artifacts/SHA256SUMS --repo "$REPO" --clobber
+          shopt -s nullglob
+          gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.dmg artifacts/*.zip artifacts/*.AppImage artifacts/*.deb artifacts/*.blockmap artifacts/latest-mac.yml artifacts/install.sh artifacts/SHA256SUMS --repo "$REPO" --clobber
           node scripts/release-target.mjs "$TAG"
           gh release edit "$TAG" --repo "$REPO" --draft=false --notes-file notes.md "${flags[@]}"
-      # The native app's Sparkle feed lives on one fixed release, so a release whose native build
-      # failed leaves it offering the last good one. It changes only after the release above is
+      # The native apps' update feeds live on one fixed release, so a release whose native build
+      # failed leaves its feed offering the last good one. It changes only after the release above is
       # public (the feed points at its zip), and never to an older or prerelease version.
-      - name: Publish the Mac native update feed
-        if: ${{ needs.mac_native.result == 'success' && !contains(needs.resolve.outputs.tag, '-') }}
+      - name: Publish the native update feeds
+        if: ${{ (needs.mac_native.result == 'success' || needs.linux_native.result == 'success') && !contains(needs.resolve.outputs.tag, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -241,7 +261,7 @@ jobs:
           if ! gh release view native-updates --repo "$REPO" > /dev/null 2>&1; then
             # A prerelease never becomes "latest", which the Electron app's updates read.
             gh release create native-updates --repo "$REPO" --target "$EXPECTED_COMMIT" --prerelease --latest=false \
-              --title "Bento Native updates" --notes "The update feed the Mac native app reads. Its files change with each stable release; download Bento from the latest release instead."
+              --title "Bento Native updates" --notes "The update feeds the native app reads. Its files change with each stable release; download Bento from the latest release instead."
           fi
           for FEED in "${FEEDS[@]}"; do
             NAME="$(basename "$FEED")"
