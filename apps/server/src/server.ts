@@ -2,6 +2,7 @@ import { getRequestListener, serve } from "@hono/node-server";
 import type { Server } from "node:http";
 import { createDb, createPool, pgBossDatabase, poolMaxForRuns, runMigrations, runEvents } from "@bento/db";
 import { createAnalytics } from "./analytics.js";
+import { captureOrganizationCreated, captureOrganizationJoined } from "./onboarding-analytics.js";
 import { startLogExport } from "./log-export.js";
 import { attachPgBus } from "./pg-bus.js";
 import { WorktreeManager } from "@bento/sandbox";
@@ -132,7 +133,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
               posthog.capture({
                 event: "user signed up",
                 userId: u.id,
-                properties: { $set: { email: u.email, name: u.name } },
+                properties: {
+                  $set: { email: u.email, name: u.name },
+                  $set_once: { onboarding_status: "in_progress" },
+                },
               });
               // Counted on a row that exists: the after hook cannot tell a
               // hosted duplicate from a real sign up.
@@ -150,6 +154,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         }, SIGNUP_CONFIRM_DELAY_MS).unref();
       };
       authHooks.onAuthEvent = (event) => reportAuthEvent(posthog, event);
+      authHooks.onOrganizationCreated = ({ userId, organizationId }) =>
+        captureOrganizationCreated(posthog, userId, organizationId);
+      authHooks.onOrganizationJoined = ({ userId, organizationId, role }) =>
+        captureOrganizationJoined(posthog, userId, organizationId, role);
     }
     const auth = createAuth(env, db, mailer, authHooks);
 

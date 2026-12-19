@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAnalytics, captureJobErrors, type Analytics } from "./analytics.js";
+import { createAnalytics, captureJobErrors, captureQuietly, type Analytics } from "./analytics.js";
 import { loadEnv } from "./env.js";
 
 /** A key-shaped token and an unroutable host, so nothing ever sends. */
@@ -72,6 +72,20 @@ test("captureJobErrors reports the failure and still rethrows", async () => {
   await assert.rejects(wrapped(), /job failed/);
   assert.equal(captured.length, 1);
   assert.equal(captured[0]?.properties?.queue, "test.queue");
+});
+
+test("captureQuietly never throws into the caller", () => {
+  captureQuietly(null, { event: "test event" });
+  captureQuietly(
+    {
+      capture: () => {
+        throw new Error("posthog down");
+      },
+      captureException: () => {},
+      shutdown: async () => {},
+    },
+    { event: "test event", userId: "user-1" },
+  );
 });
 
 test("captureJobErrors without analytics is a plain passthrough", async () => {

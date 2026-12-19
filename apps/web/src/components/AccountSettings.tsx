@@ -237,7 +237,7 @@ function OnboardingCard({ client }: { client: BentoClient }) {
   async function change(next: boolean) {
     setBusy(true);
     try {
-      const row = await client.setOnboarding(next);
+      const row = await client.setOnboarding(next, next ? undefined : { outcome: "skipped", source: "settings" });
       setWalkthrough(row.walkthrough);
       if (row.walkthrough) toast.note("The walkthrough opens the next time you visit the board.");
     } catch (err) {
