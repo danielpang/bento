@@ -59,7 +59,14 @@ fn submit(s: &mut State) {
     form.error = None;
     let now = &s.card.start_now;
     let input = NewSession { cli: now.cli.to_owned(), model: now.model.text.trim().to_owned(), prompt, title: Some(title), attachments: Vec::new(), agent_profile_id: None };
-    if !s.conn.spawn(move |c| Msg::SessionStarted(c.start_session(&project, &input).map_err(err)))
+    let props = crate::telemetry::agent(&input.cli, &input.model);
+    if !s.conn.spawn(move |c| {
+        let result = c.start_session(&project, &input).map_err(err);
+        if result.is_ok() {
+            crate::telemetry::capture("card_created", serde_json::json!({ "started": true, "harness": props["harness"], "model": props["model"] }));
+        }
+        Msg::SessionStarted(result)
+    })
         && let Some(form) = s.new_card.as_mut()
     {
         form.busy = false;

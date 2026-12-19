@@ -227,11 +227,24 @@ pub fn poll(s: &mut State) -> bool {
         changed = true;
     }
     s.onboarding.shown = read_now;
+    if up {
+        report_steps(s);
+    }
     if s.onboarding.intro == Intro::Started && !up {
         intro_played(s);
         changed = true;
     }
     changed
+}
+
+/// Each walkthrough step the person finishes, once per install.
+fn report_steps(s: &State) {
+    for (i, (step, entry)) in STEPS.iter().zip(entries(s)).enumerate() {
+        if entry.done == Done::Yes {
+            let id = step.id();
+            crate::telemetry::once(&format!("onboarding:{id}"), "onboarding_step_completed", serde_json::json!({ "step": id, "position": i + 1 }));
+        }
+    }
 }
 
 fn read(s: &mut State) {
@@ -307,6 +320,11 @@ fn close(s: &mut State) {
     s.onboarding.busy = true;
     let completed = s.onboarding.closing_completed;
     let source = if s.onboarding.closing_from_intro { "intro" } else { "walkthrough" };
+    let done = entries(s).iter().filter(|e| e.done == Done::Yes).count();
+    crate::telemetry::capture(
+        "onboarding_closed",
+        serde_json::json!({ "outcome": if completed { "completed" } else { "skipped" }, "source": source, "steps_done": done, "missing_essentials": missing(s).len() }),
+    );
     if !s.conn.spawn(move |c| {
         Msg::Closed(
             c.set_onboarding_decision(
@@ -621,6 +639,7 @@ pub fn warning(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                     // From the intro, keeping on means starting.
                     if s.onboarding.intro == Intro::Waiting && s.projects.is_empty() {
                         s.onboarding.intro = Intro::Started;
+                        crate::telemetry::capture("onboarding_started", serde_json::json!({}));
                     }
                 }))
                 .key("onboarding-warning-keep"),
@@ -656,7 +675,10 @@ pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
     for name in ["Brief", "Build", "Review", "Ship"] {
         stages = stages.child(row().h(26.0).px(12.0).radius(13.0).center().fill(t.raised).border(1.0, t.line).child(label(name, 12.0, 500.0, t.dim)));
     }
-    let start: Option<Press> = (!started && !busy).then_some(|s, _| s.onboarding.intro = Intro::Started);
+    let start: Option<Press> = (!started && !busy).then_some(|s, _| {
+        s.onboarding.intro = Intro::Started;
+        crate::telemetry::capture("onboarding_started", serde_json::json!({}));
+    });
     let skip: Option<Press> = (!started && !busy).then_some(|s, _| request_close_from(s, false, true));
     let skip_button = Button::new(if busy { "Saving..." } else { "Skip setup, use defaults" }).disabled(skip.is_none());
     let skip_button = match skip {
@@ -697,10 +719,6 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
     let on = o.flag == Some(true);
     let mut p = settings::panel("account-onboarding", t)
         .child(settings::title_row("Onboarding walkthrough", None, t))
-        .child(settings::note(
-            "A short guide on the board through connecting a repository, connecting GitHub so agents can open pull requests and comment on code, and setting up your agents and pipeline.",
-            t,
-        ))
         .child(
             row()
                 .w_full()
@@ -720,7 +738,29 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
     if on {
         p = p.child(row().child(Button::new("Open it on the board").on_press(reopen).build(k).key("account-onboarding-open")));
     }
-    col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p)
+    col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p).child(usage_analytics(t, k))
+}
+
+/// Settings, Account: the opt out for anonymous usage analytics.
+fn usage_analytics(t: &Tokens, k: &Kit) -> El {
+    let on = crate::telemetry::enabled();
+    settings::panel("account-analytics", t)
+        .child(settings::title_row("Usage analytics", None, t))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(label("Share anonymous usage analytics", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+                .child(
+                    Switch::new(on)
+                        .label("Share anonymous usage analytics")
+                        .hide_label()
+                        .on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on))
+                        .build(k)
+                        .key("account-analytics-switch"),
+                ),
+        )
 }
 
 fn ready(s: &mut State) {

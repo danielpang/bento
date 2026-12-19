@@ -13,6 +13,7 @@ import { runnerRoutes } from "./routes/runner.js";
 import { agentAccountRoutes } from "./routes/agent-accounts.js";
 import { secretRoutes } from "./routes/secrets.js";
 import { customProviderRoutes } from "./routes/custom-providers.js";
+import { usageRoutes } from "./routes/usage.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { teamRoutes } from "./routes/team.js";
 import { stageRoutes } from "./routes/stages.js";
@@ -321,7 +322,8 @@ export function createApp(ctx: AppContext, extras: AppExtras = {}) {
     .route("/team", teamRoutes(ctx))
     .route("/account", accountRoutes(ctx))
     .route("/contact", contactRoutes(ctx))
-    .route("/settings", settingsRoutes(ctx));
+    .route("/settings", settingsRoutes(ctx))
+    .route("/usage", usageRoutes(ctx));
 
   app.route("/api", api);
 

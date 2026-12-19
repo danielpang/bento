@@ -54,6 +54,14 @@ Put the printed public key in `apps/mac/scripts/sparkle-public-key`, add the fil
 
 The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-Native-<version>-<arch>.zip`; the app refuses any other address.
 
+## Usage analytics
+
+A build sends anonymous usage analytics to PostHog only when `BENTO_POSTHOG_KEY` (a public `phc_`
+project token) is set as it compiles; `BENTO_POSTHOG_HOST` changes the host from
+`https://us.i.posthog.com`. The release workflow reads them from the repository variables
+`BENTO_MAC_POSTHOG_KEY` and `BENTO_MAC_POSTHOG_HOST`, so a local build sends nothing. What is
+sent, and the opt out in Settings, Account, are in `crates/bento-app/src/telemetry.rs`.
+
 ## Entitlements
 
 Only the bundled `node` has any: `entitlements/node.plist` grants `com.apple.security.cs.allow-jit`, without which V8 crashes at its first compiled function under the hardened runtime. The Rust binary and Postgres need none. Postgres loads its own libraries and extension modules under library validation, which passes because the script signs every one of them with the same team.

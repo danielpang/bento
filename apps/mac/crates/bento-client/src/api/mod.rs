@@ -19,3 +19,4 @@ pub mod review;
 pub mod sessions;
 pub mod settings;
 pub mod swarms;
+pub mod usage;
