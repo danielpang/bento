@@ -390,29 +390,24 @@ export function projectChatRoutes(ctx: AppContext) {
       if (!session) return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       await tx.update(projectCoordinators).set({ coordinatorProfileId: profileId, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
 
-      const run = await startRunIfIdle(tx, {
-        type: "pipeline" as const,
-        featureId: feature.id,
-        stageId: firstStage.id,
-        agentProfileId: profileId,
-        prompt: body.prompt,
-        cliSessionId: null,
-        executor,
-        startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
-      if (run === "busy" || run === "gone" || "outOfCompute" in run) {
-        await tx.delete(features).where(eq(features.id, feature.id));
-        if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
-        return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
-      }
-      if (body.attachments?.length && !named) {
-        const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
-        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
-      }
-      if (executor === "server") await enqueueRun(ctx, run.id);
-      const started = { featureId: feature.id, sessionId: session.id, run };
+      const coordinatorRun = (into: typeof tx, defer: (task: () => void) => void) =>
+        startRunIfIdle(into, {
+          type: "pipeline" as const,
+          featureId: feature.id,
+          stageId: firstStage.id,
+          agentProfileId: profileId,
+          prompt: body.prompt,
+          cliSessionId: null,
+          executor,
+          startedBy: actor(c),
+        }, ctx.entitlements, ctx.analytics, defer, ctx.env.BENTO_MODE);
+
       if (named) {
-        // The coordinator reads the message too, and its prompt tells it this thread is already started.
+        /*
+         * The thread first, after commit (startThread writes on its own
+         * connection), so the coordinator is only told of a thread that exists.
+         * A refused thread takes the new chat with it and the composer keeps the text.
+         */
         const person = actor(c);
         respondAfterCommit(c, async () => {
           const thread = await startThread(ctx, {
@@ -424,11 +419,38 @@ export function projectChatRoutes(ctx: AppContext) {
             title: sessionTitle(brief || named.name).slice(0, THREAD_TITLE_MAX),
             brief: brief || "Read the attached files and do what they ask.",
           });
-          const outcome = thread.ok ? { featureId: thread.feature.id } : { error: thread.reason.charAt(0).toUpperCase() + thread.reason.slice(1) };
-          return c.json({ ...started, thread: outcome }, 201);
+          const drop = () => ctx.db.delete(features).where(eq(features.id, feature.id));
+          if (!thread.ok) {
+            await drop();
+            return c.json({ error: thread.reason.charAt(0).toUpperCase() + thread.reason.slice(1) }, 409);
+          }
+          const later: (() => void)[] = [];
+          const run = await ctx.db.transaction((t) => coordinatorRun(t as typeof tx, (task) => later.push(task)));
+          if (run === "busy" || run === "gone" || "outOfCompute" in run) {
+            // The thread stands on its own; only the chat that would have watched it is gone.
+            await drop();
+            if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
+            return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
+          }
+          for (const task of later) task();
+          if (executor === "server") await enqueueRun(ctx, run.id);
+          return c.json({ featureId: feature.id, sessionId: session.id, run, thread: { featureId: thread.feature.id } }, 201);
         });
+        return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       }
-      return c.json(started, 201);
+
+      const run = await coordinatorRun(tx, (task) => deferAfterCommit(c, async () => task()));
+      if (run === "busy" || run === "gone" || "outOfCompute" in run) {
+        await tx.delete(features).where(eq(features.id, feature.id));
+        if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
+        return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
+      }
+      if (body.attachments?.length) {
+        const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
+        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
+      }
+      if (executor === "server") await enqueueRun(ctx, run.id);
+      return c.json({ featureId: feature.id, sessionId: session.id, run }, 201);
     });
 }
 

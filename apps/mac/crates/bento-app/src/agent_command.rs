@@ -139,12 +139,15 @@ pub fn load(s: &mut State) {
 /// A new harness cannot read the conversation's session, and a new model on a
 /// harness that cannot switch is started fresh: the conversation is compacted and moved.
 pub fn moves(from: (&str, &str), to: &AgentProfile) -> bool {
-    from.0 != to.cli || (from.1 != to.model && !switches_model(&to.cli))
+    from.0 != to.cli || !resumes_on_model(&to.cli, from.1, &to.model)
 }
 
-/// Harnesses that resume a session on the model the command names (`switchesModelInSession` on the server).
-fn switches_model(cli: &str) -> bool {
-    matches!(cli, "claude-code" | "codex" | "opencode" | "pi")
+/// The server's `resumesOnModel`: a harness that names the model on resume, at the same provider.
+pub fn resumes_on_model(cli: &str, from: &str, to: &str) -> bool {
+    fn provider(m: &str) -> &str {
+        m.split_once('/').map_or("", |(p, _)| p)
+    }
+    from == to || (matches!(cli, "claude-code" | "codex" | "opencode" | "pi") && provider(from) == provider(to))
 }
 
 fn quiet_file() -> std::path::PathBuf {
@@ -418,5 +421,7 @@ mod tests {
         assert!(moves(("claude-code", "claude-sonnet-5"), &all[3]));
         let cursor: AgentProfile = serde_json::from_value(serde_json::json!({"id": "5", "name": "C", "cli": "cursor", "model": "b"})).unwrap();
         assert!(moves(("cursor", "a"), &cursor));
+        assert!(moves(("pi", "openai/gpt-5.5"), &all[3]));
+        assert!(!moves(("pi", "anthropic/claude-opus-5"), &all[3]));
     }
 }

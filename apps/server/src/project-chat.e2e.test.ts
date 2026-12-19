@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { agentProfiles, agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager, type SandboxHandle } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
@@ -744,6 +744,14 @@ test("/agent-<name> starts a thread on that agent in a chat, and hands a session
   const [coordinatorRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, freshStart.run.id));
   assert.equal(coordinatorRun?.prompt, "/agent-reviewer Investigate the slow login", "the chat shows what the person typed");
   await runEnded(freshStart.run.id);
+
+  // A thread that cannot start takes the new chat with it, so no coordinator is told of a thread that is not there.
+  const absent = await saved("Absent", "fake-review", "Never runs.");
+  await ctx.db.update(agentProfiles).set({ cli: "codex", model: "gpt-5.5" }).where(eq(agentProfiles.id, absent));
+  const chatsBefore = (await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length;
+  const refused = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-absent Look at the login", agentProfileId: absent });
+  assert.equal(refused.status, 409, await refused.clone().text());
+  assert.equal((await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length, chatsBefore);
 
   // In a session: the named agent answers from then on.
   const begun = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "Find the login flow" });

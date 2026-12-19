@@ -53,7 +53,9 @@ interface CoordinatorPromptInput {
 }
 
 const AGENT_COMMAND_RULE =
-  "- A message that opens with /agent-<name> is the person starting a thread on that agent themselves. Bento has already started it with the rest of the message as its brief, so do not start another for it. Say in one line that it is underway, and report on it when it finishes.";
+  "- A message that opens with /agent-<name> is the person starting a thread on that agent themselves, with the rest of the message as its brief. Bento starts it, so never start another for it. Check list_threads for it: if it is there, say in one line that it is underway and report on it when it finishes; if it is not, tell the person it was not started and ask whether you should start it.";
+const AGENT_COMMAND_RULE_OFFLINE =
+  "- A message that opens with /agent-<name> is the person starting a thread on that agent themselves, with the rest of the message as its brief. Bento starts it, not you. Say in one line that you cannot see threads from this run, so you cannot confirm it.";
 
 /** The coordinator's first prompt in a session. The person's message follows it. */
 export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
@@ -87,7 +89,7 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
   } else {
     lines.push(
       "This run cannot reach Bento's thread commands, so you cannot start or read threads right now. Say so if the person asks for work, and answer what you can from the code.",
-      AGENT_COMMAND_RULE,
+      AGENT_COMMAND_RULE_OFFLINE,
     );
   }
   if (input.instructions?.trim()) {

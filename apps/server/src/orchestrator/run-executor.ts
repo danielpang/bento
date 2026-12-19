@@ -1829,9 +1829,10 @@ async function buildRunCommand(
     resume,
     compacted,
     role: run.role,
-    // A session carried from another stage lacks this stage's instructions.
+    // A session carried from another stage lacks this stage's instructions. A
+    // coordinator's session already has them, whichever model it moved to.
     carried:
-      resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
+      !coordinator && resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
         ? await sessionCameFromElsewhere(ctx.db, subject.run)
         : false,
   });

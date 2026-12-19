@@ -36,6 +36,19 @@ export function switchesModelInSession(cli: string): boolean {
   return cli === "claude-code" || cli === "codex" || cli === "opencode" || cli === "pi";
 }
 
+/**
+ * Whether a session on one model can be resumed on another. Only within one
+ * provider: a session's history carries provider-specific parts (reasoning
+ * signatures, encrypted reasoning) another provider refuses. The provider is
+ * read from the model's prefix (`ollama/`, `openrouter/`, `anthropic/`), so
+ * two models of one provider spelled differently start fresh, which is safe.
+ */
+export function resumesOnModel(cli: string, from: string, to: string): boolean {
+  if (from === to) return true;
+  const provider = (model: string) => (model.includes("/") ? model.slice(0, model.indexOf("/")) : "");
+  return switchesModelInSession(cli) && provider(from) === provider(to);
+}
+
 /** Tools that print one final message after the process exits, nothing before. */
 export function hasNoLiveTranscript(cli: string): boolean {
   return cli === "dsh" || cli === "fx";

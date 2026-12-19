@@ -18,6 +18,7 @@ import {
 import type { AppContext } from "../context.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { stashRunInputs, type MessageAttachment } from "../message-attachments.js";
+import { keepsSession } from "./agent-switch.js";
 import { defaultFeatureBranch } from "./gate-evaluator.js";
 import { enqueueRun } from "./queue.js";
 import { deliverQueuedMessage } from "./run-executor.js";
@@ -710,6 +711,13 @@ export async function coordinatorSessionStarted(db: Db, featureId: string, run: 
  * agent, or a session past the rollover ceiling, starts a fresh session; the
  * executor then compacts the conversation into its prompt.
  */
+async function sessionSurvivesSwitch(db: Db, fromId: string, toId: string): Promise<boolean> {
+  const rows = await db.select({ id: agentProfiles.id, cli: agentProfiles.cli, model: agentProfiles.model }).from(agentProfiles).where(inArray(agentProfiles.id, [fromId, toId]));
+  const from = rows.find((r) => r.id === fromId);
+  const to = rows.find((r) => r.id === toId);
+  return Boolean(from && to && keepsSession(from, to));
+}
+
 export async function coordinatorFollowUp<T extends { agentProfileId: string; cliSessionId: string | null }>(
   db: Db,
   feature: Pick<Feature, "id" | "kind">,
@@ -724,7 +732,8 @@ export async function coordinatorFollowUp<T extends { agentProfileId: string; cl
     .limit(1);
   if (!row) return source;
   const changed = row.profileId !== null && row.profileId !== source.agentProfileId;
-  const full = !changed && source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
+  const full = source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
   if (!changed && !full) return source;
-  return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: null };
+  const keep = changed && !full && (await sessionSurvivesSwitch(db, source.agentProfileId, row.profileId!));
+  return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: keep ? source.cliSessionId : null };
 }
