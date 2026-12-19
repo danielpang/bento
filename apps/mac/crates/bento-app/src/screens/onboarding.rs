@@ -697,10 +697,6 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
     let on = o.flag == Some(true);
     let mut p = settings::panel("account-onboarding", t)
         .child(settings::title_row("Onboarding walkthrough", None, t))
-        .child(settings::note(
-            "A short guide on the board through connecting a repository, connecting GitHub so agents can open pull requests and comment on code, and setting up your agents and pipeline.",
-            t,
-        ))
         .child(
             row()
                 .w_full()
@@ -728,10 +724,6 @@ fn usage_analytics(t: &Tokens, k: &Kit) -> El {
     let on = crate::telemetry::enabled();
     settings::panel("account-analytics", t)
         .child(settings::title_row("Usage analytics", None, t))
-        .child(settings::note(
-            "Bento counts the sessions, workstreams, cards and swarms you start, and which agent tools and models run them, to learn what to improve. It never sends prompts, code, titles, file or repository names, or anything that names you.",
-            t,
-        ))
         .child(
             row()
                 .w_full()
