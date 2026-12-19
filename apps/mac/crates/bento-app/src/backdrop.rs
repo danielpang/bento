@@ -30,15 +30,20 @@ pub struct Art {
     photo: &'static str,
     /// Its page on unsplash.com, after `/illustrations/` or `/photos/`.
     pub page: &'static str,
+    /// A photo is fetched this many pixels wide and drawn with nearest filtering, which turns
+    /// it into pixel art. PNG, because JPEG's blocks would show at that scale.
+    pixels: Option<u32>,
 }
 
 pub const ART: &[Art] = &[
-    Art { id: "sunset", name: "Low sun", photo: "vector-1781768177994-51791ce7e9f1", page: "illustrations/pixel-art-landscape-with-low-sun-vlhTe4FKKyA" },
-    Art { id: "forest", name: "Pink forest", photo: "vector-1777393500711-d582236df4bc", page: "illustrations/forest-with-dark-trees-and-pink-foliage-RqK9eJ_YCWk" },
-    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM" },
-    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM" },
-    Art { id: "confetti", name: "Confetti", photo: "vector-1765956990591-a8817f69c8d4", page: "illustrations/colorful-pixelated-shapes-on-dark-background-VFD7Njx03Ss" },
-    Art { id: "glitch", name: "Glitch city", photo: "photo-1765445774015-da30988cd25f", page: "photos/glitchy-abstract-cityscape-with-vibrant-colors-0RRmG9HvbzE" },
+    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM", pixels: None },
+    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", pixels: None },
+    Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None },
+    Art { id: "lagoon", name: "Lagoon", photo: "vector-1794126878588-5b2bc100c468", page: "illustrations/abstract-pixel-art-pattern-KZcEmBUJDUc", pixels: None },
+    Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None },
+    Art { id: "neon-street", name: "Neon street", photo: "photo-1600998837340-4887228e311f", page: "photos/black-car-on-road-during-night-time-mm6VFRGTqWk", pixels: Some(360) },
+    Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360) },
+    Art { id: "back-alley", name: "Back alley", photo: "photo-1635205411883-ae35d1169f60", page: "photos/a-dark-alley-with-a-person-standing-in-the-dark-nheWMnzmGZ4", pixels: Some(360) },
 ];
 
 /// The picture behind the window: one of [`ART`] by id, or a file of the person's own.
@@ -93,7 +98,8 @@ pub enum Msg {
 
 /// Where a picture or its thumbnail is kept once downloaded.
 pub fn art_file(art: &Art, thumb: bool) -> PathBuf {
-    folder().join(if thumb { format!("{}-thumb.jpg", art.id) } else { format!("{}.jpg", art.id) })
+    let ext = if art.pixels.is_some() { "png" } else { "jpg" };
+    folder().join(if thumb { format!("{}-thumb.{ext}", art.id) } else { format!("{}.{ext}", art.id) })
 }
 
 fn folder() -> PathBuf {
@@ -105,8 +111,13 @@ fn settings_file() -> PathBuf {
 }
 
 fn url(art: &Art, thumb: bool) -> String {
-    let width = if thumb { 480 } else { 2560 };
-    format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
+    match art.pixels {
+        Some(width) => format!("https://images.unsplash.com/{}?w={width}&fm=png", art.photo),
+        None => {
+            let width = if thumb { 480 } else { 2560 };
+            format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
+        }
+    }
 }
 
 pub fn find(id: &str) -> Option<&'static Art> {
