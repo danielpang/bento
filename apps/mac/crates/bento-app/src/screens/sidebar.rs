@@ -55,7 +55,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
             data::choose_folder(tx);
         })
     };
-    let add = icons::key(&icons::PLUS, "New project", metal::KEY, t, open)
+    let add = icons::small_key(&icons::PLUS, "New project", metal::KEY, t, open)
         .key("project-add");
     sb = sb.header(row().key("project-header").w_full().gap(6.0).center_y().child(picker.grow(1.0).shrink()).child(add));
     if s.picking_project {
