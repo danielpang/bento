@@ -248,7 +248,21 @@ fn starts_server() -> bool {
     !attached && (!rune::is_headless() || std::env::args().any(|a| a == "--realtime"))
 }
 
+/// Keeps Rune's macOS launch in AppKit's own order. Rune's parallel warm-up and its first window
+/// drawn inside `applicationWillFinishLaunching:` can break the app's Dock connection on macOS 27,
+/// so the Dock shows a responsive app as "Application Not Responding" (fixed upstream in Rune
+/// 657ec3e90e, after the revision this app pins).
+fn plain_launch() {
+    for name in ["RUNE_LAUNCH_PLAIN", "RUNE_WINDOW_AFTER_LAUNCH"] {
+        if std::env::var_os(name).is_none() {
+            // SAFETY: the first thing `main` does, before any thread starts.
+            unsafe { std::env::set_var(name, "1") };
+        }
+    }
+}
+
 fn main() {
+    plain_launch();
     telemetry::load();
     let mut instance = None;
     if starts_server() {
