@@ -11,6 +11,8 @@ import { tenantDb as db } from "../middleware/tenant.js";
 import { githubConnectionFor } from "../github.js";
 import { githubUserHeaders, linkedGitHubToken } from "../github-user.js";
 import { pullRequestTemplateFor, readSettings, shouldIncludeStageNotes, writeSettings } from "../settings.js";
+import { deferAfterCommit } from "../middleware/tenant.js";
+import { captureGithubConnected } from "../onboarding-analytics.js";
 
 type InstallState = { userId: string; organizationId: string; expiresAt: number };
 
@@ -148,6 +150,10 @@ export function githubRoutes(ctx: AppContext) {
     if (refusal) return outcome(c, refusalOutcome(refusal));
 
     await bindInstallation(ctx, c, state.organizationId, installationId);
+    const userId = actor(c);
+    deferAfterCommit(c, async () => {
+      captureGithubConnected(ctx.analytics, { userId, organizationId: state.organizationId, method: "app" });
+    });
     return outcome(c, "connected");
   });
 
@@ -195,6 +201,10 @@ export function githubRoutes(ctx: AppContext) {
       const refusal = await installationRefusal(ctx, actor(c), installationId);
       if (refusal) return c.json({ error: refusalMessage(refusal), code: refusalCode(refusal) }, 403);
       await bindInstallation(ctx, c, membership.organizationId, installationId);
+      const userId = actor(c);
+      deferAfterCommit(c, async () => {
+        captureGithubConnected(ctx.analytics, { userId, organizationId: membership.organizationId, method: "app" });
+      });
       return c.json({ ok: true });
     },
   );

@@ -33,6 +33,7 @@ import {
   getActiveOrganizationMembership,
   visibleProjectFilter,
 } from "../access.js";
+import { captureProjectCreated, captureRepositoryAdded } from "../onboarding-analytics.js";
 import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driver.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
@@ -417,6 +418,15 @@ export function projectRoutes(ctx: AppContext) {
         ownerId: actor(c),
         organizationId: membership?.organizationId ?? null,
       });
+      const createdBy = actor(c);
+      deferAfterCommit(c, async () => {
+        captureProjectCreated(ctx.analytics, {
+          userId: createdBy,
+          organizationId: project.organizationId,
+          projectId: project.id,
+          repositoryCount: repoInputs.length,
+        });
+      });
       return c.json(project, 201);
     })
     .get("/:id/repositories", async (c) => {
@@ -500,6 +510,16 @@ export function projectRoutes(ctx: AppContext) {
         return c.json({ error: `This checkout is already connected as ${result.name}.` }, 409);
       }
       const row = result.row;
+      const addedBy = actor(c);
+      deferAfterCommit(c, async () => {
+        captureRepositoryAdded(ctx.analytics, {
+          userId: addedBy,
+          organizationId: membership?.organizationId ?? null,
+          projectId,
+          repositoryCount: 1,
+          source: "project_settings",
+        });
+      });
       return c.json(row, 201);
     })
     /** Edits commands in place: re-adding would lose position and pull requests. */

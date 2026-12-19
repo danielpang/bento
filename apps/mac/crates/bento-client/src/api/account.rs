@@ -19,11 +19,24 @@ impl Client {
 
     /// Off when the walkthrough is skipped or finished; on again from Settings, Account.
     pub fn set_onboarding(&self, walkthrough: bool) -> Result<Onboarding> {
+        self.set_onboarding_decision(walkthrough, None, None)
+    }
+
+    pub fn set_onboarding_decision(
+        &self,
+        walkthrough: bool,
+        outcome: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Onboarding> {
         #[derive(Serialize)]
-        struct Body {
+        struct Body<'a> {
             walkthrough: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            outcome: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            source: Option<&'a str>,
         }
-        let body = Self::json(&Body { walkthrough })?;
+        let body = Self::json(&Body { walkthrough, outcome, source })?;
         self.call("PATCH", "/api/account/onboarding", Some(body))
     }
 }

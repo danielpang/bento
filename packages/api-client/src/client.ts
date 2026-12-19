@@ -1477,10 +1477,13 @@ export class BentoClient {
   }
 
   /** Off once skipped or finished; on again from Settings, Account. */
-  setOnboarding(walkthrough: boolean) {
+  setOnboarding(
+    walkthrough: boolean,
+    decision?: { outcome?: "completed" | "skipped"; source?: "intro" | "walkthrough" | "settings" },
+  ) {
     return this.request<{ walkthrough: boolean }>("/api/account/onboarding", {
       method: "PATCH",
-      body: JSON.stringify({ walkthrough }),
+      body: JSON.stringify({ walkthrough, ...decision }),
     });
   }
 

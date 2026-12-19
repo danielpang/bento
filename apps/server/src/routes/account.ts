@@ -8,10 +8,21 @@ import { agentAccounts, agentProfiles, pipelines, projects, repositories, secret
 import { getActiveOrganizationMembership, visibleProjectFilter } from "../access.js";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
-import { actor } from "../middleware/actor.js";
-import { tenantDb as db } from "../middleware/tenant.js";
+import { actor, activeOrg } from "../middleware/actor.js";
+import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import {
+  captureOnboardingCompleted,
+  captureOnboardingReenabled,
+  captureOnboardingSkipped,
+  onboardingDecision,
+} from "../onboarding-analytics.js";
 
-const patchOnboarding = z.object({ walkthrough: z.boolean() });
+const patchOnboarding = z.object({
+  walkthrough: z.boolean(),
+  /** Finish is completed; Skip, the intro, and Settings are skipped. Older clients omit it. */
+  outcome: z.enum(["completed", "skipped"]).optional(),
+  source: z.enum(["intro", "walkthrough", "settings"]).optional(),
+});
 const patchMascots = z.object({ show: z.boolean() });
 const patchBeta = z.object({ enabled: z.boolean() });
 
@@ -30,17 +41,25 @@ export function accountRoutes(ctx: AppContext) {
       if (!row) return c.json({ walkthrough: false });
       // A choice the person made, either way, is never overridden.
       if (row.walkthrough && !row.decidedAt && (await alreadySetUp(ctx, c))) {
-        await db(c, ctx)
+        const [updated] = await db(c, ctx)
           .update(user)
           .set({ onboardingWalkthrough: false, updatedAt: new Date() })
-          .where(and(eq(user.id, actor(c)), isNull(user.onboardingDecidedAt)));
+          .where(and(eq(user.id, actor(c)), isNull(user.onboardingDecidedAt)))
+          .returning({ id: user.id });
+        if (updated) {
+          const userId = actor(c);
+          const organizationId = activeOrg(c);
+          deferAfterCommit(c, async () => {
+            captureOnboardingCompleted(ctx.analytics, { userId, organizationId, source: "already_set_up" });
+          });
+        }
         return c.json({ walkthrough: false });
       }
       return c.json({ walkthrough: row.walkthrough });
     })
     /** Off when it is skipped or finished; on again from Settings, Account. */
     .patch("/onboarding", zValidator("json", patchOnboarding), async (c) => {
-      const { walkthrough } = c.req.valid("json");
+      const { walkthrough, outcome, source } = c.req.valid("json");
       const now = new Date();
       const [row] = await db(c, ctx)
         .update(user)
@@ -48,6 +67,22 @@ export function accountRoutes(ctx: AppContext) {
         .where(eq(user.id, actor(c)))
         .returning({ walkthrough: user.onboardingWalkthrough });
       if (!row) return c.json({ error: "not found" }, 404);
+      const userId = actor(c);
+      const organizationId = activeOrg(c);
+      const decision = onboardingDecision(walkthrough, outcome);
+      deferAfterCommit(c, async () => {
+        if (decision === "reenabled") {
+          captureOnboardingReenabled(ctx.analytics, { userId, organizationId });
+        } else if (decision === "completed") {
+          captureOnboardingCompleted(ctx.analytics, { userId, organizationId, source: "walkthrough" });
+        } else {
+          captureOnboardingSkipped(ctx.analytics, {
+            userId,
+            organizationId,
+            source: source ?? "unknown",
+          });
+        }
+      });
       return c.json({ walkthrough: row.walkthrough });
     })
     .get("/mascots", async (c) => {

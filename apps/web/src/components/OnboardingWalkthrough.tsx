@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { BentoClient } from "@bento/api-client";
 import { ONBOARDING_REENABLE_NOTE, onboardingMissing, onboardingWarning } from "../onboarding.js";
+import {
+  captureOnboardingFinishClicked,
+  captureOnboardingSkipClicked,
+  captureOnboardingStepOpened,
+  captureOnboardingStepViewed,
+  captureOnboardingWalkthroughShown,
+} from "../posthog.js";
 import { hasProviderKey } from "../provider-tabs.js";
 import { ProviderKeysCard } from "./Credentials.js";
 import { PersonalAgentAccounts } from "./PersonalAgentAccounts.js";
@@ -79,6 +86,14 @@ export function OnboardingWalkthrough({
   const [warning, setWarning] = useState(false);
 
   useEffect(() => {
+    captureOnboardingWalkthroughShown(step);
+  }, []);
+
+  useEffect(() => {
+    captureOnboardingStepViewed(step);
+  }, [step]);
+
+  useEffect(() => {
     let cancelled = false;
     void client
       .listAgentAccounts()
@@ -129,15 +144,17 @@ export function OnboardingWalkthrough({
     onboardingMissing({ hasProjects: state.hasProjects, repoCount: state.repoCount, hasKey, subscriptions }),
   );
 
-  function requestFinish() {
+  function requestFinish(intent: "completed" | "skipped") {
+    if (intent === "completed") captureOnboardingFinishClicked(step);
+    else captureOnboardingSkipClicked({ source: "walkthrough", step });
     if (warningText) setWarning(true);
-    else void finish();
+    else void finish(intent);
   }
 
-  async function finish() {
+  async function finish(intent: "completed" | "skipped") {
     setBusy(true);
     try {
-      await client.setOnboarding(false);
+      await client.setOnboarding(false, { outcome: intent, source: "walkthrough" });
       toast.note(ONBOARDING_REENABLE_NOTE);
       onDone();
     } catch (err) {
@@ -164,8 +181,20 @@ export function OnboardingWalkthrough({
         ? "Agents work in a checkout of your code. Add the repository this project builds, and every card on the board gets a branch of it."
         : "Agents work in a checkout of your code. Create a project and point it at the repository it builds. Every card on that board gets a branch of it.",
       action: state.hasProjects
-        ? { label: "Add a repository", run: onOpenRepositories }
-        : { label: "New project", run: onNewProject },
+        ? {
+            label: "Add a repository",
+            run: () => {
+              captureOnboardingStepOpened("repository");
+              onOpenRepositories();
+            },
+          }
+        : {
+            label: "New project",
+            run: () => {
+              captureOnboardingStepOpened("repository");
+              onNewProject();
+            },
+          },
     },
     {
       id: "github",
@@ -177,7 +206,10 @@ export function OnboardingWalkthrough({
           : "Save a GitHub token so agents can push branches, open pull requests, and leave review comments on the code.",
       action: {
         label: "Open GitHub settings",
-        run: () => window.location.assign("/settings?tab=github"),
+        run: () => {
+          captureOnboardingStepOpened("github");
+          window.location.assign("/settings?tab=github");
+        },
       },
       hint: "You will come back to this step when you return to the board.",
     },
@@ -200,7 +232,13 @@ export function OnboardingWalkthrough({
       title: "Set up your agents",
       done: reviewedOr(state.agentCount > 0, state.reviewed.agents),
       body: "Agents are a coding harness paired with a model and skill. Each stage in the pipeline has an agent and will repeat their actions for every card that enters their stage.",
-      action: { label: "Open agents", run: onOpenAgents },
+      action: {
+        label: "Open agents",
+        run: () => {
+          captureOnboardingStepOpened("agents");
+          onOpenAgents();
+        },
+      },
     },
     {
       id: "pipeline",
@@ -210,7 +248,15 @@ export function OnboardingWalkthrough({
         state.reviewed.pipeline,
       ),
       body: "Pipeline defines your software development cycle. Define how your team ships features (i.e. product investigation, code spec, implementation, code review, QA).",
-      action: state.hasProjects ? { label: "Open pipeline", run: onOpenPipeline } : null,
+      action: state.hasProjects
+        ? {
+            label: "Open pipeline",
+            run: () => {
+              captureOnboardingStepOpened("pipeline");
+              onOpenPipeline();
+            },
+          }
+        : null,
       hint: state.hasProjects ? undefined : "Create a project first. Its pipeline arrives with it.",
     },
   ];
@@ -225,7 +271,7 @@ export function OnboardingWalkthrough({
         text={warningText}
         busy={busy}
         onKeep={() => setWarning(false)}
-        onSkip={() => void finish()}
+        onSkip={() => void finish("skipped")}
       />
     );
   }
@@ -238,7 +284,7 @@ export function OnboardingWalkthrough({
       large
       actions={
         <>
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={requestFinish}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => requestFinish("skipped")}>
             Skip
           </button>
           <span className="onboarding-spacer" />
@@ -253,7 +299,7 @@ export function OnboardingWalkthrough({
             </button>
           )}
           {last ? (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={requestFinish}>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => requestFinish("completed")}>
               {busy ? "Saving..." : "Finish"}
             </button>
           ) : (

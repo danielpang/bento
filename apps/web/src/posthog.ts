@@ -62,8 +62,16 @@ export function captureException(error: unknown, properties?: Record<string, unk
   client?.captureException(error instanceof Error ? error : new Error(String(error)), properties);
 }
 
+function capture(event: string, properties?: Record<string, unknown>): void {
+  try {
+    client?.capture(event, properties);
+  } catch {
+    // Analytics must never break the console.
+  }
+}
+
 export function captureArtifactsTabOpened(projectId: string): void {
-  client?.capture("artifacts_tab_opened", { project_id: projectId });
+  capture("artifacts_tab_opened", { project_id: projectId });
 }
 
 export function captureArtifactOpened(properties: {
@@ -73,7 +81,49 @@ export function captureArtifactOpened(properties: {
   artifact_id: string;
   kind: string;
 }): void {
-  client?.capture("artifact_opened", properties);
+  capture("artifact_opened", properties);
+}
+
+export type OnboardingUiStep = "repository" | "github" | "providers" | "agents" | "pipeline";
+
+export function captureOnboardingIntroShown(): void {
+  capture("onboarding intro shown");
+}
+
+export function captureOnboardingIntroStarted(): void {
+  capture("onboarding intro started");
+}
+
+export function captureOnboardingIntroSkipped(): void {
+  capture("onboarding intro skipped");
+}
+
+export function captureOnboardingWalkthroughShown(step: OnboardingUiStep): void {
+  capture("onboarding walkthrough shown", { step });
+}
+
+export function captureOnboardingStepViewed(step: OnboardingUiStep): void {
+  capture("onboarding step viewed", { step });
+}
+
+export function captureOnboardingStepOpened(step: OnboardingUiStep): void {
+  capture("onboarding step opened", { step });
+}
+
+export function captureOnboardingFinishClicked(step: OnboardingUiStep): void {
+  capture("onboarding finish clicked", { step });
+}
+
+export function captureOnboardingSkipClicked(properties: {
+  step?: OnboardingUiStep;
+  source: "intro" | "walkthrough";
+}): void {
+  capture("onboarding skip clicked", properties);
+}
+
+/** Test seam: record browser captures without loading posthog-js. */
+export function setAnalyticsClientForTests(next: PostHogClient | null): void {
+  client = next;
 }
 
 function identityProperties(traits?: { email?: string | null; name?: string | null }): Record<string, string> {

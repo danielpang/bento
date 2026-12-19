@@ -119,6 +119,10 @@ pub struct Onboarding {
     pub busy: bool,
     /// Skip or Finish was pressed with the essentials missing, and the warning asks first.
     pub warning: bool,
+    /// Finish is completed; Skip, the intro, and Skip anyway are skipped.
+    closing_completed: bool,
+    /// The intro's Skip, so the server can tell it from the walkthrough.
+    closing_from_intro: bool,
     /// The sheet showed on the last poll, so it reads again each time it comes back.
     shown: bool,
     read_for: Option<String>,
@@ -278,10 +282,16 @@ pub fn missing(s: &State) -> Vec<&'static str> {
 }
 
 /// Skip and Finish: with the essentials missing, warn first; otherwise put it away.
-fn request_close(s: &mut State) {
+fn request_close(s: &mut State, completed: bool) {
+    request_close_from(s, completed, false);
+}
+
+fn request_close_from(s: &mut State, completed: bool, from_intro: bool) {
     if s.onboarding.busy {
         return;
     }
+    s.onboarding.closing_completed = completed;
+    s.onboarding.closing_from_intro = from_intro;
     if missing(s).is_empty() {
         close(s);
     } else {
@@ -295,7 +305,19 @@ fn close(s: &mut State) {
         return;
     }
     s.onboarding.busy = true;
-    if !s.conn.spawn(|c| Msg::Closed(c.set_onboarding(false).map(drop).map_err(data::err))) {
+    let completed = s.onboarding.closing_completed;
+    let source = if s.onboarding.closing_from_intro { "intro" } else { "walkthrough" };
+    if !s.conn.spawn(move |c| {
+        Msg::Closed(
+            c.set_onboarding_decision(
+                false,
+                Some(if completed { "completed" } else { "skipped" }),
+                Some(source),
+            )
+            .map(drop)
+            .map_err(data::err),
+        )
+    }) {
         s.onboarding.busy = false;
     }
 }
@@ -316,7 +338,13 @@ pub fn switch(s: &mut State, on: bool) {
         return;
     }
     s.onboarding.busy = true;
-    if !s.conn.spawn(move |c| Msg::Switched(c.set_onboarding(on).map(|o| o.walkthrough).map_err(data::err))) {
+    if !s.conn.spawn(move |c| {
+        Msg::Switched(
+            c.set_onboarding_decision(on, if on { None } else { Some("skipped") }, if on { None } else { Some("settings") })
+                .map(|o| o.walkthrough)
+                .map_err(data::err),
+        )
+    }) {
         s.onboarding.busy = false;
     }
 }
@@ -517,7 +545,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .padding(16.0)
         .gap(8.0)
         .center_y()
-        .child(Button::new("Skip").variant(ButtonVariant::Ghost).disabled(busy).on_press(request_close).build(k).key("onboarding-skip"))
+        .child(Button::new("Skip").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| request_close(s, false)).build(k).key("onboarding-skip"))
         .child(spacer());
     if let Some(step) = back {
         buttons = buttons.child(Button::new("Back").disabled(busy).on_press(move |s: &mut State| s.onboarding.step = step).build(k).key("onboarding-back"));
@@ -526,7 +554,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         Some(step) if !last => buttons.child(
             crate::screens::parts::primary("Next", t, !(busy), crate::screens::parts::tx(move |s: &mut State| s.onboarding.step = step)).key("onboarding-next"),
         ),
-        _ => buttons.child(crate::screens::parts::primary(if busy { "Saving..." } else { "Finish" }, t, !(busy), crate::screens::parts::tx(request_close)).key("onboarding-finish")),
+        _ => buttons.child(crate::screens::parts::primary(if busy { "Saving..." } else { "Finish" }, t, !(busy), crate::screens::parts::tx(|s: &mut State| request_close(s, true))).key("onboarding-finish")),
     };
 
     // One height for every step, so the sheet does not jump. A taller step
@@ -583,7 +611,10 @@ pub fn warning(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .padding(16.0)
         .gap(8.0)
         .justify_end()
-        .child(Button::new("Skip anyway").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("onboarding-warning-skip"))
+        .child(Button::new("Skip anyway").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| {
+            s.onboarding.closing_completed = false;
+            close(s);
+        }).build(k).key("onboarding-warning-skip"))
         .child(
             crate::screens::parts::primary("Keep setting up", t, !(busy), crate::screens::parts::tx(|s: &mut State| {
                     s.onboarding.warning = false;
@@ -626,7 +657,7 @@ pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
         stages = stages.child(row().h(26.0).px(12.0).radius(13.0).center().fill(t.raised).border(1.0, t.line).child(label(name, 12.0, 500.0, t.dim)));
     }
     let start: Option<Press> = (!started && !busy).then_some(|s, _| s.onboarding.intro = Intro::Started);
-    let skip: Option<Press> = (!started && !busy).then_some(|s, _| request_close(s));
+    let skip: Option<Press> = (!started && !busy).then_some(|s, _| request_close_from(s, false, true));
     let skip_button = Button::new(if busy { "Saving..." } else { "Skip setup, use defaults" }).disabled(skip.is_none());
     let skip_button = match skip {
         Some(f) => skip_button.on_press_tx(f),
@@ -850,7 +881,7 @@ mod tests {
         assert!(missing(&s).is_empty());
         s.settings.agents.secrets = settings::Load::Ready(Vec::new());
         s.onboarding.facts.subscriptions = Some(0);
-        request_close(&mut s);
+        request_close(&mut s, false);
         assert!(s.onboarding.warning, "Skip asks before putting it away");
     }
 

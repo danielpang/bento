@@ -3142,6 +3142,147 @@ test("an account that is already set up never sees the walkthrough, unless it as
   assert.equal(await read(), true, "turning it back on in Settings wins over the account being set up");
 });
 
+test("onboarding decisions and setup milestones reach PostHog as the signed-in user", async () => {
+  const recorded = recordingAnalytics();
+  const previous = ctx.analytics;
+  ctx.analytics = recorded.analytics;
+  try {
+    const signup = await jsonPost("/api/auth/sign-up/email", {
+      email: "onboarding-metrics@bento.test",
+      password: "correct-horse-battery",
+      name: "Metrics",
+    });
+    const token = signup.headers.get("set-auth-token")!;
+    const userId = ((await signup.json()) as { user: { id: string } }).user.id;
+    const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    const skip = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: false, outcome: "skipped", source: "intro" }),
+    });
+    assert.equal(skip.status, 200);
+    const skipped = recorded.events.find((event) => event.event === "onboarding skipped");
+    assert.equal(skipped?.userId, userId);
+    assert.equal(skipped?.properties?.source, "intro");
+    assert.equal((skipped?.properties?.$set as { onboarding_status?: string } | undefined)?.onboarding_status, "skipped");
+
+    const reopen = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: true }),
+    });
+    assert.equal(reopen.status, 200);
+    assert.equal(recorded.events.some((event) => event.event === "onboarding reenabled" && event.userId === userId), true);
+
+    const finish = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: false, outcome: "completed", source: "walkthrough" }),
+    });
+    assert.equal(finish.status, 200);
+    const completed = recorded.events.find((event) => event.event === "onboarding completed");
+    assert.equal(completed?.userId, userId);
+    assert.equal(completed?.properties?.source, "walkthrough");
+
+    const team = (await (
+      await jsonPost("/api/auth/organization/create", { name: "Metrics Co", slug: "onboarding-metrics" }, token)
+    ).json()) as { id: string };
+    await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
+    const project = await jsonPost("/api/projects", { name: "Metrics", localPath: "/tmp" }, token);
+    assert.equal(project.status, 201);
+    const projectId = ((await project.json()) as { id: string }).id;
+    const created = recorded.events.find((event) => event.event === "project created" && event.userId === userId);
+    assert.equal(created?.properties?.project_id, projectId);
+    assert.equal(created?.organizationId, team.id);
+    assert.equal(
+      recorded.events.some((event) => event.event === "repository added" && event.userId === userId),
+      true,
+    );
+
+    const key = await app.request("/api/secrets", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ name: "ANTHROPIC_API_KEY", value: "sk-ant-must-not-leak", scope: "user" }),
+    });
+    assert.equal(key.status, 201);
+    const provider = recorded.events.find((event) => event.event === "provider connected" && event.userId === userId);
+    assert.equal(provider?.properties?.provider, "ANTHROPIC_API_KEY");
+    assert.equal(provider?.properties?.method, "api_key");
+    assert.equal(JSON.stringify(recorded.events).includes("sk-ant-must-not-leak"), false);
+
+    const github = await app.request("/api/secrets", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ name: "GITHUB_TOKEN", value: "ghp_must_not_leak" }),
+    });
+    assert.equal(github.status, 201);
+    const connected = recorded.events.find((event) => event.event === "github connected" && event.userId === userId);
+    assert.equal(connected?.properties?.method, "token");
+    assert.equal(JSON.stringify(recorded.events).includes("ghp_must_not_leak"), false);
+  } finally {
+    ctx.analytics = previous;
+  }
+});
+
+test("creating or joining a team reports the organization to PostHog", async () => {
+  const recorded = recordingAnalytics();
+  const hooks: AuthHooks = {
+    onOrganizationCreated: ({ userId, organizationId }) =>
+      recorded.analytics.capture({ event: "organization created", userId, organizationId }),
+    onOrganizationJoined: ({ userId, organizationId, role }) =>
+      recorded.analytics.capture({ event: "organization joined", userId, organizationId, properties: { role } }),
+  };
+  const hookedAuth = createAuth(ctx.env, ctx.db, { description: "test", async send() {} }, hooks);
+  assert.ok(hookedAuth);
+  const hookedApp = createApp({ ...ctx, auth: hookedAuth, analytics: recorded.analytics });
+  const post = (path: string, body: unknown, token?: string) =>
+    hookedApp.request(path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+
+  const ownerSignUp = await post("/api/auth/sign-up/email", {
+    email: "org-metrics-owner@bento.test",
+    password: "correct-horse-battery",
+    name: "Owner",
+  });
+  const ownerToken = ownerSignUp.headers.get("set-auth-token")!;
+  const ownerId = ((await ownerSignUp.json()) as { user: { id: string } }).user.id;
+  const org = (await (await post("/api/auth/organization/create", { name: "Hooked Co", slug: "hooked-co" }, ownerToken)).json()) as {
+    id: string;
+  };
+  const created = recorded.events.find((event) => event.event === "organization created");
+  assert.equal(created?.userId, ownerId);
+  assert.equal(created?.organizationId, org.id);
+
+  const memberSignUp = await post("/api/auth/sign-up/email", {
+    email: "org-metrics-member@bento.test",
+    password: "correct-horse-battery",
+    name: "Member",
+  });
+  const memberToken = memberSignUp.headers.get("set-auth-token")!;
+  const memberId = ((await memberSignUp.json()) as { user: { id: string } }).user.id;
+  await post("/api/auth/organization/set-active", { organizationId: org.id }, ownerToken);
+  const invite = (await (
+    await post(
+      "/api/auth/organization/invite-member",
+      { email: "org-metrics-member@bento.test", role: "member", organizationId: org.id },
+      ownerToken,
+    )
+  ).json()) as { id: string };
+  const accepted = await post("/api/auth/organization/accept-invitation", { invitationId: invite.id }, memberToken);
+  assert.equal(accepted.status, 200);
+  const joined = recorded.events.find((event) => event.event === "organization joined");
+  assert.equal(joined?.userId, memberId);
+  assert.equal(joined?.organizationId, org.id);
+  assert.equal(joined?.properties?.role, "member");
+});
+
 test("the board mascots are on for everyone until dismissed", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "mascots@bento.test",

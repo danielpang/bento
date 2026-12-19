@@ -5,10 +5,11 @@ import { z } from "zod";
 import { AGENT_CREDENTIAL_NAMES } from "@bento/core";
 import { secrets, userSecrets } from "@bento/db";
 import type { AppContext } from "../context.js";
-import { tenantDb as db } from "../middleware/tenant.js";
-import { actor } from "../middleware/actor.js";
+import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { actor, activeOrg } from "../middleware/actor.js";
 import { maskSecret } from "../secrets.js";
 import { getActiveOrganizationMembership } from "../access.js";
+import { captureGithubConnected, captureProviderConnected, isProviderApiKey } from "../onboarding-analytics.js";
 
 const createSecret = z.object({
   name: z.enum(AGENT_CREDENTIAL_NAMES as [string, ...string[]]),
@@ -43,9 +44,26 @@ export function secretRoutes(ctx: AppContext) {
         return c.json({ error: "Subscriptions belong to individuals. Connect your personal account under Agents." }, 400);
       }
       const encrypted = { ciphertext: ctx.secretBox.encrypt(body.value), hint: maskSecret(body.value) };
+      const reportSaved = (organizationId: string | null, savedScope: "user" | "org") => {
+        const userId = actor(c);
+        deferAfterCommit(c, async () => {
+          if (body.name === "GITHUB_TOKEN") {
+            captureGithubConnected(ctx.analytics, { userId, organizationId, method: "token" });
+          } else if (isProviderApiKey(body.name)) {
+            captureProviderConnected(ctx.analytics, {
+              userId,
+              organizationId,
+              method: "api_key",
+              provider: body.name,
+              scope: savedScope,
+            });
+          }
+        });
+      };
       if (scope === "user") {
         const [row] = await db(c, ctx).insert(userSecrets).values({ userId: actor(c), name: body.name, ...encrypted })
           .onConflictDoUpdate({ target: [userSecrets.userId, userSecrets.name], set: { ...encrypted, updatedAt: new Date() } }).returning();
+        reportSaved(activeOrg(c), "user");
         return c.json({ id: row!.id, name: row!.name, hint: row!.hint, scope }, 201);
       }
       const membership = await getActiveOrganizationMembership(ctx, c);
@@ -59,6 +77,7 @@ export function secretRoutes(ctx: AppContext) {
       const [row] = organizationId
         ? await db(c, ctx).insert(secrets).values(values).onConflictDoUpdate({ target: [secrets.organizationId, secrets.name], set: update }).returning()
         : await db(c, ctx).insert(secrets).values(values).onConflictDoUpdate({ target: secrets.name, targetWhere: isNull(secrets.organizationId), set: update }).returning();
+      reportSaved(organizationId, "org");
       return c.json({ id: row!.id, name: row!.name, hint: row!.hint, scope }, 201);
     })
     .delete("/:id", async (c) => {

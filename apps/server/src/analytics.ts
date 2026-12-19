@@ -144,3 +144,16 @@ export function createAnalytics(env: Env): Analytics | null {
     },
   };
 }
+
+/**
+ * Capture must never change a request's outcome. The SDK queues and reports
+ * its own errors; a fake or a future wrapper might still throw.
+ */
+export function captureQuietly(analytics: Analytics | null | undefined, event: ServerEvent): void {
+  if (!analytics) return;
+  try {
+    analytics.capture(event);
+  } catch (err) {
+    console.warn("could not capture analytics:", err);
+  }
+}
