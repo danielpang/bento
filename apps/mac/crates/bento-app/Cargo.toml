@@ -16,6 +16,9 @@ rune-fx = { workspace = true }
 rune-notify = { workspace = true }
 libc = "0.2"
 serde_json = "1"
+scraper = { version = "0.24", default-features = false }
+tempfile = "3"
+url = "2"
 
 # Sparkle, loaded at run time from Contents/Frameworks (src/sparkle.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,15 +1,15 @@
 //! What the window shows behind everything: Bento's own color, Liquid Glass over the desktop, or
 //! a picture. The frame and the panes take the theme's color at the chosen opacity over it.
 //!
-//! The pictures are pixel art from Unsplash. They are not bundled: the first pick downloads the
-//! picture (and the picker its thumbnail) into `mac-app/backgrounds`, which Unsplash's own
-//! guidelines prefer to copying their files.
+//! Unsplash pictures are downloaded into `mac-app/backgrounds` and reused from disk.
+
+mod unsplash;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, SurfaceFit, SystemMaterial, el};
+use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, SurfaceFit, SystemMaterial, TextEdit, el};
 
 use crate::data;
 use crate::state::State;
@@ -54,10 +54,11 @@ pub const ART: &[Art] = &[
     Art { id: "river-city", name: "River city", photo: "photo-1578592325919-ca966e981cb5", page: "photos/aerial-view-photography-of-city-truHgj5kdDA", pixels: Some(360) },
 ];
 
-/// The picture behind the window: one of [`ART`] by id, or a file of the person's own.
+/// The picture behind the window: a preset, an Unsplash image ID, or a local file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Picture {
     Art(&'static str),
+    Unsplash(String),
     File(PathBuf),
 }
 
@@ -76,7 +77,10 @@ pub struct Backdrop {
     pub glass_tint: f32,
     pub image_tint: f32,
     pub picture: Picture,
-    cache: Option<ImageCache>,
+    pub unsplash_link: TextEdit,
+    pub unsplash_error: Option<&'static str>,
+    pending_import: Option<Arc<()>>,
+    cache: Option<Arc<ImageCache>>,
     /// Decoded pictures and thumbnails, by file path.
     images: HashMap<PathBuf, rune::Image>,
     /// Downloads under way, by file path.
@@ -92,6 +96,9 @@ impl Default for Backdrop {
             glass_tint: GLASS_TINT,
             image_tint: IMAGE_TINT,
             picture: Picture::default(),
+            unsplash_link: TextEdit::new(""),
+            unsplash_error: None,
+            pending_import: None,
             cache: None,
             images: HashMap::new(),
             fetching: HashSet::new(),
@@ -102,6 +109,7 @@ impl Default for Backdrop {
 
 pub enum Msg {
     Fetched { path: PathBuf, result: Result<(), String> },
+    Imported { request: Arc<()>, result: Result<(String, rune::Image), &'static str> },
 }
 
 /// Where a picture or its thumbnail is kept once downloaded.
@@ -112,6 +120,15 @@ pub fn art_file(art: &Art, thumb: bool) -> PathBuf {
 
 fn folder() -> PathBuf {
     data::data_dir().join("mac-app").join("backgrounds")
+}
+
+fn imports_folder() -> PathBuf {
+    folder().join("unsplash")
+}
+
+fn image_cache(s: &mut State) -> &Arc<ImageCache> {
+    let bus = s.conn.bus.clone();
+    s.backdrop.cache.get_or_insert_with(|| Arc::new(ImageCache::new(Arc::new(move || bus.send(crate::media::Msg::Decoded)))))
 }
 
 fn settings_file() -> PathBuf {
@@ -154,10 +171,15 @@ impl Backdrop {
         self.failed.contains(path)
     }
 
+    pub fn importing(&self) -> bool {
+        self.pending_import.is_some()
+    }
+
     /// The file the window draws in image mode.
     pub fn picture_file(&self) -> PathBuf {
         match &self.picture {
             Picture::Art(id) => art_file(find(id).unwrap_or(&ART[0]), false),
+            Picture::Unsplash(id) => unsplash::file(&imports_folder(), id),
             Picture::File(p) => p.clone(),
         }
     }
@@ -170,17 +192,15 @@ pub fn want(s: &mut State, path: &Path, url: Option<String>) {
         return;
     }
     if path.exists() {
-        let bus = s.conn.bus.clone();
-        let cache = b.cache.get_or_insert_with(|| ImageCache::new(Arc::new(move || bus.send(crate::media::Msg::Decoded))));
         let image = match std::fs::read(path) {
-            Ok(bytes) => cache.load(bytes),
+            Ok(bytes) => image_cache(s).load(bytes),
             Err(e) => {
                 b.failed.insert(path.to_owned());
                 s.toast(format!("Could not read {}: {e}", path.display()));
                 return;
             }
         };
-        b.images.insert(path.to_owned(), image);
+        s.backdrop.images.insert(path.to_owned(), image);
         return;
     }
     let Some(url) = url else {
@@ -220,8 +240,45 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
     std::fs::rename(&part, to).map_err(|e| e.to_string())
 }
 
+pub fn import_unsplash(s: &mut State) {
+    if s.backdrop.importing() || s.backdrop.kind != Kind::Image || s.backdrop.unsplash_link.text.trim().is_empty() {
+        return;
+    }
+    let Some(link) = unsplash::parse(&s.backdrop.unsplash_link.text) else {
+        s.backdrop.unsplash_error = Some(unsplash::INVALID_LINK);
+        return;
+    };
+    let request = Arc::new(());
+    s.backdrop.pending_import = Some(request.clone());
+    s.backdrop.unsplash_error = None;
+    let cache = image_cache(s).clone();
+    let bus = s.conn.bus.clone();
+    std::thread::spawn(move || {
+        let result = unsplash::import(link, &imports_folder(), &cache);
+        bus.send(Msg::Imported { request, result });
+    });
+}
+
 pub fn apply(s: &mut State, m: Msg) {
-    let Msg::Fetched { path, result } = m;
+    let (path, result) = match m {
+        Msg::Fetched { path, result } => (path, result),
+        Msg::Imported { request, result } => {
+            // A later background choice wins over an import that was still running.
+            if !s.backdrop.pending_import.as_ref().is_some_and(|pending| Arc::ptr_eq(pending, &request)) {
+                return;
+            }
+            s.backdrop.pending_import = None;
+            match result {
+                Ok((id, image)) => {
+                    s.backdrop.images.insert(unsplash::file(&imports_folder(), &id), image);
+                    s.backdrop.unsplash_link = TextEdit::new("");
+                    choose_picture(s, Picture::Unsplash(id));
+                }
+                Err(error) => s.backdrop.unsplash_error = Some(error),
+            }
+            return;
+        }
+    };
     s.backdrop.fetching.remove(&path);
     match result {
         Ok(()) => want(s, &path, None),
@@ -236,6 +293,10 @@ pub fn apply(s: &mut State, m: Msg) {
 
 /// Shows `kind`, asking for the picture when it needs one.
 pub fn choose_kind(s: &mut State, kind: Kind) {
+    if kind != Kind::Image {
+        s.backdrop.pending_import = None;
+        s.backdrop.unsplash_error = None;
+    }
     s.backdrop.kind = kind;
     if kind == Kind::Image {
         show_picture(s);
@@ -256,6 +317,8 @@ pub fn choose_tint(s: &mut State, tint: f32, done: bool) {
 }
 
 pub fn choose_picture(s: &mut State, picture: Picture) {
+    s.backdrop.pending_import = None;
+    s.backdrop.unsplash_error = None;
     s.backdrop.kind = Kind::Image;
     s.backdrop.picture = picture;
     // A pick asks again after a failure: the connection may be back.
@@ -272,6 +335,7 @@ fn show_picture(s: &mut State) {
                 want_art(s, art, false);
             }
         }
+        Picture::Unsplash(id) => want(s, &unsplash::file(&imports_folder(), &id), None),
         Picture::File(p) => want(s, &p, None),
     }
 }
@@ -290,6 +354,8 @@ pub fn load(s: &mut State) {
     b.image_tint = tint("imageTint", IMAGE_TINT);
     if let Some(id) = v["art"].as_str().and_then(find).map(|a| a.id) {
         b.picture = Picture::Art(id);
+    } else if let Some(id) = v["unsplash"].as_str().filter(|id| unsplash::valid_image_id(id)) {
+        b.picture = Picture::Unsplash(id.to_owned());
     } else if let Some(p) = v["file"].as_str().filter(|p| !p.is_empty()) {
         b.picture = Picture::File(PathBuf::from(p));
     }
@@ -307,6 +373,7 @@ fn save(s: &mut State) {
     });
     match &b.picture {
         Picture::Art(id) => v["art"] = (*id).into(),
+        Picture::Unsplash(id) => v["unsplash"] = id.clone().into(),
         Picture::File(p) => v["file"] = p.to_string_lossy().into_owned().into(),
     }
     let path = settings_file();
@@ -387,9 +454,7 @@ pub mod fixtures {
                 }
             }
         }
-        let bus = s.conn.bus.clone();
-        let cache = s.backdrop.cache.get_or_insert_with(|| ImageCache::new(Arc::new(move || bus.send(crate::media::Msg::Decoded))));
-        let image = cache.rgba(w, h, px);
+        let image = image_cache(s).rgba(w, h, px);
         let _ = image.wait();
         s.backdrop.images.insert(path.to_owned(), image);
     }

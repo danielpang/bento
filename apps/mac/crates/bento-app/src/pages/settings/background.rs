@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, row, spacer};
-use rune_kit::{Kit, SegmentedControl, Slider, Spinner};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, Slider, Spinner, TextInput};
 
 use super::{note, panel, title_row};
 use crate::backdrop::{self, ART, Kind, Picture};
@@ -31,14 +31,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let about = match b.kind {
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
-        Kind::Image => "Art and photos from Unsplash, or a picture of your own, across the whole window. Bento downloads a picture the first time you pick it.",
+        Kind::Image => "Pick a preset, choose a picture from your Mac, or paste an Unsplash link. Bento downloads online pictures the first time you pick them.",
     };
     let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
     if b.kind != Kind::Solid {
         p = p.child(tint_row(s, t, k));
     }
     if b.kind == Kind::Image {
-        p = p.child(pictures(s, t, k));
+        p = p.child(pictures(s, t, k)).child(unsplash_link(s, t, k));
     }
     p
 }
@@ -97,6 +97,8 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .help(path.display().to_string())
             .on_mount(move |s: &mut State, _: &mut Tx| backdrop::want(s, &shown, None));
         grid = grid.child(card);
+    } else if matches!(&b.picture, Picture::Unsplash(_)) {
+        grid = grid.child(card(s, "background-unsplash", "Unsplash picture", &b.picture_file(), true, t, k));
     }
     grid.child(
         col()
@@ -116,6 +118,38 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::PLUS, 16.0).color(t.dim)))
             .child(label("Your own", 12.5, 450.0, t.dim)),
     )
+}
+
+fn unsplash_link(s: &State, t: &Tokens, k: &Kit) -> El {
+    let b = &s.backdrop;
+    let busy = b.importing();
+    let field = TextInput::new(&b.unsplash_link)
+        .label("Unsplash link")
+        .placeholder("https://unsplash.com/photos/…")
+        .width(None)
+        .spellcheck(false)
+        .disabled(busy)
+        .on_edit(|s: &mut State| &mut s.backdrop.unsplash_link)
+        .on_change(|s: &mut State, _: &mut Tx| s.backdrop.unsplash_error = None)
+        .on_submit(|s: &mut State, _: &mut Tx| backdrop::import_unsplash(s))
+        .build(k)
+        .key("background-unsplash-link");
+    let button = Button::new(if busy { "Downloading…" } else { "Use picture" })
+        .variant(ButtonVariant::Neutral)
+        .disabled(busy || b.unsplash_link.text.trim().is_empty())
+        .on_press(backdrop::import_unsplash)
+        .build(k)
+        .key("background-unsplash-use");
+    let mut form = col()
+        .key("background-unsplash-form")
+        .w_full()
+        .gap(6.0)
+        .child(label("Unsplash link", 12.5, 550.0, t.text).a11y_hidden())
+        .child(row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(field)).child(button));
+    if let Some(error) = b.unsplash_error {
+        form = form.child(label(error, 12.5, 450.0, t.failed));
+    }
+    form
 }
 
 fn choose_file(_: &mut State, tx: &mut Tx) {
