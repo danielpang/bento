@@ -71,17 +71,6 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                     .key(format!("project-{}", p.id)),
             );
         }
-        sb = sb.header(
-            SidebarRow::new("New project")
-                .depth(1)
-                .height(30.0)
-                .on_select(|s: &mut State, tx: &mut Tx| {
-                    s.picking_project = false;
-                    data::choose_folder(tx);
-                })
-                .build(k)
-                .key("project-new"),
-        );
     }
     for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
         sb = sb.header(
