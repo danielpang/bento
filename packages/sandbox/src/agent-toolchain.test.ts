@@ -575,6 +575,13 @@ class ToolchainSandbox {
     this.stub("git", "exit 0");
     this.stub("apt-get", "exit 0");
     this.stub("sleep", "exit 0");
+    this.stub("uname", "printf 'x86_64\\n'");
+    // GNU tar runs xz to unpack Node, so a stub may only stand in where the host has none (macOS's tar decodes xz itself).
+    if (spawnSync("sh", ["-c", "command -v xz"]).status !== 0) this.stub("xz", "exit 0");
+    this.stub("sha256sum", `exec "${process.execPath}" -e '
+const bytes = require("node:fs").readFileSync(process.argv[1]);
+console.log(require("node:crypto").createHash("sha256").update(bytes).digest("hex"), process.argv[1]);
+' -- "$1"`);
 
     // A real release tarball, so the tar and the move are exercised.
     const fixtures = path.join(root, "fixtures");

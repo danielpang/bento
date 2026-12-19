@@ -31,6 +31,7 @@ on:
     paths:
       - packages/sandbox/src/agent-toolchain.ts
       - packages/sandbox/src/sprite.ts
+      - 'patches/@fly__sprites@*.patch'
       - packages/sandbox/src/keep-awake.ts
       - packages/sandbox/src/sprite.e2e.test.ts
       - packages/agents/src/adapter.ts

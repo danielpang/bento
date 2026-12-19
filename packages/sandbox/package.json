@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@bento/core": "workspace:*",
-    "@fly/sprites": "^0.1.0",
+    "@fly/sprites": "^0.3.0",
     "dockerode": "^4.0.4",
     "modal": "0.10.1"
   },

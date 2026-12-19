@@ -16,6 +16,7 @@ kill_timeout = "30s"
   BENTO_MODE = "multi"
   BENTO_ENVIRONMENT = "development"
   BENTO_SANDBOX_DRIVER = "sprite"
+  SPRITES_API_VERSION = "2026-12-01"
   PORT = "8080"
   # How many agent runs this process drives at once. Sprites do the
   # heavy work; this is sockets and keep-awake on the orchestrator.
