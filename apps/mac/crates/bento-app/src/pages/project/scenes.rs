@@ -206,6 +206,20 @@ pub const SCENES: &[Scene] = &[
         s.chat.side.thread.set_width(620.0);
     }),
     ("project", |s| base(s, true)),
+    ("project/agent-menu", |s| {
+        base(s, true);
+        crate::agent_command::scenes::agents(s);
+        if let Some(o) = s.chat.page.open.as_mut() {
+            o.composer = crate::agent_command::scenes::typed("/agent-r");
+        }
+    }),
+    ("project/agent-thread", |s| {
+        base(s, true);
+        crate::agent_command::scenes::agents(s);
+        if let Some(o) = s.chat.page.open.as_mut() {
+            o.composer = crate::agent_command::scenes::typed("/agent-reviewer Review the rate limit pull request against the partner spec.");
+        }
+    }),
     ("project/media", |s| {
         base(s, true);
         let turn = crate::media::scenes::turn(s);
@@ -231,6 +245,20 @@ pub const SCENES: &[Scene] = &[
         s.chat.page.open = None;
         s.chat.page.compose = Some(Compose::new(Some(("claude-code", "claude-fable-5-2"))));
         s.chat.new_chat = true;
+    }),
+    ("project/agent-new-chat", |s| {
+        base(s, false);
+        crate::agent_command::scenes::agents(s);
+        if let Some(c) = s.chat.page.compose.as_mut() {
+            c.prompt = crate::agent_command::scenes::typed("/agent-researcher Investigate why trial signups dropped last week.");
+        }
+    }),
+    ("project/agent-new-chat-menu", |s| {
+        base(s, false);
+        crate::agent_command::scenes::agents(s);
+        if let Some(c) = s.chat.page.compose.as_mut() {
+            c.prompt = crate::agent_command::scenes::typed("/agent-r");
+        }
     }),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {

@@ -52,6 +52,11 @@ interface CoordinatorPromptInput {
   toolsReachable: boolean;
 }
 
+const AGENT_COMMAND_RULE =
+  "- A message that opens with /agent-<name> is the person starting a thread on that agent themselves, with the rest of the message as its brief. Bento starts it, so never start another for it. Check list_threads for it: if it is there, say in one line that it is underway and report on it when it finishes; if it is not, tell the person it was not started and ask whether you should start it.";
+const AGENT_COMMAND_RULE_OFFLINE =
+  "- A message that opens with /agent-<name> is the person starting a thread on that agent themselves, with the rest of the message as its brief. Bento starts it, not you. Say in one line that you cannot see threads from this run, so you cannot confirm it.";
+
 /** The coordinator's first prompt in a session. The person's message follows it. */
 export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
   const lines = [
@@ -79,10 +84,12 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
       "- When a report arrives, tell the person what happened in a sentence or two, and say plainly when a thread needs them: a question to answer or a pull request to review.",
       "- A thread opens its own pull request when its brief asks for one, so say in the brief whether you want one. open_pull_request publishes the commits of a thread that did not, and does nothing for a thread with no commits.",
       "- A question you can answer from the code needs no thread. Read the code and answer.",
+      AGENT_COMMAND_RULE,
     );
   } else {
     lines.push(
       "This run cannot reach Bento's thread commands, so you cannot start or read threads right now. Say so if the person asks for work, and answer what you can from the code.",
+      AGENT_COMMAND_RULE_OFFLINE,
     );
   }
   if (input.instructions?.trim()) {

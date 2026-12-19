@@ -17,6 +17,8 @@ import {
 } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
+import { stashRunInputs, type MessageAttachment } from "../message-attachments.js";
+import { keepsSession } from "./agent-switch.js";
 import { defaultFeatureBranch } from "./gate-evaluator.js";
 import { enqueueRun } from "./queue.js";
 import { deliverQueuedMessage } from "./run-executor.js";
@@ -271,15 +273,20 @@ export type StartThreadResult =
   | { ok: true; feature: Feature; run: Run; agent: string }
   | { ok: false; reason: string };
 
+/** Who asks for a thread: the coordinator's run, or a person naming an agent with `/agent-<name>` in the chat. */
+export type ThreadAsker = { callerRun: Run } | { person: string; profileId: string; attachments?: MessageAttachment[] | undefined };
+
 /**
  * Starts a thread: a session card with the coordinator's id, on the project's
- * thread agent. Runs outside a request, so the caller's run is its authority.
+ * thread agent unless a person named one. Runs outside a request, so the
+ * caller's run, or the person, is its authority.
  */
 export async function startThread(
   ctx: AppContext,
-  input: { coordinator: Coordinator; session: Session; callerRun: Run; title: string; brief: string },
+  input: { coordinator: Coordinator; session: Session; title: string; brief: string } & ThreadAsker,
 ): Promise<StartThreadResult> {
-  const { coordinator, session, callerRun } = input;
+  const { coordinator, session } = input;
+  const startedBy = "person" in input ? input.person : input.callerRun.startedBy;
   const db = ctx.db;
   const [project] = await db.select().from(projects).where(eq(projects.id, coordinator.projectId)).limit(1);
   if (!project) return { ok: false, reason: "this project no longer exists" };
@@ -299,14 +306,17 @@ export async function startThread(
     };
   }
 
-  const profileId = threadProfileId(coordinator, session.coordinatorProfileId ?? callerRun.agentProfileId);
+  const profileId = "person" in input ? input.profileId : threadProfileId(coordinator, session.coordinatorProfileId ?? input.callerRun.agentProfileId);
   const [profile] = profileId ? await db.select().from(agentProfiles).where(eq(agentProfiles.id, profileId)).limit(1) : [];
   if (!profile || profile.organizationId !== project.organizationId) {
-    return { ok: false, reason: "the project's thread agent no longer exists; a person has to pick one in the project's settings" };
+    return {
+      ok: false,
+      reason: "person" in input ? "that agent no longer exists; pick another one" : "the project's thread agent no longer exists; a person has to pick one in the project's settings",
+    };
   }
   const executor = project.executor ?? "server";
   if (executor === "server") {
-    const driver = await driverForProject(ctx, project, callerRun.startedBy ?? project.ownerId);
+    const driver = await driverForProject(ctx, project, startedBy ?? project.ownerId);
     const missing = await missingAgentTool(ctx, driver, profile.cli);
     if (missing) return { ok: false, reason: missingToolMessage("local-process", missing, profile.cli) };
   }
@@ -344,10 +354,10 @@ export async function startThread(
           featureId: feature.id,
           stageId: firstStage.id,
           agentProfileId: profile.id,
-          prompt: threadPrompt(input.brief, coordinator.instructions),
+          prompt: threadPrompt(input.brief, coordinator.instructions, "person" in input ? "person" : "coordinator"),
           cliSessionId: null,
           executor,
-          startedBy: callerRun.startedBy,
+          startedBy,
         },
         ctx.entitlements,
         ctx.analytics,
@@ -356,6 +366,10 @@ export async function startThread(
       );
       if (run === "busy" || run === "gone") throw new ThreadRefused("the thread could not be started; try once more");
       if ("outOfCompute" in run) throw new ThreadRefused(run.outOfCompute);
+      if ("person" in input && input.attachments?.length) {
+        const inputFiles = await stashRunInputs(ctx, run.id, input.attachments);
+        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
+      }
       return { feature, run };
     })
     .catch((err) => {
@@ -367,9 +381,9 @@ export async function startThread(
   for (const task of afterCommit) task();
   ctx.analytics?.capture({
     event: "feature card created",
-    userId: callerRun.startedBy,
+    userId: startedBy,
     organizationId: feature.organizationId,
-    properties: { feature_id: feature.id, project_id: project.id, source: "coordinator" },
+    properties: { feature_id: feature.id, project_id: project.id, source: "person" in input ? "agent_command" : "coordinator" },
   });
   ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: project.id, featureId: feature.id });
   if (executor === "server") await enqueueRun(ctx, run.id);
@@ -379,11 +393,13 @@ export async function startThread(
 /** Rolls the thread's transaction back with words for the coordinator. */
 class ThreadRefused extends Error {}
 
-function threadPrompt(brief: string, instructions: string | null): string {
+function threadPrompt(brief: string, instructions: string | null, from: "coordinator" | "person"): string {
   const parts = [brief.trim()];
   if (instructions?.trim()) parts.push("Standing instructions for this project:", instructions.trim());
   parts.push(
-    "This task was handed to you by the project's coordinator, which reads only the last message of each turn you finish. End every turn with a short report: what you did, what is left, and anything a person has to decide.",
+    from === "person"
+      ? "A person handed you this task from the project's chat. The project's coordinator reads only the last message of each turn you finish. End every turn with a short report: what you did, what is left, and anything a person has to decide."
+      : "This task was handed to you by the project's coordinator, which reads only the last message of each turn you finish. End every turn with a short report: what you did, what is left, and anything a person has to decide.",
   );
   return parts.join("\n\n");
 }
@@ -695,6 +711,13 @@ export async function coordinatorSessionStarted(db: Db, featureId: string, run: 
  * agent, or a session past the rollover ceiling, starts a fresh session; the
  * executor then compacts the conversation into its prompt.
  */
+async function sessionSurvivesSwitch(db: Db, fromId: string, toId: string): Promise<boolean> {
+  const rows = await db.select({ id: agentProfiles.id, cli: agentProfiles.cli, model: agentProfiles.model }).from(agentProfiles).where(inArray(agentProfiles.id, [fromId, toId]));
+  const from = rows.find((r) => r.id === fromId);
+  const to = rows.find((r) => r.id === toId);
+  return Boolean(from && to && keepsSession(from, to));
+}
+
 export async function coordinatorFollowUp<T extends { agentProfileId: string; cliSessionId: string | null }>(
   db: Db,
   feature: Pick<Feature, "id" | "kind">,
@@ -709,7 +732,8 @@ export async function coordinatorFollowUp<T extends { agentProfileId: string; cl
     .limit(1);
   if (!row) return source;
   const changed = row.profileId !== null && row.profileId !== source.agentProfileId;
-  const full = !changed && source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
+  const full = source.cliSessionId !== null && (await coordinatorSessionFull(db, feature.id, rolloverTokens));
   if (!changed && !full) return source;
-  return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: null };
+  const keep = changed && !full && (await sessionSurvivesSwitch(db, source.agentProfileId, row.profileId!));
+  return { ...source, agentProfileId: row.profileId ?? source.agentProfileId, cliSessionId: keep ? source.cliSessionId : null };
 }

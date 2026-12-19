@@ -72,6 +72,9 @@ pub struct NewSession {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::Attachment>,
+    /// A saved agent named with `/agent-<name>`: its skill comes along, and its tool and model win.
+    #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
+    pub agent_profile_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,6 +82,16 @@ pub struct NewSession {
 pub struct StartedSession {
     pub feature_id: String,
     pub run: AgentRun,
+    /// A new workstream whose first message named an agent: the thread it started, or why not.
+    #[serde(default)]
+    pub thread: Option<StartedThread>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedThread {
+    pub feature_id: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -170,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_session_without_a_title_sends_none() {
-        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None, attachments: Vec::new() }).unwrap();
+        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None, attachments: Vec::new(), agent_profile_id: None }).unwrap();
         assert_eq!(body, serde_json::json!({"cli": "fake", "model": "fake-1", "prompt": "hi"}));
     }
 }

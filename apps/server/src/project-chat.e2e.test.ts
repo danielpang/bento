@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { agentProfiles, agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager, type SandboxHandle } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
@@ -696,4 +696,95 @@ test("the pull request template is Bento's until someone writes their own, and e
 
   await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
   assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
+});
+
+test("/agent-<name> starts a thread on that agent in a chat, and hands a session to it", { timeout: 120_000 }, async () => {
+  const projectId = await project("Named agents");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const opened = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello" });
+  assert.equal(opened.status, 201, await opened.clone().text());
+  const chatStart = (await opened.json()) as { featureId: string; run: { id: string } };
+  await runEnded(chatStart.run.id);
+  const session = await sessionOf(ctx.db, chatStart.featureId);
+
+  const saved = async (name: string, model: string, skill: string) => {
+    const res = await post("/api/profiles", { name, cli: "fake", model, skill });
+    assert.equal(res.status, 201, await res.clone().text());
+    return ((await res.json()) as { id: string }).id;
+  };
+  const reviewer = await saved("Reviewer", "fake-review", "Review closely.");
+  const twin = await saved("Terse reviewer", "fake-review", "Be terse.");
+
+  // In a chat: a thread on the named agent, the chat's own, with the message as its brief.
+  const unknown = await post(`/api/projects/${projectId}/chat/threads`, { session: session!.id, agentProfileId: crypto.randomUUID(), prompt: "Look" });
+  assert.equal(unknown.status, 400);
+  const asked = await post(`/api/projects/${projectId}/chat/threads`, { session: session!.id, agentProfileId: reviewer, prompt: "Review the login change" });
+  assert.equal(asked.status, 201, await asked.clone().text());
+  const thread = (await asked.json()) as { featureId: string; run: { id: string; agentProfileId: string } };
+  assert.equal(thread.run.agentProfileId, reviewer);
+  const [threadCard] = await ctx.db.select().from(features).where(eq(features.id, thread.featureId));
+  assert.equal(threadCard?.projectSessionId, session!.id);
+  assert.match(threadCard!.description, /Review the login change/);
+  await runEnded(thread.run.id);
+  assert.match(await lastPrompt(thread.featureId), /Review closely\./);
+
+  // A new workstream that opens with the command: the chat starts, and the named agent takes the brief as a thread.
+  const bare = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer", agentProfileId: reviewer });
+  assert.equal(bare.status, 400);
+  assert.match(((await bare.json()) as { error: string }).error, /What should Reviewer work on/);
+  const fresh = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer Investigate the slow login", agentProfileId: reviewer });
+  assert.equal(fresh.status, 201, await fresh.clone().text());
+  const freshStart = (await fresh.json()) as { featureId: string; run: { id: string }; thread: { featureId?: string; error?: string } };
+  assert.ok(freshStart.thread.featureId, freshStart.thread.error);
+  const [freshThread] = await ctx.db.select().from(features).where(eq(features.id, freshStart.thread.featureId!));
+  assert.equal(freshThread?.projectSessionId, (await sessionOf(ctx.db, freshStart.featureId))!.id);
+  assert.match(freshThread!.description, /Investigate the slow login/);
+  const [freshChat] = await ctx.db.select().from(features).where(eq(features.id, freshStart.featureId));
+  assert.equal(freshChat?.title, "Investigate the slow login");
+  const [coordinatorRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, freshStart.run.id));
+  assert.equal(coordinatorRun?.prompt, "/agent-reviewer Investigate the slow login", "the chat shows what the person typed");
+  await runEnded(freshStart.run.id);
+
+  // A thread that cannot start takes the new chat with it, so no coordinator is told of a thread that is not there.
+  const absent = await saved("Absent", "fake-review", "Never runs.");
+  await ctx.db.update(agentProfiles).set({ cli: "codex", model: "gpt-5.5" }).where(eq(agentProfiles.id, absent));
+  const chatsBefore = (await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length;
+  const refused = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-absent Look at the login", agentProfileId: absent });
+  assert.equal(refused.status, 409, await refused.clone().text());
+  assert.equal((await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length, chatsBefore);
+
+  // In a session: the named agent answers from then on.
+  const begun = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "Find the login flow" });
+  assert.equal(begun.status, 201, await begun.clone().text());
+  const conversation = (await begun.json()) as { featureId: string; run: { id: string } };
+  await runEnded(conversation.run.id);
+
+  const message = (body: object) => post(`/api/features/${conversation.featureId}/message`, body);
+  assert.equal((await message({ text: "hi", agentProfileId: crypto.randomUUID() })).status, 400);
+
+  // Another model cannot continue the session: a fresh one, with the conversation compacted into it.
+  const moved = await message({ text: "Review what you found", agentProfileId: reviewer });
+  assert.equal(moved.status, 201, await moved.clone().text());
+  const movedRun = ((await moved.json()) as { run: { id: string; agentProfileId: string; cliSessionId: string | null } }).run;
+  assert.equal(movedRun.agentProfileId, reviewer);
+  assert.equal(movedRun.cliSessionId, null);
+  await runEnded(movedRun.id);
+  const movedPrompt = await lastPrompt(conversation.featureId);
+  assert.match(movedPrompt, /Previous conversation on this card, compacted/);
+  assert.match(movedPrompt, /Review closely\./);
+
+  // The same tool and model keep the session, and hear the new agent's instructions.
+  const [after] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, movedRun.id));
+  const kept = await message({ text: "Shorter please", agentProfileId: twin });
+  assert.equal(kept.status, 201, await kept.clone().text());
+  const keptRun = ((await kept.json()) as { run: { id: string; cliSessionId: string | null } }).run;
+  assert.equal(keptRun.cliSessionId, after?.cliSessionId);
+  await runEnded(keptRun.id);
+  assert.match(await lastPrompt(conversation.featureId), /Be terse\./);
+
+  // A later message without a command stays with the agent it was handed to.
+  const next = await message({ text: "And the tests?" });
+  const nextRun = ((await next.json()) as { run: { id: string; agentProfileId: string } }).run;
+  assert.equal(nextRun.agentProfileId, twin);
+  await runEnded(nextRun.id);
 });

@@ -202,14 +202,17 @@ impl Client {
 
     /// Says something to the card's agent: resumes an idle session, or is
     /// delivered to or queued behind a working one.
-    pub fn message_feature(&self, feature_id: &str, text: &str, attachments: &[Attachment]) -> Result<MessageResult> {
+    /// `agent` hands the conversation to that saved agent from this message on.
+    pub fn message_feature(&self, feature_id: &str, text: &str, attachments: &[Attachment], agent: Option<&str>) -> Result<MessageResult> {
         #[derive(Serialize)]
         struct Body<'a> {
             text: &'a str,
             #[serde(skip_serializing_if = "<[_]>::is_empty")]
             attachments: &'a [Attachment],
+            #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
+            agent: Option<&'a str>,
         }
-        self.post(&format!("/api/features/{}/message", encode(feature_id)), Some(&Body { text, attachments }))
+        self.post(&format!("/api/features/{}/message", encode(feature_id)), Some(&Body { text, attachments, agent }))
     }
 
     /// Starts an agent on a card's stage. 409 when the card already has an

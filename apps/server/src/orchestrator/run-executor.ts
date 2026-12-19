@@ -1829,10 +1829,11 @@ async function buildRunCommand(
     resume,
     compacted,
     role: run.role,
-    // A session carried from another stage lacks this stage's instructions.
+    // A session carried from another stage lacks this stage's instructions. A
+    // coordinator's session already has them, whichever model it moved to.
     carried:
-      resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
-        ? await sessionCameFromAnotherStage(ctx.db, subject.run)
+      !coordinator && resume && Boolean(run.prompt) && subject.kind === "pipeline" && run.role === "stage"
+        ? await sessionCameFromElsewhere(ctx.db, subject.run)
         : false,
   });
 
@@ -1898,11 +1899,12 @@ async function buildRunCommand(
 
 /**
  * Whether the session this run resumes was last used on another stage (see
- * sessionToCarry).
+ * sessionToCarry) or by another agent on the same tool and model, so it lacks
+ * this run's instructions.
  */
-async function sessionCameFromAnotherStage(db: AppContext["db"], run: PipelineRun): Promise<boolean> {
+async function sessionCameFromElsewhere(db: AppContext["db"], run: PipelineRun): Promise<boolean> {
   const [previous] = await db
-    .select({ stageId: agentRuns.stageId })
+    .select({ stageId: agentRuns.stageId, agentProfileId: agentRuns.agentProfileId })
     .from(agentRuns)
     .where(
       and(
@@ -1915,7 +1917,7 @@ async function sessionCameFromAnotherStage(db: AppContext["db"], run: PipelineRu
     )
     .orderBy(desc(agentRuns.queuedAt))
     .limit(1);
-  return previous !== undefined && previous.stageId !== run.stageId;
+  return previous !== undefined && (previous.stageId !== run.stageId || previous.agentProfileId !== run.agentProfileId);
 }
 
 /**

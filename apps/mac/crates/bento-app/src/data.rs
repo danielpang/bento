@@ -439,7 +439,7 @@ pub fn send_message(s: &mut State) {
     }
     s.transcript.sending = true;
     s.conn.bus.spawn(move || {
-        let result = c.message_feature(&feature, &text, &files).map_err(err);
+        let result = c.message_feature(&feature, &text, &files, None).map_err(err);
         Msg::Sent { feature, text, result }
     });
 }

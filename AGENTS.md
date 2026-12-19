@@ -791,7 +791,7 @@ stage change (`followUpSource`). A different agent starts fresh on
 purpose: a reviewer on its own profile was given the stage to look
 with its own eyes. A resumed session that came from another stage
 gets the stage's prompt before the person's words (`carried` in
-`agentRunPrompt`, from `sessionCameFromAnotherStage`), because the
+`agentRunPrompt`, from `sessionCameFromElsewhere`), because the
 session knows the card and not the stage.
 
 The hold is as long as the machine is cheap. `liveIdleSeconds` in
@@ -1013,6 +1013,28 @@ its turn is over, because each refresh sees a merge only once. A
 finished session is not closed for good: a message to it reopens it
 and starts the agent on the message, so a thread resolved by its merge
 takes a follow up without a reopen button.
+
+## `/agent-<name>` hands a conversation to a saved agent
+
+In the Mac app's composers, `/agent-<name>` names one of the person's own
+agents (`agent_command.rs`; the name is lowercased, other characters become
+hyphens). In Sessions the message route takes it as `agentProfileId` and
+that agent answers from then on (`switchedFollowUp` in
+`orchestrator/agent-switch.ts`): the CLI session is kept on the same tool when
+the model is the same or the tool resumes onto another model of the same
+provider (`resumesOnModel` in `@bento/core`, mirrored by `resumes_on_model` in
+the Mac app; a chat's coordinator follows the same rule when its model is
+switched), and otherwise the run starts fresh on the compacted conversation,
+which the composer warns about until the person turns the notice off. A held
+agent is released first; one mid turn is refused, never cut off. A chat's
+coordinator keeps its agent: there the message becomes a thread on the named
+agent (`POST /api/projects/:id/chat/threads`, through `startThread` with a
+person as the asker). A new workstream's first message may open with the
+command too: `chat/start` takes `agentProfileId`, starts the thread on the rest
+of the message after its transaction commits, and only then the coordinator's
+turn on the message as typed, so the coordinator is never told of a thread that
+does not exist; a refused thread removes the new chat and answers 409. An agent of another team is refused
+like an unknown one.
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 

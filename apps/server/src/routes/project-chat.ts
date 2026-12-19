@@ -12,6 +12,8 @@ import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
+import { sessionTitle } from "../orchestrator/session-card.js";
 import { listProjectPullRequests, refreshProjectPullRequests } from "../orchestrator/project-pulls.js";
 import {
   DEFAULT_MAX_THREADS,
@@ -23,6 +25,9 @@ import {
   ensureCoordinator,
   listThreads,
   projectUsage,
+  startThread,
+  THREAD_BRIEF_MAX,
+  THREAD_TITLE_MAX,
 } from "../orchestrator/project-chat.js";
 import {
   PROJECT_FILES_MAX,
@@ -74,12 +79,26 @@ const upload = z.object({
     .refine((data) => data.length % 4 === 0 && Buffer.byteLength(data, "base64") <= PROJECT_FILE_MAX_BYTES, "A file is at most 5 MB"),
 });
 
+const personThread = z.object({
+  session: z.string().uuid(),
+  agentProfileId: z.string().uuid(),
+  prompt: z.string().trim().min(1).max(THREAD_BRIEF_MAX),
+  attachments: messageAttachments.optional(),
+});
+
 const start = z.object({
   prompt: z.string().trim().min(1).max(20000),
   cli: agentCli.optional(),
   model: z.string().trim().min(1).max(200).optional(),
   attachments: messageAttachments.optional(),
+  /** The first message opened with `/agent-<name>`: that agent takes it as a thread. */
+  agentProfileId: z.string().uuid().optional(),
 });
+
+/** What follows `/agent-<name>` in a first message, the thread's brief. */
+export function briefAfterCommand(prompt: string): string {
+  return prompt.replace(/^\/agent-\S*\s*/, "").trim();
+}
 
 /**
  * The project chat for the consoles: its settings, its threads, and the
@@ -150,6 +169,42 @@ export function projectChatRoutes(ctx: AppContext) {
   };
 
   return new Hono()
+    /**
+     * `/agent-<name>` in a chat: the message becomes a new thread on that
+     * agent, and the coordinator hears of it like any other thread.
+     */
+    .post("/:id/chat/threads", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", personThread), async (c) => {
+      const projectId = c.req.param("id");
+      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      const body = c.req.valid("json");
+      if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
+      const tx = db(c, ctx);
+      const [session] = await tx
+        .select()
+        .from(projectSessions)
+        .where(and(eq(projectSessions.id, body.session), eq(projectSessions.projectId, projectId)))
+        .limit(1);
+      if (!session) return c.json({ error: "not found" }, 404);
+      const profile = await ownedProfile(tx, actor(c), body.agentProfileId);
+      if (!profile) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      const coordinator = await ensureCoordinator(tx, projectId);
+      const person = actor(c);
+      // After commit: startThread writes on its own connection.
+      respondAfterCommit(c, async () => {
+        const started = await startThread(ctx, {
+          coordinator,
+          session,
+          person,
+          profileId: profile.id,
+          attachments: body.attachments,
+          title: sessionTitle(body.prompt).slice(0, THREAD_TITLE_MAX),
+          brief: body.prompt,
+        });
+        if (!started.ok) return c.json({ error: started.reason.charAt(0).toUpperCase() + started.reason.slice(1) }, 409);
+        return c.json({ featureId: started.feature.id, run: started.run }, 201);
+      });
+      return c.json({ error: "The thread could not be started; try once more." }, 500);
+    })
     .get("/:id/chat", async (c) => {
       const projectId = c.req.param("id");
       if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
@@ -283,6 +338,14 @@ export function projectChatRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
       if (!(await projectHasRepositories(tx, projectId))) return c.json({ error: NO_REPOSITORIES }, 409);
+      const named = body.agentProfileId ? await ownedProfile(tx, actor(c), body.agentProfileId) : null;
+      if (body.agentProfileId && named?.organizationId !== project.organizationId) {
+        return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      }
+      const brief = named ? briefAfterCommand(body.prompt) : null;
+      if (named && !brief && !body.attachments?.length) {
+        return c.json({ error: `What should ${named.name} work on? Write it after the command.`, code: "NO_BRIEF" }, 400);
+      }
 
       const coordinator = await ensureCoordinator(tx, projectId);
       let profileId = coordinator.coordinatorProfileId;
@@ -314,7 +377,7 @@ export function projectChatRoutes(ctx: AppContext) {
           id: featureId,
           projectId,
           pipelineId: pipeline.id,
-          title: chatTitle(body.prompt),
+          title: chatTitle(brief || body.prompt),
           description: "",
           standalone: true,
           kind: "coordinator",
@@ -327,16 +390,56 @@ export function projectChatRoutes(ctx: AppContext) {
       if (!session) return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       await tx.update(projectCoordinators).set({ coordinatorProfileId: profileId, updatedAt: new Date() }).where(eq(projectCoordinators.id, coordinator.id));
 
-      const run = await startRunIfIdle(tx, {
-        type: "pipeline" as const,
-        featureId: feature.id,
-        stageId: firstStage.id,
-        agentProfileId: profileId,
-        prompt: body.prompt,
-        cliSessionId: null,
-        executor,
-        startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
+      const coordinatorRun = (into: typeof tx, defer: (task: () => void) => void) =>
+        startRunIfIdle(into, {
+          type: "pipeline" as const,
+          featureId: feature.id,
+          stageId: firstStage.id,
+          agentProfileId: profileId,
+          prompt: body.prompt,
+          cliSessionId: null,
+          executor,
+          startedBy: actor(c),
+        }, ctx.entitlements, ctx.analytics, defer, ctx.env.BENTO_MODE);
+
+      if (named) {
+        /*
+         * The thread first, after commit (startThread writes on its own
+         * connection), so the coordinator is only told of a thread that exists.
+         * A refused thread takes the new chat with it and the composer keeps the text.
+         */
+        const person = actor(c);
+        respondAfterCommit(c, async () => {
+          const thread = await startThread(ctx, {
+            coordinator,
+            session,
+            person,
+            profileId: named.id,
+            attachments: body.attachments,
+            title: sessionTitle(brief || named.name).slice(0, THREAD_TITLE_MAX),
+            brief: brief || "Read the attached files and do what they ask.",
+          });
+          const drop = () => ctx.db.delete(features).where(eq(features.id, feature.id));
+          if (!thread.ok) {
+            await drop();
+            return c.json({ error: thread.reason.charAt(0).toUpperCase() + thread.reason.slice(1) }, 409);
+          }
+          const later: (() => void)[] = [];
+          const run = await ctx.db.transaction((t) => coordinatorRun(t as typeof tx, (task) => later.push(task)));
+          if (run === "busy" || run === "gone" || "outOfCompute" in run) {
+            // The thread stands on its own; only the chat that would have watched it is gone.
+            await drop();
+            if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
+            return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
+          }
+          for (const task of later) task();
+          if (executor === "server") await enqueueRun(ctx, run.id);
+          return c.json({ featureId: feature.id, sessionId: session.id, run, thread: { featureId: thread.feature.id } }, 201);
+        });
+        return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
+      }
+
+      const run = await coordinatorRun(tx, (task) => deferAfterCommit(c, async () => task()));
       if (run === "busy" || run === "gone" || "outOfCompute" in run) {
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);

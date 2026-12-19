@@ -237,6 +237,21 @@ pub struct NewChat {
     pub model: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::Attachment>,
+    /// The message opened with `/agent-<name>`: that agent takes it as a thread.
+    #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
+    pub agent_profile_id: Option<String>,
+}
+
+/// The body of `POST /api/projects/:id/chat/threads`: `/agent-<name>` in a chat.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewChatThread {
+    /// The chat the thread belongs to.
+    pub session: String,
+    pub agent_profile_id: String,
+    pub prompt: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::Attachment>,
 }
 
 impl Client {
@@ -285,6 +300,11 @@ impl Client {
     /// The chat's first message, which makes the coordinator's conversation.
     pub fn start_project_chat(&self, project_id: &str, input: &NewChat) -> Result<StartedSession> {
         self.post(&format!("/api/projects/{}/chat/start", encode(project_id)), Some(input))
+    }
+
+    /// Starts a thread on the named agent in a chat, with the message as its brief.
+    pub fn start_chat_thread(&self, project_id: &str, input: &NewChatThread) -> Result<StartedSession> {
+        self.post(&format!("/api/projects/{}/chat/threads", encode(project_id)), Some(input))
     }
 }
 
