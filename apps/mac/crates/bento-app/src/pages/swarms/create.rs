@@ -107,7 +107,13 @@ pub fn submit(s: &mut State) {
         time_limit_min: time_limit,
     };
     form.error = None;
-    form.busy = s.conn.spawn(move |c| Msg::Created(c.create_swarm(&input).map(|sw| sw.id).map_err(data::err)));
+    form.busy = s.conn.spawn(move |c| {
+        let result = c.create_swarm(&input).map(|sw| sw.id).map_err(data::err);
+        if result.is_ok() {
+            crate::telemetry::capture("swarm_created", serde_json::json!({ "max_workers": input.max_workers, "budget": input.budget_usd.is_some(), "time_limit": input.time_limit_min.is_some() }));
+        }
+        Msg::Created(result)
+    });
 }
 
 pub fn created(s: &mut State, result: Result<String, String>) {

@@ -21,6 +21,7 @@ mod sidecar;
 mod sparkle;
 mod state;
 mod suggestions;
+mod telemetry;
 mod theme;
 mod updates;
 
@@ -84,6 +85,7 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
     let suggested = suggestions::poll(s, t, tx);
+    telemetry::poll(s, tx);
     badge(pages::project::waiting_on_person(s));
     changed || aged || uncopied || paged || carded || updated || onboarded || suggested
 }
@@ -247,6 +249,7 @@ fn starts_server() -> bool {
 }
 
 fn main() {
+    telemetry::load();
     let mut instance = None;
     if starts_server() {
         match instance::claim(&data::data_dir()) {
@@ -261,6 +264,7 @@ fn main() {
             }
         }
         shell_env::warm();
+        telemetry::start();
     }
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let mut app = rune::App::new(AppSpec {

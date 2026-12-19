@@ -505,6 +505,10 @@ pub fn start(s: &mut State) {
     }
     c.busy = true;
     c.error = None;
+    let event = if chat { "workstream_started" } else { "session_started" };
+    let mut props = crate::telemetry::agent(&input.cli, &input.model);
+    props["agent_command"] = input.agent_profile_id.is_some().into();
+    props["files"] = input.attachments.len().into();
     let started = s.conn.spawn(move |client| {
         let result = if chat {
             let NewSession { prompt, cli, model, attachments, agent_profile_id, .. } = input;
@@ -512,6 +516,9 @@ pub fn start(s: &mut State) {
         } else {
             client.start_session(&project, &input)
         };
+        if result.is_ok() {
+            crate::telemetry::capture(event, props);
+        }
         Msg::Started(result.map_err(err), agent)
     });
     if !started
@@ -537,6 +544,7 @@ pub fn send(s: &mut State) {
         crate::agent_command::Named::Agent(p, rest) => (Some((p.id.clone(), p.name.clone())), rest.to_owned()),
         _ => (None, typed.clone()),
     };
+    let named_agent = agent.as_ref().and_then(|(id, _)| profiles.iter().find(|p| &p.id == id)).map(|p| crate::telemetry::agent(&p.cli, &p.model));
     let thread = agent.is_some() && s.screen == Screen::Project;
     let session = crate::pages::project::shown(&s.chat).map(|c| c.id.clone());
     let project = s.project.clone();
@@ -548,7 +556,11 @@ pub fn send(s: &mut State) {
     let spawned = match (agent, thread, session, project) {
         (Some((id, name)), true, Some(session), Some(project)) => s.conn.spawn(move |c| {
             let input = bento_client::NewChatThread { session, agent_profile_id: id, prompt: text, attachments: files };
-            Msg::ThreadStarted { result: c.start_chat_thread(&project, &input).map_err(err), feature, typed, agent: name }
+            let result = c.start_chat_thread(&project, &input).map_err(err);
+            if result.is_ok() {
+                crate::telemetry::capture("thread_started", named_agent.unwrap_or_default());
+            }
+            Msg::ThreadStarted { result, feature, typed, agent: name }
         }),
         (Some(_), true, ..) => {
             page!(s).open.as_mut().expect("a session is open").problem = Some("This workstream is still starting. Send it again in a moment.".into());

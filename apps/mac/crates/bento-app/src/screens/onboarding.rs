@@ -720,7 +720,33 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
     if on {
         p = p.child(row().child(Button::new("Open it on the board").on_press(reopen).build(k).key("account-onboarding-open")));
     }
-    col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p)
+    col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p).child(usage_analytics(t, k))
+}
+
+/// Settings, Account: the opt out for anonymous usage analytics.
+fn usage_analytics(t: &Tokens, k: &Kit) -> El {
+    let on = crate::telemetry::enabled();
+    settings::panel("account-analytics", t)
+        .child(settings::title_row("Usage analytics", None, t))
+        .child(settings::note(
+            "Bento counts the sessions, workstreams, cards and swarms you start, and which agent tools and models run them, to learn what to improve. It never sends prompts, code, titles, file or repository names, or anything that names you.",
+            t,
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(label("Share anonymous usage analytics", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+                .child(
+                    Switch::new(on)
+                        .label("Share anonymous usage analytics")
+                        .hide_label()
+                        .on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on))
+                        .build(k)
+                        .key("account-analytics-switch"),
+                ),
+        )
 }
 
 fn ready(s: &mut State) {

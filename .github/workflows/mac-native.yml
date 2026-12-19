@@ -96,6 +96,9 @@ jobs:
       - name: Build the app
         env:
           BENTO_RELEASE_TAG: ${{ inputs.tag }}
+          # The PostHog project token for usage analytics (a public phc_ key). Unset, the app sends nothing.
+          BENTO_POSTHOG_KEY: ${{ vars.BENTO_MAC_POSTHOG_KEY }}
+          BENTO_POSTHOG_HOST: ${{ vars.BENTO_MAC_POSTHOG_HOST }}
         run: |
           # The cache restores target/, which can hold another version's installers.
           rm -rf apps/mac/target/bundle

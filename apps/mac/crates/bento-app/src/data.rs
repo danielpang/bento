@@ -38,6 +38,7 @@ pub enum Msg {
     Onboarding(crate::screens::onboarding::Msg),
     Feedback(crate::screens::feedback::Msg),
     Media(crate::media::Msg),
+    UsageSummary { until: i64, result: Result<bento_client::UsageSummary, String> },
     Backdrop(crate::backdrop::Msg),
     Restarted(u64),
 }
@@ -458,7 +459,11 @@ pub fn create_card(s: &mut State) {
         if !description.is_empty() {
             input = input.description(description);
         }
-        Msg::Created(c.create_feature(&input).map_err(err))
+        let result = c.create_feature(&input).map_err(err);
+        if result.is_ok() {
+            crate::telemetry::capture("card_created", serde_json::json!({ "started": false }));
+        }
+        Msg::Created(result)
     });
 }
 
@@ -529,6 +534,7 @@ fn apply(s: &mut State, m: Msg) {
                 select_project(s, &id);
             }
             crate::screens::onboarding::load_flag(s);
+            crate::telemetry::summarize_if_due(s);
         }
         Msg::ProjectCreated(result) => {
             s.creating_project = false;
@@ -700,6 +706,7 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
+        Msg::UsageSummary { until, result } => crate::telemetry::summarized(until, result),
         Msg::Backdrop(m) => crate::backdrop::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
