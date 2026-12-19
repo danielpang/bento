@@ -1,7 +1,7 @@
 //! The sidebar: the project, the screens, and the two live lists.
 
 use rune::{El, Icon, Tx, col, el, icon, row, spacer};
-use rune_kit::{IconButtonVariant, Kit};
+use rune_kit::Kit;
 use rune_kit::shell::{Sidebar, SidebarRow};
 
 use crate::data;
@@ -47,16 +47,17 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_select(|s: &mut State, _: &mut Tx| s.picking_project = !s.picking_project)
         .build(k)
         .key("project");
-    let add = icons::button(&icons::PLUS, "New project")
-        .variant(IconButtonVariant::GhostMuted)
-        .disabled(s.creating_project)
-        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+    let open: Option<fn(&mut State, &mut Tx)> = if s.creating_project {
+        None
+    } else {
+        Some(|s, tx| {
             s.picking_project = false;
             data::choose_folder(tx);
         })
-        .build(k)
+    };
+    let add = icons::key(&icons::PLUS, "New project", metal::KEY, t, open)
         .key("project-add");
-    sb = sb.header(row().key("project-header").w_full().gap(2.0).center_y().child(picker.grow(1.0).shrink()).child(add));
+    sb = sb.header(row().key("project-header").w_full().gap(6.0).center_y().child(picker.grow(1.0).shrink()).child(add));
     if s.picking_project {
         for p in &s.projects {
             let id = p.id.clone();
