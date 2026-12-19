@@ -353,7 +353,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
                 .child(
                     Button::new(format!("Open {name} sign in"))
                         .variant(ButtonVariant::Neutral)
-                        .on_press_tx(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
+                        .on_press(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
                         .build(k)
                         .key("subscription-open"),
                 )
@@ -471,7 +471,7 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
                     Button::new(if saved.is_some() { "Replace" } else { "Save" })
                         .variant(ButtonVariant::Neutral)
                         .disabled(busy || edit.text.trim().is_empty())
-                        .on_press_tx(|s: &mut State, _: &mut Tx| save(s, TOKEN))
+                        .on_press(|s: &mut State, _: &mut Tx| save(s, TOKEN))
                         .build(k)
                         .key("token-save"),
                 ),
@@ -526,7 +526,7 @@ fn machine(s: &State, m: &MachineSettings, t: &Tokens, k: &Kit) -> El {
                 .rolling("machine-share-label")
                 .variant(ButtonVariant::Neutral)
                 .disabled(busy || m.pinned_by_env)
-                .on_press_tx(toggle)
+                .on_press(toggle)
                 .build(k)
                 .key("machine-share"),
         );
@@ -573,7 +573,7 @@ mod tests {
 fn device_code(code: &str, t: &Tokens, k: &Kit) -> El {
     let copied = code.to_owned();
     let copy = icons::button(&icons::COPY, "Copy the code")
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copied.clone());
             s.toast("Copied the code.");
         })

@@ -606,7 +606,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.confirm = None).build(k).key("confirm-cancel"))
         .child(
             if c.danger {
-                Button::new(c.label).variant(ButtonVariant::Danger).disabled(busy).on_press_tx(go).build(k)
+                Button::new(c.label).variant(ButtonVariant::Danger).disabled(busy).on_press(go).build(k)
             } else {
                 crate::screens::parts::primary(c.label, t, !busy, go)
             }

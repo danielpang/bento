@@ -47,7 +47,7 @@ pub(crate) fn artifact_row(a: &RunArtifact, t: &Tokens, on_press: impl Fn(&mut S
         .role("button")
         .label(base_name(&a.path).to_owned())
         .focusable(true).pressable(t)
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .child(row().w(KIND_W).h(20.0).radius(10.0).center().border(1.0, t.line).child(label(kind_words(&a.kind), 10.5, 500.0, t.dim)))
         .child(label(base_name(&a.path).to_owned(), 12.5, 450.0, t.text).truncate().grow(1.0).shrink())
         // Every file of a session comes from the session, so naming it says nothing.

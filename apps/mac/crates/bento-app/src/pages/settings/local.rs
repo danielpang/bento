@@ -229,12 +229,12 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let action = if changed {
         key("Restart", metal::KEY, t, (!busy).then_some(restart)).key("local-restart")
     } else {
-        Button::new("Restart Bento").variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(restart).build(k).key("local-restart")
+        Button::new("Restart Bento").variant(ButtonVariant::Neutral).disabled(busy).on_press(restart).build(k).key("local-restart")
     };
     let mut bar = row().w_full().gap(12.0).center_y().child(note("Local Bento is running. Changing these settings restarts it.", t).shrink()).child(spacer());
     if changed {
         let discard = |s: &mut State, _: &mut Tx| s.settings.local.draft = s.settings.local.running;
-        bar = bar.child(Button::new("Discard").variant(ButtonVariant::Ghost).disabled(busy).on_press_tx(discard).build(k).key("local-discard"));
+        bar = bar.child(Button::new("Discard").variant(ButtonVariant::Ghost).disabled(busy).on_press(discard).build(k).key("local-discard"));
     }
     let mut foot = col().w_full().gap(8.0).child(bar.child(action));
     if let Some(e) = &l.error {

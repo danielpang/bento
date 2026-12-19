@@ -48,13 +48,13 @@ pub fn key(name: &str, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx)
         .child(face(metal::KEY, 0.0, 9.0))
         .child(label(name.to_owned(), 13.0, 600.0, t.on_brand));
     match on_press {
-        Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
+        Some(f) => k.focusable(true).press_scale(0.97).on_press(f),
         None => k.opacity(0.45),
     }
 }
 
 pub fn icon_button(glyph: &'static rune::Icon, name: &str, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    icons::button(glyph, name).variant(IconButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
+    icons::button(glyph, name).variant(IconButtonVariant::Neutral).disabled(busy).on_press(f).build(k)
 }
 
 pub fn act(a: Act, task: Option<&str>) -> impl Fn(&mut State, &mut Tx) + 'static {
@@ -108,7 +108,7 @@ fn failed(key: &str, e: &str, t: &Tokens, k: &Kit, retry: impl Fn(&mut State, &m
         .center()
         .gap(12.0)
         .child(label(e.to_owned(), 13.0, 450.0, t.failed).wrap().align(Align::Center).max_w(440.0).selectable(true))
-        .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press_tx(retry).build(k).key("retry"))
+        .child(rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press(retry).build(k).key("retry"))
 }
 
 fn list(s: &State, t: &Tokens, k: &Kit) -> El {

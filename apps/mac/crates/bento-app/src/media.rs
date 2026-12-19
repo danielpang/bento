@@ -131,7 +131,7 @@ pub fn glyph(mime: &str) -> &'static rune::Icon {
 }
 
 /// A file as a chip: its glyph and name, then whatever the caller adds (a size, a remove key).
-pub fn chip(key: impl Into<String>, mime: &str, name: &str, t: &Tokens) -> El {
+pub fn chip(key: impl rune::IntoMemoKey, mime: &str, name: &str, t: &Tokens) -> El {
     row()
         .key(key)
         .h(30.0)

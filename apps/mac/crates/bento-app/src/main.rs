@@ -248,6 +248,12 @@ fn starts_server() -> bool {
     !attached && (!rune::is_headless() || std::env::args().any(|a| a == "--realtime"))
 }
 
+fn transparent_window() -> rune::WindowOptions {
+    let mut options = rune::WindowOptions::default();
+    options.transparent = true;
+    options
+}
+
 fn main() {
     telemetry::load();
     let mut instance = None;
@@ -307,7 +313,7 @@ fn main() {
         .standard_menus()
         .chrome(chrome)
         // Transparent from the start, so Liquid Glass can be turned on without reopening the window.
-        .window_options(rune::WindowOptions { transparent: true, ..Default::default() })
+        .window_options(transparent_window())
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
         // The server starts after the first frame, so the window shows at once.

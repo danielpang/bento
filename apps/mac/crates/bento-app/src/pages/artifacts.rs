@@ -435,7 +435,7 @@ fn centered(key_: &str, children: Vec<El>) -> El {
 }
 
 fn button(name: impl Into<String>, k: &Kit, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(name).variant(ButtonVariant::Neutral).on_press_tx(f).build(k)
+    Button::new(name).variant(ButtonVariant::Neutral).on_press(f).build(k)
 }
 
 fn retry_button(k: &Kit, f: impl Fn(&mut State) + 'static) -> El {
@@ -683,7 +683,7 @@ pub(crate) fn open_button(a: &RunArtifact, client: Option<&Client>, k: &Kit) -> 
     let c = client.filter(|_| a.kind != "html")?;
     let url = if fetches(a).is_some() { c.artifact_console_url(&a.id) } else { c.artifact_content_url(&a.id) };
     let (glyph, name) = if fetches(a).is_some() { (&icons::OPEN, "Open in browser") } else { (&icons::DOWNLOAD, "Download") };
-    Some(icons::button(glyph, name).variant(IconButtonVariant::Neutral).on_press_tx(open_in_browser(url)).build(k).key("artifact-open"))
+    Some(icons::button(glyph, name).variant(IconButtonVariant::Neutral).on_press(open_in_browser(url)).build(k).key("artifact-open"))
 }
 
 /// One artifact read in place. HTML, SVG and other files are never fetched or drawn here.

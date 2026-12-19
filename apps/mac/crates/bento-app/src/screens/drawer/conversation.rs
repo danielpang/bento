@@ -227,7 +227,7 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     if s.review.of(card).is_some_and(|r| r.scrolled_up) {
         let jump = icons::button(&icons::DOWN, "Jump to latest")
             .variant(IconButtonVariant::Neutral)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            .on_press(|s: &mut State, tx: &mut Tx| {
                 s.review.scrolled_up = false;
                 tx.scroll_to_bottom("transcript-scroll");
             })

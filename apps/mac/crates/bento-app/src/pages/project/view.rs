@@ -514,7 +514,7 @@ fn pull_row(pr: &ProjectPull, p: &super::PageState, now: i64, t: &Tokens, k: &Ki
     tools = tools.child(
         icons::button(&icons::OPEN, "Open on GitHub")
             .control_size(ControlSize::Small)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 if let Err(e) = tx.open_url(&url) {
                     s.toast(e.to_string());
                 }
@@ -927,7 +927,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
     let add_files = icons::button(&icons::PLUS, "Add files")
         .control_size(ControlSize::Small)
         .disabled(s.chat.files_busy)
-        .on_press_tx(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx))
+        .on_press(|s: &mut State, tx: &mut Tx| super::choose_files(s, tx))
         .build(k)
         .key("chat-add-files");
     let brief = section(

@@ -546,7 +546,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(label(current.body, 13.0, 400.0, t.dim).wrap());
     if let Some((name, press)) = current.action {
         // Once the step is done its action is an ordinary button; until then it is the key.
-        let action = if current.done == Done::Yes { Button::new(name).on_press_tx(press).build(k) } else { key(name, metal::KEY, t, Some(press)) };
+        let action = if current.done == Done::Yes { Button::new(name).on_press(press).build(k) } else { key(name, metal::KEY, t, Some(press)) };
         body = body.child(row().child(action.key("onboarding-action")));
     }
     if current.step == Step::Providers {
@@ -682,7 +682,7 @@ pub fn intro(s: &State, t: &Tokens, k: &Kit) -> El {
     let skip: Option<Press> = (!started && !busy).then_some(|s, _| request_close_from(s, false, true));
     let skip_button = Button::new(if busy { "Saving..." } else { "Skip setup, use defaults" }).disabled(skip.is_none());
     let skip_button = match skip {
-        Some(f) => skip_button.on_press_tx(f),
+        Some(f) => skip_button.on_press(f),
         None => skip_button,
     };
     col()

@@ -16,7 +16,6 @@ rune-fx = { workspace = true }
 rune-notify = { workspace = true }
 libc = "0.2"
 serde_json = "1"
-wgpu = { workspace = true }
 
 # Sparkle, loaded at run time from Contents/Frameworks (src/sparkle.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

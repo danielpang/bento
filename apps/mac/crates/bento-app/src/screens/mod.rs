@@ -118,7 +118,7 @@ fn update_details(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
         .label("Close update details")
-        .on_press_tx(|s: &mut State, tx| {
+        .on_press(|s: &mut State, tx: &mut Tx| {
             s.updates.close_details();
             tx.focus("update-indicator", true);
         })

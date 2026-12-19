@@ -599,7 +599,7 @@ fn waiting(w: &Waiting, t: &Tokens, k: &Kit) -> El {
                 .child(
                     Button::new("Open the sign in page again")
                         .variant(ButtonVariant::Neutral)
-                        .on_press_tx(move |s: &mut State, tx: &mut Tx| open_sign_in(s, tx, &url))
+                        .on_press(move |s: &mut State, tx: &mut Tx| open_sign_in(s, tx, &url))
                         .build(k)
                         .key("mcp-waiting-open"),
                 )
@@ -648,7 +648,7 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 label("public MCP registry", 12.0, 500.0, t.dim)
                     .role("link")
                     .focusable(true)
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                    .on_press(|s: &mut State, tx: &mut Tx| {
                         if let Err(e) = tx.open_url(REGISTRY) {
                             s.toast(e.to_string());
                         }

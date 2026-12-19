@@ -17,7 +17,7 @@ pub fn starting(message: &str, t: &Tokens, k: &Kit) -> El {
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(|s: &mut State, _: &mut Tx| data::cancel_boot(s))
+                .on_press(|s: &mut State, _: &mut Tx| data::cancel_boot(s))
                 .build(k)
                 .key("boot-cancel"),
         )
@@ -32,7 +32,7 @@ pub fn failed(message: &str, t: &Tokens, k: &Kit) -> El {
         .child(
             Button::new("Try again")
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(|s: &mut State, _: &mut Tx| data::boot(s))
+                .on_press(|s: &mut State, _: &mut Tx| data::boot(s))
                 .build(k)
                 .key("boot-retry"),
         )
