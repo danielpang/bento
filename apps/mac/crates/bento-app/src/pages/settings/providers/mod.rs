@@ -507,7 +507,7 @@ fn key_field(s: &State, provider: &CustomProvider, t: &Tokens, k: &Kit) -> El {
                 Button::new(if saved { "Replace" } else { "Save" })
                     .variant(ButtonVariant::Neutral)
                     .disabled(!ready)
-                    .on_press_tx(move |s: &mut State, _: &mut Tx| save_key(s, &bid))
+                    .on_press(move |s: &mut State, _: &mut Tx| save_key(s, &bid))
                     .build(k)
                     .key(format!("custom-provider-key-save-{id}")),
             ),

@@ -41,14 +41,23 @@ fn shown(s: &State, screen: Screen) -> bool {
 pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     let mut sb = Sidebar::new().label("Bento").inset(0.0).row_gap(2.0);
     let current = s.project_name().unwrap_or("Bento").to_owned();
-    sb = sb.header(
-        SidebarRow::new(current)
-            .height(34.0)
-            .trailing(icons::chevron(true, 11.0, t.faint).rotate(if s.picking_project { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }))
-            .on_select(|s: &mut State, _: &mut Tx| s.picking_project = !s.picking_project)
-            .build(k)
-            .key("project"),
-    );
+    let picker = SidebarRow::new(current)
+        .height(34.0)
+        .trailing(icons::chevron(true, 11.0, t.faint).rotate(if s.picking_project { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }))
+        .on_select(|s: &mut State, _: &mut Tx| s.picking_project = !s.picking_project)
+        .build(k)
+        .key("project");
+    let open: Option<fn(&mut State, &mut Tx)> = if s.creating_project {
+        None
+    } else {
+        Some(|s, tx| {
+            s.picking_project = false;
+            data::choose_folder(tx);
+        })
+    };
+    let add = icons::small_key(&icons::PLUS, "New project", metal::KEY, t, open)
+        .key("project-add");
+    sb = sb.header(row().key("project-header").w_full().gap(6.0).center_y().child(picker.grow(1.0).shrink()).child(add));
     if s.picking_project {
         for p in &s.projects {
             let id = p.id.clone();
@@ -62,17 +71,6 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
                     .key(format!("project-{}", p.id)),
             );
         }
-        sb = sb.header(
-            SidebarRow::new("New project")
-                .depth(1)
-                .height(30.0)
-                .on_select(|s: &mut State, tx: &mut Tx| {
-                    s.picking_project = false;
-                    data::choose_folder(tx);
-                })
-                .build(k)
-                .key("project-new"),
-        );
     }
     for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
         sb = sb.header(

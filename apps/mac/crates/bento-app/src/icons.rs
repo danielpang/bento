@@ -71,17 +71,26 @@ glyph!(SETTINGS, "bento-settings", r#"<g stroke="currentColor" stroke-width="1.6
 /// A view's one primary action as an icon on the metal key. `name` is for
 /// VoiceOver and the tooltip. `None` draws it disabled.
 pub fn key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
+    sized_key(glyph, name, material, t, on_press, (40.0, 30.0, 9.0, 16.0))
+}
+
+/// The same key at a sidebar row's scale.
+pub fn small_key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>) -> El {
+    sized_key(glyph, name, material, t, on_press, (30.0, 24.0, 7.0, 13.0))
+}
+
+fn sized_key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_press: Option<impl Fn(&mut State, &mut Tx) + 'static>, (w, h, radius, glyph_size): (f32, f32, f32, f32)) -> El {
     let k = row()
-        .size(40.0, 30.0)
-        .radius(9.0)
+        .size(w, h)
+        .radius(radius)
         .center()
         .role("button")
         .label(name)
         .help(name)
-        .child(face(material, 0.0, 9.0))
-        .child(icon(glyph, 16.0).color(t.on_key(material)));
+        .child(face(material, 0.0, radius))
+        .child(icon(glyph, glyph_size).color(t.on_key(material)));
     match on_press {
-        Some(f) => k.focusable(true).press_scale(0.97).on_press_tx(f),
+        Some(f) => k.focusable(true).press_scale(0.97).on_press(f),
         // Dimmed for the eye, and disabled for VoiceOver, which opacity alone does not reach.
         None => k.opacity(0.45).disabled(true),
     }

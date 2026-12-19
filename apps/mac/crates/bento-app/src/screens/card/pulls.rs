@@ -173,7 +173,7 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
         let open = Button::new(format!("#{number}"))
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{number} in {} on GitHub", r.name))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 if let Err(e) = tx.open_url(&url) {
                     s.toast(e.to_string());
                 }

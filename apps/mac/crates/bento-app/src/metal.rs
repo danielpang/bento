@@ -116,7 +116,7 @@ fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)
 
 struct Cache {
     device_key: DeviceKey,
-    format: wgpu::TextureFormat,
+    format: rune::gpu::TextureFormat,
     fx: FxRenderer,
 }
 
@@ -167,7 +167,7 @@ impl Compositor<State> for Metal {
         if self.cache.as_ref().is_none_or(|c| c.device_key != device_key || c.format != f.format) {
             self.cache = None;
             let mut fx = FxRenderer::new(device, f.format, FxOptions { dither: true });
-            fx.add_format(device, wgpu::TextureFormat::Rgba16Float);
+            fx.add_format(device, rune::gpu::TextureFormat::Rgba16Float);
             self.cache = Some(Cache { device_key, format: f.format, fx });
         }
         let fx = &mut self.cache.as_mut().unwrap().fx;

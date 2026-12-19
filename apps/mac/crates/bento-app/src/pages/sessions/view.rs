@@ -505,7 +505,7 @@ fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, lay
             .variant(IconButtonVariant::Neutral)
             .disabled(o.busy || does == StopDoes::None)
             .help(help)
-            .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
+            .on_press(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
             .build(k)
             .size(40.0, 30.0)
             .radius(9.0)
@@ -743,7 +743,7 @@ fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<E
         let open = Button::new(format!("#{}", pr.number))
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{} in {} on GitHub", pr.number, pr.name))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 if let Err(e) = tx.open_url(&url) {
                     s.toast(e.to_string());
                 }

@@ -16,7 +16,7 @@ use crate::state::State;
 use crate::theme::{Tokens, label};
 
 fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(f).build(k)
+    Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press(f).build(k)
 }
 
 fn action(id: &str, a: Action) -> impl Fn(&mut State, &mut Tx) + 'static {
@@ -54,7 +54,7 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
     let no_repos = s.card.no_repositories();
     match &lane.kind {
         LaneKind::Backlog => {
-            let mut b = Button::new("Start pipeline").variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press_tx(action(&c.id, Action::Advance));
+            let mut b = Button::new("Start pipeline").variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press(action(&c.id, Action::Advance));
             if no_repos {
                 b = b.help(pulls::REPOSITORY_SETUP_MESSAGE);
             }
@@ -85,7 +85,7 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
     if !active
         && let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone())
     {
-        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press_tx(action(&c.id, Action::Run { profile: profile.clone() }));
+        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press(action(&c.id, Action::Run { profile: profile.clone() }));
         if no_repos {
             run = run.help(pulls::REPOSITORY_SETUP_MESSAGE);
         }
@@ -106,7 +106,7 @@ pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) ->
         icon_row = icon_row.child(stop_button(s, k));
     }
     if let LaneKind::Stage(_) = lane.kind {
-        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press_tx(action(&c.id, Action::Back)).build(k).key("back"));
+        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press(action(&c.id, Action::Back)).build(k).key("back"));
     }
     let mut items = moved;
     items.extend(more_actions(s, c, lane));
@@ -121,7 +121,7 @@ fn stop_button(s: &State, k: &Kit) -> El {
         .variant(IconButtonVariant::Neutral)
         .disabled(s.busy || s.card.stopping || does == StopDoes::None)
         .help(stop_help(does, &s.card.turn))
-        .on_press_tx(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
+        .on_press(|s: &mut State, tx: &mut Tx| super::stop(s, tx.clock()))
         .build(k)
         .key("stop")
 }

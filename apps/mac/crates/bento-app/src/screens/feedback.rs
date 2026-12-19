@@ -238,7 +238,7 @@ fn done(sent: &FeedbackSent, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             .padding(16.0)
             .gap(8.0)
             .justify_end()
-            .child(Button::new(open_name).icon(&icons::OPEN).variant(ButtonVariant::Ghost).on_press_tx(open).build(k).key("feedback-open"))
+            .child(Button::new(open_name).icon(&icons::OPEN).variant(ButtonVariant::Ghost).on_press(open).build(k).key("feedback-open"))
             .child(primary("Done", t, true, tx(finished)).key("feedback-done"))
     } else {
         row()

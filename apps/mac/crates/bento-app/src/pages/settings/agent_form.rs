@@ -499,7 +499,7 @@ pub(crate) fn missing_tool_note(s: &State, cli: &str, key: &str, says: impl Fn(&
         c = c.child(row().child(
             Button::new("installation guide")
                 .variant(ButtonVariant::Ghost)
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                .on_press(move |s: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(&url) {
                         s.toast(e.to_string());
                     }

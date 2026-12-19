@@ -82,7 +82,7 @@ fn actions(text: &str, said: Said, top: f32, key: &str, s: &State, t: &Tokens, k
     let what = key.to_owned();
     let copy = icons::button(if copied { &icons::CHECK } else { &icons::COPY }, if copied { "Copied" } else { "Copy message" })
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(words.clone());
             s.copied = Some((what.clone(), None));
         })

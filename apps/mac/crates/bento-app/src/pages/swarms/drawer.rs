@@ -369,7 +369,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         bar = bar.child(key(name, t, (!busy).then(|| press(*a, &task.id, ctl.unmerged))).key("task-primary"));
     } else if let Some(i) = more.iter().position(|(_, a)| !matches!(a, Act::Cancel)) {
         let (name, a) = more.remove(i);
-        bar = bar.child(Button::new(name.clone()).variant(ButtonVariant::Neutral).disabled(busy).on_press_tx(press(*a, &task.id, ctl.unmerged)).build(k).key("task-lead"));
+        bar = bar.child(Button::new(name.clone()).variant(ButtonVariant::Neutral).disabled(busy).on_press(press(*a, &task.id, ctl.unmerged)).build(k).key("task-lead"));
     }
     bar = bar.child(spacer());
     if ctl.stop {
