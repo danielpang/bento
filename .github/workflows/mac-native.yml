@@ -100,7 +100,7 @@ jobs:
           # The cache restores target/, which can hold another version's installers.
           rm -rf apps/mac/target/bundle
           apps/mac/scripts/package.sh --sidecar
-      # electron-builder reads the certificate from CSC_LINK itself; codesign needs it in a keychain.
+      # codesign needs the certificate in a keychain.
       - name: Import the signing certificate
         env:
           CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK || secrets.MACOS_CERT_P12 }}

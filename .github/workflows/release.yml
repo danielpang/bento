@@ -132,17 +132,8 @@ jobs:
             release-dist/bento-cli-*.sha256
             release-dist/install.sh
 
-  mac:
-    name: Package the Mac app
-    needs: [resolve, verify]
-    uses: ./.github/workflows/desktop.yml
-    with:
-      tag: ${{ needs.resolve.outputs.tag }}
-      commit: ${{ needs.resolve.outputs.commit }}
-    secrets: inherit
-
   mac_native:
-    name: Package the Mac native app
+    name: Package the Mac app
     needs: [resolve, verify]
     uses: ./.github/workflows/mac-native.yml
     with:
@@ -152,9 +143,7 @@ jobs:
 
   release:
     name: Publish Bento release
-    needs: [resolve, cli, mac, mac_native]
-    # The Mac native app is new: a release goes out without it when its build fails.
-    if: ${{ !cancelled() && needs.cli.result == 'success' && needs.mac.result == 'success' }}
+    needs: [resolve, cli, mac_native]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -172,11 +161,6 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v7
         with:
-          name: desktop-macos
-          path: artifacts
-      - uses: actions/download-artifact@v7
-        if: needs.mac_native.result == 'success'
-        with:
           name: mac-native
           path: artifacts
       - name: Publish verified assets
@@ -185,12 +169,7 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           EXPECTED_COMMIT: ${{ needs.resolve.outputs.commit }}
           REPO: ${{ github.repository }}
-          MAC_SIGNED: ${{ needs.mac.outputs.signed }}
         run: |
-          case "$MAC_SIGNED" in
-            true) ;;
-            *) echo '::error::Mac releases must be Developer ID signed and notarized.'; exit 1 ;;
-          esac
           cat artifacts/*.sha256 > artifacts/SHA256SUMS
           (cd artifacts && sha256sum install.sh >> SHA256SUMS && sha256sum --check SHA256SUMS)
           {
@@ -206,10 +185,9 @@ jobs:
             echo
             echo "See [the CLI guide](https://github.com/$REPO/blob/$TAG/docs/tui.md) for local Docker setup and hosted connections."
             echo
-            echo 'The macOS app uses the same release version. Download the arm64 DMG for Apple Silicon or the x64 DMG for Intel, then drag Bento to Applications.'
-            echo 'The app bundles its runtime, so it does not need a separate Node.js installation.'
-            echo 'This macOS release is signed and notarized. It downloads stable updates automatically. Choose Bento > Restart to Update when you are ready. Existing unsigned builds need a one-time manual replacement with this signed app.'
-            echo "See [the Mac application guide](https://github.com/$REPO/blob/$TAG/apps/desktop/README.md) for setup and signing details."
+            echo 'The macOS app (Bento Native, for Apple Silicon) uses the same release version. Download the DMG, then drag Bento Native to Applications.'
+            echo 'The app bundles its runtime, so it does not need a separate Node.js installation. It is signed and notarized, and updates itself from stable releases.'
+            echo "See [the Mac app guide](https://github.com/$REPO/blob/$TAG/apps/mac/scripts/README.md) for packaging and signing details."
           } > notes.md
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
@@ -219,14 +197,13 @@ jobs:
           if [ "$STATE" = missing ]; then
             gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "$TAG" --notes-file notes.md "${flags[@]}"
           fi
-          gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap artifacts/latest-mac.yml artifacts/install.sh artifacts/SHA256SUMS --repo "$REPO" --clobber
+          gh release upload "$TAG" artifacts/*.tar.gz artifacts/*.dmg artifacts/*.zip artifacts/install.sh artifacts/SHA256SUMS --repo "$REPO" --clobber
           node scripts/release-target.mjs "$TAG"
           gh release edit "$TAG" --repo "$REPO" --draft=false --notes-file notes.md "${flags[@]}"
-      # The native app's Sparkle feed lives on one fixed release, so a release whose native build
-      # failed leaves it offering the last good one. It changes only after the release above is
-      # public (the feed points at its zip), and never to an older or prerelease version.
+      # The native app's Sparkle feed lives on one fixed release. It changes only after the release
+      # above is public (the feed points at its zip), and never to an older or prerelease version.
       - name: Publish the Mac native update feed
-        if: ${{ needs.mac_native.result == 'success' && !contains(needs.resolve.outputs.tag, '-') }}
+        if: ${{ !contains(needs.resolve.outputs.tag, '-') }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -239,7 +216,7 @@ jobs:
             exit 0
           fi
           if ! gh release view native-updates --repo "$REPO" > /dev/null 2>&1; then
-            # A prerelease never becomes "latest", which the Electron app's updates read.
+            # A prerelease never becomes "latest", so the feed's release never hides the real one.
             gh release create native-updates --repo "$REPO" --target "$EXPECTED_COMMIT" --prerelease --latest=false \
               --title "Bento Native updates" --notes "The update feed the Mac native app reads. Its files change with each stable release; download Bento from the latest release instead."
           fi

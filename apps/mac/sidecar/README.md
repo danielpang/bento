@@ -54,7 +54,7 @@ Environment variables only. All are optional.
 | `BENTO_BETA_FEATURES` | server default (off) | `true` or `false`. |
 | `BENTO_MODEL_PROXY` | server default (on) | `true` or `false`. |
 
-With the Docker driver the sidecar starts OrbStack or Docker Desktop if one is installed and not running, and builds the sandbox image when it is missing, reporting progress the way the Electron launcher does. With `local-process` it never talks to Docker.
+With the Docker driver the sidecar starts OrbStack or Docker Desktop if one is installed and not running, and builds the sandbox image when it is missing, reporting its progress on the boot screen. With `local-process` it never talks to Docker.
 
 ## Protocol
 
