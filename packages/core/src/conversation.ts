@@ -28,6 +28,14 @@ export function forgetsBetweenRuns(cli: string): boolean {
   return cli === "pool" || cli === "dsh";
 }
 
+/**
+ * Tools that resume a session on whatever model the command names, so a
+ * switch of model keeps the conversation. Each passes its model on resume.
+ */
+export function switchesModelInSession(cli: string): boolean {
+  return cli === "claude-code" || cli === "codex" || cli === "opencode" || cli === "pi";
+}
+
 /** Tools that print one final message after the process exits, nothing before. */
 export function hasNoLiveTranscript(cli: string): boolean {
   return cli === "dsh" || cli === "fx";

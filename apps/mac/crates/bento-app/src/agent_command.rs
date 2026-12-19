@@ -113,7 +113,7 @@ pub fn refusal(text: &str, profiles: &[AgentProfile], has_files: bool) -> Option
         Named::Nobody => None,
         Named::Unknown(name) if name.is_empty() => Some("Type the agent's name after /agent-, or pick one from the list.".into()),
         Named::Unknown(name) => Some(format!("You have no agent called {PREFIX}{name}. Type / to see your agents.")),
-        Named::Agent(p, rest) if rest.is_empty() && !has_files => Some(format!("Write a message for {} after the command.", p.name)),
+        Named::Agent(p, rest) if rest.is_empty() && !has_files => Some(format!("What should {} work on? Write it after {PREFIX}{}.", p.name, slug(&p.name))),
         Named::Agent(..) => None,
     }
 }
@@ -136,10 +136,15 @@ pub fn load(s: &mut State) {
     }
 }
 
-/// A new harness cannot read the conversation's session, and a new model is
-/// started on it fresh: either way the conversation is compacted and moved.
+/// A new harness cannot read the conversation's session, and a new model on a
+/// harness that cannot switch is started fresh: the conversation is compacted and moved.
 pub fn moves(from: (&str, &str), to: &AgentProfile) -> bool {
-    from.0 != to.cli || from.1 != to.model
+    from.0 != to.cli || (from.1 != to.model && !switches_model(&to.cli))
+}
+
+/// Harnesses that resume a session on the model the command names (`switchesModelInSession` on the server).
+fn switches_model(cli: &str) -> bool {
+    matches!(cli, "claude-code" | "codex" | "opencode" | "pi")
 }
 
 fn quiet_file() -> std::path::PathBuf {
@@ -408,6 +413,10 @@ mod tests {
         let all = agents();
         assert!(moves(("claude-code", "claude-sonnet-5"), &all[0]));
         assert!(!moves(("claude-code", "claude-sonnet-5"), &all[1]));
-        assert!(moves(("claude-code", "claude-opus-5"), &all[1]));
+        // The same harness resumes onto another model, where it can.
+        assert!(!moves(("claude-code", "claude-opus-5"), &all[1]));
+        assert!(moves(("claude-code", "claude-sonnet-5"), &all[3]));
+        let cursor: AgentProfile = serde_json::from_value(serde_json::json!({"id": "5", "name": "C", "cli": "cursor", "model": "b"})).unwrap();
+        assert!(moves(("cursor", "a"), &cursor));
     }
 }

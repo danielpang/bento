@@ -91,7 +91,14 @@ const start = z.object({
   cli: agentCli.optional(),
   model: z.string().trim().min(1).max(200).optional(),
   attachments: messageAttachments.optional(),
+  /** The first message opened with `/agent-<name>`: that agent takes it as a thread. */
+  agentProfileId: z.string().uuid().optional(),
 });
+
+/** What follows `/agent-<name>` in a first message, the thread's brief. */
+export function briefAfterCommand(prompt: string): string {
+  return prompt.replace(/^\/agent-\S*\s*/, "").trim();
+}
 
 /**
  * The project chat for the consoles: its settings, its threads, and the
@@ -331,6 +338,14 @@ export function projectChatRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
       if (!(await projectHasRepositories(tx, projectId))) return c.json({ error: NO_REPOSITORIES }, 409);
+      const named = body.agentProfileId ? await ownedProfile(tx, actor(c), body.agentProfileId) : null;
+      if (body.agentProfileId && named?.organizationId !== project.organizationId) {
+        return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      }
+      const brief = named ? briefAfterCommand(body.prompt) : null;
+      if (named && !brief && !body.attachments?.length) {
+        return c.json({ error: `What should ${named.name} work on? Write it after the command.`, code: "NO_BRIEF" }, 400);
+      }
 
       const coordinator = await ensureCoordinator(tx, projectId);
       let profileId = coordinator.coordinatorProfileId;
@@ -362,7 +377,7 @@ export function projectChatRoutes(ctx: AppContext) {
           id: featureId,
           projectId,
           pipelineId: pipeline.id,
-          title: chatTitle(body.prompt),
+          title: chatTitle(brief || body.prompt),
           description: "",
           standalone: true,
           kind: "coordinator",
@@ -390,12 +405,30 @@ export function projectChatRoutes(ctx: AppContext) {
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the workstream; try again" }, 500);
       }
-      if (body.attachments?.length) {
+      if (body.attachments?.length && !named) {
         const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
         await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
       }
       if (executor === "server") await enqueueRun(ctx, run.id);
-      return c.json({ featureId: feature.id, sessionId: session.id, run }, 201);
+      const started = { featureId: feature.id, sessionId: session.id, run };
+      if (named) {
+        // The coordinator reads the message too, and its prompt tells it this thread is already started.
+        const person = actor(c);
+        respondAfterCommit(c, async () => {
+          const thread = await startThread(ctx, {
+            coordinator,
+            session,
+            person,
+            profileId: named.id,
+            attachments: body.attachments,
+            title: sessionTitle(brief || named.name).slice(0, THREAD_TITLE_MAX),
+            brief: brief || "Read the attached files and do what they ask.",
+          });
+          const outcome = thread.ok ? { featureId: thread.feature.id } : { error: thread.reason.charAt(0).toUpperCase() + thread.reason.slice(1) };
+          return c.json({ ...started, thread: outcome }, 201);
+        });
+      }
+      return c.json(started, 201);
     });
 }
 

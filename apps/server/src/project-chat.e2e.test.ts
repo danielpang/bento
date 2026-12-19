@@ -728,6 +728,23 @@ test("/agent-<name> starts a thread on that agent in a chat, and hands a session
   await runEnded(thread.run.id);
   assert.match(await lastPrompt(thread.featureId), /Review closely\./);
 
+  // A new workstream that opens with the command: the chat starts, and the named agent takes the brief as a thread.
+  const bare = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer", agentProfileId: reviewer });
+  assert.equal(bare.status, 400);
+  assert.match(((await bare.json()) as { error: string }).error, /What should Reviewer work on/);
+  const fresh = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer Investigate the slow login", agentProfileId: reviewer });
+  assert.equal(fresh.status, 201, await fresh.clone().text());
+  const freshStart = (await fresh.json()) as { featureId: string; run: { id: string }; thread: { featureId?: string; error?: string } };
+  assert.ok(freshStart.thread.featureId, freshStart.thread.error);
+  const [freshThread] = await ctx.db.select().from(features).where(eq(features.id, freshStart.thread.featureId!));
+  assert.equal(freshThread?.projectSessionId, (await sessionOf(ctx.db, freshStart.featureId))!.id);
+  assert.match(freshThread!.description, /Investigate the slow login/);
+  const [freshChat] = await ctx.db.select().from(features).where(eq(features.id, freshStart.featureId));
+  assert.equal(freshChat?.title, "Investigate the slow login");
+  const [coordinatorRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, freshStart.run.id));
+  assert.equal(coordinatorRun?.prompt, "/agent-reviewer Investigate the slow login", "the chat shows what the person typed");
+  await runEnded(freshStart.run.id);
+
   // In a session: the named agent answers from then on.
   const begun = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "Find the login flow" });
   assert.equal(begun.status, 201, await begun.clone().text());

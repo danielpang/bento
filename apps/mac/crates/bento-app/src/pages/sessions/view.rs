@@ -578,14 +578,12 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .disabled(c.busy)
         .on_edit(|s: &mut State| &mut compose_mut(s).prompt)
         .on_change(|s: &mut State, _: &mut Tx| crate::agent_command::edited(s, COMPOSE_AGENTS))
-        .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| s.screen != Screen::Project && crate::agent_command::on_key(s, COMPOSE_AGENTS, ev))
+        .on_key(|s: &mut State, ev: &rune::KeyEvent, _: &mut Tx| crate::agent_command::on_key(s, COMPOSE_AGENTS, ev))
         .on_submit(start)
         .build(k)
         .key("compose-message");
-    let named = (s.screen != Screen::Project).then(|| crate::agent_command::agent_in(&c.prompt.text, crate::agent_command::profiles(s))).flatten();
-    if s.screen != Screen::Project {
-        crate::agent_command::popup(s, "compose-agents", "compose-message", &c.prompt.text, &c.agents, COMPOSE_AGENTS, t, k, layer);
-    }
+    let named = crate::agent_command::agent_in(&c.prompt.text, crate::agent_command::profiles(s));
+    crate::agent_command::popup(s, "compose-agents", "compose-message", &c.prompt.text, &c.agents, COMPOSE_AGENTS, t, k, layer);
     let labels: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
     let harness = Select::new("compose-harness", &labels)
         .label("Harness")
@@ -620,9 +618,12 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .center_y()
         .flex_wrap()
         .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer));
+    // In a workstream the pickers still choose the coordinator; the named agent gets a thread.
+    let pickers = |tools: El| tools.child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness)).child(row().gap(6.0).center_y().child(tool_key("Model")).child(model));
     tools = match named {
+        Some(p) if s.screen == Screen::Project => pickers(tools).child(crate::agent_command::line(p, "Starts a thread on", t)),
         Some(p) => tools.child(crate::agent_command::line(p, "Starts a session with", t)),
-        None => tools.child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness)).child(row().gap(6.0).center_y().child(tool_key("Model")).child(model)),
+        None => pickers(tools),
     };
     tools = tools.child(spacer());
     if !alone {

@@ -237,6 +237,9 @@ pub struct NewChat {
     pub model: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::Attachment>,
+    /// The message opened with `/agent-<name>`: that agent takes it as a thread.
+    #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
+    pub agent_profile_id: Option<String>,
 }
 
 /// The body of `POST /api/projects/:id/chat/threads`: `/agent-<name>` in a chat.

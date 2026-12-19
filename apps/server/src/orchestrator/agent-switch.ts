@@ -1,3 +1,4 @@
+import { switchesModelInSession } from "@bento/core";
 import { agentProfiles, type Db } from "@bento/db";
 import { and, eq } from "drizzle-orm";
 import type { FollowUpWorkRun } from "./follow-up-source.js";
@@ -19,12 +20,12 @@ export async function ownedProfile(db: Db, ownerId: string, id: string): Promise
 }
 
 /**
- * A CLI session survives a change of agent only on the same tool and model:
- * another harness cannot read it, and another model is started fresh on the
- * conversation's compacted history, which is what the console warns about.
+ * A CLI session survives a change of agent only on the same tool, and on
+ * another model only when that tool resumes onto it. Otherwise the run starts
+ * fresh on the compacted history, which is what the console warns about.
  */
 export function keepsSession(from: Pick<Profile, "cli" | "model">, to: Pick<Profile, "cli" | "model">): boolean {
-  return from.cli === to.cli && from.model === to.model;
+  return from.cli === to.cli && (from.model === to.model || switchesModelInSession(to.cli));
 }
 
 /** The follow-up a message names its own agent for: that agent, on the same session only when it can keep it. */

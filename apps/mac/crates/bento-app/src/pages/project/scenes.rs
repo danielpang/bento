@@ -246,6 +246,20 @@ pub const SCENES: &[Scene] = &[
         s.chat.page.compose = Some(Compose::new(Some(("claude-code", "claude-fable-5-2"))));
         s.chat.new_chat = true;
     }),
+    ("project/agent-new-chat", |s| {
+        base(s, false);
+        crate::agent_command::scenes::agents(s);
+        if let Some(c) = s.chat.page.compose.as_mut() {
+            c.prompt = crate::agent_command::scenes::typed("/agent-researcher Investigate why trial signups dropped last week.");
+        }
+    }),
+    ("project/agent-new-chat-menu", |s| {
+        base(s, false);
+        crate::agent_command::scenes::agents(s);
+        if let Some(c) = s.chat.page.compose.as_mut() {
+            c.prompt = crate::agent_command::scenes::typed("/agent-r");
+        }
+    }),
     ("project/empty", |s| base(s, false)),
     ("project/settings", |s| {
         base(s, true);

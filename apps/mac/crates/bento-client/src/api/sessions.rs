@@ -82,6 +82,16 @@ pub struct NewSession {
 pub struct StartedSession {
     pub feature_id: String,
     pub run: AgentRun,
+    /// A new workstream whose first message named an agent: the thread it started, or why not.
+    #[serde(default)]
+    pub thread: Option<StartedThread>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedThread {
+    pub feature_id: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
