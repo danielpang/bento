@@ -39,9 +39,7 @@ pub const ART: &[Art] = &[
     Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM", pixels: None },
     Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", pixels: None },
     Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None },
-    Art { id: "lagoon", name: "Lagoon", photo: "vector-1794126878588-5b2bc100c468", page: "illustrations/abstract-pixel-art-pattern-KZcEmBUJDUc", pixels: None },
     Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None },
-    Art { id: "neon-street", name: "Neon street", photo: "photo-1600998837340-4887228e311f", page: "photos/black-car-on-road-during-night-time-mm6VFRGTqWk", pixels: Some(360) },
     Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360) },
     Art { id: "back-alley", name: "Back alley", photo: "photo-1635205411883-ae35d1169f60", page: "photos/a-dark-alley-with-a-person-standing-in-the-dark-nheWMnzmGZ4", pixels: Some(360) },
 ];
