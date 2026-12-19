@@ -97,8 +97,9 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .help(path.display().to_string())
             .on_mount(move |s: &mut State, _: &mut Tx| backdrop::want(s, &shown, None));
         grid = grid.child(card);
-    } else if matches!(&b.picture, Picture::Unsplash(_)) {
-        grid = grid.child(card(s, "background-unsplash", "Unsplash picture", &b.picture_file(), true, t, k));
+    } else if let Picture::Unsplash { name, .. } = &b.picture {
+        let name = name.as_deref().unwrap_or("Unsplash picture");
+        grid = grid.child(card(s, "background-unsplash", name, &b.picture_file(), true, t, k).help(name.to_owned()));
     }
     grid.child(
         col()
@@ -134,6 +135,15 @@ fn unsplash_link(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_submit(|s: &mut State, _: &mut Tx| backdrop::import_unsplash(s))
         .build(k)
         .key("background-unsplash-link");
+    let name = TextInput::new(&b.unsplash_name)
+        .label("Picture name (optional)")
+        .placeholder("Unsplash picture")
+        .width(None)
+        .disabled(busy)
+        .on_edit(|s: &mut State| &mut s.backdrop.unsplash_name)
+        .on_submit(|s: &mut State, _: &mut Tx| backdrop::import_unsplash(s))
+        .build(k)
+        .key("background-unsplash-name");
     let button = Button::new(if busy { "Downloading…" } else { "Use picture" })
         .variant(ButtonVariant::Neutral)
         .disabled(busy || b.unsplash_link.text.trim().is_empty())
@@ -145,7 +155,9 @@ fn unsplash_link(s: &State, t: &Tokens, k: &Kit) -> El {
         .w_full()
         .gap(6.0)
         .child(label("Unsplash link", 12.5, 550.0, t.text).a11y_hidden())
-        .child(row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(field)).child(button));
+        .child(field)
+        .child(label("Picture name (optional)", 12.5, 550.0, t.text).a11y_hidden())
+        .child(row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(name)).child(button));
     if let Some(error) = b.unsplash_error {
         form = form.child(label(error, 12.5, 450.0, t.failed));
     }

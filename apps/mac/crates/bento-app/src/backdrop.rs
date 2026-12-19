@@ -54,12 +54,42 @@ pub const ART: &[Art] = &[
     Art { id: "river-city", name: "River city", photo: "photo-1578592325919-ca966e981cb5", page: "photos/aerial-view-photography-of-city-truHgj5kdDA", pixels: Some(360) },
 ];
 
-/// The picture behind the window: a preset, an Unsplash image ID, or a local file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Picture {
     Art(&'static str),
-    Unsplash(String),
+    Unsplash { id: String, name: Option<String> },
     File(PathBuf),
+}
+
+impl Picture {
+    fn from_settings(v: &serde_json::Value) -> Option<Self> {
+        if let Some(art) = v["art"].as_str().and_then(find) {
+            Some(Self::Art(art.id))
+        } else if let Some(id) = v["unsplash"].as_str().filter(|id| unsplash::valid_image_id(id)) {
+            let name = v["unsplashName"].as_str().and_then(picture_name);
+            Some(Self::Unsplash { id: id.to_owned(), name })
+        } else {
+            v["file"].as_str().filter(|p| !p.is_empty()).map(|p| Self::File(PathBuf::from(p)))
+        }
+    }
+
+    fn write_settings(&self, v: &mut serde_json::Value) {
+        match self {
+            Self::Art(id) => v["art"] = (*id).into(),
+            Self::Unsplash { id, name } => {
+                v["unsplash"] = id.as_str().into();
+                if let Some(name) = name {
+                    v["unsplashName"] = name.as_str().into();
+                }
+            }
+            Self::File(p) => v["file"] = p.to_string_lossy().into_owned().into(),
+        }
+    }
+}
+
+fn picture_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 impl Default for Picture {
@@ -78,6 +108,7 @@ pub struct Backdrop {
     pub image_tint: f32,
     pub picture: Picture,
     pub unsplash_link: TextEdit,
+    pub unsplash_name: TextEdit,
     pub unsplash_error: Option<&'static str>,
     pending_import: Option<Arc<()>>,
     cache: Option<Arc<ImageCache>>,
@@ -97,6 +128,7 @@ impl Default for Backdrop {
             image_tint: IMAGE_TINT,
             picture: Picture::default(),
             unsplash_link: TextEdit::new(""),
+            unsplash_name: TextEdit::new(""),
             unsplash_error: None,
             pending_import: None,
             cache: None,
@@ -109,7 +141,7 @@ impl Default for Backdrop {
 
 pub enum Msg {
     Fetched { path: PathBuf, result: Result<(), String> },
-    Imported { request: Arc<()>, result: Result<(String, rune::Image), &'static str> },
+    Imported { request: Arc<()>, name: Option<String>, result: Result<(String, rune::Image), &'static str> },
 }
 
 /// Where a picture or its thumbnail is kept once downloaded.
@@ -179,7 +211,7 @@ impl Backdrop {
     pub fn picture_file(&self) -> PathBuf {
         match &self.picture {
             Picture::Art(id) => art_file(find(id).unwrap_or(&ART[0]), false),
-            Picture::Unsplash(id) => unsplash::file(&imports_folder(), id),
+            Picture::Unsplash { id, .. } => unsplash::file(&imports_folder(), id),
             Picture::File(p) => p.clone(),
         }
     }
@@ -249,20 +281,21 @@ pub fn import_unsplash(s: &mut State) {
         return;
     };
     let request = Arc::new(());
+    let name = picture_name(&s.backdrop.unsplash_name.text);
     s.backdrop.pending_import = Some(request.clone());
     s.backdrop.unsplash_error = None;
     let cache = image_cache(s).clone();
     let bus = s.conn.bus.clone();
     std::thread::spawn(move || {
         let result = unsplash::import(link, &imports_folder(), &cache);
-        bus.send(Msg::Imported { request, result });
+        bus.send(Msg::Imported { request, name, result });
     });
 }
 
 pub fn apply(s: &mut State, m: Msg) {
     let (path, result) = match m {
         Msg::Fetched { path, result } => (path, result),
-        Msg::Imported { request, result } => {
+        Msg::Imported { request, name, result } => {
             // A later background choice wins over an import that was still running.
             if !s.backdrop.pending_import.as_ref().is_some_and(|pending| Arc::ptr_eq(pending, &request)) {
                 return;
@@ -272,7 +305,8 @@ pub fn apply(s: &mut State, m: Msg) {
                 Ok((id, image)) => {
                     s.backdrop.images.insert(unsplash::file(&imports_folder(), &id), image);
                     s.backdrop.unsplash_link = TextEdit::new("");
-                    choose_picture(s, Picture::Unsplash(id));
+                    s.backdrop.unsplash_name = TextEdit::new("");
+                    choose_picture(s, Picture::Unsplash { id, name });
                 }
                 Err(error) => s.backdrop.unsplash_error = Some(error),
             }
@@ -335,7 +369,7 @@ fn show_picture(s: &mut State) {
                 want_art(s, art, false);
             }
         }
-        Picture::Unsplash(id) => want(s, &unsplash::file(&imports_folder(), &id), None),
+        Picture::Unsplash { id, .. } => want(s, &unsplash::file(&imports_folder(), &id), None),
         Picture::File(p) => want(s, &p, None),
     }
 }
@@ -352,12 +386,8 @@ pub fn load(s: &mut State) {
     let tint = |key: &str, or: f32| v[key].as_f64().map_or(or, |t| (t as f32).clamp(0.0, 1.0));
     b.glass_tint = tint("glassTint", GLASS_TINT);
     b.image_tint = tint("imageTint", IMAGE_TINT);
-    if let Some(id) = v["art"].as_str().and_then(find).map(|a| a.id) {
-        b.picture = Picture::Art(id);
-    } else if let Some(id) = v["unsplash"].as_str().filter(|id| unsplash::valid_image_id(id)) {
-        b.picture = Picture::Unsplash(id.to_owned());
-    } else if let Some(p) = v["file"].as_str().filter(|p| !p.is_empty()) {
-        b.picture = Picture::File(PathBuf::from(p));
+    if let Some(picture) = Picture::from_settings(&v) {
+        b.picture = picture;
     }
     if b.kind == Kind::Image {
         show_picture(s);
@@ -371,11 +401,7 @@ fn save(s: &mut State) {
         "glassTint": b.glass_tint,
         "imageTint": b.image_tint,
     });
-    match &b.picture {
-        Picture::Art(id) => v["art"] = (*id).into(),
-        Picture::Unsplash(id) => v["unsplash"] = id.clone().into(),
-        Picture::File(p) => v["file"] = p.to_string_lossy().into_owned().into(),
-    }
+    b.picture.write_settings(&mut v);
     let path = settings_file();
     let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, v.to_string()));
     if let Err(e) = result {
@@ -475,6 +501,31 @@ pub mod fixtures {
         pictures(s);
         s.backdrop.kind = Kind::Image;
         s.backdrop.picture = Picture::Art(ART[0].id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ID: &str = "photo-1578592325919-ca966e981cb5";
+
+    #[test]
+    fn a_custom_unsplash_name_is_trimmed_and_saved_with_the_image_id() {
+        let picture = Picture::Unsplash { id: ID.into(), name: picture_name("  Côte at dusk  ") };
+        let mut settings = json!({});
+        picture.write_settings(&mut settings);
+        assert_eq!(settings, json!({"unsplash": ID, "unsplashName": "Côte at dusk"}));
+        assert_eq!(Picture::from_settings(&settings), Some(picture));
+    }
+
+    #[test]
+    fn blank_names_and_older_unsplash_settings_stay_unnamed() {
+        assert_eq!(picture_name("  \t"), None);
+        let picture = Picture::Unsplash { id: ID.into(), name: None };
+        assert_eq!(Picture::from_settings(&json!({"unsplash": ID})), Some(picture.clone()));
+        assert_eq!(Picture::from_settings(&json!({"unsplash": ID, "unsplashName": "  "})), Some(picture));
     }
 }
 
