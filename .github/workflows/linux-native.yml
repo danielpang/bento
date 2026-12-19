@@ -1,6 +1,13 @@
 name: Linux native app
 
 on:
+  # A pull request that touches the native app or its packaging builds it as a prerelease,
+  # unsigned and without an update feed, so the packages can be downloaded and tried.
+  pull_request:
+    paths:
+      - apps/mac/**
+      - scripts/native-appcast.mjs
+      - .github/workflows/linux-native.yml
   workflow_dispatch:
     inputs:
       tag:
@@ -30,6 +37,8 @@ jobs:
     name: Package (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      TAG: ${{ inputs.tag || format('v0.0.0-pr.{0}', github.event.number) }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.commit || inputs.ref || format('refs/tags/{0}', inputs.tag) }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || inputs.commit || inputs.ref || format('refs/tags/{0}', inputs.tag) }}
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@v5
         with:
@@ -50,12 +59,11 @@ jobs:
           cache: pnpm
       - name: Validate the release tag
         env:
-          TAG: ${{ inputs.tag }}
         run: node scripts/release-version.mjs "$TAG"
       # A stable AppImage updates itself and accepts only updates signed with this key, the one
       # the Mac app's Sparkle updates use, so a missing or mismatched key stops the build first.
       - name: Require the update signing key
-        if: ${{ !contains(inputs.tag, '-') }}
+        if: ${{ !contains(env.TAG, '-') }}
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
@@ -86,7 +94,7 @@ jobs:
         run: cargo test
       - name: Build the AppImage and deb
         env:
-          BENTO_RELEASE_TAG: ${{ inputs.tag }}
+          BENTO_RELEASE_TAG: ${{ env.TAG }}
           BENTO_POSTHOG_KEY: ${{ vars.BENTO_MAC_POSTHOG_KEY }}
           BENTO_POSTHOG_HOST: ${{ vars.BENTO_MAC_POSTHOG_HOST }}
         run: |
@@ -95,7 +103,6 @@ jobs:
           apps/mac/scripts/package-linux.sh --sidecar
       - name: Verify the packages
         env:
-          TAG: ${{ inputs.tag }}
           ARCH: ${{ matrix.arch }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
@@ -133,9 +140,8 @@ jobs:
           exit 1
       # A prerelease is packaged without updates and offered to no one.
       - name: Sign the update and write its feed
-        if: ${{ !contains(inputs.tag, '-') }}
+        if: ${{ !contains(env.TAG, '-') }}
         env:
-          TAG: ${{ inputs.tag }}
           ARCH: ${{ matrix.arch }}
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
