@@ -35,6 +35,7 @@ struct Sink {
 
 static SINK: OnceLock<Sink> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
+static ONCE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A summary is being counted, so a second poll does not count the same day twice.
@@ -46,6 +47,8 @@ struct Saved {
     enabled: bool,
     /// Unix seconds the last daily summary counted up to.
     summary_until: Option<i64>,
+    /// Events sent at most once per install, by their key.
+    once: Vec<String>,
 }
 
 fn file() -> std::path::PathBuf {
@@ -60,6 +63,7 @@ fn read() -> Saved {
         id: v["id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
         enabled: v["enabled"].as_bool().unwrap_or(true),
         summary_until: v["summaryUntil"].as_i64(),
+        once: v["once"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
     }
 }
 
@@ -68,7 +72,7 @@ fn write(saved: &Saved) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let v = json!({ "id": saved.id, "enabled": saved.enabled, "summaryUntil": saved.summary_until });
+    let v = json!({ "id": saved.id, "enabled": saved.enabled, "summaryUntil": saved.summary_until, "once": saved.once });
     std::fs::write(path, v.to_string())
 }
 
@@ -123,6 +127,23 @@ pub fn capture(event: &str, properties: Value) {
     }
     let body = json!({ "event": event, "distinct_id": sink.id, "properties": props, "timestamp": iso(now()) });
     let _ = sink.tx.lock().unwrap_or_else(|e| e.into_inner()).send(body);
+}
+
+/// Sends `event` the first time `key` is seen on this install, and never again.
+pub fn once(key: &str, event: &str, properties: Value) {
+    if !enabled() || SINK.get().is_none() {
+        return;
+    }
+    let mut seen = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(|| read().once);
+    if seen.iter().any(|k| k == key) {
+        return;
+    }
+    seen.push(key.to_owned());
+    let mut saved = read();
+    saved.once = seen.clone();
+    let _ = write(&saved);
+    capture(event, properties);
 }
 
 /// The agent a start named, as analytics records it: the tool and the model only.
