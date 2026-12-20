@@ -27,6 +27,7 @@ import {
 } from "./context.js";
 import { EventBus, recordedRunEvent } from "./events.js";
 import { loadEnv, posthogApiKey, runSlots, type Env } from "./env.js";
+import { prepareLocalTools } from "./free-models.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { releaseOwnedRuns } from "./orchestrator/run-ownership.js";
 import { refreshModelCatalog } from "./orchestrator/model-catalog.js";
@@ -70,6 +71,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // Kept for the cloud module, whose variables this schema does not know.
   const rawEnv = { ...process.env, ...options.env } as NodeJS.ProcessEnv;
   const env = loadEnv(rawEnv);
+  prepareLocalTools({ env });
   await applyInitialAgentAuthSharing({ env }, options.initialShareAgentAuth);
 
   // Migrations hold a session advisory lock, which a transaction mode pooler

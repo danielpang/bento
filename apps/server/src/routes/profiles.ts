@@ -10,8 +10,9 @@ import { driverForProject } from "../orchestrator/sandbox-driver.js";
 import { parseAgentFile, writeAgentFile } from "../agent-file.js";
 import type { AppContext } from "../context.js";
 import { actor, activeOrg } from "../middleware/actor.js";
-import { tenantDb as db } from "../middleware/tenant.js";
-import { toolAvailability } from "../tool-availability.js";
+import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { FREE_AGENT, freeModelsApply, moveDefaultAgentsToFreeModels } from "../free-models.js";
+import { missingAgentTool, toolAvailability } from "../tool-availability.js";
 import { upsertAgentsFromFile } from "../upsert-agents.js";
 
 /** projects.id is a uuid. Anything else must not be sent to Postgres. */
@@ -91,6 +92,31 @@ export function profileRoutes(ctx: AppContext) {
           installCommand: tool.installCommand,
         })),
       );
+    })
+    /**
+     * Whether this person runs on OpenCode Zen's free models because nothing
+     * else is set up, and on which tool and model.
+     */
+    .get("/free-models", async (c) => {
+      const active = await freeModelsApply(ctx, db(c, ctx), actor(c), activeOrg(c));
+      return c.json({ active, cli: FREE_AGENT.cli, model: FREE_AGENT.model });
+    })
+    /**
+     * Setup was skipped with no provider: agents still on Bento's untouched
+     * default move to Zen's free model, and opencode is installed when this
+     * computer lacks it. Refused once a provider exists, so it never replaces
+     * a working setup.
+     */
+    .post("/free-models", async (c) => {
+      if (!(await freeModelsApply(ctx, db(c, ctx), actor(c), activeOrg(c)))) {
+        return c.json({ error: "Agents already have a model provider to run on." }, 409);
+      }
+      const moved = await moveDefaultAgentsToFreeModels(db(c, ctx), actor(c));
+      // A download is no reason to hold the request's transaction open.
+      deferAfterCommit(c, async () => {
+        await missingAgentTool(ctx, ctx.drivers.default, FREE_AGENT.cli);
+      });
+      return c.json({ moved, cli: FREE_AGENT.cli, model: FREE_AGENT.model });
     })
     /** Every named agent as a file: the pipeline file's agents without the stages. */
     .get("/export", async (c) => {

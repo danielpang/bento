@@ -118,7 +118,33 @@ pub struct LoginStatus {
     pub status: String,
 }
 
+/// `/api/profiles/free-models`: whether agents fall back to OpenCode Zen's
+/// free models because no provider is set up, and on which tool and model.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FreeModels {
+    #[serde(default)]
+    pub active: bool,
+    pub cli: String,
+    pub model: String,
+}
+
+/// What switching to the free models changed.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FreeModelsApplied {
+    #[serde(default)]
+    pub moved: u32,
+}
+
 impl Client {
+    pub fn free_models(&self) -> Result<FreeModels> {
+        self.get("/api/profiles/free-models")
+    }
+
+    /// Moves agents still on Bento's untouched default to the free model.
+    pub fn use_free_models(&self) -> Result<FreeModelsApplied> {
+        self.post_empty("/api/profiles/free-models")
+    }
+
     pub fn agent_tools(&self) -> Result<Vec<AgentTool>> {
         self.get("/api/profiles/tools")
     }

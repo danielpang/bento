@@ -324,6 +324,16 @@ pub const SCENES: &[Scene] = &[
         c.prompt = rune::TextEdit::new("Where does the login flow live, and why does it redirect twice?");
         s.sessions.compose = Some(c);
     }),
+    ("sessions/compose-free", |s| {
+        base(s);
+        s.sessions.list = List::Ready(Vec::new());
+        crate::fixtures::free_models(s);
+        crate::pages::sessions::compose(s);
+        if let Some(c) = s.sessions.compose.as_mut() {
+            c.prompt = rune::TextEdit::new("Plan a weekend trip to Lisbon on a small budget.");
+            c.models.step(rune_kit::ComboboxEvent::Toggle { current: Some("opencode/big-pickle") });
+        }
+    }),
     ("sessions/compose-models", |s| {
         base(s);
         let mut c = Compose::new(Some(("claude-code", "claude-fable-5-2")));

@@ -35,6 +35,7 @@ import {
 } from "../access.js";
 import { captureProjectCreated, captureRepositoryAdded } from "../onboarding-analytics.js";
 import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driver.js";
+import { seedAgentFor } from "../free-models.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
@@ -420,6 +421,7 @@ export function projectRoutes(ctx: AppContext) {
       await seedDefaultPipeline(db(c, ctx), project.id, {
         ownerId: actor(c),
         organizationId: membership?.organizationId ?? null,
+        agent: await seedAgentFor(ctx, db(c, ctx), actor(c), membership?.organizationId ?? null),
       });
       const createdBy = actor(c);
       deferAfterCommit(c, async () => {

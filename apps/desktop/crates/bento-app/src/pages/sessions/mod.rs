@@ -222,6 +222,14 @@ impl Compose {
     }
 }
 
+/// Where a composer with no session to follow starts: OpenCode Zen's free model,
+/// while nothing else is set up to run on.
+pub(crate) fn free_start(s: &State) -> Option<(&'static str, String)> {
+    let free = crate::pages::settings::free_models(s)?;
+    let h = HARNESSES.iter().find(|h| h.0 == free.cli)?;
+    Some((h.0, free.model.clone()))
+}
+
 pub(crate) fn starting_model(cli: &str, recent: Option<(&str, &str)>) -> String {
     match recent {
         Some((c, model)) if c == cli => model.to_owned(),
@@ -452,6 +460,7 @@ pub fn close(s: &mut State) {
 
 pub fn compose(s: &mut State) {
     let recent = page!(s).sessions().first().and_then(|x| Some((x.latest_run.agent_cli.clone()?, x.latest_run.agent_model.clone()?)));
+    let recent = recent.or_else(|| free_start(s).map(|(cli, model)| (cli.to_owned(), model)));
     s.conn.release(home(s), Some("run"));
     page!(s).open = None;
     page!(s).compose = Some(Compose::new(recent.as_ref().map(|(c, m)| (c.as_str(), m.as_str()))));
@@ -466,7 +475,10 @@ pub fn pick_harness(s: &mut State, label: &str) {
         c.cli = h.0;
         let recent = page!(s).sessions().first().map(|x| (x.latest_run.agent_cli.clone(), x.latest_run.agent_model.clone()));
         let recent = recent.as_ref().and_then(|(c, m)| Some((c.as_deref()?, m.as_deref()?)));
-        let model = starting_model(h.0, recent);
+        let model = match free_start(s) {
+            Some((cli, model)) if cli == h.0 && recent.is_none_or(|(c, _)| c != h.0) => model,
+            _ => starting_model(h.0, recent),
+        };
         if let Some(c) = page!(s).compose.as_mut() {
             c.model = TextEdit::new(model);
         }
@@ -1118,5 +1130,15 @@ mod tests {
         let c = Compose::new(Some(("fake", "fake-1")));
         assert_eq!((c.cli, c.model.text.as_str()), ("claude-code", "claude-sonnet-5"));
         assert!(!c.ready());
+    }
+
+    #[test]
+    fn with_nothing_set_up_a_new_session_starts_on_the_free_model() {
+        let mut s = State::new();
+        assert_eq!(free_start(&s), None);
+        s.settings.free_models = Some(bento_client::FreeModels { active: true, cli: "opencode".into(), model: "opencode/big-pickle".into() });
+        assert_eq!(free_start(&s), Some(("opencode", "opencode/big-pickle".to_owned())));
+        s.settings.free_models.as_mut().unwrap().active = false;
+        assert_eq!(free_start(&s), None);
     }
 }

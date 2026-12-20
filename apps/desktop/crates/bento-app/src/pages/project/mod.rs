@@ -317,8 +317,9 @@ pub fn open_chat(s: &mut State, feature: &str) {
 /// A composer for another chat's first message, on the agent the project starts chats on.
 pub fn new_chat(s: &mut State) {
     s.chat.chats_open = false;
+    let free = sessions::free_start(s);
     let Some(chat) = s.chat.chat.as_ref() else { return };
-    let compose = first_message(chat);
+    let compose = first_message(chat, free);
     if let Some(o) = s.chat.page.open.as_mut() {
         o.streaming = None;
     }
@@ -573,9 +574,11 @@ pub fn save(s: &mut State) {
     }
 }
 
-/// The composer for the chat's first message, on the agent the settings name.
-fn first_message(chat: &ProjectChat) -> Compose {
-    Compose::new(chat.coordinator_agent.as_ref().map(|a| (a.cli.as_str(), a.model.as_str())))
+/// The composer for the chat's first message, on the agent the settings name,
+/// else on the free model while nothing else is set up.
+fn first_message(chat: &ProjectChat, free: Option<(&'static str, String)>) -> Compose {
+    let agent = chat.coordinator_agent.as_ref().map(|a| (a.cli.as_str(), a.model.as_str()));
+    Compose::new(agent.or(free.as_ref().map(|(cli, model)| (*cli, model.as_str()))))
 }
 
 pub fn apply(s: &mut State, m: Msg) {
@@ -701,7 +704,8 @@ fn loaded(s: &mut State, chat: ProjectChat) {
     }
     let Some(feature) = feature else {
         if s.chat.page.compose.is_none() || fresh {
-            let compose = s.chat.chat.as_ref().map(first_message);
+            let free = sessions::free_start(s);
+            let compose = s.chat.chat.as_ref().map(|chat| first_message(chat, free));
             s.chat.page.compose = compose;
         }
         offer_brief(s);

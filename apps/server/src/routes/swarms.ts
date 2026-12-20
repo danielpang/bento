@@ -1,5 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { seedAgentFor } from "../free-models.js";
 import { attachToMessage, messageAttachments } from "../message-attachments.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -479,6 +480,7 @@ export function swarmRoutes(ctx: AppContext) {
           : await ensureSwarmAgents(db(c, ctx), {
               ownerId: actor(c),
               organizationId: ctx.env.BENTO_MODE === "multi" ? project.organizationId : null,
+              agent: await seedAgentFor(ctx, db(c, ctx), actor(c), project.organizationId),
             });
       const plannerProfileId = body.plannerProfileId ?? defaults?.planner ?? null;
       const workerProfileId = body.workerProfileId ?? defaults?.worker ?? null;
