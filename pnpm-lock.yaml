@@ -15,7 +15,7 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
-  apps/mac/sidecar:
+  apps/desktop/sidecar:
     dependencies:
       '@bento/sandbox':
         specifier: workspace:*

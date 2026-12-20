@@ -60,29 +60,29 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
-            echo '::error::Missing SPARKLE_ED_PRIVATE_KEY. Native releases sign their updates with it. See "Sparkle" in apps/mac/scripts/README.md.'
+            echo '::error::Missing SPARKLE_ED_PRIVATE_KEY. Native releases sign their updates with it. See "Sparkle" in apps/desktop/scripts/README.md.'
             exit 1
           fi
-          PUBLIC="$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
+          PUBLIC="$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"
           if ! DERIVED="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | node scripts/native-appcast.mjs public-key)" || [ "$DERIVED" != "$PUBLIC" ]; then
-            echo '::error::SPARKLE_ED_PRIVATE_KEY does not match apps/mac/scripts/sparkle-public-key. Installed apps would refuse every update.'
+            echo '::error::SPARKLE_ED_PRIVATE_KEY does not match apps/desktop/scripts/sparkle-public-key. Installed apps would refuse every update.'
             exit 1
           fi
       - name: Install the Rust toolchain
-        working-directory: apps/mac
+        working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            apps/mac/target
-          key: linux-native-${{ runner.arch }}-${{ hashFiles('apps/mac/Cargo.lock', 'apps/mac/rust-toolchain.toml') }}
+            apps/desktop/target
+          key: linux-native-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - name: Install ImageMagick for the icons
         run: command -v convert > /dev/null || { sudo apt-get update && sudo apt-get install -y imagemagick; }
       - name: Test
-        working-directory: apps/mac
+        working-directory: apps/desktop
         run: cargo test
       - name: Build the AppImage and deb
         env:
@@ -91,14 +91,14 @@ jobs:
           BENTO_POSTHOG_HOST: ${{ vars.BENTO_MAC_POSTHOG_HOST }}
         run: |
           # The cache restores target/, which can hold another version's installers.
-          rm -rf apps/mac/target/bundle
-          apps/mac/scripts/package-linux.sh --sidecar
+          rm -rf apps/desktop/target/bundle
+          apps/desktop/scripts/package-linux.sh --sidecar
       - name: Verify the packages
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          cd apps/mac/target/bundle
+          cd apps/desktop/target/bundle
           DEB="Bento-Native-$VERSION-$ARCH.deb"
           IMAGE="Bento-Native-$VERSION-$ARCH.AppImage"
           test "$(dpkg-deb -f "$DEB" Version)" = "$VERSION"
@@ -116,7 +116,7 @@ jobs:
           BENTO_DATA_DIR: ${{ runner.temp }}/bento-data
           BENTO_SIDECAR_PORT: 47911
         run: |
-          SIDECAR="apps/mac/target/bundle/squashfs-root/opt/bento-native/resources/sidecar"
+          SIDECAR="apps/desktop/target/bundle/squashfs-root/opt/bento-native/resources/sidecar"
           # The server stops when its stdin closes.
           sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
           for _ in $(seq 1 120); do
@@ -138,17 +138,17 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          IMAGE="apps/mac/target/bundle/Bento-Native-$VERSION-$ARCH.AppImage"
-          KEY="$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
+          IMAGE="apps/desktop/target/bundle/Bento-Native-$VERSION-$ARCH.AppImage"
+          KEY="$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"
           SIGNATURE="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | node scripts/native-appcast.mjs sign "$IMAGE")"
           # Checks the signature against the key the app was built with before writing the feed.
-          node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$IMAGE" "$SIGNATURE" "$KEY" "apps/mac/target/bundle/appcast-linux-$ARCH.xml"
+          node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$IMAGE" "$SIGNATURE" "$KEY" "apps/desktop/target/bundle/appcast-linux-$ARCH.xml"
       - uses: actions/upload-artifact@v6
         with:
           name: linux-native-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            apps/mac/target/bundle/*.AppImage
-            apps/mac/target/bundle/*.deb
-            apps/mac/target/bundle/linux-native-*.sha256
-            apps/mac/target/bundle/appcast-linux-*.xml
+            apps/desktop/target/bundle/*.AppImage
+            apps/desktop/target/bundle/*.deb
+            apps/desktop/target/bundle/linux-native-*.sha256
+            apps/desktop/target/bundle/appcast-linux-*.xml

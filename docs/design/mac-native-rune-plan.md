@@ -8,7 +8,7 @@ The Mac app today is `apps/desktop`: Electron 44, about 1,850 lines of runtime c
 
 The goal is a native app in Rust on Rune (github.com/anomalyco/rune, pin `7a7ed14e93` of `dev`, 2026-11-26), GPU rendered, with a native layout (sidebar, main pane, inspector) and liquid metal from `rune-fx` as the signature material.
 
-An earlier native attempt (Vercel Native SDK, Zig) was removed in #284. Its build leftovers are still in `apps/mac` (untracked: `zig-out`, `.native`, `.zig-cache`). They should be deleted before the new crate goes there, with your say so.
+An earlier native attempt (Vercel Native SDK, Zig) was removed in #284. Its build leftovers are still in `apps/desktop` (untracked: `zig-out`, `.native`, `.zig-cache`). They should be deleted before the new crate goes there, with your say so.
 
 ## What Rune gives us, and what it does not
 
@@ -31,7 +31,7 @@ An earlier native attempt (Vercel Native SDK, Zig) was removed in #284. Its buil
 ## Architecture
 
 ```
-apps/mac/                      Cargo workspace (Rust 1.99.1, as Rune pins)
+apps/desktop/                      Cargo workspace (Rust 1.99.1, as Rune pins)
   crates/bento-client/         REST + SSE + device flow. No UI. Tested against a real server
   crates/bento-app/            The Rune app
     src/main.rs                AppSpec, windows, menus, tray, deep links
@@ -101,7 +101,7 @@ Phases 2 to 4 are most of the work: they re-implement in Rust what `apps/web` do
 
 ## Decisions (2026-11-27)
 
-1. The old Zig leftovers in `apps/mac` are deleted and the Rust workspace lives there.
+1. The old Zig leftovers in `apps/desktop` are deleted and the Rust workspace lives there.
 2. HTML artifact previews live in the pane, not a separate window. The `WKWebView` is a child view of the window, positioned over the Artifacts pane's rect each frame, with the same sandbox rules. Spike 3 changes to prove this: the view has to track the pane through resize, sidebar motion, and scroll, and hide whenever a Rune overlay (menu, dialog) would sit over it, because a native view always draws above Rune's surface.
 3. Long tail settings open in the browser for the first release.
 4. The first release is local mode only. Sign in, team switching, billing gates, and beta rules are out of phases 2 to 4.
@@ -118,6 +118,6 @@ With both, a fresh Mac runs local Bento with only the app and an agent CLI insta
 
 ## Progress
 
-- 2026-11-27: workspace created in `apps/mac`, pinned to Rune `7a7ed14e93`. First slice builds and renders headless: window frame with sidebar and inspector, the board on fixture data, and the liquid metal compositor (flowing chrome ring on running cards, still gold ring and key on a gated card, copper key for the primary action). Run with `cargo run` in `apps/mac`, or `./target/debug/bento-mac --snap board.png --theme dark` for a still. Not yet done: any server connection, Geist fonts (the repo has woff2 only, Rune needs ttf or otf), the other four spikes.
+- 2026-11-27: workspace created in `apps/desktop`, pinned to Rune `7a7ed14e93`. First slice builds and renders headless: window frame with sidebar and inspector, the board on fixture data, and the liquid metal compositor (flowing chrome ring on running cards, still gold ring and key on a gated card, copper key for the primary action). Run with `cargo run` in `apps/desktop`, or `./target/debug/bento-mac --snap board.png --theme dark` for a still. Not yet done: any server connection, Geist fonts (the repo has woff2 only, Rune needs ttf or otf), the other four spikes.
 - 2026-11-27: work package 3, real data in local mode. `cargo run` starts the sidecar (`src/sidecar.rs`), shows its progress on a boot screen, then the real board from the server: lanes from the pipeline, cards with status and metal from their newest run, the board stream refetching on every change, card actions, a New card dialog, and an inspector that streams the active run. Fixture scenes (`--scene board|no-inspector|gated|boot|boot-failed|empty|new-card`) still render with no server. `BENTO_SERVER_URL` attaches to a running server instead of starting one.
 - 2026-11-27: the five other pages. Each lives in its own module under `crates/bento-app/src/pages/` with its client calls in `crates/bento-client/src/api/`, behind one seam (`pages/mod.rs`): Sessions (list, live transcript, composer, Stop, Changes, new session), Artifacts (list, search, native Markdown, text and image reader; HTML and SVG are never rendered, HTML opens in the browser console), Swarms (list, live task tree, merge queue, task drawer with worker logs, actions, new swarm; no Publish), Analytics (the console figures with native charts), and Settings (agents and provider keys, projects and stages, Local Bento options with restart, appearance; the rest opens in the browser). The card drawer is hidden until a card is selected.

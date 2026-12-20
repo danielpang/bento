@@ -1,5 +1,5 @@
 // The native app's update feeds: Sparkle's on macOS, and the same format for the
-// Linux AppImage (apps/mac/crates/bento-app/src/updates.rs and linux_updates.rs
+// Linux AppImage (apps/desktop/crates/bento-app/src/updates.rs and linux_updates.rs
 // read them).
 // node scripts/native-appcast.mjs public-key < private-key
 // node scripts/native-appcast.mjs sign <file> < private-key

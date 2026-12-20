@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Bento Native for Linux in apps/mac/target/bundle: Bento-Native-<version>-<arch>.AppImage
+# Builds Bento Native for Linux in apps/desktop/target/bundle: Bento-Native-<version>-<arch>.AppImage
 # and Bento-Native-<version>-<arch>.deb, from the release binary, the bundled local server
 # (sidecar dist with Postgres) and a node binary to run it with. Both install the same folder:
 #
@@ -67,7 +67,7 @@ cp -a "$dist" "$app/resources/sidecar"
 cp "$node_bin" "$app/resources/sidecar/bin/node"
 chmod 755 "$app/resources/sidecar/bin/node"
 
-icon="$repo/apps/mac/assets/icon.png"
+icon="$repo/apps/desktop/assets/icon.png"
 magick=$(command -v magick || command -v convert || true)
 [ -n "$magick" ] || { echo "Install ImageMagick to size the icons." >&2; exit 1; }
 share="$work/AppDir/usr/share"
