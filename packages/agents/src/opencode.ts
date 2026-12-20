@@ -149,8 +149,6 @@ export const opencodeAdapter: AgentAdapter = {
       // reaches the error tail.
       "--print-logs",
       "--auto",
-      "--dir",
-      input.cwd,
       "-m",
       input.model,
     ];
@@ -171,7 +169,8 @@ export const opencodeAdapter: AgentAdapter = {
     /** Profile arguments are for `opencode run`; `opencode acp` takes none. */
     appliesTo: (input) => !input.extraArgs?.length,
     buildCommand(input: BuildCommandInput): string[] {
-      return ["opencode", "acp", "--print-logs", "--cwd", input.cwd];
+      // No --cwd: opencode 2 refuses it. The driver starts us in the workdir, and session/new names it.
+      return ["opencode", "acp", "--print-logs"];
     },
     connect: (input, how) => opencodeAcpProtocol(input, how),
   },

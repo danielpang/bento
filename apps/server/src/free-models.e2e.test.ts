@@ -167,7 +167,7 @@ test("opencode installs from its release into Bento's tools folder, found on PAT
     return new Response(bytes);
   }) as unknown as typeof fetch;
   const installed = await installOpencode(dataDir, fetcher);
-  assert.match(asked, /^https:\/\/github\.com\/anomalyco\/opencode\/releases\/latest\/download\/opencode-/);
+  assert.match(asked, /^https:\/\/github\.com\/anomalyco\/opencode\/releases\/download\/v2\.6\.6\/opencode-/);
   assert.equal(installed, path.join(bentoToolsBin(dataDir), "opencode"));
   await access(installed);
   const { stdout } = await run(installed);

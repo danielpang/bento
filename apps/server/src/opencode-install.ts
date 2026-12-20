@@ -30,12 +30,14 @@ export function opencodeAsset(platform: NodeJS.Platform = process.platform, arch
   return null;
 }
 
-const RELEASE = "https://github.com/anomalyco/opencode/releases/latest/download";
+/** Pinned to a release a real Zen run was checked against; latest can change flags under the adapter. */
+export const OPENCODE_VERSION = "v2.6.6";
+const RELEASE = `https://github.com/anomalyco/opencode/releases/download/${OPENCODE_VERSION}`;
 
 let inFlight: Promise<string> | null = null;
 
 /**
- * Downloads opencode's latest release into Bento's tools folder and answers
+ * Downloads the pinned opencode release into Bento's tools folder and answers
  * its path. One download at a time; a second caller waits on the first.
  */
 export function installOpencode(dataDir: string, fetcher: typeof fetch = fetch): Promise<string> {

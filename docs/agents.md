@@ -223,7 +223,7 @@ Local Bento with nothing set up (no saved key, no connected subscription, no cus
 - A new project's default agents, and a new swarm's planner and worker, are made on `opencode/big-pickle`.
 - Skipping the desktop app's setup walkthrough moves agents still on Bento's untouched default (Claude Code on its default model) to it. Agents someone chose a tool or model for stay as they are.
 - A new session or chat in the desktop app starts on it.
-- When opencode is not on PATH, Bento downloads its latest release into `<data dir>/tools/bin`, which it adds to the end of its own PATH.
+- When opencode is not on PATH, Bento downloads a pinned release (the one this was checked against) into `<data dir>/tools/bin`, which it adds to the end of its own PATH.
 
 Hosted Bento never does this: Zen's free allowance is per address, and a hosted server is one address for everybody. Free models rotate every few weeks and may keep prompts to improve the model; add a provider for anything you would not share.
 

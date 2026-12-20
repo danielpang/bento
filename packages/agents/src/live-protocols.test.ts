@@ -344,7 +344,7 @@ test("opencode: live mode only without profile arguments written for opencode ru
   const live = opencodeAdapter.live!;
   assert.equal(live.appliesTo!({ ...input }), true);
   assert.equal(live.appliesTo!({ ...input, extraArgs: ["--agent", "plan"] }), false);
-  assert.deepEqual(live.buildCommand(input), ["opencode", "acp", "--print-logs", "--cwd", "/workspace/app"]);
+  assert.deepEqual(live.buildCommand(input), ["opencode", "acp", "--print-logs"]);
   assert.equal(live.delivery, "queue");
 });
 
