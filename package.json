@@ -11,8 +11,6 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "dev:cli": "./scripts/dev-cli.sh",
-    "dev:desktop": "pnpm --filter @bento/desktop... build && pnpm --filter @bento/desktop start",
-    "desktop:package": "pnpm --filter @bento/desktop... build && pnpm --filter @bento/desktop package:mac",
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f server",
@@ -27,10 +25,5 @@
   "devDependencies": {
     "turbo": "^2.5.0",
     "typescript": "^5.7.3"
-  },
-  "pnpm": {
-    "patchedDependencies": {
-      "@electron/notarize@2.5.0": "patches/@electron__notarize@2.5.0.patch"
-    }
   }
 }

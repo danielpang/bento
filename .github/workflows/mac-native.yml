@@ -27,8 +27,16 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
     steps:
       - uses: actions/checkout@v5
         with:
@@ -103,7 +111,7 @@ jobs:
           # The cache restores target/, which can hold another version's installers.
           rm -rf apps/mac/target/bundle
           apps/mac/scripts/package.sh --sidecar
-      # electron-builder reads the certificate from CSC_LINK itself; codesign needs it in a keychain.
+      # codesign needs the certificate in a keychain.
       - name: Import the signing certificate
         env:
           CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK || secrets.MACOS_CERT_P12 }}
@@ -156,7 +164,7 @@ jobs:
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
           cd apps/mac/target/bundle
-          shasum -a 256 -- *.dmg *.zip > mac-native.sha256
+          shasum -a 256 -- *.dmg *.zip > "mac-native-${{ matrix.arch }}.sha256"
       # A prerelease is packaged without the update feed and offered to no one.
       - name: Sign the update and write its Sparkle feed
         if: ${{ !contains(inputs.tag, '-') }}
@@ -201,10 +209,10 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v6
         with:
-          name: mac-native
+          name: mac-native-${{ matrix.arch }}
           if-no-files-found: error
           path: |
             apps/mac/target/bundle/*.dmg
             apps/mac/target/bundle/*.zip
-            apps/mac/target/bundle/mac-native.sha256
+            apps/mac/target/bundle/mac-native-${{ matrix.arch }}.sha256
             apps/mac/target/bundle/appcast-*.xml

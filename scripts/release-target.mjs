@@ -6,9 +6,8 @@ import { releaseVersion } from "./release-version.mjs";
 export const releaseFiles = [
   "scripts/release-version.mjs",
   "scripts/package-cli.mjs",
-  "apps/desktop/package.json",
-  "apps/desktop/scripts/package.mjs",
-  "apps/desktop/scripts/verify-update-artifacts.mjs",
+  "scripts/native-appcast.mjs",
+  "apps/mac/scripts/package.sh",
 ];
 
 export function resolveReleaseTag(tag, { cwd = process.cwd(), expectedCommit } = {}) {
@@ -28,7 +27,7 @@ export function resolveReleaseTag(tag, { cwd = process.cwd(), expectedCommit } =
     try {
       git("cat-file", "-e", `${commit}:${file}`);
     } catch {
-      throw new Error(`${tag} does not contain ${file}. Choose a tag with the shared CLI and desktop release tooling.`);
+      throw new Error(`${tag} does not contain ${file}. Choose a tag with the shared CLI and Mac release tooling.`);
     }
   }
   return commit;
