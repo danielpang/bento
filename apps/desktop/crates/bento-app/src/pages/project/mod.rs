@@ -354,6 +354,7 @@ pub fn thread_open(s: &State) -> Option<&str> {
 
 /// Opens the settings as the brief of a project nobody has described yet.
 fn offer_brief(s: &mut State) {
+    let s: &mut crate::state::Desk = s;
     let Some(chat) = s.chat.chat.as_ref() else { return };
     let described = !chat.sessions.is_empty() || chat.goal.is_some() || !chat.links.is_empty() || !chat.files.is_empty();
     if s.chat.briefed || described || s.chat.form.is_some() {
@@ -620,9 +621,10 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Linked { result, .. } => {
             s.chat.link_busy = false;
-            match (result, s.chat.chat.as_mut()) {
+            let page = &mut s.chat;
+            match (result, page.chat.as_mut()) {
                 (Ok(fresh), Some(chat)) => {
-                    if let Some(f) = s.chat.form.as_mut() {
+                    if let Some(f) = page.form.as_mut() {
                         f.links.extend(fresh.links.iter().filter(|l| !chat.links.contains(l)).cloned());
                     }
                     chat.links = fresh.links;

@@ -1,3 +1,6 @@
+use std::cell::{Cell, UnsafeCell};
+use std::ops::{Deref, DerefMut};
+
 use bento_client::RunStatus;
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
@@ -154,7 +157,9 @@ pub struct Toast {
     pub until: Option<f64>,
 }
 
-pub struct State {
+/// What one window shows and holds: its page, its project, its selection and composers. Each
+/// window has its own; `State` derefs to the one whose window is being drawn or handled.
+pub struct Desk {
     pub screen: Screen,
     pub sidebar: PaneState,
     /// The board's card drawer. Every page but Sessions shares it.
@@ -167,8 +172,6 @@ pub struct State {
     pub narrow_sidebar: bool,
     /// The board's visible width, from its last layout, to tell whether its lanes overflow.
     pub board_w: f32,
-    pub phase: Phase,
-    pub projects: Vec<ProjectRow>,
     pub project: Option<String>,
     pub picking_project: bool,
     pub creating_project: bool,
@@ -188,7 +191,6 @@ pub struct State {
     next_toast: u64,
     /// Which example an empty composer shows (`suggestions.rs`).
     pub suggestion: usize,
-    pub conn: Conn,
     pub sessions: sessions::PageState,
     pub chat: project::PageState,
     /// Counts the board stream's events, for a page that follows what the board does not show.
@@ -196,19 +198,243 @@ pub struct State {
     pub artifacts: artifacts::PageState,
     pub swarms: swarms::PageState,
     pub analytics: analytics::PageState,
-    pub settings: settings::PageState,
     pub card: crate::screens::card::CardState,
     pub review: crate::screens::drawer::Review,
-    pub updates: crate::updates::Updates,
-    pub onboarding: crate::screens::onboarding::Onboarding,
     /// The Send feedback dialog, while it is open.
     pub feedback: Option<crate::screens::feedback::Form>,
+}
+
+impl Desk {
+    pub fn new() -> Desk {
+        Desk {
+            screen: Screen::Board,
+            sidebar: PaneState::new(232.0).range(180.0, 360.0),
+            inspector: PaneState::new(480.0).range(320.0, 760.0),
+            session_inspector: PaneState::new(360.0).range(280.0, 760.0),
+            window_w: 0.0,
+            narrow_sidebar: false,
+            board_w: 0.0,
+            project: None,
+            picking_project: false,
+            creating_project: false,
+            loaded: false,
+            lanes: Vec::new(),
+            selected: None,
+            transcript: Transcript::default(),
+            new_card: None,
+            composer: TextEdit::new(""),
+            attach: Default::default(),
+            busy: false,
+            toasts: Vec::new(),
+            copied: None,
+            next_toast: 0,
+            suggestion: 0,
+            sessions: Default::default(),
+            chat: Default::default(),
+            board_tick: 0,
+            artifacts: Default::default(),
+            swarms: Default::default(),
+            analytics: Default::default(),
+            card: Default::default(),
+            review: Default::default(),
+            feedback: None,
+        }
+    }
+
+    pub fn card(&self, id: &str) -> Option<&Card> {
+        self.lanes.iter().flat_map(|l| &l.cards).find(|c| c.id == id)
+    }
+
+    pub fn lane_of(&self, id: &str) -> Option<&Lane> {
+        self.lanes.iter().find(|l| l.cards.iter().any(|c| c.id == id))
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.next_toast += 1;
+        self.toasts.push(Toast { id: self.next_toast, text: text.into(), until: None });
+        // Three at most; the oldest goes first.
+        if self.toasts.len() > 3 {
+            self.toasts.remove(0);
+        }
+    }
+
+    pub fn dismiss(&mut self, id: u64) {
+        self.toasts.retain(|t| t.id != id);
+    }
+
+    /// Ages toasts on the frame clock. Returns whether any went, and when to look again.
+    pub fn age_toasts(&mut self, now: f64) -> (bool, Option<f64>) {
+        const SHOWN_FOR: f64 = 6.0;
+        for t in &mut self.toasts {
+            t.until.get_or_insert(now + SHOWN_FOR);
+        }
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.until.is_some_and(|u| u > now));
+        let next = self.toasts.iter().filter_map(|t| t.until).fold(None, |a: Option<f64>, u| Some(a.map_or(u, |a| a.min(u))));
+        (self.toasts.len() != before, next.map(|u| u - now))
+    }
+}
+
+/// Identifies a window: 0 is the first, which closing only hides.
+pub type WinId = u32;
+
+const WINDOW_KEY: &str = "bento-window-";
+
+pub fn window_key(id: WinId) -> String {
+    format!("{WINDOW_KEY}{id}")
+}
+
+/// The window a key names. Any key that is not one of ours is the first window's.
+pub fn window_id(key: Option<&str>) -> WinId {
+    key.and_then(|k| k.strip_prefix(WINDOW_KEY)).and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// Every window's desk: the current one, which `State` derefs to, and the rest.
+///
+/// Cells, because a window's view gets `&State` and has to bring its own desk in before it reads
+/// any. Nothing else may switch desks through a shared reference (`State::enter_for_view`).
+pub struct Desks {
+    current: UnsafeCell<Box<Desk>>,
+    parked: UnsafeCell<Vec<(WinId, Box<Desk>)>>,
+    active: Cell<WinId>,
+    next: WinId,
+}
+
+impl Desks {
+    fn new(desk: Desk) -> Desks {
+        Desks { current: UnsafeCell::new(Box::new(desk)), parked: UnsafeCell::new(Vec::new()), active: Cell::new(0), next: 1 }
+    }
+
+    /// Switches to `id`'s desk. False, switching nothing, when no window has that id.
+    ///
+    /// # Safety
+    /// No reference into any desk may be alive.
+    unsafe fn switch(&self, id: WinId) -> bool {
+        if self.active.get() == id {
+            return true;
+        }
+        // SAFETY: the caller holds no reference into either cell.
+        let (current, parked) = unsafe { (&mut *self.current.get(), &mut *self.parked.get()) };
+        let Some(slot) = parked.iter_mut().find(|(w, _)| *w == id) else { return false };
+        std::mem::swap(current, &mut slot.1);
+        slot.0 = self.active.get();
+        self.active.set(id);
+        true
+    }
+}
+
+pub struct State {
+    pub phase: Phase,
+    pub projects: Vec<ProjectRow>,
+    pub conn: Conn,
+    /// Settings and what the server says about itself (catalog, flags), the same in every window.
+    pub settings: settings::PageState,
+    pub updates: crate::updates::Updates,
+    pub onboarding: crate::screens::onboarding::Onboarding,
     /// Files drawn in conversations, fetched as they appear.
     pub media: crate::media::Media,
     pub backdrop: crate::backdrop::Backdrop,
+    /// The window that last had focus, which the menu bar acts on.
+    pub focused: WinId,
+    desks: Desks,
+}
+
+impl Deref for State {
+    type Target = Desk;
+    fn deref(&self) -> &Desk {
+        // SAFETY: switching needs `&mut State` or happens at the top of a view, before any read.
+        unsafe { &*self.desks.current.get() }
+    }
+}
+
+impl DerefMut for State {
+    fn deref_mut(&mut self) -> &mut Desk {
+        self.desks.current.get_mut()
+    }
 }
 
 impl State {
+    /// The current desk and the connection, borrowed apart.
+    pub fn desk_and_conn(&mut self) -> (&mut Desk, &mut Conn) {
+        (self.desks.current.get_mut(), &mut self.conn)
+    }
+
+    /// The window whose desk is current.
+    pub fn window(&self) -> WinId {
+        self.desks.active.get()
+    }
+
+    /// Every open window, the first one first.
+    pub fn windows(&self) -> Vec<WinId> {
+        // SAFETY: reads the ids only; no desk is touched.
+        let parked = unsafe { &*self.desks.parked.get() };
+        let mut all: Vec<WinId> = parked.iter().map(|(w, _)| *w).chain([self.window()]).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Makes `id`'s desk current, for its handlers and the messages it asked for. False when that
+    /// window has closed.
+    pub fn enter(&mut self, id: WinId) -> bool {
+        // SAFETY: `&mut self` rules out any live reference into a desk.
+        let entered = unsafe { self.desks.switch(id) };
+        if entered {
+            self.conn.set_window(id);
+        }
+        entered
+    }
+
+    /// `enter` for the window a handler runs in. Every handler that no input event comes before
+    /// (layout, mount) calls it first.
+    pub fn enter_window(&mut self, tx: &rune::Tx) -> bool {
+        self.enter(window_id(tx.window_key()))
+    }
+
+    /// `enter` for a window's view, which only has `&State`.
+    ///
+    /// # Safety
+    /// Call first thing in a view, before anything has read from a desk.
+    pub unsafe fn enter_for_view(&self, id: WinId) {
+        // SAFETY: the caller holds no reference into a desk.
+        if unsafe { self.desks.switch(id) } {
+            self.conn.set_window(id);
+        }
+    }
+
+    /// Runs `f` with each window's desk current in turn, then comes back to the one that was.
+    pub fn each_window(&mut self, mut f: impl FnMut(&mut State)) {
+        let back = self.window();
+        for id in self.windows() {
+            self.enter(id);
+            f(self);
+        }
+        self.enter(back);
+    }
+
+    /// A desk for a new window, which becomes current. Returns its id.
+    pub fn add_window(&mut self, desk: Desk) -> WinId {
+        let id = self.desks.next;
+        self.desks.next += 1;
+        self.desks.parked.get_mut().push((id, Box::new(desk)));
+        self.enter(id);
+        id
+    }
+
+    /// Drops a closed window's desk and the streams it held. The first window is never dropped.
+    pub fn remove_window(&mut self, id: WinId) {
+        if id == 0 {
+            return;
+        }
+        if self.window() == id {
+            self.enter(0);
+        }
+        self.desks.parked.get_mut().retain(|(w, _)| *w != id);
+        self.conn.forget_window(id);
+        if self.focused == id {
+            self.focused = 0;
+        }
+    }
+
     /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
     pub fn inspector_mut(&mut self) -> &mut PaneState {
         match self.screen {
@@ -249,84 +475,22 @@ impl State {
 
     pub fn new() -> State {
         State {
-            screen: Screen::Board,
-            sidebar: PaneState::new(232.0).range(180.0, 360.0),
-            inspector: PaneState::new(480.0).range(320.0, 760.0),
-            session_inspector: PaneState::new(360.0).range(280.0, 760.0),
-            window_w: 0.0,
-            narrow_sidebar: false,
-            board_w: 0.0,
             phase: Phase::Booting("Starting Bento.".into()),
             projects: Vec::new(),
-            project: None,
-            picking_project: false,
-            creating_project: false,
-            loaded: false,
-            lanes: Vec::new(),
-            selected: None,
-            transcript: Transcript::default(),
-            new_card: None,
-            composer: TextEdit::new(""),
-            attach: Default::default(),
-            busy: false,
-            toasts: Vec::new(),
-            copied: None,
-            next_toast: 0,
-            suggestion: 0,
             conn: Conn::default(),
-            sessions: Default::default(),
-            chat: Default::default(),
-            board_tick: 0,
-            artifacts: Default::default(),
-            swarms: Default::default(),
-            analytics: Default::default(),
             settings: Default::default(),
-            card: Default::default(),
-            review: Default::default(),
             updates: crate::updates::Updates::new(crate::updater::policy()),
             onboarding: Default::default(),
-            feedback: None,
             media: crate::media::Media::default(),
             backdrop: crate::backdrop::Backdrop::default(),
+            focused: 0,
+            desks: Desks::new(Desk::new()),
         }
-    }
-
-    pub fn card(&self, id: &str) -> Option<&Card> {
-        self.lanes.iter().flat_map(|l| &l.cards).find(|c| c.id == id)
-    }
-
-    pub fn lane_of(&self, id: &str) -> Option<&Lane> {
-        self.lanes.iter().find(|l| l.cards.iter().any(|c| c.id == id))
     }
 
     pub fn project_name(&self) -> Option<&str> {
         let id = self.project.as_deref()?;
         self.projects.iter().find(|p| p.id == id).map(|p| p.name.as_str())
-    }
-
-    pub fn toast(&mut self, text: impl Into<String>) {
-        self.next_toast += 1;
-        self.toasts.push(Toast { id: self.next_toast, text: text.into(), until: None });
-        // Three at most; the oldest goes first.
-        if self.toasts.len() > 3 {
-            self.toasts.remove(0);
-        }
-    }
-
-    pub fn dismiss(&mut self, id: u64) {
-        self.toasts.retain(|t| t.id != id);
-    }
-
-    /// Ages toasts on the frame clock. Returns whether any went, and when to look again.
-    pub fn age_toasts(&mut self, now: f64) -> (bool, Option<f64>) {
-        const SHOWN_FOR: f64 = 6.0;
-        for t in &mut self.toasts {
-            t.until.get_or_insert(now + SHOWN_FOR);
-        }
-        let before = self.toasts.len();
-        self.toasts.retain(|t| t.until.is_some_and(|u| u > now));
-        let next = self.toasts.iter().filter_map(|t| t.until).fold(None, |a: Option<f64>, u| Some(a.map_or(u, |a| a.min(u))));
-        (self.toasts.len() != before, next.map(|u| u - now))
     }
 }
 
@@ -382,6 +546,47 @@ mod tests {
         let second = t.ask();
         assert!(!t.current(first));
         assert!(t.current(second));
+    }
+
+    #[test]
+    fn each_window_keeps_its_own_desk() {
+        let mut s = State::new();
+        s.project = Some("first".into());
+        s.screen = Screen::Sessions;
+        let second = s.add_window(Desk::new());
+        assert_eq!(s.window(), second);
+        assert_eq!(s.project, None);
+        s.project = Some("second".into());
+        assert_eq!(s.windows(), [0, second]);
+        let mut seen = Vec::new();
+        s.each_window(|s| seen.push((s.window(), s.project.clone())));
+        assert_eq!(seen, [(0, Some("first".into())), (second, Some("second".into()))]);
+        assert_eq!(s.window(), second, "each_window comes back");
+        assert!(s.enter(0));
+        assert_eq!(s.screen, Screen::Sessions);
+        s.remove_window(second);
+        assert!(!s.enter(second));
+        assert_eq!(s.windows(), [0]);
+    }
+
+    #[test]
+    fn closing_the_current_window_returns_to_the_first() {
+        let mut s = State::new();
+        s.project = Some("first".into());
+        let second = s.add_window(Desk::new());
+        s.focused = second;
+        s.remove_window(second);
+        assert_eq!((s.window(), s.focused), (0, 0));
+        assert_eq!(s.project.as_deref(), Some("first"));
+        s.remove_window(0);
+        assert_eq!(s.windows(), [0], "the first window is never dropped");
+    }
+
+    #[test]
+    fn window_keys_round_trip() {
+        assert_eq!(window_id(Some(&window_key(3))), 3);
+        assert_eq!(window_id(Some("Bento Native")), 0);
+        assert_eq!(window_id(None), 0);
     }
 
     #[test]

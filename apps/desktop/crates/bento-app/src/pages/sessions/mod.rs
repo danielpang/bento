@@ -313,9 +313,10 @@ fn home(s: &State) -> Screen {
 }
 
 pub fn enter(s: &mut State) {
+    let project = s.project.clone();
     let p = &mut page!(s);
-    if p.project != s.project {
-        *p = PageState { project: s.project.clone(), ..PageState::default() };
+    if p.project != project {
+        *p = PageState { project, ..PageState::default() };
     }
     page!(s).board_seen = board_signature(s);
     refresh_list(s);
@@ -602,11 +603,12 @@ pub fn stop(s: &mut State, now: f64) {
 
 fn follow(s: &mut State, run: &str, agent: String, continues: bool) {
     let home = home(s);
+    let held = s.conn.holds(home, "run");
+    let Some(client) = s.conn.client.clone() else { return };
     let Some(o) = page!(s).open.as_mut() else { return };
-    if o.streaming.as_deref() == Some(run) && s.conn.holds(home, "run") {
+    if o.streaming.as_deref() == Some(run) && held {
         return;
     }
-    let Some(client) = s.conn.client.clone() else { return };
     o.transcript.live = Some(Block { agent, status: RunStatus::Running, continues, entries: Vec::new() });
     o.transcript.draft.clear();
     o.turn = Turn::default();

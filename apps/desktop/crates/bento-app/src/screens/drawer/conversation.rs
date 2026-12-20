@@ -213,7 +213,10 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     } else if tr.blocks.is_empty() && tr.live.is_none() && waiting.is_empty() {
         c = c.child(label("No runs yet.", 12.0, 400.0, t.faint).wrap());
     }
-    c = c.child(el().key("transcript-end").w_full().h(1.0).on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| track_end(s, r[1], tx)));
+    c = c.child(el().key("transcript-end").w_full().h(1.0).on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+        s.enter_window(tx);
+        track_end(s, r[1], tx)
+    }));
     let scroll = col()
         .key("transcript-scroll")
         .w_full()
@@ -221,7 +224,10 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         .shrink()
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| track_viewport(s, r, tx))
+        .on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+            s.enter_window(tx);
+            track_viewport(s, r, tx)
+        })
         .child(c);
     let mut pane = col().key("conversation").w_full().grow(1.0).shrink().min_h(0.0).child(scroll);
     if s.review.of(card).is_some_and(|r| r.scrolled_up) {

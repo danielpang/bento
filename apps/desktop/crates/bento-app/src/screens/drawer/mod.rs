@@ -206,6 +206,7 @@ fn keep<T>(slot: &mut Load<T>, result: Result<T, bento_client::Error>) {
 }
 
 pub fn apply(s: &mut State, m: Msg) {
+    let bus = s.conn.bus.clone();
     let r = &mut s.review;
     match m {
         Msg::Profiles(p) => r.profiles = p,
@@ -228,7 +229,6 @@ pub fn apply(s: &mut State, m: Msg) {
             if r.body.as_ref().is_none_or(|(b, _)| *b != id) {
                 return;
             }
-            let bus = s.conn.bus.clone();
             let cache = r.images.get_or_insert_with(|| ImageCache::new(Arc::new(move || bus.send(Msg::Decoded))));
             r.body = Some((id, decode(cache, image, result)));
         }
@@ -273,10 +273,11 @@ pub fn toggle(s: &mut State, key: &str) {
 
 pub fn load_earlier(s: &mut State, index: usize) {
     let feature = s.review.feature.clone();
-    let Some(page) = s.review.pages.get_mut(index) else { return };
+    let (desk, conn) = s.desk_and_conn();
+    let Some(page) = desk.review.pages.get_mut(index) else { return };
     let Some(seq) = page.first_seq.filter(|_| page.earlier > 0 && !page.loading) else { return };
     let run = page.run.clone();
-    page.loading = s.conn.spawn(move |c: Client| Msg::Earlier { result: c.run_events_before(&run, seq, PAGE).map_err(err), feature, run });
+    page.loading = conn.spawn(move |c: Client| Msg::Earlier { result: c.run_events_before(&run, seq, PAGE).map_err(err), feature, run });
 }
 
 pub fn recheck(s: &mut State) {

@@ -180,7 +180,10 @@ pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
                 .on_press(move |s: &mut State| open(s, &file)),
         };
         let wanted = f.clone();
-        let el = if wanted.is_image() { el.on_mount(move |s: &mut State, _: &mut Tx| request(s, &wanted)) } else { el };
+        let el = if wanted.is_image() { el.on_mount(move |s: &mut State, tx: &mut Tx| {
+            s.enter_window(tx);
+            request(s, &wanted)
+        }) } else { el };
         if is_preview {
             images = images.child(el);
         } else {

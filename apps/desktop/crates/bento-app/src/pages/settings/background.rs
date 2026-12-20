@@ -84,7 +84,8 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
         let id = art.id;
         let card = card(s, &format!("background-art-{id}"), art.name, Thumbnail::File(&backdrop::art_file(art, true)), on, t, k)
             .help(format!("{} on Unsplash (unsplash.com/{})", art.name, art.page))
-            .on_mount(move |s: &mut State, _: &mut Tx| {
+            .on_mount(move |s: &mut State, tx: &mut Tx| {
+                s.enter_window(tx);
                 if let Some(art) = backdrop::find(id) {
                     backdrop::want_art(s, art, true);
                 }
@@ -124,7 +125,10 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
 fn saved_picture(s: &State, key: &str, name: &str, path: std::path::PathBuf, pick: Picture, t: &Tokens, k: &Kit) -> El {
     card(s, key, name, Thumbnail::Saved(&path), s.backdrop.picture == pick, t, k)
         .help(name.to_owned())
-        .on_mount(move |s: &mut State, _: &mut Tx| backdrop::want_thumbnail(s, &path))
+        .on_mount(move |s: &mut State, tx: &mut Tx| {
+            s.enter_window(tx);
+            backdrop::want_thumbnail(s, &path)
+        })
         .on_press(move |s: &mut State| backdrop::choose_picture(s, pick.clone()))
 }
 

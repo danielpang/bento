@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bento_client::{
@@ -14,7 +16,7 @@ use rune::{FileDialogOptions, Tx, Waker};
 use crate::model::{self, Entry};
 use crate::pages::{self, analytics, artifacts, sessions, settings, swarms};
 use crate::sidecar::{self, Sidecar};
-use crate::state::{Block, Phase, ProjectRow, Screen, State, Transcript};
+use crate::state::{Block, Phase, ProjectRow, Screen, State, Transcript, WinId};
 
 pub enum Msg {
     Sidecar(u64, sidecar::Event),
@@ -41,6 +43,24 @@ pub enum Msg {
     UsageSummary { until: i64, result: Result<bento_client::UsageSummary, String> },
     Backdrop(crate::backdrop::Msg),
     Restarted(u64),
+}
+
+impl Msg {
+    /// About the server or the whole app rather than one window's page.
+    fn app_wide(&self) -> bool {
+        matches!(
+            self,
+            Msg::Sidecar(..)
+                | Msg::Projects(_)
+                | Msg::ProjectCreated(_)
+                | Msg::Settings(_)
+                | Msg::Onboarding(_)
+                | Msg::Media(_)
+                | Msg::Backdrop(_)
+                | Msg::Restarted(_)
+                | Msg::UsageSummary { .. }
+        )
+    }
 }
 
 impl From<crate::pages::project::Msg> for Msg {
@@ -97,15 +117,35 @@ impl From<crate::screens::drawer::Msg> for Msg {
     }
 }
 
-#[derive(Clone)]
+/// Carries work's results back to the UI thread, each marked with the window it was done for.
 pub struct Bus {
-    tx: Sender<Msg>,
+    tx: Sender<(WinId, Msg)>,
     waker: Arc<Mutex<Option<Waker>>>,
+    /// The window whose desk is current, which an unpinned bus sends for.
+    current: Arc<AtomicU32>,
+    pinned: Option<WinId>,
+}
+
+/// A clone is pinned to the window current as it is made, so work started in one window
+/// answers there even after another window takes over.
+impl Clone for Bus {
+    fn clone(&self) -> Bus {
+        Bus {
+            tx: self.tx.clone(),
+            waker: self.waker.clone(),
+            current: self.current.clone(),
+            pinned: Some(self.window()),
+        }
+    }
 }
 
 impl Bus {
+    fn window(&self) -> WinId {
+        self.pinned.unwrap_or_else(|| self.current.load(Ordering::Relaxed))
+    }
+
     pub fn send(&self, m: impl Into<Msg>) {
-        let _ = self.tx.send(m.into());
+        let _ = self.tx.send((self.window(), m.into()));
         if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             w();
         }
@@ -117,14 +157,9 @@ impl Bus {
     }
 }
 
-/// The connection: the bus, the client once the server is up, and the streams
-/// and process it owns. Fixture scenes have one with no client.
-pub struct Conn {
-    pub bus: Bus,
-    rx: Receiver<Msg>,
-    pub client: Option<Client>,
-    sidecar: Option<Sidecar>,
-    sidecar_gen: u64,
+/// The streams one window holds open: they follow what that window shows.
+#[derive(Default)]
+pub struct Streams {
     board_stream: Option<StreamHandle>,
     run_stream: Option<(String, StreamHandle)>,
     page_streams: Vec<(Screen, String, StreamHandle)>,
@@ -132,20 +167,27 @@ pub struct Conn {
     board_dirty: bool,
 }
 
+/// The connection: the bus, the client once the server is up, and the streams
+/// and process it owns. Fixture scenes have one with no client.
+pub struct Conn {
+    pub bus: Bus,
+    rx: Receiver<(WinId, Msg)>,
+    pub client: Option<Client>,
+    sidecar: Option<Sidecar>,
+    sidecar_gen: u64,
+    streams: HashMap<WinId, Streams>,
+}
+
 impl Default for Conn {
     fn default() -> Self {
         let (tx, rx) = channel();
         Conn {
-            bus: Bus { tx, waker: Arc::new(Mutex::new(None)) },
+            bus: Bus { tx, waker: Arc::new(Mutex::new(None)), current: Arc::new(AtomicU32::new(0)), pinned: None },
             rx,
             client: None,
             sidecar: None,
             sidecar_gen: 0,
-            board_stream: None,
-            run_stream: None,
-            page_streams: Vec::new(),
-            board_loading: false,
-            board_dirty: false,
+            streams: HashMap::new(),
         }
     }
 }
@@ -155,14 +197,32 @@ impl Conn {
         *self.bus.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
     }
 
+    /// Follows the current desk (`State::enter`).
+    pub fn set_window(&self, id: WinId) {
+        self.bus.current.store(id, Ordering::Relaxed);
+    }
+
+    /// Closes a closed window's streams.
+    pub fn forget_window(&mut self, id: WinId) {
+        self.streams.remove(&id);
+    }
+
+    /// The current window's streams.
+    fn here(&mut self) -> &mut Streams {
+        self.streams.entry(self.bus.window()).or_default()
+    }
+
     pub fn streaming_run(&self) -> Option<&str> {
-        self.run_stream.as_ref().map(|(id, _)| id.as_str())
+        self.streams.get(&self.bus.window())?.run_stream.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// Closes every window's streams.
+    fn close_streams(&mut self) {
+        self.streams.clear();
     }
 
     pub fn shutdown(&mut self) {
-        self.board_stream = None;
-        self.run_stream = None;
-        self.page_streams.clear();
+        self.close_streams();
         if let Some(mut s) = self.sidecar.take() {
             s.stop();
         }
@@ -188,15 +248,15 @@ impl Conn {
     pub fn hold(&mut self, page: Screen, key: impl Into<String>, stream: StreamHandle) {
         let key = key.into();
         self.release(page, Some(&key));
-        self.page_streams.push((page, key, stream));
+        self.here().page_streams.push((page, key, stream));
     }
 
     pub fn holds(&self, page: Screen, key: &str) -> bool {
-        self.page_streams.iter().any(|(p, k, _)| *p == page && k == key)
+        self.streams.get(&self.bus.window()).is_some_and(|h| h.page_streams.iter().any(|(p, k, _)| *p == page && k == key))
     }
 
     pub fn release(&mut self, page: Screen, key: Option<&str>) {
-        self.page_streams.retain(|(p, k, _)| *p != page || key.is_some_and(|key| key != k));
+        self.here().page_streams.retain(|(p, k, _)| *p != page || key.is_some_and(|key| key != k));
     }
 }
 
@@ -278,14 +338,14 @@ pub fn cancel_boot(s: &mut State) {
 pub fn restart(s: &mut State, message: &str) {
     s.phase = Phase::Booting(message.to_owned());
     s.conn.client = None;
-    s.conn.board_stream = None;
-    s.conn.run_stream = None;
-    s.conn.page_streams.clear();
-    s.project = None;
-    s.loaded = false;
-    s.lanes.clear();
-    s.selected = None;
-    s.transcript = Transcript::default();
+    s.conn.close_streams();
+    s.each_window(|s| {
+        s.project = None;
+        s.loaded = false;
+        s.lanes.clear();
+        s.selected = None;
+        s.transcript = Transcript::default();
+    });
     // Events from the old process carry the old generation, so its exit is not a failure.
     s.conn.sidecar_gen += 1;
     let (old, bus, generation) = (s.conn.sidecar.take(), s.conn.bus.clone(), s.conn.sidecar_gen);
@@ -335,18 +395,18 @@ pub fn select_project(s: &mut State, id: &str) {
     s.lanes.clear();
     s.selected = None;
     s.transcript = Transcript::default();
-    s.conn.run_stream = None;
+    s.conn.here().run_stream = None;
     remember_project(id);
     let Some(c) = s.conn.client.clone() else { return };
     let (bus, project) = (s.conn.bus.clone(), id.to_owned());
-    s.conn.board_stream = match c.stream_board(id, move |update| bus.send(Msg::BoardStream { project: project.clone(), update })) {
+    s.conn.here().board_stream = match c.stream_board(id, move |update| bus.send(Msg::BoardStream { project: project.clone(), update })) {
         Ok(h) => Some(h),
         Err(e) => {
             s.toast(err(e));
             None
         }
     };
-    s.conn.board_loading = false;
+    s.conn.here().board_loading = false;
     refetch_board(s);
     pages::project_changed(s);
 }
@@ -354,12 +414,12 @@ pub fn select_project(s: &mut State, id: &str) {
 /// Coalesces: a refetch asked for while one is in flight runs once, after it.
 pub fn refetch_board(s: &mut State) {
     let (Some(c), Some(project)) = (s.conn.client.clone(), s.project.clone()) else { return };
-    if s.conn.board_loading {
-        s.conn.board_dirty = true;
+    if s.conn.here().board_loading {
+        s.conn.here().board_dirty = true;
         return;
     }
-    s.conn.board_loading = true;
-    s.conn.board_dirty = false;
+    s.conn.here().board_loading = true;
+    s.conn.here().board_dirty = false;
     s.conn.bus.spawn(move || {
         let result = c.board(&project).and_then(|b| Ok((b, c.profiles()?))).map_err(err);
         Msg::Board { project, result }
@@ -370,7 +430,7 @@ pub fn select_card(s: &mut State, id: &str) {
     s.selected = Some(id.to_owned());
     if s.transcript.feature != id {
         s.transcript = Transcript { feature: id.to_owned(), loading: true, ..Transcript::default() };
-        s.conn.run_stream = None;
+        s.conn.here().run_stream = None;
     }
     load_detail(s);
     crate::screens::card::select(s);
@@ -395,7 +455,7 @@ fn follow_run(s: &mut State, run_id: &str, agent: String, continues: bool) {
     s.transcript.draft.clear();
     let (bus, run) = (s.conn.bus.clone(), run_id.to_owned());
     match c.stream_run(run_id, 0, move |update| bus.send(Msg::RunStream { run: run.clone(), update })) {
-        Ok(h) => s.conn.run_stream = Some((run_id.to_owned(), h)),
+        Ok(h) => s.conn.here().run_stream = Some((run_id.to_owned(), h)),
         Err(e) => s.toast(err(e)),
     }
 }
@@ -493,10 +553,15 @@ pub fn unique_project_name<'a>(folder: &str, taken: impl Iterator<Item = &'a str
 /// Drains the bus. True when anything changed.
 pub fn drain(s: &mut State) -> bool {
     let mut changed = false;
-    while let Ok(m) = s.conn.rx.try_recv() {
-        apply(s, m);
+    let back = s.window();
+    while let Ok((window, m)) = s.conn.rx.try_recv() {
+        // A closed window's answers are dropped, except what the whole app waits on.
+        if s.enter(window) || m.app_wide() {
+            apply(s, m);
+        }
         changed = true;
     }
+    s.enter(back);
     changed
 }
 
@@ -520,9 +585,7 @@ fn apply(s: &mut State, m: Msg) {
                     });
                 }
                 s.conn.client = None;
-                s.conn.board_stream = None;
-                s.conn.run_stream = None;
-                s.conn.page_streams.clear();
+                s.conn.close_streams();
             }
         },
         Msg::Projects(Err(e)) => s.phase = Phase::Failed(e),
@@ -530,9 +593,13 @@ fn apply(s: &mut State, m: Msg) {
             s.projects = projects.iter().map(|p| ProjectRow { id: p.id.clone(), name: p.name.clone() }).collect();
             s.phase = Phase::Ready;
             let pick = last_project().filter(|id| s.projects.iter().any(|p| &p.id == id)).or_else(|| s.projects.first().map(|p| p.id.clone()));
-            if let Some(id) = pick {
-                select_project(s, &id);
-            }
+            s.each_window(|s| {
+                let kept = s.project.clone().filter(|id| s.projects.iter().any(|p| &p.id == id));
+                if let Some(id) = kept.or_else(|| pick.clone()) {
+                    s.project = None;
+                    select_project(s, &id);
+                }
+            });
             crate::screens::onboarding::load_flag(s);
             crate::telemetry::summarize_if_due(s);
         }
@@ -553,7 +620,7 @@ fn apply(s: &mut State, m: Msg) {
         }
         Msg::Board { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Board { result, .. } => {
-            s.conn.board_loading = false;
+            s.conn.here().board_loading = false;
             match result {
                 Ok((board, profiles)) => {
                     s.lanes = model::lanes(&board, &profiles);
@@ -571,7 +638,7 @@ fn apply(s: &mut State, m: Msg) {
                 }
                 Err(e) => s.toast(e),
             }
-            if s.conn.board_dirty {
+            if s.conn.here().board_dirty {
                 refetch_board(s);
             }
         }
@@ -612,7 +679,7 @@ fn apply(s: &mut State, m: Msg) {
                 }
                 None => {
                     s.transcript.live = None;
-                    s.conn.run_stream = None;
+                    s.conn.here().run_stream = None;
                 }
             }
             crate::screens::drawer::loaded(s, detail, &conversation);
@@ -641,12 +708,12 @@ fn apply(s: &mut State, m: Msg) {
                     }
                 }
                 RunUpdate::Done { .. } => {
-                    s.conn.run_stream = None;
+                    s.conn.here().run_stream = None;
                     load_detail(s);
                     refetch_board(s);
                 }
                 RunUpdate::Ended(e) => {
-                    s.conn.run_stream = None;
+                    s.conn.here().run_stream = None;
                     s.toast(err(e));
                 }
                 _ => {}
@@ -780,7 +847,7 @@ mod tests {
 
     fn sent(s: &mut State) -> Msg {
         loop {
-            match s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the send came back") {
+            match s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the send came back").1 {
                 m @ Msg::Sent { .. } => return m,
                 _ => {}
             }
@@ -835,6 +902,42 @@ mod tests {
         assert!(active_run(&running, &ended).is_none());
         let still = conversation(serde_json::json!({"blocks": [], "pending": []}));
         assert_eq!(active_run(&running, &still).map(|r| r.id.as_str()), Some("r1"));
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_window_that_asked() {
+        let mut s = State::new();
+        s.phase = Phase::Ready;
+        s.project = Some("p1".into());
+        s.selected = Some("f1".into());
+        let bus = s.conn.bus.clone();
+        let second = s.add_window(crate::state::Desk::new());
+        s.selected = Some("f1".into());
+        s.transcript.sending = true;
+        s.transcript.feature = "f1".into();
+        s.enter(0);
+        s.transcript.sending = true;
+        s.transcript.feature = "f1".into();
+        bus.send(Msg::Sent { feature: "f1".into(), text: "hi".into(), result: Err("refused".into()) });
+        s.enter(second);
+        drain(&mut s);
+        assert_eq!(s.window(), second, "draining leaves the current window current");
+        assert!(s.transcript.sending, "the other window's send is untouched");
+        assert!(s.toasts.is_empty());
+        s.enter(0);
+        assert!(!s.transcript.sending);
+        assert_eq!(s.toasts.len(), 1);
+    }
+
+    #[test]
+    fn a_closed_windows_answers_are_dropped() {
+        let mut s = State::new();
+        let second = s.add_window(crate::state::Desk::new());
+        let bus = s.conn.bus.clone();
+        s.remove_window(second);
+        bus.send(Msg::Acted { feature: "f1".into(), result: Err("gone".into()) });
+        drain(&mut s);
+        assert!(s.toasts.is_empty());
     }
 
     #[test]

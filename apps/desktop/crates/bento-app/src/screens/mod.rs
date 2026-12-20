@@ -234,7 +234,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
         .reduced_motion(cx.is_reduced_motion())
         .build(&frame)
-        .on_layout(|s: &mut State, r: [f32; 4]| {
+        .on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+            s.enter_window(tx);
             if (s.window_w - r[2]).abs() >= 1.0 {
                 s.window_w = r[2];
             }

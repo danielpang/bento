@@ -1772,6 +1772,21 @@ storage, and sign in carries it in the callback address too, so a
 verification link opened in another browser still brings it, and the
 board joins once it knows the person is waitlisted.
 
+## Every desktop window has its own desk, and a handler enters its window first
+
+The desktop app (`apps/desktop`) opens more than one window (File, New Window), and Rune gives
+every window the same `State`. What one window shows (its page, project, selection, composers,
+toasts and page state) is a `Desk`; `State` derefs to the current one, and `State::enter` makes a
+window's desk current. Each window's view enters first (`window_view`), and so does every input
+event (`on_window_event`), key, focus change and menu action (the last focused window's). A
+handler that no input event comes before, such as `on_layout_tx` or `on_mount`, must call
+`s.enter_window(tx)` before it touches a desk, or it writes into whichever window drew last.
+Work started from a window answers there: a clone of the bus is pinned to the window current as
+it is made, `data::drain` enters each message's window, and a closed window's answers are dropped
+unless the whole app waits on them (`Msg::app_wide`). Streams are held per window in `Conn`. What
+is the same in every window (the server, projects, settings, updates, onboarding, backdrop)
+stays on `State` itself. A periodic step for every window goes in `poll`'s `each_window`.
+
 ## Verify against something real before calling it done
 
 Type checks and green tests have repeatedly agreed with each other while

@@ -72,7 +72,8 @@ pub fn open(s: &mut State) {
 
 pub fn submit(s: &mut State) {
     let Some(project) = s.project.clone() else { return };
-    let Some(form) = s.swarms.creating.as_mut() else { return };
+    let (desk, conn) = s.desk_and_conn();
+    let Some(form) = desk.swarms.creating.as_mut() else { return };
     let goal = form.goal.text.trim().to_owned();
     if goal.is_empty() || form.busy {
         return;
@@ -107,7 +108,7 @@ pub fn submit(s: &mut State) {
         time_limit_min: time_limit,
     };
     form.error = None;
-    form.busy = s.conn.spawn(move |c| {
+    form.busy = conn.spawn(move |c| {
         let result = c.create_swarm(&input).map(|sw| sw.id).map_err(data::err);
         if result.is_ok() {
             crate::telemetry::capture("swarm_created", serde_json::json!({ "max_workers": input.max_workers, "budget": input.budget_usd.is_some(), "time_limit": input.time_limit_min.is_some() }));

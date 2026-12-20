@@ -152,6 +152,7 @@ pub fn load_flag(s: &mut State) {
 }
 
 pub fn apply(s: &mut State, m: Msg) {
+    let open = s.project.clone();
     let o = &mut s.onboarding;
     match m {
         Msg::Flag(Ok(on)) => {
@@ -163,7 +164,7 @@ pub fn apply(s: &mut State, m: Msg) {
         // Left closed. Settings, Account can still bring it back.
         Msg::Flag(Err(_)) => {}
         Msg::Facts { project, facts } => {
-            if project == s.project {
+            if project == open {
                 o.facts = facts;
             }
         }

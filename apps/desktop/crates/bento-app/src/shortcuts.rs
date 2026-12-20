@@ -6,6 +6,7 @@ use rune::{Chord, KeyEvent, KeyPlatform, Tx};
 use crate::state::Screen;
 
 pub const NEW_CARD: &str = "mod+n";
+pub const NEW_WINDOW: &str = "mod+shift+n";
 /// N alone on the board, when no field has the keys.
 pub const NEW_CARD_ON_BOARD: &str = "n";
 pub const SETTINGS: &str = "mod+comma";
@@ -44,6 +45,7 @@ fn bind(keys: &[&str], action: &str) -> Binding {
 pub fn groups() -> Vec<Group> {
     let mut general = vec![
         bind(&[NEW_CARD], "New card"),
+        bind(&[NEW_WINDOW], "New window"),
         bind(&[SETTINGS], "Settings"),
         bind(&[SIDEBAR, "mod+shift+b"], "Show or hide the sidebar"),
         bind(&[INSPECTOR], "Show or hide the inspector"),

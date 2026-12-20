@@ -139,9 +139,10 @@ fn open_detail(s: &State) -> Option<&SwarmDetail> {
 }
 
 pub fn enter(s: &mut State) {
+    let project = s.project.clone();
     let p = &mut s.swarms;
-    if p.project != s.project {
-        *p = PageState { project: s.project.clone(), profiles: std::mem::take(&mut p.profiles), ..PageState::default() };
+    if p.project != project {
+        *p = PageState { project, profiles: std::mem::take(&mut p.profiles), ..PageState::default() };
     }
     let Some(project) = s.project.clone() else { return };
     let bus = s.conn.bus.clone();
