@@ -1,13 +1,6 @@
 name: Linux native app
 
 on:
-  # A pull request that touches the native app or its packaging builds it as a prerelease,
-  # unsigned and without an update feed, so the packages can be downloaded and tried.
-  pull_request:
-    paths:
-      - apps/mac/**
-      - scripts/native-appcast.mjs
-      - .github/workflows/linux-native.yml
   workflow_dispatch:
     inputs:
       tag:
@@ -38,7 +31,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
-      TAG: ${{ inputs.tag || format('v0.0.0-pr.{0}', github.event.number) }}
+      TAG: ${{ inputs.tag }}
     strategy:
       fail-fast: false
       matrix:
@@ -51,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.sha || inputs.commit || inputs.ref || format('refs/tags/{0}', inputs.tag) }}
+          ref: ${{ inputs.commit || inputs.ref || format('refs/tags/{0}', inputs.tag) }}
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@v5
         with:
