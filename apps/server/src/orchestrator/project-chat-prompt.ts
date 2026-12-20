@@ -21,34 +21,25 @@ const TOOLS = [
 ];
 const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
-/** What a thread is told about opening its own pull request. */
-const THREAD_PULL_REQUEST_LEAD = "You can open this conversation's pull request yourself.";
-
-export function threadPullRequestTool(descriptionFile: string): string {
+function pullRequestCommand(descriptionFile: string): string {
   return [
-    `${THREAD_PULL_REQUEST_LEAD} Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
+    `You can open this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
     call("open_pull_request", [`description@${descriptionFile}`]),
     "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review. It needs no GitHub token, and it replaces gh pr create.",
   ].join("\n");
 }
 
-const THREAD_UPDATE_LEAD = "You can tell the project's coordinator something now, without waiting for your turn to end.";
-
-/** A thread a project chat started: how to push what cannot wait for its end of turn report. */
-export function threadUpdateTool(): string {
+function updateCommand(): string {
   return [
-    `${THREAD_UPDATE_LEAD} Use it only for what the person or the other threads must know before you finish: something that changes the plan, a risk to shared work (main is broken, do not release, a migration conflicts), or a finding another thread needs. Not progress. Run this exactly, in at most a few sentences:`,
+    "You can tell the project's coordinator something now, without waiting for your turn to end. Use it only for what the person or the other threads must know before you finish: something that changes the plan, a risk to shared work (main is broken, do not release, a migration conflicts), or a finding another thread needs. Not progress. Run this exactly, in at most a few sentences:",
     call("tell_coordinator", ["text=YOUR UPDATE"]),
     "The coordinator reads it at once and tells the person. Keep working afterwards; your end of turn report still goes to the coordinator as usual.",
   ].join("\n");
 }
 
-export function mentionsThreadUpdateTool(prompt: string): boolean {
-  return prompt.includes(THREAD_UPDATE_LEAD);
-}
-
-export function mentionsThreadPullRequestTool(prompt: string): boolean {
-  return prompt.includes(THREAD_PULL_REQUEST_LEAD);
+/** A thread's commands: its own pull request, and an update to its coordinator when a project chat started it. */
+export function threadTools(descriptionFile: string, startedByChat: boolean): string {
+  return [pullRequestCommand(descriptionFile), ...(startedByChat ? [updateCommand()] : [])].join("\n\n");
 }
 
 export const PROJECT_TOOLS_UNREACHABLE_NOTE =

@@ -47,6 +47,7 @@ import {
   swarmLandings,
   swarmTasks,
   swarms,
+  type Db,
 } from "@bento/db";
 import {
   AGENT_BINARIES,
@@ -107,7 +108,7 @@ import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, c
 import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, mentionsThreadPullRequestTool, mentionsThreadUpdateTool, threadPullRequestTool, threadUpdateTool } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, threadTools } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -735,7 +736,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     await saySystem("Dependency setup needs attention. Starting the agent with the error details so it can diagnose and repair the environment.");
   }
 
-  const { argv, live, liveChannel, wire, workdir, toolEnv, files } = await buildRunCommand(ctx, {
+  const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadTools: knowsThreadTools } = await buildRunCommand(ctx, {
     driver,
     subject,
     adapter,
@@ -927,7 +928,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const [stillOurs] = await ctx.db
     .update(agentRuns)
     // live_session is recorded for a reattach (see liveSessionFor).
-    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null })
+    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null, threadTools: knowsThreadTools })
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "starting")))
     .returning({ id: agentRuns.id });
   if (!stillOurs) {
@@ -1782,6 +1783,8 @@ async function buildRunCommand(
   workdir: string;
   toolEnv: Record<string, string>;
   files: McpFile[];
+  /** The agent was handed a thread's project commands, now or earlier in its session. */
+  threadTools: boolean;
 }> {
   const { driver, subject, adapter, prepared, handle } = input;
   const { run, profile, repoRows } = subject;
@@ -1854,14 +1857,14 @@ async function buildRunCommand(
     inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
       ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id, !coordinator)
       : "";
-  // A session resumed from before it had the command, or from a run that could not reach it.
-  const pullRequestTool =
-    !coordinator && input.projectTools === true && resume && run.prompt && !mentionsThreadPullRequestTool(basePrompt) ? threadPullRequestTool(workspacePullRequestFile(handle.workdir)) : "";
-  const updateTool =
-    !coordinator && input.projectTools === true && resume && run.prompt && subject.kind === "pipeline" && subject.feature.projectSessionId && !mentionsThreadUpdateTool(basePrompt)
-      ? threadUpdateTool()
-      : "";
-  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, pullRequestTool, updateTool, input.setupWarning ?
+  const sessionTools =
+    !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
+      ? threadTools(workspacePullRequestFile(handle.workdir), Boolean(subject.feature.projectSessionId))
+      : null;
+  // A resumed session is told its commands once, unless the run it resumes already knew them.
+  const toolsReminder =
+    sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && !(await sessionKnewThreadTools(ctx.db, run)) ? sessionTools : "";
+  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, toolsReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // Gateway flags follow the profile's args so a profile cannot shadow them.
@@ -1898,7 +1901,20 @@ async function buildRunCommand(
     workdir,
     toolEnv: adapter.env?.(commandInput) ?? {},
     files: adapter.files?.(commandInput) ?? [],
+    threadTools: sessionTools !== null && input.sendInitialPrompt,
   };
+}
+
+/** Whether the run whose CLI session this one resumes had a thread's commands. */
+async function sessionKnewThreadTools(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<boolean> {
+  if (!run.featureId || !run.cliSessionId) return false;
+  const [previous] = await db
+    .select({ threadTools: agentRuns.threadTools })
+    .from(agentRuns)
+    .where(and(eq(agentRuns.featureId, run.featureId), eq(agentRuns.cliSessionId, run.cliSessionId), ne(agentRuns.id, run.id)))
+    .orderBy(desc(agentRuns.queuedAt))
+    .limit(1);
+  return previous?.threadTools ?? false;
 }
 
 /**
@@ -2100,7 +2116,7 @@ async function buildSubjectPrompt(
       { name: subject.profile.name, skill: subject.profile.skill },
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
-      projectTools ? [threadPullRequestTool(pullRequest.file), ...(subject.feature.projectSessionId ? [threadUpdateTool()] : [])].join("\n\n") : null,
+      projectTools ? threadTools(pullRequest.file, Boolean(subject.feature.projectSessionId)) : null,
       pullRequest,
     );
   }

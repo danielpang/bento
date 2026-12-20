@@ -494,6 +494,7 @@ test("the coordinator keeps a memory, starts threads on the project's thread age
     toolsReachable: true,
   });
   assert.match(prompt, /The summary that session wrote for you:\nThe person is shipping the API\./);
+  assert.match(prompt, /send you an update while it works.*Pass it on to the person at once/);
 });
 
 test("a coordinator close to its ceiling is asked for a summary, once", { timeout: 120_000 }, async () => {
@@ -668,6 +669,46 @@ test("a thread opens its own pull request, and the project lists what its thread
   const [next] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id)).orderBy(desc(agentRuns.queuedAt)).limit(1);
   assert.notEqual(next!.id, thread.run.id, "the message started a run");
   await runEnded(next!.id);
+});
+
+test("a thread's session is told its commands once, and again only after a run that did not have them", { timeout: 120_000 }, async () => {
+  const projectId = await project("Reminders");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  await runEnded(first.run.id);
+  const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  const [callerRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, first.run.id));
+  const thread = await startThread(ctx, { coordinator: coordinator!, session: (await sessionOf(ctx.db, first.featureId))!, callerRun: callerRun!, title: "Remind", brief: "Do the work." });
+  assert.ok(thread.ok);
+  await runEnded(thread.run.id);
+  const [opened] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, thread.run.id));
+  assert.equal(opened!.threadTools, true);
+  assert.ok(opened!.cliSessionId, "the fake agent reports a session to resume");
+
+  const followUp = async (text: string) => {
+    const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id));
+    assert.equal((await post(`/api/features/${thread.feature.id}/message`, { text })).status, 201);
+    const next = await until("the follow-up run", async () => {
+      const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id));
+      return rows.find((r) => !before.some((b) => b.id === r.id));
+    });
+    await runEnded(next.id);
+    const [row] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, next.id));
+    return { run: row!, prompt: await lastPrompt(thread.feature.id) };
+  };
+  const resumed = await followUp("Keep going.");
+  assert.equal(resumed.run.cliSessionId, opened!.cliSessionId);
+  assert.doesNotMatch(resumed.prompt, /tell_coordinator|open_pull_request/, "a session that has its commands is not told them again");
+  assert.equal(resumed.run.threadTools, true);
+
+  // A run whose agent did not have them (an older run, or one that could not reach Bento) leaves the next one to say them.
+  await ctx.db.update(agentRuns).set({ threadTools: false }).where(eq(agentRuns.id, resumed.run.id));
+  const reminded = await followUp("And more.");
+  assert.match(reminded.prompt, /BENTO_PROJECT_URL\/open_pull_request/);
+  assert.match(reminded.prompt, /BENTO_PROJECT_URL\/tell_coordinator/);
+  assert.equal(reminded.run.threadTools, true);
 });
 
 test("the commands serve no run in a project whose chat has not started", { timeout: 120_000 }, async () => {

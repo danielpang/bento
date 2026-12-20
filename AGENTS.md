@@ -925,7 +925,11 @@ hold the release), and the prompt says not to use it for progress.
 It goes to the chat's card at once as a report (`THREAD_REPORT_LEAD`,
 which the Mac app draws as "From your threads"), counts toward
 `MAX_UNATTENDED_TURNS` like any wake, and past that ceiling is refused
-in words so the agent puts it in its end of turn report instead.
+in words so the agent puts it in its end of turn report instead. A
+thread's commands (`threadTools`) are in the prompt that opens its
+session; a resumed session is told them again only when the run it
+resumes did not have them (`agent_runs.thread_tools`), not on every
+message.
 
 The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the
