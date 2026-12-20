@@ -1,9 +1,9 @@
 //! Appearance's Background panel: Bento's color, Liquid Glass, or a picture behind the panes.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, row, spacer};
-use rune_kit::{Kit, SegmentedControl, Slider, Spinner};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, Slider, Spinner, TextInput};
 
 use super::{note, panel, title_row};
 use crate::backdrop::{self, ART, Kind, Picture};
@@ -12,8 +12,6 @@ use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
 const KINDS: [(Kind, &str, &rune::Icon); 3] = [(Kind::Solid, "Solid", &icons::SOLID), (Kind::Glass, "Glass", &icons::GLASS), (Kind::Image, "Picture", &icons::IMAGE)];
-
-const PICTURES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 /// A picture card's size: four to a row in the settings column.
 const CARD_W: f32 = 136.0;
@@ -31,7 +29,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let about = match b.kind {
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
-        Kind::Image => "Art and photos from Unsplash, or a picture of your own, across the whole window. Bento downloads a picture the first time you pick it.",
+        Kind::Image => "Pick a preset, add pictures from your Mac, or paste an Unsplash link. Added pictures stay here so you can switch back anytime.",
     };
     let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
     if b.kind != Kind::Solid {
@@ -39,6 +37,10 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     if b.kind == Kind::Image {
         p = p.child(pictures(s, t, k));
+        if let Some(picture) = b.selected_local() {
+            p = p.child(rename_photo(s, &picture.name, t, k));
+        }
+        p = p.child(unsplash_link(s, t, k));
     }
     p
 }
@@ -80,7 +82,7 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
     for art in ART {
         let on = b.picture == Picture::Art(art.id);
         let id = art.id;
-        let card = card(s, &format!("background-art-{id}"), art.name, &backdrop::art_file(art, true), on, t, k)
+        let card = card(s, &format!("background-art-{id}"), art.name, Thumbnail::File(&backdrop::art_file(art, true)), on, t, k)
             .help(format!("{} on Unsplash (unsplash.com/{})", art.name, art.page))
             .on_mount(move |s: &mut State, _: &mut Tx| {
                 if let Some(art) = backdrop::find(id) {
@@ -90,13 +92,14 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .on_press(move |s: &mut State| backdrop::choose_picture(s, Picture::Art(id)));
         grid = grid.child(card);
     }
-    if let Picture::File(path) = &b.picture {
-        let name = path.file_stem().map_or_else(|| "Your picture".to_owned(), |n| n.to_string_lossy().into_owned());
-        let shown = path.clone();
-        let card = card(s, "background-file", &name, path, true, t, k)
-            .help(path.display().to_string())
-            .on_mount(move |s: &mut State, _: &mut Tx| backdrop::want(s, &shown, None));
-        grid = grid.child(card);
+    for (i, picture) in b.local_pictures.iter().enumerate() {
+        let pick = Picture::File(picture.path.clone());
+        grid = grid.child(saved_picture(s, &format!("background-file-{i}"), &picture.name, picture.path.clone(), pick, t, k));
+    }
+    for picture in &b.unsplash_pictures {
+        let id = &picture.id;
+        let pick = Picture::Unsplash(id.clone());
+        grid = grid.child(saved_picture(s, &format!("background-unsplash-{id}"), &picture.name, backdrop::unsplash_file(id), pick, t, k));
     }
     grid.child(
         col()
@@ -108,36 +111,113 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
             .radius(10.0)
             .border(1.0, t.line)
             .role("button")
-            .label("Choose a picture")
-            .help("Use a picture from your Mac")
+            .label("Add photos")
+            .help("Choose one or more photos from your Mac")
             .focusable(true)
             .touch(t)
             .on_press(choose_file)
             .child(el().w(32.0).h(32.0).radius(16.0).center().fill(t.text.alpha(0.07)).child(rune::icon(&icons::PLUS, 16.0).color(t.dim)))
-            .child(label("Your own", 12.5, 450.0, t.dim)),
+            .child(label(if b.importing_local { "Adding…" } else { "Add photos" }, 12.5, 450.0, t.dim)),
     )
 }
 
-fn choose_file(_: &mut State, tx: &mut Tx) {
-    let options = FileDialogOptions { title: "Choose a background picture".into(), ..Default::default() }.filter("Pictures", PICTURES);
+fn saved_picture(s: &State, key: &str, name: &str, path: std::path::PathBuf, pick: Picture, t: &Tokens, k: &Kit) -> El {
+    card(s, key, name, Thumbnail::Saved(&path), s.backdrop.picture == pick, t, k)
+        .help(name.to_owned())
+        .on_mount(move |s: &mut State, _: &mut Tx| backdrop::want_thumbnail(s, &path))
+        .on_press(move |s: &mut State| backdrop::choose_picture(s, pick.clone()))
+}
+
+fn rename_photo(s: &State, current_name: &str, t: &Tokens, k: &Kit) -> El {
+    let name = TextInput::new(&s.backdrop.local_name)
+        .label("Rename selected photo")
+        .placeholder(current_name)
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.backdrop.local_name)
+        .on_submit(|s: &mut State, _: &mut Tx| backdrop::rename_local(s))
+        .build(k)
+        .key("background-local-name");
+    let button = Button::new("Save name")
+        .variant(ButtonVariant::Neutral)
+        .disabled(s.backdrop.local_name.text.trim().is_empty())
+        .on_press(backdrop::rename_local)
+        .build(k)
+        .key("background-local-rename");
+    col().key("background-rename-photo").w_full().gap(6.0)
+        .child(label("Rename selected photo", 12.5, 550.0, t.text).a11y_hidden())
+        .child(row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(name)).child(button))
+}
+
+fn unsplash_link(s: &State, t: &Tokens, k: &Kit) -> El {
+    let b = &s.backdrop;
+    let busy = b.importing();
+    let field = TextInput::new(&b.unsplash_link)
+        .label("Unsplash link")
+        .placeholder("https://unsplash.com/photos/…")
+        .width(None)
+        .spellcheck(false)
+        .disabled(busy)
+        .on_edit(|s: &mut State| &mut s.backdrop.unsplash_link)
+        .on_change(|s: &mut State, _: &mut Tx| s.backdrop.unsplash_error = None)
+        .on_submit(|s: &mut State, _: &mut Tx| backdrop::import_unsplash(s))
+        .build(k)
+        .key("background-unsplash-link");
+    let name = TextInput::new(&b.unsplash_name)
+        .label("Picture name (optional)")
+        .placeholder(backdrop::UNSPLASH_NAME)
+        .width(None)
+        .disabled(busy)
+        .on_edit(|s: &mut State| &mut s.backdrop.unsplash_name)
+        .on_submit(|s: &mut State, _: &mut Tx| backdrop::import_unsplash(s))
+        .build(k)
+        .key("background-unsplash-name");
+    let button = Button::new(if busy && !b.importing_local { "Downloading…" } else { "Use picture" })
+        .variant(ButtonVariant::Neutral)
+        .disabled(busy || b.unsplash_link.text.trim().is_empty())
+        .on_press(backdrop::import_unsplash)
+        .build(k)
+        .key("background-unsplash-use");
+    let mut form = col()
+        .key("background-unsplash-form")
+        .w_full()
+        .gap(6.0)
+        .child(label("Unsplash link", 12.5, 550.0, t.text).a11y_hidden())
+        .child(field)
+        .child(label("Picture name (optional)", 12.5, 550.0, t.text).a11y_hidden())
+        .child(row().w_full().gap(8.0).center_y().child(col().grow(1.0).shrink().child(name)).child(button));
+    if let Some(error) = b.unsplash_error {
+        form = form.child(label(error, 12.5, 450.0, t.failed));
+    }
+    form
+}
+
+fn choose_file(s: &mut State, tx: &mut Tx) {
+    if s.backdrop.importing() {
+        return;
+    }
+    let options = FileDialogOptions { title: "Add background photos".into(), ..Default::default() }.filter("Pictures", backdrop::local::EXTENSIONS);
     tx.open_files(options, |s: &mut State, result, _| match result {
-        Ok(Some(paths)) => {
-            if let Some(path) = paths.into_iter().next() {
-                backdrop::choose_picture(s, Picture::File(PathBuf::from(path)));
-            }
-        }
+        Ok(Some(paths)) => backdrop::import_local(s, paths),
         Ok(None) => {}
         Err(e) => s.toast(e.to_string()),
     });
 }
 
-/// A picture in the grid: its thumbnail (or what keeps it from showing) and its name.
-fn card(s: &State, key: &str, name: &str, thumb: &Path, on: bool, t: &Tokens, k: &Kit) -> El {
+enum Thumbnail<'a> {
+    File(&'a Path),
+    Saved(&'a Path),
+}
+
+fn card(s: &State, key: &str, name: &str, thumb: Thumbnail<'_>, on: bool, t: &Tokens, k: &Kit) -> El {
     let b = &s.backdrop;
+    let (image, failed) = match thumb {
+        Thumbnail::File(path) => (b.image(path), b.failed(path)),
+        Thumbnail::Saved(path) => b.thumbnail(path),
+    };
     let frame = el().w_full().h(THUMB_H).radius(6.0).clip_rounded(6.0).center().fill(t.text.alpha(0.06));
-    let face = match b.image(thumb) {
+    let face = match image {
         Some(img) => frame.pixels_fit(img.pixels(), SurfaceFit::Fill),
-        None if b.failed(thumb) => frame.child(rune::icon(&icons::IMAGE, 18.0).color(t.faint)).help("Bento could not download this picture"),
+        None if failed => frame.child(rune::icon(&icons::IMAGE, 18.0).color(t.faint)).help("Bento could not load this picture"),
         None => frame.child(Spinner::new().size(14.0).color(t.faint).build(k)),
     };
     let mut title = row()
