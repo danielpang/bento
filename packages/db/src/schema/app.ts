@@ -499,6 +499,8 @@ export const agentRuns = pgTable(
    * `liveSinceRecord`).
    */
   liveSession: boolean("live_session"),
+  /** Whether this run's agent knew a thread's project commands, so the next run of its session is not told them again. */
+  threadTools: boolean("thread_tools").notNull().default(false),
   sandboxExecution: jsonb("sandbox_execution").$type<{
     provider: "docker" | "sprite" | "modal" | "local-process";
     id: string;

@@ -918,6 +918,19 @@ cannot spend a night answering each other. A report is data: the
 prompt says so, and `read_thread` labels a thread's output the same
 way.
 
+A thread that cannot wait for its turn to end pushes the news itself:
+a thread a chat started also gets `tell_coordinator` (`threadUpdate`),
+for what the person or another thread must know now (main is broken,
+hold the release), and the prompt says not to use it for progress.
+It goes to the chat's card at once as a report (`THREAD_REPORT_LEAD`,
+which the Mac app draws as "From your threads"), counts toward
+`MAX_UNATTENDED_TURNS` like any wake, and past that ceiling is refused
+in words so the agent puts it in its end of turn report instead. A
+thread's commands (`threadTools`) are in the prompt that opens its
+session; a resumed session is told them again only when the run it
+resumes did not have them (`agent_runs.thread_tools`), not on every
+message.
+
 The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the
 session from its own transcript (`coordinatorSessionTokens`: the

@@ -16,6 +16,7 @@ import {
   listThreads,
   sendToCard,
   startThread,
+  threadUpdate,
   type ThreadSummary,
 } from "../orchestrator/project-chat.js";
 import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
@@ -33,7 +34,8 @@ import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
  * shell. Authenticated by the run's grant token, outside the actor and tenant
  * middleware, so the run's own card decides everything: a run on a
  * coordinator card is served for that card's project, and a thread's run only
- * to open its own pull request. Every refusal
+ * to open its own pull request and, when a chat started it, to tell that
+ * chat's coordinator something now. Every refusal
  * of the caller is the same 404; a refusal of the request is 200 with words
  * the agent can act on.
  */
@@ -132,7 +134,11 @@ export function projectToolRoutes(ctx: AppContext) {
     const { coordinator, run, session } = who;
 
     if (!session) {
-      if (c.req.param("tool") !== "open_pull_request") return say("Unknown command. The command is open_pull_request.");
+      const tool = c.req.param("tool");
+      if (tool === "tell_coordinator" && who.feature.projectSessionId) return say(await threadUpdate(ctx, who.feature, arg("text"), run.startedBy));
+      if (tool !== "open_pull_request") {
+        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request and tell_coordinator." : "Unknown command. The command is open_pull_request.");
+      }
       const description = arg("description");
       if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
       return say(await openPullRequest(who.feature, run.startedBy, true));
