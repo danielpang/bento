@@ -30,9 +30,9 @@ die() {
   exit 1
 }
 
-[ -x "$app/Contents/MacOS/bento-mac" ] || die "No $app. Run scripts/package.sh first."
+[ -x "$app/Contents/MacOS/bento-desktop" ] || die "No $app. Run scripts/package.sh first."
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-arch=$(lipo -archs "$app/Contents/MacOS/bento-mac")
+arch=$(lipo -archs "$app/Contents/MacOS/bento-desktop")
 case "$arch" in arm64) ;; x86_64) arch=x64 ;; *) die "Expected a single architecture app, found: $arch" ;; esac
 
 work=$(mktemp -d)

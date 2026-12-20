@@ -42,7 +42,7 @@ version=$("$node_bin" "$repo/scripts/release-version.mjs" "$tag")
 
 rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources" "$out/Contents/Frameworks"
-cp "$here/target/release/bento-mac" "$out/Contents/MacOS/bento-mac"
+cp "$here/target/release/bento-desktop" "$out/Contents/MacOS/bento-desktop"
 # ditto keeps the framework's symlinks. The XPC services are for sandboxed apps, which Bento is
 # not (Sparkle's sandboxing guide, "Removing XPC Services"); sign.sh signs what is left.
 sparkle=$("$here/scripts/sparkle.sh")
@@ -63,7 +63,7 @@ done
 iconutil -c icns "$set_dir" -o "$out/Contents/Resources/Bento.icns"
 rm -rf "$(dirname "$set_dir")"
 
-case "$(lipo -archs "$out/Contents/MacOS/bento-mac")" in
+case "$(lipo -archs "$out/Contents/MacOS/bento-desktop")" in
   arm64) arch=arm64 ;;
   x86_64) arch=x64 ;;
   *) echo "Expected a single architecture binary." >&2; exit 1 ;;
@@ -94,7 +94,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>ai.usebento.mac</string>
   <key>CFBundleName</key><string>Bento Native</string>
   <key>CFBundleDisplayName</key><string>Bento Native</string>
-  <key>CFBundleExecutable</key><string>bento-mac</string>
+  <key>CFBundleExecutable</key><string>bento-desktop</string>
   <key>CFBundleIconFile</key><string>Bento</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

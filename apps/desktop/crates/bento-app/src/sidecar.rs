@@ -251,7 +251,7 @@ mod tests {
             let m: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
             move |k: &str| m.get(k).cloned()
         };
-        let exe = Path::new("/Apps/Bento.app/Contents/MacOS/bento-mac");
+        let exe = Path::new("/Apps/Bento.app/Contents/MacOS/bento-desktop");
         let bundle_js = exe.parent().unwrap().join("../Resources/sidecar/bin/sidecar.mjs");
         let bundle_node = exe.parent().unwrap().join("../Resources/node/bin/node");
 
