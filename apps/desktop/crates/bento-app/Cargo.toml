@@ -16,6 +16,9 @@ rune-fx = { workspace = true }
 rune-notify = { workspace = true }
 libc = "0.2"
 serde_json = "1"
+scraper = { version = "0.24", default-features = false }
+tempfile = "3"
+url = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Rune draws through Vulkan on Linux only when asked.
