@@ -174,7 +174,7 @@ jobs:
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
           APP="apps/desktop/target/bundle/Bento Native.app"
-          case "$(lipo -archs "$APP/Contents/MacOS/bento-mac")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
+          case "$(lipo -archs "$APP/Contents/MacOS/bento-desktop")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
           ZIP="apps/desktop/target/bundle/Bento-Native-$VERSION-$ARCH.zip"
           FEED="https://github.com/danielpang/bento/releases/download/native-updates/appcast-$ARCH.xml"
           test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "$FEED"
