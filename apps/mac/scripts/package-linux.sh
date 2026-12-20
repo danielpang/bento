@@ -118,7 +118,7 @@ cat > "$root/DEBIAN/control" <<CONTROL
 Package: bento-native
 Version: $version
 Architecture: $deb_arch
-Maintainer: ${BENTO_DEB_MAINTAINER:-Bento <hello@usebento.ai>}
+Maintainer: ${BENTO_DEB_MAINTAINER:-Bento <dan@usebento.ai>}
 Installed-Size: $size
 Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libvulkan1 | libegl1, libdbus-1-3, xdg-utils
 Recommends: git, mesa-vulkan-drivers
