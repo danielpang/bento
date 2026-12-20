@@ -107,7 +107,7 @@ import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, c
 import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, mentionsThreadPullRequestTool, threadPullRequestTool } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, mentionsThreadPullRequestTool, mentionsThreadUpdateTool, threadPullRequestTool, threadUpdateTool } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -1857,7 +1857,11 @@ async function buildRunCommand(
   // A session resumed from before it had the command, or from a run that could not reach it.
   const pullRequestTool =
     !coordinator && input.projectTools === true && resume && run.prompt && !mentionsThreadPullRequestTool(basePrompt) ? threadPullRequestTool(workspacePullRequestFile(handle.workdir)) : "";
-  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, pullRequestTool, input.setupWarning ?
+  const updateTool =
+    !coordinator && input.projectTools === true && resume && run.prompt && subject.kind === "pipeline" && subject.feature.projectSessionId && !mentionsThreadUpdateTool(basePrompt)
+      ? threadUpdateTool()
+      : "";
+  const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, pullRequestTool, updateTool, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
   // Gateway flags follow the profile's args so a profile cannot shadow them.
@@ -2096,7 +2100,7 @@ async function buildSubjectPrompt(
       { name: subject.profile.name, skill: subject.profile.skill },
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
-      projectTools ? threadPullRequestTool(pullRequest.file) : null,
+      projectTools ? [threadPullRequestTool(pullRequest.file), ...(subject.feature.projectSessionId ? [threadUpdateTool()] : [])].join("\n\n") : null,
       pullRequest,
     );
   }
