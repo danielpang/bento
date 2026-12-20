@@ -30,7 +30,8 @@ pub fn board(s: &State, t: &Tokens) -> El {
         .iter()
         .fold(row().key("board").w_full().h_full().padding(BOARD_PAD).pr(pad_right).gap(LANE_GAP).items_start(), |b, l| b.child(lane(l, s, t)))
         .scroll_xy()
-        .on_layout(|s: &mut State, r: [f32; 4]| {
+        .on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut rune::Tx| {
+            s.enter_window(tx);
             if (s.board_w - r[2]).abs() >= 1.0 {
                 s.board_w = r[2];
             }

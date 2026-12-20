@@ -312,6 +312,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
 }
 
 fn reason_mut(s: &mut State) -> &mut TextEdit {
+    let s: &mut crate::state::Desk = s;
     match &mut s.card.dialog {
         Some(Dialog::Reject(r)) => r,
         _ => &mut s.card.scratch,

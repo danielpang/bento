@@ -448,7 +448,10 @@ pub(crate) fn ext_badge(text: String, t: &Tokens, w: f32) -> El {
 
 pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
     let stacked = s.artifacts.width > 0.0 && s.artifacts.width < STACK_BELOW;
-    let page = row().key("artifacts").w_full().h_full().on_layout(|s: &mut State, r: [f32; 4]| s.artifacts.width = r[2]);
+    let page = row().key("artifacts").w_full().h_full().on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+        s.enter_window(tx);
+        s.artifacts.width = r[2];
+    });
     let Some(cards) = s.artifacts.cards.ready() else {
         return page.child(match &s.artifacts.cards {
             Load::Failed { missing: true, .. } => centered(
@@ -879,8 +882,9 @@ fn fixture(s: &mut State) {
         fixture_artifact("a-svg", "run-webhooks-2", "Implementation", "artifacts/flow.svg", "file", "application/octet-stream", 3310),
     ];
     let guide = vec![fixture_artifact("b-plan", "run-guide-1", "Product investigation", "docs/bento/product-investigation.md", "markdown", "text/markdown", 960)];
+    let project = s.project.clone();
     let a = &mut s.artifacts;
-    a.project = s.project.clone();
+    a.project = project;
     a.cards = Load::Ready(vec![fixture_card("webhooks", "Retry failed webhook deliveries", &webhooks), fixture_card("contributing", "Add a CONTRIBUTING guide", &guide)]);
     a.files.insert("webhooks".into(), Load::Ready(webhooks));
     a.files.insert("contributing".into(), Load::Ready(guide));

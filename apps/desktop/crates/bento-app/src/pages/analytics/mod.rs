@@ -70,6 +70,7 @@ pub enum Msg {
 pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Loaded { seq, project, result } => {
+            let s: &mut crate::state::Desk = s;
             let p = &mut s.analytics;
             if seq != p.seq || s.project.as_deref() != Some(&project) {
                 return;
@@ -137,7 +138,8 @@ fn pick_custom(s: &mut State) {
 
 pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &mut Vec<El>) -> El {
     let p = &s.analytics;
-    let mut page = col().w_full().max_w(960.0).self_center().px(28.0).pt(20.0).pb(40.0).gap(24.0).on_layout(|s: &mut State, r: [f32; 4]| {
+    let mut page = col().w_full().max_w(960.0).self_center().px(28.0).pt(20.0).pb(40.0).gap(24.0).on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+            s.enter_window(tx);
         if (s.analytics.width - r[2]).abs() > 0.5 {
             s.analytics.width = r[2];
         }

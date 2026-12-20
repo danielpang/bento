@@ -47,6 +47,7 @@ use rune_kit::shell;
 use state::{Phase, Screen, State};
 
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.enter(state::window_id(tx.window_key()));
     if shell::is_sidebar_toggle(ev) {
         s.toggle_sidebar();
         return true;
@@ -86,6 +87,10 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn menu_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let pressed = |keys: &str| rune::Chord::parse(keys).is_ok_and(|c| c.matches_tx(ev, tx));
+    if pressed(shortcuts::NEW_WINDOW) {
+        new_window(s, tx);
+        return true;
+    }
     if pressed(shortcuts::NEW_CARD) {
         new_card(s, tx);
         return true;
@@ -118,23 +123,86 @@ fn setup(s: &mut State, waker: Waker) {
 
 fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let changed = data::drain(s);
-    let (aged, next) = s.age_toasts(t);
-    if let Some(next) = next {
-        tx.wake_after(Duration::from_secs_f64(next.max(0.05)));
-    }
-    let (uncopied, again) = screens::message::age_copied(s, t);
-    if let Some(again) = again {
-        tx.wake_after(Duration::from_secs_f64(again.max(0.05)));
-    }
-    let paged = pages::poll(s, t, tx);
-    let carded = screens::card::poll(s, t, tx);
+    let mut windows = false;
+    let mut waiting = 0;
+    s.each_window(|s| {
+        let (aged, next) = s.age_toasts(t);
+        if let Some(next) = next {
+            tx.wake_after(Duration::from_secs_f64(next.max(0.05)));
+        }
+        let (uncopied, again) = screens::message::age_copied(s, t);
+        if let Some(again) = again {
+            tx.wake_after(Duration::from_secs_f64(again.max(0.05)));
+        }
+        let paged = pages::poll(s, t, tx);
+        let carded = screens::card::poll(s, t, tx);
+        let suggested = suggestions::poll(s, t, tx);
+        waiting = waiting.max(pages::project::waiting_on_person(s));
+        windows |= aged || uncopied || paged || carded || suggested;
+    });
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
-    let suggested = suggestions::poll(s, t, tx);
     telemetry::poll(s, tx);
-    badge(pages::project::waiting_on_person(s));
-    changed || aged || uncopied || paged || carded || updated || onboarded || suggested
+    badge(waiting);
+    changed || windows || updated || onboarded
 }
+
+/// A window's view, drawn from its own desk.
+fn window_view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    // SAFETY: nothing has read from a desk yet in this view.
+    unsafe { s.enter_for_view(state::window_id(cx.window_key())) };
+    screens::view(s, cx)
+}
+
+/// Brings the window an input event is for to the front of the state, before any handler of
+/// its runs. Consumes nothing.
+fn on_window_event(s: &mut State, _: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    s.enter(state::window_id(tx.window_key()));
+    false
+}
+
+fn on_focus(s: &mut State, focused: bool, tx: &mut Tx) {
+    if focused {
+        s.focused = state::window_id(tx.window_key());
+        s.enter(s.focused);
+    }
+}
+
+fn on_window_closed(s: &mut State, tx: &mut Tx) {
+    s.remove_window(state::window_id(tx.window_key()));
+}
+
+/// Opens another window on the project and page of the one in front, with nothing selected.
+fn new_window(s: &mut State, tx: &mut Tx) {
+    s.enter(s.focused);
+    if s.phase != Phase::Ready {
+        return;
+    }
+    let (project, screen) = (s.project.clone(), s.screen);
+    let mut desk = state::Desk::new();
+    desk.sidebar.set_open(s.sidebar.is_open());
+    let id = s.add_window(desk);
+    if let Some(project) = project {
+        data::select_project(s, &project);
+    }
+    pages::show(s, screen);
+    tx.open_shared_window(window_spec(id));
+}
+
+fn window_spec(id: state::WinId) -> rune::SharedWindowSpec<State> {
+    rune::SharedWindowSpec::new(state::window_key(id), "Bento Native", (1440.0, 900.0), window_view)
+        .min_size((900.0, 600.0))
+        .chrome(CHROME)
+        .options(transparent_window())
+        .compositor(metal::Metal::default())
+        .poll(poll)
+        .on_key(on_key)
+        .on_focus(on_focus)
+        .on_window_event(on_window_event)
+        .on_close(on_window_closed)
+}
+
+const CHROME: Chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
 
 /// Shows on the Dock how many threads wait on the person.
 fn badge(count: u32) {
@@ -249,6 +317,7 @@ fn chord(keys: &str) -> Shortcut {
 
 fn go(screen: Screen) -> impl Fn(&mut State, &mut Tx) + Send + Sync + 'static {
     move |s, _| {
+        s.enter(s.focused);
         if s.phase == Phase::Ready {
             pages::show(s, screen);
         }
@@ -256,6 +325,7 @@ fn go(screen: Screen) -> impl Fn(&mut State, &mut Tx) + Send + Sync + 'static {
 }
 
 fn new_card(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
     if s.phase == Phase::Ready && s.project.is_some() {
         pages::show(s, Screen::Board);
         if s.new_card.is_none() {
@@ -265,6 +335,7 @@ fn new_card(s: &mut State, _: &mut Tx) {
 }
 
 fn send_feedback(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
     if s.phase == Phase::Ready {
         screens::feedback::open(s);
     }
@@ -278,6 +349,8 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         MenuItem::new(update.0, check_for_updates).id("app-updates").enabled(update.1),
         MenuItem::separator(),
         MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord(shortcuts::SETTINGS)),
+        MenuItem::new("New Window", new_window).menu("File").key_equivalent(chord(shortcuts::NEW_WINDOW)),
+        MenuItem::new("New Window", new_window).id("dock-new-window").dock(),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
         MenuItem::new("Send Feedback…", send_feedback).menu("Help"),
     ];
@@ -318,7 +391,6 @@ fn main() {
         shell_env::warm();
         telemetry::start();
     }
-    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let mut app = rune::App::new(AppSpec {
         on_key: Some(on_key),
         setup: Some(setup),
@@ -334,7 +406,7 @@ fn main() {
             .chain(screens::feedback::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
-        ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, screens::view)
+        ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, window_view)
     });
     let update = updates::Updates::new(None).menu();
     for item in menus(update) {
@@ -359,11 +431,13 @@ fn main() {
     // working. Quit stops the server.
     app.keep_running()
         .standard_menus()
-        .chrome(chrome)
+        .chrome(CHROME)
         // Transparent from the start, so Liquid Glass can be turned on without reopening the window.
         .window_options(transparent_window())
         .compositor(metal::Metal::default())
         .on_quit(on_quit)
+        .on_focus(on_focus)
+        .on_window_event(on_window_event)
         // The server starts after the first frame, so the window shows at once.
         .on_ready(move |window| {
             DOCK.set(Some((window.clone(), 0)));
@@ -391,6 +465,6 @@ fn main() {
 mod tests {
     #[test]
     fn menus_build() {
-        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 11);
+        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 13);
     }
 }
