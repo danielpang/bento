@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bento_client::{
-    AgentEvent, AgentProfile, Board, BoardEvent, BoardUpdate, Client, Conversation, Feature, FeatureDetail, MessageRole, NewFeature, NewProject,
+    AgentEvent, AgentProfile, Board, BoardEvent, BoardUpdate, Client, Conversation, Feature, FeatureDetail, MessageRole, NewFeature,
     Project, RunStatus, RunUpdate, StartRun, StreamHandle,
 };
-use rune::{FileDialogOptions, Tx, Waker};
+use rune::Waker;
 
 use crate::model::{self, Entry};
 use crate::pages::{self, analytics, artifacts, sessions, settings, swarms};
@@ -527,23 +527,6 @@ pub fn create_card(s: &mut State) {
     });
 }
 
-pub fn choose_folder(tx: &mut Tx) {
-    let options = FileDialogOptions { title: "Choose a git repository".into(), ..Default::default() };
-    tx.open_folder(options, |s: &mut State, result, _| match result {
-        Ok(Some(path)) => create_project(s, path),
-        Ok(None) => {}
-        Err(e) => s.toast(e.to_string()),
-    });
-}
-
-pub fn create_project(s: &mut State, path: PathBuf) {
-    let Some(c) = s.conn.client.clone() else { return };
-    let folder = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-    let name = unique_project_name(&folder, s.projects.iter().map(|p| p.name.as_str()));
-    s.creating_project = true;
-    s.conn.bus.spawn(move || Msg::ProjectCreated(c.create_project(&NewProject::local(name, path.display().to_string())).map_err(err)));
-}
-
 /// A folder can back several projects, each with its own coordinator, so a second one from the
 /// same folder is told apart by a number.
 pub fn unique_project_name<'a>(folder: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
@@ -605,6 +588,7 @@ fn apply(s: &mut State, m: Msg) {
         }
         Msg::ProjectCreated(result) => {
             s.creating_project = false;
+            let asked = crate::screens::new_project::created(s, &result);
             match result {
                 Ok(p) => {
                     s.projects.push(ProjectRow { id: p.id.clone(), name: p.name.clone() });
@@ -615,7 +599,8 @@ fn apply(s: &mut State, m: Msg) {
                         crate::pages::show(s, Screen::Project);
                     }
                 }
-                Err(e) => s.toast(e),
+                Err(e) if !asked => s.toast(e),
+                Err(_) => {}
             }
         }
         Msg::Board { project, .. } if s.project.as_deref() != Some(&project) => {}

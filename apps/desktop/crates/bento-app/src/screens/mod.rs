@@ -11,6 +11,7 @@ pub(crate) mod menu;
 pub(crate) mod message;
 pub(crate) mod model_picker;
 pub(crate) mod new_card;
+pub(crate) mod new_project;
 pub(crate) mod onboarding;
 pub(crate) mod parts;
 mod sidebar;
@@ -203,6 +204,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);
+    new_project::dialog(s, t, k, layer);
     crate::media::lightbox(s, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an
     // open pane the rail's width.

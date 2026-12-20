@@ -50,10 +50,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
     let open: Option<fn(&mut State, &mut Tx)> = if s.creating_project {
         None
     } else {
-        Some(|s, tx| {
-            s.picking_project = false;
-            data::choose_folder(tx);
-        })
+        Some(|s, _| crate::screens::new_project::open(s))
     };
     let add = icons::small_key(&icons::PLUS, "New project", metal::KEY, t, open)
         .key("project-add");

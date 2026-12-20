@@ -410,9 +410,9 @@ fn entries(s: &State) -> [Entry; 5] {
     let o = &s.onboarding;
     let f = &o.facts;
     let has_projects = !s.projects.is_empty();
-    let choose: Press = |s, tx| {
+    let choose: Press = |s, _| {
         intro_played(s);
-        data::choose_folder(tx);
+        crate::screens::new_project::open(s);
     };
     let repo_done = if has_projects { Done::known(f.repos.map(|n| n > 0)) } else { Done::No };
     [
@@ -423,7 +423,7 @@ fn entries(s: &State) -> [Entry; 5] {
             body: if has_projects {
                 "Agents work in a checkout of your code. Add the repository this project builds, and every card on the board gets a branch of it."
             } else {
-                "Agents work in a checkout of your code. Create a project and point it at the repository it builds. Every card on that board gets a branch of it."
+                "Agents work in a checkout of your code. Create a project from a repository on this machine, or start one empty and let an agent write the first code. Every card on that board gets a branch of it."
             },
             // A project here is made from a folder, so it already has its
             // repository.
