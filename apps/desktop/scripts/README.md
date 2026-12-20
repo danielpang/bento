@@ -3,8 +3,8 @@
 `package.sh` builds an unsigned `target/bundle/Bento Native.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-Native-<version>-<arch>.dmg` and `Bento-Native-<version>-<arch>.zip` beside it. Both run from any folder.
 
 ```sh
-BENTO_RELEASE_TAG=v1.2.3 apps/mac/scripts/package.sh
-BENTO_NOTARY_PROFILE=bento-notary apps/mac/scripts/sign.sh
+BENTO_RELEASE_TAG=v1.2.3 apps/desktop/scripts/package.sh
+BENTO_NOTARY_PROFILE=bento-notary apps/desktop/scripts/sign.sh
 ```
 
 The version comes from `BENTO_RELEASE_TAG`, the tag the release workflow builds. Without it, `git describe` names the checkout (for example `0.2.8-6-gdfc33df5-dirty`), which is fine for a local build and wrong for a release.
@@ -50,7 +50,7 @@ Only a stable version (`1.2.3`) packaged with a public key gets the update feed 
 ./bin/generate_keys -x sparkle-private-key  # writes the private key to a file
 ```
 
-Put the printed public key in `apps/mac/scripts/sparkle-public-key`, add the file's one line as the `SPARKLE_ED_PRIVATE_KEY` secret, then delete the file. Keep the keychain copy: losing the private key means a new key pair, and installed apps accept a new key only through an update signed with the same Developer ID certificate.
+Put the printed public key in `apps/desktop/scripts/sparkle-public-key`, add the file's one line as the `SPARKLE_ED_PRIVATE_KEY` secret, then delete the file. Keep the keychain copy: losing the private key means a new key pair, and installed apps accept a new key only through an update signed with the same Developer ID certificate.
 
 The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-Native-<version>-<arch>.zip`; the app refuses any other address.
 
@@ -65,3 +65,17 @@ sent, and the opt out in Settings, Account, are in `crates/bento-app/src/telemet
 ## Entitlements
 
 Only the bundled `node` has any: `entitlements/node.plist` grants `com.apple.security.cs.allow-jit`, without which V8 crashes at its first compiled function under the hardened runtime. The Rust binary and Postgres need none. Postgres loads its own libraries and extension modules under library validation, which passes because the script signs every one of them with the same team.
+
+## Linux
+
+`package-linux.sh` builds `target/bundle/Bento-Native-<version>-<arch>.AppImage` and `Bento-Native-<version>-<arch>.deb` on the Linux machine it runs on (x64 or arm64). Both hold the same folder: `bento-native` and `resources/sidecar` (the local server, its Postgres, and `bin/node`). The deb installs it in `/opt/bento-native` with `/usr/bin/bento-native` beside it.
+
+```sh
+BENTO_RELEASE_TAG=v1.2.3 apps/desktop/scripts/package-linux.sh --sidecar
+```
+
+It needs ImageMagick for the icons and downloads appimagetool and the AppImage runtime through `appimagetool.sh`, which checks both against pinned SHA-256s. The runtime is published only as "continuous", so when AppImage replaces it the check fails until the pin is moved.
+
+Nothing is signed by a platform: Linux has no notarization. Updates are signed instead. A stable version built with the public key in `sparkle-public-key` checks `appcast-linux-<arch>.xml` on the `native-updates` release every six hours. As an AppImage it downloads the release's AppImage, checks its Ed25519 signature against that key, and renames it over itself; Restart starts the new one. The deb cannot write to `/opt`, so it offers the release page instead. `.github/workflows/linux-native.yml` signs each AppImage with `SPARKLE_ED_PRIVATE_KEY`, the same key the Mac updates use, through `scripts/native-appcast.mjs sign`.
+
+The app loads X11 or Wayland, Vulkan (or OpenGL) and xkbcommon at run time, so the binary links only glibc; the deb lists them as dependencies. Linux has no menu bar, so the menu's shortcuts are handled by the window, and a tray icon (where the desktop has a tray) opens the window and quits. Launching Bento again also brings a closed window back.

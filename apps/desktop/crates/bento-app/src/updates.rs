@@ -311,16 +311,39 @@ pub fn feed_url(arch: &str) -> String {
     format!("{RELEASES}/native-updates/appcast-{arch}.xml")
 }
 
+/// Linux: the AppImage on a release, the one file an AppImage updates itself from.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn appimage_url(version: &str, arch: &str) -> String {
+    format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.AppImage")
+}
+
+/// Linux: the feed for an architecture, beside the Mac ones and written the same way.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn linux_feed_url(arch: &str) -> String {
+    format!("{RELEASES}/native-updates/appcast-linux-{arch}.xml")
+}
+
+/// The page a release's downloads are on, for an install that cannot update itself.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn release_page(version: &str) -> String {
+    format!("https://github.com/danielpang/bento/releases/tag/v{version}")
+}
+
 /// Whether Sparkle may go ahead: a stable release newer than this one,
 /// downloaded from that release's own zip. The error is for the log.
 pub fn vet(version: &str, display: &str, url: &str, current: &str, arch: &str) -> Result<(), String> {
+    vet_download(version, display, url, current, &download_url(version, arch))
+}
+
+/// [`vet`] for any platform's download: `expected` is the one address the update may come from.
+pub fn vet_download(version: &str, display: &str, url: &str, current: &str, expected: &str) -> Result<(), String> {
     if stable(version).is_none() || version != display {
         return Err(format!("the feed offered {version} ({display}), which is not a stable release"));
     }
     if !newer(version, current) {
         return Err(format!("the feed offered {version}, which is not newer than {current}"));
     }
-    if url != download_url(version, arch) {
+    if url != expected {
         return Err(format!("the feed's download for {version} is not on Bento's release: {url}"));
     }
     Ok(())
@@ -337,8 +360,8 @@ pub fn disabled_reason(version: &str, feed: Option<&str>, key: Option<&str>, arc
     None
 }
 
-/// Outside the packaged Mac app.
-pub const NOT_PACKAGED: &str = "Updates are available in the packaged Mac app. Development builds are updated from source.";
+/// Outside the packaged app.
+pub const NOT_PACKAGED: &str = "Updates are available in the packaged app. Development builds are updated from source.";
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 <h1 align="center">Other clients</h1>
 
-Bento has two clients: the web console (`apps/web`) and the terminal (`apps/tui`). Both use the same API. The web console has the broadest feature set. The terminal covers the day to day board, pipeline and team work; see the [Bento CLI guide](./tui.md) for install, setup and every shortcut. The native Mac app (`apps/mac`) runs Bento locally; see the [Mac app guide](../apps/mac/scripts/README.md).
+Bento has two clients: the web console (`apps/web`) and the terminal (`apps/tui`). Both use the same API. The web console has the broadest feature set. The terminal covers the day to day board, pipeline and team work; see the [Bento CLI guide](./tui.md) for install, setup and every shortcut. The native Mac app (`apps/desktop`) runs Bento locally; see the [Mac app guide](../apps/desktop/scripts/README.md).
 
 ## Terminal
 

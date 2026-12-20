@@ -103,7 +103,7 @@ pub fn start() {
     let (tx, rx) = channel();
     let mut common = Map::new();
     common.insert("$lib".into(), "bento-mac".into());
-    let version = crate::sparkle::app_version();
+    let version = crate::updater::app_version();
     common.insert("app_version".into(), if version.is_empty() { "development".into() } else { version.into() });
     common.insert("os".into(), std::env::consts::OS.into());
     common.insert("os_version".into(), os_version().into());
@@ -321,7 +321,17 @@ fn random_id() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Linux's name for itself, such as "Ubuntu 24.04.1 LTS", from os-release.
+pub fn linux_release() -> String {
+    let text = std::fs::read_to_string("/etc/os-release").or_else(|_| std::fs::read_to_string("/usr/lib/os-release")).unwrap_or_default();
+    let value = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="));
+    value.map(|v| v.trim().trim_matches('"').to_owned()).unwrap_or_default()
+}
+
 fn os_version() -> String {
+    if cfg!(target_os = "linux") {
+        return linux_release();
+    }
     if !cfg!(target_os = "macos") {
         return String::new();
     }

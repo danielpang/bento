@@ -1,4 +1,4 @@
 packages:
   - "apps/*"
-  - "apps/mac/sidecar"
+  - "apps/desktop/sidecar"
   - "packages/*"

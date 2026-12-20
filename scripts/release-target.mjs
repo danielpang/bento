@@ -7,7 +7,7 @@ export const releaseFiles = [
   "scripts/release-version.mjs",
   "scripts/package-cli.mjs",
   "scripts/native-appcast.mjs",
-  "apps/mac/scripts/package.sh",
+  "apps/desktop/scripts/package.sh",
 ];
 
 export function resolveReleaseTag(tag, { cwd = process.cwd(), expectedCommit } = {}) {

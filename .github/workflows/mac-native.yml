@@ -60,7 +60,7 @@ jobs:
         run: |
           for NAME in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
             if [ -z "${!NAME}" ]; then
-              echo "::error::Missing $NAME. Mac releases require Developer ID signing and notarization. See apps/mac/scripts/README.md."
+              echo "::error::Missing $NAME. Mac releases require Developer ID signing and notarization. See apps/desktop/scripts/README.md."
               exit 1
             fi
           done
@@ -71,12 +71,12 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
-            echo '::error::Missing SPARKLE_ED_PRIVATE_KEY. Mac native releases sign their updates with it. See "Sparkle" in apps/mac/scripts/README.md.'
+            echo '::error::Missing SPARKLE_ED_PRIVATE_KEY. Mac native releases sign their updates with it. See "Sparkle" in apps/desktop/scripts/README.md.'
             exit 1
           fi
-          PUBLIC="$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
+          PUBLIC="$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"
           if [ -z "$PUBLIC" ]; then
-            echo '::error::apps/mac/scripts/sparkle-public-key is empty. Add the public key that matches SPARKLE_ED_PRIVATE_KEY. See "Sparkle" in apps/mac/scripts/README.md.'
+            echo '::error::apps/desktop/scripts/sparkle-public-key is empty. Add the public key that matches SPARKLE_ED_PRIVATE_KEY. See "Sparkle" in apps/desktop/scripts/README.md.'
             exit 1
           fi
           if ! DERIVED="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | node scripts/native-appcast.mjs public-key)"; then
@@ -84,22 +84,22 @@ jobs:
             exit 1
           fi
           if [ "$DERIVED" != "$PUBLIC" ]; then
-            echo '::error::SPARKLE_ED_PRIVATE_KEY does not match apps/mac/scripts/sparkle-public-key. Installed apps would refuse every update.'
+            echo '::error::SPARKLE_ED_PRIVATE_KEY does not match apps/desktop/scripts/sparkle-public-key. Installed apps would refuse every update.'
             exit 1
           fi
       - name: Install the Rust toolchain
-        working-directory: apps/mac
+        working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            apps/mac/target
-          key: mac-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mac/Cargo.lock', 'apps/mac/rust-toolchain.toml') }}
+            apps/desktop/target
+          key: mac-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
       - name: Test
-        working-directory: apps/mac
+        working-directory: apps/desktop
         run: cargo test
       - name: Build the app
         env:
@@ -109,8 +109,8 @@ jobs:
           BENTO_POSTHOG_HOST: ${{ vars.BENTO_MAC_POSTHOG_HOST }}
         run: |
           # The cache restores target/, which can hold another version's installers.
-          rm -rf apps/mac/target/bundle
-          apps/mac/scripts/package.sh --sidecar
+          rm -rf apps/desktop/target/bundle
+          apps/desktop/scripts/package.sh --sidecar
       # codesign needs the certificate in a keychain.
       - name: Import the signing certificate
         env:
@@ -137,14 +137,14 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID || secrets.MACOS_APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || secrets.MACOS_NOTARY_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || secrets.MACOS_TEAM_ID }}
-        run: apps/mac/scripts/sign.sh
+        run: apps/desktop/scripts/sign.sh
       - name: Verify signing and version
         env:
           TAG: ${{ inputs.tag }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || secrets.MACOS_TEAM_ID }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          APP="apps/mac/target/bundle/Bento Native.app"
+          APP="apps/desktop/target/bundle/Bento Native.app"
           ACTUAL="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           test "$ACTUAL" = "$VERSION"
           # A leading '=' makes this an inline requirement instead of a file path.
@@ -163,7 +163,7 @@ jobs:
           done
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
-          cd apps/mac/target/bundle
+          cd apps/desktop/target/bundle
           shasum -a 256 -- *.dmg *.zip > "mac-native-${{ matrix.arch }}.sha256"
       # A prerelease is packaged without the update feed and offered to no one.
       - name: Sign the update and write its Sparkle feed
@@ -173,18 +173,18 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          APP="apps/mac/target/bundle/Bento Native.app"
+          APP="apps/desktop/target/bundle/Bento Native.app"
           case "$(lipo -archs "$APP/Contents/MacOS/bento-mac")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
-          ZIP="apps/mac/target/bundle/Bento-Native-$VERSION-$ARCH.zip"
+          ZIP="apps/desktop/target/bundle/Bento-Native-$VERSION-$ARCH.zip"
           FEED="https://github.com/danielpang/bento/releases/download/native-updates/appcast-$ARCH.xml"
           test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "$FEED"
           KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")"
-          test "$KEY" = "$(tr -d ' \n' < apps/mac/scripts/sparkle-public-key)"
-          SPARKLE="$(apps/mac/scripts/sparkle.sh)"
+          test "$KEY" = "$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"
+          SPARKLE="$(apps/desktop/scripts/sparkle.sh)"
           SIGNATURE="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE/bin/sign_update" --ed-key-file - -p "$ZIP")"
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SPARKLE/bin/sign_update" --ed-key-file - --verify "$ZIP" "$SIGNATURE"
           # Checks the signature against the key in the app's Info.plist before writing the feed.
-          node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$ZIP" "$SIGNATURE" "$KEY" "apps/mac/target/bundle/appcast-$ARCH.xml"
+          node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$ZIP" "$SIGNATURE" "$KEY" "apps/desktop/target/bundle/appcast-$ARCH.xml"
       # The window needs a display and a GPU, so this starts the bundle's signed Node and Postgres directly.
       - name: Start the signed local server
         timeout-minutes: 5
@@ -192,7 +192,7 @@ jobs:
           BENTO_DATA_DIR: ${{ runner.temp }}/bento-data
           BENTO_SIDECAR_PORT: 47911
         run: |
-          SIDECAR="apps/mac/target/bundle/Bento Native.app/Contents/Resources/sidecar"
+          SIDECAR="apps/desktop/target/bundle/Bento Native.app/Contents/Resources/sidecar"
           # The server stops when its stdin closes.
           sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
           for _ in $(seq 1 120); do
@@ -212,7 +212,7 @@ jobs:
           name: mac-native-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            apps/mac/target/bundle/*.dmg
-            apps/mac/target/bundle/*.zip
-            apps/mac/target/bundle/mac-native-${{ matrix.arch }}.sha256
-            apps/mac/target/bundle/appcast-*.xml
+            apps/desktop/target/bundle/*.dmg
+            apps/desktop/target/bundle/*.zip
+            apps/desktop/target/bundle/mac-native-${{ matrix.arch }}.sha256
+            apps/desktop/target/bundle/appcast-*.xml

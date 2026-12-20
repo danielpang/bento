@@ -283,7 +283,7 @@ impl State {
             settings: Default::default(),
             card: Default::default(),
             review: Default::default(),
-            updates: crate::updates::Updates::new(crate::sparkle::policy()),
+            updates: crate::updates::Updates::new(crate::updater::policy()),
             onboarding: Default::default(),
             feedback: None,
             media: crate::media::Media::default(),

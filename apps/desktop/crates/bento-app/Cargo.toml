@@ -20,6 +20,15 @@ scraper = { version = "0.24", default-features = false }
 tempfile = "3"
 url = "2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Rune draws through Vulkan on Linux only when asked.
+rune = { workspace = true, features = ["direct-vulkan"] }
+# Updates (src/linux_updates.rs) and the tray icon (src/linux_tray.rs).
+base64 = "0.22"
+ed25519-dalek = "2"
+png = "0.18"
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
+
 # Sparkle, loaded at run time from Contents/Frameworks (src/sparkle.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

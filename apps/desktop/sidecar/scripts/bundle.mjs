@@ -65,7 +65,7 @@ async function copyPostgres(target) {
   const serverRequire = createRequire(path.join(repo, "apps/server/package.json"));
   const pkg = `@embedded-postgres/${process.platform}-${arch}`;
   const native = path.resolve(path.dirname(serverRequire.resolve(pkg)), "..", "native");
-  await fs.cp(native, target, { recursive: true, dereference: true, filter: (f) => !f.endsWith("pg-symlinks.json") });
+  await fs.cp(native, target, { recursive: true, dereference: process.platform === "darwin", verbatimSymlinks: true, filter: (f) => !f.endsWith("pg-symlinks.json") });
   if (process.platform !== "darwin") return;
   // The package ships universal binaries and every library alias as a
   // full copy. Keep one architecture, and one copy behind symlinks.

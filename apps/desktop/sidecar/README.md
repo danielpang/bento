@@ -18,7 +18,7 @@ Bundled, for the app:
 ```sh
 pnpm --filter "@bento/mac-sidecar^..." build
 pnpm --filter @bento/mac-sidecar bundle
-BENTO_DATA_DIR=/tmp/bento-dev node apps/mac/sidecar/dist/bin/sidecar.mjs
+BENTO_DATA_DIR=/tmp/bento-dev node apps/desktop/sidecar/dist/bin/sidecar.mjs
 ```
 
 `bundle` writes a self contained `dist/`. Ship the whole folder; the script reads the rest relative to itself:
@@ -35,7 +35,7 @@ It is named `bundle` rather than `build` so the repository wide `turbo run build
 
 ## In the Mac app
 
-`apps/mac/scripts/package.sh` builds an unsigned `apps/mac/target/bundle/Bento Native.app` with this `dist/` at `Contents/Resources/sidecar` and a `node` binary beside the script (`sidecar/bin/node`). `apps/mac/scripts/sign.sh` signs and notarizes it; see `apps/mac/scripts/README.md`. The app starts the sidecar with the PATH of the person's login shell plus the usual install folders (an app opened from Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`), and with `BENTO_SIDECAR_PORT` set to the port the server had last time (kept in `<data dir>/mac-app/port`), so the origin stays the same across launches. One app runs per data folder (`<data dir>/mac-app/instance.lock`): a second launch brings the first window forward and exits.
+`apps/desktop/scripts/package.sh` builds an unsigned `apps/desktop/target/bundle/Bento Native.app` with this `dist/` at `Contents/Resources/sidecar` and a `node` binary beside the script (`sidecar/bin/node`). `apps/desktop/scripts/sign.sh` signs and notarizes it; see `apps/desktop/scripts/README.md`. The app starts the sidecar with the PATH of the person's login shell plus the usual install folders (an app opened from Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`), and with `BENTO_SIDECAR_PORT` set to the port the server had last time (kept in `<data dir>/mac-app/port`), so the origin stays the same across launches. One app runs per data folder (`<data dir>/mac-app/instance.lock`): a second launch brings the first window forward and exits.
 
 ## Configuration
 

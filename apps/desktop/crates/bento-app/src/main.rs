@@ -18,12 +18,25 @@ mod screens;
 mod shell_env;
 mod shortcuts;
 mod sidecar;
+#[cfg(target_os = "linux")]
+mod linux_tray;
+#[cfg(target_os = "linux")]
+mod linux_updates;
+#[cfg(not(target_os = "linux"))]
 mod sparkle;
 mod state;
 mod suggestions;
 mod telemetry;
 mod theme;
 mod updates;
+
+/// What updates the app: Sparkle on macOS, the AppImage itself on Linux.
+mod updater {
+    #[cfg(target_os = "linux")]
+    pub use crate::linux_updates::*;
+    #[cfg(not(target_os = "linux"))]
+    pub use crate::sparkle::*;
+}
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -47,6 +60,9 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         new_card(s, tx);
         return true;
     }
+    if menu_keys(s, ev, tx) {
+        return true;
+    }
     if ev.is_command(',') && s.phase == state::Phase::Ready {
         pages::show(s, state::Screen::Settings);
         return true;
@@ -64,6 +80,36 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     pages::on_key(s, ev, tx)
+}
+
+/// The menu bar's shortcuts, where there is no menu bar to take them.
+#[cfg(not(target_os = "macos"))]
+fn menu_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let pressed = |keys: &str| rune::Chord::parse(keys).is_ok_and(|c| c.matches_tx(ev, tx));
+    if pressed(shortcuts::NEW_CARD) {
+        new_card(s, tx);
+        return true;
+    }
+    for (n, (screen, _)) in shortcuts::PAGES.into_iter().enumerate() {
+        if pressed(&shortcuts::page(n)) {
+            go(screen)(s, tx);
+            return true;
+        }
+    }
+    if pressed("mod+w") {
+        tx.close_window();
+        return true;
+    }
+    if pressed("mod+q") {
+        tx.quit();
+        return true;
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn menu_keys(_: &mut State, _: &KeyEvent, _: &mut Tx) -> bool {
+    false
 }
 
 fn setup(s: &mut State, waker: Waker) {
@@ -112,7 +158,7 @@ thread_local! {
 /// Takes Sparkle's news, asks for the launch check when due, and keeps the
 /// menu's update item in step.
 fn poll_updates(s: &mut State, t: f64, tx: &mut Tx) -> bool {
-    let events = sparkle::drain();
+    let events = updater::drain();
     let changed = !events.is_empty();
     for e in events {
         s.updates.apply(e);
@@ -135,9 +181,9 @@ fn poll_updates(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     changed || request.is_some()
 }
 
-/// Hands a request to Sparkle. A failure is shown, except the launch check's.
+/// Hands a request to the updater. A failure is shown, except the launch check's.
 pub(crate) fn request_update(s: &mut State, r: updates::Request) {
-    if sparkle::perform(r) {
+    if updater::perform(r) {
         return;
     }
     match r {
@@ -306,6 +352,8 @@ fn main() {
         handle.open();
         handle.update(move |s, _| pages::project::news::clicked(s, &project, &thread));
     });
+    #[cfg(target_os = "linux")]
+    let _tray = linux_tray::start(app.handle());
     let handle = app.handle();
     // Closing the window hides it and leaves the server and its agents
     // working. Quit stops the server.
@@ -323,7 +371,15 @@ fn main() {
             handle.update(move |s, _| {
                 data::start_once(s);
                 if s.updates.disabled().is_none() {
-                    sparkle::start(move || waker.wake());
+                    #[cfg(target_os = "linux")]
+                    {
+                        let quitter = std::sync::Mutex::new(waker.clone());
+                        let waker = std::sync::Mutex::new(waker);
+                        let lock = |m: &std::sync::Mutex<AppHandle<State>>| m.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        updater::start(move || lock(&waker).wake(), move || lock(&quitter).quit());
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    updater::start(move || waker.wake());
                 }
             })
         })

@@ -52,7 +52,7 @@ impl Form {
 }
 
 fn app_version() -> String {
-    match crate::sparkle::app_version() {
+    match crate::updater::app_version() {
         v if v.is_empty() => "Bento Native (development build)".into(),
         v => format!("Bento Native {v}"),
     }
@@ -63,6 +63,11 @@ fn os_version() -> String {
         let out = std::process::Command::new("sw_vers").arg("-productVersion").output().ok();
         let v = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
         if v.is_empty() { "macOS".into() } else { format!("macOS {v}") }
+    } else if cfg!(target_os = "linux") {
+        match crate::telemetry::linux_release() {
+            v if v.is_empty() => "Linux".into(),
+            v => v,
+        }
     } else {
         std::env::consts::OS.to_owned()
     }

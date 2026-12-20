@@ -78,7 +78,7 @@ pub fn keycaps(chord: &str, t: &Tokens) -> El {
 pub fn send_hint(busy: Option<&str>, t: &Tokens) -> El {
     match busy {
         Some(words) => label(words.to_owned(), 11.5, 400.0, t.faint),
-        None => row().gap(6.0).center_y().child(keycaps("cmd+enter", t)).child(label("to send", 11.5, 400.0, t.faint)),
+        None => row().gap(6.0).center_y().child(keycaps("mod+enter", t)).child(label("to send", 11.5, 400.0, t.faint)),
     }
 }
 

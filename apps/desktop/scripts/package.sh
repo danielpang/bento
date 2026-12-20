@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds an unsigned "Bento Native.app" in apps/mac/target/bundle: the release binary, the
+# Builds an unsigned "Bento Native.app" in apps/desktop/target/bundle: the release binary, the
 # bundled local server (sidecar dist with Postgres), and a node binary to run it with.
 #
 #   scripts/package.sh              uses sidecar/dist as it is (bundles it first when missing)
