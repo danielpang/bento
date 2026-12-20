@@ -350,6 +350,7 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         MenuItem::separator(),
         MenuItem::with_action("Settings…", go(Screen::Settings)).id("app-settings").key_equivalent(chord(shortcuts::SETTINGS)),
         MenuItem::new("New Window", new_window).menu("File").key_equivalent(chord(shortcuts::NEW_WINDOW)),
+        MenuItem::new("New Window", new_window).id("dock-new-window").dock(),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
         MenuItem::new("Send Feedback…", send_feedback).menu("Help"),
     ];
@@ -464,6 +465,6 @@ fn main() {
 mod tests {
     #[test]
     fn menus_build() {
-        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 12);
+        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 13);
     }
 }
