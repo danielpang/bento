@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::shell_env;
 
-/// What the boot screen says after the person cancelled a start, as the Electron launcher does.
+/// What the boot screen says after the person cancelled a start.
 pub const CANCELLED: &str = "Connection cancelled.";
 const PORT_VAR: &str = "BENTO_SIDECAR_PORT";
 

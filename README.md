@@ -19,9 +19,9 @@ With Bento, You define the stages of your software development process, for exam
 
 ## Mac application
 
-[Download Bento for Mac](https://usebento.ai/download) (Apple Silicon and Intel). The Mac app runs Bento locally or signs in to hosted Bento.
+[Download Bento for Mac](https://usebento.ai/download) (Apple Silicon and Intel). The Mac app (`apps/mac`) is a native app that runs Bento locally.
 
-See the [Mac application guide](./apps/desktop/README.md) for packaging and setup.
+See the [Mac app guide](./apps/mac/scripts/README.md) for packaging and signing, and the [sidecar guide](./apps/mac/sidecar/README.md) for how it runs the local server.
 
 ## CLI
 
@@ -106,7 +106,7 @@ Turn on "Create a pull request" for a stage and a successful run there pushes th
 | [Pull requests](./docs/pull-requests.md)   | Publishing, what stays out of the diff, connecting GitHub                 |
 | [Swarms](./docs/swarms.md)                 | A planner and workers on one feature tree, the merge queue, publishing    |
 | [Web app setup](./docs/web-app.md)         | Running it for a team, multi mode, troubleshooting, contributing          |
-| [macOS app](./apps/desktop/README.md)      | Electron desktop setup, packaging, and verification                       |
+| [macOS app](./apps/mac/scripts/README.md)  | Native Mac app packaging, signing, and updates                            |
 
 
 ## Security model

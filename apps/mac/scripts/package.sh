@@ -7,7 +7,7 @@
 #
 # BENTO_NODE_BINARY picks the node to bundle (default: the `node` on PATH, which must be 22 or
 # later and an official build that links only system libraries). BENTO_RELEASE_TAG (v1.2.3) sets
-# the version, as it does for the Electron app. Sign it with scripts/sign.sh.
+# the version. Sign it with scripts/sign.sh.
 #
 # Sparkle.framework (scripts/sparkle.sh) goes in Contents/Frameworks. A stable version (1.2.3)
 # with a public key in scripts/sparkle-public-key (or BENTO_SPARKLE_PUBLIC_KEY) also gets the
@@ -35,9 +35,9 @@ if otool -L "$node_bin" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/Syste
 fi
 
 cargo build --release -p bento-app --manifest-path "$here/Cargo.toml"
-# The same version the Electron app's package.mjs uses: BENTO_RELEASE_TAG, else the checkout's tag.
+# BENTO_RELEASE_TAG, else the checkout's tag.
 tag=${BENTO_RELEASE_TAG:-$(git -C "$repo" describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null || true)}
-[ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/apps/desktop/package.json').version")-dev"
+[ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/package.json').version")-dev"
 version=$("$node_bin" "$repo/scripts/release-version.mjs" "$tag")
 
 rm -rf "$out"
@@ -53,7 +53,7 @@ ditto "$dist" "$out/Contents/Resources/sidecar"
 cp "$node_bin" "$out/Contents/Resources/sidecar/bin/node"
 chmod 755 "$out/Contents/Resources/sidecar/bin/node"
 
-icon="$repo/apps/desktop/assets/icon.png"
+icon="$here/assets/icon.png"
 set_dir=$(mktemp -d)/Bento.iconset
 mkdir -p "$set_dir"
 for size in 16 32 128 256 512; do

@@ -7,7 +7,7 @@ BENTO_RELEASE_TAG=v1.2.3 apps/mac/scripts/package.sh
 BENTO_NOTARY_PROFILE=bento-notary apps/mac/scripts/sign.sh
 ```
 
-The version comes from `BENTO_RELEASE_TAG`, the same tag the Electron app's `package.mjs` reads. Without it, `git describe` names the checkout (for example `0.2.8-6-gdfc33df5-dirty`), which is fine for a local build and wrong for a release.
+The version comes from `BENTO_RELEASE_TAG`, the tag the release workflow builds. Without it, `git describe` names the checkout (for example `0.2.8-6-gdfc33df5-dirty`), which is fine for a local build and wrong for a release.
 
 ## Modes
 
@@ -29,7 +29,7 @@ Any one of these, checked in this order:
 |---|---|
 | `BENTO_NOTARY_PROFILE` | A profile saved with `xcrun notarytool store-credentials`. The simplest on a developer's Mac. |
 | `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | An App Store Connect API key: the `.p8` file's contents, its key id, and the issuer id. |
-| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | An Apple ID with an app specific password. The names `.github/workflows/desktop.yml` already uses. |
+| `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | An Apple ID with an app specific password. The names `.github/workflows/mac-native.yml` uses. |
 
 To save a profile once (it asks for the app specific password and keeps it in the login keychain):
 

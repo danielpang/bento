@@ -45,7 +45,7 @@ if ldd "$node_bin" | grep -v -e 'linux-vdso' -e 'ld-linux' -e '/lib[^ ]*/lib\(c\
 fi
 
 tag=${BENTO_RELEASE_TAG:-$(git -C "$repo" describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null || true)}
-[ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/apps/desktop/package.json').version")-dev"
+[ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/package.json').version")-dev"
 version=$("$node_bin" "$repo/scripts/release-version.mjs" "$tag")
 public_key=${BENTO_SPARKLE_PUBLIC_KEY:-$(tr -d ' \n' < "$here/scripts/sparkle-public-key" 2>/dev/null || true)}
 if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || [ -z "$public_key" ]; then
@@ -67,7 +67,7 @@ cp -a "$dist" "$app/resources/sidecar"
 cp "$node_bin" "$app/resources/sidecar/bin/node"
 chmod 755 "$app/resources/sidecar/bin/node"
 
-icon="$repo/apps/desktop/assets/icon.png"
+icon="$repo/apps/mac/assets/icon.png"
 magick=$(command -v magick || command -v convert || true)
 [ -n "$magick" ] || { echo "Install ImageMagick to size the icons." >&2; exit 1; }
 share="$work/AppDir/usr/share"

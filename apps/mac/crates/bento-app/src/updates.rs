@@ -1,5 +1,4 @@
-//! Automatic updates, as the Electron app has them
-//! (`apps/desktop/src/updates.ts`): a check 30 seconds after launch and then
+//! Automatic updates: a check 30 seconds after launch and then
 //! every six hours, stable releases only, never a downgrade. An update indicator
 //! opens details on request. Installing always waits for the
 //! person. Sparkle does the work (`sparkle.rs`); the rules here are plain
@@ -128,7 +127,7 @@ impl Updates {
         self.disabled.as_deref()
     }
 
-    /// The app menu item's title and whether it can be picked, after the Electron menu.
+    /// The app menu item's title and whether it can be picked.
     pub fn menu(&self) -> (&'static str, bool) {
         let label = match self.phase {
             Phase::Idle | Phase::Available => "Check for Updates…",
