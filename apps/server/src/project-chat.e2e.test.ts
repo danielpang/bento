@@ -271,7 +271,8 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
     const sessionBefore = await since();
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
     const res = await post(`/api/features/${feature.id}/message`, { text });
-    assert.equal(res.status, 201, await res.clone().text());
+    // The run that just ended may claim the message first, which answers 200 and queued. It starts the same follow-up.
+    assert.ok(res.ok, await res.clone().text());
     const next = await until("the follow-up run", async () => {
       const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
       return rows.find((r) => !before.some((b) => b.id === r.id));
@@ -517,7 +518,8 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
 
   const say = async (text: string) => {
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
-    assert.equal((await post(`/api/features/${featureId}/message`, { text })).status, 201);
+    // 200 and queued when the run that just ended claims the message first.
+    assert.ok((await post(`/api/features/${featureId}/message`, { text })).ok);
     const next = await until("the follow-up run", async () => {
       const rows = await ctx.db.select({ id: agentRuns.id, cliSessionId: agentRuns.cliSessionId }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
       return rows.find((r) => !before.some((b) => b.id === r.id));
