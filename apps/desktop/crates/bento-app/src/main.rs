@@ -2,6 +2,7 @@
 //! `-- --snap board.png --scene board` renders a fixture scene headless with no server.
 
 mod data;
+mod errors;
 mod agent_command;
 mod app_icon;
 mod agent_marks;
@@ -385,6 +386,7 @@ fn transparent_window() -> rune::WindowOptions {
 fn main() {
     telemetry::load();
     let mut instance = None;
+    let mut errors = None;
     if starts_server() {
         match instance::claim(&data::data_dir()) {
             instance::Claim::First(i) => instance = Some(i),
@@ -399,6 +401,7 @@ fn main() {
         }
         shell_env::warm();
         telemetry::start();
+        errors = errors::start();
     }
     let mut app = rune::App::new(AppSpec {
         on_key: Some(on_key),
@@ -469,6 +472,7 @@ fn main() {
         })
         .run();
     drop(instance);
+    drop(errors);
 }
 
 #[cfg(test)]

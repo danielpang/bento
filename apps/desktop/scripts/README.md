@@ -62,6 +62,13 @@ project token) is set as it compiles; `BENTO_POSTHOG_HOST` changes the host from
 `BENTO_MAC_POSTHOG_KEY` and `BENTO_MAC_POSTHOG_HOST`, so a local build sends nothing. What is
 sent, and the opt out in Settings, Account, are in `crates/bento-app/src/telemetry.rs`.
 
+## Error tracking
+
+A build reports panics and a local server that could not run to Sentry only when
+`BENTO_SENTRY_DSN` is set as it compiles; the release workflow reads it from the repository
+variable `BENTO_DESKTOP_SENTRY_DSN`. Reports go out only while usage analytics is on, so the same
+switch in Settings, Account turns both off. What is sent is in `crates/bento-app/src/errors.rs`.
+
 ## Entitlements
 
 Only the bundled `node` has any: `entitlements/node.plist` grants `com.apple.security.cs.allow-jit`, without which V8 crashes at its first compiled function under the hardened runtime. The Rust binary and Postgres need none. Postgres loads its own libraries and extension modules under library validation, which passes because the script signs every one of them with the same team.
