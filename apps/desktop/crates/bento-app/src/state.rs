@@ -337,6 +337,7 @@ pub struct State {
     /// Files drawn in conversations, fetched as they appear.
     pub media: crate::media::Media,
     pub backdrop: crate::backdrop::Backdrop,
+    pub app_icon: crate::app_icon::AppIcon,
     /// The window that last had focus, which the menu bar acts on.
     pub focused: WinId,
     desks: Desks,
@@ -486,6 +487,7 @@ impl State {
             onboarding: Default::default(),
             media: crate::media::Media::default(),
             backdrop: crate::backdrop::Backdrop::default(),
+            app_icon: crate::app_icon::AppIcon::default(),
             focused: 0,
             desks: Desks::new(Desk::new()),
         }

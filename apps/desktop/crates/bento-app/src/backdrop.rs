@@ -231,7 +231,7 @@ fn imports_folder() -> PathBuf {
     folder().join("unsplash")
 }
 
-fn image_cache(s: &mut State) -> &Arc<ImageCache> {
+pub fn image_cache(s: &mut State) -> &Arc<ImageCache> {
     let bus = s.conn.bus.clone();
     s.backdrop.cache.get_or_insert_with(|| Arc::new(ImageCache::new(Arc::new(move || bus.send(crate::media::Msg::Decoded)))))
 }
