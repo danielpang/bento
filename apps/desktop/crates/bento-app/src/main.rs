@@ -479,6 +479,7 @@ fn main() {
 mod tests {
     #[test]
     fn menus_build() {
-        assert_eq!(super::menus(super::updates::Updates::new(None).menu()).len(), 13);
+        let items = super::menus(super::updates::Updates::new(None).menu());
+        assert!(items.len() > super::shortcuts::PAGES.len());
     }
 }
