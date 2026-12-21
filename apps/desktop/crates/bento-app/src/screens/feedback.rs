@@ -113,11 +113,23 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Sent(result) => {
             f.busy = false;
             match result {
-                Ok(sent) => f.sent = Some(sent),
+                Ok(sent) => {
+                    crate::telemetry::capture("feedback_sent", sent_event(f.kind, &sent));
+                    f.sent = Some(sent);
+                }
                 Err(e) => f.error = Some(e),
             }
         }
     }
+}
+
+/// What analytics records of a sent feedback: its type, and whether Bento filed
+/// the issue or handed GitHub's prefilled page to the person. Never its text.
+fn sent_event(kind: Kind, sent: &FeedbackSent) -> serde_json::Value {
+    serde_json::json!({
+        "type": if kind == Kind::Bug { "bug" } else { "feature_request" },
+        "filed": matches!(sent, FeedbackSent::Filed { .. }),
+    })
 }
 
 /// The sidebar's and the rail's button.
@@ -310,5 +322,13 @@ mod tests {
         f.app = "Bento Native 1.2.3".into();
         f.os = "macOS 15.2".into();
         assert_eq!(f.about_line(), "Bento Native 1.2.3 · macOS 15.2");
+    }
+
+    #[test]
+    fn records_the_type_and_never_the_text() {
+        let filed = FeedbackSent::Filed { number: 7, url: "https://github.com/a/b/issues/7".into() };
+        assert_eq!(sent_event(Kind::Bug, &filed), serde_json::json!({ "type": "bug", "filed": true }));
+        let prefilled = FeedbackSent::Prefilled { url: "https://github.com/a/b/issues/new".into(), reason: "no_token".into() };
+        assert_eq!(sent_event(Kind::Idea, &prefilled), serde_json::json!({ "type": "feature_request", "filed": false }));
     }
 }

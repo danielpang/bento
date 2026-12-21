@@ -1,7 +1,8 @@
 //! Anonymous usage analytics, sent to PostHog: what a person starts (sessions,
-//! workstreams, threads, cards, swarms) with which agent tool and model, and
-//! once a day the server's counts of the same and of every run. Never a title,
-//! prompt, path, repository, name or email: an install is a random id.
+//! workstreams, threads, cards, swarms) with which agent tool and model, the
+//! type of feedback they send, and once a day the server's counts of the same
+//! and of every run. Never a title, prompt, path, repository, name or email: an
+//! install is a random id.
 //!
 //! Only a build given `BENTO_POSTHOG_KEY` at compile time sends anything, and
 //! only once `start` ran, which a scene or a test never does. A person turns
