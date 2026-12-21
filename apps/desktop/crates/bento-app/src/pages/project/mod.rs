@@ -143,7 +143,7 @@ pub struct PageState {
     pub chats_open: bool,
     pub chat: Option<ProjectChat>,
     pub error: Option<String>,
-    /// The server has no chat routes for this person: beta features are off.
+    /// The server has no chat routes: it is older than workstreams.
     pub hidden: bool,
     loading: bool,
     dirty: bool,
@@ -725,7 +725,7 @@ fn loaded(s: &mut State, chat: ProjectChat) {
 
 /// The threads are followed from every screen, so one that needs the person can say so.
 pub fn poll(s: &mut State, t: f64, _tx: &mut Tx) -> bool {
-    let watching = s.screen == Screen::Project || (s.settings.beta && !s.chat.hidden);
+    let watching = s.screen == Screen::Project || !s.chat.hidden;
     if !watching || s.project.is_none() {
         return false;
     }

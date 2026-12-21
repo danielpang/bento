@@ -30,8 +30,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
                 .gap(6.0)
                 .items_center()
                 .max_w(440.0)
-                .child(label("Workstreams are a beta feature.", 14.0, 600.0, t.text))
-                .child(note("Turn on \"Try beta and experimental features\" under Settings, Local server, and start Bento again.", t)),
+                .child(label("This server does not have workstreams yet.", 14.0, 600.0, t.text))
+                .child(note("Update the Bento server to use them.", t)),
         );
     }
     let Some(chat) = &p.chat else {

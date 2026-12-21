@@ -8,7 +8,6 @@ import { agentCli, checkAgentPairing } from "@bento/core";
 import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, projectFiles, projectSessions, projects, stages } from "@bento/db";
 import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
-import { getBetaTester } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
@@ -103,8 +102,7 @@ export function briefAfterCommand(prompt: string): string {
 /**
  * The project chat for the consoles: its settings, its threads, and the
  * first message. Later messages go to the chat's card through the card
- * message route. Beta, so a caller without it gets the 404 of a route that
- * is not there.
+ * message route.
  */
 export function projectChatRoutes(ctx: AppContext) {
   const view = async (tx: ReturnType<typeof db>, projectId: string) => {
@@ -175,7 +173,7 @@ export function projectChatRoutes(ctx: AppContext) {
      */
     .post("/:id/chat/threads", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", personThread), async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
       if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
       const tx = db(c, ctx);
@@ -207,12 +205,12 @@ export function projectChatRoutes(ctx: AppContext) {
     })
     .get("/:id/chat", async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       return c.json(await view(db(c, ctx), projectId));
     })
     .patch("/:id/chat", zValidator("json", settings), async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
@@ -276,7 +274,7 @@ export function projectChatRoutes(ctx: AppContext) {
      */
     .get("/:id/chat/pull-requests", async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const by = actor(c);
       respondAfterCommit(c, async () =>
         (await refreshProjectPullRequests(ctx, projectId, by).catch(() => false))
@@ -288,7 +286,7 @@ export function projectChatRoutes(ctx: AppContext) {
     /** A reference file for the project's agents. A file of the same name is replaced. */
     .post("/:id/chat/files", bodyLimit({ maxSize: 8 * 1024 * 1024 }), zValidator("json", upload), async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
@@ -314,7 +312,7 @@ export function projectChatRoutes(ctx: AppContext) {
     })
     .delete("/:id/chat/files/:fileId", async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const tx = db(c, ctx);
       const [removed] = await tx
         .delete(projectFiles)
@@ -331,7 +329,7 @@ export function projectChatRoutes(ctx: AppContext) {
      */
     .post("/:id/chat/start", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", start), async (c) => {
       const projectId = c.req.param("id");
-      if (!(await getBetaTester(ctx, c)) || !(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
+      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
       if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
       const tx = db(c, ctx);
