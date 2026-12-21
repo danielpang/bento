@@ -330,6 +330,7 @@ export async function startThread(
     : [];
   if (!pipeline || !firstStage) return { ok: false, reason: "this project's pipeline has no stage, so no session can start" };
 
+  const shownPrompt = "person" in input ? input.brief.trim() : ((await personsLatestWords(db, session.featureId)) ?? input.brief.trim());
   const featureId = crypto.randomUUID();
   const afterCommit: (() => void)[] = [];
   // One transaction, so a thread never exists without its run.
@@ -358,6 +359,7 @@ export async function startThread(
           stageId: firstStage.id,
           agentProfileId: profile.id,
           prompt: threadPrompt(input.brief, coordinator.instructions, "person" in input ? "person" : "coordinator"),
+          shownPrompt,
           cliSessionId: null,
           executor,
           startedBy,
@@ -391,6 +393,30 @@ export async function startThread(
   ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: project.id, featureId: feature.id });
   if (executor === "server") await enqueueRun(ctx, run.id);
   return { ok: true, feature, run, agent: `${profile.name} (${profile.cli}, ${profile.model})` };
+}
+
+/**
+ * What a person last wrote in a chat, which is what a thread its coordinator
+ * starts opens with. Null when nobody has written yet.
+ */
+export async function personsLatestWords(db: Db, coordinatorFeatureId: string): Promise<string | null> {
+  // A run made from delivered messages is left out: its prompt can join a report to the person's words, and the messages are read on their own.
+  const result = await db.execute(sql`
+    select text from (
+      select m.text, m.created_at as at from feature_messages m
+       where m.feature_id = ${coordinatorFeatureId} and m.source = 'person' and m.status <> 'queued'
+      union all
+      select r.prompt as text, r.queued_at as at from agent_runs r
+       where r.feature_id = ${coordinatorFeatureId} and r.role = 'stage' and r.started_by is not null
+         and left(r.prompt, ${THREAD_REPORT_LEAD.length}) <> ${THREAD_REPORT_LEAD}
+         and not exists (select 1 from feature_messages m where m.run_id = r.id)
+    ) said
+    where btrim(text) <> ''
+    order by at desc
+    limit 1
+  `);
+  const rows = (result as unknown as { rows: { text: string }[] }).rows ?? [];
+  return rows[0]?.text.trim() || null;
 }
 
 /** Rolls the thread's transaction back with words for the coordinator. */

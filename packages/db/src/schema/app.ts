@@ -462,6 +462,8 @@ export const agentRuns = pgTable(
     .notNull()
     .default("queued"),
   prompt: text("prompt").notNull(),
+  /** What the transcript opens with when it is not the prompt: a thread shows what the person asked, not its brief and rules. */
+  shownPrompt: text("shown_prompt"),
   /**
    * Files sent with a session's first message, waiting in the artifact store
    * until the run has a workspace to put them in. Cleared once placed.

@@ -132,6 +132,8 @@ pub fn side(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
 
 /// The panel's narrowest and widest. Past the widest the chat beside it gets too narrow to read.
 pub const SIDE_MIN: f32 = 280.0;
+/// A thread's narrowest: its tabs and actions fit on one line.
+pub const THREAD_MIN: f32 = 360.0;
 pub const SIDE_MAX: f32 = 760.0;
 
 /// Back to the project's workstreams.

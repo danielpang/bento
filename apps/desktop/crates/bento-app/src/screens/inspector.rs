@@ -136,9 +136,9 @@ pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
             let key = format!("agent-{n}");
             message::with_actions(col().key(key.clone()).w_full().child(prose(text.clone(), k).w_full()), false, text, *said, &key, s, t, k)
         }
-        Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
+        Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap_anywhere().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
-        Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
+        Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap_anywhere().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
         Entry::Step(words) => crate::screens::parts::live_label(words.clone(), 12.0, 400.0, t).key(format!("step-{n}")),
     }
 }
@@ -172,6 +172,7 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
                 .fill(mix(t.raised, t.brand, 0.08))
                 .border(1.0, mix(t.line, t.brand, 0.28))
                 .shrink()
+                .min_w(0.0)
                 .child(prose(words, k)),
         );
     }
