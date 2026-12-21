@@ -246,11 +246,9 @@ export const opencodeAdapter: AgentAdapter = {
         if (!text) return null;
         return { type: "message", role: "assistant", text, raw: parsed };
       }
-      case "reasoning": {
-        const text = parsed.part?.text ?? "";
-        if (!text) return null;
-        return { type: "message", role: "system", text, raw: parsed };
-      }
+      // Not a transcript line: system lines read as Bento speaking, not the agent thinking.
+      case "reasoning":
+        return null;
       case "tool_use": {
         const status = parsed.part?.state?.status;
         return {

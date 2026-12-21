@@ -45,14 +45,15 @@ export function opencodeAcpProtocol(input: BuildCommandInput, how: { attach: boo
   const flush = (): AgentEvent[] => {
     const done = draft;
     draft = null;
-    if (!done || !done.text) return [];
+    // Reasoning streams live on the thinking channel only, as Claude Code's and Codex's do.
+    if (!done || !done.text || done.role !== "assistant") return [];
     const raw = {
-      type: done.role === "assistant" ? "text" : "reasoning",
+      type: "text",
       acp: true,
       sessionID: sessionId,
       // No part id: ACP names only the message. Recovery matches a one-part
       // message by message id.
-      part: { messageID: done.messageId, type: done.role === "assistant" ? "text" : "reasoning", text: done.text },
+      part: { messageID: done.messageId, type: "text", text: done.text },
     };
     return [{ type: "message", role: done.role, text: done.text, raw }];
   };

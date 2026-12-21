@@ -269,6 +269,19 @@ test("opencode: fragments become one message per opencode message, tools close t
   assert.deepEqual(end?.type === "result" ? [end.ok, end.sessionId, end.inputTokens, end.outputTokens] : [], [true, "ses_1", 7, 3]);
 });
 
+test("opencode: reasoning is not a transcript line, and still splits the answer around it", () => {
+  const p = opencode();
+  const [prompt] = readyOpencode(p);
+  const update = (sessionUpdate: string, text: string) => note("session/update", { sessionId: "ses_1", update: { sessionUpdate, messageId: "msg_a", content: { type: "text", text } } }, true);
+  const events: AgentEvent[] = [];
+  const take = (line: string) => events.push(...(p.read(line).events ?? []));
+  take(update("agent_thought_chunk", "**Breaking down the task**"));
+  take(update("agent_message_chunk", "Done."));
+  take(answer(prompt!, { stopReason: "end_turn" }, true));
+  assert.deepEqual(events.map((e) => (e.type === "message" ? `${e.role}:${e.text}` : e.type)), ["assistant:Done.", "result"]);
+  assert.equal(opencodeAdapter.parseEvent(JSON.stringify({ type: "reasoning", part: { text: "Thinking" } })), null);
+});
+
 test("opencode: a prompt sent mid-turn is queued by opencode, and the turn ends when both are answered", () => {
   const p = opencode();
   const [first] = readyOpencode(p);
