@@ -451,13 +451,9 @@ export function FeatureDrawer({
   const checkStateByUrl = new Map(checkStates.map((state) => [state.url, state]));
   const pullRequestStateByUrl = new Map(pullRequestStates.map((state) => [state.url, state.state]));
   const earlierPullRequests = pullRequestHistory.filter((pr) => !pr.current);
-  const conflictedUrls = new Set(
-    mergeStates.filter((s) => s.state === "conflicted").map((s) => s.url),
-  );
   const failedCheckUrls = new Set(
     checkStates.filter((s) => s.state === "failed").map((s) => s.url),
   );
-  const hasConflicts = conflictedUrls.size > 0;
   const hasFailedChecks = failedCheckUrls.size > 0;
   /**
    * Every card offers Create PR and a row per repository, whatever its stage.
@@ -1020,12 +1016,6 @@ export function FeatureDrawer({
         <Tabs.Content value="changes" forceMount hidden={activeDrawerTab !== "changes"} className="feature-pane">
         <section className="section">
           <span className="label">Pull requests</span>
-          {hasConflicts && !finished && (
-            <p className="warn">
-              GitHub cannot merge {conflictedUrls.size === 1 ? "this card's pull request" : "some of this card's pull requests"}:
-              the base branch has moved and the changes collide. Use Fix conflicts on the row below.
-            </p>
-          )}
           {hasFailedChecks && !finished && (
             <p className="warn">
               {failedCheckUrls.size === 1
