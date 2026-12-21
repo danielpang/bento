@@ -374,6 +374,7 @@ fn connected(s: &mut State, url: &str) {
                     crate::pages::settings::Msg::AgentModels(cli, listed)
                 });
             }
+            crate::pages::settings::load_free_models(s);
             // The sidebar lists the Project page only with beta features on.
             s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
         }

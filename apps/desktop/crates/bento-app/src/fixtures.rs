@@ -39,6 +39,11 @@ fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Car
     }
 }
 
+/// No provider set up, so agents fall back to OpenCode Zen's free model.
+pub fn free_models(s: &mut State) {
+    s.settings.free_models = Some(bento_client::FreeModels { active: true, cli: "opencode".into(), model: "opencode/big-pickle".into() });
+}
+
 pub fn model_catalog(s: &mut State) {
     s.settings.agents.catalog = crate::pages::settings::Load::Ready(
         serde_json::from_value(serde_json::json!([
@@ -46,6 +51,9 @@ pub fn model_catalog(s: &mut State) {
                 {"id": "claude-sonnet-5", "name": "Claude Sonnet 5"}, {"id": "claude-opus-5", "name": "Claude Opus 5"}, {"id": "claude-haiku-5", "name": "Claude Haiku 5"}]},
             {"id": "openai", "name": "OpenAI", "models": [{"id": "gpt-5-codex", "name": "GPT-5 Codex"}, {"id": "gpt-5.4", "name": "GPT-5.4"}]},
             {"id": "openrouter", "name": "OpenRouter", "models": [{"id": "z-ai/glm-4.6", "name": "GLM 4.6"}]},
+            {"id": "opencode", "name": "OpenCode Zen", "models": [
+                {"id": "big-pickle", "name": "Big Pickle"}, {"id": "deepseek-v4.1-flash-free", "name": "DeepSeek V4.1 Flash (free)"},
+                {"id": "muse-spark-1.3-contributor-free", "name": "Muse Spark 1.3 Contributor (free)"}]},
             {"id": "ollama", "name": "Ollama", "models": [{"id": "glm-5.1", "name": "GLM 5.1"}]},
         ]))
         .expect("the fixture catalog"),

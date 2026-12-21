@@ -1,6 +1,7 @@
-import { modelGuidanceFor } from "@bento/core";
+import { FREE_AGENT_CLI, modelGuidanceFor } from "@bento/core";
 import type { SandboxDriver } from "@bento/sandbox";
 import type { AppContext } from "./context.js";
+import { installFreeAgent } from "./free-models.js";
 
 /** Docker's probe is a container start, so it is cached. PATH checks are not. */
 const TOOL_CACHE_MS = 60_000;
@@ -26,14 +27,24 @@ export async function toolAvailability(
 
 /**
  * The CLI `driver` is sure it cannot start: only the local process driver,
- * which installs nothing. Null otherwise.
+ * which installs nothing but opencode, the free fallback that has to work
+ * with no setup at all. Null otherwise.
  */
 export async function missingAgentTool(ctx: AppContext, driver: SandboxDriver, cli: string): Promise<string | null> {
   if (driver.provider !== "local-process") return null;
   const binary = modelGuidanceFor(cli)?.binary;
   if (!binary) return null;
   const found = await toolAvailability(ctx, driver, [binary]);
-  return found && found[binary] === false ? binary : null;
+  if (!found || found[binary] !== false) return null;
+  if (cli === FREE_AGENT_CLI && ctx.env.BENTO_MODE === "local") {
+    try {
+      await installFreeAgent(ctx);
+      return null;
+    } catch (err) {
+      console.warn(`could not install ${binary}:`, err);
+    }
+  }
+  return binary;
 }
 
 /**

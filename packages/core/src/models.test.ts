@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_GUIDANCE } from "./credentials.js";
+import { FREE_AGENT_CLI, FREE_AGENT_MODEL, runsOnFreeModels } from "./free-models.js";
 import {
   MODEL_CATALOG,
   checkAgentPairing,
   customModelStringFor,
   customProviderRunError,
+  modelPrice,
   mergeCatalogs,
   modelStringFor,
   supportsCustomProvider,
@@ -520,4 +522,16 @@ test("the latest OpenAI models are listed for Codex", () => {
     assert.ok(openai?.models.some((m) => m.id === id), id);
   }
   assert.ok(providersForCli("claude-code").find((p) => p.id === "anthropic")?.models.some((m) => m.id === "claude-fable-5-2"));
+});
+
+test("OpenCode Zen's free models run on opencode with no key", () => {
+  const pairing = checkAgentPairing(FREE_AGENT_CLI, FREE_AGENT_MODEL);
+  assert.equal(pairing.status, "ok");
+  assert.equal(pairing.provider?.id, "opencode");
+  assert.deepEqual(pairing.provider?.env, []);
+  assert.ok(runsOnFreeModels(FREE_AGENT_CLI, FREE_AGENT_MODEL));
+  assert.equal(modelPrice(FREE_AGENT_CLI, FREE_AGENT_MODEL)?.input, 0);
+  // Zen's ids are opencode's alone; a bare one names no provider elsewhere.
+  assert.equal(checkAgentPairing("claude-code", "big-pickle").status, "unknown");
+  assert.ok(!runsOnFreeModels("pi", FREE_AGENT_MODEL));
 });

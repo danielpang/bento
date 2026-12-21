@@ -216,6 +216,17 @@ Gateway authentication is `AI_GATEWAY_API_KEY`. A custom Chat Completions connec
 
 MCP servers attach through `~/.fx/mcp.json`, which Bento rewrites before every run. fx refuses a literal Authorization header, so the run grant travels as `BENTO_MCP_GRANT` and the file names that variable.
 
+## Running with no provider: OpenCode Zen's free models
+
+Local Bento with nothing set up (no saved key, no connected subscription, no custom provider, no provider key in the environment it started with, and no shared Claude Code or Codex login) runs its agents on opencode with OpenCode Zen's free models, starting on `opencode/big-pickle`. Zen serves these to the opencode CLI signed out, with no account and no key, so no other harness can stand in. In that state:
+
+- A new project's default agents, and a new swarm's planner and worker, are made on `opencode/big-pickle`.
+- Skipping the desktop app's setup walkthrough moves agents still on Bento's untouched default (Claude Code on its default model) to it. Agents someone chose a tool or model for stay as they are.
+- A new session or chat in the desktop app starts on it.
+- When opencode is not on PATH, Bento downloads a pinned release (the one this was checked against) into `<data dir>/tools/bin`, which it adds to the end of its own PATH.
+
+Hosted Bento never does this: Zen's free allowance is per address, and a hosted server is one address for everybody. Free models rotate every few weeks and may keep prompts to improve the model; add a provider for anything you would not share.
+
 ## Personal account connections
 
 Connect your own Claude, ChatGPT, or OpenCode Go subscription under **Agents → Your personal subscriptions**. Setup is the same in local and hosted Bento. On hosted Bento, sign in with your own Bento user account before connecting. Each person connects separately; companies and teams must not share subscription logins.

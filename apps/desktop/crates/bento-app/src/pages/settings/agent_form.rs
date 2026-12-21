@@ -25,7 +25,7 @@ pub const TOOLS: [(&str, &str, &str, &str); 11] = [
         "opencode",
         "opencode",
         "anthropic/claude-sonnet-5",
-        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan. Prefix with ollama/ for a model Ollama serves.",
+        "provider/model. Prefix with openrouter/ to route through OpenRouter, or vercel/ to route through Vercel AI Gateway. Use openrouter/openrouter/auto to let OpenRouter pick per request. Prefix with opencode-go/ for a model on your OpenCode Go plan, or opencode/ for an OpenCode Zen free model, which needs no key. Prefix with ollama/ for a model Ollama serves.",
     ),
     (
         "pi",
@@ -66,7 +66,7 @@ pub(crate) fn provider_ids(cli: &str) -> &'static [&'static str] {
         "claude-code" => &["anthropic", "openrouter", "ollama"],
         "codex" => &["openai", "openrouter", "vercel"],
         "cursor" => &["anthropic", "openai", "google", "xai", "cursor"],
-        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
+        "opencode" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "opencode", "ollama"],
         "pi" => &["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go"],
         "pool" => &["poolside"],
         "dsh" => &["deepseek", "opencode-go", "ollama"],

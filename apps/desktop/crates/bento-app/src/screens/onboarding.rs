@@ -19,6 +19,9 @@ use crate::theme::{Tokens, label, Touch};
 /// Where the walkthrough can be brought back from, said whenever it is put away.
 pub const REENABLE_NOTE: &str = "You can bring this walkthrough back any time from Settings, Account.";
 
+/// Said when setup is put away with no provider, and agents move to the free models.
+pub const FREE_MODELS_NOTE: &str = "Agents run on OpenCode Zen's free models until you add a provider in Settings, Agents.";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Step {
     #[default]
@@ -131,7 +134,8 @@ pub struct Onboarding {
 pub enum Msg {
     Flag(Result<bool, String>),
     Facts { project: Option<String>, facts: Facts },
-    Closed(Result<(), String>),
+    /// True when agents were moved to the free models on the way out.
+    Closed(Result<bool, String>),
     Switched(Result<bool, String>),
 }
 
@@ -171,10 +175,14 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Closed(result) => {
             o.busy = false;
             match result {
-                Ok(()) => {
+                Ok(free) => {
                     o.flag = Some(false);
                     intro_played(s);
-                    s.toast(REENABLE_NOTE);
+                    if free {
+                        settings::load_free_models(s);
+                        settings::agents::reload_profiles(s);
+                    }
+                    s.toast(if free { format!("{FREE_MODELS_NOTE} {REENABLE_NOTE}") } else { REENABLE_NOTE.to_owned() });
                 }
                 Err(e) => s.toast(e),
             }
@@ -252,6 +260,7 @@ fn read(s: &mut State) {
     s.onboarding.read_for = s.project.clone();
     settings::load_keys(s);
     settings::load_subscriptions(s);
+    settings::load_free_models(s);
     let project = s.project.clone();
     s.conn.spawn(move |c| {
         let profiles: Option<Vec<AgentProfile>> = c.profiles().ok();
@@ -281,15 +290,15 @@ fn intro_played(s: &mut State) {
 }
 
 /// What Bento cannot run a card without and is known to be missing: a place
-/// for agents to work, and a provider key or subscription. A fact still being
-/// read is not counted.
+/// for agents to work, and a provider key or subscription unless the free
+/// models stand in for one. A fact still being read is not counted.
 pub fn missing(s: &State) -> Vec<&'static str> {
     let f = &s.onboarding.facts;
     let mut out = Vec::new();
     if s.projects.is_empty() || f.repos == Some(0) {
         out.push("a repository to work in");
     }
-    if has_key(s) == Some(false) && subscriptions(s) == Some(0) {
+    if has_key(s) == Some(false) && subscriptions(s) == Some(0) && settings::free_models(s).is_none() {
         out.push("a model provider key or a connected subscription to run on");
     }
     out
@@ -321,19 +330,22 @@ fn close(s: &mut State) {
     s.onboarding.busy = true;
     let completed = s.onboarding.closing_completed;
     let source = if s.onboarding.closing_from_intro { "intro" } else { "walkthrough" };
+    let use_free = settings::free_models(s).is_some() && has_provider(s) != Some(true);
     let done = entries(s).iter().filter(|e| e.done == Done::Yes).count();
     crate::telemetry::capture(
         "onboarding_closed",
         serde_json::json!({ "outcome": if completed { "completed" } else { "skipped" }, "source": source, "steps_done": done, "missing_essentials": missing(s).len() }),
     );
     if !s.conn.spawn(move |c| {
+        // A failed move leaves the agents as they were, which the walkthrough already warned about.
+        let free = use_free && c.use_free_models().is_ok();
         Msg::Closed(
             c.set_onboarding_decision(
                 false,
                 Some(if completed { "completed" } else { "skipped" }),
                 Some(source),
             )
-            .map(drop)
+            .map(|_| free)
             .map_err(data::err),
         )
     }) {
@@ -443,7 +455,11 @@ fn entries(s: &State) -> [Entry; 5] {
             step: Step::Providers,
             title: "Add a model provider",
             done: Done::known(has_provider(s)),
-            body: "Agents run on a model provider. Connect a subscription you already pay for (Claude, ChatGPT, or OpenCode Go), or save an API key for at least one provider: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on.",
+            body: if settings::free_models(s).is_some() {
+                "Agents run on a model provider. Connect a subscription you already pay for (Claude, ChatGPT, or OpenCode Go), or save an API key. Not ready to? Skip this step and agents run on OpenCode Zen's free models, with no account or key, until you add one."
+            } else {
+                "Agents run on a model provider. Connect a subscription you already pay for (Claude, ChatGPT, or OpenCode Go), or save an API key for at least one provider: Anthropic for Claude Code, OpenAI for Codex, or any other provider your agents' models run on."
+            },
             action: None,
             hint: Some("Keys are stored encrypted and never shown again. A subscription is yours alone: only runs you start use it. You can change both later under Agents."),
         },
@@ -803,6 +819,12 @@ pub const SCENES: &[Scene] = &[
         s.onboarding.step = Step::Providers;
         s.settings.agents.connections.accounts = settings::Load::Ready(Vec::new());
     }),
+    ("onboarding/providers-free", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Providers;
+        s.settings.agents.connections.accounts = settings::Load::Ready(Vec::new());
+        crate::fixtures::free_models(s);
+    }),
     ("onboarding/agents", |s| {
         with_project(s);
         s.onboarding.step = Step::Agents;
@@ -924,6 +946,20 @@ mod tests {
         s.onboarding.facts.subscriptions = Some(0);
         request_close(&mut s, false);
         assert!(s.onboarding.warning, "Skip asks before putting it away");
+    }
+
+    #[test]
+    fn the_free_models_stand_in_for_a_provider() {
+        let mut s = board();
+        s.onboarding.facts = facts();
+        s.settings.agents.secrets = settings::Load::Ready(Vec::new());
+        s.settings.free_models = Some(bento_client::FreeModels { active: true, cli: "opencode".into(), model: "opencode/big-pickle".into() });
+        assert!(missing(&s).is_empty(), "nothing is missing while the free models can run");
+        assert_eq!(has_provider(&s), Some(false), "the provider step is still not done");
+        request_close(&mut s, false);
+        assert!(!s.onboarding.warning, "Skip puts it away without asking");
+        s.settings.free_models = Some(bento_client::FreeModels { active: false, cli: "opencode".into(), model: "opencode/big-pickle".into() });
+        assert_eq!(missing(&s), ["a model provider key or a connected subscription to run on"]);
     }
 
     #[test]

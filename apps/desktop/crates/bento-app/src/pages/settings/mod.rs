@@ -136,6 +136,8 @@ pub struct PageState {
     pub rail_live: bool,
     /// The notice that `/agent-<name>` moves a conversation is not shown.
     pub agent_switch_quiet: bool,
+    /// Whether agents fall back to OpenCode Zen's free models, as the server last said.
+    pub free_models: Option<bento_client::FreeModels>,
     pub agents: agents::Agents,
     pub projects: projects::Projects,
     pub local: local::Local,
@@ -155,6 +157,7 @@ pub enum Msg {
     Cards { project: String, result: Result<usize, String> },
     Health(Result<Health, String>),
     Flags(bool),
+    FreeModels(Result<bento_client::FreeModels, String>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
     Renamed(Result<(), String>),
@@ -181,7 +184,11 @@ pub enum Msg {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Secrets(r) => s.settings.agents.secrets = r.into(),
+        // Keys and subscriptions decide the free fallback, so it is asked again with them.
+        Msg::Secrets(r) => {
+            s.settings.agents.secrets = r.into();
+            load_free_models(s);
+        }
         Msg::Profiles(r) => s.settings.agents.profiles = r.into(),
         Msg::Projects(r) => projects::listed(s, r),
         Msg::Pipeline { project, result } => {
@@ -196,6 +203,9 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Health(r) => s.settings.local.health = r.into(),
         Msg::Flags(beta) => s.settings.beta = beta,
+        // A failed read keeps what was known: an older server has no answer, and none is no fallback.
+        Msg::FreeModels(Ok(free)) => s.settings.free_models = Some(free),
+        Msg::FreeModels(Err(_)) => {}
         Msg::Saved { name, result } => agents::saved(s, name, result),
         Msg::Acted { reload, result } => {
             s.settings.busy = false;
@@ -261,7 +271,10 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::ProfileSaved(result) => agent_form::saved(s, result),
         Msg::Machine(m) => s.settings.agents.connections.machine = m,
-        Msg::Accounts(r) => s.settings.agents.connections.accounts = r.into(),
+        Msg::Accounts(r) => {
+            s.settings.agents.connections.accounts = r.into();
+            load_free_models(s);
+        }
         Msg::AccountActed(result) => connections::acted(s, result),
         Msg::LoginStarted { provider, result } => connections::started(s, provider, result),
         Msg::LoginEnded { id, result } => connections::ended(s, id, result),
@@ -301,6 +314,16 @@ pub const PROVIDER_API_KEYS: [&str; agents::PROVIDERS.len()] = {
     }
     keys
 };
+
+/// Asks whether agents run on OpenCode Zen's free models because nothing else is set up.
+pub fn load_free_models(s: &mut State) {
+    s.conn.spawn(|c| Msg::FreeModels(c.free_models().map_err(data::err)));
+}
+
+/// The free tool and model, while nothing else is set up to run on.
+pub fn free_models(s: &State) -> Option<&bento_client::FreeModels> {
+    s.settings.free_models.as_ref().filter(|f| f.active)
+}
 
 pub fn load_keys(s: &mut State) {
     agents::load_secrets(s);
