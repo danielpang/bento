@@ -237,6 +237,16 @@ pub fn appearance_glass(s: &mut State) {
     crate::backdrop::fixtures::glass(s);
 }
 
+pub fn appearance_icon(s: &mut State) {
+    appearance(s);
+    crate::app_icon::fixtures::chosen(s, "midnight");
+}
+
+pub fn appearance_icon_light(s: &mut State) {
+    appearance_light(s);
+    crate::app_icon::fixtures::chosen(s, "cobalt");
+}
+
 pub fn appearance_picture(s: &mut State) {
     appearance(s);
     crate::backdrop::fixtures::picture(s);

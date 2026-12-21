@@ -2,6 +2,7 @@
 
 pub(crate) mod agent_form;
 pub(crate) mod agents;
+mod app_icon;
 mod background;
 mod config;
 mod connections;
@@ -435,6 +436,7 @@ fn rail_live_file() -> std::path::PathBuf {
 
 pub fn load_appearance(s: &mut State) {
     crate::backdrop::load(s);
+    crate::app_icon::load(s);
     s.settings.rail_live = rail_live_file().exists();
     crate::agent_command::load_quiet(s);
     s.settings.mode = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
@@ -728,14 +730,16 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         Some(e) => page.child(theme_editor::view(s, e, t, k)),
         None => page,
     };
-    page.child(
+    let page = page
+        .child(
             panel("appearance-theme", t)
                 .child(title_row("Theme", Some(modes), t))
                 .child(note("Ports of popular open source editor themes, each with a light and a dark variant, or one of your own. System follows your Mac.", t))
                 .child(grid),
         )
-        .child(background::view(s, t, k))
-        .child(rail)
+        .child(background::view(s, t, k));
+    let page = if crate::app_icon::supported() { page.child(app_icon::view(s, t, k)) } else { page };
+    page.child(rail)
 }
 
 /// A theme card's height: its preview, swatches and name.
@@ -841,6 +845,8 @@ const SCENES: &[Scene] = &[
     ("settings/appearance-light", fixtures::appearance_light),
     ("settings/appearance-glass", fixtures::appearance_glass),
     ("settings/appearance-picture", fixtures::appearance_picture),
+    ("settings/appearance-icon", fixtures::appearance_icon),
+    ("settings/appearance-icon-light", fixtures::appearance_icon_light),
     ("settings/appearance-custom", fixtures::appearance_custom),
     ("settings/appearance-editor", fixtures::appearance_editor),
     ("settings/appearance-editor-new", fixtures::appearance_editor_new),

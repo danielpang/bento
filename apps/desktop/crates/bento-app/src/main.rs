@@ -3,6 +3,7 @@
 
 mod data;
 mod agent_command;
+mod app_icon;
 mod agent_marks;
 mod attach;
 mod clock;
