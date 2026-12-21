@@ -34,36 +34,33 @@ pub struct Art {
     photo: &'static str,
     /// Its page on unsplash.com, after `/illustrations/` or `/photos/`.
     pub page: &'static str,
-    /// A photo is fetched this many pixels wide and drawn with nearest filtering, which turns
-    /// it into pixel art. PNG, because JPEG's blocks would show at that scale.
-    pixels: Option<u32>,
     /// The picture and its thumbnail, for one built into the app.
     pub bundled: Option<(&'static [u8], &'static [u8])>,
 }
 
 const fn bento(id: &'static str, name: &'static str, picture: &'static [u8], thumb: &'static [u8]) -> Art {
-    Art { id, name, photo: "", page: "", pixels: None, bundled: Some((picture, thumb)) }
+    Art { id, name, photo: "", page: "", bundled: Some((picture, thumb)) }
 }
 
 pub const ART: &[Art] = &[
     bento("bento-light", "Bento light", include_bytes!("../assets/backgrounds/bento-light.jpg"), include_bytes!("../assets/backgrounds/bento-light-thumb.jpg")),
     bento("bento-dark", "Bento dark", include_bytes!("../assets/backgrounds/bento-dark.jpg"), include_bytes!("../assets/backgrounds/bento-dark-thumb.jpg")),
-    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM", pixels: None, bundled: None },
-    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", pixels: None, bundled: None },
-    Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", pixels: None, bundled: None },
-    Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", pixels: None, bundled: None },
-    Art { id: "marble", name: "Marble", photo: "photo-1797440701761-0cd2e578b601", page: "photos/swirling-blue-and-purple-abstract-pattern-0XpgMf6BXwI", pixels: None, bundled: None },
-    Art { id: "deep-sea", name: "Deep sea", photo: "photo-1640697687394-d02650d7ecc6", page: "photos/a-blue-and-black-abstract-painting-cMcIlCyA1Bw", pixels: None, bundled: None },
-    Art { id: "lava", name: "Lava", photo: "photo-1553949345-eb786bb3f7ba", page: "photos/blue-and-orange-abstract-painting-yn97LNy0bao", pixels: None, bundled: None },
-    Art { id: "seafoam", name: "Seafoam", photo: "photo-1596468138838-0f34c2d0773b", page: "photos/blue-and-white-abstract-painting-wtljKRoxsZE", pixels: None, bundled: None },
-    Art { id: "canyon", name: "Canyon", photo: "photo-1643048529646-0b457e105e37", page: "photos/a-close-up-of-an-abstract-painting-with-blue-red-and-yellow-colors-vuQpEYEP11M", pixels: None, bundled: None },
-    Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", pixels: Some(360), bundled: None },
-    Art { id: "harbour-dusk", name: "Harbour dusk", photo: "photo-1789024254860-0896a9b189a2", page: "photos/hong-kong-skyline-at-night-rvlur_Z0JP4", pixels: Some(360), bundled: None },
-    Art { id: "harbour-lights", name: "Harbour lights", photo: "photo-1750700206243-52c6e2e87632", page: "photos/nighttime-skyline-of-hong-kong-lit-up-cZ2PwQJ8Fpw", pixels: Some(360), bundled: None },
-    Art { id: "kowloon", name: "Kowloon", photo: "photo-1620002741994-40bee45a74a7", page: "photos/aerial-view-of-city-buildings-during-night-time-E4ZSF_ohe-E", pixels: Some(360), bundled: None },
-    Art { id: "tokyo-tower", name: "Tokyo tower", photo: "photo-1544768784-2d876c85ff15", page: "photos/city-during-nighttime-plX7xeNb3Yo", pixels: Some(360), bundled: None },
-    Art { id: "blue-hour", name: "Blue hour", photo: "photo-1660292318896-0c684c801e3f", page: "photos/a-city-at-night-BpuF14DFbYs", pixels: Some(360), bundled: None },
-    Art { id: "river-city", name: "River city", photo: "photo-1578592325919-ca966e981cb5", page: "photos/aerial-view-photography-of-city-truHgj5kdDA", pixels: Some(360), bundled: None },
+    Art { id: "clouds", name: "Clouds", photo: "vector-1763449576708-00622c19a854", page: "illustrations/pink-pixel-art-clouds-on-grid-oT639KoYTKM", bundled: None },
+    Art { id: "waves", name: "Waves", photo: "vector-1753790541118-9636eafd17ce", page: "illustrations/repeating-pattern-of-blue-pixelated-waves-9km4MLt9xZM", bundled: None },
+    Art { id: "lilac", name: "Lilac", photo: "vector-1794126777853-a617f9649325", page: "illustrations/pixel-art-purple-abstract-pattern-Cr6cNrxFnKE", bundled: None },
+    Art { id: "dunes", name: "Dunes", photo: "vector-1794126616555-03aa74f7e0fa", page: "illustrations/abstract-pixel-art-pattern-kndNHImJ0AY", bundled: None },
+    Art { id: "marble", name: "Marble", photo: "photo-1797440701761-0cd2e578b601", page: "photos/swirling-blue-and-purple-abstract-pattern-0XpgMf6BXwI", bundled: None },
+    Art { id: "deep-sea", name: "Deep sea", photo: "photo-1640697687394-d02650d7ecc6", page: "photos/a-blue-and-black-abstract-painting-cMcIlCyA1Bw", bundled: None },
+    Art { id: "lava", name: "Lava", photo: "photo-1553949345-eb786bb3f7ba", page: "photos/blue-and-orange-abstract-painting-yn97LNy0bao", bundled: None },
+    Art { id: "seafoam", name: "Seafoam", photo: "photo-1596468138838-0f34c2d0773b", page: "photos/blue-and-white-abstract-painting-wtljKRoxsZE", bundled: None },
+    Art { id: "canyon", name: "Canyon", photo: "photo-1643048529646-0b457e105e37", page: "photos/a-close-up-of-an-abstract-painting-with-blue-red-and-yellow-colors-vuQpEYEP11M", bundled: None },
+    Art { id: "night-city", name: "Night city", photo: "flagged/photo-1577912504896-abc46b500434", page: "photos/aerial-photography-of-city-at-night-M94UCAMycqA", bundled: None },
+    Art { id: "harbour-dusk", name: "Harbour dusk", photo: "photo-1789024254860-0896a9b189a2", page: "photos/hong-kong-skyline-at-night-rvlur_Z0JP4", bundled: None },
+    Art { id: "harbour-lights", name: "Harbour lights", photo: "photo-1750700206243-52c6e2e87632", page: "photos/nighttime-skyline-of-hong-kong-lit-up-cZ2PwQJ8Fpw", bundled: None },
+    Art { id: "kowloon", name: "Kowloon", photo: "photo-1620002741994-40bee45a74a7", page: "photos/aerial-view-of-city-buildings-during-night-time-E4ZSF_ohe-E", bundled: None },
+    Art { id: "tokyo-tower", name: "Tokyo tower", photo: "photo-1544768784-2d876c85ff15", page: "photos/city-during-nighttime-plX7xeNb3Yo", bundled: None },
+    Art { id: "blue-hour", name: "Blue hour", photo: "photo-1660292318896-0c684c801e3f", page: "photos/a-city-at-night-BpuF14DFbYs", bundled: None },
+    Art { id: "river-city", name: "River city", photo: "photo-1578592325919-ca966e981cb5", page: "photos/aerial-view-photography-of-city-truHgj5kdDA", bundled: None },
 ];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -219,8 +216,7 @@ pub enum Msg {
 
 /// Where a picture or its thumbnail is kept once downloaded.
 pub fn art_file(art: &Art, thumb: bool) -> PathBuf {
-    let ext = if art.pixels.is_some() { "png" } else { "jpg" };
-    folder().join(if thumb { format!("{}-thumb.{ext}", art.id) } else { format!("{}.{ext}", art.id) })
+    folder().join(if thumb { format!("{}-thumb.jpg", art.id) } else { format!("{}.jpg", art.id) })
 }
 
 fn folder() -> PathBuf {
@@ -241,13 +237,8 @@ fn settings_file() -> PathBuf {
 }
 
 fn url(art: &Art, thumb: bool) -> String {
-    match art.pixels {
-        Some(width) => format!("https://images.unsplash.com/{}?w={width}&fm=png", art.photo),
-        None => {
-            let width = if thumb { 480 } else { 2560 };
-            format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
-        }
-    }
+    let width = if thumb { 480 } else { 2560 };
+    format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
 }
 
 pub fn find(id: &str) -> Option<&'static Art> {
@@ -637,7 +628,7 @@ pub fn layer(s: &State, under: Color, t: &Tokens) -> Option<El> {
         Kind::Glass => Some(base.system_material_with(SystemMaterial::Glass, MaterialParams::new()).child(tint)),
         Kind::Image => {
             // Until the picture is decoded the window keeps its own color.
-            let picture = b.image(&b.picture_file()).map(|img| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(img.pixels(), SurfaceFit::Fill).image_filter(filter(img)));
+            let picture = b.image(&b.picture_file()).map(|img| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(img.pixels(), SurfaceFit::Fill).image_filter(ImageFilter::Linear));
             let base = base.fill(if picture.is_some() { Color::TRANSPARENT } else { t.bg });
             Some(base.children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
@@ -770,13 +761,5 @@ mod tests {
         assert_eq!(read_imports(&json!({"unsplash": ID}))[0].name, UNSPLASH_NAME);
         let v = json!({"file": "/photos/old picture.jpg"});
         assert_eq!(read_local_pictures(&v), [LocalPicture { path: "/photos/old picture.jpg".into(), name: "old picture".into() }]);
-    }
-}
-
-/// Small pictures are pixel art drawn at its own size, so they scale up as crisp squares.
-fn filter(img: &rune::Image) -> ImageFilter {
-    match img.size() {
-        Some([w, _]) if w < 800 => ImageFilter::Nearest,
-        _ => ImageFilter::Linear,
     }
 }
