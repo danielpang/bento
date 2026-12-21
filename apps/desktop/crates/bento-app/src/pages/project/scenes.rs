@@ -210,6 +210,11 @@ pub const SCENES: &[Scene] = &[
             *text = LONG_PROMPT.into();
         }
     }),
+    ("project/thread-wide-small-window", |s| {
+        detailed_thread(s);
+        s.window_w = 1240.0;
+        s.chat.side.thread.set_width(super::view::SIDE_MAX);
+    }),
     ("project/thread-wide", |s| {
         detailed_thread(s);
         s.chat.side.thread.set_width(620.0);

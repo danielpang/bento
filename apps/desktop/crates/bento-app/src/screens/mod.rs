@@ -153,6 +153,11 @@ fn update_details(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
     toast
 }
 
+/// The narrowest the page beside a side pane is drawn, so a chat's header and composer keep their line.
+const MAIN_MIN: f32 = 420.0;
+/// The frame's inset and the gaps between its panes.
+const FRAME_GAPS: f32 = 32.0;
+
 fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     // The New card chat takes the board's place until the card is added or the chat closed.
     let composing = s.screen == Screen::Board && s.project.is_some() && s.new_card.is_some();
@@ -225,6 +230,14 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         // sets the width kept for a wider window.
         if s.narrow() {
             pane.set_width(pane.min_width());
+        }
+        // The page beside the pane keeps room to read; the pane gives way first, down to its narrowest.
+        if s.window_w > 0.0 {
+            let sidebar = if open { s.sidebar.width() } else { sidebar::RAIL };
+            let room = s.window_w - sidebar - MAIN_MIN - FRAME_GAPS;
+            if pane.width() > room {
+                pane.set_width(room.max(pane.min_width()));
+            }
         }
         split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
     }

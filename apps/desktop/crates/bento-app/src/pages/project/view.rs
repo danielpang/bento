@@ -200,7 +200,7 @@ fn chat_switcher(s: &State, chat: &ProjectChat, title: String, t: &Tokens, k: &K
         menu = menu.item(item);
     }
     let new = icons::button(&icons::NEW_CHAT, "New workstream").on_press(super::new_chat).build(k).key("chat-new");
-    let mut head = row().key("chat-title").shrink().min_w(0.0).gap(4.0).center_y().child(menu.build(k, layer));
+    let mut head = row().key("chat-title").shrink().min_w(0.0).gap(4.0).center_y().child(menu.build(k, layer).shrink().min_w(0.0));
     if !p.new_chat {
         head = head.child(new);
     }
