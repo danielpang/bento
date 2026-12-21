@@ -83,7 +83,7 @@ fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
         let on = b.picture == Picture::Art(art.id);
         let id = art.id;
         let card = card(s, &format!("background-art-{id}"), art.name, Thumbnail::File(&backdrop::art_file(art, true)), on, t, k)
-            .help(format!("{} on Unsplash (unsplash.com/{})", art.name, art.page))
+            .help(if art.bundled.is_some() { art.name.to_owned() } else { format!("{} on Unsplash (unsplash.com/{})", art.name, art.page) })
             .on_mount(move |s: &mut State, tx: &mut Tx| {
                 s.enter_window(tx);
                 if let Some(art) = backdrop::find(id) {
