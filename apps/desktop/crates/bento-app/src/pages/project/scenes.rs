@@ -115,7 +115,6 @@ fn workstreams(s: &mut State) {
 
 fn base(s: &mut State, started: bool) {
     crate::fixtures::board(s);
-    s.settings.beta = true;
     s.screen = Screen::Project;
     s.chat.project = s.project.clone();
     s.chat.page.project = s.project.clone();
@@ -384,7 +383,7 @@ pub const SCENES: &[Scene] = &[
         s.chat.asked.run = Some("run-t1".into());
         s.chat.asked.list = vec![crate::screens::card::questions::Asked::new(q)];
     }),
-    ("project/beta-off", |s| {
+    ("project/older-server", |s| {
         base(s, false);
         s.chat.hidden = true;
     }),

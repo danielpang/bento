@@ -857,8 +857,9 @@ every run after the first.
 
 ## A project's coordinator is a card of its own kind, and its tools are shell commands
 
-Projects mode (beta) gives a project long conversations (chats) with
-coordinator agents that hand work to threads. Nothing about it is a new
+Projects mode gives every signed in user long conversations in a project
+(chats, which the Mac app calls workstreams) with coordinator agents that
+hand work to threads. Nothing about it is a new
 kind of run. Each chat's coordinator is a session card with
 `features.kind = 'coordinator'`, and its runs are ordinary `role:
 "stage"` runs, so the live session, the hold, resume, steering, Stop

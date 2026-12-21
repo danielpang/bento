@@ -13,7 +13,6 @@ use crate::screens::parts::section;
 use crate::state::{Screen, State};
 use crate::theme::{Tokens, label, Touch};
 
-/// Workstreams are listed only with beta features on (`shown`).
 pub const NAV: [(Screen, &str, &Icon); 6] = [
     (Screen::Project, "Workstreams", &icons::PROJECT),
     (Screen::Board, "Board", &icons::BOARD),
@@ -32,10 +31,6 @@ fn go(s: &mut State, screen: Screen) {
         Screen::Project => pages::project::workstreams::open(s),
         _ => pages::show(s, screen),
     }
-}
-
-fn shown(s: &State, screen: Screen) -> bool {
-    screen != Screen::Project || s.settings.beta
 }
 
 pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
@@ -69,7 +64,7 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
             );
         }
     }
-    for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
+    for (screen, name, glyph) in NAV {
         sb = sb.header(
             SidebarRow::new(name)
                 .icon(glyph)
@@ -134,7 +129,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
             .key("rail-show")
             .mb(10.0),
     );
-    for (screen, name, glyph) in NAV.into_iter().filter(|n| shown(s, n.0)) {
+    for (screen, name, glyph) in NAV {
         r = r.child(rail_item(glyph, name, s.screen == screen, t, move |s| go(s, screen)).key(format!("rail-{name}")));
     }
     let (running, waiting) = if s.settings.rail_live { live_cards(s) } else { (Vec::new(), Vec::new()) };

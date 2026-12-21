@@ -62,7 +62,6 @@ before(async () => {
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
     BENTO_LIVE_IDLE_SEC: "0",
-    BENTO_BETA_FEATURES: "true",
   } as NodeJS.ProcessEnv);
   const pool = createPool(testUrl);
   const db = createDb(pool);
@@ -734,15 +733,14 @@ test("the commands serve no run in a project whose chat has not started", { time
   assert.equal(cards.length, 1, "a session cannot start a thread");
 });
 
-test("the chat is hidden without beta features", async () => {
-  const projectId = await project("Hidden");
-  ctx.env.BENTO_BETA_FEATURES = false;
-  try {
-    assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 404);
-    assert.equal((await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" })).status, 404);
-  } finally {
-    ctx.env.BENTO_BETA_FEATURES = true;
-  }
+test("the chat is open without beta features", async () => {
+  const projectId = await project("Open");
+  assert.ok(!ctx.env.BENTO_BETA_FEATURES);
+  assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 200);
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" });
+  assert.equal(started.status, 201, await started.clone().text());
+  await runEnded(((await started.json()) as { run: { id: string } }).run.id);
 });
 
 test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {

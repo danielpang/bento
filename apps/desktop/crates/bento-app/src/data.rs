@@ -375,7 +375,6 @@ fn connected(s: &mut State, url: &str) {
                 });
             }
             crate::pages::settings::load_free_models(s);
-            // The sidebar lists the Project page only with beta features on.
             s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
         }
         Err(e) => s.phase = Phase::Failed(err(e)),
@@ -596,9 +595,7 @@ fn apply(s: &mut State, m: Msg) {
                     s.chat.listing = false;
                     select_project(s, &p.id);
                     // A new project starts at its brief.
-                    if s.settings.beta {
-                        crate::pages::show(s, Screen::Project);
-                    }
+                    crate::pages::show(s, Screen::Project);
                 }
                 Err(e) if !asked => s.toast(e),
                 Err(_) => {}
