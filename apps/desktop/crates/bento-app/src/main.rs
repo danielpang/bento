@@ -334,6 +334,13 @@ fn new_card(s: &mut State, _: &mut Tx) {
     }
 }
 
+fn new_project(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    if s.phase == Phase::Ready {
+        screens::new_project::open(s);
+    }
+}
+
 fn send_feedback(s: &mut State, _: &mut Tx) {
     s.enter(s.focused);
     if s.phase == Phase::Ready {
@@ -352,6 +359,7 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         MenuItem::new("New Window", new_window).menu("File").key_equivalent(chord(shortcuts::NEW_WINDOW)),
         MenuItem::new("New Window", new_window).id("dock-new-window").dock(),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
+        MenuItem::new("New Project…", new_project).menu("File"),
         MenuItem::new("Send Feedback…", send_feedback).menu("Help"),
     ];
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
@@ -404,6 +412,7 @@ fn main() {
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())
             .chain(screens::feedback::SCENES.iter().copied())
+            .chain(screens::new_project::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
         ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, window_view)

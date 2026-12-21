@@ -76,11 +76,18 @@ pub struct NewProject {
     pub local_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
+    /// The server makes a new, empty repository for the project.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub new_repository: bool,
 }
 
 impl NewProject {
     pub fn local(name: impl Into<String>, path: impl Into<String>) -> Self {
-        Self { name: name.into(), local_path: Some(path.into()), default_branch: None }
+        Self { name: name.into(), local_path: Some(path.into()), ..Self::default() }
+    }
+
+    pub fn empty(name: impl Into<String>) -> Self {
+        Self { name: name.into(), new_repository: true, ..Self::default() }
     }
 }
 
@@ -881,6 +888,8 @@ mod tests {
     fn new_project_serializes_camel_case_and_skips_absent_fields() {
         let body = serde_json::to_string(&NewProject::local("App", "/tmp/app")).unwrap();
         assert_eq!(body, r#"{"name":"App","localPath":"/tmp/app"}"#);
+        let body = serde_json::to_string(&NewProject::empty("App")).unwrap();
+        assert_eq!(body, r#"{"name":"App","newRepository":true}"#);
         let body = serde_json::to_string(&NewFeature::new("p", "T").description("d")).unwrap();
         assert_eq!(body, r#"{"projectId":"p","title":"T","description":"d"}"#);
     }

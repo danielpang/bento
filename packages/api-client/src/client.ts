@@ -650,9 +650,13 @@ export class BentoClient {
     return this.request<Project[]>("/api/projects");
   }
 
-  /** Give `localPath` (one repository) or `repositories` (several), not both. */
+  /**
+   * Give `localPath` (one repository), `repositories` (several), or
+   * `newRepository` (a local server makes an empty one), at most one.
+   */
   createProject(input: {
     name: string;
+    newRepository?: boolean;
     localPath?: string;
     defaultBranch?: string;
     repositories?: {

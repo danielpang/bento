@@ -202,6 +202,8 @@ pub struct Desk {
     pub review: crate::screens::drawer::Review,
     /// The Send feedback dialog, while it is open.
     pub feedback: Option<crate::screens::feedback::Form>,
+    /// The New project dialog, while it is open.
+    pub new_project: Option<crate::screens::new_project::Form>,
 }
 
 impl Desk {
@@ -238,6 +240,7 @@ impl Desk {
             card: Default::default(),
             review: Default::default(),
             feedback: None,
+            new_project: None,
         }
     }
 

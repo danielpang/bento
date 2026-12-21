@@ -38,6 +38,7 @@ import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driv
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
+import { NEW_REPOSITORY_BRANCH, createProjectRepository } from "../orchestrator/project-workspace.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { NOT_COORDINATOR, bareProfileFor } from "../orchestrator/project-chat.js";
@@ -134,13 +135,15 @@ const completionWindows: Record<
 
 /**
  * Repositories are optional at creation: the person naming a project is often
- * not the one who can connect the GitHub App.
+ * not the one who can connect the GitHub App. `newRepository` asks a local
+ * server for a new, empty one instead, for work that starts from nothing.
  */
 const createProject = z.object({
   name: projectName,
   localPath: z.string().min(1).optional(),
   defaultBranch: branchName.optional(),
   repositories: z.array(repositoryInput).max(20).optional(),
+  newRepository: z.boolean().optional(),
 });
 
 /**
@@ -233,6 +236,7 @@ type ResolvedRepository = Omit<RepositoryInput, "localPath" | "githubRepoId" | "
 type RepositoryResolution = { ok: true; repo: ResolvedRepository } | { ok: false; error: string };
 
 const UNAVAILABLE = "repository is not available to this organization";
+const NEW_REPOSITORY_UNAVAILABLE = "Only Bento on your own machine can start a project with a new repository. Choose a repository instead.";
 
 async function resolveRepositoryInput(
   ctx: AppContext,
@@ -364,6 +368,26 @@ export function projectRoutes(ctx: AppContext) {
       // on a hosted deployment is a clone driver, which cannot mount a path.
       // The add-repository route refuses the same input.
       const newProjectDriver = candidateDrivers(ctx.drivers, "auto").driver;
+      if (body.newRepository) {
+        if (requestedInputs.length > 0) {
+          return c.json({ error: "choose a repository or ask for a new one, not both" }, 400);
+        }
+        // A clone driver has nowhere to put a folder on this machine.
+        if (ctx.env.BENTO_MODE !== "local" || newProjectDriver.workspace === "clone") {
+          return c.json({ error: NEW_REPOSITORY_UNAVAILABLE }, 400);
+        }
+        try {
+          requestedInputs.push({
+            localPath: await createProjectRepository(ctx.env.BENTO_DATA_DIR, body.name),
+            defaultBranch: NEW_REPOSITORY_BRANCH,
+            setupCommand: null,
+            testCommand: null,
+          });
+        } catch (err) {
+          console.error("could not create a repository for a new project:", err);
+          return c.json({ error: "Bento could not create a folder for this project. Check that git is installed." }, 500);
+        }
+      }
       const repoInputs = [];
       for (const requested of requestedInputs) {
         const resolved = await resolveRepositoryInput(

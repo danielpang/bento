@@ -214,7 +214,7 @@ fn list(s: &State, t: &Tokens, k: &Kit) -> El {
     let new = icons::button(&icons::PLUS, "New project")
         .variant(IconButtonVariant::Neutral)
         .disabled(busy || s.creating_project)
-        .on_press(|_: &mut State, tx: &mut Tx| data::choose_folder(tx))
+        .on_press(|s: &mut State, _: &mut Tx| crate::screens::new_project::open(s))
         .build(k)
         .key("project-new-button");
     let mut out = panel("projects-list", t).child(title_row("Your projects", Some(new), t));

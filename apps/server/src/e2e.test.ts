@@ -538,6 +538,51 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.equal(refused.status, 400);
 });
 
+test("a project started with a new repository runs an agent in it", { timeout: 90_000 }, async () => {
+  const both = await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Both", localPath: repoDir, newRepository: true }),
+  });
+  assert.equal(both.status, 400, "a chosen repository and a new one are refused together");
+
+  const res = await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Fresh Start", newRepository: true }),
+  });
+  assert.equal(res.status, 201, await res.clone().text());
+  const project = (await res.json()) as { id: string; localPath: string; defaultBranch: string };
+  assert.equal(project.defaultBranch, "main");
+  assert.equal(path.dirname(project.localPath), path.join(ctx.env.BENTO_DATA_DIR, "repositories"));
+  assert.equal(path.basename(project.localPath), "fresh-start");
+  const [repo] = await json<{ localPath: string; repoUrl: string | null }[]>(
+    await app.request(`/api/projects/${project.id}/repositories`),
+  );
+  assert.equal(repo?.localPath, project.localPath);
+  assert.equal(repo?.repoUrl, null);
+  assert.deepEqual(await readdir(project.localPath), [".git"], "the folder starts empty");
+
+  const again = await json<{ localPath: string }>(await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Fresh Start", newRepository: true }),
+  }));
+  assert.equal(path.basename(again.localPath), "fresh-start-2", "a second project of the same name gets its own folder");
+
+  const started = await app.request(`/api/projects/${project.id}/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cli: "fake", model: "fake-session-1", prompt: "Start a new app here" }),
+  });
+  assert.equal(started.status, 201, await started.clone().text());
+  const { featureId, run: firstRun } = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await waitForRun(firstRun.id), "succeeded");
+  const [card] = await ctx.db.select().from(features).where(eq(features.id, featureId));
+  const { stdout } = await run("git", ["-C", project.localPath, "rev-list", "--count", `main..${card!.branchName}`]);
+  assert.ok(Number(stdout.trim()) >= 1, "the agent's commit is on the session's branch");
+});
+
 test("files sent with a session's first message reach its workspace and its prompt", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Session first message files");
   const res = await app.request(`/api/projects/${project.id}/sessions`, {
