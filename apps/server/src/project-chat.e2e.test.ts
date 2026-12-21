@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { agentProfiles, agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
 import { LocalProcessDriver, WorktreeManager, type SandboxHandle } from "@bento/sandbox";
 import PgBoss from "pg-boss";
@@ -178,6 +178,13 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
   assert.ok(threadRun);
   assert.equal(await runEnded(threadRun.id), "succeeded");
+  // The agent gets the brief and the rules, and the thread opens with what the person asked.
+  assert.match(threadRun.prompt, /Do the fake work[\s\S]*handed to you by the project's coordinator/);
+  const opening = await ctx.db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .where(and(eq(runEvents.runId, threadRun.id), eq(runEvents.type, "message"), sql`${runEvents.payload}->>'role' = 'user'`));
+  assert.deepEqual(opening.map((e) => (e.payload as { text: string }).text), ["Please SPAWN_THREAD for the fake work"]);
 
   // Its ending is reported to the coordinator as a message no person wrote, which starts the coordinator again.
   const report = await until("the report", async () => {

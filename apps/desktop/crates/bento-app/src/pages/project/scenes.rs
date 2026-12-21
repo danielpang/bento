@@ -183,6 +183,8 @@ fn open_thread(s: &mut State) {
 
 const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/danielpang/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
 
+const LONG_PROMPT: &str = "Make workstreams generally available. Run the typecheck, the touched server tests alone (DATABASE_URL=postgres://postgres:postgres@localhost:5439/app), and build/test for apps/desktop. Run the desktop app against a local server with beta off to confirm if you can, and say exactly what you verified. Open a pull request.";
+
 /// A thread with a long brief and a link in its transcript.
 fn detailed_thread(s: &mut State) {
     base(s, true);
@@ -200,6 +202,18 @@ pub const SCENES: &[Scene] = &[
     ("project/thread-details-open", |s| {
         detailed_thread(s);
         s.card.description_open = Some("t2".into());
+    }),
+    ("project/thread-long-prompt", |s| {
+        detailed_thread(s);
+        s.chat.side.thread.set_width(super::view::THREAD_MIN);
+        if let Some(crate::model::Entry::User(text, _)) = s.transcript.blocks.first_mut().and_then(|b| b.entries.first_mut()) {
+            *text = LONG_PROMPT.into();
+        }
+    }),
+    ("project/thread-wide-small-window", |s| {
+        detailed_thread(s);
+        s.window_w = 1240.0;
+        s.chat.side.thread.set_width(super::view::SIDE_MAX);
     }),
     ("project/thread-wide", |s| {
         detailed_thread(s);

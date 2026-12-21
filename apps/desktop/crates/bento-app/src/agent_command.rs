@@ -271,12 +271,14 @@ pub fn line(p: &AgentProfile, what: &'static str, t: &Tokens) -> El {
     };
     row()
         .key("agent-command-line")
+        .shrink()
+        .min_w(0.0)
         .gap(6.0)
         .center_y()
         .child(label(what, 11.5, 400.0, t.faint))
         .child(mark)
         .child(label(p.name.clone(), 11.5, 600.0, t.text))
-        .child(label(format!("{} · {}", harness_name(&p.cli), p.model), 11.5, 400.0, t.faint).truncate())
+        .child(label(format!("{} · {}", harness_name(&p.cli), p.model), 11.5, 400.0, t.faint).truncate().shrink().min_w(0.0))
 }
 
 /// Above the composer when the named agent runs on another harness or model:

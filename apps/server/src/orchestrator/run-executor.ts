@@ -349,7 +349,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     appendRunEvent(ctx, runId, { type: "message", role: "system", text, ...(options?.step ? { progress: true } : {}) });
   // Only a prompt the user typed opens the transcript; generated prompts stay
   // out.
-  if (run.prompt && run.role === "stage") await sayAsUser(run.prompt);
+  if (run.prompt && run.role === "stage") await sayAsUser(run.shownPrompt ?? run.prompt);
   if (run.role === "rebase") {
     await saySystem(
       "Resolving merge conflicts: the agent rebases the branch onto the latest base branch, and the server force pushes it with lease protection when the run finishes.",
@@ -1272,6 +1272,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           stageId: runRow.stageId,
           agentProfileId: runRow.agentProfileId,
           prompt: runRow.prompt,
+          shownPrompt: runRow.shownPrompt,
           executor: runRow.executor,
           startedBy: runRow.startedBy,
           personalAccountId: runRow.personalAccountId,

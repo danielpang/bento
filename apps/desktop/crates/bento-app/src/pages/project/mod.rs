@@ -111,8 +111,8 @@ pub struct SidePanes {
 
 impl Default for SidePanes {
     fn default() -> Self {
-        let pane = |w| rune_kit::PaneState::new(w).range(view::SIDE_MIN, view::SIDE_MAX);
-        SidePanes { list: pane(view::SIDE_W), thread: pane(view::THREAD_W) }
+        let pane = |w, min| rune_kit::PaneState::new(w).range(min, view::SIDE_MAX);
+        SidePanes { list: pane(view::SIDE_W, view::SIDE_MIN), thread: pane(view::THREAD_W, view::THREAD_MIN) }
     }
 }
 

@@ -250,7 +250,7 @@ pub fn prose(s: impl Into<String>, k: &Kit) -> El {
     let s = s.into();
     // A link handler turns off the kit's cache, so only text that can hold a link pays for it.
     let linked = s.contains("://") || s.contains("www.");
-    let md = Markdown::new(s).selectable(true);
+    let md = Markdown::new(s).selectable(true).wrap_anywhere(true);
     let md = if linked { md.on_link_tx(open_link::<crate::state::State>) } else { md };
     md.build(k).selection_group(false)
 }

@@ -878,6 +878,12 @@ cards filters it out with `NOT_COORDINATOR` (the board, the plain
 board, Sessions, the MCP endpoint's list and search), and a new list
 has to as well. It is found only through its `project_sessions` row.
 
+A thread's agent is handed its brief, the project's standing
+instructions and the reporting rule, but its transcript opens with what
+the person last wrote in the chat (`personsLatestWords`), or the brief
+when nobody has. That is `agent_runs.shown_prompt`, which the executor
+writes in place of the prompt; a run without it shows its prompt.
+
 The tools are HTTP, not MCP. `prepareRunMcp` attaches nothing on the
 local process driver, which is the Mac app's default, and every
 harness has a shell. So a coordinator's run gets `BENTO_PROJECT_URL`
