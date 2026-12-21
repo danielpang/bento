@@ -224,23 +224,16 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     line
 }
 
-/// The sentence above the rows when GitHub cannot merge, or CI fails on, a
-/// live pull request: what to do about it.
+/// The sentence above the rows when CI fails on a live pull request. A merge
+/// conflict needs none: the row's pill and Fix conflicts say it.
 fn warnings(s: &State, t: &Tokens) -> Vec<El> {
     let c = &s.card;
     let Some(d) = c.detail.as_ref() else { return Vec::new() };
     if c.finished() {
         return Vec::new();
     }
-    let live = || d.pull_requests.iter().map(|pr| pr.url.as_str());
-    let conflicted = live().filter(|u| CardState::state_of(&c.merge, u) == Some("conflicted")).count();
-    let failing = live().filter(|u| CardState::state_of(&c.checks, u) == Some("failed")).count();
+    let failing = d.pull_requests.iter().filter(|pr| CardState::state_of(&c.checks, &pr.url) == Some("failed")).count();
     let mut out = Vec::new();
-    if conflicted > 0 {
-        let which = if conflicted == 1 { "this card's pull request" } else { "some of this card's pull requests" };
-        let text = format!("GitHub cannot merge {which}: the base branch has moved and the changes collide. Use Fix conflicts on the row below.");
-        out.push(label(text, 12.0, 400.0, t.failed).wrap().key("pr-warn-conflicts"));
-    }
     if failing > 0 {
         let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
         out.push(label(format!("{which} Use Fix CI on the row below."), 12.0, 400.0, t.failed).wrap().key("pr-warn-ci"));
