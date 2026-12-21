@@ -15,6 +15,8 @@ rune-kit = { workspace = true }
 rune-fx = { workspace = true }
 rune-notify = { workspace = true }
 libc = "0.2"
+# Error tracking (src/errors.rs). Its own transport, so no HTTP client or TLS stack comes with it.
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "debug-images"] }
 serde_json = "1"
 scraper = { version = "0.24", default-features = false }
 tempfile = "3"

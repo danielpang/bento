@@ -61,7 +61,8 @@ rm -rf "$work"
 app="$work/AppDir/opt/bento-native"
 mkdir -p "$app/resources"
 cp "$here/target/release/bento-desktop" "$app/bento-native"
-strip "$app/bento-native" 2>/dev/null || true
+# Debug info only: the symbol table names the functions in an error report's backtrace.
+strip --strip-debug "$app/bento-native" 2>/dev/null || true
 # cp -a keeps the symlinks the Postgres libraries come with.
 cp -a "$dist" "$app/resources/sidecar"
 cp "$node_bin" "$app/resources/sidecar/bin/node"

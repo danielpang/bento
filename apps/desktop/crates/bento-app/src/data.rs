@@ -312,7 +312,7 @@ pub fn boot(s: &mut State) {
     let launch = match sidecar::resolve(|k| std::env::var(k).ok(), std::env::current_exe().ok().as_deref(), |p| p.exists()) {
         Ok(l) => l,
         Err(e) => {
-            s.phase = Phase::Failed(e);
+            failed(s, e);
             return;
         }
     };
@@ -320,8 +320,14 @@ pub fn boot(s: &mut State) {
     let (bus, generation) = (s.conn.bus.clone(), s.conn.sidecar_gen);
     match Sidecar::start(&launch, &settings::sidecar_env(), move |e| bus.send(Msg::Sidecar(generation, e))) {
         Ok(sc) => s.conn.sidecar = Some(sc),
-        Err(e) => s.phase = Phase::Failed(e),
+        Err(e) => failed(s, e),
     }
+}
+
+/// The server could not start or stopped: the window says why, and error tracking hears it.
+fn failed(s: &mut State, message: String) {
+    crate::errors::server_failed(&message);
+    s.phase = Phase::Failed(message);
 }
 
 /// Stops a server that is still starting. Try again boots it afresh, once this one has stopped.
@@ -378,7 +384,7 @@ fn connected(s: &mut State, url: &str) {
             // The sidebar lists the Project page only with beta features on.
             s.conn.spawn(|c| crate::pages::settings::Msg::Flags(c.flags().is_ok_and(|f| f.beta_testers)));
         }
-        Err(e) => s.phase = Phase::Failed(err(e)),
+        Err(e) => failed(s, err(e)),
     }
 }
 
@@ -559,20 +565,21 @@ fn apply(s: &mut State, m: Msg) {
                 }
             }
             sidecar::Event::Ready(url) => connected(s, &url),
-            sidecar::Event::Error(e) => s.phase = Phase::Failed(e),
+            sidecar::Event::Error(e) => failed(s, e),
             sidecar::Event::Exited(_) => {
                 let code = s.conn.sidecar.as_mut().and_then(|c| c.exit_code()).flatten();
                 if !matches!(s.phase, Phase::Failed(_)) {
-                    s.phase = Phase::Failed(match code {
+                    let message = match code {
                         Some(c) => format!("The local server stopped (exit code {c})."),
                         None => "The local server stopped.".into(),
-                    });
+                    };
+                    failed(s, message);
                 }
                 s.conn.client = None;
                 s.conn.close_streams();
             }
         },
-        Msg::Projects(Err(e)) => s.phase = Phase::Failed(e),
+        Msg::Projects(Err(e)) => failed(s, e),
         Msg::Projects(Ok(projects)) => {
             s.projects = projects.iter().map(|p| ProjectRow { id: p.id.clone(), name: p.name.clone() }).collect();
             s.phase = Phase::Ready;

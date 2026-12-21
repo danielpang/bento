@@ -89,6 +89,8 @@ jobs:
           BENTO_RELEASE_TAG: ${{ env.TAG }}
           BENTO_POSTHOG_KEY: ${{ vars.BENTO_MAC_POSTHOG_KEY }}
           BENTO_POSTHOG_HOST: ${{ vars.BENTO_MAC_POSTHOG_HOST }}
+          # The Sentry DSN for error tracking (public by design). Unset, the app reports no errors.
+          BENTO_SENTRY_DSN: ${{ vars.BENTO_DESKTOP_SENTRY_DSN }}
         run: |
           # The cache restores target/, which can hold another version's installers.
           rm -rf apps/desktop/target/bundle

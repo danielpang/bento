@@ -86,6 +86,11 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// This install's random id, once `start` made the sender.
+pub fn install_id() -> Option<String> {
+    SINK.get().map(|s| s.id.clone())
+}
+
 /// Starts the sender, in a build that has a key and a window.
 pub fn start() {
     let Some(key) = KEY.map(str::trim).filter(|k| !k.is_empty()) else { return };

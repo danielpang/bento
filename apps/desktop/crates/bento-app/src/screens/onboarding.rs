@@ -768,10 +768,10 @@ fn usage_analytics(t: &Tokens, k: &Kit) -> El {
                 .w_full()
                 .gap(10.0)
                 .center_y()
-                .child(label("Share anonymous usage analytics", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+                .child(label("Share anonymous usage analytics and error reports", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
                 .child(
                     Switch::new(on)
-                        .label("Share anonymous usage analytics")
+                        .label("Share anonymous usage analytics and error reports")
                         .hide_label()
                         .on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on))
                         .build(k)
