@@ -11,7 +11,7 @@ import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
 /**
  * Follow-up commits on a card that already has a pull request are pushed to
  * it when a turn ends and when the run ends, under the card's usual lease. No
- * new pull request is opened.
+ * new pull request is opened, and one that merged or closed takes no push.
  */
 export interface CardPublishTarget {
   feature: { id: string; title: string; organizationId: string | null };
@@ -82,7 +82,7 @@ export async function pushToOpenPullRequests(
     ctx.db,
     publisher,
     { featureId: feature.id, featureTitle: feature.title, branch, repositories: publishables },
-    { ...options, includeStageNotes, onlyRepositories: publishables.map((r) => r.name) },
+    { ...options, includeStageNotes, onlyRepositories: publishables.map((r) => r.name), existingOnly: true },
   );
   if (published.length > 0) {
     await applyPendingPullRequestUpdates(ctx.db, publisher, {

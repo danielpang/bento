@@ -5999,6 +5999,34 @@ test("a card that already has a pull request gets each follow-up commit pushed t
 
   await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
   assert.equal(said.length, 1, "nothing new, nothing said");
+
+  // The pull request merges on GitHub, which Bento's row has not heard.
+  let opened2 = 0;
+  const merged = {
+    ...github,
+    async getPullRequest() {
+      return { title: "Follow-up push", body: null, state: "closed", merged: true };
+    },
+    async ensurePullRequest() {
+      opened2 += 1;
+      return { prNumber: 16, url: "https://github.com/acme/app/pull/16" };
+    },
+  };
+  await commit("third.md");
+  await pushToOpenPullRequests(ctx, { ...target, publisher: merged as never }, { remoteUrl: () => bare });
+  assert.equal(await remoteHead(), head, "a merged pull request's branch takes no push");
+  assert.equal(opened2, 0, "and no second pull request is opened");
+  assert.equal(said.length, 1);
+
+  const again = await publishFeatureBranches(ctx.db, merged as never, {
+    featureId: feature.id,
+    featureTitle: "Follow-up push",
+    branch,
+    repositories: [{ id: null, name: "app", repoUrl: "https://github.com/acme/app", defaultBranch: "main", worktreePath: work }],
+  }, { remoteUrl: () => bare });
+  assert.deepEqual(again.published, []);
+  assert.match(again.failures[0]?.reason ?? "", /pull request #15 was already merged/);
+  assert.equal(opened2, 0, "the publish button opens no second pull request either");
 });
 
 test("publish succeeds when the feature branch forked before main moved forward", { timeout: 90_000 }, async () => {

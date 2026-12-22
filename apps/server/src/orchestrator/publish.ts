@@ -240,6 +240,55 @@ export function defaultFeaturePullRequestBody(title: string, template: string | 
 /** A branch pushed again after its pull request closed gets a new one, which is open. */
 const STATE_UNLESS_SAME_NUMBER = sql`case when ${featurePullRequests.number} = excluded.number then ${featurePullRequests.state} else 'open' end`;
 
+/** Why a branch whose pull request merged is not published again. */
+export function mergedPullRequestRefusal(number: number): string {
+  return `pull request #${number} was already merged, so there is nothing to update. Send a message to continue on a new branch, which gets its own pull request.`;
+}
+
+const ENDED_READ_TIMEOUT_MS = 8000;
+
+/**
+ * The branch's recorded pull requests that are no longer open, by repository
+ * URL. GitHub is asked, because the stored state is only as fresh as the last
+ * read; an unreadable one falls back to the stored state.
+ */
+async function endedPullRequests(
+  db: Db,
+  publisher: GitHubPublisher,
+  featureId: string,
+  branch: string,
+): Promise<Map<string, { number: number; state: "merged" | "closed" }>> {
+  const rows = await db
+    .select({ repoUrl: featurePullRequests.repoUrl, number: featurePullRequests.number, state: featurePullRequests.state })
+    .from(featurePullRequests)
+    .where(and(eq(featurePullRequests.featureId, featureId), eq(featurePullRequests.branch, branch)));
+  const ended = new Map<string, { number: number; state: "merged" | "closed" }>();
+  await Promise.all(
+    rows.map(async (row) => {
+      const parsed = parseRepoUrl(row.repoUrl);
+      let state = row.state;
+      if (parsed) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const details = await Promise.race([
+            publisher.getPullRequest({ owner: parsed.owner, repo: parsed.repo, prNumber: row.number }),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("timed out")), ENDED_READ_TIMEOUT_MS);
+            }),
+          ]);
+          state = details.merged ? "merged" : details.state === "open" ? "open" : "closed";
+        } catch {
+          // The stored state stands.
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (state === "merged" || state === "closed") ended.set(row.repoUrl, { number: row.number, state });
+    }),
+  );
+  return ended;
+}
+
 export async function publishFeatureBranches(
   db: Db,
   publisher: GitHubPublisher,
@@ -259,16 +308,28 @@ export async function publishFeatureBranches(
     draft?: boolean;
     /** Only these repository names are published. */
     onlyRepositories?: string[];
+    /** Push to pull requests still open and open none: one that ended is left alone, silently. */
+    existingOnly?: boolean;
   } = {},
 ): Promise<PublishOutcome> {
+  const { existingOnly, ...planOptions } = options;
+  const ended = await endedPullRequests(db, publisher, args.featureId, args.branch);
+  // A merged branch takes no push: GitHub has no open pull request for it,
+  // so ensurePullRequest would open a second one for the same commits.
+  const skipped = new Map(
+    args.repositories.flatMap((repo) => {
+      const pr = repo.repoUrl ? ended.get(repo.repoUrl) : undefined;
+      return pr && (existingOnly || pr.state === "merged") ? [[repo.name, pr] as const] : [];
+    }),
+  );
   const result = await publishBranches(publisher, {
     branch: args.branch,
     title: args.featureTitle,
     body: defaultFeaturePullRequestBody(args.featureTitle, args.template ?? null, options.draft === true),
-    repositories: args.repositories,
+    repositories: args.repositories.filter((repo) => !skipped.has(repo.name)),
     protectedBranchRefusal: (branch) =>
       `the card's branch is named ${branch}, which is a protected branch. Rename the feature branch, then run again.`,
-    ...options,
+    ...planOptions,
     /**
      * The lease is the commit Bento last pushed, so anyone else's commit
      * fails the push. Null falls back to the tip read at push time.
@@ -293,6 +354,14 @@ export async function publishFeatureBranches(
         });
     },
   });
+
+  if (!existingOnly) {
+    const only = options.onlyRepositories ? new Set(options.onlyRepositories) : null;
+    for (const [name, pr] of skipped) {
+      if (only && !only.has(name)) continue;
+      result.failures.push({ name, reason: mergedPullRequestRefusal(pr.number) });
+    }
+  }
 
   // The feature's own pr_number mirrors the first repository's.
   const first = result.published[0];
