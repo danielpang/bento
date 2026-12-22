@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds an unsigned "Bento Native.app" in apps/desktop/target/bundle: the release binary, the
+# Builds an unsigned "Bento.app" in apps/desktop/target/bundle: the release binary, the
 # bundled local server (sidecar dist with Postgres), and a node binary to run it with.
 #
 #   scripts/package.sh              uses sidecar/dist as it is (bundles it first when missing)
@@ -16,7 +16,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$here/../.." && pwd)
-out="$here/target/bundle/Bento Native.app"
+out="$here/target/bundle/Bento.app"
 dist="$here/sidecar/dist"
 
 if [ "${1:-}" = "--sidecar" ] || [ ! -f "$dist/bin/sidecar.mjs" ]; then
@@ -93,8 +93,8 @@ cat > "$out/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>ai.usebento.mac</string>
-  <key>CFBundleName</key><string>Bento Native</string>
-  <key>CFBundleDisplayName</key><string>Bento Native</string>
+  <key>CFBundleName</key><string>Bento</string>
+  <key>CFBundleDisplayName</key><string>Bento</string>
   <key>CFBundleExecutable</key><string>bento-desktop</string>
   <key>CFBundleIconFile</key><string>Bento</string>
   <key>CFBundlePackageType</key><string>APPL</string>

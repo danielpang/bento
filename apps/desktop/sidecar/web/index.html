@@ -24,13 +24,13 @@ p+p{margin-top:6px}
 </head>
 <body>
 <main>
-<section id="r-connected" class="ok" hidden><h1>Sign in finished</h1><p>MCP server connected.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-invalid" class="bad" hidden><h1>Sign in did not finish</h1><p>That connection link had expired. Start it again.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-organization" class="bad" hidden><h1>Sign in did not finish</h1><p>You switched organizations part way through. Switch back and connect again.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-denied" class="bad" hidden><h1>Sign in did not finish</h1><p>You are not allowed to connect this server.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-unconfigured" class="bad" hidden><h1>Sign in did not finish</h1><p>This server has no signing key configured.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-failed" class="bad" hidden><h1>Sign in did not finish</h1><p>The sign in did not complete. Try again.</p><p>You can close this tab and go back to Bento Native.</p></section>
-<section id="r-none"><h1>Bento Native</h1><p>This page belongs to the Bento Native app. You can close this tab.</p></section>
+<section id="r-connected" class="ok" hidden><h1>Sign in finished</h1><p>MCP server connected.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-invalid" class="bad" hidden><h1>Sign in did not finish</h1><p>That connection link had expired. Start it again.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-organization" class="bad" hidden><h1>Sign in did not finish</h1><p>You switched organizations part way through. Switch back and connect again.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-denied" class="bad" hidden><h1>Sign in did not finish</h1><p>You are not allowed to connect this server.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-unconfigured" class="bad" hidden><h1>Sign in did not finish</h1><p>This server has no signing key configured.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-failed" class="bad" hidden><h1>Sign in did not finish</h1><p>The sign in did not complete. Try again.</p><p>You can close this tab and go back to Bento.</p></section>
+<section id="r-none"><h1>Bento</h1><p>This page belongs to the Bento app. You can close this tab.</p></section>
 </main>
 <script>
 (function(){var known=["connected","invalid","organization","denied","unconfigured","failed"];var v=new URLSearchParams(location.search).get("mcp");if(known.indexOf(v)<0)return;document.getElementById("r-none").hidden=true;document.getElementById("r-"+v).hidden=false;})();

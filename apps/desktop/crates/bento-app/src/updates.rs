@@ -302,7 +302,7 @@ pub fn arch() -> &'static str {
 
 /// The one address an update to `version` may come from: its zip on its own GitHub release.
 pub fn download_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.zip")
+    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.zip")
 }
 
 /// The feed for an architecture, on the fixed `native-updates` release, which
@@ -314,7 +314,7 @@ pub fn feed_url(arch: &str) -> String {
 /// Linux: the AppImage on a release, the one file an AppImage updates itself from.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn appimage_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.AppImage")
+    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.AppImage")
 }
 
 /// Linux: the feed for an architecture, beside the Mac ones and written the same way.
@@ -352,10 +352,10 @@ pub fn vet_download(version: &str, display: &str, url: &str, current: &str, expe
 /// Why this build cannot update itself, from its Info.plist, or `None` when it can.
 pub fn disabled_reason(version: &str, feed: Option<&str>, key: Option<&str>, arch: &str) -> Option<String> {
     if stable(version).is_none() {
-        return Some(format!("This development build ({version}) does not check for updates. Install Bento Native from a release."));
+        return Some(format!("This development build ({version}) does not check for updates. Install Bento from a release."));
     }
     if feed != Some(feed_url(arch).as_str()) || key.is_none_or(|k| k.trim().is_empty()) {
-        return Some("This build was packaged without an update feed, so it does not check for updates. Install Bento Native from a release.".into());
+        return Some("This build was packaged without an update feed, so it does not check for updates. Install Bento from a release.".into());
     }
     None
 }
@@ -395,16 +395,16 @@ mod tests {
 
     #[test]
     fn downloads_come_from_bento_releases_only() {
-        let url = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip";
+        let url = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip";
         assert_eq!(download_url("1.3.0", "arm64"), url);
         assert_eq!(vet("1.3.0", "1.3.0", url, "1.2.0", "arm64"), Ok(()));
         for bad in [
-            "https://evil.example/Bento-Native-1.3.0-arm64.zip",
-            "http://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/someone/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.2.9/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-x64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip?x=1",
+            "https://evil.example/Bento-1.3.0-arm64.zip",
+            "http://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
+            "https://github.com/someone/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.2.9/Bento-1.3.0-arm64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-x64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip?x=1",
         ] {
             assert!(vet("1.3.0", "1.3.0", bad, "1.2.0", "arm64").is_err(), "{bad}");
         }

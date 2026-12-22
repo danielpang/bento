@@ -1,6 +1,6 @@
 # Packaging and signing the Mac app
 
-`package.sh` builds an unsigned `target/bundle/Bento Native.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-Native-<version>-<arch>.dmg` and `Bento-Native-<version>-<arch>.zip` beside it. Both run from any folder.
+`package.sh` builds an unsigned `target/bundle/Bento.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-<version>-<arch>.dmg` and `Bento-<version>-<arch>.zip` beside it. Both run from any folder.
 
 ```sh
 BENTO_RELEASE_TAG=v1.2.3 apps/desktop/scripts/package.sh
@@ -52,7 +52,9 @@ Only a stable version (`1.2.3`) packaged with a public key gets the update feed 
 
 Put the printed public key in `apps/desktop/scripts/sparkle-public-key`, add the file's one line as the `SPARKLE_ED_PRIVATE_KEY` secret, then delete the file. Keep the keychain copy: losing the private key means a new key pair, and installed apps accept a new key only through an update signed with the same Developer ID certificate.
 
-The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-Native-<version>-<arch>.zip`; the app refuses any other address.
+The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-<version>-<arch>.zip`; the app refuses any other address.
+
+The app was called Bento Native through v0.3.20. Those installs accept an update only at a `Bento-Native-<version>-<arch>` address, so they have to be replaced by hand once. `~/.bento-native` and the `bento-native` deb package keep their names, so existing data carries over.
 
 ## Usage analytics
 
@@ -75,7 +77,7 @@ Only the bundled `node` has any: `entitlements/node.plist` grants `com.apple.sec
 
 ## Linux
 
-`package-linux.sh` builds `target/bundle/Bento-Native-<version>-<arch>.AppImage` and `Bento-Native-<version>-<arch>.deb` on the Linux machine it runs on (x64 or arm64). Both hold the same folder: `bento-native` and `resources/sidecar` (the local server, its Postgres, and `bin/node`). The deb installs it in `/opt/bento-native` with `/usr/bin/bento-native` beside it.
+`package-linux.sh` builds `target/bundle/Bento-<version>-<arch>.AppImage` and `Bento-<version>-<arch>.deb` on the Linux machine it runs on (x64 or arm64). Both hold the same folder: `bento-native` and `resources/sidecar` (the local server, its Postgres, and `bin/node`). The deb installs it in `/opt/bento-native` with `/usr/bin/bento-native` beside it.
 
 ```sh
 BENTO_RELEASE_TAG=v1.2.3 apps/desktop/scripts/package-linux.sh --sidecar

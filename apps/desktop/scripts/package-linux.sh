@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds Bento Native for Linux in apps/desktop/target/bundle: Bento-Native-<version>-<arch>.AppImage
-# and Bento-Native-<version>-<arch>.deb, from the release binary, the bundled local server
+# Builds Bento for Linux in apps/desktop/target/bundle: Bento-<version>-<arch>.AppImage
+# and Bento-<version>-<arch>.deb, from the release binary, the bundled local server
 # (sidecar dist with Postgres) and a node binary to run it with. Both install the same folder:
 #
 #   bento-native             the app
@@ -26,7 +26,7 @@ dist="$here/sidecar/dist"
 case "$(uname -m)" in
   x86_64) arch=x64 deb_arch=amd64 ;;
   aarch64 | arm64) arch=arm64 deb_arch=arm64 ;;
-  *) echo "Bento Native is not built for $(uname -m)." >&2; exit 1 ;;
+  *) echo "Bento is not built for $(uname -m)." >&2; exit 1 ;;
 esac
 
 if [ "${1:-}" = "--sidecar" ] || [ ! -f "$dist/bin/sidecar.mjs" ]; then
@@ -80,7 +80,7 @@ mkdir -p "$share/applications"
 cat > "$share/applications/bento-native.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Bento Native
+Name=Bento
 GenericName=Agent manager
 Comment=Run coding agents on your projects
 Exec=bento-native %U
@@ -103,7 +103,7 @@ exec "$here/opt/bento-native/bento-native" "$@"
 APPRUN
 chmod 755 "$appdir/AppRun"
 tools=$("$here/scripts/appimagetool.sh")
-appimage="$out/Bento-Native-$version-$arch.AppImage"
+appimage="$out/Bento-$version-$arch.AppImage"
 rm -f "$appimage"
 # Extracting instead of mounting, so the build needs no FUSE.
 ARCH=$(uname -m) APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime" "$appdir" "$appimage" >&2
@@ -127,10 +127,10 @@ Section: devel
 Priority: optional
 Homepage: https://usebento.ai
 Description: Run and manage coding agents on your projects
- Bento Native runs coding agents against cards on a project board, with a
+ Bento runs coding agents against cards on a project board, with a
  local server and database bundled. Updates are published on usebento.ai.
 CONTROL
-deb="$out/Bento-Native-$version-$arch.deb"
+deb="$out/Bento-$version-$arch.deb"
 rm -f "$deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >&2
 
