@@ -1,4 +1,4 @@
-use bento_client::{FeatureStatus, ProjectSession, PullRequest, RunStatus};
+use bento_client::{FeatureStatus, ProjectSession, RunStatus};
 use rune::{Cx, El, Key, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
 use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
@@ -436,7 +436,11 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
     } else {
         transcript(s, o, t, k)
     };
-    let mut pane = col().key("session").w_full().h_full().child(head).child(body);
+    let mut pane = col().key("session").w_full().h_full().child(head);
+    if chat && !o.deleted && let Some(prs) = pull_requests(o, false, t, k) {
+        pane = pane.child(el().w_full().px(20.0).py(8.0).max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).child(prs));
+    }
+    pane = pane.child(body);
     if o.detail.is_some() && !o.deleted && o.pane == Pane::Conversation {
         let agent = o.latest_agent().map_or("The agent".to_owned(), |a| a.name.clone());
         if let Some(q) = crate::pages::project::thread_questions(s, t, k).filter(|_| chat) {
@@ -709,7 +713,7 @@ pub fn inspector(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, _layer: &m
         Some(c) => files = files.child(changes::files(c, t, show_file)),
     }
     let mut body = col().w_full().gap(18.0).child(facts);
-    if let Some(prs) = pull_requests(o, &d.pull_requests, t, k) {
+    if let Some(prs) = pull_requests(o, true, t, k) {
         body = body.child(prs);
     }
     if let Some(list) = o.artifacts.as_deref().filter(|l| !l.is_empty()) {
@@ -732,17 +736,40 @@ fn artifacts(list: &[bento_client::RunArtifact], t: &Tokens) -> El {
 
 /// The conversation's pull requests, and Create PR when nothing publishes its
 /// branch for it.
-fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<El> {
-    let offer = o.offers_publish();
+fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
+    let d = o.detail.as_ref()?;
+    let offer = publish && o.offers_publish();
+    let current = &d.pull_requests;
+    let mut urls = std::collections::HashSet::new();
+    let prs: Vec<_> = current.iter().map(|pr| (&pr.name, pr.number, &pr.url))
+        .chain(d.pull_request_history.iter().map(|pr| (&pr.name, pr.number, &pr.url)))
+        .filter(|(_, _, url)| urls.insert(*url))
+        .collect();
     if !offer && prs.is_empty() {
         return None;
     }
+    let refusal = if offer { o.publish_refusal() } else { None };
+    let mut publish_button = offer.then(|| {
+        let name = match (o.publishing, current.is_empty()) {
+            (true, _) => "Creating…",
+            (false, true) => "Create PR",
+            (false, false) => "Update PR",
+        };
+        let help = refusal.unwrap_or(if current.is_empty() {
+            "Push this branch and open a pull request on GitHub"
+        } else {
+            "Push the newest commits to the pull request"
+        });
+        Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some())
+            .on_press(super::publish).help(help).build(k).key("session-create-pr")
+    });
     let mut p = col().key("session-pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
-    for (n, pr) in prs.iter().enumerate() {
-        let url = pr.url.clone();
-        let open = Button::new(format!("#{}", pr.number))
+    for (n, (name, number, url)) in prs.into_iter().enumerate() {
+        let merged = o.pr_merged(url);
+        let url = url.clone();
+        let open = Button::new(format!("#{number}"))
             .variant(ButtonVariant::Ghost)
-            .help(format!("Open pull request #{} in {} on GitHub", pr.number, pr.name))
+            .help(format!("Open pull request #{number} in {name} on GitHub"))
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 if let Err(e) = tx.open_url(&url) {
                     s.toast(e.to_string());
@@ -750,23 +777,18 @@ fn pull_requests(o: &Open, prs: &[PullRequest], t: &Tokens, k: &Kit) -> Option<E
             })
             .build(k)
             .key(format!("session-pr-{n}"));
-        p = p.child(row().w_full().gap(8.0).center_y().child(label(pr.name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer()).child(open));
+        let mut line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer());
+        if n == 0 && !current.is_empty() && let Some(button) = publish_button.take() {
+            line = line.child(button);
+        }
+        if merged {
+            line = line.child(icons::merged(t));
+        }
+        p = p.child(line.child(open));
     }
-    if offer {
-        let refusal = o.publish_refusal();
-        let name = match (o.publishing, prs.is_empty()) {
-            (true, _) => "Creating…",
-            (false, true) => "Create PR",
-            (false, false) => "Update PR",
-        };
-        let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some()).on_press(super::publish);
-        b = match refusal {
-            Some(r) => b.help(r),
-            None if prs.is_empty() => b.help("Push this branch and open a pull request on GitHub"),
-            None => b.help("Push the newest commits to the pull request"),
-        };
-        p = p.child(row().w_full().child(b.build(k).key("session-create-pr")));
-        if let Some(r) = refusal.filter(|_| prs.is_empty()) {
+    if let Some(button) = publish_button {
+        p = p.child(row().w_full().child(button));
+        if let Some(r) = refusal {
             p = p.child(label(r, 12.0, 400.0, t.faint).wrap().key("session-publish-refusal"));
         }
     }

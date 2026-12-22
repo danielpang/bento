@@ -60,7 +60,7 @@ import { AGENT_SWITCH_WHILE_WORKING, UNKNOWN_AGENT, ownedProfile, switchedFollow
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { asPipelineRun } from "../orchestrator/pipeline-run.js";
 import { buildCiFixPrompt, buildConflictResolutionPrompt, buildRebaseForPublishPrompt } from "../orchestrator/prompt.js";
-import { finishMergedSession, recordEnded, recordMerged } from "../orchestrator/project-pulls.js";
+import { finishMergedSession, recordEnded } from "../orchestrator/project-pulls.js";
 import { GITHUB_NOT_CONNECTED, publishCard } from "../orchestrator/publish-card.js";
 import { startFeatureFollowUpRun, startFeatureRebaseRun } from "../orchestrator/rebase-run.js";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
@@ -69,7 +69,6 @@ import {
   featurePullRequestHistory,
   featurePullRequestTargets,
   pullRequestStateOf,
-  type FeaturePullRequestRecord,
   type FeaturePullRequestTarget,
 } from "../feature-prs.js";
 import { collectFeatureChanges } from "../feature-changes.js";
@@ -194,11 +193,12 @@ interface PullRequestStateRow {
 /** One failing read does not spoil the others. */
 async function readPullRequestStates(
   connection: (GitHubClient & GitHubPublisher) | undefined,
-  rows: FeaturePullRequestRecord[],
+  rows: (FeaturePullRequestTarget & { state?: string })[],
 ): Promise<PullRequestStateRow[]> {
   return Promise.all(
     rows.map(async (row) => {
       const base = { number: row.number, url: row.url };
+      if (row.state === "merged") return { ...base, state: "merged" as const };
       const parsed = parseRepoUrl(row.repoUrl);
       if (!connection || !parsed) return { ...base, state: "unknown" as const };
       try {
@@ -976,11 +976,14 @@ export function featureRoutes(ctx: AppContext) {
     .get("/:id/pull-request-status", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      const rows = await featurePullRequestHistory(db(c, ctx), feature);
+      const history = await featurePullRequestHistory(db(c, ctx), feature);
+      const urls = new Set(history.map((pr) => pr.url));
+      const current = await featurePullRequestTargets(db(c, ctx), feature);
+      const rows = [...history, ...current.filter((pr) => !urls.has(pr.url))];
       if (rows.length === 0) return c.json([]);
       const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
       const states = await readPullRequestStates(connection, rows);
-      const ended = (state: "merged" | "closed") => states.filter((pr) => pr.state === state).map((pr) => pr.number);
+      const ended = (state: "merged" | "closed") => states.filter((pr) => pr.state === state).map((pr) => pr.url);
       const merged = ended("merged");
       if (merged.length > 0) {
         const by = actor(c);
@@ -1036,7 +1039,7 @@ export function featureRoutes(ctx: AppContext) {
             }
           }),
         );
-        await recordMerged(ctx.db, feature.id, results.filter((r) => r.merged).map((r) => r.number));
+        await recordEnded(ctx.db, feature.id, results.filter((r) => r.merged).map((r) => r.url), "merged");
         // A pull request closed without merging is not waited for: another repository's may carry the work.
         const live = results.filter((r) => !("closed" in r && r.closed));
         let finished = false;

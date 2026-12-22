@@ -161,18 +161,13 @@ export async function refreshProjectPullRequests(
   return changed;
 }
 
-/** Records what a merge from Bento did, so the list need not wait for a refresh. */
-export async function recordMerged(db: Db, featureId: string, numbers: number[]): Promise<void> {
-  await recordEnded(db, featureId, numbers, "merged");
-}
-
-/** Records pull requests that GitHub says ended, read anywhere other than the refresh. */
-export async function recordEnded(db: Db, featureId: string, numbers: number[], state: "merged" | "closed"): Promise<void> {
-  if (numbers.length === 0) return;
+/** PR numbers are local to a repository. Match the full URL. */
+export async function recordEnded(db: Db, featureId: string, urls: string[], state: "merged" | "closed"): Promise<void> {
+  if (urls.length === 0) return;
   await db
     .update(featurePullRequests)
     .set({ state, checks: null, mergeable: null, stateCheckedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(featurePullRequests.featureId, featureId), inArray(featurePullRequests.number, numbers), ne(featurePullRequests.state, state)));
+    .where(and(eq(featurePullRequests.featureId, featureId), inArray(featurePullRequests.url, urls), ne(featurePullRequests.state, state), ne(featurePullRequests.state, "merged")));
 }
 
 /**

@@ -97,6 +97,10 @@ fn sized_key(glyph: &'static Icon, name: &str, material: u32, t: &Tokens, on_pre
     }
 }
 
+pub fn merged(t: &Tokens) -> El {
+    icon(&MERGE, 14.0).color(t.succeeded).role("img").label("Merged").help("Merged")
+}
+
 /// A disclosure arrow: it points right when shut and turns down as it opens.
 pub fn chevron(open: bool, size: f32, color: rune::color::Color) -> El {
     icon(&CHEVRON, size)

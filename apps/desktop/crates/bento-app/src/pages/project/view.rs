@@ -472,7 +472,7 @@ fn pull_row(pr: &ProjectPull, p: &super::PageState, now: i64, t: &Tokens, k: &Ki
     let dot = |c| el().size(7.0, 7.0).radius(3.5).fill(c);
     let status = pull_status(pr, t);
     let mark = match pr.state.as_str() {
-        "merged" => dot(t.succeeded.alpha(0.45)),
+        "merged" => icons::merged(t),
         "open" if pr.working => orb(metal::CHROME, 1.0, 10.0),
         "open" => dot(status.map_or(t.dim, |(_, c)| c)),
         _ => dot(t.idle),
