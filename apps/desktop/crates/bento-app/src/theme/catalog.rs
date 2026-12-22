@@ -204,6 +204,36 @@ pub static THEMES: &[Theme] = &[
         )),
         scene: Some(Scene::Arcade),
     },
+    Theme {
+        id: "acrylic",
+        name: "Acrylic",
+        source: "A paint pour in teal, magenta and gold",
+        variants: Some((
+            p!(0x0b2a3f 0x0f3148 0x153b55 0x26526f ; 0xf2f0e6 Some(0xa9bcc6) ; 0xf2b441 0x5fd0c8 0x4fd39a 0xff6f9d 0xf2b441),
+            p!(0xf7f4ea 0xfcfaf3 0xffffff 0xe2dccb ; 0x12303f Some(0x4f6672) ; 0xc2256e 0x0b7f7a 0x0d7a4a 0xc22f21 0x8a6400),
+        )),
+        scene: Some(Scene::Acrylic),
+    },
+    Theme {
+        id: "marble",
+        name: "Marble",
+        source: "Stone greys with a warm vein",
+        variants: Some((
+            p!(0x15161a 0x1b1d22 0x23252b 0x383b44 ; 0xeceae4 Some(0xa5a299) ; 0xd9b98a 0x7fb0e8 0x62c79a 0xf07a70 0xe6c46a),
+            p!(0xf3efe7 0xf9f6f0 0xffffff 0xddd6c8 ; 0x24252a Some(0x62605a) ; 0x8a5a1c 0x2a5fb0 0x0d7a4a 0xc22f21 0x806000),
+        )),
+        scene: Some(Scene::Marble),
+    },
+    Theme {
+        id: "oil",
+        name: "Oil",
+        source: "An oil slick on dark water",
+        variants: Some((
+            p!(0x050608 0x0c0e14 0x14171f 0x272c3a ; 0xeef0f6 Some(0x9aa1b5) ; 0x3fd6bd 0x7f9cff 0x8fd65a 0xf0609f 0xe8d45a),
+            p!(0xf1f2f7 0xf8f9fc 0xffffff 0xd9dcea ; 0x161a26 Some(0x565c70) ; 0x0b7f72 0x2f55c8 0x3d7a16 0xc22f6a 0x806000),
+        )),
+        scene: Some(Scene::Oil),
+    },
 ];
 
 /// Bento's own colors as a palette, for a custom theme that starts from them.

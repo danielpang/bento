@@ -11,13 +11,17 @@ pub enum Scene {
     Riso,
     Lava,
     Arcade,
+    Acrylic,
+    Marble,
+    Oil,
 }
 
 /// The first effect mark a scene takes; `metal`'s own kinds sit below it.
 const MARK: u32 = 32;
 
 impl Scene {
-    pub const ALL: [Scene; 6] = [Scene::Daybreak, Scene::Tide, Scene::Ink, Scene::Riso, Scene::Lava, Scene::Arcade];
+    pub const ALL: [Scene; 9] =
+        [Scene::Daybreak, Scene::Tide, Scene::Ink, Scene::Riso, Scene::Lava, Scene::Arcade, Scene::Acrylic, Scene::Marble, Scene::Oil];
 
     pub fn mark(self) -> u32 {
         MARK + Self::ALL.iter().position(|s| *s == self).unwrap_or(0) as u32
@@ -36,6 +40,9 @@ impl Scene {
             Scene::Riso => "Print dots that breathe, in two inks",
             Scene::Lava => "Glossy blobs that drift and merge",
             Scene::Arcade => "Drifting pixels in four shades",
+            Scene::Acrylic => "Poured paint in teal, magenta and gold",
+            Scene::Marble => "Veins of pigment folding through stone",
+            Scene::Oil => "Oil on dark water, slowly turning",
         }
     }
 
@@ -92,6 +99,32 @@ impl Scene {
                 gloss: 0.35,
             }
             .into(),
+            // The three paints are one fluid, a ramp of pigment folded through warped noise, so
+            // they differ in pigment, in how tightly it folds, and in how far it turns.
+            Scene::Acrylic => SwirlParams {
+                colors: stops(&[0x0b2a3f, 0x12a5a0, 0xf2f0e6, 0xe23d8a, 0xf2b441, 0x2a1a55], &[0xbfeee9, 0x5fd0c8, 0xfffaf0, 0xf59ac0, 0xfad98a, 0xc9b8f0]),
+                scale: 520.0,
+                speed: 0.16,
+                twist: 0.15,
+                warp: 2.2,
+            }
+            .intensity(0.8),
+            Scene::Marble => SwirlParams {
+                colors: stops(&[0x15161a, 0x2b2d35, 0x8f8a80, 0x23252b, 0x4a4438], &[0xf6f3ec, 0xe4ded2, 0x9a9388, 0xf1ede4, 0xcfc4b0]),
+                scale: 420.0,
+                speed: 0.1,
+                twist: 0.05,
+                warp: 2.5,
+            }
+            .into(),
+            Scene::Oil => SwirlParams {
+                colors: stops(&[0x050608, 0x1b2f6b, 0x1fa38f, 0xb9d04a, 0xd0468f, 0x0a0b12], &[0xeef0f6, 0xb9c8f5, 0xa9e6d9, 0xe6efae, 0xf3bcd9, 0xf6f4fb]),
+                scale: 560.0,
+                speed: 0.13,
+                twist: 0.9,
+                warp: 1.7,
+            }
+            .intensity(0.8),
             Scene::Arcade => DitherParams {
                 pattern: DitherPattern::Bayer8,
                 input: FillInput::Noise,

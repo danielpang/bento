@@ -295,6 +295,12 @@ const SCENES: &[pages::Scene] = &[
     ("board-lava-light", board_lava_light),
     ("board-arcade", board_arcade),
     ("board-arcade-light", board_arcade_light),
+    ("board-acrylic", board_acrylic),
+    ("board-acrylic-light", board_acrylic_light),
+    ("board-marble", board_marble),
+    ("board-marble-light", board_marble_light),
+    ("board-oil", board_oil),
+    ("board-oil-light", board_oil_light),
     ("sidebar-hidden", fixtures::sidebar_hidden),
     ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
@@ -333,7 +339,7 @@ macro_rules! board_animated {
         }
     )*};
 }
-board_animated!(board_daybreak board_daybreak_light "daybreak", board_tide board_tide_light "tide", board_ink board_ink_light "ink", board_riso board_riso_light "riso", board_lava board_lava_light "lava", board_arcade board_arcade_light "arcade");
+board_animated!(board_daybreak board_daybreak_light "daybreak", board_tide board_tide_light "tide", board_ink board_ink_light "ink", board_riso board_riso_light "riso", board_lava board_lava_light "lava", board_arcade board_arcade_light "arcade", board_acrylic board_acrylic_light "acrylic", board_marble board_marble_light "marble", board_oil board_oil_light "oil");
 
 fn boot_cancelled(s: &mut State) {
     s.phase = Phase::Failed(sidecar::CANCELLED.into());
