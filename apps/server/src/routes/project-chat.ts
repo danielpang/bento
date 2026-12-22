@@ -2,6 +2,9 @@ import { zValidator } from "@hono/zod-validator";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { Readable } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { ArtifactTooLarge } from "../artifact-store.js";
 import { messageAttachments, stashRunInputs } from "../message-attachments.js";
 import { z } from "zod";
 import { agentCli, checkAgentPairing } from "@bento/core";
@@ -9,7 +12,7 @@ import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, pro
 import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
 import { actor } from "../middleware/actor.js";
-import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { deferAfterCommit, deferOnRollback, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
@@ -30,11 +33,11 @@ import {
 } from "../orchestrator/project-chat.js";
 import {
   PROJECT_FILES_MAX,
-  PROJECT_FILE_MAX_BYTES,
   PROJECT_GOAL_MAX,
   PROJECT_LINKS_MAX,
   projectContext,
   projectFileKey,
+  projectFileMaxBytes,
   projectFileName,
 } from "../orchestrator/project-context.js";
 import { enqueueRun } from "../orchestrator/queue.js";
@@ -67,15 +70,17 @@ const settings = z.object({
     .optional(),
 });
 
-const upload = z.object({
+/** The JSON form older clients send: the bytes as base64, so it is capped wherever it arrives. */
+const LEGACY_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const legacyUpload = z.object({
   name: z.string().trim().min(1).max(180),
   mime: z.string().max(100).default("application/octet-stream"),
   data: z
     .string()
     .min(1)
-    .max(Math.ceil(PROJECT_FILE_MAX_BYTES / 3) * 4)
+    .max(Math.ceil(LEGACY_UPLOAD_MAX_BYTES / 3) * 4)
     .regex(/^[A-Za-z0-9+/]*={0,2}$/)
-    .refine((data) => data.length % 4 === 0 && Buffer.byteLength(data, "base64") <= PROJECT_FILE_MAX_BYTES, "A file is at most 5 MB"),
+    .refine((data) => data.length % 4 === 0, "The file is not base64"),
 });
 
 const personThread = z.object({
@@ -84,6 +89,13 @@ const personThread = z.object({
   prompt: z.string().trim().min(1).max(THREAD_BRIEF_MAX),
   attachments: messageAttachments.optional(),
 });
+
+const uploadName = z.string().trim().min(1).max(180);
+const uploadMime = z.string().trim().min(1).max(100).catch("application/octet-stream");
+
+function tooLargeMessage(maxBytes: number): string {
+  return `A file is at most ${Math.round(maxBytes / (1024 * 1024))} MB on this server.`;
+}
 
 const start = z.object({
   prompt: z.string().trim().min(1).max(20000),
@@ -155,6 +167,8 @@ export function projectChatRoutes(ctx: AppContext) {
       goal: context.goal,
       links: context.links,
       files: context.files.map((f) => ({ id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes })),
+      /** Null when this server takes a file of any size. */
+      fileMaxBytes: projectFileMaxBytes(ctx.env),
       sessions: chats,
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
@@ -283,31 +297,77 @@ export function projectChatRoutes(ctx: AppContext) {
       );
       return c.json(await listProjectPullRequests(db(c, ctx), projectId));
     })
-    /** A reference file for the project's agents. A file of the same name is replaced. */
-    .post("/:id/chat/files", bodyLimit({ maxSize: 8 * 1024 * 1024 }), zValidator("json", upload), async (c) => {
+    /**
+     * A reference file for the project's agents. A file of the same name is
+     * replaced. The body is the file's bytes, with its name in `?name=` and
+     * its type as the content type, streamed into the store. The JSON form
+     * older clients send is still taken.
+     */
+    .post("/:id/chat/files", async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const body = c.req.valid("json");
+      const maxBytes = projectFileMaxBytes(ctx.env);
+      const legacy = (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
+      let name: string;
+      let mime: string;
+      let legacyData: Buffer | null = null;
+      if (legacy) {
+        const declared = Number(c.req.header("content-length"));
+        if (declared > Math.ceil(LEGACY_UPLOAD_MAX_BYTES / 3) * 4 + 4096) return c.json({ error: tooLargeMessage(LEGACY_UPLOAD_MAX_BYTES) }, 413);
+        const parsed = legacyUpload.safeParse(await c.req.json().catch(() => null));
+        if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "invalid upload" }, 400);
+        name = parsed.data.name;
+        mime = parsed.data.mime;
+        legacyData = Buffer.from(parsed.data.data, "base64");
+      } else {
+        const parsedName = uploadName.safeParse(c.req.query("name"));
+        if (!parsedName.success) return c.json({ error: "Name the file with ?name=." }, 400);
+        name = parsedName.data;
+        mime = uploadMime.parse(c.req.header("content-type")?.split(";")[0]);
+        const declared = Number(c.req.header("content-length"));
+        if (maxBytes !== null && declared > maxBytes) return c.json({ error: tooLargeMessage(maxBytes) }, 413);
+      }
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       if (!project) return c.json({ error: "not found" }, 404);
       if (!ctx.artifacts) return c.json({ error: "This server has no file storage configured." }, 409);
-      const name = projectFileName(body.name);
+      const artifacts = ctx.artifacts;
+      name = projectFileName(name);
       const existing = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, projectId));
       const replaced = existing.find((f) => f.name === name);
       if (!replaced && existing.length >= PROJECT_FILES_MAX) {
         return c.json({ error: `A project holds at most ${PROJECT_FILES_MAX} files. Remove one first.` }, 409);
       }
-      const data = Buffer.from(body.data, "base64");
       const id = crypto.randomUUID();
       const storageKey = projectFileKey(project.organizationId, projectId, id);
-      await ctx.artifacts.put(storageKey, data, body.mime);
-      if (replaced) await tx.delete(projectFiles).where(eq(projectFiles.id, replaced.id));
-      await tx.insert(projectFiles).values({ id, projectId, name, mime: body.mime, sizeBytes: data.byteLength, storageKey });
-      if (replaced) {
-        const artifacts = ctx.artifacts;
-        deferAfterCommit(c, () => artifacts.remove([replaced.storageKey]).catch(() => {}));
+      let sizeBytes: number;
+      if (legacyData) {
+        const data = legacyData;
+        if (maxBytes !== null && data.byteLength > maxBytes) return c.json({ error: tooLargeMessage(maxBytes) }, 413);
+        await artifacts.put(storageKey, data, mime);
+        sizeBytes = data.byteLength;
+      } else {
+        const body = c.req.raw.body ? Readable.fromWeb(c.req.raw.body as WebReadableStream) : Readable.from([]);
+        try {
+          sizeBytes = await artifacts.putStream(storageKey, body, mime, maxBytes);
+        } catch (err) {
+          if (err instanceof ArtifactTooLarge) return c.json({ error: tooLargeMessage(err.maxBytes) }, 413);
+          throw err;
+        }
+        if (sizeBytes === 0) {
+          await artifacts.remove([storageKey]).catch(() => {});
+          return c.json({ error: "The file is empty." }, 400);
+        }
       }
+      deferOnRollback(c, () => artifacts.remove([storageKey]));
+      try {
+        if (replaced) await tx.delete(projectFiles).where(eq(projectFiles.id, replaced.id));
+        await tx.insert(projectFiles).values({ id, projectId, name, mime, sizeBytes, storageKey });
+      } catch (err) {
+        if (ctx.env.BENTO_MODE !== "multi") await artifacts.remove([storageKey]).catch(() => {});
+        throw err;
+      }
+      if (replaced) deferAfterCommit(c, () => artifacts.remove([replaced.storageKey]).catch(() => {}));
       return c.json(await view(tx, projectId), 201);
     })
     .delete("/:id/chat/files/:fileId", async (c) => {

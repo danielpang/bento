@@ -90,6 +90,15 @@ impl Client {
         }
     }
 
+    /// A body read as it is sent. Never retried, since the reader is spent.
+    pub(crate) fn send_reader(&self, req: ureq::Request, body: impl std::io::Read) -> Result<String> {
+        match req.send(body) {
+            Ok(res) => read_body(res),
+            Err(ureq::Error::Status(status, res)) => Err(Error::from_response(status, read_body(res).unwrap_or_default())),
+            Err(ureq::Error::Transport(t)) => Err(Error::Transport(t.to_string())),
+        }
+    }
+
     pub(crate) fn decode<T: DeserializeOwned>(body: String) -> Result<T> {
         serde_json::from_str(&body).map_err(|e| Error::Decode { message: e.to_string(), body })
     }

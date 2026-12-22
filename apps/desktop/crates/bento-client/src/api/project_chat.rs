@@ -118,9 +118,6 @@ pub struct ChatFile {
     pub size_bytes: u64,
 }
 
-/// The server's limit on one project file.
-pub const PROJECT_FILE_MAX_BYTES: usize = 5 * 1024 * 1024;
-
 /// `GET /api/projects/:id/chat`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +129,9 @@ pub struct ProjectChat {
     pub links: Vec<ChatLink>,
     #[serde(default)]
     pub files: Vec<ChatFile>,
+    /// The server's limit on one file. None: a local server, which takes any size.
+    #[serde(default)]
+    pub file_max_bytes: Option<u64>,
     /// Newest activity first.
     #[serde(default)]
     pub sessions: Vec<ChatSession>,
@@ -283,14 +283,20 @@ impl Client {
     }
 
     /// Adds a reference file to the project; one of the same name is replaced.
-    pub fn upload_project_file(&self, project_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<ProjectChat> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            name: &'a str,
-            mime: &'a str,
-            data: String,
-        }
-        self.post(&format!("/api/projects/{}/chat/files", encode(project_id)), Some(&Body { name, mime, data: base64(bytes) }))
+    /// Streams `body`, `len` bytes, so a file of any size is never whole in
+    /// memory, and reports bytes sent and `len` as it goes.
+    pub fn upload_project_file(
+        &self,
+        project_id: &str,
+        name: &str,
+        mime: &str,
+        body: impl std::io::Read,
+        len: u64,
+        on_progress: impl FnMut(u64, u64),
+    ) -> Result<ProjectChat> {
+        let url = format!("/api/projects/{}/chat/files?name={}", encode(project_id), encode(name));
+        let req = self.request("POST", &url).set("content-type", mime).set("content-length", &len.to_string());
+        Self::decode(self.send_reader(req, Progress { inner: body, sent: 0, total: len, on_progress })?)
     }
 
     pub fn delete_project_file(&self, project_id: &str, file_id: &str) -> Result<ProjectChat> {
@@ -305,6 +311,22 @@ impl Client {
     /// Starts a thread on the named agent in a chat, with the message as its brief.
     pub fn start_chat_thread(&self, project_id: &str, input: &NewChatThread) -> Result<StartedSession> {
         self.post(&format!("/api/projects/{}/chat/threads", encode(project_id)), Some(input))
+    }
+}
+
+struct Progress<R, F> {
+    inner: R,
+    sent: u64,
+    total: u64,
+    on_progress: F,
+}
+
+impl<R: std::io::Read, F: FnMut(u64, u64)> std::io::Read for Progress<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        (self.on_progress)(self.sent, self.total);
+        Ok(n)
     }
 }
 
@@ -323,6 +345,16 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_counts_every_byte_read() {
+        use std::io::Read;
+        let mut seen = Vec::new();
+        let mut body = Progress { inner: &[7u8; 10][..], sent: 0, total: 10, on_progress: |sent, total| seen.push((sent, total)) };
+        let mut buf = [0u8; 4];
+        while body.read(&mut buf).unwrap() > 0 {}
+        assert_eq!(seen, vec![(4, 10), (8, 10), (10, 10), (10, 10)]);
+    }
 
     #[test]
     fn base64_pads_every_length() {
