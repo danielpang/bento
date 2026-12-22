@@ -85,7 +85,7 @@ jobs:
 
   cli:
     name: Package CLI (${{ matrix.platform }})
-    needs: [resolve, verify]
+    needs: resolve
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
@@ -132,9 +132,16 @@ jobs:
             release-dist/bento-cli-*.sha256
             release-dist/install.sh
 
+  desktop_tests:
+    name: Test the desktop app
+    needs: resolve
+    uses: ./.github/workflows/desktop-tests.yml
+    with:
+      commit: ${{ needs.resolve.outputs.commit }}
+
   mac_native:
     name: Package the Mac app
-    needs: [resolve, verify]
+    needs: resolve
     uses: ./.github/workflows/mac-native.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
@@ -143,7 +150,7 @@ jobs:
 
   linux_native:
     name: Package the Linux native app
-    needs: [resolve, verify]
+    needs: resolve
     uses: ./.github/workflows/linux-native.yml
     with:
       tag: ${{ needs.resolve.outputs.tag }}
@@ -152,9 +159,10 @@ jobs:
 
   release:
     name: Publish Bento release
-    needs: [resolve, cli, mac_native, linux_native]
+    # The checks run beside the packaging, so this is what stops a release that fails one.
+    needs: [resolve, verify, desktop_tests, cli, mac_native, linux_native]
     # The Linux app is new: a release goes out without it when its build fails.
-    if: ${{ !cancelled() && needs.cli.result == 'success' && needs.mac_native.result == 'success' }}
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.desktop_tests.result == 'success' && needs.cli.result == 'success' && needs.mac_native.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write

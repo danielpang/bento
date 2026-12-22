@@ -1,0 +1,60 @@
+name: Desktop release cache
+
+# Compiles the desktop app's dependencies on main, where every release can read them. A release
+# that finds this cache compiles only Bento's own code.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/Cargo.lock"
+      - "apps/desktop/rust-toolchain.toml"
+      - ".github/workflows/desktop-release-cache.yml"
+  # GitHub deletes a cache nothing has read for seven days.
+  schedule:
+    - cron: "17 9 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners mac-native.yml and linux-native.yml package on.
+        runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
+    steps:
+      - uses: actions/checkout@v5
+      # The paths and key must match the restore steps in mac-native.yml and linux-native.yml.
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+      - name: Install the Rust toolchain
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        working-directory: apps/desktop
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - name: Build
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        working-directory: apps/desktop
+        run: cargo build --release --locked -p bento-app
+      - uses: actions/cache/save@v4
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
