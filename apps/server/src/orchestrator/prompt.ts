@@ -169,12 +169,9 @@ export function buildStagePrompt(
   return lines.join("\n");
 }
 
-/**
- * Bento publishes, so committing is enough. Push is not forbidden: a person
- * who asks for one should get it.
- */
+/** Push is not forbidden: a person who asks for one should get it. */
 const PUBLISHING =
-  "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. Once the card has a pull request, Bento pushes your new commits to it each time you finish a turn. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+  "Bento publishes your branch to GitHub and opens the pull request, and it pushes nothing by itself between publishes. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
 
 /**
  * Repeated on every resumed turn: a resumed session keeps its first prompt

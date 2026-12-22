@@ -245,24 +245,24 @@ export function mergedPullRequestRefusal(number: number): string {
   return `pull request #${number} was already merged, so there is nothing to update. Send a message to continue on a new branch, which gets its own pull request.`;
 }
 
-const ENDED_READ_TIMEOUT_MS = 8000;
+const MERGED_READ_TIMEOUT_MS = 8000;
 
 /**
- * The branch's recorded pull requests that are no longer open, by repository
+ * The branch's recorded pull requests that merged, as numbers by repository
  * URL. GitHub is asked, because the stored state is only as fresh as the last
  * read; an unreadable one falls back to the stored state.
  */
-async function endedPullRequests(
+async function mergedPullRequests(
   db: Db,
   publisher: GitHubPublisher,
   featureId: string,
   branch: string,
-): Promise<Map<string, { number: number; state: "merged" | "closed" }>> {
+): Promise<Map<string, number>> {
   const rows = await db
     .select({ repoUrl: featurePullRequests.repoUrl, number: featurePullRequests.number, state: featurePullRequests.state })
     .from(featurePullRequests)
     .where(and(eq(featurePullRequests.featureId, featureId), eq(featurePullRequests.branch, branch)));
-  const ended = new Map<string, { number: number; state: "merged" | "closed" }>();
+  const merged = new Map<string, number>();
   await Promise.all(
     rows.map(async (row) => {
       const parsed = parseRepoUrl(row.repoUrl);
@@ -273,20 +273,20 @@ async function endedPullRequests(
           const details = await Promise.race([
             publisher.getPullRequest({ owner: parsed.owner, repo: parsed.repo, prNumber: row.number }),
             new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new Error("timed out")), ENDED_READ_TIMEOUT_MS);
+              timer = setTimeout(() => reject(new Error("timed out")), MERGED_READ_TIMEOUT_MS);
             }),
           ]);
-          state = details.merged ? "merged" : details.state === "open" ? "open" : "closed";
+          state = details.merged ? "merged" : details.state;
         } catch {
           // The stored state stands.
         } finally {
           clearTimeout(timer);
         }
       }
-      if (state === "merged" || state === "closed") ended.set(row.repoUrl, { number: row.number, state });
+      if (state === "merged") merged.set(row.repoUrl, row.number);
     }),
   );
-  return ended;
+  return merged;
 }
 
 export async function publishFeatureBranches(
@@ -308,18 +308,15 @@ export async function publishFeatureBranches(
     draft?: boolean;
     /** Only these repository names are published. */
     onlyRepositories?: string[];
-    /** Push to pull requests still open and open none: one that ended is left alone, silently. */
-    existingOnly?: boolean;
   } = {},
 ): Promise<PublishOutcome> {
-  const { existingOnly, ...planOptions } = options;
-  const ended = await endedPullRequests(db, publisher, args.featureId, args.branch);
+  const merged = await mergedPullRequests(db, publisher, args.featureId, args.branch);
   // A merged branch takes no push: GitHub has no open pull request for it,
   // so ensurePullRequest would open a second one for the same commits.
   const skipped = new Map(
     args.repositories.flatMap((repo) => {
-      const pr = repo.repoUrl ? ended.get(repo.repoUrl) : undefined;
-      return pr && (existingOnly || pr.state === "merged") ? [[repo.name, pr] as const] : [];
+      const number = repo.repoUrl ? merged.get(repo.repoUrl) : undefined;
+      return number === undefined ? [] : [[repo.name, number] as const];
     }),
   );
   const result = await publishBranches(publisher, {
@@ -329,7 +326,7 @@ export async function publishFeatureBranches(
     repositories: args.repositories.filter((repo) => !skipped.has(repo.name)),
     protectedBranchRefusal: (branch) =>
       `the card's branch is named ${branch}, which is a protected branch. Rename the feature branch, then run again.`,
-    ...planOptions,
+    ...options,
     /**
      * The lease is the commit Bento last pushed, so anyone else's commit
      * fails the push. Null falls back to the tip read at push time.
@@ -355,12 +352,10 @@ export async function publishFeatureBranches(
     },
   });
 
-  if (!existingOnly) {
-    const only = options.onlyRepositories ? new Set(options.onlyRepositories) : null;
-    for (const [name, pr] of skipped) {
-      if (only && !only.has(name)) continue;
-      result.failures.push({ name, reason: mergedPullRequestRefusal(pr.number) });
-    }
+  const only = options.onlyRepositories ? new Set(options.onlyRepositories) : null;
+  for (const [name, number] of skipped) {
+    if (only && !only.has(name)) continue;
+    result.failures.push({ name, reason: mergedPullRequestRefusal(number) });
   }
 
   // The feature's own pr_number mirrors the first repository's.

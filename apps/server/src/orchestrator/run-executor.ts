@@ -86,7 +86,7 @@ import {
   captureRunPullRequestDescription,
   workspacePullRequestFile,
 } from "./pull-request-description.js";
-import { publishableRepositories, pushAfterEachTurn, pushToOpenPullRequests, settleTurnPushes, type CardPublishTarget } from "./pull-request-follow-up.js";
+import { publishableRepositories } from "./publishable.js";
 import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
 import { recoverAncestryPublishFailures } from "./rebase-run.js";
@@ -104,7 +104,7 @@ import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailabl
 import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
-import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, projectChatStarted, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
+import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
@@ -597,11 +597,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   // A coordinator's thread commands authenticate with the run's grant, which
   // a run with no proxied key and no MCP server would otherwise never mint.
   const coordinatorRun = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
-  // A session in a project whose chat has started opens its own pull request with the same grant.
-  const threadRun =
-    subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature)
-      ? await projectChatStarted(ctx.db, subject.project.id)
-      : false;
+  // A session opens and updates its own pull request with the same grant.
+  const threadRun = subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature);
   let toolsBase = coordinatorRun || threadRun ? resolveGatewayBase(ctx, driver) : null;
   // A local server binds loopback, which not every Docker forwards to. The
   // proxy's readiness route is this server at the same address.
@@ -844,9 +841,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    */
   if (live && liveChannel && wire) {
     const conversation = withTurnCapture(
-      withTurnPush(ctx, runId, subject, await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0), {
-        publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
-      }),
+      await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0),
       runId,
       () => captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows)),
     );
@@ -1215,9 +1210,6 @@ function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversati
  */
 async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Promise<void> {
   const { driver, runId, subject, repoRows, prepared, handle, branch, publisher, argv, result, emitBoard } = settlement;
-  // A finished turn's push holds the branch's lease; the publish below takes
-  // it after.
-  await settleTurnPushes(runId);
   await settleTurnCaptures(runId);
   const { profile } = subject;
   const runRole = subject.run.role;
@@ -1484,22 +1476,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         );
       }
     }
-    // A card that already has a pull request gets its new commits on it.
-    if (!mustPublish && runRole === "stage") {
-      await pushToOpenPullRequests(ctx, {
-        feature,
-        publisher,
-        branch,
-        repoRows,
-        prepared,
-        handle,
-        driver: settlement.driver,
-        say: saySystem,
-      }).catch((err: unknown) => {
-        console.warn(`could not push run ${runId}'s commits to its pull request:`, err);
-        ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "run_push" });
-      });
-    }
     for (const note of publishNotes) await saySystem(note);
   }
 
@@ -1740,21 +1716,6 @@ function withTurnCapture(conversation: LiveConversation | null, runId: string, c
       turnCaptures.set(runId, next);
     },
   };
-}
-
-/**
- * A card stage run's conversation, with commits pushed to the card's open
- * pull requests after each turn (see pull-request-follow-up.ts).
- */
-function withTurnPush(
-  ctx: AppContext,
-  runId: string,
-  subject: RunSubject,
-  conversation: LiveConversation | null,
-  target: Omit<CardPublishTarget, "feature">,
-): LiveConversation | null {
-  if (!conversation || subject.kind !== "pipeline" || subject.run.role !== "stage") return conversation;
-  return pushAfterEachTurn(ctx, runId, conversation, { ...target, feature: subject.feature });
 }
 
 async function buildRunCommand(
@@ -3548,9 +3509,7 @@ async function resumeInterruptedRun(
   let lastTurnInterrupted = false;
   if (live && liveChannel && wire) {
     const conversation = withTurnCapture(
-      withTurnPush(ctx, run.id, subject, await liveConversationFor(ctx, subject, driver), {
-        publisher, branch, repoRows, prepared, handle, driver, say: saySystem,
-      }),
+      await liveConversationFor(ctx, subject, driver),
       run.id,
       () => captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows)),
     );
