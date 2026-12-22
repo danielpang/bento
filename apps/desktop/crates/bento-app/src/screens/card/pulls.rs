@@ -239,26 +239,6 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     line
 }
 
-/// The sentence above the rows when CI fails on a live pull request. A merge
-/// conflict needs none: the row's pill and Fix conflicts say it.
-fn warnings(s: &State, t: &Tokens) -> Vec<El> {
-    let c = &s.card;
-    let Some(d) = c.detail.as_ref() else { return Vec::new() };
-    if c.finished() {
-        return Vec::new();
-    }
-    let failing = d.pull_requests.iter().filter(|pr| {
-        !matches!(CardState::state_of(&c.ended, &pr.url), Some("merged" | "closed"))
-            && CardState::state_of(&c.checks, &pr.url) == Some("failed")
-    }).count();
-    let mut out = Vec::new();
-    if failing > 0 {
-        let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
-        out.push(label(format!("{which} Use Fix CI on the row below."), 12.0, 400.0, t.failed).wrap().key("pr-warn-ci"));
-    }
-    out
-}
-
 pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let c = &s.card;
     let d = c.detail.as_ref()?;
@@ -268,11 +248,6 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
         return None;
     }
     let mut p = col().key("pull-requests").w_full().gap(8.0).pb(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
-    if show {
-        for w in warnings(s, t) {
-            p = p.child(w);
-        }
-    }
     let mut n = 0;
     let mut next = || {
         n += 1;
