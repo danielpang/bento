@@ -286,9 +286,9 @@ mod tests {
     const FEED: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Bento Native (linux-x64)</title>
+    <title>Bento (linux-x64)</title>
     <item>
-      <title>Bento Native 1.3.0</title>
+      <title>Bento 1.3.0</title>
       <sparkle:version>1.3.0</sparkle:version>
       <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
       <enclosure url="https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-x64.AppImage" length="1234" type="application/octet-stream" sparkle:edSignature="c2ln" />

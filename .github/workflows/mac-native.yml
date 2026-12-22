@@ -146,7 +146,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || secrets.MACOS_TEAM_ID }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          APP="apps/desktop/target/bundle/Bento Native.app"
+          APP="apps/desktop/target/bundle/Bento.app"
           ACTUAL="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
           test "$ACTUAL" = "$VERSION"
           # A leading '=' makes this an inline requirement instead of a file path.
@@ -175,7 +175,7 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          APP="apps/desktop/target/bundle/Bento Native.app"
+          APP="apps/desktop/target/bundle/Bento.app"
           case "$(lipo -archs "$APP/Contents/MacOS/bento-desktop")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
           ZIP="apps/desktop/target/bundle/Bento-Native-$VERSION-$ARCH.zip"
           FEED="https://github.com/danielpang/bento/releases/download/native-updates/appcast-$ARCH.xml"
@@ -194,7 +194,7 @@ jobs:
           BENTO_DATA_DIR: ${{ runner.temp }}/bento-data
           BENTO_SIDECAR_PORT: 47911
         run: |
-          SIDECAR="apps/desktop/target/bundle/Bento Native.app/Contents/Resources/sidecar"
+          SIDECAR="apps/desktop/target/bundle/Bento.app/Contents/Resources/sidecar"
           # The server stops when its stdin closes.
           sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
           for _ in $(seq 1 120); do

@@ -74,10 +74,10 @@ export function appcast({ version, arch, platform = "mac", length, signature, da
   return `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Bento Native (${name})</title>
+    <title>Bento (${name})</title>
     <link>${RELEASES}</link>
     <item>
-      <title>Bento Native ${version}</title>
+      <title>Bento ${version}</title>
       <link>${RELEASES}/tag/v${version}</link>
       <sparkle:version>${version}</sparkle:version>
       <sparkle:shortVersionString>${version}</sparkle:shortVersionString>${minimum}

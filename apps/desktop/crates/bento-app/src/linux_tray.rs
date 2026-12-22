@@ -18,8 +18,8 @@ fn icon() -> Option<TrayIcon> {
 
 /// The tray icon, kept for the life of the app. `None` when it could not be made.
 pub fn start(handle: AppHandle<State>) -> Option<Tray> {
-    let spec = TraySpec::new("ai.usebento.native", "Bento Native", icon()?)
-        .tooltip("Bento Native")
+    let spec = TraySpec::new("ai.usebento.native", "Bento", icon()?)
+        .tooltip("Bento")
         .icon_name("bento-native")
         .menu(vec![TrayItem::action("open", "Open Bento"), TrayItem::Separator, TrayItem::action("quit", "Quit Bento")]);
     let handle = std::sync::Mutex::new(handle);

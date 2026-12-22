@@ -58,7 +58,7 @@ test("the feed offers one release from its own GitHub release", () => {
 test("the Linux feed offers the release's AppImage", () => {
   const xml = appcast({ version: "1.3.0", arch: "x64", platform: "linux", length: 10, signature, date: new Date(0) });
   assert.match(xml, /url="https:\/\/github.com\/danielpang\/bento\/releases\/download\/v1.3.0\/Bento-Native-1.3.0-x64.AppImage"/);
-  assert.match(xml, /Bento Native \(linux-x64\)/);
+  assert.match(xml, /Bento \(linux-x64\)/);
   assert.doesNotMatch(xml, /minimumSystemVersion/);
   assert.deepEqual(offered(xml), { version: "1.3.0", arch: "x64", platform: "linux" });
   assert.throws(() => shouldPublish(xml, feed("1.2.0", "x64")), /cannot replace/);

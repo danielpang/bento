@@ -61,7 +61,7 @@ async function send(a: Hono, body: unknown): Promise<{ status: number; json: Fee
   return { status: res.status, json: (await res.json()) as FeedbackResult };
 }
 
-const bug = { kind: "bug", title: "Board freezes", details: "It froze.", app: "Bento Native 1.2.3", os: "macOS 15.2" };
+const bug = { kind: "bug", title: "Board freezes", details: "It froze.", app: "Bento 1.2.3", os: "macOS 15.2" };
 
 test("files the issue with the local token, labelled and signed with the app and system", async () => {
   answer = () => new Response(JSON.stringify({ number: 412, html_url: "https://github.com/x/412" }), { status: 201 });
@@ -74,7 +74,7 @@ test("files the issue with the local token, labelled and signed with the app and
   const sent = JSON.parse(String(calls[0]!.init!.body));
   assert.equal(sent.title, "Board freezes");
   assert.deepEqual(sent.labels, ["bug"]);
-  assert.match(sent.body, /^It froze\.\n\n---\nSent from Bento Native 1\.2\.3 on macOS 15\.2\.$/);
+  assert.match(sent.body, /^It froze\.\n\n---\nSent from Bento 1\.2\.3 on macOS 15\.2\.$/);
 });
 
 test("without a token, answers GitHub's prefilled page and calls nothing", async () => {
@@ -86,7 +86,7 @@ test("without a token, answers GitHub's prefilled page and calls nothing", async
   assert.equal(url.searchParams.get("template"), "feedback.md");
   assert.equal(url.searchParams.get("title"), "Board freezes");
   assert.equal(url.searchParams.get("labels"), "enhancement");
-  assert.match(url.searchParams.get("body") ?? "", /Sent from Bento Native/);
+  assert.match(url.searchParams.get("body") ?? "", /Sent from Bento/);
 });
 
 test("a token GitHub refuses falls back to the prefilled page", async () => {

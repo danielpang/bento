@@ -1,6 +1,6 @@
 # Packaging and signing the Mac app
 
-`package.sh` builds an unsigned `target/bundle/Bento Native.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-Native-<version>-<arch>.dmg` and `Bento-Native-<version>-<arch>.zip` beside it. Both run from any folder.
+`package.sh` builds an unsigned `target/bundle/Bento.app`. `sign.sh` signs it with Developer ID and the hardened runtime, notarizes and staples it, and only then writes `Bento-Native-<version>-<arch>.dmg` and `Bento-Native-<version>-<arch>.zip` beside it. Both run from any folder.
 
 ```sh
 BENTO_RELEASE_TAG=v1.2.3 apps/desktop/scripts/package.sh
@@ -53,6 +53,8 @@ Only a stable version (`1.2.3`) packaged with a public key gets the update feed 
 Put the printed public key in `apps/desktop/scripts/sparkle-public-key`, add the file's one line as the `SPARKLE_ED_PRIVATE_KEY` secret, then delete the file. Keep the keychain copy: losing the private key means a new key pair, and installed apps accept a new key only through an update signed with the same Developer ID certificate.
 
 The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-Native-<version>-<arch>.zip`; the app refuses any other address.
+
+The app is called Bento. It was called Bento Native, and these names still say so on purpose: installed apps accept an update only at a `Bento-Native-<version>-<arch>` address, the website finds the downloads by that name, and `~/.bento-native`, the `bento-native` deb package and its command belong to existing installs. Sparkle finds the new bundle by its identifier and keeps the name of the installed one, so an app installed as `Bento Native.app` keeps that file name until someone renames or reinstalls it.
 
 ## Usage analytics
 

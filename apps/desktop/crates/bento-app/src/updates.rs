@@ -352,10 +352,10 @@ pub fn vet_download(version: &str, display: &str, url: &str, current: &str, expe
 /// Why this build cannot update itself, from its Info.plist, or `None` when it can.
 pub fn disabled_reason(version: &str, feed: Option<&str>, key: Option<&str>, arch: &str) -> Option<String> {
     if stable(version).is_none() {
-        return Some(format!("This development build ({version}) does not check for updates. Install Bento Native from a release."));
+        return Some(format!("This development build ({version}) does not check for updates. Install Bento from a release."));
     }
     if feed != Some(feed_url(arch).as_str()) || key.is_none_or(|k| k.trim().is_empty()) {
-        return Some("This build was packaged without an update feed, so it does not check for updates. Install Bento Native from a release.".into());
+        return Some("This build was packaged without an update feed, so it does not check for updates. Install Bento from a release.".into());
     }
     None
 }

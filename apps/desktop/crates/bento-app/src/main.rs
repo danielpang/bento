@@ -200,7 +200,7 @@ fn new_window(s: &mut State, tx: &mut Tx) {
 }
 
 fn window_spec(id: state::WinId) -> rune::SharedWindowSpec<State> {
-    rune::SharedWindowSpec::new(state::window_key(id), "Bento Native", (1440.0, 900.0), window_view)
+    rune::SharedWindowSpec::new(state::window_key(id), "Bento", (1440.0, 900.0), window_view)
         .min_size((900.0, 600.0))
         .chrome(CHROME)
         .options(transparent_window())
@@ -472,7 +472,7 @@ fn main() {
         match instance::claim(&data::data_dir()) {
             instance::Claim::First(i) => instance = Some(i),
             instance::Claim::Running => {
-                eprintln!("Bento Native is already open on {}, and was brought forward.", data::data_dir().display());
+                eprintln!("Bento is already open on {}, and was brought forward.", data::data_dir().display());
                 return;
             }
             instance::Claim::Stuck => {
@@ -500,7 +500,7 @@ fn main() {
             .chain(screens::new_project::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),
-        ..AppSpec::new("Bento Native", (1440.0, 900.0), State::new, window_view)
+        ..AppSpec::new("Bento", (1440.0, 900.0), State::new, window_view)
     });
     let update = updates::Updates::new(None).menu();
     for item in menus(update) {

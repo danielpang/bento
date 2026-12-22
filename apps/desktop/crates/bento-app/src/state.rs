@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn window_keys_round_trip() {
         assert_eq!(window_id(Some(&window_key(3))), 3);
-        assert_eq!(window_id(Some("Bento Native")), 0);
+        assert_eq!(window_id(Some("Bento")), 0);
         assert_eq!(window_id(None), 0);
     }
 

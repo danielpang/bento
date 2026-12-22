@@ -53,8 +53,8 @@ impl Form {
 
 fn app_version() -> String {
     match crate::updater::app_version() {
-        v if v.is_empty() => "Bento Native (development build)".into(),
-        v => format!("Bento Native {v}"),
+        v if v.is_empty() => "Bento (development build)".into(),
+        v => format!("Bento {v}"),
     }
 }
 
@@ -276,7 +276,7 @@ fn scene_form(s: &mut State) -> &mut Form {
     crate::fixtures::board(s);
     open(s);
     let f = form(s);
-    f.app = "Bento Native 0.9.4".into();
+    f.app = "Bento 0.9.4".into();
     f.os = "macOS 15.2".into();
     f
 }
@@ -319,9 +319,9 @@ mod tests {
         assert!(!f.ready());
         f.title = TextEdit::new("Board freezes");
         assert!(f.ready());
-        f.app = "Bento Native 1.2.3".into();
+        f.app = "Bento 1.2.3".into();
         f.os = "macOS 15.2".into();
-        assert_eq!(f.about_line(), "Bento Native 1.2.3 · macOS 15.2");
+        assert_eq!(f.about_line(), "Bento 1.2.3 · macOS 15.2");
     }
 
     #[test]
