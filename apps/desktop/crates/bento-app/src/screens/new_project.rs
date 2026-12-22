@@ -73,13 +73,20 @@ impl Form {
         self.fill_name(taken);
     }
 
+    fn pick(&mut self, source: Source, taken: &[String]) {
+        self.source = source;
+        self.error = None;
+        self.fill_name(taken);
+    }
+
     /// Names the project after its first folder until the person types a name.
     fn fill_name(&mut self, taken: &[String]) {
         let current = self.name.text.trim();
         if !current.is_empty() && self.filled.as_deref() != Some(current) {
             return;
         }
-        self.filled = self.folders.first().map(|f| data::unique_project_name(&folder_name(f), taken.iter().map(String::as_str)));
+        let first = self.folders.first().filter(|_| self.source == Source::Existing);
+        self.filled = first.map(|f| data::unique_project_name(&folder_name(f), taken.iter().map(String::as_str)));
         let name = self.filled.clone().unwrap_or_default();
         if self.name.text != name {
             self.name = TextEdit::new(name);
@@ -95,9 +102,10 @@ impl Form {
     }
 }
 
-/// A checkout, a worktree (whose `.git` is a file), or a folder inside one.
+/// A checkout, a worktree (whose `.git` is a file), a bare repository, or a folder inside one.
 fn in_repository(folder: &Path) -> bool {
-    folder.ancestors().any(|f| f.join(".git").exists())
+    let bare = folder.join("HEAD").is_file() && folder.join("objects").is_dir();
+    folder.is_dir() && (bare || folder.ancestors().any(|f| f.join(".git").exists()))
 }
 
 pub fn open(s: &mut State) {
@@ -135,10 +143,14 @@ fn choose_folders(_: &mut State, tx: &mut Tx) {
         confirm_label: Some("Add".into()),
         ..Default::default()
     };
-    tx.open_folders(options, |s: &mut State, result, _| match result {
-        Ok(Some(paths)) => add_folders(s, paths),
-        Ok(None) => {}
-        Err(e) => s.toast(e.to_string()),
+    tx.open_folders(options, |s: &mut State, result, tx| {
+        // The answer comes on a later frame, when another window may have drawn last.
+        s.enter_window(tx);
+        match result {
+            Ok(Some(paths)) => add_folders(s, paths),
+            Ok(None) => {}
+            Err(e) => s.toast(e.to_string()),
+        }
     });
 }
 
@@ -217,9 +229,8 @@ fn code(f: &Form, t: &Tokens, k: &Kit) -> El {
         .label("Code")
         .aria_disabled(f.busy)
         .on_pick(|s: &mut State, i: usize, _: &mut Tx| {
-            let f = form(s);
-            f.source = if i == 0 { Source::Existing } else { Source::Empty };
-            f.error = None;
+            let taken = taken(s);
+            form(s).pick(if i == 0 { Source::Existing } else { Source::Empty }, &taken);
         })
         .width(None)
         .build(k)
@@ -237,11 +248,15 @@ fn drop_target(el: El, f: &Form) -> El {
     if f.busy {
         return el;
     }
-    el.on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| {
-        form(s).drop_over = false;
+    el.on_drop_files(|s: &mut State, paths: &[PathBuf], tx: &mut Tx| {
+        s.enter_window(tx);
+        if let Some(f) = s.new_project.as_mut() {
+            f.drop_over = false;
+        }
         add_folders(s, paths.to_vec());
     })
-    .on_drop_hover(|s: &mut State, over, _: &mut Tx| {
+    .on_drop_hover(|s: &mut State, over, tx: &mut Tx| {
+        s.enter_window(tx);
         if let Some(f) = s.new_project.as_mut() {
             f.drop_over = over;
         }
@@ -460,10 +475,27 @@ mod tests {
         let site = checkout(&root, "site");
         let plain = root.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
+        let file = site.join("README.md");
+        std::fs::write(&file, "").unwrap();
         let mut f = Form::new();
         f.add(vec![site.clone(), plain, site.clone()], &[]);
-        assert_eq!(f.folders, [site], "the good folder stays when another is refused");
+        assert_eq!(f.folders, [site.clone()], "the good folder stays when another is refused");
         assert_eq!(f.error.as_deref(), Some("plain is not a git repository."));
+        f.add(vec![file], &[]);
+        assert_eq!(f.folders, [site], "a file inside a repository is not one");
+        assert_eq!(f.error.as_deref(), Some("README.md is not a git repository."));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folders_name_does_not_follow_to_a_new_repository() {
+        let root = temp("switch");
+        let mut f = Form::new();
+        f.add(vec![checkout(&root, "site")], &[]);
+        f.pick(Source::Empty, &[]);
+        assert_eq!(f.name.text, "");
+        f.pick(Source::Existing, &[]);
+        assert_eq!(f.name.text, "site");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -38,7 +38,7 @@ import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driv
 import { seedAgentFor } from "../free-models.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
-import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
+import { branchExists, detectDefaultBranch, gitCommonDir, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
 import { NEW_REPOSITORY_BRANCH, createProjectRepository } from "../orchestrator/project-workspace.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
@@ -293,6 +293,26 @@ async function resolveRepositoryInput(
 }
 
 /**
+ * Two paths in one git repository, such as two folders of a monorepo or two
+ * worktrees. A card has one branch per repository and git checks a branch out
+ * once, so the second checkout would remove the first. Local mode only, since
+ * elsewhere the paths are on the runner.
+ */
+async function sharedGitRepository<T extends { localPath: string }>(ctx: AppContext, repos: readonly T[]): Promise<[T, T] | null> {
+  if (ctx.env.BENTO_MODE !== "local") return null;
+  const dirs = await Promise.all(repos.map((repo) => gitCommonDir(repo.localPath)));
+  const seen = new Map<string, T>();
+  for (const [i, repo] of repos.entries()) {
+    const dir = dirs[i];
+    if (!dir) continue;
+    const first = seen.get(dir);
+    if (first) return [first, repo];
+    seen.set(dir, repo);
+  }
+  return null;
+}
+
+/**
  * The base branch for a checkout by path: the one named, checked against the
  * checkout, or its default. Outside local mode the checkout is on the runner,
  * so the name is taken as given and blank means `main`.
@@ -389,20 +409,22 @@ export function projectRoutes(ctx: AppContext) {
           return c.json({ error: "Bento could not create a folder for this project. Check that git is installed." }, 500);
         }
       }
-      const repoInputs = [];
-      for (const requested of requestedInputs) {
-        const resolved = await resolveRepositoryInput(
-          ctx,
-          c,
-          requested,
-          membership?.organizationId ?? null,
-          newProjectDriver,
-        );
+      const resolve = (requested: RepositoryInput) =>
+        resolveRepositoryInput(ctx, c, requested, membership?.organizationId ?? null, newProjectDriver);
+      const repoInputs: ResolvedRepository[] = [];
+      // Each local checkout asks its remote for the default branch, so they ask at once.
+      const together = ctx.env.BENTO_MODE === "local" ? await Promise.all(requestedInputs.map(resolve)) : null;
+      for (const [i, requested] of requestedInputs.entries()) {
+        const resolved = together?.[i] ?? (await resolve(requested));
         if (!resolved.ok) return c.json({ error: resolved.error }, 400);
         repoInputs.push(resolved.repo);
       }
       if (duplicateRepositoryLocation(repoInputs)) {
         return c.json({ error: "the same repository was selected more than once" }, 400);
+      }
+      const shared = await sharedGitRepository(ctx, repoInputs);
+      if (shared) {
+        return c.json({ error: `${shared[0].localPath} and ${shared[1].localPath} are in the same git repository. Add it once.` }, 400);
       }
 
       const names = uniqueNames(repoInputs.map((r) => r.name ?? repoNameFromPath(r.localPath)));
@@ -509,6 +531,9 @@ export function projectRoutes(ctx: AppContext) {
         const existing = await tx.select().from(repositories).where(eq(repositories.projectId, projectId));
         const alreadyConnected = existing.find((row) => sameRepositoryLocation(row, body));
         if (alreadyConnected) return { kind: "duplicate" as const, name: alreadyConnected.name };
+        for (const row of existing) {
+          if (await sharedGitRepository(ctx, [row, body])) return { kind: "shared" as const, name: row.name };
+        }
 
         const wanted = body.name ?? repoNameFromPath(body.localPath);
         // The reserved artifacts directory counts as taken; see uniqueNames.
@@ -537,6 +562,9 @@ export function projectRoutes(ctx: AppContext) {
       if (result.kind === "missing") return c.json({ error: "not found" }, 404);
       if (result.kind === "duplicate") {
         return c.json({ error: `This checkout is already connected as ${result.name}.` }, 409);
+      }
+      if (result.kind === "shared") {
+        return c.json({ error: `This folder is in the same git repository as ${result.name}, which is already connected.` }, 409);
       }
       const row = result.row;
       const addedBy = actor(c);

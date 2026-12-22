@@ -37,10 +37,14 @@ async function remoteNames(localPath: string): Promise<string[]> {
 }
 
 /**
- * The branch a checkout's work starts from: origin's HEAD, then a
- * conventional name, then the current branch.
+ * The branch a checkout's work starts from: origin's default as origin says
+ * it now, then as the checkout last heard it, then a conventional name, then
+ * the current branch.
  */
 export async function detectDefaultBranch(localPath: string): Promise<string | null> {
+  const remoteHead = await gitOutput(localPath, ["ls-remote", "--symref", "origin", "HEAD"], 10_000);
+  const named = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(remoteHead ?? "")?.[1];
+  if (named) return named;
   const originHead = await gitOutput(localPath, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
   if (originHead?.startsWith("origin/")) return originHead.slice("origin/".length);
   for (const candidate of ["main", "master"]) {
@@ -57,9 +61,14 @@ export async function branchExists(localPath: string, branch: string): Promise<b
   return false;
 }
 
-async function gitOutput(localPath: string, args: string[]): Promise<string | null> {
+/** The .git directory behind a path, which every folder and worktree of one repository shares. */
+export async function gitCommonDir(localPath: string): Promise<string | null> {
+  return gitOutput(localPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+}
+
+async function gitOutput(localPath: string, args: string[], timeout = 0): Promise<string | null> {
   try {
-    const { stdout } = await run("git", ["-C", localPath, ...args], { env: gitEnv() });
+    const { stdout } = await run("git", ["-C", localPath, ...args], { env: gitEnv(), timeout });
     return stdout.trim() || null;
   } catch {
     return null;
