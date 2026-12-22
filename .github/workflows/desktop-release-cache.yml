@@ -4,7 +4,7 @@ name: Desktop release cache
 # that finds this cache compiles only Bento's own code.
 on:
   push:
-    branches: [main, feat/project-thread-9pa5n8]
+    branches: [main]
     paths:
       - "apps/desktop/Cargo.lock"
       - "apps/desktop/rust-toolchain.toml"
