@@ -283,6 +283,24 @@ const SCENES: &[pages::Scene] = &[
     ("no-inspector", fixtures::no_inspector),
     ("board-glass", board_glass),
     ("board-picture", board_picture),
+    ("board-daybreak", board_daybreak),
+    ("board-daybreak-light", board_daybreak_light),
+    ("board-tide", board_tide),
+    ("board-tide-light", board_tide_light),
+    ("board-ink", board_ink),
+    ("board-ink-light", board_ink_light),
+    ("board-riso", board_riso),
+    ("board-riso-light", board_riso_light),
+    ("board-lava", board_lava),
+    ("board-lava-light", board_lava_light),
+    ("board-arcade", board_arcade),
+    ("board-arcade-light", board_arcade_light),
+    ("board-acrylic", board_acrylic),
+    ("board-acrylic-light", board_acrylic_light),
+    ("board-marble", board_marble),
+    ("board-marble-light", board_marble_light),
+    ("board-oil", board_oil),
+    ("board-oil-light", board_oil_light),
     ("sidebar-hidden", fixtures::sidebar_hidden),
     ("sidebar-hidden-live", fixtures::sidebar_hidden_live),
     ("gated", fixtures::gated),
@@ -308,6 +326,20 @@ fn board_picture(s: &mut State) {
     fixtures::board(s);
     backdrop::fixtures::picture(s);
 }
+
+macro_rules! board_animated {
+    ($($dark:ident $light:ident $id:literal),*) => {$(
+        fn $dark(s: &mut State) {
+            fixtures::board(s);
+            pages::settings::fixtures::animated(s, $id, pages::settings::Mode::Dark);
+        }
+        fn $light(s: &mut State) {
+            fixtures::board(s);
+            pages::settings::fixtures::animated(s, $id, pages::settings::Mode::Light);
+        }
+    )*};
+}
+board_animated!(board_daybreak board_daybreak_light "daybreak", board_tide board_tide_light "tide", board_ink board_ink_light "ink", board_riso board_riso_light "riso", board_lava board_lava_light "lava", board_arcade board_arcade_light "arcade", board_acrylic board_acrylic_light "acrylic", board_marble board_marble_light "marble", board_oil board_oil_light "oil");
 
 fn boot_cancelled(s: &mut State) {
     s.phase = Phase::Failed(sidecar::CANCELLED.into());
@@ -448,6 +480,8 @@ fn main() {
         // Transparent from the start, so Liquid Glass can be turned on without reopening the window.
         .window_options(transparent_window())
         .compositor(metal::Metal::default())
+        // Unsteered motion (a theme's scene, a halo) needs no more; input still runs at full rate.
+        .ambient_fps(backdrop::launch_fps() as f32)
         .on_quit(on_quit)
         .on_focus(on_focus)
         .on_window_event(on_window_event)

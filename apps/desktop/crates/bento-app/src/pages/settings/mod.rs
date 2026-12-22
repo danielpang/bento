@@ -6,7 +6,7 @@ mod app_icon;
 mod background;
 mod config;
 mod connections;
-mod fixtures;
+pub(crate) mod fixtures;
 mod github;
 mod keyboard;
 mod linear;
@@ -478,6 +478,7 @@ fn choose_mode(s: &mut State, mode: Mode) {
 fn choose_theme(s: &mut State, id: String) {
     keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id.as_str()));
     s.settings.theme = id;
+    crate::backdrop::follow_theme(s);
 }
 
 fn choose_rail_live(s: &mut State, on: bool) {
@@ -657,15 +658,21 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         modes = modes.icon(i, glyph);
     }
     let modes = modes.on_pick(|s: &mut State, i, _: &mut Tx| choose_mode(s, MODES[i].0)).build(k).key("appearance-mode");
-    let mut grid = row().key("themes").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Theme");
+    let mut grid = row().key("themes").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Colors");
+    let mut animated = row().key("themes-animated").w_full().gap(12.0).flex_wrap().role("radiogroup").label("Animated");
     let chosen = s.settings.theme.as_str();
     let window_dark = t.text.luminance() > t.bg.luminance();
     for theme in theme::catalog::THEMES {
         let id = theme.id;
         let look = |dark: bool| theme::tokens(id, dark, &[]);
-        let card = theme_card(id, theme.name, theme.source, chosen == id, &look, mode, window_dark, None, t)
+        let help = theme.scene.map_or(theme.source, |scene| scene.about());
+        let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene, None, t)
             .on_press(move |s: &mut State| choose_theme(s, id.to_owned()));
-        grid = grid.child(card);
+        if theme.scene.is_some() {
+            animated = animated.child(card);
+        } else {
+            grid = grid.child(card);
+        }
     }
     let editing = s.settings.editor.as_ref();
     for c in &s.settings.custom {
@@ -676,14 +683,14 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
             .on_press(move |s: &mut State| theme_editor::edit(s, &edit_id, window_dark))
             .build(k)
             .key(format!("theme-edit-{}", c.id));
-        let card = theme_card(&c.id, &c.name, "A theme you made", chosen == c.id, &look, mode, window_dark, Some(edit), t)
+        let card = theme_card(&c.id, &c.name, "A theme you made", chosen == c.id, &look, mode, window_dark, None, Some(edit), t)
             .on_press(move |s: &mut State| choose_theme(s, id.clone()));
         grid = grid.child(card);
     }
     if let Some(e) = editing.filter(|e| e.new) {
         let look = |dark: bool| theme::derive(e.draft.palette(dark), dark);
         let name = if s.settings.theme_name.text.trim().is_empty() { "My theme" } else { s.settings.theme_name.text.trim() };
-        grid = grid.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, None, t));
+        grid = grid.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, None, None, t));
     } else {
         let from = s.settings.theme.clone();
         grid = grid.child(
@@ -734,7 +741,10 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(
             panel("appearance-theme", t)
                 .child(title_row("Theme", Some(modes), t))
-                .child(note("Ports of popular open source editor themes, each with a light and a dark variant, or one of your own. System follows your Mac.", t))
+                .child(note("Animated themes bring a moving background. The rest are colors alone: ports of popular open source editor themes, or one of your own. Each has a light and a dark variant, and System follows your Mac.", t))
+                .child(label("Animated", 11.5, 550.0, t.dim))
+                .child(animated)
+                .child(label("Colors", 11.5, 550.0, t.dim))
                 .child(grid),
         )
         .child(background::view(s, t, k));
@@ -747,7 +757,7 @@ const THEME_CARD_H: f32 = 128.0;
 
 /// A card in the theme grid: a drawing of the window in `look`, its colors, and its name.
 #[allow(clippy::too_many_arguments)]
-fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) -> Tokens, mode: Mode, window_dark: bool, trailing: Option<El>, t: &Tokens) -> El {
+fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) -> Tokens, mode: Mode, window_dark: bool, scene: Option<theme::scene::Scene>, trailing: Option<El>, t: &Tokens) -> El {
     let mut title = row()
         .w_full()
         .h(18.0)
@@ -776,7 +786,7 @@ fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) ->
         .checked(on)
         .focusable(true)
         .touch(t)
-        .child(preview(look, mode))
+        .child(preview(look, mode, scene, crate::backdrop::moves(t.still, true)))
         .child(swatches(&look(window_dark)))
         .child(title)
 }
@@ -789,13 +799,15 @@ fn swatches(p: &Tokens) -> El {
     row().w_full().px(2.0).gap(8.0).center_y().child(chip).child(spacer()).child(colors)
 }
 
-/// A small drawing of the window in a theme; System is split down the middle.
-fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode) -> El {
+/// A small drawing of the window in a theme, over its moving background if it has one; System is
+/// split down the middle.
+fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<theme::scene::Scene>, moving: bool) -> El {
     let half = |dark: bool| {
         let p = look(dark);
-        let nav = col().w(26.0).h_full().padding(5.0).gap(4.0).fill(p.panel).child(el().w_full().h(4.0).radius(2.0).fill(p.brand));
+        let (panel, page) = if scene.is_some() { (p.panel.alpha(0.72), p.bg.alpha(0.2)) } else { (p.panel, p.bg) };
+        let nav = col().w(26.0).h_full().padding(5.0).gap(4.0).fill(panel).child(el().w_full().h(4.0).radius(2.0).fill(p.brand));
         let nav = (0..2).fold(nav, |n, _| n.child(el().w_full().h(4.0).radius(2.0).fill(p.line)));
-        let board = row().grow(1.0).h_full().padding(6.0).gap(5.0).fill(p.bg);
+        let board = row().grow(1.0).h_full().padding(6.0).gap(5.0).fill(page);
         let board = [p.running, p.succeeded, p.gated].into_iter().enumerate().fold(board, |b, (i, status)| {
             let card = col()
                 .w_full()
@@ -809,7 +821,11 @@ fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode) -> El {
                 .child(el().w(6.0).h(3.0).radius(1.5).fill(status));
             b.child(col().grow(1.0).gap(4.0).child(card).child(el().w_full().h(10.0 + 4.0 * i as f32).radius(3.0).fill(p.raised)))
         });
-        row().grow(1.0).h_full().child(nav).child(board)
+        let window = row().grow(1.0).h_full().child(nav).child(board);
+        match scene {
+            Some(scene) => col().grow(1.0).h_full().child(crate::metal::scene(scene, dark, moving)).child(window.w_full()),
+            None => window,
+        }
     };
     let frame = row().w_full().h(72.0).radius(6.0).clip_rounded(6.0);
     match mode {
@@ -845,6 +861,8 @@ const SCENES: &[Scene] = &[
     ("settings/appearance-light", fixtures::appearance_light),
     ("settings/appearance-glass", fixtures::appearance_glass),
     ("settings/appearance-picture", fixtures::appearance_picture),
+    ("settings/appearance-animated", fixtures::appearance_animated),
+    ("settings/appearance-animated-light", fixtures::appearance_animated_light),
     ("settings/appearance-icon", fixtures::appearance_icon),
     ("settings/appearance-icon-light", fixtures::appearance_icon_light),
     ("settings/appearance-custom", fixtures::appearance_custom),

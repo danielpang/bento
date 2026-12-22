@@ -11,7 +11,13 @@ use crate::icons;
 use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
-const KINDS: [(Kind, &str, &rune::Icon); 3] = [(Kind::Solid, "Solid", &icons::SOLID), (Kind::Glass, "Glass", &icons::GLASS), (Kind::Image, "Picture", &icons::IMAGE)];
+const KINDS: [(Kind, &str, &rune::Icon); 4] =
+    [(Kind::Scene, "Animated", &icons::SCENE), (Kind::Solid, "Solid", &icons::SOLID), (Kind::Glass, "Glass", &icons::GLASS), (Kind::Image, "Picture", &icons::IMAGE)];
+
+/// The backgrounds on offer: Animated only under a theme that has a moving background.
+fn kinds(animated: bool) -> &'static [(Kind, &'static str, &'static rune::Icon)] {
+    if animated { &KINDS } else { &KINDS[1..] }
+}
 
 /// A picture card's size: four to a row in the settings column.
 const CARD_W: f32 = 136.0;
@@ -19,23 +25,34 @@ const THUMB_H: f32 = 84.0;
 
 pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let b = &s.backdrop;
-    let at = KINDS.iter().position(|(kind, ..)| *kind == b.kind);
-    let labels = KINDS.map(|(_, name, _)| name);
+    let animated = crate::theme::catalog::find_scene(&s.settings.theme).is_some();
+    let offered = kinds(animated);
+    // Left on Animated under a theme with nothing to animate, the window shows the theme's solid color.
+    let shown = if b.kind == Kind::Scene && !animated { Kind::Solid } else { b.kind };
+    let at = offered.iter().position(|(kind, ..)| *kind == shown);
+    let labels: Vec<&str> = offered.iter().map(|(_, name, _)| *name).collect();
     let mut kinds = SegmentedControl::new(&labels, at).label("Background").fit();
-    for (i, (_, _, glyph)) in KINDS.iter().enumerate() {
+    for (i, (_, _, glyph)) in offered.iter().enumerate() {
         kinds = kinds.icon(i, glyph);
     }
-    let kinds = kinds.on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, KINDS[i].0)).build(k).key("background-kind");
-    let about = match b.kind {
+    let kinds = kinds.on_pick(move |s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, offered[i].0)).build(k).key("background-kind");
+    let about = match shown {
+        Kind::Scene => "",
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
         Kind::Image => "Pick a preset, add pictures from your Mac, or paste an Unsplash link. Added pictures stay here so you can switch back anytime.",
     };
-    let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
-    if b.kind != Kind::Solid {
+    let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t));
+    if !about.is_empty() {
+        p = p.child(note(about, t));
+    }
+    if shown != Kind::Solid {
         p = p.child(tint_row(s, t, k));
     }
-    if b.kind == Kind::Image {
+    if shown == Kind::Scene {
+        p = p.child(fps_row(s, t, k));
+    }
+    if shown == Kind::Image {
         p = p.child(pictures(s, t, k));
         if let Some(picture) = b.selected_local() {
             p = p.child(rename_photo(s, &picture.name, t, k));
@@ -51,6 +68,7 @@ fn tint_row(s: &State, t: &Tokens, k: &Kit) -> El {
     let name = "Opacity";
     let help = match b.kind {
         Kind::Glass => "How much of your theme's color covers the glass. Lower shows more of your desktop.",
+        Kind::Scene => "How much of your theme's color covers the moving background. Higher keeps text easier to read.",
         _ => "How much of your theme's color covers the picture. Higher keeps text easier to read.",
     };
     let value = b.tint();
@@ -70,10 +88,32 @@ fn tint_row(s: &State, t: &Tokens, k: &Kit) -> El {
         .gap(12.0)
         .center_y()
         .help(help.to_owned())
-        .child(label(name, 12.5, 450.0, t.text).w(64.0))
+        .child(label(name, 12.5, 450.0, t.text).w(84.0))
         .child(slider)
         .child(spacer())
         .child(label(percent, 12.5, 450.0, t.dim).w(40.0).a11y_hidden())
+}
+
+/// How often the moving background draws.
+fn fps_row(s: &State, t: &Tokens, k: &Kit) -> El {
+    let fps = s.backdrop.fps;
+    let labels: Vec<String> = backdrop::FPS.iter().map(|f| f.to_string()).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let pick = SegmentedControl::new(&labels, backdrop::FPS.iter().position(|f| *f == fps))
+        .label("Frames a second")
+        .fit()
+        .on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_fps(s, backdrop::FPS[i]))
+        .build(k)
+        .key("background-fps");
+    row()
+        .key("background-fps-row")
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .help("Frames a second for the moving background and other idle motion. 30 is easier on your battery. Typing and scrolling always run at full speed.".to_owned())
+        .child(label("Smoothness", 12.5, 450.0, t.text).w(84.0))
+        .child(pick)
+        .child(label("frames a second", 12.5, 450.0, t.dim))
 }
 
 fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
