@@ -5,12 +5,11 @@
 //! Agent bytes are untrusted: only raster images are decoded, into pixels. Anything else is a
 //! chip that hands the file to the Mac's own app for it (Preview for a PDF).
 
-use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bento_client::{Client, MediaFile};
-use rune::{El, Image, ImageCache, SurfaceFit, Tx, col, el, row};
+use rune::{El, Image, ImageCache, Pixels, SurfaceFit, Tx, col, el, row};
 use rune_kit::{IconButtonVariant, Kit};
 
 use crate::icons;
@@ -20,20 +19,76 @@ use crate::theme::{Tokens, Touch, label};
 
 /// The tallest an image is drawn in a conversation, in points. Its width is the conversation's.
 const PREVIEW_H: f32 = 480.0;
-/// The longest side a still is decoded to for the conversation, in pixels. Rune evicts images
-/// from the GPU past 96 MB, visible or not, which a few full screenshots pass.
+/// The longest side a still is decoded to for the conversation, in pixels.
 const PREVIEW_PX: f32 = 1800.0;
+/// The longest side a still is decoded to over the window, in pixels.
+const FULL_PX: f32 = 6016.0;
 
 pub struct Loaded {
     bytes: Arc<[u8]>,
-    image: Option<Image>,
+    image: Option<Picture>,
     /// The image at its own size, decoded once it is shown over the window.
-    full: OnceCell<Image>,
+    full: OnceLock<Picture>,
+}
+
+/// An image that decodes off the UI thread.
+#[derive(Clone, Default)]
+struct Picture(Arc<OnceLock<Option<Decoded>>>);
+
+enum Decoded {
+    /// A still's own pixels. Rune draws an `Image` this large some frames after it is asked to, and
+    /// evicts it past a budget, on screen or not. Bare pixels are drawn in the frame they are in.
+    Still(Pixels),
+    Moving(Image),
+}
+
+impl Picture {
+    /// Decodes a still to at most `px` on its longest side. `done` wakes the window.
+    fn decode(cache: &Arc<ImageCache>, bytes: Arc<[u8]>, mime: &str, px: f32, done: impl FnOnce() + Send + 'static) -> Picture {
+        let picture = Picture::default();
+        let (into, cache) = (picture.0.clone(), cache.clone());
+        let may_move = !matches!(mime, "image/png" | "image/jpeg");
+        std::thread::spawn(move || {
+            let _ = into.set(Self::read(&cache, bytes, may_move, px));
+            done();
+        });
+        picture
+    }
+
+    fn read(cache: &ImageCache, bytes: Arc<[u8]>, may_move: bool, px: f32) -> Option<Decoded> {
+        if may_move {
+            let image = cache.load(bytes.clone());
+            image.wait().ok()?;
+            if image.is_animated() {
+                return Some(Decoded::Moving(image));
+            }
+        }
+        let image = cache.load_scaled(bytes, px, 1.0);
+        image.wait().ok()?;
+        let (w, h, rgba) = image.to_rgba()?;
+        let pixels = Pixels::new();
+        // Fills in once its smaller levels are built, and wakes the window through the cache.
+        cache.rgba_into(&pixels, w, h, rgba);
+        Some(Decoded::Still(pixels))
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self.0.get(), Some(None))
+    }
+
+    /// The pixels and their size, once there are any.
+    fn shown(&self) -> Option<(&Pixels, u32, u32)> {
+        let (pixels, w, h) = match self.0.get()?.as_ref()? {
+            Decoded::Still(p) => (p, p.size().0, p.size().1),
+            Decoded::Moving(i) => (i.pixels(), i.size()?[0], i.size()?[1]),
+        };
+        (w > 0 && h > 0).then_some((pixels, w, h))
+    }
 }
 
 #[derive(Default)]
 pub struct Media {
-    cache: Option<ImageCache>,
+    cache: Option<Arc<ImageCache>>,
     files: HashMap<String, Load<Loaded>>,
     /// The image shown full size, over the window.
     pub zoomed: Option<MediaFile>,
@@ -49,16 +104,12 @@ pub enum Msg {
 
 pub fn apply(s: &mut State, m: Msg) {
     let Msg::Bytes { file, result } = m else { return };
-    let bus = s.conn.bus.clone();
-    let cache = s.media.cache.get_or_insert_with(|| ImageCache::new(Arc::new(move || bus.send(Msg::Decoded))));
+    let (bus, done) = (s.conn.bus.clone(), s.conn.bus.clone());
+    let cache = s.media.cache.get_or_insert_with(|| Arc::new(ImageCache::new(Arc::new(move || bus.send(Msg::Decoded)))));
     let loaded = Load::from(result.map(|bytes| {
         let bytes: Arc<[u8]> = bytes.into();
-        let image = file.is_image().then(|| {
-            // Scaling keeps only the first frame, so what may be animated stays whole.
-            let still = matches!(file.mime.as_str(), "image/png" | "image/jpeg");
-            if still { cache.load_scaled(bytes.clone(), PREVIEW_PX, 1.0) } else { cache.load(bytes.clone()) }
-        });
-        Loaded { bytes, image, full: OnceCell::new() }
+        let image = file.is_image().then(|| Picture::decode(cache, bytes.clone(), &file.mime, PREVIEW_PX, move || done.send(Msg::Decoded)));
+        Loaded { bytes, image, full: OnceLock::new() }
     }));
     if let Some(at) = s.media.opening.iter().position(|f| f.id == file.id) {
         s.media.opening.remove(at);
@@ -166,7 +217,7 @@ pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
         let k = format!("{key}-{i}");
         let loaded = s.media.files.get(&f.id);
         let shown = match loaded {
-            Some(Load::Ready(Loaded { image: Some(img), .. })) if img.error().is_none() => Some(thumbnail(img, &k, t)),
+            Some(Load::Ready(Loaded { image: Some(img), .. })) if !img.failed() => Some(thumbnail(img, &k, t)),
             Some(Load::Failed { .. }) | Some(Load::Ready(_)) => None,
             _ if f.is_image() => Some(placeholder(&k, t)),
             _ => None,
@@ -209,8 +260,8 @@ fn fit(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
     (w * scale, h * scale)
 }
 
-fn thumbnail(img: &Image, key: &str, t: &Tokens) -> El {
-    let Some([w, h]) = img.size().filter(|[w, h]| *w > 0 && *h > 0) else { return placeholder(key, t) };
+fn thumbnail(img: &Picture, key: &str, t: &Tokens) -> El {
+    let Some((pixels, w, h)) = img.shown() else { return placeholder(key, t) };
     // Never drawn past its own size, so a small image stays sharp.
     let (_, max_h) = fit(w, h, w as f32, PREVIEW_H);
     el().key(key.to_owned())
@@ -220,7 +271,7 @@ fn thumbnail(img: &Image, key: &str, t: &Tokens) -> El {
         .aspect_fit(w as f32 / h as f32)
         .radius(8.0)
         .border(1.0, t.line)
-        .pixels_fit(img.pixels(), SurfaceFit::Fill)
+        .pixels_fit(pixels, SurfaceFit::Fill)
 }
 
 fn placeholder(key: &str, t: &Tokens) -> El {
@@ -239,9 +290,13 @@ fn placeholder(key: &str, t: &Tokens) -> El {
 pub fn lightbox(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(file) = &s.media.zoomed else { return };
     let Some(Load::Ready(Loaded { image: Some(preview), bytes, full })) = s.media.files.get(&file.id) else { return };
-    let full = s.media.cache.as_ref().filter(|_| !bytes.is_empty()).map(|c| full.get_or_init(|| c.load(bytes.clone())));
-    let img = full.filter(|i| i.size().is_some()).unwrap_or(preview);
-    let Some([w, h]) = img.size().filter(|[w, h]| *w > 0 && *h > 0) else { return };
+    let full = s.media.cache.as_ref().filter(|_| !bytes.is_empty()).map(|c| {
+        full.get_or_init(|| {
+            let bus = s.conn.bus.clone();
+            Picture::decode(c, bytes.clone(), &file.mime, FULL_PX, move || bus.send(Msg::Decoded))
+        })
+    });
+    let Some((pixels, w, h)) = full.and_then(Picture::shown).or_else(|| preview.shown()) else { return };
     let max_w = (s.window_w - 160.0).clamp(320.0, 1400.0);
     let (iw, ih) = fit(w, h, max_w - 48.0, 640.0);
     let opened = file.clone();
@@ -254,14 +309,19 @@ pub fn lightbox(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .w_full()
         .gap(10.0)
         .items_center()
-        .child(el().key("media-zoom-image").w(iw).h(ih).radius(6.0).pixels_fit(img.pixels(), SurfaceFit::Fill))
+        .child(el().key("media-zoom-image").w(iw).h(ih).radius(6.0).pixels_fit(pixels, SurfaceFit::Fill))
         .child(row().w_full().justify_end().child(open_key));
     rune_kit::Dialog::new("media-zoom", file.name().to_owned())
         .width(iw + 48.0)
         .fit()
         .open(true)
         .click_outside(true)
-        .on_close(|s: &mut State| s.media.zoomed = None)
+        .on_close(|s: &mut State| {
+            // The full size copy is large, and only this shows it.
+            if let Some(file) = s.media.zoomed.take() && let Some(Load::Ready(l)) = s.media.files.get_mut(&file.id) {
+                l.full = OnceLock::new();
+            }
+        })
         .child(body)
         .build(k, layer);
 }
@@ -304,6 +364,25 @@ pub fn sent_files(names: &[String], key: &str, t: &Tokens) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_still_becomes_pixels_and_a_broken_image_says_so() {
+        let cache = Arc::new(ImageCache::new(Arc::new(|| {})));
+        let read = |bytes: Vec<u8>, mime: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = Picture::decode(&cache, bytes.into(), mime, 300.0, move || tx.send(()).unwrap());
+            rx.recv().unwrap();
+            p
+        };
+        let png = Pixels::from_rgba(600, 400, vec![90; 600 * 400 * 4]).to_png().unwrap();
+        for mime in ["image/png", "image/webp"] {
+            let p = read(png.clone(), mime);
+            let Some(Some(Decoded::Still(pixels))) = p.0.get() else { panic!("not a still") };
+            crate::backdrop::fixtures::wait(pixels);
+            assert_eq!(p.shown().map(|(_, w, h)| (w, h)), Some((300, 200)));
+        }
+        assert!(read(b"not an image".to_vec(), "image/png").failed());
+    }
 
     #[test]
     fn a_message_and_its_files_come_apart() {
@@ -357,10 +436,9 @@ pub mod scenes {
                 fill(&mut px, col_x + 26, row_y + 38, col_x + 120, row_y + 46, [110, 110, 118]);
             }
         }
-        let cache = s.media.cache.get_or_insert_with(|| ImageCache::new(Arc::new(|| {})));
-        let image = cache.rgba(w, h, px);
-        let _ = image.wait();
-        s.media.files.insert(id.to_owned(), Load::Ready(Loaded { bytes: Arc::from(Vec::new()), image: Some(image), full: OnceCell::new() }));
+        let image = Picture::default();
+        let _ = image.0.set(Some(Decoded::Still(Pixels::from_rgba(w, h, px))));
+        s.media.files.insert(id.to_owned(), Load::Ready(Loaded { bytes: Arc::from(Vec::new()), image: Some(image), full: OnceLock::new() }));
         MediaFile { id: id.to_owned(), path: format!("artifacts/{name}"), kind: "image".into(), mime: "image/png".into() }
     }
 

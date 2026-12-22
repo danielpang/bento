@@ -254,6 +254,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             if (s.window_w - r[2]).abs() >= 1.0 {
                 s.window_w = r[2];
             }
+            crate::backdrop::resized(s, r[2], r[3]);
         });
     match under {
         Some(under) => rune::el().key("window").w_full().h_full().child(under).child(shell.w_full().h_full()),

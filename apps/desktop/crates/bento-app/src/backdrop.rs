@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, Pixels, SurfaceFit, SystemMaterial, TextEdit, el};
 
@@ -161,8 +162,14 @@ impl Default for Picture {
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
 pub const GLASS_TINT: f32 = 0.6;
 pub const IMAGE_TINT: f32 = 0.7;
-/// The longest side a picture is decoded to, in pixels.
-const PICTURE_PX: f32 = 2560.0;
+/// The longest side a picture is downloaded at, in pixels: the widest Mac display's.
+const PICTURE_PX: u32 = 6016;
+/// The longest side pictures were once downloaded at. One this size is fetched again.
+const OLD_PICTURE_PX: u32 = 2560;
+/// The window a picture is decoded for before the real one is laid out, in pixels.
+const FIRST_WINDOW: [f32; 2] = [3072.0, 2048.0];
+/// The longest side Rune decodes.
+const MAX_SIDE: f32 = 8192.0;
 /// The paces on offer for motion nobody is steering, in frames a second. The first is the default.
 pub const FPS: [u32; 2] = [30, 60];
 
@@ -230,14 +237,32 @@ pub struct Backdrop {
     cache: Option<Arc<ImageCache>>,
     /// Decoded thumbnails, by file path.
     images: HashMap<PathBuf, rune::Image>,
-    /// Decoded full pictures, by file path, empty until decoded. Not `Image`s: Rune evicts the
-    /// oldest of those from the GPU, on screen or not, and brings one back some frames later.
-    /// Bare pixels are uploaded in the frame that draws them.
-    pictures: HashMap<PathBuf, Pixels>,
+    /// Decoded full pictures, by file path.
+    pictures: HashMap<PathBuf, Full>,
+    /// The largest window so far, in pixels.
+    window: [f32; 2],
     /// Downloads under way, by file path.
     fetching: HashSet<PathBuf>,
     /// Downloads that failed, so a picker that mounts again does not ask forever.
     failed: HashSet<PathBuf>,
+}
+
+/// A picture decoded to cover the window. Not an `Image`: Rune evicts the oldest of those from
+/// the GPU, on screen or not, and brings one back some frames later. Bare pixels are uploaded in
+/// the frame that draws them.
+struct Full {
+    /// Empty until decoded.
+    pixels: Pixels,
+    /// The window it was decoded for.
+    window: [f32; 2],
+    /// The latest decode asked for. An older one that finishes late is dropped.
+    turn: Arc<AtomicU64>,
+}
+
+impl Full {
+    fn covers(&self, window: [f32; 2]) -> bool {
+        self.window[0] >= window[0] && self.window[1] >= window[1]
+    }
 }
 
 impl Default for Backdrop {
@@ -262,6 +287,7 @@ impl Default for Backdrop {
             cache: None,
             images: HashMap::new(),
             pictures: HashMap::new(),
+            window: FIRST_WINDOW,
             fetching: HashSet::new(),
             failed: HashSet::new(),
         }
@@ -298,7 +324,7 @@ fn settings_file() -> PathBuf {
 }
 
 fn url(art: &Art, thumb: bool) -> String {
-    let width = if thumb { 480 } else { 2560 };
+    let width = if thumb { 480 } else { PICTURE_PX };
     format!("https://images.unsplash.com/{}?w={width}&fm=jpg&q=80", art.photo)
 }
 
@@ -356,23 +382,70 @@ impl Backdrop {
     }
 }
 
-/// Decodes a full picture off the UI thread. The cache's waker redraws once it is ready.
-fn decode(s: &mut State, path: PathBuf, bytes: Arc<[u8]>) {
+/// Decodes a full picture for the window, off the UI thread. A picture already shown stays until
+/// the new one is ready. `from` is where a picture saved too small can be had larger.
+fn decode(s: &mut State, path: PathBuf, bytes: Arc<[u8]>, from: Option<String>) {
     let cache = image_cache(s).clone();
-    let picture = Pixels::new();
-    s.backdrop.pictures.insert(path, picture.clone());
-    std::thread::spawn(move || {
-        let image = cache.load_scaled(bytes, PICTURE_PX, 1.0);
-        if image.wait().is_ok() && let Some((w, h, rgba)) = image.to_rgba() {
-            cache.rgba_into(&picture, w, h, rgba);
+    let window = s.backdrop.window;
+    let full = s.backdrop.pictures.entry(path.clone()).or_insert_with(|| Full { pixels: Pixels::new(), window, turn: Arc::default() });
+    full.window = window;
+    let (pixels, turn) = (full.pixels.clone(), full.turn.clone());
+    let mine = turn.fetch_add(1, Ordering::Relaxed) + 1;
+    let show = move |cache: &ImageCache, image: &rune::Image| {
+        if turn.load(Ordering::Relaxed) == mine && let Some((w, h, rgba)) = image.to_rgba() {
+            cache.rgba_into(&pixels, w, h, rgba);
         }
+    };
+    std::thread::spawn(move || {
+        let Some(image) = cover(&cache, bytes, window) else { return };
+        show(&cache, &image);
+        let saved = image.size().map_or(0, |[w, h]| w.max(h));
+        let Some(url) = from.filter(|_| saved == OLD_PICTURE_PX && window[0].max(window[1]) > saved as f32) else { return };
+        let larger = path.with_extension("larger");
+        if download(&url, &larger).is_ok()
+            && let Ok(bytes) = std::fs::read(&larger)
+            && let Some(image) = cover(&cache, bytes.into(), window)
+            && std::fs::rename(&larger, &path).is_ok()
+        {
+            show(&cache, &image);
+        }
+        let _ = std::fs::remove_file(&larger);
     });
+}
+
+/// Decodes a picture just large enough to cover `window`, or at its own size if it is smaller.
+fn cover(cache: &ImageCache, bytes: Arc<[u8]>, window: [f32; 2]) -> Option<rune::Image> {
+    let px = window[0].max(window[1]);
+    let image = cache.load_scaled(bytes.clone(), px, 1.0);
+    let [w, h] = image.wait().ok()?.map(|v| v as f32);
+    // A picture of another shape than the window needs a longer side to cover it.
+    let short = (window[0] / w).max(window[1] / h);
+    if short <= 1.0 || w.max(h) < px {
+        return Some(image);
+    }
+    let image = cache.load_scaled(bytes, (px * short).ceil().min(MAX_SIDE), 1.0);
+    image.wait().ok()?;
+    Some(image)
+}
+
+/// Decodes the picture again when a window grows past what it was decoded for.
+pub fn resized(s: &mut State, w: f32, h: f32) {
+    // Twice the points is every Mac display's pixels, and the steps keep a drag from decoding at each move.
+    let need = [w, h].map(|v| (v * 2.0 / 512.0).ceil() * 512.0);
+    let b = &mut s.backdrop;
+    let window = [b.window[0].max(need[0]), b.window[1].max(need[1])];
+    if window != b.window {
+        b.window = window;
+        if b.kind == Kind::Image {
+            show_picture(s);
+        }
+    }
 }
 
 /// Decodes a full picture or a thumbnail if it is on disk, and downloads it from `url` first if not.
 fn want(s: &mut State, path: &Path, url: Option<String>, thumb: bool) {
     let b = &mut s.backdrop;
-    if b.images.contains_key(path) || b.pictures.contains_key(path) || b.fetching.contains(path) || b.failed.contains(path) {
+    if b.images.contains_key(path) || b.pictures.get(path).is_some_and(|f| f.covers(b.window)) || b.fetching.contains(path) || b.failed.contains(path) {
         return;
     }
     if path.exists() {
@@ -381,7 +454,7 @@ fn want(s: &mut State, path: &Path, url: Option<String>, thumb: bool) {
                 let image = image_cache(s).load(bytes);
                 s.backdrop.images.insert(path.to_owned(), image);
             }
-            Ok(bytes) => decode(s, path.to_owned(), bytes.into()),
+            Ok(bytes) => decode(s, path.to_owned(), bytes.into(), url),
             Err(e) => {
                 b.failed.insert(path.to_owned());
                 s.toast(format!("Could not read {}: {e}", path.display()));
@@ -406,13 +479,11 @@ fn want(s: &mut State, path: &Path, url: Option<String>, thumb: bool) {
 pub fn want_art(s: &mut State, art: &Art, thumb: bool) {
     let path = art_file(art, thumb);
     if let Some((picture, small)) = art.bundled {
-        if !s.backdrop.images.contains_key(&path) && !s.backdrop.pictures.contains_key(&path) {
-            if thumb {
-                let image = image_cache(s).load(small.to_vec());
-                s.backdrop.images.insert(path, image);
-            } else {
-                decode(s, path, picture.into());
-            }
+        if thumb && !s.backdrop.images.contains_key(&path) {
+            let image = image_cache(s).load(small.to_vec());
+            s.backdrop.images.insert(path, image);
+        } else if !thumb && !s.backdrop.pictures.get(&path).is_some_and(|f| f.covers(s.backdrop.window)) {
+            decode(s, path, picture.into(), None);
         }
         return;
     }
@@ -639,7 +710,7 @@ fn show_picture(s: &mut State) {
                 want_art(s, art, false);
             }
         }
-        Picture::Unsplash(id) => want(s, &unsplash::file(&imports_folder(), &id), None, false),
+        Picture::Unsplash(id) => want(s, &unsplash_file(&id), Some(unsplash::url(&id)), false),
         Picture::File(p) => want(s, &p, None, false),
     }
 }
@@ -737,7 +808,7 @@ pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
         Kind::Glass => Some(base.system_material_with(SystemMaterial::Glass, MaterialParams::new()).child(tint)),
         Kind::Image => {
             // The window itself is see through, so its own color always lies under the picture.
-            let picture = b.pictures.get(&b.picture_file()).filter(|p| p.size().0 > 0).map(|p| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p, SurfaceFit::Fill).image_filter(ImageFilter::Linear));
+            let picture = b.pictures.get(&b.picture_file()).map(|f| &f.pixels).filter(|p| p.size().0 > 0).map(|p| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p, SurfaceFit::Fill).image_filter(ImageFilter::Linear));
             Some(base.fill(t.bg).children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
         Kind::Scene => {
@@ -799,7 +870,7 @@ pub mod fixtures {
                 }
             }
         }
-        s.backdrop.pictures.insert(path.to_owned(), Pixels::from_rgba(w, h, px.clone()));
+        s.backdrop.pictures.insert(path.to_owned(), Full { pixels: Pixels::from_rgba(w, h, px.clone()), window: [f32::INFINITY; 2], turn: Arc::default() });
         let image = image_cache(s).rgba(w, h, px);
         let _ = image.wait();
         s.backdrop.images.insert(path.to_owned(), image);
@@ -823,7 +894,7 @@ pub mod fixtures {
                     want_art(s, art, thumb);
                 }
                 let _ = s.backdrop.images[&art_file(art, true)].wait();
-                wait(&s.backdrop.pictures[&art_file(art, false)]);
+                wait(&s.backdrop.pictures[&art_file(art, false)].pixels);
                 continue;
             }
             scene(s, &art_file(art, true), i);
@@ -871,9 +942,57 @@ mod tests {
         let mut s = State::new();
         want_art(&mut s, &ART[0], false);
         let path = art_file(&ART[0], false);
-        fixtures::wait(&s.backdrop.pictures[&path]);
-        assert_eq!(s.backdrop.pictures[&path].size(), (1536, 1024));
+        fixtures::wait(&s.backdrop.pictures[&path].pixels);
+        assert_eq!(s.backdrop.pictures[&path].pixels.size(), (1536, 1024));
         assert!(!s.backdrop.images.contains_key(&path));
+    }
+
+    #[test]
+    fn a_picture_is_decoded_to_cover_the_window_whatever_its_shape() {
+        let cache = ImageCache::new(Arc::new(|| {}));
+        let picture = |w: u32, h: u32| -> Arc<[u8]> { Pixels::from_rgba(w, h, vec![90; (w * h * 4) as usize]).to_png().unwrap().into() };
+        let size = |bytes, window| cover(&cache, bytes, window).unwrap().size().unwrap();
+        assert_eq!(size(picture(1200, 800), [600.0, 300.0]), [600, 400]);
+        // A tall picture under a wide window is sized by its width.
+        assert_eq!(size(picture(800, 1200), [600.0, 300.0]), [600, 900]);
+        assert_eq!(size(picture(400, 300), [600.0, 300.0]), [400, 300]);
+    }
+
+    #[test]
+    fn a_picture_saved_small_is_replaced_by_a_larger_one_but_never_by_a_bad_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |w: u32, h: u32| Pixels::from_rgba(w, h, vec![90; (w * h * 4) as usize]).to_png().unwrap();
+        let from = dir.path().join("from");
+        let shown = |name: &str, served: Vec<u8>| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, png(OLD_PICTURE_PX, 16)).unwrap();
+            std::fs::write(&from, served).unwrap();
+            let mut s = State::new();
+            want(&mut s, &path, Some(format!("file://{}", from.display())), false);
+            // The last thing a decode does is let go of the turn it holds.
+            let turn = s.backdrop.pictures[&path].turn.clone();
+            while Arc::strong_count(&turn) > 2 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (std::fs::read(&path).unwrap().len(), path)
+        };
+        assert_eq!(shown("a.png", png(4000, 25)).0, png(4000, 25).len());
+        assert_eq!(shown("b.png", b"<html>sign in".to_vec()).0, png(OLD_PICTURE_PX, 16).len());
+    }
+
+    #[test]
+    fn a_larger_window_asks_for_the_picture_again_and_keeps_the_one_shown() {
+        let mut s = State::new();
+        s.backdrop.kind = Kind::Image;
+        s.backdrop.picture = Picture::Art(ART[0].id);
+        show_picture(&mut s);
+        let path = art_file(&ART[0], false);
+        fixtures::wait(&s.backdrop.pictures[&path].pixels);
+        resized(&mut s, 1200.0, 800.0);
+        assert_eq!(s.backdrop.pictures[&path].turn.load(Ordering::Relaxed), 1);
+        resized(&mut s, 2560.0, 1440.0);
+        assert_eq!(s.backdrop.pictures[&path].turn.load(Ordering::Relaxed), 2);
+        assert_eq!(s.backdrop.pictures[&path].pixels.size(), (1536, 1024));
     }
 
     #[test]
