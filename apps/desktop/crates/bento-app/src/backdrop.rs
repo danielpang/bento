@@ -161,6 +161,23 @@ impl Default for Picture {
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
 pub const GLASS_TINT: f32 = 0.6;
 pub const IMAGE_TINT: f32 = 0.7;
+pub const AMBIENT_FPS: f32 = 30.0;
+
+/// Whether a theme's scene runs: not under Reduce Motion, behind another window, or in Low Power Mode.
+pub fn moves(still: bool, focused: bool) -> bool {
+    !still && focused && !low_power()
+}
+
+#[cfg(target_os = "macos")]
+fn low_power() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn low_power() -> bool {
+    false
+}
+
 pub const SCENE_TINT: f32 = 0.45;
 
 pub struct Backdrop {

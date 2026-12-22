@@ -37,7 +37,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     let kinds = kinds.on_pick(move |s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, offered[i].0)).build(k).key("background-kind");
     let about = match shown {
-        Kind::Scene => "Your theme's own moving background. It rests while Bento is behind another window, and when Reduce Motion is on.",
+        Kind::Scene => "Your theme's own moving background. It rests while Bento is behind another window, in Low Power Mode, and when Reduce Motion is on.",
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
         Kind::Image => "Pick a preset, add pictures from your Mac, or paste an Unsplash link. Added pictures stay here so you can switch back anytime.",

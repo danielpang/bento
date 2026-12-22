@@ -786,7 +786,7 @@ fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) ->
         .checked(on)
         .focusable(true)
         .touch(t)
-        .child(preview(look, mode, scene, !t.still))
+        .child(preview(look, mode, scene, crate::backdrop::moves(t.still, true)))
         .child(swatches(&look(window_dark)))
         .child(title)
 }

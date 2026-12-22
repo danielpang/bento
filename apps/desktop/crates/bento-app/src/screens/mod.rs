@@ -198,7 +198,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         _ => pages::inspector(s, cx, t, k, layer),
     };
     // A glass, picture or animated background shows through the frame and, as much as the slider says, the panes.
-    let under = crate::backdrop::layer(s, k.c.bg_deep, t, !t.still && cx.window_focused());
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t, crate::backdrop::moves(t.still, cx.window_focused()));
     let mut frame = k.clone();
     if under.is_some() {
         frame.c.bg_deep = rune::Color::TRANSPARENT;
