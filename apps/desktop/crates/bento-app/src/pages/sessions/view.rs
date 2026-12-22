@@ -760,13 +760,14 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
             (false, true) => "Create PR",
             (false, false) => "Update PR",
         };
-        let help = refusal.unwrap_or(if current.is_empty() {
+        let refusal = refusal.or(o.publishing.then_some("The pull request is on its way."));
+        let help = if current.is_empty() {
             "Push this branch and open a pull request on GitHub"
         } else {
             "Push the newest commits to the pull request"
-        });
-        Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some())
-            .on_press(super::publish).help(help).build(k).key("session-create-pr")
+        };
+        let b = Button::new(name).variant(ButtonVariant::Neutral).on_press(super::publish);
+        crate::screens::card::pulls::explained(b, refusal, help).build(k).key("session-create-pr")
     });
     let mut p = col().key("session-pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
     for (n, (name, number, url)) in prs.into_iter().enumerate() {

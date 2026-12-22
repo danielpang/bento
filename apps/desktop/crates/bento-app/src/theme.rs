@@ -177,6 +177,22 @@ pub fn kit(t: &Tokens) -> Kit {
     k
 }
 
+/// Setting a look also makes Rune draw tooltips on macOS, where AppKit's own
+/// come late and untinted.
+pub fn tooltip(t: &Tokens) -> rune::HelpLook {
+    rune::HelpLook::system(t.text.luminance() > t.bg.luminance())
+        .fill(Color { a: 1.0, ..t.raised })
+        .ink(t.text)
+        .ring(1.0, t.line)
+        .radius(8.0)
+        .padding(10.0, 6.0)
+        .max_width(Some(260.0))
+        .delay(0.4)
+        .skip_delay(0.3)
+        .fade(0.12, 0.08, 0.97)
+        .shadows(elevation(t))
+}
+
 /// A pane's drop shadows: a far and a near drop, and in dark themes a lit top edge.
 pub fn elevation(t: &Tokens) -> [rune::Shadow; 3] {
     let drop = |y: f32, blur: f32, spread: f32, color| rune::Shadow { x: 0.0, y, blur, spread, color, inset: false };
