@@ -438,7 +438,7 @@ fn entries(s: &State) -> [Entry; 5] {
             // A project here is made from a folder, so it already has its
             // repository.
             action: if has_projects && repo_done != Done::No { None } else { Some(("New project", choose)) },
-            hint: has_projects.then_some("Bento makes a project from a git repository on this Mac, and that folder is its repository."),
+            hint: has_projects.then_some("A project can hold several repositories. Choose them when you create it."),
         },
         Entry {
             step: Step::Github,
