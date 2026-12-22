@@ -7,7 +7,7 @@ import type { SandboxDriver } from "@bento/sandbox";
 import { ensureLocalUser, type AppContext } from "../context.js";
 import { stopLeftoverAgent } from "./leftover-agent.js";
 import { withSandboxGeneration } from "./sandbox-generation.js";
-import { acquireSandboxUsage, renewSandboxUsage, usingSandboxDriver, withSandboxUsage, SandboxInUse } from "./sandbox-usage.js";
+import { acquireSandboxUsage, commandSurvivesLeaseLoss, renewOrReacquireSandboxUsage, renewSandboxUsage, usingSandboxDriver, withSandboxUsage, SandboxInUse } from "./sandbox-usage.js";
 const base = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5439/app";
 const url = base.replace(/\/[^/]+$/, "/sandbox_usage_test");
 let ctx: AppContext;
@@ -193,4 +193,22 @@ test("repository transfers receive the usage signal combined with caller cancell
   controller.abort(new Error("cancelled transfer"));
   await rejected;
   assert.equal((await ctx.db.select().from(sandboxUsageLeases).where(eq(sandboxUsageLeases.sandboxId, box!.id))).length, 0);
+});
+
+test("a lapsed lease is taken again while the machine is up, and not once it was destroyed", async () => {
+  const [box] = await ctx.db.insert(sandboxes).values({ projectId: row.projectId, provider: "docker", externalId: "slept-box", status: "ready" }).returning();
+  const lease = await acquireSandboxUsage(ctx, box!.id, "command");
+  await ctx.db.update(sandboxUsageLeases).set({ expiresAt: sql`now() - interval '10 minutes'` }).where(eq(sandboxUsageLeases.id, lease.id));
+  const kept = await renewOrReacquireSandboxUsage(ctx, box!.id, lease.id, "command");
+  assert.ok(kept);
+  assert.notEqual(kept, lease.id);
+  assert.equal(await renewOrReacquireSandboxUsage(ctx, box!.id, kept!, "command"), kept);
+  await ctx.db.delete(sandboxUsageLeases).where(eq(sandboxUsageLeases.sandboxId, box!.id));
+  await ctx.db.update(sandboxes).set({ status: "destroyed" }).where(eq(sandboxes.id, box!.id));
+  assert.equal(await renewOrReacquireSandboxUsage(ctx, box!.id, kept!, "command"), null);
+});
+
+test("only the local process driver keeps its commands when a lease lapses", () => {
+  assert.equal(commandSurvivesLeaseLoss({ provider: "local-process" }), true);
+  for (const provider of ["docker", "sprite", "modal"] as const) assert.equal(commandSurvivesLeaseLoss({ provider }), false);
 });

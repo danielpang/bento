@@ -50,13 +50,39 @@ export async function renewSandboxUsage(ctx: AppContext, id: string): Promise<bo
   });
 }
 
-async function holdUsage(ctx: AppContext, sandboxId: string, purpose: string) {
+/**
+ * Renews a lease, or takes a new one when it lapsed while the machine stayed
+ * up. Null when the machine was destroyed or recycled meanwhile.
+ */
+export async function renewOrReacquireSandboxUsage(ctx: AppContext, sandboxId: string, leaseId: string, purpose: string): Promise<string | null> {
+  if (await renewSandboxUsage(ctx, leaseId)) return leaseId;
+  try {
+    return (await acquireSandboxUsage(ctx, sandboxId, purpose)).id;
+  } catch (err) {
+    if (err instanceof SandboxUsageLost) return null;
+    throw err;
+  }
+}
+
+/**
+ * The local process driver's machine is the host, which nothing hibernates or
+ * recycles under a command, and a host that sleeps past the lease would
+ * otherwise SIGTERM every agent on wake. Its commands keep running and the
+ * lease is taken again.
+ */
+export function commandSurvivesLeaseLoss(driver: Pick<SandboxDriver, "provider">): boolean {
+  return driver.provider === "local-process";
+}
+
+async function holdUsage(ctx: AppContext, sandboxId: string, purpose: string, survivesLoss = false) {
   const acquiredAt = performance.now();
   const lease = await acquireSandboxUsage(ctx, sandboxId, purpose);
+  let leaseId = lease.id;
   const controller = new AbortController();
   let closed = false;
   let renewing = false;
   const armDeadline = (requestedAt: number) => {
+    if (survivesLoss) return undefined;
     const remaining = USAGE_LEASE_MS - 5_000 - (performance.now() - requestedAt);
     if (remaining <= 0) controller.abort(new SandboxUsageLost());
     const timer = setTimeout(() => controller.abort(new SandboxUsageLost()), Math.max(0, remaining));
@@ -69,12 +95,20 @@ async function holdUsage(ctx: AppContext, sandboxId: string, purpose: string) {
     renewing = true;
     const requestedAt = performance.now();
     try {
-      if (!await renewSandboxUsage(ctx, lease.id)) throw new SandboxUsageLost();
+      if (survivesLoss) {
+        const kept = await renewOrReacquireSandboxUsage(ctx, sandboxId, leaseId, purpose);
+        if (kept) leaseId = kept;
+        return;
+      }
+      if (!await renewSandboxUsage(ctx, leaseId)) throw new SandboxUsageLost();
       if (!closed && !controller.signal.aborted) {
         clearTimeout(deadline);
         deadline = armDeadline(requestedAt);
       }
-    } catch { controller.abort(new SandboxUsageLost()); }
+    } catch (err) {
+      if (survivesLoss) console.warn(`could not renew the usage lease on sandbox ${sandboxId}; retrying:`, err);
+      else controller.abort(new SandboxUsageLost());
+    }
     finally { renewing = false; }
   }, 20_000);
   timer.unref();
@@ -82,16 +116,16 @@ async function holdUsage(ctx: AppContext, sandboxId: string, purpose: string) {
   return { signal: controller.signal, release: () => {
     closed = true;
     clearTimeout(timer); clearTimeout(deadline);
-    return releasing ??= ctx.db.delete(sandboxUsageLeases).where(eq(sandboxUsageLeases.id, lease.id)).execute();
+    return releasing ??= ctx.db.delete(sandboxUsageLeases).where(eq(sandboxUsageLeases.id, leaseId)).execute();
   } };
 }
 
 const current = new AsyncLocalStorage<{ sandboxId: string; signal: AbortSignal }>();
 export async function withSandboxUsage<T>(ctx: AppContext, sandboxId: string, purpose: string,
-  work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  work: (signal: AbortSignal) => Promise<T>, survivesLoss = false): Promise<T> {
   const held = current.getStore();
   if (held?.sandboxId === sandboxId) { held.signal.throwIfAborted(); return work(held.signal); }
-  const lease = await holdUsage(ctx, sandboxId, purpose);
+  const lease = await holdUsage(ctx, sandboxId, purpose, survivesLoss);
   try {
     lease.signal.throwIfAborted();
     const result = await current.run({ sandboxId, signal: lease.signal }, () => work(lease.signal));
@@ -102,6 +136,7 @@ export async function withSandboxUsage<T>(ctx: AppContext, sandboxId: string, pu
 
 /** One interface covers runs, exports, imports, checks, and publishing callers. */
 export function usingSandboxDriver(ctx: AppContext, driver: SandboxDriver, sandboxId: string): SandboxDriver {
+  const survivesLoss = commandSurvivesLeaseLoss(driver);
   const signals = (opts: ExecOptions | undefined, signal: AbortSignal): ExecOptions => {
     const combined = opts?.signal ? AbortSignal.any([opts.signal, signal]) : signal;
     // Some drivers listen only for future abort events, so never start one
@@ -118,14 +153,14 @@ export function usingSandboxDriver(ctx: AppContext, driver: SandboxDriver, sandb
           yield* target.exec(handle, argv, signals(opts, held.signal));
           return;
         }
-        const lease = await holdUsage(ctx, sandboxId, "command");
+        const lease = await holdUsage(ctx, sandboxId, "command", survivesLoss);
         try {
           yield* target.exec(handle, argv, signals(opts, lease.signal));
           lease.signal.throwIfAborted();
         } finally { await lease.release(); }
       };
       if (property === "attach" && target.attach) return async (handle: SandboxHandle, argv: string[], opts?: ExecOptions) => {
-        const lease = await holdUsage(ctx, sandboxId, "reattach");
+        const lease = await holdUsage(ctx, sandboxId, "reattach", survivesLoss);
         try {
           const stream = await target.attach!(handle, argv, signals(opts, lease.signal));
           if (!stream) { await lease.release(); return null; }
@@ -157,11 +192,11 @@ export function usingSandboxDriver(ctx: AppContext, driver: SandboxDriver, sandb
         return (...args: unknown[]) => withSandboxUsage(ctx, sandboxId, property, (signal) => {
           args[3] = signals(args[3] as ExecOptions | undefined, signal);
           return value.apply(proxy, args);
-        });
+        }, survivesLoss);
 
       }
       if (property === "snapshot" && typeof value === "function") {
-        return (...args: unknown[]) => withSandboxUsage(ctx, sandboxId, property, () => value.apply(proxy, args));
+        return (...args: unknown[]) => withSandboxUsage(ctx, sandboxId, property, () => value.apply(proxy, args), survivesLoss);
       }
       return typeof value === "function" ? value.bind(target) : value;
     },
