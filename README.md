@@ -6,7 +6,7 @@
 
 Orchestrate your coding agents.
 
-[**Download**](https://usebento.ai/download) · [Web](https://app.usebento.ai) · [CLI](./docs/tui.md) · [Docs](./docs/concepts.md) · [Changelog](https://usebento.ai/changelog)
+[**Download**](https://usebento.ai/download) · [Changelog](https://usebento.ai/changelog)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="./assets/readme/app-light.png" />
