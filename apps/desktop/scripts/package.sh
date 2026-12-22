@@ -34,7 +34,8 @@ if otool -L "$node_bin" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/Syste
   exit 1
 fi
 
-cargo build --release -p bento-app --manifest-path "$here/Cargo.toml"
+# From the app's folder: rustup reads rust-toolchain.toml from the working directory only.
+(cd "$here" && cargo build --release -p bento-app)
 # BENTO_RELEASE_TAG, else the checkout's tag.
 tag=${BENTO_RELEASE_TAG:-$(git -C "$repo" describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null || true)}
 [ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/package.json').version")-dev"
