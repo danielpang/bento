@@ -361,13 +361,6 @@ pub fn show_section(s: &mut State, section: Section) {
     s.settings.open_select = None;
 }
 
-/// Opens on a project's pipeline the next time the page shows.
-pub fn show_project(s: &mut State, project: Option<String>) {
-    show_section(s, Section::Projects);
-    s.settings.projects.open = project;
-    s.settings.projects.pipeline = Load::Loading;
-}
-
 /// The confirm dialog, for a view outside this page that embeds one of its panels.
 pub fn confirm_over(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     confirm(s, t, k, layer);
