@@ -1,17 +1,19 @@
-```
-╭────────────╮                                               
-│ ██████ ███ │   ██████╗ ███████╗███╗   ██╗████████╗ ██████╗ 
-│ ██████ ███ │   ██╔══██╗██╔════╝████╗  ██║╚══██╔══╝██╔═══██╗
-│ ██████ ███ │   ██████╔╝█████╗  ██╔██╗ ██║   ██║   ██║   ██║
-│ ███ ██████ │   ██╔══██╗██╔══╝  ██║╚██╗██║   ██║   ██║   ██║
-│ ███ ██████ │   ██████╔╝███████╗██║ ╚████║   ██║   ╚██████╔╝
-╰────────────╯   ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝    ╚═════╝ 
+<div align="center">
 
-```
+<img src="./assets/readme/icon.png" alt="" width="88" />
 
 # Bento
 
-Orchestrate your coding agents. 
+Orchestrate your coding agents.
+
+[**Download**](https://usebento.ai/download) · [Web](https://app.usebento.ai) · [CLI](./docs/tui.md) · [Docs](./docs/concepts.md) · [Changelog](https://usebento.ai/changelog)
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./assets/readme/app-light.png" />
+  <img src="./assets/readme/app-dark.png" alt="The Bento desktop app: feature cards moving through pipeline stages, with an agent's conversation open beside the board" width="880" />
+</picture>
+
+</div>
 
 Bento is an application for running AI coding agents across your software development pipeline. Engineers are shipping features faster with coding agents. However, engineers are losing track of all their sessions and the quality of PRs are dropping.
 

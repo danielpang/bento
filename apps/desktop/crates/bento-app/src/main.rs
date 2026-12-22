@@ -288,6 +288,8 @@ fn on_quit(s: &mut State, _: &mut Tx) {
 
 const SCENES: &[pages::Scene] = &[
     ("board", fixtures::board),
+    ("readme", readme_dark),
+    ("readme-light", readme_light),
     ("no-inspector", fixtures::no_inspector),
     ("board-glass", board_glass),
     ("board-picture", board_picture),
@@ -324,6 +326,16 @@ const SCENES: &[pages::Scene] = &[
     ("update-available", fixtures::update_available),
     ("update-installing", fixtures::update_installing),
 ];
+
+fn readme_dark(s: &mut State) {
+    fixtures::readme(s);
+    s.settings.mode = pages::settings::Mode::Dark;
+}
+
+fn readme_light(s: &mut State) {
+    fixtures::readme(s);
+    s.settings.mode = pages::settings::Mode::Light;
+}
 
 fn board_glass(s: &mut State) {
     fixtures::board(s);
