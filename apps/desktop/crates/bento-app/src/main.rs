@@ -481,7 +481,7 @@ fn main() {
         .window_options(transparent_window())
         .compositor(metal::Metal::default())
         // Unsteered motion (a theme's scene, a halo) needs no more; input still runs at full rate.
-        .ambient_fps(backdrop::AMBIENT_FPS)
+        .ambient_fps(backdrop::launch_fps() as f32)
         .on_quit(on_quit)
         .on_focus(on_focus)
         .on_window_event(on_window_event)

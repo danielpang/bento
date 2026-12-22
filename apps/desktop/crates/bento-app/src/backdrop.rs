@@ -161,7 +161,27 @@ impl Default for Picture {
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
 pub const GLASS_TINT: f32 = 0.6;
 pub const IMAGE_TINT: f32 = 0.7;
-pub const AMBIENT_FPS: f32 = 30.0;
+/// The paces on offer for motion nobody is steering, in frames a second. The first is the default.
+pub const FPS: [u32; 2] = [30, 60];
+
+fn fps_setting(v: &serde_json::Value) -> u32 {
+    v["sceneFps"].as_u64().map(|f| f as u32).filter(|f| FPS.contains(f)).unwrap_or(FPS[0])
+}
+
+static LAUNCH_FPS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+/// The pace this run of the app was started with. Rune fixes it as a window is made.
+pub fn launch_fps() -> u32 {
+    *LAUNCH_FPS.get_or_init(|| {
+        let saved = std::fs::read_to_string(settings_file()).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        saved.as_ref().map_or(FPS[0], fps_setting)
+    })
+}
+
+pub fn choose_fps(s: &mut State, fps: u32) {
+    s.backdrop.fps = fps;
+    save(s);
+}
 
 /// Whether a theme's scene runs: not under Reduce Motion, behind another window, or in Low Power Mode.
 pub fn moves(still: bool, focused: bool) -> bool {
@@ -185,6 +205,7 @@ pub struct Backdrop {
     pub glass_tint: f32,
     pub image_tint: f32,
     pub scene_tint: f32,
+    pub fps: u32,
     /// The background an animated theme took over, which leaving the theme brings back.
     pub before_scene: Kind,
     pub picture: Picture,
@@ -214,6 +235,7 @@ impl Default for Backdrop {
             glass_tint: GLASS_TINT,
             image_tint: IMAGE_TINT,
             scene_tint: SCENE_TINT,
+            fps: FPS[0],
             before_scene: Kind::Solid,
             picture: Picture::default(),
             unsplash_link: TextEdit::new(""),
@@ -610,6 +632,7 @@ pub fn load(s: &mut State) {
     b.glass_tint = tint("glassTint", GLASS_TINT);
     b.image_tint = tint("imageTint", IMAGE_TINT);
     b.scene_tint = tint("sceneTint", SCENE_TINT);
+    b.fps = fps_setting(&v);
     b.unsplash_pictures = read_imports(&v);
     b.local_pictures = read_local_pictures(&v);
     if let Some(picture) = Picture::from_settings(&v) {
@@ -633,6 +656,7 @@ fn settings(b: &Backdrop) -> serde_json::Value {
         "glassTint": b.glass_tint,
         "imageTint": b.image_tint,
         "sceneTint": b.scene_tint,
+        "sceneFps": b.fps,
         "unsplashPictures": b.unsplash_pictures.iter().map(|p| serde_json::json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
         "localPictures": b.local_pictures.iter().map(|p| serde_json::json!({"path": p.path.to_string_lossy(), "name": p.name})).collect::<Vec<_>>(),
     });

@@ -46,6 +46,9 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     if shown != Kind::Solid {
         p = p.child(tint_row(s, t, k));
     }
+    if shown == Kind::Scene {
+        p = p.child(fps_row(s, t, k));
+    }
     if shown == Kind::Image {
         p = p.child(pictures(s, t, k));
         if let Some(picture) = b.selected_local() {
@@ -82,10 +85,33 @@ fn tint_row(s: &State, t: &Tokens, k: &Kit) -> El {
         .gap(12.0)
         .center_y()
         .help(help.to_owned())
-        .child(label(name, 12.5, 450.0, t.text).w(64.0))
+        .child(label(name, 12.5, 450.0, t.text).w(84.0))
         .child(slider)
         .child(spacer())
         .child(label(percent, 12.5, 450.0, t.dim).w(40.0).a11y_hidden())
+}
+
+/// How often the moving background draws.
+fn fps_row(s: &State, t: &Tokens, k: &Kit) -> El {
+    let fps = s.backdrop.fps;
+    let labels: Vec<String> = backdrop::FPS.iter().map(|f| f.to_string()).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let pick = SegmentedControl::new(&labels, backdrop::FPS.iter().position(|f| *f == fps))
+        .label("Frames a second")
+        .fit()
+        .on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_fps(s, backdrop::FPS[i]))
+        .build(k)
+        .key("background-fps");
+    let pending = fps != backdrop::launch_fps();
+    row()
+        .key("background-fps-row")
+        .w_full()
+        .gap(12.0)
+        .center_y()
+        .help("Frames a second for the moving background and other idle motion. 30 is easier on your battery. Typing and scrolling always run at full speed.".to_owned())
+        .child(label("Smoothness", 12.5, 450.0, t.text).w(84.0))
+        .child(pick)
+        .child(label(if pending { "Applies the next time you open Bento." } else { "frames a second" }, 12.5, 450.0, t.dim))
 }
 
 fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {
