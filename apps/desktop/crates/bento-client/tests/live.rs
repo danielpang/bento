@@ -103,6 +103,15 @@ fn create_project_seeds_a_pipeline_with_agents() {
 }
 
 #[test]
+fn create_project_takes_several_repositories() {
+    let Some(client) = client() else { return };
+    let paths = [temp_repo(), temp_repo()].map(|p| p.to_str().unwrap().to_owned());
+    let project = client.create_project(&NewProject::with_repositories(unique("client test"), paths.clone())).expect("create project");
+    assert_eq!(project.local_path.as_deref(), Some(paths[0].as_str()));
+    assert_eq!(client.project_repositories(&project.id).expect("repositories").len(), 2);
+}
+
+#[test]
 fn create_project_refuses_a_missing_path() {
     let Some(client) = client() else { return };
     let err = client

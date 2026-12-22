@@ -79,9 +79,23 @@ pub struct NewProject {
     /// The server makes a new, empty repository for the project.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new_repository: bool,
+    /// The project's checkouts, first one first. Sent instead of `local_path`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<NewRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRepository {
+    pub local_path: String,
 }
 
 impl NewProject {
+    pub fn with_repositories(name: impl Into<String>, paths: impl IntoIterator<Item = String>) -> Self {
+        let repositories = paths.into_iter().map(|local_path| NewRepository { local_path }).collect();
+        Self { name: name.into(), repositories, ..Self::default() }
+    }
+
     pub fn local(name: impl Into<String>, path: impl Into<String>) -> Self {
         Self { name: name.into(), local_path: Some(path.into()), ..Self::default() }
     }
@@ -892,6 +906,8 @@ mod tests {
         assert_eq!(body, r#"{"name":"App","localPath":"/tmp/app"}"#);
         let body = serde_json::to_string(&NewProject::empty("App")).unwrap();
         assert_eq!(body, r#"{"name":"App","newRepository":true}"#);
+        let body = serde_json::to_string(&NewProject::with_repositories("App", ["/tmp/web".into(), "/tmp/api".into()])).unwrap();
+        assert_eq!(body, r#"{"name":"App","repositories":[{"localPath":"/tmp/web"},{"localPath":"/tmp/api"}]}"#);
         let body = serde_json::to_string(&NewFeature::new("p", "T").description("d")).unwrap();
         assert_eq!(body, r#"{"projectId":"p","title":"T","description":"d"}"#);
     }

@@ -5726,6 +5726,63 @@ test("a repository's base branch comes from its checkout unless one is named", {
   assert.equal(injected.status, 400, "a name git would read as an option never reaches it");
 });
 
+test("a new agent branches off origin's latest default branch in every repository", { timeout: 90_000 }, async () => {
+  const behindOrigin = async (name: string, trunk: string) => {
+    const upstream = await fixtureRepo(`${name}-upstream`);
+    await run("git", ["-C", upstream, "branch", "-m", "main", trunk]);
+    const checkout = await fixtureRepo(name);
+    // No origin/HEAD, and a local main that is not the default branch.
+    await run("git", ["-C", checkout, "remote", "add", "origin", upstream]);
+    await run("git", ["-C", upstream, "-c", "user.name=T", "-c", "user.email=t@t.t", "commit", "--allow-empty", "-m", "newer"]);
+    const { stdout } = await run("git", ["-C", upstream, "rev-parse", trunk]);
+    return { checkout, tip: stdout.trim() };
+  };
+  const web = await behindOrigin("latest-web", "master");
+  const api = await behindOrigin("latest-api", "trunk");
+  const project = await json<{ id: string }>(await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Latest", repositories: [{ localPath: web.checkout }, { localPath: api.checkout }] }),
+  }));
+  const rows = await json<{ defaultBranch: string }[]>(await app.request(`/api/projects/${project.id}/repositories`));
+  assert.deepEqual(rows.map((r) => r.defaultBranch), ["master", "trunk"]);
+
+  const { featureId, run: started } = await json<{ featureId: string; run: { id: string } }>(
+    await app.request(`/api/projects/${project.id}/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cli: "fake", model: "fake-session-1", prompt: "Start from the latest" }),
+    }),
+  );
+  assert.equal(await waitForRun(started.id), "succeeded");
+  const [card] = await ctx.db.select().from(features).where(eq(features.id, featureId));
+  for (const repo of [web, api]) {
+    await run("git", ["-C", repo.checkout, "merge-base", "--is-ancestor", repo.tip, card!.branchName!]);
+  }
+});
+
+test("two folders of one git repository are refused as two repositories", { timeout: 60_000 }, async () => {
+  const mono = await fixtureRepo("mono");
+  const [web, api] = [path.join(mono, "web"), path.join(mono, "api")];
+  await mkdir(web);
+  await mkdir(api);
+  const create = (body: unknown) =>
+    app.request("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  const both = await create({ name: "Mono", repositories: [{ localPath: web }, { localPath: api }] });
+  assert.equal(both.status, 400);
+  assert.match(((await both.json()) as { error: string }).error, /same git repository/);
+
+  const project = await json<{ id: string }>(await create({ name: "Mono", localPath: web }));
+  await unassignStages(project.id);
+  const added = await app.request(`/api/projects/${project.id}/repositories`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ localPath: api }),
+  });
+  assert.equal(added.status, 409);
+});
+
 test("a repository stored without a remote is linked the next time it publishes", { timeout: 60_000 }, async () => {
   const checkout = await fixtureRepo("backfill");
   const project = await json<{ id: string; repoUrl: string | null }>(
