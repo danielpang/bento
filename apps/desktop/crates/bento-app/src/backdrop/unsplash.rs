@@ -11,7 +11,7 @@ pub const INVALID_LINK: &str = "Paste a link to an Unsplash photo, illustration,
 const NO_IMAGE: &str = "Bento could not find a public image at that link. Try another Unsplash link.";
 const FETCH_ERROR: &str = "Bento could not reach Unsplash. Check your connection and try again.";
 const SAVE_ERROR: &str = "Bento could not save the background picture.";
-const MAX_BYTES: &str = "16777216";
+const MAX_BYTES: &str = "33554432";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Link {
@@ -87,7 +87,7 @@ pub fn import(link: Link, folder: &Path, cache: &ImageCache) -> Result<(String, 
         }
     }
     // The page's Open Graph URL adds social-card crops and overlays. Use the original image ID.
-    let url = Url::parse(&format!("https://images.unsplash.com/{id}?fit=max&w=2560&h=2560&fm=jpg&q=80")).expect("validated image ID");
+    let url = Url::parse(&url(&id)).expect("validated image ID");
     let bytes: Arc<[u8]> = fetch(url, false)?.into();
     let image = decode(cache, bytes.clone())?;
     std::fs::create_dir_all(folder).map_err(|_| SAVE_ERROR)?;
@@ -95,6 +95,12 @@ pub fn import(link: Link, folder: &Path, cache: &ImageCache) -> Result<(String, 
     part.write_all(&bytes).map_err(|_| SAVE_ERROR)?;
     part.persist(path).map_err(|_| SAVE_ERROR)?;
     Ok((id, image))
+}
+
+/// Where a picture is had at full size.
+pub fn url(id: &str) -> String {
+    let px = super::PICTURE_PX;
+    format!("https://images.unsplash.com/{id}?fit=max&w={px}&h={px}&fm=jpg&q=80")
 }
 
 pub fn file(folder: &Path, id: &str) -> PathBuf {
@@ -114,7 +120,7 @@ fn fetch(mut url: Url, page: bool) -> Result<Vec<u8>, &'static str> {
     let body = tempfile::NamedTempFile::new().map_err(|_| SAVE_ERROR)?;
     for _ in 0..=3 {
         let response = Command::new("/usr/bin/curl")
-            .args(["-q", "--silent", "--globoff", "--proto", "=https", "--max-time", "15", "--max-filesize", MAX_BYTES, "--write-out", "%{http_code}\n%{redirect_url}\n", "--output"])
+            .args(["-q", "--silent", "--globoff", "--proto", "=https", "--max-time", if page { "15" } else { "60" }, "--max-filesize", MAX_BYTES, "--write-out", "%{http_code}\n%{redirect_url}\n", "--output"])
             .arg(body.path())
             .arg(url.as_str())
             .output()
