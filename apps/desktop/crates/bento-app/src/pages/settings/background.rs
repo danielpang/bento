@@ -37,12 +37,15 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     }
     let kinds = kinds.on_pick(move |s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, offered[i].0)).build(k).key("background-kind");
     let about = match shown {
-        Kind::Scene => "Your theme's own moving background. It rests while Bento is behind another window, in Low Power Mode, and when Reduce Motion is on.",
+        Kind::Scene => "",
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
         Kind::Image => "Pick a preset, add pictures from your Mac, or paste an Unsplash link. Added pictures stay here so you can switch back anytime.",
     };
-    let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
+    let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t));
+    if !about.is_empty() {
+        p = p.child(note(about, t));
+    }
     if shown != Kind::Solid {
         p = p.child(tint_row(s, t, k));
     }
@@ -102,7 +105,6 @@ fn fps_row(s: &State, t: &Tokens, k: &Kit) -> El {
         .on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_fps(s, backdrop::FPS[i]))
         .build(k)
         .key("background-fps");
-    let pending = fps != backdrop::launch_fps();
     row()
         .key("background-fps-row")
         .w_full()
@@ -111,7 +113,7 @@ fn fps_row(s: &State, t: &Tokens, k: &Kit) -> El {
         .help("Frames a second for the moving background and other idle motion. 30 is easier on your battery. Typing and scrolling always run at full speed.".to_owned())
         .child(label("Smoothness", 12.5, 450.0, t.text).w(84.0))
         .child(pick)
-        .child(label(if pending { "Applies the next time you open Bento." } else { "frames a second" }, 12.5, 450.0, t.dim))
+        .child(label("frames a second", 12.5, 450.0, t.dim))
 }
 
 fn pictures(s: &State, t: &Tokens, k: &Kit) -> El {

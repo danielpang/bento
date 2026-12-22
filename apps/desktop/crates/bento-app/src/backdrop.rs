@@ -179,8 +179,14 @@ pub fn launch_fps() -> u32 {
 }
 
 pub fn choose_fps(s: &mut State, fps: u32) {
+    if s.backdrop.fps == fps {
+        return;
+    }
     s.backdrop.fps = fps;
     save(s);
+    if fps != launch_fps() {
+        s.toast("Saved. Restart Bento to apply it.");
+    }
 }
 
 /// Whether a theme's scene runs: not under Reduce Motion, behind another window, or in Low Power Mode.
