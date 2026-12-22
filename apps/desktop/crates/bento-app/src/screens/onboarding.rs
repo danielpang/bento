@@ -1,11 +1,12 @@
-//! The first run walkthrough, matching the console's
-//! `OnboardingWalkthrough.tsx` and `OnboardingIntro.tsx`. Each step opens the
+//! The first run walkthrough, the console's `OnboardingWalkthrough.tsx` and
+//! `OnboardingIntro.tsx` with an analytics question in place of its pipeline
+//! step. Each step opens the
 //! Settings section that does the job; the provider key step embeds the keys
 //! panel. Shown while the `onboarding_walkthrough` flag is on: Skip and
 //! Finish turn it off on the server, Escape hides it until restart. An
 //! account with no projects first sees the intro, once per Mac.
 
-use bento_client::{AgentProfile, Pipeline, ProjectRepository};
+use bento_client::{AgentProfile, ProjectRepository};
 use rune::{Align, El, ScrollSpec, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Switch};
 
@@ -29,10 +30,10 @@ pub enum Step {
     Github,
     Providers,
     Agents,
-    Pipeline,
+    Analytics,
 }
 
-pub const STEPS: [Step; 5] = [Step::Repository, Step::Github, Step::Providers, Step::Agents, Step::Pipeline];
+pub const STEPS: [Step; 5] = [Step::Repository, Step::Github, Step::Providers, Step::Agents, Step::Analytics];
 
 impl Step {
     fn id(self) -> &'static str {
@@ -41,7 +42,7 @@ impl Step {
             Step::Github => "github",
             Step::Providers => "providers",
             Step::Agents => "agents",
-            Step::Pipeline => "pipeline",
+            Step::Analytics => "analytics",
         }
     }
 
@@ -79,7 +80,7 @@ impl Done {
         }
     }
 
-    /// Agents and the pipeline arrive with Bento's defaults, so they count as
+    /// Agents and analytics arrive with Bento's defaults, so they count as
     /// done only once looked at.
     fn reviewed_or(ready: bool, reviewed: bool) -> Done {
         match (ready, reviewed) {
@@ -101,8 +102,6 @@ pub struct Facts {
     pub repos: Option<usize>,
     pub can_publish: Option<bool>,
     pub agents: Option<usize>,
-    /// (stages, stages with an agent).
-    pub stages: Option<(usize, usize)>,
     /// Connected subscriptions (Claude, ChatGPT) that do not need a reconnect.
     pub subscriptions: Option<usize>,
 }
@@ -116,7 +115,7 @@ pub struct Onboarding {
     pub dismissed: bool,
     pub step: Step,
     pub reviewed_agents: bool,
-    pub reviewed_pipeline: bool,
+    pub reviewed_analytics: bool,
     pub intro: Intro,
     pub facts: Facts,
     pub busy: bool,
@@ -264,15 +263,14 @@ fn read(s: &mut State) {
     let project = s.project.clone();
     s.conn.spawn(move |c| {
         let profiles: Option<Vec<AgentProfile>> = c.profiles().ok();
-        let (pipeline, repos): (Option<Pipeline>, Option<Vec<ProjectRepository>>) = match &project {
-            Some(id) => (c.pipeline(id).ok(), c.project_repositories(id).ok()),
-            None => (None, Some(Vec::new())),
+        let repos: Option<Vec<ProjectRepository>> = match &project {
+            Some(id) => c.project_repositories(id).ok(),
+            None => Some(Vec::new()),
         };
         let facts = Facts {
             repos: repos.map(|r| r.len()),
             can_publish: c.github_status().ok().map(|g| g.can_publish),
             agents: profiles.map(|p| p.len()),
-            stages: pipeline.map(|p| (p.stages.len(), p.stages.iter().filter(|st| st.default_agent_profile_id.is_some()).count())),
             subscriptions: c.agent_accounts().ok().map(|a| a.accounts.iter().filter(|x| !x.reconnect_required).count()),
         };
         Msg::Facts { project, facts }
@@ -475,20 +473,13 @@ fn entries(s: &State) -> [Entry; 5] {
             hint: None,
         },
         Entry {
-            step: Step::Pipeline,
-            title: "Shape your pipeline",
-            done: Done::reviewed_or(f.stages.is_some_and(|(n, with)| n > 0 && with == n), o.reviewed_pipeline),
-            body: "Pipeline defines your software development cycle. Define how your team ships features (i.e. product investigation, code spec, implementation, code review, QA).",
-            action: has_projects.then_some((
-                "Open pipeline",
-                (|s, _| {
-                    s.onboarding.reviewed_pipeline = true;
-                    let project = s.project.clone();
-                    settings::show_project(s, project);
-                    pages::show(s, Screen::Settings);
-                }) as Press,
-            )),
-            hint: (!has_projects).then_some("Create a project first. Its pipeline arrives with it."),
+            step: Step::Analytics,
+            title: "Share analytics",
+            // Off is always the person's own choice, made here or in Settings.
+            done: Done::reviewed_or(true, o.reviewed_analytics || !crate::telemetry::enabled()),
+            body: "Would you like to share usage analytics and error reports? They help us improve Bento. The data is anonymous, and you can opt out any time in Settings.",
+            action: None,
+            hint: None,
         },
     ]
 }
@@ -550,7 +541,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let mut title = row().w_full().gap(8.0).center_y().child(label(current.title, 15.0, 600.0, t.text));
     match current.done {
         Done::Yes => title = title.child(badge("Done", t.succeeded, t)),
-        Done::Defaults => title = title.child(badge("Using defaults", t.idle, t)),
+        Done::Defaults if current.step != Step::Analytics => title = title.child(badge("Using defaults", t.idle, t)),
         _ => {}
     }
     let mut body = col()
@@ -568,6 +559,9 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     }
     if current.step == Step::Providers {
         body = body.child(settings::subscriptions(s, t, k)).child(settings::provider_keys(s, t, k));
+    }
+    if current.step == Step::Analytics {
+        body = body.child(settings::panel("onboarding-analytics", t).child(analytics_row(t, k)));
     }
     if let Some(hint) = current.hint {
         body = body.child(label(hint, 12.0, 400.0, t.faint).wrap());
@@ -608,7 +602,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(el().w(1.0).h_full().fill(t.line))
         .child(body);
     Dialog::new("onboarding-walkthrough", "Welcome to Bento")
-        .description("Five steps take a card from an idea to a pull request. Do them now, or skip and come back later.")
+        .description("A few steps take a card from an idea to a pull request. Do them now, or skip and come back later.")
         .width(crate::theme::dialog::WIDE)
         .fit()
         .open(true)
@@ -760,24 +754,24 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
 
 /// Settings, Account: the opt out for anonymous usage analytics.
 fn usage_analytics(t: &Tokens, k: &Kit) -> El {
+    settings::panel("account-analytics", t).child(settings::title_row("Usage analytics", None, t)).child(analytics_row(t, k))
+}
+
+/// The one analytics choice, for the last step and for Settings.
+fn analytics_row(t: &Tokens, k: &Kit) -> El {
+    const SHARE: &str = "Share anonymous usage analytics and error reports";
     let on = crate::telemetry::enabled();
-    settings::panel("account-analytics", t)
-        .child(settings::title_row("Usage analytics", None, t))
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(label("Share anonymous usage analytics and error reports", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
-                .child(
-                    Switch::new(on)
-                        .label("Share anonymous usage analytics and error reports")
-                        .hide_label()
-                        .on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on))
-                        .build(k)
-                        .key("account-analytics-switch"),
-                ),
-        )
+    row().w_full().gap(10.0).center_y().child(label(SHARE, 12.5, 450.0, t.text).wrap().grow(1.0).shrink()).child(
+        Switch::new(on)
+            .label(SHARE)
+            .hide_label()
+            .on_toggle(move |s: &mut State| {
+                s.onboarding.reviewed_analytics = true;
+                crate::telemetry::set_enabled(s, !on);
+            })
+            .build(k)
+            .key("analytics-switch"),
+    )
 }
 
 fn ready(s: &mut State) {
@@ -791,7 +785,7 @@ fn with_project(s: &mut State) {
     ready(s);
     s.selected = None;
     s.onboarding.intro = Intro::Played;
-    s.onboarding.facts = Facts { repos: Some(1), can_publish: Some(false), agents: Some(3), stages: Some((4, 4)), subscriptions: Some(0) };
+    s.onboarding.facts = Facts { repos: Some(1), can_publish: Some(false), agents: Some(3), subscriptions: Some(0) };
     // The fixture board is not shown on a poll, so nothing reads over these.
     s.onboarding.shown = true;
     s.onboarding.read_for = s.project.clone();
@@ -829,6 +823,11 @@ pub const SCENES: &[Scene] = &[
         with_project(s);
         s.onboarding.step = Step::Agents;
     }),
+    ("onboarding/analytics", |s| {
+        with_project(s);
+        s.onboarding.step = Step::Analytics;
+        s.onboarding.reviewed_agents = true;
+    }),
     ("onboarding/account", |s| {
         ready(s);
         s.screen = Screen::Settings;
@@ -840,11 +839,6 @@ pub const SCENES: &[Scene] = &[
         s.onboarding.facts = Facts { repos: Some(0), subscriptions: Some(0), ..Facts::default() };
         s.onboarding.warning = true;
     }),
-    ("onboarding/pipeline", |s| {
-        with_project(s);
-        s.onboarding.step = Step::Pipeline;
-        s.onboarding.reviewed_agents = true;
-    }),
 ];
 
 #[cfg(test)]
@@ -852,7 +846,7 @@ mod tests {
     use super::*;
 
     fn facts() -> Facts {
-        Facts { repos: Some(1), can_publish: Some(true), agents: Some(2), stages: Some((3, 3)), subscriptions: Some(0) }
+        Facts { repos: Some(1), can_publish: Some(true), agents: Some(2), subscriptions: Some(0) }
     }
 
     fn board() -> State {
@@ -865,27 +859,24 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_are_the_consoles_in_its_order() {
+    fn the_steps_in_order() {
         let s = board();
         let titles = entries(&s).map(|e| e.title);
-        assert_eq!(titles, ["Connect a repository", "Connect GitHub", "Add a model provider", "Set up your agents", "Shape your pipeline"]);
-        assert_eq!(STEPS.map(Step::id), ["repository", "github", "providers", "agents", "pipeline"]);
+        assert_eq!(titles, ["Connect a repository", "Connect GitHub", "Add a model provider", "Set up your agents", "Share analytics"]);
+        assert_eq!(STEPS.map(Step::id), ["repository", "github", "providers", "agents", "analytics"]);
     }
 
     #[test]
-    fn seeded_steps_wait_for_a_look() {
+    fn defaults_wait_for_a_look() {
         let mut s = board();
         s.onboarding.facts = facts();
         let done = |s: &State| entries(s).map(|e| e.done);
         assert_eq!(done(&s)[3], Done::Defaults);
         assert_eq!(done(&s)[4], Done::Defaults);
         s.onboarding.reviewed_agents = true;
-        s.onboarding.reviewed_pipeline = true;
+        s.onboarding.reviewed_analytics = true;
         assert_eq!(done(&s)[3], Done::Yes);
         assert_eq!(done(&s)[4], Done::Yes);
-        // A stage with no agent is not a finished pipeline, looked at or not.
-        s.onboarding.facts.stages = Some((3, 2));
-        assert_eq!(done(&s)[4], Done::No);
     }
 
     #[test]
