@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const WAIT_FOR_FIRST: Duration = Duration::from_secs(30);
 
 pub struct Instance {
-    _lock: Option<File>,
+    lock: Option<File>,
     listener: Option<UnixListener>,
 }
 
@@ -32,7 +32,7 @@ pub fn claim(data_dir: &Path) -> Claim {
     let _ = std::fs::create_dir_all(&dir);
     let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("instance.lock")) else {
         // A folder this process cannot write fails the server's own start, which says why.
-        return Claim::First(Instance { _lock: None, listener: None });
+        return Claim::First(Instance { lock: None, listener: None });
     };
     let socket = socket_path(data_dir, lock.metadata().map(|m| m.uid()).unwrap_or(0));
     let deadline = Instant::now() + WAIT_FOR_FIRST;
@@ -42,7 +42,7 @@ pub fn claim(data_dir: &Path) -> Claim {
                 let _ = std::fs::remove_file(p);
                 UnixListener::bind(p).ok()
             });
-            return Claim::First(Instance { _lock: Some(lock), listener });
+            return Claim::First(Instance { lock: Some(lock), listener });
         }
         if socket.as_deref().is_some_and(ask_to_open) {
             return Claim::Running;
@@ -67,6 +67,16 @@ impl Instance {
                 }
             }
         });
+    }
+}
+
+impl Drop for Instance {
+    /// Closing the file is not enough: a child being spawned on another thread holds a copy of
+    /// it until its exec, and the lock lasts as long as any copy. An unlock ends it for all.
+    fn drop(&mut self) {
+        if let Some(lock) = &self.lock {
+            let _ = lock.unlock();
+        }
     }
 }
 
