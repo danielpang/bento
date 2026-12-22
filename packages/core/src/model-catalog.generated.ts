@@ -155,6 +155,14 @@ export const MODEL_CATALOG: readonly CatalogProvider[] = [
           "input": 2,
           "output": 10
         }
+      },
+      {
+        "id": "claude-sonnet-5-6",
+        "name": "Claude Sonnet 5.6",
+        "cost": {
+          "input": 2,
+          "output": 10
+        }
       }
     ]
   },
@@ -955,6 +963,14 @@ export const MODEL_CATALOG: readonly CatalogProvider[] = [
       {
         "id": "anthropic/claude-sonnet-5.5",
         "name": "Claude Sonnet 5.5",
+        "cost": {
+          "input": 2,
+          "output": 10
+        }
+      },
+      {
+        "id": "anthropic/claude-sonnet-5.6",
+        "name": "Claude Sonnet 5.6",
         "cost": {
           "input": 2,
           "output": 10

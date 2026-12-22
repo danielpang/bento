@@ -35,6 +35,28 @@ test("the generated provider catalog carries usable list prices", () => {
   }
 });
 
+test("the catalog offers Claude Opus 5.5 and Sonnet 5.6 on their published routes", () => {
+  for (const [slug, name, cost] of [
+    ["opus-5.5", "Claude Opus 5.5", { input: 4, output: 20 }],
+    ["sonnet-5.6", "Claude Sonnet 5.6", { input: 2, output: 10 }],
+  ] as const) {
+    const direct = `claude-${slug.replace(".", "-")}`;
+    const routed = `anthropic/claude-${slug}`;
+    for (const [cli, providerId, id] of [
+      ["claude-code", "anthropic", direct],
+      ["claude-code", "openrouter", routed],
+      ["fx", "vercel", routed],
+    ] as const) {
+      const provider = providersForCli(cli).find((entry) => entry.id === providerId);
+      assert.equal(provider?.models.find((entry) => entry.id === id)?.name, name);
+      const model = modelStringFor(cli, providerId, id);
+      assert.equal(providerForProfile(cli, model)?.id, providerId);
+      assert.equal(checkAgentPairing(cli, model).status, providerId === "openrouter" ? "routed" : "ok");
+      if (providerId !== "vercel") assert.deepEqual(modelPrice(cli, model), cost);
+    }
+  }
+});
+
 test("a prefixed model string names its own provider", () => {
   assert.equal(providerForProfile("opencode", "anthropic/claude-sonnet-5")?.id, "anthropic");
   assert.equal(providerForProfile("pi", "google/gemini-3-pro")?.id, "google");
