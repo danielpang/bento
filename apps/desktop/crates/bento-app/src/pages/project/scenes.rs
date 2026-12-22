@@ -180,6 +180,33 @@ fn open_thread(s: &mut State) {
     s.chat.drawer = Some("t2".into());
 }
 
+/// The workstream in the README's header image, drawn by `scripts/readme-image.py`.
+pub fn readme(s: &mut State) {
+    base(s, true);
+    for (id, title) in [("webhooks", "SAML sign in for teams"), ("launcher", "Dark theme for emails"), ("contributing", "Invite teammates by link")] {
+        if let Some(card) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.id == id) {
+            card.title = title.into();
+        }
+    }
+    let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
+    let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
+    let entries = data::entries(&[
+        msg(MessageRole::User, "The public API needs a rate limit, failed webhooks should retry, and the projects list is slow past a few hundred rows."),
+        tool("Grep"),
+        tool("Read"),
+        tool("Bash"),
+        msg(MessageRole::System, "Started a thread: Rate limit the public API"),
+        msg(MessageRole::System, "Started a thread: Retry failed webhook deliveries"),
+        msg(MessageRole::System, "Started a thread: Paginate the projects list"),
+        msg(MessageRole::Assistant, "Those are three separate changes, so I started a thread for each. I will tell you when one finishes or needs you."),
+        msg(MessageRole::User, "Report from Bento about your threads. No person wrote this.\n\nThread \"Rate limit the public API\" is waiting on a question only a person can answer: Should the limit apply per key or per team?"),
+        msg(MessageRole::Assistant, "The rate limit thread needs you: should the limit apply **per key or per team**? The code has both ids on every request, so either works. The other two are still working."),
+    ]);
+    if let Some(b) = s.chat.page.open.as_mut().and_then(|o| o.transcript.blocks.first_mut()) {
+        b.entries = entries;
+    }
+}
+
 const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/danielpang/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
 
 const LONG_PROMPT: &str = "Make workstreams generally available. Run the typecheck, the touched server tests alone (DATABASE_URL=postgres://postgres:postgres@localhost:5439/app), and build/test for apps/desktop. Run the desktop app against a local server with beta off to confirm if you can, and say exactly what you verified. Open a pull request.";

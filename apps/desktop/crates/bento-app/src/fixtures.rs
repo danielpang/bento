@@ -162,48 +162,6 @@ pub fn board(s: &mut State) {
     };
 }
 
-/// The board in the README's header image , drawn by `scripts/readme-image.py`.
-pub fn readme(s: &mut State) {
-    board(s);
-    s.lanes[0].cards.extend([
-        card("audit", "Export the audit log as CSV", "", "", Status::Idle),
-        card("upload", "Resume interrupted uploads", "", "", Status::Idle),
-        card("digest", "Weekly email digest", "", "", Status::Idle),
-    ]);
-    s.lanes[1].cards.push(card("sso", "SAML sign in for teams", "Reading auth/providers.ts", "Product Manager", Status::Running));
-    s.lanes[1].cards.push(card("invites", "Invite teammates by link", "Write-up ready.", "", Status::Gated));
-    s.lanes[2].cards = vec![
-        card("webhooks", "Retry failed webhooks", "Editing webhook/sender.ts", "Software Engineer", Status::Running),
-        card("limits", "Rate limit the public API", "Running the tests", "Software Engineer", Status::Running),
-        card("search", "Search across projects", "Reading search/index.ts", "Software Engineer", Status::Running),
-        card("theme", "Dark theme for emails", "Editing emails/theme.ts", "Software Engineer", Status::Running),
-    ];
-    s.lanes[3].agent = "Code Reviewer".into();
-    s.lanes[3].agent_profile_id = Some("agent-review".into());
-    s.lanes[3].cards = vec![card("events", "Paginate run events", "Review ready. No blocking issues.", "", Status::Gated)];
-    s.lanes[4].cards.push(card("redirect", "Fix the double redirect", "Pull request merged", "", Status::Succeeded));
-    let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
-    let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
-    s.transcript.blocks.clear();
-    s.transcript.live = Some(Block {
-        agent: "Software Engineer".into(),
-        status: RunStatus::Running,
-        continues: false,
-        entries: data::entries(&[
-            msg(MessageRole::User, "Retry deliveries that fail with a 5xx, with backoff, at most five times."),
-            tool("Read"),
-            tool("Read"),
-            tool("Grep"),
-            msg(MessageRole::Assistant, "The sender gives up after the first failure. I will add a retry loop in `webhook/sender.ts` with exponential backoff, capped at **five** attempts."),
-            tool("Edit"),
-            tool("Edit"),
-            tool("Bash"),
-            msg(MessageRole::Assistant, "Retries are in, and the tests pass:\n\n- **5xx and timeouts** retry after 30 seconds, then double\n- **4xx** fails at once, since a retry cannot help\n- **Five failures** mark the delivery as failed"),
-        ]),
-    });
-    s.transcript.draft = "Now I will write up the change for code review".into();
-}
-
 pub fn no_inspector(s: &mut State) {
     board(s);
     s.inspector = rune_kit::shell::PaneState::new(400.0).range(320.0, 560.0).collapsed();

@@ -10,7 +10,7 @@ Orchestrate your coding agents.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="./assets/readme/app-light.png" />
-  <img src="./assets/readme/app-dark.png" alt="The Bento desktop app: feature cards moving through pipeline stages, with an agent's conversation open beside the board" width="880" />
+  <img src="./assets/readme/app-dark.png" alt="The Bento desktop app: a workstream where a coordinator agent has started three threads, with every thread's status listed beside the chat" width="880" />
 </picture>
 
 </div>
