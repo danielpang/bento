@@ -659,14 +659,19 @@ fn composer(s: &State, d: &SwarmDetail, k: &Kit, t: &Tokens, layer: &mut Vec<El>
         .key("planner-compose")
         .w_full()
         .gap(6.0)
-        .child(crate::screens::parts::chat_box(
-            crate::attach::control(s, crate::attach::Target::Planner, "planner-attach", s.swarms.busy, k, layer),
-            field,
-            send_button,
-            crate::attach::chips(s, crate::attach::Target::Planner, "planner", t, k),
-            k,
-            s.swarms.planner_text.focused,
-        ).key("planner-composer"));
+        .child(crate::attach::drop_target(
+            crate::screens::parts::chat_box(
+                crate::attach::control(s, crate::attach::Target::Planner, "planner-attach", s.swarms.busy, k, layer),
+                field,
+                send_button,
+                crate::attach::chips(s, crate::attach::Target::Planner, "planner", t, k),
+                k,
+                s.swarms.planner_text.focused || crate::attach::dropping(s, crate::attach::Target::Planner),
+            )
+            .key("planner-composer"),
+            crate::attach::Target::Planner,
+            s.swarms.busy,
+        ));
     match helper {
         Some(h) => c.child(label(h, 11.5, 400.0, t.faint)),
         None => c,
