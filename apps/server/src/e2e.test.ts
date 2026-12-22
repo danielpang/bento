@@ -538,7 +538,7 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
   assert.equal(refused.status, 400);
 });
 
-test("idle sessions follow the project's archive window and can be restored", async () => {
+test("idle sessions follow the project's archive window and can be restored", async (t) => {
   const { project, stages: projectStages } = await setupProject("Session retention");
   const { project: disabled, stages: disabledStages } = await setupProject("No automatic archive");
   const profile = await fakeProfile("Retention fixture");
@@ -562,6 +562,10 @@ test("idle sessions follow the project's archive window and can be restored", as
   const recent = await session("Idle for 10 days", { run: { endedAt: ago(10) } });
   await session("Active", { run: { status: "running", endedAt: null } });
   const pending = await session("Has a pending message");
+  // Later recovery tests sweep the shared database for pending replies.
+  t.after(async () => {
+    await ctx.db.delete(featureMessages).where(eq(featureMessages.featureId, pending));
+  });
   await ctx.db.insert(featureMessages).values({ featureId: pending, text: "Still waiting", status: "queued", createdAt: old });
   const messaged = await session("Recent message");
   await ctx.db.insert(featureMessages).values({ featureId: messaged, text: "Recently delivered", status: "delivered", createdAt: ago(1) });
