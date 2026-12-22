@@ -902,8 +902,10 @@ can reach the server before the prompt offers the commands
 (`probeModelProxy`, the same address), and a run that cannot is told it
 has none. The
 bearer is the run's grant, so it dies with the run, and the route
-serves only a grant whose run is on a coordinator card, for that
-card's project. Every other caller gets the same 404; a request it
+serves a grant whose run is on a coordinator card, for that card's
+project, and a session's own run for `open_pull_request` on its own
+card (and `tell_coordinator` when a chat started it). Every other
+caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
 `project-chat.e2e.test.ts` serves the app on a socket for it.
@@ -1012,9 +1014,8 @@ project's owner or a team owner or admin may ask (`mayMerge`).
 A thread opens its own pull request, and the project lists them. Bento
 still does the push (`publishCard` in `orchestrator/publish-card.ts`,
 which the Create PR route calls too), so no GitHub credential enters a
-sandbox. A session's run in a project whose chat has started gets the
-same two variables as the coordinator and one command,
-`open_pull_request`, for its own card; the coordinator has it for any
+sandbox. Every session's run gets the same two variables as the
+coordinator and one command, `open_pull_request`, for its own card; the coordinator has it for any
 thread, and `list_pull_requests`. A refusal (no GitHub connection, no
 commits) is words the agent can act on. `feature_pull_requests` keeps
 what GitHub last said (`state`, `checks`, `mergeable`, `title`), and
@@ -1033,6 +1034,28 @@ its turn is over, because each refresh sees a merge only once. A
 finished session is not closed for good: a message to it reopens it
 and starts the agent on the message, so a thread resolved by its merge
 takes a follow up without a reopen button.
+
+## Nothing is pushed unless someone asked, and a merged branch is never published again
+
+`ensurePullRequest` returns the branch's open pull request or opens one,
+so any push to a branch whose pull request merged opens a second pull
+request for the same commits. Bento once pushed a card's new commits to
+"its pull request" after every turn and at the end of every run. A held
+session's merge released its agent, the run's end pushed, and GitHub,
+with nothing open on the branch, was given a new pull request.
+
+That automatic push is gone. A card's branch reaches GitHub three ways:
+a stage with `createPr` when its run succeeds, a person's Create PR, and
+the agent's own `open_pull_request`, which every session's run is given
+(`threadTools`), in a workstream or not, and which the agent runs again
+after each later commit. Do not add a push that nobody asked for.
+
+All three go through `publishFeatureBranches`, which asks GitHub about
+the branch's recorded pull request first (`mergedPullRequests`, the
+stored state when GitHub cannot be read) and refuses a merged one in
+words (`mergedPullRequestRefusal`). New work after a merge goes on the
+rotated branch the next run cuts (`branchForRun`). A new publish path
+for a card goes through `publishFeatureBranches` so it keeps the rule.
 
 ## `/agent-<name>` hands a conversation to a saved agent
 

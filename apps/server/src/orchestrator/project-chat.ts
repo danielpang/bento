@@ -80,12 +80,6 @@ export async function sessionOf(db: Db, featureId: string): Promise<Session | nu
   return row ?? null;
 }
 
-/** Whether any chat in the project has started. */
-export async function projectChatStarted(db: Db, projectId: string): Promise<boolean> {
-  const [row] = await db.select({ id: projectSessions.id }).from(projectSessions).where(eq(projectSessions.projectId, projectId)).limit(1);
-  return Boolean(row);
-}
-
 /** The plain agent for a harness and model, reused or created, as a session picks one. */
 export async function bareProfileFor(
   db: Db,

@@ -23,9 +23,9 @@ const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
 function pullRequestCommand(descriptionFile: string): string {
   return [
-    `You can open this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
+    `You open and update this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
     call("open_pull_request", [`description@${descriptionFile}`]),
-    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review. It needs no GitHub token, and it replaces gh pr create.",
+    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review, and again every time you commit more work once a pull request is open: nothing is pushed unless you run it. It needs no GitHub token, and it replaces git push and gh pr create.",
   ].join("\n");
 }
 

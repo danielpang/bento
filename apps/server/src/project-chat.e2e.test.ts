@@ -706,7 +706,8 @@ test("a thread's session is told its commands once, and again only after a run t
   };
   const resumed = await followUp("Keep going.");
   assert.equal(resumed.run.cliSessionId, opened!.cliSessionId);
-  assert.doesNotMatch(resumed.prompt, /tell_coordinator|open_pull_request/, "a session that has its commands is not told them again");
+  assert.doesNotMatch(resumed.prompt, /BENTO_PROJECT_URL/, "a session that has its commands is not told them again");
+  assert.match(resumed.prompt, /run your open_pull_request command, and again after each later commit/, "but every resumed turn says who publishes");
   assert.equal(resumed.run.threadTools, true);
 
   // A run whose agent did not have them (an older run, or one that could not reach Bento) leaves the next one to say them.
@@ -717,20 +718,31 @@ test("a thread's session is told its commands once, and again only after a run t
   assert.equal(reminded.run.threadTools, true);
 });
 
-test("the commands serve no run in a project whose chat has not started", { timeout: 120_000 }, async () => {
+test("a plain session's run reaches only its own pull request command", { timeout: 120_000 }, async () => {
   const projectId = await project("Tools");
   const call = (token: string, tool = "list_threads") =>
     fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
   assert.equal((await call("bmg_nothing")).status, 404);
   assert.equal((await fetch(`${serverUrl}/api/project-tools/list_threads`, { method: "POST" })).status, 404);
 
-  // A session's run holds no grant the commands accept, even while it runs.
+  // A session's grant opens its own pull request and nothing of a coordinator's.
   const session = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "SPAWN_THREAD from a plain session" });
   assert.equal(session.status, 201, await session.clone().text());
   const { run: sessionRun } = (await session.json()) as { run: { id: string } };
   assert.equal(await runEnded(sessionRun.id), "succeeded");
   const cards = await ctx.db.select({ id: features.id }).from(features).where(eq(features.projectId, projectId));
   assert.equal(cards.length, 1, "a session cannot start a thread");
+  assert.match(await lastPrompt(cards[0]!.id), /BENTO_PROJECT_URL\/open_pull_request/, "a session outside a workstream is given the command");
+
+  await ctx.db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, sessionRun.id));
+  const token = await mintRunGrant(ctx, { runId: sessionRun.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
+  for (const tool of ["list_threads", "read_memory", "start_thread", "tell_coordinator"]) {
+    const answer = await call(token, tool);
+    assert.equal(answer.status, 200);
+    assert.match(await answer.text(), /Unknown command\. The command is open_pull_request\./, `${tool} is not a plain session's`);
+  }
+  assert.match(await (await call(token, "open_pull_request")).text(), /No pull request was opened/);
+  await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, sessionRun.id));
 });
 
 test("the chat is open without beta features", async () => {

@@ -144,7 +144,7 @@ test("stage prompts describe server-owned publication and the actual automatic P
 test("a resumed session is told the current publishing rule, in place of the one it started with", () => {
   assert.match(PUBLISHING_REMINDER, /in place of anything said about it earlier/);
   assert.match(PUBLISHING_REMINDER, /If the person asks you to push, push this branch/);
-  assert.match(PUBLISHING_REMINDER, /Bento pushes your new commits to it each time you finish a turn/);
+  assert.match(PUBLISHING_REMINDER, /it pushes nothing by itself between publishes/);
   assert.doesNotMatch(PUBLISHING_REMINDER, /do not run git push/);
 });
 
