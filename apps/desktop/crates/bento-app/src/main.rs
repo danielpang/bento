@@ -168,6 +168,7 @@ fn window_view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 /// its runs. Consumes nothing.
 fn on_window_event(s: &mut State, _: &rune::WindowEvent, tx: &mut Tx) -> bool {
     s.enter(state::window_id(tx.window_key()));
+    s.rest_redrawn = false;
     false
 }
 
@@ -531,6 +532,9 @@ fn main() {
         .compositor(metal::Metal::default())
         // Unsteered motion (a theme's scene, a halo) needs no more; input still runs at full rate.
         .ambient_fps(backdrop::launch_fps() as f32)
+        .on_rest(backdrop::redraw_after_rest)
+        .on_active_trim(backdrop::redraw_after_trim)
+        .on_memory_warning(backdrop::redraw_after_trim)
         .on_quit(on_quit)
         .on_focus(on_focus)
         .on_window_event(on_window_event)
