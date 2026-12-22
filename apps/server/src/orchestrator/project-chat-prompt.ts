@@ -37,9 +37,16 @@ function updateCommand(): string {
   ].join("\n");
 }
 
-/** A thread's commands: its own pull request, and an update to its coordinator when a project chat started it. */
+const THREAD_TODO_PROMPT = [
+  "For work with several steps, publish a short todo list before starting. Update it as you work, checking off steps only after they are done. Don't use a checklist for a simple answer.",
+  "Bento displays the checklist in this thread. Send the whole current list each time (1 to 12 items, at most 200 characters per item). Use the command, not a checklist in your reply:",
+  `${call("update_todos", [])} --data-urlencode items@- <<'BENTO_TODOS'`,
+  '[{"text":"Inspect the existing behavior","done":false},{"text":"Make and verify the change","done":false}]',
+  "BENTO_TODOS",
+].join("\n");
+
 export function threadTools(descriptionFile: string, startedByChat: boolean): string {
-  return [pullRequestCommand(descriptionFile), ...(startedByChat ? [updateCommand()] : [])].join("\n\n");
+  return [pullRequestCommand(descriptionFile), ...(startedByChat ? [THREAD_TODO_PROMPT, updateCommand()] : [])].join("\n\n");
 }
 
 export const PROJECT_TOOLS_UNREACHABLE_NOTE =

@@ -115,7 +115,25 @@ pub(crate) fn tools(calls: &[ToolCall], key: &str, running: bool, s: &State, t: 
     c
 }
 
-fn entries(out: El, items: &[Entry], prefix: &str, running: bool, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
+fn checklist(items: &[bento_client::ThreadTodo], key: String, t: &Tokens) -> El {
+    let mut list = col().key(key).w_full().padding(10.0).gap(6.0).radius(10.0).fill(t.raised);
+    for item in items {
+        let status = if item.done { "Completed" } else { "Not completed" };
+        let mark = if item.done {
+            el().size(14.0, 14.0).radius(7.0).fill(t.dim).center().child(rune::icon(&icons::CHECK, 10.0).color(t.raised))
+        } else {
+            el().size(14.0, 14.0).radius(7.0).border(1.0, t.faint)
+        };
+        let mut text = label(item.text.clone(), 12.5, 400.0, if item.done { t.dim } else { t.text }).wrap_anywhere().min_w(0.0).shrink();
+        if item.done {
+            text = text.strikes([(0, item.text.len(), None)]);
+        }
+        list = list.child(row().w_full().gap(8.0).items_start().label(format!("{status}: {}", item.text)).child(mark.mt(2.0)).child(text));
+    }
+    list
+}
+
+fn entries(out: El, items: &[Entry], prefix: &str, running: bool, thread: bool, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
     items.iter().enumerate().fold(out, |out, (n, e)| {
         let out = match days.before(e, &format!("{prefix}-{n}"), t) {
             Some(day) => out.child(day),
@@ -124,6 +142,8 @@ fn entries(out: El, items: &[Entry], prefix: &str, running: bool, days: &mut Day
         match e {
             // The live block's working line says it instead.
             Entry::Step(_) => out,
+            Entry::ThreadTodos(items) if thread => out.child(checklist(items, format!("todos-{prefix}-{n}"), t)),
+            Entry::ThreadTodos(_) => out,
             Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
             other => out.child(entry(other, &format!("{prefix}-{n}"), s, t, k)),
         }
@@ -140,7 +160,7 @@ fn opened(key: &str, b: &Block, lines: &[Entry], days: &mut Days, t: &Tokens) ->
     headed(c, b, t)
 }
 
-fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, days: &mut Days, t: &Tokens, k: &Kit) -> El {
+fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, thread: bool, days: &mut Days, t: &Tokens, k: &Kit) -> El {
     let lines = page.map_or(&b.entries[..], |p| &p.entries[..]);
     let mut c = opened(&format!("block-{i}"), b, lines, days, t);
     if let Some(p) = page {
@@ -168,9 +188,9 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, days: &mut D
             let more = row().w_full().center().child(pill);
             c = c.child(more);
         }
-        return entries(c, &p.entries, &i.to_string(), false, days, s, t, k);
+        return entries(c, &p.entries, &i.to_string(), false, thread, days, s, t, k);
     }
-    entries(c, &b.entries, &i.to_string(), false, days, s, t, k)
+    entries(c, &b.entries, &i.to_string(), false, thread, days, s, t, k)
 }
 
 /// The agent is in its run and has nothing on the way yet. A boot step names where it is.
@@ -184,7 +204,7 @@ fn working(agent: &str, entries: &[Entry], t: &Tokens) -> El {
     row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(crate::screens::parts::live_label(words, 12.0, 400.0, t))
 }
 
-pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
+pub fn view(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
     let tr = &s.transcript;
     let pages = s.review.of(card).map_or(&[][..], |r| &r.pages[..]);
     let mut c = col().key("transcript").w_full().gap(16.0).pr(4.0).selection_group(true);
@@ -192,11 +212,11 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
     let mut days = Days::new(shown.chain(tr.live.iter().map(|b| &b.entries[..])));
     for (i, b) in tr.blocks.iter().enumerate() {
         let page = pages.get(i);
-        c = c.child(finished(s, b, i, page, &mut days, t, k));
+        c = c.child(finished(s, b, i, page, thread, &mut days, t, k));
     }
     if let Some(live) = &tr.live {
         let head = opened("block-live", live, &live.entries, &mut days, t);
-        let mut b = entries(head, &live.entries, "live", true, &mut days, s, t, k);
+        let mut b = entries(head, &live.entries, "live", true, thread, &mut days, s, t, k);
         if !tr.draft.is_empty() {
             b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
         } else if !s.card.held() {

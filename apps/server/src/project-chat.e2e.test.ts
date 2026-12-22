@@ -637,6 +637,31 @@ test("a thread opens its own pull request, and the project lists what its thread
     assert.match(await call("start_thread"), /Unknown command/);
     assert.match(await call("list_threads"), /Unknown command/);
 
+    const todos = (items: string, grant = token) => fetch(`${serverUrl}/api/project-tools/update_todos`, {
+      method: "POST", headers: { authorization: `Bearer ${grant}` }, body: new URLSearchParams({ items }),
+    });
+    assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/update_todos/);
+    assert.doesNotMatch(await lastPrompt(first.featureId), /BENTO_PROJECT_URL\/update_todos/);
+    assert.equal((await todos("[]", "bmg_nothing")).status, 404);
+    const pending = [{ text: "Test the change", done: false }];
+    const done = [{ text: "Test the change", done: true }];
+    const updates: unknown[] = [];
+    const unsub = ctx.bus.onRunEvent(thread.run.id, ({ event }) => {
+      if (event.type === "thread_todos") updates.push(event.items);
+    });
+    try {
+      assert.match(await (await todos('[{"text":"Test the change","done":"yes"}]')).text(), /No todo list was updated/);
+      for (const items of [pending, done]) {
+        assert.match(await (await todos(JSON.stringify(items))).text(), /Updated this thread's todo list/);
+      }
+      assert.deepEqual(updates, [pending, done]);
+    } finally {
+      unsub();
+    }
+    const savedTodos = await ctx.db.select({ payload: runEvents.payload }).from(runEvents)
+      .where(and(eq(runEvents.runId, thread.run.id), eq(runEvents.type, "thread_todos"))).orderBy(asc(runEvents.seq));
+    assert.deepEqual(savedTodos.map((r) => r.payload), [pending, done].map((items) => ({ type: "thread_todos", items })));
+
     // An update the thread pushes mid turn reaches its chat's coordinator at once, as a report.
     const tell = async (text: string) =>
       (await fetch(`${serverUrl}/api/project-tools/tell_coordinator`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams({ text }) })).text();
@@ -753,6 +778,7 @@ test("a thread's session is told its commands once, and again only after a run t
   const reminded = await followUp("And more.");
   assert.match(reminded.prompt, /BENTO_PROJECT_URL\/open_pull_request/);
   assert.match(reminded.prompt, /BENTO_PROJECT_URL\/tell_coordinator/);
+  assert.match(reminded.prompt, /BENTO_PROJECT_URL\/update_todos/);
   assert.equal(reminded.run.threadTools, true);
 });
 
@@ -770,7 +796,8 @@ test("a plain session's run reaches only its own pull request command", { timeou
   assert.equal(await runEnded(sessionRun.id), "succeeded");
   const cards = await ctx.db.select({ id: features.id }).from(features).where(eq(features.projectId, projectId));
   assert.equal(cards.length, 1, "a session cannot start a thread");
-  assert.match(await lastPrompt(cards[0]!.id), /BENTO_PROJECT_URL\/open_pull_request/, "a session outside a workstream is given the command");
+  assert.match(await lastPrompt(cards[0]!.id), /BENTO_PROJECT_URL\/open_pull_request/, "a session outside a workstream is given the publishing command");
+  assert.doesNotMatch(await lastPrompt(cards[0]!.id), /BENTO_PROJECT_URL\/update_todos/);
 
   await ctx.db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, sessionRun.id));
   const token = await mintRunGrant(ctx, { runId: sessionRun.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
@@ -779,6 +806,7 @@ test("a plain session's run reaches only its own pull request command", { timeou
     assert.equal(answer.status, 200);
     assert.match(await answer.text(), /Unknown command\. The command is open_pull_request\./, `${tool} is not a plain session's`);
   }
+  assert.equal((await call(token, "update_todos")).status, 404);
   assert.match(await (await call(token, "open_pull_request")).text(), /No pull request was opened/);
   await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, sessionRun.id));
 });

@@ -332,6 +332,20 @@ pub const SCENES: &[Scene] = &[
         base(s, true);
         open_thread(s);
     }),
+    ("project/thread-todos", |s| {
+        base(s, true);
+        open_thread(s);
+        let todo = |text: &str, done| bento_client::ThreadTodo { text: text.into(), done };
+        let items = vec![
+            todo("Trace how failed deliveries are handled", true),
+            todo("Add exponential backoff and a retry job", true),
+            todo("Test the retry limit", false),
+            todo("Open a pull request", false),
+        ];
+        if let Some(b) = s.transcript.blocks.first_mut() {
+            b.entries.insert(3, crate::model::Entry::ThreadTodos(items));
+        }
+    }),
     ("project/thread-narrow", |s| {
         base(s, true);
         s.window_w = 900.0;

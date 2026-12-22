@@ -176,6 +176,7 @@ export async function listThreads(db: Db, projectId: string): Promise<ThreadSumm
            (select coalesce(sum(extract(epoch from (coalesce(c.ended_at, now()) - c.started_at))), 0)::float8
               from agent_runs c where c.feature_id = f.id and c.started_at is not null) as agent_seconds,
            (select e.type from run_events e where e.run_id = r.id
+              and e.type <> 'thread_todos'
               and (e.type <> 'message' or e.payload->>'role' <> 'system')
               order by e.id desc limit 1) as last_event,
            (select q.questions from run_questions q where q.run_id = r.id and q.status = 'pending'

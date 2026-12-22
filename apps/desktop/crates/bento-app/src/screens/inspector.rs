@@ -76,7 +76,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
         .child(col().w_full().child(pane_head(title)).child(head))
         .child(card::panels(s, t, k))
         .child(drawer::tabs(s, &c.id, t))
-        .child(drawer::body(s, &c.id, t, k));
+        .child(drawer::body(s, &c.id, back.is_some(), t, k));
     if conversation {
         let mut scratch = Vec::new();
         pane = pane.child(composer(s, t, k, layer.unwrap_or(&mut scratch)));
@@ -140,6 +140,7 @@ pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
         Entry::Failed(text) => linked_label(text.clone(), 12.0, 450.0, t.failed, t).wrap_anywhere().selectable(true).selection_color(k.selection()).key(format!("failed-{n}")),
         Entry::Step(words) => crate::screens::parts::live_label(words.clone(), 12.0, 400.0, t).key(format!("step-{n}")),
+        Entry::ThreadTodos(_) => rune::el(),
     }
 }
 
@@ -218,7 +219,7 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, days: &mut Days, s: &State
             }
             continue;
         }
-        if matches!(e, Entry::Step(_)) && !running {
+        if matches!(e, Entry::ThreadTodos(_)) || (matches!(e, Entry::Step(_)) && !running) {
             continue;
         }
         c = c.child(match e {

@@ -349,10 +349,10 @@ pub fn tabs(s: &State, card: &str, t: &Tokens) -> El {
     bar
 }
 
-pub fn body(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
+pub fn body(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
     let tab = s.review.of(card).map_or(Tab::Conversation, |r| r.tab);
     match tab {
-        Tab::Conversation => conversation::view(s, card, t, k),
+        Tab::Conversation => conversation::view(s, card, thread, t, k),
         Tab::Changes => changes::tab(s, card, t, k),
         Tab::Artifacts => artifacts::tab(s, card, t, k),
         Tab::Details => details::tab(s, card, t, k),
