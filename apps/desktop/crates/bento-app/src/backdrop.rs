@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, SurfaceFit, SystemMaterial, TextEdit, el};
+use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, Pixels, SurfaceFit, SystemMaterial, TextEdit, el};
 
 use crate::data;
 use crate::state::State;
@@ -161,6 +161,8 @@ impl Default for Picture {
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
 pub const GLASS_TINT: f32 = 0.6;
 pub const IMAGE_TINT: f32 = 0.7;
+/// The longest side a picture is decoded to, in pixels.
+const PICTURE_PX: f32 = 2560.0;
 /// The paces on offer for motion nobody is steering, in frames a second. The first is the default.
 pub const FPS: [u32; 2] = [30, 60];
 
@@ -226,8 +228,12 @@ pub struct Backdrop {
     pub importing_local: bool,
     thumbnails: HashMap<PathBuf, Result<Option<rune::Image>, ()>>,
     cache: Option<Arc<ImageCache>>,
-    /// Decoded pictures and thumbnails, by file path.
+    /// Decoded thumbnails, by file path.
     images: HashMap<PathBuf, rune::Image>,
+    /// Decoded full pictures, by file path, empty until decoded. Not `Image`s: Rune evicts the
+    /// oldest of those from the GPU, on screen or not, and brings one back some frames later.
+    /// Bare pixels are uploaded in the frame that draws them.
+    pictures: HashMap<PathBuf, Pixels>,
     /// Downloads under way, by file path.
     fetching: HashSet<PathBuf>,
     /// Downloads that failed, so a picker that mounts again does not ask forever.
@@ -255,6 +261,7 @@ impl Default for Backdrop {
             thumbnails: HashMap::new(),
             cache: None,
             images: HashMap::new(),
+            pictures: HashMap::new(),
             fetching: HashSet::new(),
             failed: HashSet::new(),
         }
@@ -262,9 +269,9 @@ impl Default for Backdrop {
 }
 
 pub enum Msg {
-    Fetched { path: PathBuf, result: Result<(), String> },
-    Imported { name: Option<String>, result: Result<(String, rune::Image), &'static str> },
-    LocalImported { pictures: Vec<LocalPicture>, last_image: Option<rune::Image>, errors: Vec<String> },
+    Fetched { path: PathBuf, thumb: bool, result: Result<(), String> },
+    Imported { name: Option<String>, result: Result<String, &'static str> },
+    LocalImported { pictures: Vec<LocalPicture>, errors: Vec<String> },
     Thumbnail { path: PathBuf, image: Result<rune::Image, ()> },
 }
 
@@ -349,22 +356,37 @@ impl Backdrop {
     }
 }
 
-/// Starts decoding `path` if it is on disk, and downloads it from `url` first if not.
-pub fn want(s: &mut State, path: &Path, url: Option<String>) {
+/// Decodes a full picture off the UI thread. The cache's waker redraws once it is ready.
+fn decode(s: &mut State, path: PathBuf, bytes: Arc<[u8]>) {
+    let cache = image_cache(s).clone();
+    let picture = Pixels::new();
+    s.backdrop.pictures.insert(path, picture.clone());
+    std::thread::spawn(move || {
+        let image = cache.load_scaled(bytes, PICTURE_PX, 1.0);
+        if image.wait().is_ok() && let Some((w, h, rgba)) = image.to_rgba() {
+            cache.rgba_into(&picture, w, h, rgba);
+        }
+    });
+}
+
+/// Decodes a full picture or a thumbnail if it is on disk, and downloads it from `url` first if not.
+fn want(s: &mut State, path: &Path, url: Option<String>, thumb: bool) {
     let b = &mut s.backdrop;
-    if b.images.contains_key(path) || b.fetching.contains(path) || b.failed.contains(path) {
+    if b.images.contains_key(path) || b.pictures.contains_key(path) || b.fetching.contains(path) || b.failed.contains(path) {
         return;
     }
     if path.exists() {
-        let image = match std::fs::read(path) {
-            Ok(bytes) => image_cache(s).load(bytes),
+        match std::fs::read(path) {
+            Ok(bytes) if thumb => {
+                let image = image_cache(s).load(bytes);
+                s.backdrop.images.insert(path.to_owned(), image);
+            }
+            Ok(bytes) => decode(s, path.to_owned(), bytes.into()),
             Err(e) => {
                 b.failed.insert(path.to_owned());
                 s.toast(format!("Could not read {}: {e}", path.display()));
-                return;
             }
-        };
-        s.backdrop.images.insert(path.to_owned(), image);
+        }
         return;
     }
     let Some(url) = url else {
@@ -376,7 +398,7 @@ pub fn want(s: &mut State, path: &Path, url: Option<String>) {
     let to = path.to_owned();
     std::thread::spawn(move || {
         let result = download(&url, &to);
-        bus.send(Msg::Fetched { path: to, result });
+        bus.send(Msg::Fetched { path: to, thumb, result });
     });
 }
 
@@ -384,13 +406,17 @@ pub fn want(s: &mut State, path: &Path, url: Option<String>) {
 pub fn want_art(s: &mut State, art: &Art, thumb: bool) {
     let path = art_file(art, thumb);
     if let Some((picture, small)) = art.bundled {
-        if !s.backdrop.images.contains_key(&path) {
-            let image = image_cache(s).load(if thumb { small } else { picture }.to_vec());
-            s.backdrop.images.insert(path, image);
+        if !s.backdrop.images.contains_key(&path) && !s.backdrop.pictures.contains_key(&path) {
+            if thumb {
+                let image = image_cache(s).load(small.to_vec());
+                s.backdrop.images.insert(path, image);
+            } else {
+                decode(s, path, picture.into());
+            }
         }
         return;
     }
-    want(s, &path, Some(url(art, thumb)));
+    want(s, &path, Some(url(art, thumb)), thumb);
 }
 
 /// Downloads with the Mac's own curl, into a temporary name that is moved into place only once whole.
@@ -445,18 +471,14 @@ pub fn import_local(s: &mut State, paths: Vec<PathBuf>) {
     std::thread::spawn(move || {
         let folder = folder().join("local");
         let mut pictures = Vec::new();
-        let mut last_image = None;
         let mut errors = Vec::new();
         for path in paths {
             match local::import(&path, &folder, &cache) {
-                Ok((picture, image)) => {
-                    pictures.push(picture);
-                    last_image = Some(image);
-                }
+                Ok((picture, _)) => pictures.push(picture),
                 Err(error) => errors.push(format!("{}: {error}", local::file_name(&path))),
             }
         }
-        bus.send(Msg::LocalImported { pictures, last_image, errors });
+        bus.send(Msg::LocalImported { pictures, errors });
     });
 }
 
@@ -484,26 +506,25 @@ pub fn import_unsplash(s: &mut State) {
     let cache = image_cache(s).clone();
     let bus = s.conn.bus.clone();
     std::thread::spawn(move || {
-        let result = unsplash::import(link, &imports_folder(), &cache);
+        let result = unsplash::import(link, &imports_folder(), &cache).map(|(id, _)| id);
         bus.send(Msg::Imported { name, result });
     });
 }
 
 pub fn apply(s: &mut State, m: Msg) {
-    let (path, result) = match m {
-        Msg::Fetched { path, result } => (path, result),
+    let (path, thumb, result) = match m {
+        Msg::Fetched { path, thumb, result } => (path, thumb, result),
         Msg::Thumbnail { path, image } => {
             s.backdrop.thumbnails.insert(path, image.map(Some));
             return;
         }
-        Msg::LocalImported { pictures, last_image, errors } => {
+        Msg::LocalImported { pictures, errors } => {
             let activate = s.backdrop.pending_import.take().unwrap_or(false);
             s.backdrop.importing_local = false;
-            if let (Some(last), Some(image)) = (pictures.last(), last_image) {
+            if let Some(last) = pictures.last() {
                 let path = last.path.clone();
                 s.backdrop.local_pictures.extend(pictures);
                 if activate {
-                    s.backdrop.images.insert(path.clone(), image);
                     choose_picture(s, Picture::File(path));
                 } else {
                     save(s);
@@ -518,7 +539,7 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Imported { name, result } => {
             let Some(activate) = s.backdrop.pending_import.take() else { return };
             match result {
-                Ok((id, image)) => {
+                Ok(id) => {
                     remember_import(&mut s.backdrop.unsplash_pictures, id.clone(), name);
                     let path = unsplash_file(&id);
                     if s.backdrop.thumbnail(&path).1 {
@@ -528,11 +549,12 @@ pub fn apply(s: &mut State, m: Msg) {
                     s.backdrop.unsplash_link = TextEdit::new("");
                     s.backdrop.unsplash_name = TextEdit::new("");
                     let picture = Picture::Unsplash(id.clone());
-                    if activate || (s.backdrop.kind == Kind::Image && s.backdrop.picture == picture) {
-                        s.backdrop.failed.remove(&path);
-                        s.backdrop.images.insert(path, image);
+                    let shown = s.backdrop.kind == Kind::Image && s.backdrop.picture == picture;
+                    if shown {
+                        // The file may be newer than what is decoded.
+                        release_import(s);
                     }
-                    if activate {
+                    if activate || shown {
                         choose_picture(s, picture);
                     } else {
                         save(s);
@@ -545,7 +567,7 @@ pub fn apply(s: &mut State, m: Msg) {
     };
     s.backdrop.fetching.remove(&path);
     match result {
-        Ok(()) => want(s, &path, None),
+        Ok(()) => want(s, &path, None, thumb),
         Err(why) => {
             s.backdrop.failed.insert(path.clone());
             if s.backdrop.kind == Kind::Image && s.backdrop.picture_file() == path {
@@ -591,7 +613,7 @@ fn keep_background(s: &mut State) {
 fn release_import(s: &mut State) {
     if matches!(s.backdrop.picture, Picture::Unsplash(_) | Picture::File(_)) {
         let path = s.backdrop.picture_file();
-        s.backdrop.images.remove(&path);
+        s.backdrop.pictures.remove(&path);
     }
 }
 
@@ -617,8 +639,8 @@ fn show_picture(s: &mut State) {
                 want_art(s, art, false);
             }
         }
-        Picture::Unsplash(id) => want(s, &unsplash::file(&imports_folder(), &id), None),
-        Picture::File(p) => want(s, &p, None),
+        Picture::Unsplash(id) => want(s, &unsplash::file(&imports_folder(), &id), None, false),
+        Picture::File(p) => want(s, &p, None, false),
     }
 }
 
@@ -714,10 +736,9 @@ pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
         // The native glass replaces this element's own fill, so the tint is a child drawn over it.
         Kind::Glass => Some(base.system_material_with(SystemMaterial::Glass, MaterialParams::new()).child(tint)),
         Kind::Image => {
-            // Until the picture is decoded the window keeps its own color.
-            let picture = b.image(&b.picture_file()).map(|img| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(img.pixels(), SurfaceFit::Fill).image_filter(ImageFilter::Linear));
-            let base = base.fill(if picture.is_some() { Color::TRANSPARENT } else { t.bg });
-            Some(base.children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+            // The window itself is see through, so its own color always lies under the picture.
+            let picture = b.pictures.get(&b.picture_file()).filter(|p| p.size().0 > 0).map(|p| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(p, SurfaceFit::Fill).image_filter(ImageFilter::Linear));
+            Some(base.fill(t.bg).children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
         Kind::Scene => {
             let dark = t.text.luminance() > t.bg.luminance();
@@ -778,9 +799,20 @@ pub mod fixtures {
                 }
             }
         }
+        s.backdrop.pictures.insert(path.to_owned(), Pixels::from_rgba(w, h, px.clone()));
         let image = image_cache(s).rgba(w, h, px);
         let _ = image.wait();
         s.backdrop.images.insert(path.to_owned(), image);
+    }
+
+    /// Until a picture decodes, for at most ten seconds.
+    pub fn wait(p: &Pixels) {
+        for _ in 0..1000 {
+            if p.size().0 > 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// Every picture and thumbnail stood in for, so a scene shows the picker and the window filled.
@@ -789,8 +821,9 @@ pub mod fixtures {
             if art.bundled.is_some() {
                 for thumb in [true, false] {
                     want_art(s, art, thumb);
-                    let _ = s.backdrop.images[&art_file(art, thumb)].wait();
                 }
+                let _ = s.backdrop.images[&art_file(art, true)].wait();
+                wait(&s.backdrop.pictures[&art_file(art, false)]);
                 continue;
             }
             scene(s, &art_file(art, true), i);
@@ -831,6 +864,16 @@ mod tests {
             assert_eq!(Picture::from_settings(&v), Some(b.picture.clone()));
         }
         assert_eq!(b.unsplash_pictures[0].name, "Côte at dusk");
+    }
+
+    #[test]
+    fn a_full_picture_decodes_into_pixels_rune_never_evicts() {
+        let mut s = State::new();
+        want_art(&mut s, &ART[0], false);
+        let path = art_file(&ART[0], false);
+        fixtures::wait(&s.backdrop.pictures[&path]);
+        assert_eq!(s.backdrop.pictures[&path].size(), (1536, 1024));
+        assert!(!s.backdrop.images.contains_key(&path));
     }
 
     #[test]

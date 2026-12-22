@@ -5,6 +5,7 @@
 //! Agent bytes are untrusted: only raster images are decoded, into pixels. Anything else is a
 //! chip that hands the file to the Mac's own app for it (Preview for a PDF).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,10 +20,15 @@ use crate::theme::{Tokens, Touch, label};
 
 /// The tallest an image is drawn in a conversation, in points. Its width is the conversation's.
 const PREVIEW_H: f32 = 480.0;
+/// The longest side a still is decoded to for the conversation, in pixels. Rune evicts images
+/// from the GPU past 96 MB, visible or not, which a few full screenshots pass.
+const PREVIEW_PX: f32 = 1800.0;
 
 pub struct Loaded {
     bytes: Arc<[u8]>,
     image: Option<Image>,
+    /// The image at its own size, decoded once it is shown over the window.
+    full: OnceCell<Image>,
 }
 
 #[derive(Default)]
@@ -47,8 +53,12 @@ pub fn apply(s: &mut State, m: Msg) {
     let cache = s.media.cache.get_or_insert_with(|| ImageCache::new(Arc::new(move || bus.send(Msg::Decoded))));
     let loaded = Load::from(result.map(|bytes| {
         let bytes: Arc<[u8]> = bytes.into();
-        let image = file.is_image().then(|| cache.load(bytes.clone()));
-        Loaded { bytes, image }
+        let image = file.is_image().then(|| {
+            // Scaling keeps only the first frame, so what may be animated stays whole.
+            let still = matches!(file.mime.as_str(), "image/png" | "image/jpeg");
+            if still { cache.load_scaled(bytes.clone(), PREVIEW_PX, 1.0) } else { cache.load(bytes.clone()) }
+        });
+        Loaded { bytes, image, full: OnceCell::new() }
     }));
     if let Some(at) = s.media.opening.iter().position(|f| f.id == file.id) {
         s.media.opening.remove(at);
@@ -228,7 +238,9 @@ fn placeholder(key: &str, t: &Tokens) -> El {
 /// The zoomed image over the window, with a key to open it in Preview.
 pub fn lightbox(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(file) = &s.media.zoomed else { return };
-    let Some(Load::Ready(Loaded { image: Some(img), .. })) = s.media.files.get(&file.id) else { return };
+    let Some(Load::Ready(Loaded { image: Some(preview), bytes, full })) = s.media.files.get(&file.id) else { return };
+    let full = s.media.cache.as_ref().filter(|_| !bytes.is_empty()).map(|c| full.get_or_init(|| c.load(bytes.clone())));
+    let img = full.filter(|i| i.size().is_some()).unwrap_or(preview);
     let Some([w, h]) = img.size().filter(|[w, h]| *w > 0 && *h > 0) else { return };
     let max_w = (s.window_w - 160.0).clamp(320.0, 1400.0);
     let (iw, ih) = fit(w, h, max_w - 48.0, 640.0);
@@ -348,7 +360,7 @@ pub mod scenes {
         let cache = s.media.cache.get_or_insert_with(|| ImageCache::new(Arc::new(|| {})));
         let image = cache.rgba(w, h, px);
         let _ = image.wait();
-        s.media.files.insert(id.to_owned(), Load::Ready(Loaded { bytes: Arc::from(Vec::new()), image: Some(image) }));
+        s.media.files.insert(id.to_owned(), Load::Ready(Loaded { bytes: Arc::from(Vec::new()), image: Some(image), full: OnceCell::new() }));
         MediaFile { id: id.to_owned(), path: format!("artifacts/{name}"), kind: "image".into(), mime: "image/png".into() }
     }
 
