@@ -728,6 +728,7 @@ fn apply(s: &mut State, m: Msg) {
             s.transcript.sending = false;
             match result {
                 Ok(sent) => {
+                    s.transcript.follow_after_send = true;
                     if s.composer.text.trim() == text {
                         s.composer.clear();
                     }
@@ -852,8 +853,10 @@ mod tests {
         s.composer = rune::TextEdit::new("change of plan");
         send_message(&mut s);
         assert!(s.transcript.waiting().is_empty(), "nothing is drawn before the server has it");
+        assert!(!s.transcript.follow_after_send);
         let m = sent(&mut s);
         apply(&mut s, m);
+        assert!(s.transcript.follow_after_send);
         assert!(s.transcript.waiting().is_empty(), "the live run's stream draws it");
         assert!(s.composer.text.is_empty());
     }
@@ -868,6 +871,7 @@ mod tests {
         let m = sent(&mut s);
         apply(&mut s, m);
         assert_eq!(s.composer.text, "one more thing");
+        assert!(!s.transcript.follow_after_send);
         assert!(s.transcript.waiting().is_empty());
         assert!(!s.transcript.sending);
     }

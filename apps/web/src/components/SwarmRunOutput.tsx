@@ -1,6 +1,6 @@
 import { isSandboxCapacityError, withoutBootSteps } from "@bento/core";
 import { CapacityNotice } from "./CapacityNotice.js";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BentoClient } from "@bento/api-client";
 import type { RecordedRunEvent } from "@bento/core";
 import type { SwarmApi, SwarmPlannerMessage } from "../swarm/client.js";
@@ -32,7 +32,7 @@ export function WorkingRow({ activity, agentName }: { activity: RunActivity; age
 }
 
 /** Run events with no composer. onActivity hands the orb row to the caller. */
-export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plannerRuns, onActivity, onPlannerInput }: {
+export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plannerRuns, onActivity, onPlannerInput, sentCount = 0 }: {
   client: BentoClient;
   runId: string;
   agentName: string;
@@ -40,6 +40,7 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
   plannerRuns?: SwarmPlannerHistoryRun[];
   onActivity?: (activity: RunActivity) => void;
   onPlannerInput?: () => void;
+  sentCount?: number;
 }) {
   const [events, setEvents] = useState<RecordedRunEvent[]>([]);
   const [draft, setDraft] = useState("");
@@ -74,11 +75,14 @@ export function SwarmRunOutput({ client, runId, agentName, plannerMessages, plan
 
   const jumpToBottom = () => {
     const chat = chatRef.current;
-    if (!chat) return;
     stickToBottom.current = true;
     setScrolledUp(false);
-    chat.scrollTop = chat.scrollHeight;
+    if (chat) chat.scrollTop = chat.scrollHeight;
   };
+
+  useLayoutEffect(() => {
+    if (sentCount > 0) jumpToBottom();
+  }, [sentCount]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -395,6 +399,7 @@ export function SwarmRunOutputDrawer({ client, api, swarmId, swarmStatus, runId,
   };
   useEffect(() => () => { if (refreshTimer.current !== null) clearTimeout(refreshTimer.current); }, []);
   const [text, setText] = useState("");
+  const [sentCount, setSentCount] = useState(0);
   const [sending, setSending] = useState(false);
   const [messageError, setMessageError] = useState("");
   const [activity, setActivity] = useState<RunActivity>({ running: false, tool: null });
@@ -421,6 +426,7 @@ export function SwarmRunOutputDrawer({ client, api, swarmId, swarmStatus, runId,
       const message = await api.messagePlanner(swarmId, body);
       setMessages((current) => current.some((row) => row.id === message.id) ? current : [...current, message]);
       setText("");
+      setSentCount((count) => count + 1);
       onMessageSent();
     } catch (error) {
       setMessageError(error instanceof Error ? error.message : "Could not send your message.");
@@ -456,7 +462,7 @@ export function SwarmRunOutputDrawer({ client, api, swarmId, swarmStatus, runId,
             {runError && <details><summary>Technical details</summary><pre>{runError}</pre></details>}
           </section>
         ))}
-        <SwarmRunOutput client={client} runId={runId} agentName={agentName} plannerMessages={messages} plannerRuns={plannerRuns} onActivity={setActivity} onPlannerInput={refreshMessages} />
+        <SwarmRunOutput client={client} runId={runId} agentName={agentName} plannerMessages={messages} plannerRuns={plannerRuns} onActivity={setActivity} onPlannerInput={refreshMessages} sentCount={sentCount} />
       </div>
       {canMessage && (
         <div className="swarm-planner-compose composer-dock">

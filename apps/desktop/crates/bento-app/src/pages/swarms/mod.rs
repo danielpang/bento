@@ -75,6 +75,7 @@ pub struct PageState {
     selected: Option<Selection>,
     node: Option<(String, Load<TaskDetail>)>,
     output: Option<Output>,
+    follow_after_send: bool,
     profiles: Vec<AgentProfile>,
     planner_text: TextEdit,
     task_text: TextEdit,
@@ -249,6 +250,7 @@ pub fn select(s: &mut State, sel: Option<Selection>) {
         return;
     }
     s.swarms.selected = sel.clone();
+    s.swarms.follow_after_send = false;
     s.swarms.task_note = None;
     s.swarms.task_text.clear();
     s.swarms.node = match &sel {
@@ -507,12 +509,14 @@ pub fn apply(s: &mut State, m: Msg) {
                     crate::attach::clear(s, crate::attach::Target::Planner);
                     if here {
                         s.swarms.planner_text.clear();
+                        s.swarms.follow_after_send = s.swarms.selected == Some(Selection::Planner);
                         load_detail(s);
                     }
                 }
-                (Ok(receipt), Some(_)) => {
+                (Ok(receipt), Some(task)) => {
                     crate::attach::clear(s, crate::attach::Target::SwarmTask);
-                    if here {
+                    if here && s.swarms.selected == Some(Selection::Task(task)) {
+                        s.swarms.follow_after_send = true;
                         s.swarms.task_text.clear();
                         s.swarms.task_note = Some((true, if receipt.live { "Sent." } else { "Queued." }.into()));
                     }

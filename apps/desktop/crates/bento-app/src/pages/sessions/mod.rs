@@ -818,6 +818,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.busy = false;
             match result {
                 Ok(sent) => {
+                    o.transcript.follow_after_send = true;
                     if o.composer.text.trim() == typed {
                         o.composer.clear();
                     }
