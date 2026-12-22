@@ -179,7 +179,12 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
                     s.toast(e.to_string());
                 }
             });
-        line = line.child(open.build(k).key(format!("pr-open-{n}")));
+        let link = open.build(k).key(format!("pr-open-{n}"));
+        line = line.child(if state == Some("merged") {
+            row().gap(8.0).center_y().child(crate::icons::merged(t)).child(link)
+        } else {
+            link
+        });
     }
     if conflicted {
         line = line.child(chip("Merge conflict", t.failed, t));
@@ -188,7 +193,6 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
         line = line.child(chip("CI failing", t.failed, t));
     }
     line = match state {
-        Some("merged") => line.child(crate::icons::merged(t)),
         Some("open") if !r.live => line.child(chip("Open", t.running, t)),
         Some("closed") => line.child(chip("Closed", t.faint, t)),
         _ => line,

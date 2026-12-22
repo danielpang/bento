@@ -762,8 +762,11 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
             })
             .build(k)
             .key(format!("session-pr-{n}"));
-        let line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer()).child(open);
-        p = p.child(if merged { line.child(icons::merged(t)) } else { line });
+        let mut line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer());
+        if merged {
+            line = line.child(icons::merged(t));
+        }
+        p = p.child(line.child(open));
     }
     if offer {
         let refusal = o.publish_refusal();
