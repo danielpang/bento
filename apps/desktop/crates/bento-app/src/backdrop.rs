@@ -18,6 +18,7 @@ use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, SurfaceFit, Syste
 use crate::data;
 use crate::state::State;
 use crate::theme::Tokens;
+use crate::theme::scene::Scene;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Kind {
@@ -25,6 +26,8 @@ pub enum Kind {
     Solid,
     Glass,
     Image,
+    /// The chosen theme's own moving background; Bento's color under a theme that has none.
+    Scene,
 }
 
 pub struct Art {
@@ -158,11 +161,15 @@ impl Default for Picture {
 /// How much of the theme's color covers the glass or the picture, 0 to 1.
 pub const GLASS_TINT: f32 = 0.6;
 pub const IMAGE_TINT: f32 = 0.7;
+pub const SCENE_TINT: f32 = 0.45;
 
 pub struct Backdrop {
     pub kind: Kind,
     pub glass_tint: f32,
     pub image_tint: f32,
+    pub scene_tint: f32,
+    /// The background an animated theme took over, which leaving the theme brings back.
+    pub before_scene: Kind,
     pub picture: Picture,
     pub unsplash_link: TextEdit,
     pub unsplash_name: TextEdit,
@@ -189,6 +196,8 @@ impl Default for Backdrop {
             kind: Kind::Solid,
             glass_tint: GLASS_TINT,
             image_tint: IMAGE_TINT,
+            scene_tint: SCENE_TINT,
+            before_scene: Kind::Solid,
             picture: Picture::default(),
             unsplash_link: TextEdit::new(""),
             unsplash_name: TextEdit::new(""),
@@ -251,6 +260,7 @@ impl Backdrop {
             Kind::Solid => 1.0,
             Kind::Glass => self.glass_tint,
             Kind::Image => self.image_tint,
+            Kind::Scene => self.scene_tint,
         }
     }
 
@@ -518,6 +528,7 @@ pub fn choose_tint(s: &mut State, tint: f32, done: bool) {
     match s.backdrop.kind {
         Kind::Glass => s.backdrop.glass_tint = tint,
         Kind::Image => s.backdrop.image_tint = tint,
+        Kind::Scene => s.backdrop.scene_tint = tint,
         Kind::Solid => {}
     }
     if done {
@@ -570,14 +581,18 @@ pub fn load(s: &mut State) {
     let Ok(text) = std::fs::read_to_string(settings_file()) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
     let b = &mut s.backdrop;
-    b.kind = match v["kind"].as_str() {
+    let kind = |key: &str| match v[key].as_str() {
         Some("glass") => Kind::Glass,
         Some("image") => Kind::Image,
+        Some("scene") => Kind::Scene,
         _ => Kind::Solid,
     };
+    b.kind = kind("kind");
+    b.before_scene = Some(kind("kindBeforeScene")).filter(|k| *k != Kind::Scene).unwrap_or_default();
     let tint = |key: &str, or: f32| v[key].as_f64().map_or(or, |t| (t as f32).clamp(0.0, 1.0));
     b.glass_tint = tint("glassTint", GLASS_TINT);
     b.image_tint = tint("imageTint", IMAGE_TINT);
+    b.scene_tint = tint("sceneTint", SCENE_TINT);
     b.unsplash_pictures = read_imports(&v);
     b.local_pictures = read_local_pictures(&v);
     if let Some(picture) = Picture::from_settings(&v) {
@@ -589,10 +604,18 @@ pub fn load(s: &mut State) {
 }
 
 fn settings(b: &Backdrop) -> serde_json::Value {
+    let name = |kind| match kind {
+        Kind::Solid => "solid",
+        Kind::Glass => "glass",
+        Kind::Image => "image",
+        Kind::Scene => "scene",
+    };
     let mut v = serde_json::json!({
-        "kind": match b.kind { Kind::Solid => "solid", Kind::Glass => "glass", Kind::Image => "image" },
+        "kind": name(b.kind),
+        "kindBeforeScene": name(b.before_scene),
         "glassTint": b.glass_tint,
         "imageTint": b.image_tint,
+        "sceneTint": b.scene_tint,
         "unsplashPictures": b.unsplash_pictures.iter().map(|p| serde_json::json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
         "localPictures": b.local_pictures.iter().map(|p| serde_json::json!({"path": p.path.to_string_lossy(), "name": p.name})).collect::<Vec<_>>(),
     });
@@ -616,9 +639,26 @@ fn save(s: &mut State) {
     }
 }
 
+/// The moving background the window shows: the chosen theme's, while the background is left to it.
+pub fn scene(s: &State) -> Option<Scene> {
+    (s.backdrop.kind == Kind::Scene).then(|| crate::theme::catalog::find_scene(&s.settings.theme)).flatten()
+}
+
+/// A theme was picked: an animated one takes the background over, and leaving one gives it back.
+pub fn follow_theme(s: &mut State) {
+    let animated = crate::theme::catalog::find_scene(&s.settings.theme).is_some();
+    if animated && s.backdrop.kind != Kind::Scene {
+        s.backdrop.before_scene = s.backdrop.kind;
+        choose_kind(s, Kind::Scene);
+    } else if !animated && s.backdrop.kind == Kind::Scene {
+        choose_kind(s, s.backdrop.before_scene);
+    }
+}
+
 /// What the window draws under the shell, filling it, or nothing for Bento's own color.
-/// `under` is the color the theme puts behind the panes, which tints the glass or picture.
-pub fn layer(s: &State, under: Color, t: &Tokens) -> Option<El> {
+/// `under` is the color the theme puts behind the panes, which tints the glass, picture or scene.
+/// `moving` false rests a scene on one frame.
+pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
     let b = &s.backdrop;
     let tint = el().key("backdrop-tint").w_full().h_full().fill(under.alpha(b.tint()));
     let base = el().key("backdrop").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
@@ -631,6 +671,10 @@ pub fn layer(s: &State, under: Color, t: &Tokens) -> Option<El> {
             let picture = b.image(&b.picture_file()).map(|img| el().key("backdrop-picture").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pixels_fit(img.pixels(), SurfaceFit::Fill).image_filter(ImageFilter::Linear));
             let base = base.fill(if picture.is_some() { Color::TRANSPARENT } else { t.bg });
             Some(base.children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+        }
+        Kind::Scene => {
+            let dark = t.text.luminance() > t.bg.luminance();
+            Some(base.fill(t.bg).child(crate::metal::scene(scene(s)?, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
     }
 }

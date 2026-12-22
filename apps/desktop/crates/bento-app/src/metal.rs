@@ -36,6 +36,14 @@ pub fn orb(kind: u32, flow: f32, size: f32) -> El {
     effect(kind).effect_data([0.0, flow, 0.0, 0.0]).size(size, size).radius(size / 2.0)
 }
 
+/// An animated theme's background, filling the parent. `moving` false rests it on one frame.
+pub fn scene(scene: crate::theme::scene::Scene, dark: bool, moving: bool) -> El {
+    effect(scene.mark()).effect_data([0.0, if moving { 1.0 } else { 0.0 }, if dark { 1.0 } else { 0.0 }, 0.0]).absolute(0.0, 0.0).w_full().h_full()
+}
+
+/// The moment a resting scene shows: far enough in that every fill has left its opening pose.
+const SCENE_REST: f32 = 40.0;
+
 /// The running halo around the parent; `flow` 0 holds the arc still.
 pub fn halo(flow: f32, radius: f32) -> El {
     let slot = |kind| effect(kind).effect_data([0.0, flow, 0.0, 0.0]).effect_bleed(HALO_REACH).absolute(0.0, 0.0).w_full().h_full().radius(radius);
@@ -110,7 +118,11 @@ fn layer(kind: u32, d: [f32; 4], shape: Shape, t: f32) -> Option<(FxLayer, bool)
             };
             Some((Fx::glow(p).on(shape).at(t), d[1] > 0.0))
         }
-        _ => None,
+        _ => {
+            let scene = crate::theme::scene::Scene::from_mark(kind)?;
+            let moving = d[1] > 0.0;
+            Some((Fx::fill(scene.fill(d[2] > 0.5)).on(shape).at(if moving { t } else { SCENE_REST }), moving))
+        }
     }
 }
 

@@ -6,6 +6,7 @@ use rune_kit::{Kit, Markdown, PaletteSeed};
 
 pub mod catalog;
 pub mod custom;
+pub mod scene;
 
 /// `base` with `f` of `over` mixed in, as CSS `color-mix(in srgb, over f, base)`.
 pub fn mix(base: Color, over: Color, f: f32) -> Color {

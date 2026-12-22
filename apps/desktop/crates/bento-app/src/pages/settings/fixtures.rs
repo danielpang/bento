@@ -252,6 +252,23 @@ pub fn appearance_picture(s: &mut State) {
     crate::backdrop::fixtures::picture(s);
 }
 
+/// The window under animated theme `id`, its moving background on.
+pub fn animated(s: &mut State, id: &str, mode: Mode) {
+    s.settings.mode = mode;
+    s.settings.theme = id.into();
+    s.backdrop.kind = crate::backdrop::Kind::Scene;
+}
+
+pub fn appearance_animated(s: &mut State) {
+    base(s, Section::Appearance);
+    animated(s, "daybreak", Mode::Dark);
+}
+
+pub fn appearance_animated_light(s: &mut State) {
+    base(s, Section::Appearance);
+    animated(s, "riso", Mode::Light);
+}
+
 fn customs(s: &mut State) {
     use crate::theme::custom::{Custom, set};
     let mut ember = Custom::new("custom-1".into(), "Ember".into(), crate::theme::catalog::variants("bento"));

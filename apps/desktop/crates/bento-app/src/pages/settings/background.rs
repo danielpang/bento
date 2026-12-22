@@ -11,7 +11,13 @@ use crate::icons;
 use crate::state::State;
 use crate::theme::{Tokens, Touch, label};
 
-const KINDS: [(Kind, &str, &rune::Icon); 3] = [(Kind::Solid, "Solid", &icons::SOLID), (Kind::Glass, "Glass", &icons::GLASS), (Kind::Image, "Picture", &icons::IMAGE)];
+const KINDS: [(Kind, &str, &rune::Icon); 4] =
+    [(Kind::Scene, "Animated", &icons::SCENE), (Kind::Solid, "Solid", &icons::SOLID), (Kind::Glass, "Glass", &icons::GLASS), (Kind::Image, "Picture", &icons::IMAGE)];
+
+/// The backgrounds on offer: Animated only under a theme that has a moving background.
+fn kinds(animated: bool) -> &'static [(Kind, &'static str, &'static rune::Icon)] {
+    if animated { &KINDS } else { &KINDS[1..] }
+}
 
 /// A picture card's size: four to a row in the settings column.
 const CARD_W: f32 = 136.0;
@@ -19,23 +25,28 @@ const THUMB_H: f32 = 84.0;
 
 pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let b = &s.backdrop;
-    let at = KINDS.iter().position(|(kind, ..)| *kind == b.kind);
-    let labels = KINDS.map(|(_, name, _)| name);
+    let animated = crate::theme::catalog::find_scene(&s.settings.theme).is_some();
+    let offered = kinds(animated);
+    // Left on Animated under a theme with nothing to animate, the window shows the theme's solid color.
+    let shown = if b.kind == Kind::Scene && !animated { Kind::Solid } else { b.kind };
+    let at = offered.iter().position(|(kind, ..)| *kind == shown);
+    let labels: Vec<&str> = offered.iter().map(|(_, name, _)| *name).collect();
     let mut kinds = SegmentedControl::new(&labels, at).label("Background").fit();
-    for (i, (_, _, glyph)) in KINDS.iter().enumerate() {
+    for (i, (_, _, glyph)) in offered.iter().enumerate() {
         kinds = kinds.icon(i, glyph);
     }
-    let kinds = kinds.on_pick(|s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, KINDS[i].0)).build(k).key("background-kind");
-    let about = match b.kind {
+    let kinds = kinds.on_pick(move |s: &mut State, i, _: &mut Tx| backdrop::choose_kind(s, offered[i].0)).build(k).key("background-kind");
+    let about = match shown {
+        Kind::Scene => "Your theme's own moving background. It rests while Bento is behind another window, and when Reduce Motion is on.",
         Kind::Solid => "Your theme's own colors, solid.",
         Kind::Glass => "Liquid Glass across the whole window, with your desktop and the windows behind Bento showing through.",
         Kind::Image => "Pick a preset, add pictures from your Mac, or paste an Unsplash link. Added pictures stay here so you can switch back anytime.",
     };
     let mut p = panel("appearance-background", t).child(title_row("Background", Some(kinds), t)).child(note(about, t));
-    if b.kind != Kind::Solid {
+    if shown != Kind::Solid {
         p = p.child(tint_row(s, t, k));
     }
-    if b.kind == Kind::Image {
+    if shown == Kind::Image {
         p = p.child(pictures(s, t, k));
         if let Some(picture) = b.selected_local() {
             p = p.child(rename_photo(s, &picture.name, t, k));
@@ -51,6 +62,7 @@ fn tint_row(s: &State, t: &Tokens, k: &Kit) -> El {
     let name = "Opacity";
     let help = match b.kind {
         Kind::Glass => "How much of your theme's color covers the glass. Lower shows more of your desktop.",
+        Kind::Scene => "How much of your theme's color covers the moving background. Higher keeps text easier to read.",
         _ => "How much of your theme's color covers the picture. Higher keeps text easier to read.",
     };
     let value = b.tint();
