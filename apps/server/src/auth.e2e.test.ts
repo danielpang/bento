@@ -805,6 +805,45 @@ test("a team's swarm and its planner run carry the team, under RLS", async () =>
   );
 });
 
+test("a hosted server refuses a project file over 5 MB in either form", async () => {
+  const signed = await jsonPost("/api/auth/sign-up/email", { email: "hosted-files@bento.test", password: "correct-horse-battery", name: "Files" });
+  const token = signed.headers.get("set-auth-token")!;
+  const team = (await (await jsonPost("/api/auth/organization/create", { name: "hosted-files", slug: "hosted-files" }, token)).json()) as { id: string };
+  await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
+  await setBetaFeatures(["hosted-files@bento.test"], true);
+  const project = (await (await jsonPost("/api/projects", { name: "Files", localPath: "/tmp" }, token)).json()) as { id: string };
+  const auth = { authorization: `Bearer ${token}` };
+  const url = (name: string) => `/api/projects/${project.id}/chat/files?name=${name}`;
+  const over = Buffer.alloc(5 * 1024 * 1024 + 1, 1);
+
+  const declared = await app.request(url("big.bin"), { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: over });
+  assert.equal(declared.status, 413);
+  assert.match(((await declared.json()) as { error: string }).error, /^A file is at most 5 MB on this server\.$/);
+
+  // No length up front: the stream is cut off as it passes the limit.
+  const streamed = await app.request(url("big.bin"), {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/octet-stream" },
+    body: new ReadableStream({
+      start(controller) {
+        for (let at = 0; at < over.length; at += 1024 * 1024) controller.enqueue(over.subarray(at, at + 1024 * 1024));
+        controller.close();
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  assert.equal(streamed.status, 413);
+
+  const legacy = await jsonPost(`/api/projects/${project.id}/chat/files`, { name: "big.bin", data: over.toString("base64") }, token);
+  assert.equal(legacy.status, 413);
+
+  const ok = await app.request(url("small.txt"), { method: "POST", headers: { ...auth, "content-type": "text/plain" }, body: "fits" });
+  assert.equal(ok.status, 201, await ok.clone().text());
+  const view = (await ok.json()) as { files: { name: string; mime: string; sizeBytes: number }[]; fileMaxBytes: number | null };
+  assert.deepEqual(view.files.map((f) => [f.name, f.mime, f.sizeBytes]), [["small.txt", "text/plain", 4]]);
+  assert.equal(view.fileMaxBytes, 5 * 1024 * 1024);
+});
+
 test("every entity route refuses a foreign tenant", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "matrix-owner@bento.test",
@@ -988,6 +1027,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["PATCH", `/api/projects/${project.id}/chat`, { body: JSON.stringify({ maxThreads: 9 }) }],
     ["GET", `/api/projects/${project.id}/chat/pull-requests`],
     ["POST", `/api/projects/${project.id}/chat/files`, { body: JSON.stringify({ name: "injected.txt", mime: "text/plain", data: "aGk=" }) }],
+    ["POST", `/api/projects/${project.id}/chat/files?name=injected.txt`, { body: "hi", headers: { "content-type": "text/plain" } }],
     ["DELETE", `/api/projects/${project.id}/chat/files/00000000-0000-4000-8000-000000000000`],
     ["POST", `/api/projects/${project.id}/chat/start`, { body: JSON.stringify({ cli: "fake", model: "fake-1", prompt: "Injected" }) }],
     ["POST", `/api/projects/${project.id}/chat/threads`, { body: JSON.stringify({ session: "00000000-0000-4000-8000-000000000000", agentProfileId: "00000000-0000-4000-8000-000000000000", prompt: "Injected" }) }],

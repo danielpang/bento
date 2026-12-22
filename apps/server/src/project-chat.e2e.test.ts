@@ -1,6 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -133,6 +134,8 @@ interface ChatView {
   coordinatorAgent: { cli: string; model: string } | null;
   threadAgent: { cli: string; model: string } | null;
   maxThreads: number;
+  files: { id: string; name: string }[];
+  fileMaxBytes: number | null;
   threads: { id: string; title: string; state: string; startedByCoordinator: boolean; sessionId: string | null }[];
 }
 const chat = async (projectId: string) => (await (await app.request(`/api/projects/${projectId}/chat`)).json()) as ChatView;
@@ -352,6 +355,37 @@ test("a project's goal, links and files reach its coordinator's workspace and pr
   });
   await runEnded(next.id);
   await assert.rejects(access(path.join(sandbox.workdir, ".bento-project", "notes_on_limits.txt")));
+});
+
+test("a local server takes a project file of any size as a stream, and it lands intact in the workspace", { timeout: 180_000 }, async () => {
+  const projectId = await project("Big file");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  assert.equal((await chat(projectId)).fileMaxBytes, null);
+
+  const big = randomBytes(8 * 1024 * 1024 + 5);
+  const sha = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  const up = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files?name=${encodeURIComponent("big data.bin")}`, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: big,
+  });
+  assert.equal(up.status, 201, await up.clone().text());
+  const view = (await up.json()) as { files: { name: string; mime: string; sizeBytes: number }[] };
+  assert.deepEqual(view.files.map((f) => [f.name, f.mime, f.sizeBytes]), [["big_data.bin", "application/octet-stream", big.length]]);
+
+  const unnamed = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files`, { method: "POST", body: Buffer.from("x") });
+  assert.equal(unnamed.status, 400);
+  const empty = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files?name=empty.txt`, { method: "POST", body: Buffer.alloc(0) });
+  assert.equal(empty.status, 400);
+  assert.equal((await chat(projectId)).files.length, 1, "a refused upload adds nothing");
+
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Read the file." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await runEnded(first.run.id), "succeeded");
+  const [sandbox] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, first.featureId));
+  assert.ok(sandbox);
+  assert.equal(sha(await readFile(path.join(sandbox.workdir, ".bento-project", "big_data.bin"))), sha(big));
 });
 
 test("the thread limit counts working threads, and the commands reach only threads", { timeout: 120_000 }, async () => {

@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { asc, eq } from "drizzle-orm";
 import { projectCoordinators, projectFiles, type Db } from "@bento/db";
-import { collectExec, sandboxFileExists, writeSandboxFiles, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
+import { collectExec, sandboxFileExists, streamSandboxFile, writeSandboxFiles, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 
 /**
@@ -12,7 +15,17 @@ import type { AppContext } from "../context.js";
 export const PROJECT_GOAL_MAX = 4000;
 export const PROJECT_LINKS_MAX = 20;
 export const PROJECT_FILES_MAX = 20;
-export const PROJECT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+/** A hosted server's limit on one file. A local server has none: the bytes stay on the person's own disk. */
+export const HOSTED_PROJECT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+export function projectFileMaxBytes(env: Pick<AppContext["env"], "BENTO_MODE">): number | null {
+  return env.BENTO_MODE === "multi" ? HOSTED_PROJECT_FILE_MAX_BYTES : null;
+}
+
+/** Two minutes, plus a second for every megabyte. */
+function copyTimeoutMs(bytes: number): number {
+  return 120_000 + Math.ceil(bytes / (1024 * 1024)) * 1000;
+}
 /** Beside the checkouts, never inside one, so an agent cannot commit it. */
 const FILES_DIR = ".bento-project";
 
@@ -101,12 +114,20 @@ export async function placeProjectFiles(
   if (!ctx.artifacts) throw new Error("no file storage is configured");
   await clear(driver, handle, directory);
   for (const file of files) {
-    const data = await ctx.artifacts.get(file.storageKey);
-    if (!data) throw new Error(`${file.name} is missing from file storage`);
-    await writeSandboxFiles(driver, handle, directory, [{ name: file.name, data: data.toString("base64") }], { overwrite: true, timeoutMs: 120_000 });
+    const body = await ctx.artifacts.getStream(file.storageKey);
+    if (!body) throw new Error(`${file.name} is missing from file storage`);
+    if (handle.provider === "local-process") await copyOnHost(body, directory, file.name);
+    else await streamSandboxFile(driver, handle, directory, file.name, body, { timeoutMs: copyTimeoutMs(file.sizeBytes) });
   }
   await writeSandboxFiles(driver, handle, directory, [{ name: marker, data: "eA==" }], { overwrite: true });
   return directory;
+}
+
+/** The local process driver's workspace is on this machine, so the bytes go straight to disk. */
+async function copyOnHost(body: NodeJS.ReadableStream, directory: string, name: string): Promise<void> {
+  if (!name || name.includes("/") || name === "." || name === "..") throw new Error(`"${name}" is not a file name.`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await pipeline(body, createWriteStream(path.join(directory, name), { mode: 0o600 }));
 }
 
 async function clear(driver: SandboxDriver, handle: SandboxHandle, directory: string): Promise<void> {

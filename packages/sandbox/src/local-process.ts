@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
-import { execTimeoutMessage, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
+import { execTimeoutMessage, writeStdinLine, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
 
 /**
  * NO isolation: plain host processes in the worktree, for tests and users who
@@ -51,7 +51,8 @@ export class LocalProcessDriver implements SandboxDriver {
       void (async () => {
         try {
           for await (const line of opts.stdin!) {
-            input.write(line.endsWith("\n") ? line : `${line}\n`);
+            if (input.destroyed) break;
+            await writeStdinLine(input, line);
           }
         } catch {
           // Process died first; the exit chunk tells the story.

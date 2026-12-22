@@ -110,8 +110,12 @@ pub fn side(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         .on_drop_files(drop_files)
         .on_drop_hover(|s: &mut State, over, _: &mut Tx| s.chat.drop_over = over);
     if p.drop_over || p.files_busy {
-        let text = if p.drop_over { "Drop to add to the project's files. Every agent gets a copy." } else { "Adding to the project's files…" };
-        side = side.child(banner("project-drop", note(text, t), t));
+        let text = match (&p.upload, p.drop_over) {
+            (_, true) => "Drop to add to the project's files. Every agent gets a copy.".to_owned(),
+            (Some((name, sent, total)), false) => format!("Adding {name}: {} of {}", size(*sent), size(*total)),
+            (None, false) => "Adding to the project's files…".to_owned(),
+        };
+        side = side.child(banner("project-drop", note(&text, t), t));
     } else if let Some(link) = super::offered_link(s) {
         let add = Button::new(if p.link_busy { "Adding…" } else { "Add to links" })
             .variant(ButtonVariant::Neutral)
@@ -826,6 +830,13 @@ fn agent(
     col().w_full().gap(6.0).child(select).child(picker)
 }
 
+fn files_help(limit: Option<u64>) -> String {
+    match limit {
+        Some(max) => format!("Copied into each agent's workspace. Up to {} each.", size(max)),
+        None => "Copied into each agent's workspace.".to_owned(),
+    }
+}
+
 fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / 1_048_576.0) } else { format!("{} KB", bytes.div_ceil(1024).max(1)) }
 }
@@ -938,7 +949,7 @@ fn settings(s: &State, f: &Form, chat: &ProjectChat, t: &Tokens, k: &Kit, layer:
         vec![
             setting("chat-goal-row", "Goal", "Every agent is told this.", goal, t),
             setting("chat-links-row", "Links", "Pages agents open when a task calls for them.", links(f, t, k), t),
-            list_setting("chat-files-row", "Files", "Copied into each agent's workspace. Up to 5 MB each.", add_files, files(s.chat.files_busy, &chat.files, t, k), t),
+            list_setting("chat-files-row", "Files", &files_help(chat.file_max_bytes), add_files, files(s.chat.files_busy, &chat.files, t, k), t),
         ],
         t,
     );

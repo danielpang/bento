@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DiskArtifactStore, createArtifactStore } from "./artifact-store.js";
+import { Readable } from "node:stream";
+import { ArtifactTooLarge, DiskArtifactStore, createArtifactStore } from "./artifact-store.js";
 import { loadEnv } from "./env.js";
 
 test("the disk store round-trips bytes and forgets removed keys", async () => {
@@ -17,6 +18,23 @@ test("the disk store round-trips bytes and forgets removed keys", async () => {
   await store.remove([key]);
   assert.equal(await store.get(key), null, "a removed key reads as absent");
   await store.remove([key]); // removing again is not an error
+});
+
+test("the disk store streams a body in and out, and keeps nothing of one past its limit", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "bento-artifacts-"));
+  const store = new DiskArtifactStore(dir);
+  const chunks = Array.from({ length: 8 }, (_, i) => Buffer.alloc(64 * 1024, i));
+  const key = "org/local/project/p1/file/f1";
+  assert.equal(await store.putStream(key, Readable.from(chunks), "application/octet-stream", null), 8 * 64 * 1024);
+  const read: Buffer[] = [];
+  for await (const chunk of (await store.getStream(key))!) read.push(chunk as Buffer);
+  assert.deepEqual(Buffer.concat(read), Buffer.concat(chunks));
+  assert.equal(await store.getStream("org/local/project/p1/file/missing"), null);
+
+  const capped = "org/local/project/p1/file/f2";
+  await assert.rejects(store.putStream(capped, Readable.from(chunks), "application/octet-stream", 100 * 1024), ArtifactTooLarge);
+  assert.equal(await store.get(capped), null);
+  assert.deepEqual(await readdir(path.join(dir, "artifacts", "org/local/project/p1/file")), ["f1"], "no partial file is left behind");
 });
 
 test("keys that could leave the store's directory are refused", async () => {

@@ -7,7 +7,7 @@ pub mod workstreams;
 mod scenes;
 mod view;
 
-use bento_client::{AgentChoice, ChatLink, ChatSession, ChatSettings, Merged, PROJECT_FILE_MAX_BYTES, ProjectChat, ProjectPull};
+use bento_client::{AgentChoice, ChatLink, ChatSession, ChatSettings, Merged, ProjectChat, ProjectPull};
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::data::err;
@@ -150,6 +150,8 @@ pub struct PageState {
     pub form: Option<Form>,
     /// Files are saved as they are added or removed, apart from the settings.
     pub files_busy: bool,
+    /// The file being sent, and its bytes sent of its total.
+    pub upload: Option<(String, u64, u64)>,
     /// Files are being dragged over the page.
     pub drop_over: bool,
     pub link_busy: bool,
@@ -186,6 +188,7 @@ pub enum Msg {
     Loaded { project: String, result: Result<ProjectChat, bento_client::Error> },
     Saved { project: String, result: Result<ProjectChat, String> },
     Files { project: String, result: Result<ProjectChat, String> },
+    Uploading { project: String, name: String, sent: u64, total: u64 },
     Linked { project: String, result: Result<ProjectChat, String> },
     Switched { project: String, model: String, result: Result<ProjectChat, String> },
     Pulls { project: String, result: Result<Vec<ProjectPull>, String> },
@@ -483,14 +486,13 @@ pub fn upload(s: &mut State, paths: Vec<std::path::PathBuf>) {
     if let Some(f) = s.chat.form.as_mut() {
         f.error = None;
     }
+    let limit = s.chat.chat.as_ref().and_then(|c| c.file_max_bytes);
+    let bus = s.conn.bus.clone();
     if !s.conn.spawn(move |c| {
         let mut last = Err("No file was chosen.".to_owned());
         for path in paths {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            last = std::fs::read(&path)
-                .map_err(|e| format!("Could not read {name}: {e}"))
-                .and_then(|bytes| if bytes.len() > PROJECT_FILE_MAX_BYTES { Err(format!("{name} is larger than 5 MB.")) } else { Ok(bytes) })
-                .and_then(|bytes| c.upload_project_file(&project, &name, mime_of(&path), &bytes).map_err(err));
+            last = send_file(&c, &bus, &project, &path, &name, limit);
             if last.is_err() {
                 break;
             }
@@ -499,6 +501,24 @@ pub fn upload(s: &mut State, paths: Vec<std::path::PathBuf>) {
     }) {
         s.chat.files_busy = false;
     }
+}
+
+/// Streams one file from disk on the worker thread, announcing each whole percent sent.
+fn send_file(c: &bento_client::Client, bus: &crate::data::Bus, project: &str, path: &std::path::Path, name: &str, limit: Option<u64>) -> Result<ProjectChat, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("Could not read {name}: {e}"))?;
+    let total = file.metadata().map_err(|e| format!("Could not read {name}: {e}"))?.len();
+    if let Some(max) = limit.filter(|max| total > *max) {
+        return Err(format!("{name} is larger than {} MB, the most this server takes.", max / (1024 * 1024)));
+    }
+    let mut shown = None;
+    let progress = |sent: u64, total: u64| {
+        let percent = sent.saturating_mul(100).checked_div(total).unwrap_or(100);
+        if shown != Some(percent) {
+            shown = Some(percent);
+            bus.send(Msg::Uploading { project: project.to_owned(), name: name.to_owned(), sent, total });
+        }
+    };
+    c.upload_project_file(project, name, mime_of(path), std::io::BufReader::with_capacity(256 * 1024, file), total, progress).map_err(err)
 }
 
 pub fn remove_file(s: &mut State, id: &str) {
@@ -584,7 +604,12 @@ fn first_message(chat: &ProjectChat, free: Option<(&'static str, String)>) -> Co
 pub fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Loaded { project, .. } | Msg::Saved { project, .. } if s.project.as_deref() != Some(&project) => s.chat.loading = false,
-        Msg::Files { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Files { project, .. } | Msg::Uploading { project, .. } if s.project.as_deref() != Some(&project) => {}
+        Msg::Uploading { name, sent, total, .. } => {
+            if s.chat.files_busy {
+                s.chat.upload = Some((name, sent, total));
+            }
+        }
         Msg::Linked { project, .. } if s.project.as_deref() != Some(&project) => {}
         Msg::Switched { project, .. } if s.project.as_deref() != Some(&project) => s.chat.switching = false,
         Msg::Switched { model, result, .. } => {
@@ -639,6 +664,7 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Files { result, .. } => {
             s.chat.files_busy = false;
+            s.chat.upload = None;
             match (result, s.chat.chat.as_mut()) {
                 (Ok(fresh), Some(chat)) => chat.files = fresh.files,
                 (Err(e), _) => match s.chat.form.as_mut() {
