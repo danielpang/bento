@@ -818,20 +818,6 @@ pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
     }
 }
 
-/// Rune's rest and trim free the texture of a picture that the last frame kept without drawing
-/// again, while it is still on screen. Asking for a frame draws it before one is shown without it.
-pub fn redraw_after_trim(s: &mut State, _: &mut rune::Tx) -> bool {
-    s.backdrop.kind == Kind::Image
-}
-
-/// `redraw_after_trim` for a rest, once until the next input: the frame it asks for ends in a rest too.
-pub fn redraw_after_rest(s: &mut State, tx: &mut rune::Tx) -> bool {
-    s.enter_window(tx);
-    let ask = s.backdrop.kind == Kind::Image && !s.rest_redrawn;
-    s.rest_redrawn = ask;
-    ask
-}
-
 pub mod fixtures {
     use super::*;
 

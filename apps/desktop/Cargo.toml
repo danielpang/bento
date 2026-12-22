@@ -9,10 +9,10 @@ publish = false
 
 # Rune is pre-release: one rev for Rune, rune-kit, rune-fx and every patch below.
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "32ca207562f0f043d00773373f914f389ac7dc34" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "32ca207562f0f043d00773373f914f389ac7dc34", features = ["markdown"] }
-rune-fx = { git = "https://github.com/anomalyco/rune", rev = "32ca207562f0f043d00773373f914f389ac7dc34" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "32ca207562f0f043d00773373f914f389ac7dc34" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "b35aa465e8f3a091ae940af23158bc7a18fecf0d" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "b35aa465e8f3a091ae940af23158bc7a18fecf0d", features = ["markdown"] }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "b35aa465e8f3a091ae940af23158bc7a18fecf0d" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "b35aa465e8f3a091ae940af23158bc7a18fecf0d" }
 
 
 [profile.dev.package."*"]

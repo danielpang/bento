@@ -205,8 +205,6 @@ pub struct Desk {
     pub feedback: Option<crate::screens::feedback::Form>,
     /// The New project dialog, while it is open.
     pub new_project: Option<crate::screens::new_project::Form>,
-    /// A rest asked for a frame for the picture, and no input has come since (`backdrop::redraw_after_rest`).
-    pub rest_redrawn: bool,
 }
 
 impl Desk {
@@ -244,7 +242,6 @@ impl Desk {
             review: Default::default(),
             feedback: None,
             new_project: None,
-            rest_redrawn: false,
         }
     }
 
