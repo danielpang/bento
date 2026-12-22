@@ -53,8 +53,8 @@ if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1
   public_key=
 fi
 
-BENTO_APP_VERSION=$version BENTO_UPDATE_PUBLIC_KEY=$public_key \
-  cargo build --release -p bento-app --manifest-path "$here/Cargo.toml"
+# From the app's folder: rustup reads rust-toolchain.toml from the working directory only.
+(cd "$here" && BENTO_APP_VERSION=$version BENTO_UPDATE_PUBLIC_KEY=$public_key cargo build --release -p bento-app)
 
 work="$out/linux"
 rm -rf "$work"

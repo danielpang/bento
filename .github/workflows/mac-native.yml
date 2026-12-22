@@ -90,17 +90,17 @@ jobs:
       - name: Install the Rust toolchain
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-      - uses: actions/cache@v4
+      # desktop-release-cache.yml saves this on main. A cache saved under a tag is read by no other
+      # release and pushes the shared ones out of the repository's limit.
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/target
-          key: mac-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          restore-keys: desktop-release-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
-      - name: Test
-        working-directory: apps/desktop
-        run: cargo test
       - name: Build the app
         env:
           BENTO_RELEASE_TAG: ${{ inputs.tag }}

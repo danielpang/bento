@@ -12,6 +12,12 @@ on:
     branches: [main]
     paths: *paths
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        description: Exact commit to test, already resolved by the release workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -40,6 +46,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit }}
       - name: Install the Rust toolchain
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
