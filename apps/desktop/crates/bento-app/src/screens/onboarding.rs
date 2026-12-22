@@ -572,6 +572,9 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     if let Some(hint) = current.hint {
         body = body.child(label(hint, 12.0, 400.0, t.faint).wrap());
     }
+    if last {
+        body = body.child(analytics_question(t, k));
+    }
 
     let back: Option<Step> = index.checked_sub(1).map(|i| STEPS[i]);
     let next: Option<Step> = STEPS.get(index + 1).copied();
@@ -758,26 +761,45 @@ pub fn account(s: &State, t: &Tokens, k: &Kit) -> El {
     col().w_full().gap(14.0).child(settings::heading("Account", "", t)).child(p).child(usage_analytics(t, k))
 }
 
+const SHARE_ANALYTICS: &str = "Share anonymous usage analytics and error reports";
+
+/// The one analytics choice, wherever it is asked.
+fn analytics_switch(k: &Kit) -> El {
+    let on = crate::telemetry::enabled();
+    Switch::new(on).label(SHARE_ANALYTICS).hide_label().on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on)).build(k)
+}
+
 /// Settings, Account: the opt out for anonymous usage analytics.
 fn usage_analytics(t: &Tokens, k: &Kit) -> El {
-    let on = crate::telemetry::enabled();
-    settings::panel("account-analytics", t)
-        .child(settings::title_row("Usage analytics", None, t))
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .child(label("Share anonymous usage analytics and error reports", 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
-                .child(
-                    Switch::new(on)
-                        .label("Share anonymous usage analytics and error reports")
-                        .hide_label()
-                        .on_toggle(move |s: &mut State| crate::telemetry::set_enabled(s, !on))
-                        .build(k)
-                        .key("account-analytics-switch"),
-                ),
-        )
+    settings::panel("account-analytics", t).child(settings::title_row("Usage analytics", None, t)).child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .child(label(SHARE_ANALYTICS, 12.5, 450.0, t.text).wrap().grow(1.0).shrink())
+            .child(analytics_switch(k).key("account-analytics-switch")),
+    )
+}
+
+/// The last step's question. It shows the saved choice, so it never claims
+/// sharing is off while it is on.
+fn analytics_question(t: &Tokens, k: &Kit) -> El {
+    settings::panel("onboarding-analytics", t).child(
+        row()
+            .w_full()
+            .gap(16.0)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .child(label("Share usage analytics and error reports?", 13.0, 600.0, t.text).wrap())
+                    .child(label("It helps us improve Bento. The data is anonymous, and you can opt out any time in Settings, Account.", 12.0, 400.0, t.dim).wrap()),
+            )
+            .child(analytics_switch(k).key("onboarding-analytics-switch")),
+    )
 }
 
 fn ready(s: &mut State) {

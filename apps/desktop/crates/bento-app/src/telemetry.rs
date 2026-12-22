@@ -6,7 +6,7 @@
 //!
 //! Only a build given `BENTO_POSTHOG_KEY` at compile time sends anything, and
 //! only once `start` ran, which a scene or a test never does. A person turns
-//! it off in Settings, Account.
+//! it off in the last onboarding step or in Settings, Account.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
