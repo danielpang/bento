@@ -748,6 +748,21 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
     if !offer && prs.is_empty() {
         return None;
     }
+    let refusal = if offer { o.publish_refusal() } else { None };
+    let mut publish_button = offer.then(|| {
+        let name = match (o.publishing, current.is_empty()) {
+            (true, _) => "Creating…",
+            (false, true) => "Create PR",
+            (false, false) => "Update PR",
+        };
+        let help = refusal.unwrap_or(if current.is_empty() {
+            "Push this branch and open a pull request on GitHub"
+        } else {
+            "Push the newest commits to the pull request"
+        });
+        Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some())
+            .on_press(super::publish).help(help).build(k).key("session-create-pr")
+    });
     let mut p = col().key("session-pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
     for (n, (name, number, url)) in prs.into_iter().enumerate() {
         let merged = o.pr_merged(url);
@@ -763,26 +778,17 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
             .build(k)
             .key(format!("session-pr-{n}"));
         let mut line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer());
+        if n == 0 && !current.is_empty() && let Some(button) = publish_button.take() {
+            line = line.child(button);
+        }
         if merged {
             line = line.child(icons::merged(t));
         }
         p = p.child(line.child(open));
     }
-    if offer {
-        let refusal = o.publish_refusal();
-        let name = match (o.publishing, current.is_empty()) {
-            (true, _) => "Creating…",
-            (false, true) => "Create PR",
-            (false, false) => "Update PR",
-        };
-        let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(o.publishing || refusal.is_some()).on_press(super::publish);
-        b = match refusal {
-            Some(r) => b.help(r),
-            None if current.is_empty() => b.help("Push this branch and open a pull request on GitHub"),
-            None => b.help("Push the newest commits to the pull request"),
-        };
-        p = p.child(row().w_full().child(b.build(k).key("session-create-pr")));
-        if let Some(r) = refusal.filter(|_| current.is_empty()) {
+    if let Some(button) = publish_button {
+        p = p.child(row().w_full().child(button));
+        if let Some(r) = refusal {
             p = p.child(label(r, 12.0, 400.0, t.faint).wrap().key("session-publish-refusal"));
         }
     }
