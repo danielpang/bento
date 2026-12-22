@@ -63,6 +63,12 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         new_card(s, tx);
         return true;
     }
+    // On macOS the Workstream menu item claims ⌘W from the standard Close item.
+    // Keep Close available from the Window menu and give it a separate keyboard shortcut.
+    if rune::Chord::parse(shortcuts::CLOSE_WINDOW).is_ok_and(|c| c.matches_tx(ev, tx)) {
+        tx.close_window();
+        return true;
+    }
     if menu_keys(s, ev, tx) {
         return true;
     }
@@ -108,10 +114,6 @@ fn menu_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             go(screen)(s, tx);
             return true;
         }
-    }
-    if pressed("mod+w") {
-        tx.close_window();
-        return true;
     }
     if pressed("mod+q") {
         tx.quit();
