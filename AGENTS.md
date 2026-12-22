@@ -1034,6 +1034,22 @@ finished session is not closed for good: a message to it reopens it
 and starts the agent on the message, so a thread resolved by its merge
 takes a follow up without a reopen button.
 
+## A merged pull request's branch is never published again
+
+`ensurePullRequest` returns the branch's open pull request or opens one,
+so any push to a branch whose pull request merged opens a second pull
+request for the same commits. A held session did exactly that: the merge
+released its agent, the run's end pushed "to the card's pull request"
+(`pushToOpenPullRequests`), and GitHub, with nothing open on the branch,
+was given a new one. `publishFeatureBranches` now asks GitHub about the
+branch's recorded pull request first (`endedPullRequests`, the stored
+state when GitHub cannot be read): a merged one refuses the publish in
+words (`mergedPullRequestRefusal`), and the follow-up push
+(`existingOnly`) leaves a merged or closed one alone and says nothing.
+New work after a merge goes on the rotated branch the next run cuts
+(`branchForRun`). A new publish path for a card goes through
+`publishFeatureBranches` so it keeps the rule.
+
 ## `/agent-<name>` hands a conversation to a saved agent
 
 In the Mac app's composers, `/agent-<name>` names one of the person's own

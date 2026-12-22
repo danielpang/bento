@@ -284,7 +284,7 @@ test("draft publish opens a draft pull request", async () => {
         }),
       }),
       update: () => ({ set: () => ({ where: async () => {} }) }),
-      select: () => ({ from: () => ({ where: () => ({ limit: () => [] }) }) }),
+      select: () => ({ from: () => ({ where: () => Object.assign([], { limit: () => [] }) }) }),
     } as never,
     publisher,
     {
@@ -350,7 +350,7 @@ test("a branch that only changed stage notes opens no pull request", async () =>
   const db = {
     insert: () => ({ values: () => ({ onConflictDoUpdate: async () => {} }) }),
     update: () => ({ set: () => ({ where: async () => {} }) }),
-    select: () => ({ from: () => ({ where: () => ({ limit: () => [] }) }) }),
+    select: () => ({ from: () => ({ where: () => Object.assign([], { limit: () => [] }) }) }),
   } as never;
   const plan = {
     featureId: "feature-id",
