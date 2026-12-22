@@ -35,9 +35,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The runners the release packages on. Each system compiles code the other skips.
-          - runner: macos-15
-            name: Mac
+          # Mac is off for now: GitHub often has no Apple Silicon runner free. Until it is back,
+          # Mac only code is first compiled when a release packages the app. To restore it:
+          # - runner: macos-15
+          #   name: Mac
           - runner: ubuntu-22.04
             name: Linux
     env:
