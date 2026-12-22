@@ -7430,6 +7430,28 @@ test("a card keeps every pull request it has opened, and answers only for the li
   }
 });
 
+test("PR status keeps a recorded merge scoped to its repository when PR numbers match", async () => {
+  const { project } = await setupProject("pr-status-repos");
+  const feature = await createFeature(project.id, "Publish to two repositories");
+  const branch = "feature/publish-to-two-repositories";
+  await ctx.db.update(features).set({ branchName: branch }).where(eq(features.id, feature.id));
+  const number = 7;
+  const api = "https://github.com/acme/api";
+  const docs = "https://github.com/acme/docs";
+  const apiPr = `${api}/pull/${number}`;
+  const docsPr = `${docs}/pull/${number}`;
+  await ctx.db.insert(featurePullRequests).values([
+    { featureId: feature.id, branch, number, repoUrl: api, url: apiPr },
+    { featureId: feature.id, branch, number, repoUrl: docs, url: docsPr },
+  ]);
+  const { recordEnded } = await import("./orchestrator/project-pulls.js");
+  await recordEnded(ctx.db, feature.id, [apiPr], "merged");
+  const states = await json<{ url: string; state: string }[]>(await app.request(`/api/features/${feature.id}/pull-request-status`));
+  assert.deepEqual(Object.fromEntries(states.map((pr) => [pr.url, pr.state])), { [apiPr]: "merged", [docsPr]: "unknown" });
+  const rows = await ctx.db.select().from(featurePullRequests).where(eq(featurePullRequests.featureId, feature.id));
+  assert.equal(rows.find((pr) => pr.url === docsPr)?.state, "open");
+});
+
 /** A forwarded Anthropic credential would go to the server OLLAMA_BASE_URL names. */
 test("an Ollama run on Claude Code gets Ollama's credentials and no Anthropic ones", async () => {
   await withEnv(

@@ -51,7 +51,7 @@ impl CardState {
         }
     }
 
-    fn state_of<'a>(list: &'a [bento_client::PullRequestState], url: &str) -> Option<&'a str> {
+    pub(super) fn state_of<'a>(list: &'a [bento_client::PullRequestState], url: &str) -> Option<&'a str> {
         list.iter().find(|p| p.url == url).map(|p| p.state.as_str())
     }
 }
@@ -161,9 +161,10 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     let c = &s.card;
     let finished = c.finished();
     let url = r.pr.map(|(_, u)| u);
-    let conflicted = r.live && url.is_some_and(|u| CardState::state_of(&c.merge, u) == Some("conflicted"));
-    let ci_failed = r.live && url.is_some_and(|u| CardState::state_of(&c.checks, u) == Some("failed"));
-    let state = url.and_then(|u| CardState::state_of(&c.ended, u)).filter(|st| *st != "unknown" && (!r.live || *st != "open"));
+    let state = url.and_then(|u| CardState::state_of(&c.ended, u));
+    let open = r.live && !matches!(state, Some("merged" | "closed"));
+    let conflicted = open && url.is_some_and(|u| CardState::state_of(&c.merge, u) == Some("conflicted"));
+    let ci_failed = open && url.is_some_and(|u| CardState::state_of(&c.checks, u) == Some("failed"));
     let mut line = row().key(format!("pr-row-{n}")).w_full().gap(8.0).center_y().flex_wrap().child(label(r.name.to_owned(), 12.5, 500.0, t.text));
     if let Some(b) = r.branch {
         line = line.child(label(b.to_owned(), 11.5, 400.0, t.faint).truncate().shrink());
@@ -186,14 +187,12 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
     if ci_failed {
         line = line.child(chip("CI failing", t.failed, t));
     }
-    if let Some(st) = state {
-        let (word, color) = match st {
-            "merged" => ("Merged", t.succeeded),
-            "open" => ("Open", t.running),
-            _ => ("Closed", t.faint),
-        };
-        line = line.child(chip(word, color, t));
-    }
+    line = match state {
+        Some("merged") => line.child(crate::icons::merged(t)),
+        Some("open") if !r.live => line.child(chip("Open", t.running, t)),
+        Some("closed") => line.child(chip("Closed", t.faint, t)),
+        _ => line,
+    };
     if r.pr.is_none() && r.live {
         line = line.child(label("No pull request yet", 11.5, 400.0, t.faint));
     }
@@ -232,7 +231,10 @@ fn warnings(s: &State, t: &Tokens) -> Vec<El> {
     if c.finished() {
         return Vec::new();
     }
-    let failing = d.pull_requests.iter().filter(|pr| CardState::state_of(&c.checks, &pr.url) == Some("failed")).count();
+    let failing = d.pull_requests.iter().filter(|pr| {
+        !matches!(CardState::state_of(&c.ended, &pr.url), Some("merged" | "closed"))
+            && CardState::state_of(&c.checks, &pr.url) == Some("failed")
+    }).count();
     let mut out = Vec::new();
     if failing > 0 {
         let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
@@ -246,7 +248,7 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let d = c.detail.as_ref()?;
     let show = c.shows_pull_requests();
     let listed: Vec<&CardPullRequest> = d.pull_request_history.iter().filter(|pr| !show || !pr.current).collect();
-    if !show && listed.is_empty() {
+    if !show && listed.is_empty() && d.pull_requests.is_empty() {
         return None;
     }
     let mut p = col().key("pull-requests").w_full().gap(8.0).pb(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
@@ -260,25 +262,22 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
         n += 1;
         n - 1
     };
-    if show && c.no_repositories() {
-        p = p.child(label(REPOSITORY_SETUP_MESSAGE, 12.0, 400.0, t.dim).wrap());
-    } else {
-        if show {
-            let repos = c.repos.as_deref().unwrap_or_default();
-            for repo in repos {
-                let pr = d.pull_requests.iter().find(|pr| pr.name == repo.name);
-                let spec = RowSpec { name: &repo.name, repo_url: repo.repo_url.as_deref(), pr: pr.map(|pr| (pr.number, pr.url.as_str())), branch: None, live: true };
-                p = p.child(pr_row(s, spec, next(), t, k));
-            }
-            for pr in d.pull_requests.iter().filter(|pr| !repos.iter().any(|r| r.name == pr.name)) {
-                let spec = RowSpec { name: &pr.name, repo_url: Some(&pr.url), pr: Some((pr.number, &pr.url)), branch: None, live: true };
-                p = p.child(pr_row(s, spec, next(), t, k));
-            }
+    if show {
+        if c.no_repositories() {
+            p = p.child(label(REPOSITORY_SETUP_MESSAGE, 12.0, 400.0, t.dim).wrap());
         }
-        for pr in listed {
-            let spec = RowSpec { name: &pr.name, repo_url: Some(&pr.url), pr: Some((pr.number, &pr.url)), branch: (!pr.current).then_some(pr.branch.as_str()), live: false };
+        for repo in c.repos.as_deref().unwrap_or_default().iter().filter(|repo| !d.pull_requests.iter().any(|pr| pr.name == repo.name)) {
+            let spec = RowSpec { name: &repo.name, repo_url: repo.repo_url.as_deref(), pr: None, branch: None, live: true };
             p = p.child(pr_row(s, spec, next(), t, k));
         }
+    }
+    for pr in d.pull_requests.iter().filter(|pr| show || !listed.iter().any(|row| row.url == pr.url)) {
+        let spec = RowSpec { name: &pr.name, repo_url: Some(&pr.url), pr: Some((pr.number, &pr.url)), branch: None, live: show };
+        p = p.child(pr_row(s, spec, next(), t, k));
+    }
+    for pr in listed {
+        let spec = RowSpec { name: &pr.name, repo_url: Some(&pr.url), pr: Some((pr.number, &pr.url)), branch: (!pr.current).then_some(pr.branch.as_str()), live: false };
+        p = p.child(pr_row(s, spec, next(), t, k));
     }
     if show && let Some(r) = c.publish_refusal().filter(|_| d.pull_requests.is_empty() && !c.no_repositories()) {
         p = p.child(label(r, 12.0, 400.0, t.faint).wrap().key("publish-refusal"));

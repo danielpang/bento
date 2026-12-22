@@ -14,6 +14,7 @@ mod scenes;
 pub(crate) mod view;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use bento_client::{
     AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, InterruptResult, MessageResult, MessageRole, NewSession,
@@ -83,6 +84,8 @@ pub struct Open {
     /// None until read, or when the read failed.
     pub can_publish: Option<bool>,
     pub publishing: bool,
+    pull_states: Vec<bento_client::PullRequestState>,
+    pulls_read_at: Option<Instant>,
     /// What the last publish said, when it did not simply work; true for a failure.
     pub notes: Vec<(String, bool)>,
     /// The `/agent-<name>` suggestions over the composer.
@@ -111,9 +114,15 @@ impl Open {
             pane: Pane::Conversation,
             can_publish: None,
             publishing: false,
+            pull_states: Vec::new(),
+            pulls_read_at: None,
             notes: Vec::new(),
             agents: Default::default(),
         }
+    }
+
+    fn pr_merged(&self, url: &str) -> bool {
+        self.pull_states.iter().any(|pr| pr.url == url && pr.state == "merged")
     }
 
     pub fn latest_run(&self) -> Option<&bento_client::AgentRun> {
@@ -306,6 +315,7 @@ pub enum Msg {
     /// The second field names the agent a new workstream's first message started a thread on.
     Started(Result<StartedSession, String>, Option<String>),
     CanPublish(Option<bool>),
+    PullStates { screen: Screen, feature: String, read_at: Instant, states: Option<Vec<bento_client::PullRequestState>> },
     Published { feature: String, result: Result<Published, String> },
     ArchiveListed { project: String, asked: u64, result: Result<Vec<ProjectSession>, String> },
     Archived { feature: String, archived: bool, result: Result<(), String> },
@@ -821,6 +831,12 @@ pub fn apply(s: &mut State, m: Msg) {
                 Err(e) => o.problem = Some(e),
             }
         }
+        Msg::PullStates { screen, feature, read_at, states } => {
+            let page = if screen == Screen::Project { &mut s.chat.page } else { &mut s.sessions };
+            if let Some(o) = page.open.as_mut().filter(|o| o.feature == feature && o.pulls_read_at == Some(read_at)) && let Some(states) = states {
+                o.pull_states = states;
+            }
+        }
         Msg::CanPublish(can) => {
             if let Some(o) = page!(s).open.as_mut() {
                 o.can_publish = can;
@@ -949,6 +965,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::from_secs_f64(next));
         }
     }
+    poll_pull_states(s, tx);
     let seen = board_signature(s);
     if seen != page!(s).board_seen {
         page!(s).board_seen = seen;
@@ -968,6 +985,28 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed
+}
+
+fn poll_pull_states(s: &mut State, tx: &mut Tx) {
+    let Some(o) = showing(s).open.as_ref().filter(|o| !o.deleted) else { return };
+    let Some(d) = &o.detail else { return };
+    if d.pull_requests.iter().all(|pr| o.pr_merged(&pr.url)) && d.pull_request_history.iter().all(|pr| o.pr_merged(&pr.url)) {
+        return;
+    }
+    let read_at = Instant::now();
+    let every = Duration::from_secs(30);
+    if let Some(wait) = o.pulls_read_at.and_then(|at| every.checked_sub(at.elapsed())).filter(|wait| !wait.is_zero()) {
+        tx.wake_after(wait);
+        return;
+    }
+    let screen = s.screen;
+    let feature = o.feature.clone();
+    if s.conn.spawn(move |c| Msg::PullStates { screen, states: c.pull_request_status(&feature).ok(), feature, read_at }) {
+        if let Some(o) = page!(s).open.as_mut() {
+            o.pulls_read_at = Some(read_at);
+        }
+        tx.wake_after(every);
+    }
 }
 
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {

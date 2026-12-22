@@ -374,6 +374,23 @@ pub const SCENES: &[Scene] = &[
             d.pull_requests = serde_json::from_value(json!([{"name": "bento", "number": 418, "url": "https://github.com/acme/bento/pull/418"}])).unwrap();
         }
     }),
+    ("sessions/mixed-pull-requests", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        outside_pipeline(s);
+        if let Some(o) = s.sessions.open.as_mut() {
+            if let Some(d) = o.detail.as_mut() {
+                d.pull_requests = serde_json::from_value(json!([
+                    {"name": "bento", "number": 418, "url": "https://github.com/acme/bento/pull/418"},
+                    {"name": "docs", "number": 418, "url": "https://github.com/acme/docs/pull/418"}
+                ])).unwrap();
+            }
+            o.pull_states = serde_json::from_value(json!([
+                {"number": 418, "url": "https://github.com/acme/bento/pull/418", "state": "merged"},
+                {"number": 418, "url": "https://github.com/acme/docs/pull/418", "state": "open"}
+            ])).unwrap();
+        }
+    }),
     ("sessions/publish-no-github", |s| {
         base(s);
         open(s, "succeeded", false);

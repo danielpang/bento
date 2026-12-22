@@ -63,6 +63,7 @@ export async function featurePullRequestTargets(
 }
 
 export interface FeaturePullRequestRecord extends FeaturePullRequestTarget {
+  state: string;
   branch: string;
   /** True for the pull requests of the branch the card is on now. */
   current: boolean;
@@ -82,6 +83,7 @@ export async function featurePullRequestHistory(
       number: featurePullRequests.number,
       url: featurePullRequests.url,
       branch: featurePullRequests.branch,
+      state: featurePullRequests.state,
       name: repositories.name,
       defaultBranch: repositories.defaultBranch,
     })

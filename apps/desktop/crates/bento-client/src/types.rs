@@ -265,6 +265,8 @@ pub struct FeatureDetail {
     pub runs: Vec<AgentRun>,
     #[serde(default)]
     pub pull_requests: Vec<PullRequest>,
+    #[serde(default)]
+    pub pull_request_history: Vec<crate::api::card::CardPullRequest>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]

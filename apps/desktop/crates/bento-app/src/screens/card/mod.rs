@@ -8,6 +8,7 @@ pub mod questions;
 pub mod stop;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
 use bento_client::{
     AgentEvent, AgentProfile, CardDetail, CardRunRow, InterruptResult, Pipeline, ProjectRepository, PullRequestState, Published, RunQuestion, RunUpdate,
@@ -68,6 +69,7 @@ pub struct CardState {
     pub merge: Vec<PullRequestState>,
     pub checks: Vec<PullRequestState>,
     pub ended: Vec<PullRequestState>,
+    pulls_read_at: Option<Instant>,
     pub questions: Questions,
     pub turn: Turn,
     pub streaming: Option<String>,
@@ -129,7 +131,8 @@ impl CardState {
 
 pub enum Msg {
     Loaded { feature: String, result: Result<Box<Loaded>, String> },
-    Pulls { feature: String, merge: Option<Vec<PullRequestState>>, checks: Option<Vec<PullRequestState>>, ended: Option<Vec<PullRequestState>> },
+    Pulls { feature: String, merge: Vec<PullRequestState>, checks: Vec<PullRequestState> },
+    PullStates { feature: String, read_at: Instant, states: Option<Vec<PullRequestState>> },
     Run { run: String, update: RunUpdate },
     Questions { place: Place, run: String, result: Result<Vec<RunQuestion>, String> },
     Answered { place: Place, id: String, result: Result<(), String> },
@@ -201,18 +204,34 @@ pub fn load(s: &mut State) {
 
 fn load_pulls(s: &mut State) {
     let Some(d) = &s.card.detail else { return };
-    let (live, history) = (!d.pull_requests.is_empty(), !d.pull_request_history.is_empty());
-    if !live && !history {
+    if d.pull_requests.is_empty() {
         return;
     }
     let feature = d.feature.id.clone();
-    // Failure is "unknown", which shows nothing rather than a stale chip.
     s.conn.spawn(move |c| Msg::Pulls {
-        merge: live.then(|| c.merge_status(&feature).unwrap_or_default()),
-        checks: live.then(|| c.check_status(&feature).unwrap_or_default()),
-        ended: history.then(|| c.pull_request_status(&feature).unwrap_or_default()),
+        merge: c.merge_status(&feature).unwrap_or_default(),
+        checks: c.check_status(&feature).unwrap_or_default(),
         feature,
     });
+}
+
+fn poll_pull_states(s: &mut State, tx: &mut Tx) {
+    let Some(d) = &s.card.detail else { return };
+    let merged = |url| CardState::state_of(&s.card.ended, url) == Some("merged");
+    if d.pull_requests.iter().all(|pr| merged(&pr.url)) && d.pull_request_history.iter().all(|pr| merged(&pr.url)) {
+        return;
+    }
+    let every = Duration::from_secs(30);
+    if let Some(wait) = s.card.pulls_read_at.and_then(|at| every.checked_sub(at.elapsed())).filter(|wait| !wait.is_zero()) {
+        tx.wake_after(wait);
+        return;
+    }
+    let read_at = Instant::now();
+    let feature = d.feature.id.clone();
+    if s.conn.spawn(move |c| Msg::PullStates { states: c.pull_request_status(&feature).ok(), feature, read_at }) {
+        s.card.pulls_read_at = Some(read_at);
+        tx.wake_after(every);
+    }
 }
 
 fn follow(s: &mut State) {
@@ -270,11 +289,14 @@ pub fn apply(s: &mut State, m: Msg) {
             follow(s);
         }
         Msg::Pulls { feature, .. } if !is_open(s, &feature) => {}
-        Msg::Pulls { merge, checks, ended, .. } => {
-            let c = &mut s.card;
-            c.merge = merge.unwrap_or_default();
-            c.checks = checks.unwrap_or_default();
-            c.ended = ended.unwrap_or_default();
+        Msg::Pulls { merge, checks, .. } => {
+            s.card.merge = merge;
+            s.card.checks = checks;
+        }
+        Msg::PullStates { feature, read_at, states } => {
+            if is_open(s, &feature) && s.card.pulls_read_at == Some(read_at) && let Some(states) = states {
+                s.card.ended = states;
+            }
         }
         Msg::Run { run, .. } if s.card.streaming.as_deref() != Some(&run) => {}
         Msg::Run { update, .. } => match update {
@@ -365,6 +387,7 @@ pub fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if !shows_drawer(s) || s.selected.is_none() || s.selected != s.card.feature {
         return settled;
     }
+    poll_pull_states(s, tx);
     let seen = signature(s);
     // A screen switch closes the stream; coming back opens it again.
     let lost = s.card.streaming.is_some() && !s.conn.holds(host(s), STREAM);
