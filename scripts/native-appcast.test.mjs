@@ -45,7 +45,7 @@ const feed = (version, arch = "arm64") => appcast({ version, arch, length: 10, s
 
 test("the feed offers one release from its own GitHub release", () => {
   const xml = feed("1.3.0");
-  assert.match(xml, /<enclosure url="https:\/\/github.com\/danielpang\/bento\/releases\/download\/v1.3.0\/Bento-Native-1.3.0-arm64.zip" length="10"/);
+  assert.match(xml, /<enclosure url="https:\/\/github.com\/danielpang\/bento\/releases\/download\/v1.3.0\/Bento-1.3.0-arm64.zip" length="10"/);
   assert.match(xml, /<sparkle:version>1.3.0<\/sparkle:version>/);
   assert.match(xml, /sparkle:edSignature="BwcH/);
   assert.deepEqual(offered(xml), { version: "1.3.0", arch: "arm64", platform: "mac" });
@@ -57,7 +57,7 @@ test("the feed offers one release from its own GitHub release", () => {
 
 test("the Linux feed offers the release's AppImage", () => {
   const xml = appcast({ version: "1.3.0", arch: "x64", platform: "linux", length: 10, signature, date: new Date(0) });
-  assert.match(xml, /url="https:\/\/github.com\/danielpang\/bento\/releases\/download\/v1.3.0\/Bento-Native-1.3.0-x64.AppImage"/);
+  assert.match(xml, /url="https:\/\/github.com\/danielpang\/bento\/releases\/download\/v1.3.0\/Bento-1.3.0-x64.AppImage"/);
   assert.match(xml, /Bento \(linux-x64\)/);
   assert.doesNotMatch(xml, /minimumSystemVersion/);
   assert.deepEqual(offered(xml), { version: "1.3.0", arch: "x64", platform: "linux" });
@@ -77,7 +77,7 @@ test("a feed is replaced only by a newer release for the same architecture", () 
 
 test("the command line writes a feed only for a signature the app will accept", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "appcast-"));
-  const zip = path.join(dir, "Bento-Native-1.3.0-arm64.zip");
+  const zip = path.join(dir, "Bento-1.3.0-arm64.zip");
   writeFileSync(zip, "zip bytes");
   const k = keys();
   const good = sign(null, readFileSync(zip), k.privateKey).toString("base64");
@@ -88,7 +88,7 @@ test("the command line writes a feed only for a signature the app will accept", 
   assert.deepEqual(offered(readFileSync(out, "utf8")), { version: "1.3.0", arch: "arm64", platform: "mac" });
   assert.match(readFileSync(out, "utf8"), /length="9"/);
   assert.throws(() => run("write", "1.3.0", "arm64", zip, good, keys().raw, path.join(dir, "bad.xml")), /public key/);
-  const image = path.join(dir, "Bento-Native-1.3.0-x64.AppImage");
+  const image = path.join(dir, "Bento-1.3.0-x64.AppImage");
   writeFileSync(image, "AppImage bytes");
   const signed = execFileSync(process.execPath, [script, "sign", image], { input: k.seed, encoding: "utf8" }).trim();
   const linux = path.join(dir, "appcast-linux-x64.xml");
@@ -97,4 +97,12 @@ test("the command line writes a feed only for a signature the app will accept", 
   assert.equal(run("should-publish", out).trim(), "yes");
   assert.throws(() => run("should-publish", out, path.join(dir, "missing.xml")), /ENOENT/);
   assert.equal(run("should-publish", out, out).trim(), "no");
+});
+
+test("a release replaces a feed whose download still has the Bento-Native name", () => {
+  const signature = Buffer.alloc(64).toString("base64");
+  const old = appcast({ version: "1.2.9", arch: "arm64", length: 1, signature }).replace("/Bento-1.2.9-", "/Bento-Native-1.2.9-");
+  assert.match(old, /Bento-Native-1\.2\.9-arm64\.zip/);
+  assert.equal(shouldPublish(appcast({ version: "1.3.0", arch: "arm64", length: 1, signature }), old), true);
+  assert.equal(shouldPublish(appcast({ version: "1.2.8", arch: "arm64", length: 1, signature }), old), false);
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Signs "target/bundle/Bento.app" (built by package.sh) with Developer ID and the hardened runtime,
-# notarizes and staples it, and only then writes Bento-Native-<version>-<arch>.dmg and .zip beside it.
+# notarizes and staples it, and only then writes Bento-<version>-<arch>.dmg and .zip beside it.
 #
 #   scripts/sign.sh              sign, notarize, staple, package
 #   scripts/sign.sh --sign-only  sign and verify; no notarization, no dmg or zip
@@ -115,7 +115,7 @@ if [ "$mode" = release ]; then
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-name="Bento-Native-$version-$arch"
+name="Bento-$version-$arch"
 rm -f "$out/$name.zip" "$out/$name.dmg"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$name.zip"
 mkdir "$work/dmg"

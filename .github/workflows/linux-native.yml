@@ -101,8 +101,8 @@ jobs:
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
           cd apps/desktop/target/bundle
-          DEB="Bento-Native-$VERSION-$ARCH.deb"
-          IMAGE="Bento-Native-$VERSION-$ARCH.AppImage"
+          DEB="Bento-$VERSION-$ARCH.deb"
+          IMAGE="Bento-$VERSION-$ARCH.AppImage"
           test "$(dpkg-deb -f "$DEB" Version)" = "$VERSION"
           dpkg-deb -c "$DEB" | grep -q './opt/bento-native/resources/sidecar/bin/sidecar.mjs$'
           test -x "$IMAGE"
@@ -140,7 +140,7 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           VERSION="$(node scripts/release-version.mjs "$TAG")"
-          IMAGE="apps/desktop/target/bundle/Bento-Native-$VERSION-$ARCH.AppImage"
+          IMAGE="apps/desktop/target/bundle/Bento-$VERSION-$ARCH.AppImage"
           KEY="$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"
           SIGNATURE="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | node scripts/native-appcast.mjs sign "$IMAGE")"
           # Checks the signature against the key the app was built with before writing the feed.

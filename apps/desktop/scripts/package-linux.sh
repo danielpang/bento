@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds Bento for Linux in apps/desktop/target/bundle: Bento-Native-<version>-<arch>.AppImage
-# and Bento-Native-<version>-<arch>.deb, from the release binary, the bundled local server
+# Builds Bento for Linux in apps/desktop/target/bundle: Bento-<version>-<arch>.AppImage
+# and Bento-<version>-<arch>.deb, from the release binary, the bundled local server
 # (sidecar dist with Postgres) and a node binary to run it with. Both install the same folder:
 #
 #   bento-native             the app
@@ -103,7 +103,7 @@ exec "$here/opt/bento-native/bento-native" "$@"
 APPRUN
 chmod 755 "$appdir/AppRun"
 tools=$("$here/scripts/appimagetool.sh")
-appimage="$out/Bento-Native-$version-$arch.AppImage"
+appimage="$out/Bento-$version-$arch.AppImage"
 rm -f "$appimage"
 # Extracting instead of mounting, so the build needs no FUSE.
 ARCH=$(uname -m) APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime" "$appdir" "$appimage" >&2
@@ -130,7 +130,7 @@ Description: Run and manage coding agents on your projects
  Bento runs coding agents against cards on a project board, with a
  local server and database bundled. Updates are published on usebento.ai.
 CONTROL
-deb="$out/Bento-Native-$version-$arch.deb"
+deb="$out/Bento-$version-$arch.deb"
 rm -f "$deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >&2
 

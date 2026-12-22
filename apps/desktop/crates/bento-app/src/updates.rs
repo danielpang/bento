@@ -302,7 +302,7 @@ pub fn arch() -> &'static str {
 
 /// The one address an update to `version` may come from: its zip on its own GitHub release.
 pub fn download_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.zip")
+    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.zip")
 }
 
 /// The feed for an architecture, on the fixed `native-updates` release, which
@@ -314,7 +314,7 @@ pub fn feed_url(arch: &str) -> String {
 /// Linux: the AppImage on a release, the one file an AppImage updates itself from.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn appimage_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-Native-{version}-{arch}.AppImage")
+    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.AppImage")
 }
 
 /// Linux: the feed for an architecture, beside the Mac ones and written the same way.
@@ -395,16 +395,16 @@ mod tests {
 
     #[test]
     fn downloads_come_from_bento_releases_only() {
-        let url = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip";
+        let url = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip";
         assert_eq!(download_url("1.3.0", "arm64"), url);
         assert_eq!(vet("1.3.0", "1.3.0", url, "1.2.0", "arm64"), Ok(()));
         for bad in [
-            "https://evil.example/Bento-Native-1.3.0-arm64.zip",
-            "http://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/someone/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.2.9/Bento-Native-1.3.0-arm64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-x64.zip",
-            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-arm64.zip?x=1",
+            "https://evil.example/Bento-1.3.0-arm64.zip",
+            "http://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
+            "https://github.com/someone/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.2.9/Bento-1.3.0-arm64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-x64.zip",
+            "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip?x=1",
         ] {
             assert!(vet("1.3.0", "1.3.0", bad, "1.2.0", "arm64").is_err(), "{bad}");
         }

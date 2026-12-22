@@ -291,7 +291,7 @@ mod tests {
       <title>Bento 1.3.0</title>
       <sparkle:version>1.3.0</sparkle:version>
       <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
-      <enclosure url="https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-Native-1.3.0-x64.AppImage" length="1234" type="application/octet-stream" sparkle:edSignature="c2ln" />
+      <enclosure url="https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-x64.AppImage" length="1234" type="application/octet-stream" sparkle:edSignature="c2ln" />
     </item>
   </channel>
 </rss>
