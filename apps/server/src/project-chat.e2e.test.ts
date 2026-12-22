@@ -24,6 +24,7 @@ import { projectContext, projectContextPrompt } from "./orchestrator/project-con
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
 import { captureRunPullRequestDescription } from "./orchestrator/pull-request-description.js";
+import { ownershipOf } from "./orchestrator/run-ownership.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
 
@@ -111,8 +112,11 @@ async function until<T>(what: string, read: () => Promise<T | null | undefined |
   throw new Error(`timed out waiting for ${what}`);
 }
 
+// The status is written before the run hands over messages that arrived meanwhile. A message sent
+// in between is answered 200 and queued, so a run has ended here only once this process lets it go.
 const runEnded = (id: string) =>
   until(`run ${id} to end`, async () => {
+    if (ownershipOf(ctx).owned.has(id)) return null;
     const [row] = await ctx.db.select({ status: agentRuns.status }).from(agentRuns).where(eq(agentRuns.id, id));
     return row && ["succeeded", "failed", "cancelled"].includes(row.status) ? row.status : null;
   });
@@ -274,8 +278,7 @@ test("a coordinator past its session ceiling starts a fresh session with the cha
     const sessionBefore = await since();
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
     const res = await post(`/api/features/${feature.id}/message`, { text });
-    // The run that just ended may claim the message first, which answers 200 and queued. It starts the same follow-up.
-    assert.ok(res.ok, await res.clone().text());
+    assert.equal(res.status, 201, await res.clone().text());
     const next = await until("the follow-up run", async () => {
       const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, feature.id));
       return rows.find((r) => !before.some((b) => b.id === r.id));
@@ -552,8 +555,7 @@ test("a coordinator close to its ceiling is asked for a summary, once", { timeou
 
   const say = async (text: string) => {
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
-    // 200 and queued when the run that just ended claims the message first.
-    assert.ok((await post(`/api/features/${featureId}/message`, { text })).ok);
+    assert.equal((await post(`/api/features/${featureId}/message`, { text })).status, 201);
     const next = await until("the follow-up run", async () => {
       const rows = await ctx.db.select({ id: agentRuns.id, cliSessionId: agentRuns.cliSessionId }).from(agentRuns).where(eq(agentRuns.featureId, featureId));
       return rows.find((r) => !before.some((b) => b.id === r.id));
