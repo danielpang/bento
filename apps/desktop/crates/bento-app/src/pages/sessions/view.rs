@@ -480,6 +480,11 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
         .child(c)
+        .children(tr.follow_after_send.then(|| crate::screens::drawer::conversation::follow_after_send("session-scroll", |s| {
+            if let Some(o) = super::page!(s).open.as_mut() {
+                o.transcript.follow_after_send = false;
+            }
+        })))
 }
 
 /// Under the composer: the agent the message goes to, and its model.

@@ -172,6 +172,7 @@ export function AgentSession({
   const paneRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
+  const [sentCount, setSentCount] = useState(0);
   /** State, not a ref, because it decides what renders. */
   const [scrolledUp, setScrolledUp] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
@@ -188,10 +189,9 @@ export function AgentSession({
   /** Not a smooth scroll: mid-scroll frames would flicker this button. */
   const jumpToBottom = () => {
     const el = paneRef.current;
-    if (!el) return;
     stickToBottom.current = true;
     setScrolledUp(false);
-    el.scrollTop = el.scrollHeight;
+    if (el) el.scrollTop = el.scrollHeight;
   };
 
   const latestRun = runs[0];
@@ -480,6 +480,10 @@ export function AgentSession({
     return () => cancelAnimationFrame(frame);
   }, [sections, visiblePending.length, draft, visible]);
 
+  useLayoutEffect(() => {
+    if (sentCount > 0) jumpToBottom();
+  }, [sentCount]);
+
   /** Fits the composer to its text. Resetting height first lets it shrink. */
   useLayoutEffect(() => {
     growComposer(composerRef.current);
@@ -499,10 +503,10 @@ export function AgentSession({
       onQuoteClear?.();
       setSay("");
       setViewedRunId(null);
-      stickToBottom.current = true;
+      setSentCount((count) => count + 1);
       // Live deliveries echo back through the event stream; anything else is
       // shown now and reconciled later.
-      if (!("live" in sent && sent.live)) {
+      if (!sent.live) {
         setPending((prev) => [...prev, { id: ++pendingId.current, text: prompt, queued: sent.queued }]);
       }
       onChanged();

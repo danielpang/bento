@@ -230,6 +230,12 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         })
         .child(c);
     let mut pane = col().key("conversation").w_full().grow(1.0).shrink().min_h(0.0).child(scroll);
+    if tr.follow_after_send {
+        pane = pane.child(follow_after_send("transcript-scroll", |s| {
+            s.transcript.follow_after_send = false;
+            s.review.scrolled_up = false;
+        }));
+    }
     if s.review.of(card).is_some_and(|r| r.scrolled_up) {
         let jump = icons::button(&icons::DOWN, "Jump to latest")
             .variant(IconButtonVariant::Neutral)
@@ -242,4 +248,13 @@ pub fn view(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         pane = pane.child(row().w_full().pin(Some(0.0), None, Some(0.0), Some(8.0)).justify_center().child(jump));
     }
     pane
+}
+
+/// A one-shot mount lets the send acknowledgement scroll the window that rendered it.
+pub fn follow_after_send(scroll: &'static str, consume: impl Fn(&mut State) + 'static) -> El {
+    el().key("follow-after-send").size(0.0, 0.0).on_mount(move |s: &mut State, tx: &mut Tx| {
+        s.enter_window(tx);
+        consume(s);
+        tx.scroll_to_bottom_instant(scroll);
+    })
 }

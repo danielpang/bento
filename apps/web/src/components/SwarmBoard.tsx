@@ -546,7 +546,7 @@ export function SwarmBoard({
           onMessage={(id, text) => selectedId ? swarmApi.messageTask(selectedId, id, text) : Promise.resolve({ live: false })}
           onStopWorker={(id) => selectedId && act(() => swarmApi.stopTaskWorker(selectedId, id), true)}
           transcript={task.assignedRunId || node?.runs?.[0]?.id
-            ? (onActivity) => <SwarmRunOutput client={client} runId={task.assignedRunId ?? node!.runs![0]!.id} agentName="Worker agent" onActivity={onActivity} />
+            ? (onActivity, sentCount) => <SwarmRunOutput client={client} runId={task.assignedRunId ?? node!.runs![0]!.id} agentName="Worker agent" onActivity={onActivity} sentCount={sentCount} />
             : undefined}
         />
       )}

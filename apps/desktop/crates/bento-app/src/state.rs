@@ -58,6 +58,7 @@ pub struct Transcript {
     pub sent: Vec<String>,
     /// A message is on its way to the server.
     pub sending: bool,
+    pub follow_after_send: bool,
     /// The newest conversation read asked for; an answer to an older one is stale.
     pub asked: u64,
 }

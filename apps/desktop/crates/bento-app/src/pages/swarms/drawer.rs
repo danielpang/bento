@@ -123,7 +123,7 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         c = c.child(label(e.clone(), 12.0, 450.0, t.failed).wrap());
     }
     col()
-        .key("output")
+        .key("swarm-output-scroll")
         .w_full()
         .max_h(380.0)
         .padding(10.0)
@@ -132,6 +132,9 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         .border(1.0, t.line)
         .scroll(ScrollSpec { stick_bottom: true })
         .child(c)
+        .children(s.swarms.follow_after_send.then(|| crate::screens::drawer::conversation::follow_after_send("swarm-output-scroll", |s| {
+            s.swarms.follow_after_send = false;
+        })))
 }
 
 fn planner(s: &State, d: &SwarmDetail, t: &Tokens, k: &Kit) -> El {
