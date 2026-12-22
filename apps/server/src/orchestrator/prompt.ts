@@ -173,11 +173,18 @@ export function buildStagePrompt(
 const PUBLISHING =
   "Bento publishes your branch to GitHub and opens the pull request, and it pushes nothing by itself between publishes. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
 
+/** For a run that holds open_pull_request: the agent publishes, so nothing here says Bento will. */
+const PUBLISHING_BY_COMMAND =
+  "Nothing from this conversation reaches GitHub until you run your open_pull_request command, and again after each later commit: Bento pushes nothing by itself. If the person asks for a plain git push, push this branch; if git or your tools refuse it, say so and use the command. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+
+const REMINDER_LEAD = "How publishing works now, in place of anything said about it earlier in this conversation:";
+
 /**
  * Repeated on every resumed turn: a resumed session keeps its first prompt
  * and would obey an older publishing rule.
  */
-export const PUBLISHING_REMINDER = `How publishing works now, in place of anything said about it earlier in this conversation: ${PUBLISHING}`;
+export const PUBLISHING_REMINDER = `${REMINDER_LEAD} ${PUBLISHING}`;
+export const PUBLISHING_BY_COMMAND_REMINDER = `${REMINDER_LEAD} ${PUBLISHING_BY_COMMAND}`;
 
 /**
  * The prompt for a session from the Sessions tab: no stage goal, write-up, or
@@ -212,9 +219,9 @@ export function buildSessionPrompt(
   }
   lines.push(...repositoryInstructions(repositories));
   lines.push(
-    PUBLISHING,
+    pullRequestTool ? PUBLISHING_BY_COMMAND : PUBLISHING,
     (pullRequestTool
-      ? `${pullRequestTool}\nUntil then nothing from this conversation is published. `
+      ? `${pullRequestTool}\n`
       : "Nothing from this conversation is published until the person opens a pull request with Create PR, on the card or on the Sessions page. ") +
       "When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +

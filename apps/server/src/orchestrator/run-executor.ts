@@ -102,7 +102,7 @@ import { reportSandboxReady, runOwnerProperties, type SandboxOrigin, type Sandbo
 export { sandboxProvisionConflict } from "./sandbox-provision.js";
 import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailable, type ProvisionDrivers } from "./sandbox-driver.js";
 import { evaluateFeatureGate } from "./gate-evaluator.js";
-import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
+import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_BY_COMMAND_REMINDER, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { finishMergedSessions } from "./project-pulls.js";
@@ -1382,7 +1382,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     const { feature, stage } = subject;
     // The server pushes only when the stage asks for a pull request, and
     // before the gate so checks_pass has one to read. A rebase run always
-    // publishes. A backlog session publishes only when its person asks.
+    // publishes. A backlog session publishes only when its person or its agent asks.
     const mustPublish = runRole === "rebase" || (stage.createPr && !isSessionCard(feature));
     const describedPullRequest =
       runRole === "stage" &&
@@ -1802,12 +1802,6 @@ async function buildRunCommand(
         : false,
   });
 
-  // A carried session was just handed the stage prompt, which states the
-  // publishing rule.
-  const publishingReminder =
-    !coordinator && resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
-      ? PUBLISHING_REMINDER
-      : "";
   // A fresh session with a history is told the threads too; its first prompt has the rules.
   const standing =
     coordinator && run.prompt && subject.kind === "pipeline" && (resume || compacted)
@@ -1823,6 +1817,14 @@ async function buildRunCommand(
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
       ? threadTools(workspacePullRequestFile(handle.workdir), Boolean(subject.feature.projectSessionId))
       : null;
+  // A carried session was just handed the stage prompt, which states the
+  // publishing rule.
+  const publishingReminder =
+    !coordinator && resume && run.prompt && subject.kind === "pipeline" && run.role === "stage" && !basePrompt.includes(rolePrompt)
+      ? sessionTools
+        ? PUBLISHING_BY_COMMAND_REMINDER
+        : PUBLISHING_REMINDER
+      : "";
   // A resumed session is told its commands once, unless the run it resumes already knew them.
   const toolsReminder =
     sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && !(await sessionKnewThreadTools(ctx.db, run)) ? sessionTools : "";

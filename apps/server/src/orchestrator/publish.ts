@@ -242,7 +242,7 @@ const STATE_UNLESS_SAME_NUMBER = sql`case when ${featurePullRequests.number} = e
 
 /** Why a branch whose pull request merged is not published again. */
 export function mergedPullRequestRefusal(number: number): string {
-  return `pull request #${number} was already merged, so there is nothing to update. Send a message to continue on a new branch, which gets its own pull request.`;
+  return `pull request #${number} was already merged, so there is nothing to update. The next run on this card starts a new branch from the base, which gets its own pull request; commits made here since the merge stay on this branch and have to be carried over.`;
 }
 
 const MERGED_READ_TIMEOUT_MS = 8000;
@@ -283,7 +283,23 @@ async function mergedPullRequests(
           clearTimeout(timer);
         }
       }
-      if (state === "merged") merged.set(row.repoUrl, row.number);
+      if (state !== "merged") return;
+      merged.set(row.repoUrl, row.number);
+      // Recorded, so the sweep that finishes a merged session sees it without a console's read.
+      if (row.state !== "merged") {
+        await db
+          .update(featurePullRequests)
+          .set({ state: "merged", checks: null, mergeable: null, stateCheckedAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(
+              eq(featurePullRequests.featureId, featureId),
+              eq(featurePullRequests.branch, branch),
+              eq(featurePullRequests.repoUrl, row.repoUrl),
+              eq(featurePullRequests.number, row.number),
+            ),
+          )
+          .catch(() => {});
+      }
     }),
   );
   return merged;

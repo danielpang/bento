@@ -902,8 +902,10 @@ can reach the server before the prompt offers the commands
 (`probeModelProxy`, the same address), and a run that cannot is told it
 has none. The
 bearer is the run's grant, so it dies with the run, and the route
-serves only a grant whose run is on a coordinator card, for that
-card's project. Every other caller gets the same 404; a request it
+serves a grant whose run is on a coordinator card, for that card's
+project, and a session's own run for `open_pull_request` on its own
+card (and `tell_coordinator` when a chat started it). Every other
+caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
 `project-chat.e2e.test.ts` serves the app on a socket for it.
