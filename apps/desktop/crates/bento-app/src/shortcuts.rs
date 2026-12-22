@@ -7,6 +7,10 @@ use crate::state::Screen;
 
 pub const NEW_CARD: &str = "mod+n";
 pub const NEW_WINDOW: &str = "mod+shift+n";
+pub const NEW_SESSION: &str = "mod+s";
+pub const NEW_WORKSTREAM: &str = "mod+w";
+pub const NEW_PROJECT: &str = "mod+p";
+pub const CLOSE_WINDOW: &str = "mod+shift+w";
 /// N alone on the board, when no field has the keys.
 pub const NEW_CARD_ON_BOARD: &str = "n";
 pub const SETTINGS: &str = "mod+comma";
@@ -46,6 +50,9 @@ pub fn groups() -> Vec<Group> {
     let mut general = vec![
         bind(&[NEW_CARD], "New card"),
         bind(&[NEW_WINDOW], "New window"),
+        bind(&[NEW_SESSION], "New session"),
+        bind(&[NEW_WORKSTREAM], "New workstream"),
+        bind(&[NEW_PROJECT], "New project"),
         bind(&[SETTINGS], "Settings"),
         bind(&[SIDEBAR, "mod+shift+b"], "Show or hide the sidebar"),
         bind(&[INSPECTOR], "Show or hide the inspector"),
@@ -53,7 +60,7 @@ pub fn groups() -> Vec<Group> {
     for (n, (_, name)) in PAGES.iter().enumerate() {
         general.push(Binding { keys: vec![page(n)], action: format!("Go to {name}") });
     }
-    general.push(bind(&["mod+w"], "Close the window (agents keep working)"));
+    general.push(bind(&[CLOSE_WINDOW], "Close the window (agents keep working)"));
     general.push(bind(&["mod+q"], "Quit Bento"));
     vec![
         Group { title: "General", bindings: general },
@@ -121,6 +128,10 @@ mod tests {
     #[test]
     fn keycaps_read_as_the_menu_bar_does() {
         assert_eq!(keycaps_on(NEW_CARD, KeyPlatform::Mac), ["⌘", "N"]);
+        assert_eq!(keycaps_on(NEW_SESSION, KeyPlatform::Mac), ["⌘", "S"]);
+        assert_eq!(keycaps_on(NEW_WORKSTREAM, KeyPlatform::Mac), ["⌘", "W"]);
+        assert_eq!(keycaps_on(NEW_PROJECT, KeyPlatform::Mac), ["⌘", "P"]);
+        assert_eq!(keycaps_on(CLOSE_WINDOW, KeyPlatform::Mac), ["⇧", "⌘", "W"]);
         assert_eq!(keycaps_on(INSPECTOR, KeyPlatform::Mac), ["⌥", "⌘", "I"]);
         assert_eq!(keycaps_on(NEW_CARD_ON_BOARD, KeyPlatform::Mac), ["N"]);
         assert_eq!(keycaps_on("escape", KeyPlatform::Mac), ["Esc"]);

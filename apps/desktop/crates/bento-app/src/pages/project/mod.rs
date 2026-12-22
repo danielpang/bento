@@ -317,17 +317,17 @@ pub fn open_chat(s: &mut State, feature: &str) {
 /// A composer for another chat's first message, on the agent the project starts chats on.
 pub fn new_chat(s: &mut State) {
     s.chat.chats_open = false;
-    let free = sessions::free_start(s);
-    let Some(chat) = s.chat.chat.as_ref() else { return };
-    let compose = first_message(chat, free);
-    if let Some(o) = s.chat.page.open.as_mut() {
-        o.streaming = None;
-    }
-    s.chat.page.open = None;
-    s.chat.page.compose = Some(compose);
     s.chat.new_chat = true;
     s.chat.listing = false;
     close_thread(s);
+    if s.chat.page.open.take().is_some() {
+        s.conn.release(Screen::Project, Some("run"));
+    }
+    // A shortcut can arrive before the project loads. `loaded` then fills in the composer.
+    if s.chat.page.compose.is_none() {
+        let free = sessions::free_start(s);
+        s.chat.page.compose = s.chat.chat.as_ref().map(|chat| first_message(chat, free));
+    }
 }
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
@@ -778,6 +778,22 @@ mod tests {
 
     fn chat(v: serde_json::Value) -> ProjectChat {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn new_workstream_can_be_requested_before_the_list_loads() {
+        let mut s = State::new();
+        s.screen = Screen::Project;
+        s.chat.listing = true;
+        new_chat(&mut s);
+        loaded(&mut s, chat(json!({
+            "maxThreads": 3,
+            "sessions": [{"id": "old", "featureId": "existing", "title": "Previous workstream"}],
+        })));
+        assert!(!s.chat.listing && s.chat.page.open.is_none());
+        s.chat.page.compose.as_mut().unwrap().prompt.text = "Workstream draft".into();
+        new_chat(&mut s);
+        assert_eq!(s.chat.page.compose.as_ref().unwrap().prompt.text, "Workstream draft");
     }
 
     #[test]
