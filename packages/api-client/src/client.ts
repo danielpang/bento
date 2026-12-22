@@ -66,7 +66,7 @@ export interface TokenStore {
 
 export interface ClientOptions {
   baseUrl: string;
-  /** Bearer token source for non-browser clients (TUI, Mac app). */
+  /** Bearer token source for non-browser clients (CLI, Mac app). */
   tokens?: TokenStore;
   fetch?: typeof fetch;
   /** Fires once per new console build (`x-bento-build`) seen on a response. */

@@ -68,7 +68,7 @@ export function createAnalytics(env: Env): Analytics | null {
 
   /**
    * Exception autocapture registers process listeners the SDK never removes.
-   * Snapshot them so shutdown can remove them: tests and the embedded TUI
+   * Snapshot them so shutdown can remove them: tests and the embedded CLI
    * start and stop servers in one process.
    */
   const beforeException = new Set(process.listeners("uncaughtException"));

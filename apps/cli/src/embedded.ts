@@ -7,7 +7,7 @@ export interface EmbeddedHandle {
   stop(): Promise<void>;
 }
 
-/** Runs the whole stack inside the TUI process, bound to a loopback port. */
+/** Runs the whole stack inside the CLI process, bound to a loopback port. */
 export async function startEmbedded(
   options: CliOptions,
   onProgress: (message: string) => void,

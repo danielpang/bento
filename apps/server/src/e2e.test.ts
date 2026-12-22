@@ -360,7 +360,7 @@ test("a run without credentials says so in the transcript", { timeout: 90_000 },
   }
   assert.equal(failed?.status, "failed");
   assert.match(failed?.error ?? "", /No ANTHROPIC_API_KEY is configured/);
-  assert.match(failed?.error ?? "", /bento setup/, "the message points at a door local mode actually has");
+  assert.match(failed?.error ?? "", /Save it in Settings/, "the message points at a door local mode actually has");
 
   const { runs } = await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`));
   const transcript = await (await app.request(`/api/runs/${runs[0]!.id}/transcript`)).text();

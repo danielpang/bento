@@ -317,7 +317,7 @@ up, "Working…" once the agent is spawned, "Thinking…" once it said its
 first thing: `stepLabel`), only while a step is the latest thing a run
 that is still going said. Once anything else follows, or the run
 ends, the steps are gone. `foldProgress` in `@bento/core` is that rule
-for the web console and the TUI, and `push_event` in the Mac app's
+for the web console, and `push_event` in the Mac app's
 `model.rs` keeps it as `Entry::Step`. Every step is still a row in
 `run_events`, in order, because a restart and the stall reaper read
 what the last one was; do not make the server update a row in place.
@@ -1856,7 +1856,7 @@ every warm sprite reinstall at once, which is when an installer is most
 likely to be throttled, so wait for that workflow before merging a bump.
 
 For anything user-facing, run it: drive the web app in a browser, run
-the TUI against a live server, read the rows back out of Postgres.
+the desktop app against a live server, read the rows back out of Postgres.
 
 ## Copy
 
@@ -1896,10 +1896,7 @@ migrations are already applied to that database; run `pnpm db:migrate`
 after pulling new migration files.
 
 Run the app with `pnpm dev` (turbo). The API serves on 4400, the web
-console on 4401 (open 4401), and the TUI in a third pane. The TUI pane
-fails with a Docker error because its embedded mode runs Postgres and
-sandboxes in Docker, which is not installed here. That failure is
-expected and does not affect the server or the console.
+console on 4401 (open 4401).
 
 Docker is not installed, so `BENTO_SANDBOX_DRIVER` stays at its `docker`
 default and starting an agent run cannot complete (a run needs a sandbox

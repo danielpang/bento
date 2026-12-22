@@ -50,7 +50,7 @@ export function startLogExport(env: Env): LogExport | null {
     }),
     processors: [
       new BatchLogRecordProcessor({
-        // Explicit url and headers from env, because the embedded TUI passes
+        // Explicit url and headers from env, because the embedded CLI passes
         // overrides that never reach process.env. The exporter reads timeout,
         // compression and TLS from the process environment itself.
         exporter: new OTLPLogExporter({

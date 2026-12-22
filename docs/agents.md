@@ -23,7 +23,7 @@ Each stage runs one agent: harness, model, and skill. Tools differ in how you ca
 - Interrupt and questions apply to a card's stage runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
 - Credentials for each tool are set under **Agents** in the web console.
 
-Keys are encrypted and **personal by default**, including keys saved through the web console or `bento setup`. Existing shared keys keep their scope. See [Personal and shared API keys](#personal-and-shared-api-keys).
+Keys are encrypted and **personal by default**, including keys saved through the web console or the desktop app. Existing shared keys keep their scope. See [Personal and shared API keys](#personal-and-shared-api-keys).
 
 ## Personal and shared API keys
 
@@ -54,7 +54,7 @@ A base URL saved for a key (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEM
 
 The proxy forwards only what an agent needs from a provider: its completion endpoints, token counting and model listings. A request for anything else in the provider's API (files, fine tuning, batches, account and admin endpoints) is refused, so the proxy token cannot spend the selected key on them.
 
-The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own URL), the same address MCP servers use. A deployment with no address its sandboxes can use (a remote sandbox and a server on `localhost` with no `BENTO_MCP_GATEWAY_URL`) keeps giving them the keys, and says so in the run's transcript. Bento cannot see whether a network lets the sandbox reach an address it was given, so a Docker deployment with the network lock on must route its restricted network to Bento (see [web-app.md](./web-app.md#network-lock-on-docker)). When the proxy itself fails a request (it cannot read or decrypt the key, or its own code fails), the agent gets an error naming Bento, and a run that fails while that is the latest word on its model calls is not billed; once the provider answers a later request, the run is billed as usual. A provider that is down or does not answer in time is the provider's failure, as it is without the proxy: the agent is told to retry, and the run is billed. Local mode proxies Docker sandboxes too, reading the key from Bento's own environment or the keys saved with `bento setup`, unless `BENTO_MODEL_PROXY=false` (the Mac app's **Model proxy** box). There a local base URL on your network goes through the proxy, one naming your machine itself (`localhost`, `host.docker.internal`) stays in the sandbox, a sandbox that cannot reach the proxy keeps its keys for that run, and the local process driver always gets the keys directly. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
+The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own URL), the same address MCP servers use. A deployment with no address its sandboxes can use (a remote sandbox and a server on `localhost` with no `BENTO_MCP_GATEWAY_URL`) keeps giving them the keys, and says so in the run's transcript. Bento cannot see whether a network lets the sandbox reach an address it was given, so a Docker deployment with the network lock on must route its restricted network to Bento (see [web-app.md](./web-app.md#network-lock-on-docker)). When the proxy itself fails a request (it cannot read or decrypt the key, or its own code fails), the agent gets an error naming Bento, and a run that fails while that is the latest word on its model calls is not billed; once the provider answers a later request, the run is billed as usual. A provider that is down or does not answer in time is the provider's failure, as it is without the proxy: the agent is told to retry, and the run is billed. Local mode proxies Docker sandboxes too, reading the key from Bento's own environment or the keys saved in Settings, unless `BENTO_MODEL_PROXY=false` (the Mac app's **Model proxy** box). There a local base URL on your network goes through the proxy, one naming your machine itself (`localhost`, `host.docker.internal`) stays in the sandbox, a sandbox that cannot reach the proxy keeps its keys for that run, and the local process driver always gets the keys directly. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
 
 ## Custom model providers
 
@@ -118,7 +118,6 @@ claude setup-token
 Save the token in:
 
 - **Web console:** Agents → Claude subscription
-- `bento setup`
 - `.env` as `CLAUDE_CODE_OAUTH_TOKEN=` (docker compose). Console value overrides `.env`.
 
 When a subscription token is present, `ANTHROPIC_API_KEY` is not sent. Claude Code prefers API keys when both are available. `ANTHROPIC_BASE_URL` forces API key use (tokens are valid only at Anthropic's endpoint).

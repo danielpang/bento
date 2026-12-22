@@ -300,7 +300,7 @@ export function runRoutes(ctx: AppContext) {
       await ctx.boss.send("gate.evaluate", { featureId: run.featureId });
       return c.json({ ok: true, restoredTo: run.checkpointId });
     })
-    /** Plain-text transcript for the TUI. Line 1 is "cursor|<lastSeq>|<runStatus>". */
+    /** Plain-text transcript for the CLI. Line 1 is "cursor|<lastSeq>|<runStatus>". */
     .get("/:id/transcript", async (c) => {
       const runId = c.req.param("id");
       const since = Number(c.req.query("since") ?? 0);

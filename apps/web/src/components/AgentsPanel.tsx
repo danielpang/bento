@@ -27,7 +27,6 @@ import {
   type CatalogProvider,
 } from "@bento/core";
 
-/** One catalog, shared with `bento setup`, so the two cannot drift. */
 const CLIS = MODEL_GUIDANCE.filter((tool) => tool.cli !== "fake").map((tool) => ({
   value: tool.cli as AgentCli,
   label: tool.label,

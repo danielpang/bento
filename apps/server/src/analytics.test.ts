@@ -40,7 +40,7 @@ test("shutdown removes the exception listeners autocapture installed", async () 
   const analytics = createAnalytics(loadEnv(FAKE_ENV));
   assert.ok(analytics);
   await analytics.shutdown();
-  // Leaked listeners accumulate across the embedded TUI's restarts, each
+  // Leaked listeners accumulate across the embedded CLI's restarts, each
   // another handler racing to exit the process on a crash.
   assert.equal(process.listeners("uncaughtException").length, exceptionsBefore);
   assert.equal(process.listeners("unhandledRejection").length, rejectionsBefore);

@@ -40,7 +40,7 @@ export interface StartOptions {
   env?: Partial<Record<keyof NodeJS.ProcessEnv, string>>;
   /** Apply pending migrations before serving. Embedded callers want this. */
   migrate?: boolean;
-  /** Suppress the startup banner (the TUI draws its own chrome). */
+  /** Suppress the startup banner (an embedding caller prints its own). */
   quiet?: boolean;
   /** Save an initial local login-sharing choice. Settings can change it after startup. */
   initialShareAgentAuth?: boolean;
@@ -62,7 +62,7 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
-/** Boots the full stack. Exported so the TUI can run it in one process. */
+/** Boots the full stack. Exported so the CLI and the desktop sidecar can run it in one process. */
 export async function startServer(options: StartOptions = {}): Promise<RunningServer> {
   const reservedAddress = options.listener?.address();
   if (options.listener && (!reservedAddress || typeof reservedAddress === "string")) {
@@ -84,7 +84,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
 
   /**
    * A throw below must undo the process-global installs above (wrapped
-   * console, exception listeners): the embedded TUI survives a failed boot.
+   * console, exception listeners): an embedding process survives a failed boot.
    */
   let cloudPool: ReturnType<typeof createPool> | undefined;
   try {
@@ -179,8 +179,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         "No artifact bucket is configured, so agents' binary artifacts (screenshots, HTML previews) are not kept. Run `fly storage create`, or set BENTO_ARTIFACTS_BUCKET, _ENDPOINT, _ACCESS_KEY_ID, and _SECRET_ACCESS_KEY.",
       );
     }
-    // Warn a hosted deployment that analytics is off. Local installs and the
-    // TUI stay quiet and never send.
+    // Warn a hosted deployment that analytics is off. Local installs and
+    // embedded servers stay quiet and never send.
     if (env.BENTO_MODE === "multi" && !posthogApiKey(env) && !options.quiet) {
       console.warn(
         "POSTHOG_API_KEY variable required by PostHog is missing or un-configured, this causes events to be silently missed. This warning stops appearing once POSTHOG_API_KEY is configured.",

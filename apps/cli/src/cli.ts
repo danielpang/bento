@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-import { render } from "ink";
-import { App } from "./app.js";
-import { MouseProvider } from "./mouse.js";
-import { HELP, parseCliOptions } from "./cli-options.js";
-import { redirectTerminalLogs } from "./terminal-log.js";
+import { HELP, parseCliOptions, type CliOptions } from "./cli-options.js";
 import { cliVersion } from "./version.js";
 import {
   runAgents,
@@ -17,7 +13,7 @@ import {
   runSpend,
 } from "./headless.js";
 
-let options;
+let options: CliOptions;
 try {
   options = parseCliOptions(process.argv.slice(2));
 } catch (err) {
@@ -27,17 +23,16 @@ try {
   process.exit(2);
 }
 
-if (options.help) {
-  console.log(HELP);
-  process.exit(0);
-}
-
 if (options.version) {
   console.log(cliVersion());
   process.exit(0);
 }
 
-// Headless commands run without the terminal UI.
+if (options.help || options.command === "help") {
+  console.log(HELP);
+  process.exit(0);
+}
+
 if (options.command === "update") {
   try {
     const { runUpdate } = await import("./update.js");
@@ -71,33 +66,8 @@ if (options.command === "update") {
 } else if (options.command === "sessions") {
   await runSessions(options);
 } else if (options.command === "swarm") {
-  console.error("Swarms are not available in the terminal yet. Open them in the web console.");
+  console.error("Swarms are not available in the terminal. Open them in the Bento app.");
   process.exitCode = 1;
 } else if (options.command === "mcp") {
   await runMcp(options);
-} else {
-  await runBoard();
-}
-
-async function runBoard() {
-  const fullScreen = Boolean(process.stdout.isTTY) && process.env.INK_SCREEN_READER !== "true";
-  const restoreLogs = fullScreen ? await redirectTerminalLogs(options!.dataDir) : undefined;
-  try {
-    // Mouse coordinates are relative to the viewport, so keep a stable origin
-    // and restore the shell screen on exit.
-    const { waitUntilExit } = render(
-      <MouseProvider>
-        <App options={options!} />
-      </MouseProvider>,
-      {
-        alternateScreen: process.env.INK_SCREEN_READER !== "true",
-        patchConsole: !fullScreen,
-      },
-    );
-    await waitUntilExit();
-  } finally {
-    await restoreLogs?.();
-  }
-  // The embedded server keeps handles open; leaving is the user's intent.
-  process.exit(0);
 }

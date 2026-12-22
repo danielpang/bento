@@ -9,7 +9,7 @@ async function installation(root: string): Promise<string> {
   try {
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
     const metadata = JSON.parse(await readFile(path.join(root, ".bento-install.json"), "utf8"));
-    if (manifest.name !== "@bento/tui" || metadata.version !== 1 ||
+    if ((manifest.name !== "@bento/cli" && manifest.name !== "@bento/tui") || metadata.version !== 1 ||
         typeof metadata.binDir !== "string" || !path.isAbsolute(metadata.binDir)) {
       throw new Error("Invalid installation metadata");
     }

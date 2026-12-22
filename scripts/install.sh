@@ -109,7 +109,8 @@ if [ -d "$INSTALL_ROOT" ] && [ -n "$(ls -A "$INSTALL_ROOT")" ]; then
   node - "$INSTALL_ROOT/package.json" <<'NODE' || err "BENTO_INSTALL_DIR contains files from another application. Choose a dedicated directory."
 try {
   const manifest = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
-  if (manifest.name !== '@bento/tui') process.exit(1);
+  // Installs before the terminal board was removed were named @bento/tui.
+  if (manifest.name !== '@bento/cli' && manifest.name !== '@bento/tui') process.exit(1);
 } catch { process.exit(1); }
 NODE
 fi

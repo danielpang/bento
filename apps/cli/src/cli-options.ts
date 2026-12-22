@@ -5,7 +5,8 @@ import path from "node:path";
 /** client: server data and agents. runner: server data, local agents. local: all here. */
 export type Mode = "client" | "runner" | "local";
 
-export type Command = "board" | "serve" | "runner" | "login" | "update" | "uninstall" | "setup" | "repos" | "agents" | "pipeline" | "spend" | "sessions" | "mcp" | "swarm";
+/** "help" is what a bare `bento` runs. */
+export type Command = "help" | "serve" | "runner" | "login" | "update" | "uninstall" | "repos" | "agents" | "pipeline" | "spend" | "sessions" | "mcp" | "swarm";
 
 export interface CliOptions {
   command: Command;
@@ -38,33 +39,27 @@ export interface CliOptions {
   version: boolean;
 }
 
-export const HELP = `bento - command centre for coordinating AI coding agents
+export const HELP = `bento - run a Bento server and its agents from the terminal
 
 Usage
-  bento                                    Run everything on this machine
-  bento --server <url>                     Use a server for both data and agents
-  bento --server <url> --run-agents local  Use a server for data, run agents here
+  bento serve                              Run the server on this machine
+  bento runner --server <url>              Run a server's agents on this machine
+  bento <command> [--server <url>]         Manage a project from a script
 
-Interactive keys
-  : or Ctrl+P commands   / find card   p projects   , setup
-  Enter conversation    n new card    ? help       q quit
+The Bento app is where you work with agents: https://usebento.ai/download
 
 Commands
+  serve                Run the stack with no interface and print its URL, to
+                       keep a server up on a machine you own.
+  runner --server <url>
+                       Execute agent runs this server holds for this machine.
+  login --server <url>
+                       Sign this machine in. The login is shared with the
+                       other commands.
   update               Install the latest stable CLI release in place.
-                       Restart the TUI afterward. Source checkouts use Git.
+                       Source checkouts use Git.
   uninstall            Remove this CLI installation after confirming with Y.
                        Keep your projects, settings, and credentials.
-  setup                Connect repositories, add coding agents, assign them to
-                       stages, and save provider keys. Everything a board needs
-                       before agents can work, in one screen you can reopen.
-  serve                Run the stack with no terminal UI and print its URL.
-                       Used by the desktop app, or to keep a local server up.
-  runner --server <url>
-                       Execute agent runs this server holds for this machine,
-                       with no terminal UI.
-  login --server <url>
-                       Sign this machine in. Used by the desktop app; the login
-                       is shared with the other commands.
   repos [list]         Repositories the project spans, one per line.
   repos add <path> [--setup <cmd>] [--test <cmd>] [--base-branch <branch>]
                        Add a checkout. A card's workspace then holds a
@@ -123,8 +118,7 @@ Options
                        this on repositories you trust.
   --runner-id <name>   Name this machine reports when claiming work
                        (default: this computer's hostname)
-  --project <name>     Initial board or setup project, or the project a
-                       command acts on. Accepts a name or id.
+  --project <name>     The project a command acts on. Accepts a name or id.
   --setup <cmd>        Shell run once in a fresh sandbox, before any agent
                        starts. Sandboxes carry git and the coding agents
                        and no language runtime, so this is where a
@@ -151,14 +145,11 @@ Environment
   BENTO_URL              Same as --server
 
 Examples
-  bento
-      Everything here: your own database, board, and agents in containers.
+  bento serve --port 4400
+      Everything here: your own database, server, and agents in containers.
 
-  bento --server https://bento.example.com
-      Thin client. Your team's board, and agents run on the server.
-
-  bento --server https://bento.example.com --run-agents local
-      Shared board, but agents run in containers on this machine against
+  bento runner --server https://bento.example.com
+      Agents for that server run in containers on this machine against
       your local checkouts. Your code and agent keys stay here.
 
   bento repos add ../api --project Checkout
@@ -176,7 +167,7 @@ Examples
 
 export function parseCliOptions(argv: string[]): CliOptions {
   // A leading bare word is the subcommand; everything else is flags.
-  let command: Command = "board";
+  let command: Command = "help";
   let args = argv;
   const first = argv[0];
   if (first && !first.startsWith("-")) {
@@ -186,7 +177,6 @@ export function parseCliOptions(argv: string[]): CliOptions {
       first !== "login" &&
       first !== "update" &&
       first !== "uninstall" &&
-      first !== "setup" &&
       first !== "repos" &&
       first !== "pipeline" &&
       first !== "agents" &&
@@ -196,11 +186,11 @@ export function parseCliOptions(argv: string[]): CliOptions {
       first !== "swarm"
     ) {
       throw new Error(
-        `unknown command "${first}". Use setup, serve, runner, login, update, uninstall, repos, pipeline, agents, spend, sessions, or mcp, or no command for the board.`,
+        `unknown command "${first}". Use serve, runner, login, update, uninstall, repos, pipeline, agents, spend, sessions, or mcp.`,
       );
     }
     command = first;
-    // Not offered in the terminal yet. The rest is ignored so cli.tsx can say
+    // Not offered in the terminal. The rest is ignored so cli.tsx can say
     // so rather than fail on a flag.
     args = first === "swarm" ? [] : argv.slice(1);
   }
@@ -303,16 +293,4 @@ export function parseCliOptions(argv: string[]): CliOptions {
     help: values.help ?? false,
     version: values.version ?? false,
   };
-}
-
-export function describeMode(options: CliOptions, sandbox?: string): string {
-  const driver = sandbox ?? options.sandbox;
-  switch (options.mode) {
-    case "local":
-      return `local · agents in ${driver}`;
-    case "runner":
-      return `${options.server} · agents here in ${driver}`;
-    case "client":
-      return `${options.server} · agents on server`;
-  }
 }

@@ -24,8 +24,8 @@ function emit(event: HeadlessEvent, detail = ""): void {
     verify_url: `Open this page to sign in: ${detail}`,
     verify_code: `Enter this code: ${detail}`,
     // Never the token itself: it is in the credentials file.
-    token: "Signed in. The TUI and runner will use this login.",
-    ready: `Ready. The board and API are at ${detail}`,
+    token: "Signed in. The runner and the other commands will use this login.",
+    ready: `Ready. The API is at ${detail}`,
     connected: `Connected to ${detail}. Claiming runs.`,
     sandbox: `Agents run in ${detail}.`,
     stopping: "Stopping. Waiting for the sandboxes to close.",
@@ -36,7 +36,7 @@ function emit(event: HeadlessEvent, detail = ""): void {
   else console.log(spoken[event]);
 }
 
-/** Runs the whole stack with no terminal UI, serving the API over HTTP. */
+/** Runs the whole stack, serving the API over HTTP. */
 export async function runServe(options: CliOptions): Promise<void> {
   try {
     const handle = await startEmbedded(options, (message) => emit("status", message));
@@ -107,7 +107,7 @@ export async function runRepos(options: CliOptions): Promise<void> {
     const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
     const projects = await client.listProjects();
     if (projects.length === 0) {
-      console.error("no projects yet. Run `bento setup` to connect one.");
+      console.error("no projects yet. Create one in the Bento app first.");
       process.exitCode = 1;
       return;
     }
@@ -415,7 +415,7 @@ async function resolveProject(
 ): Promise<{ id: string; name: string } | null> {
   const projects = await client.listProjects();
   if (projects.length === 0) {
-    console.error("no projects yet. Run `bento setup` to connect one.");
+    console.error("no projects yet. Create one in the Bento app first.");
     process.exitCode = 1;
     return null;
   }
@@ -580,7 +580,7 @@ export async function runAgents(options: CliOptions): Promise<void> {
   }
 }
 
-/** Signs this machine in. The TUI and runner share the stored token. */
+/** Signs this machine in. Every command shares the stored token. */
 export async function runLogin(options: CliOptions): Promise<void> {
   if (!options.server) {
     emit("error", "login needs --server <url>");

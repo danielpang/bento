@@ -19,13 +19,13 @@ await mkdir(output, { recursive: true });
 const temporary = await mkdtemp(path.join(tmpdir(), "bento-package-"));
 const directory = path.join(temporary, `bento-${tag}`);
 try {
-  execFileSync("pnpm", ["--filter", "@bento/tui", "deploy", "--prod", directory], {
+  execFileSync("pnpm", ["--filter", "@bento/cli", "deploy", "--prod", directory], {
     cwd: root,
     stdio: "inherit",
   });
   // pnpm 9 leaves the hoisted self-reference pointing at the original checkout.
   // Make that reference relocatable as well as the package's dependencies.
-  const selfLink = path.join(directory, "node_modules/.pnpm/node_modules/@bento/tui");
+  const selfLink = path.join(directory, "node_modules/.pnpm/node_modules/@bento/cli");
   await rm(selfLink, { force: true });
   await mkdir(path.dirname(selfLink), { recursive: true });
   await symlink(path.relative(path.dirname(selfLink), directory), selfLink);

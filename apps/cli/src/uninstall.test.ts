@@ -13,7 +13,7 @@ async function fixture(t: TestContext) {
   const bin = path.join(temporary, "user bin");
   const data = path.join(temporary, "user data");
   await Promise.all([root, bin, data].map((directory) => mkdir(directory)));
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "@bento/tui" }));
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "@bento/cli" }));
   await writeFile(path.join(root, ".bento-install.json"), JSON.stringify({ version: 1, binDir: bin }));
   await writeFile(path.join(root, "bento"), "CLI");
   await symlink(path.join(root, "bento"), path.join(bin, "bento"));
@@ -115,7 +115,7 @@ test("invalid metadata and unrelated package manifests are refused", async (t) =
   const { root } = await fixture(t);
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "another-app" }));
   assert.equal((await uninstall(root, "Y\n")).code, 1);
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "@bento/tui" }));
+  await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "@bento/cli" }));
   await writeFile(path.join(root, ".bento-install.json"), '{"version":1,"binDir":"relative"}');
   assert.equal((await uninstall(root, "Y\n")).code, 1);
   assert.ok((await lstat(root)).isDirectory());

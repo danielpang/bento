@@ -51,3 +51,9 @@ test("swarm is not offered, and whatever follows it is not parsed", () => {
   assert.deepEqual(options.positionals, []);
   assert.doesNotMatch(HELP, /swarm/);
 });
+
+test("a bare bento prints help, and the board's commands are gone", () => {
+  assert.equal(parseCliOptions([]).command, "help");
+  assert.equal(parseCliOptions(["--server", "https://bento.example.com"]).command, "help");
+  assert.throws(() => parseCliOptions(["setup"]), /unknown command "setup"/);
+});

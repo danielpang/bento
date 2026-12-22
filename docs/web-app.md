@@ -1,6 +1,6 @@
 <h1 align="center">Running the web console</h1>
 
-For the terminal client, see [Bento in the terminal](./tui.md).
+For the `bento` command, see the [Bento CLI guide](./cli.md).
 
 Console source: `apps/web`. Development: Vite on port 4401. Production: built assets served by the API server. See README for the minimal setup.
 
@@ -12,7 +12,6 @@ Console source: `apps/web`. Development: Vite on port 4401. Production: built as
 | Postgres       | 5439 | `docker compose up -d postgres` |
 | API server     | 4400 | `pnpm dev`                      |
 | Vite (console) | 4401 | `pnpm dev`                      |
-| TUI            | none | `pnpm dev`                      |
 
 
 `pnpm dev` starts all packages with a `dev` script via turbo. Do not also start a second copy of `@bento/web`.
@@ -166,7 +165,7 @@ Each run first checks, from inside its sandbox, that it can reach Bento's proxy 
 
 Local mode only. Ignored in multi mode.
 
-When enabled, Bento mounts local tool config directories read-only into the sandbox (`BENTO_SHARE_AGENT_AUTH`, console **Agents**, or `bento setup`). Credentials remain readable by the agent process; not a confidentiality boundary.
+When enabled, Bento mounts local tool config directories read-only into the sandbox (`BENTO_SHARE_AGENT_AUTH`, or console **Agents**). Credentials remain readable by the agent process; not a confidentiality boundary.
 
 `local-process` inherits the host environment regardless of this setting.
 
@@ -296,7 +295,7 @@ Updates via SSE: `/api/board/:id/events`.
 
 **Focused review (beta):** Opening a card in Sessions, or from Board's Needs you or Running filters, shows the queue on the left, chat in the center, and the original-width detail drawer on the right. The drawer omits its Chat tab while the center conversation is visible. Below 1280px, chat returns to the drawer, and Sessions opens its Chat tab by default. The conversation and draft are preserved when resizing. Closing the card returns to the current route's board or list. A single board stream updates the list and open card.
 
-**Keyboard (beta):** The web shortcuts follow the TUI: `n` opens a new card, `/` focuses board search, and `:`, `?`, or `Ctrl+P` finds cards and actions. `j` and `k` open the next or previous visible card. Typing in a field does not trigger these shortcuts. Configure groups the agent, pipeline, and repository panels. Card handoffs show recorded changes, automated requirement results, and output from the latest run in the current stage.
+**Keyboard (beta):** `n` opens a new card, `/` focuses board search, and `:`, `?`, or `Ctrl+P` finds cards and actions. `j` and `k` open the next or previous visible card. Typing in a field does not trigger these shortcuts. Configure groups the agent, pipeline, and repository panels. Card handoffs show recorded changes, automated requirement results, and output from the latest run in the current stage.
 
 **Icons:** hashed URLs in `index.html` and `site.webmanifest` (Vite plugin) to invalidate browser favicon cache.
 
@@ -312,4 +311,4 @@ cp .env.example .env
 pnpm install && pnpm dev
 ```
 
-CLI: `pnpm -C apps/tui link --global` (symlink to `dist/cli.js`). TUI development: `pnpm dev:cli`. Watch build: `pnpm watch`.
+CLI: `pnpm -C apps/cli link --global` (symlink to `dist/cli.js`). CLI development: `pnpm dev:cli`. Watch build: `pnpm watch`.
