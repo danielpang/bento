@@ -32,6 +32,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     metal::set_key(t.key);
     metal::set_running(t.running, k.c.bg_base);
     cx.focus_ring(2.0, 2.0, t.focus);
+    cx.help_look(theme::tooltip(&t));
     let mut layer = Vec::new();
     let base = match &s.phase {
         Phase::Booting(message) => boot::starting(message, &t, &k),

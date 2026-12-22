@@ -230,6 +230,12 @@ export async function provisionWorkspace(
           branch,
           { branchChanged: restarted.size > 0 },
         ));
+  const stale = prepared.filter((r) => r.staleBase).map((r) => r.name);
+  if (stale.length > 0) {
+    await input.say(
+      `Could not fetch the latest base branch for ${stale.join(", ")}, so this work starts from the copy on this computer, which may be behind.`,
+    ).catch(() => {});
+  }
 
   /**
    * A worktree's .git names the source repository's .git directory on the

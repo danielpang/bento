@@ -123,6 +123,20 @@ fn with_pull_requests(s: &mut State) {
     s.card.ended = vec![state("https://github.com/acme/bento/pull/412", 412, "open"), state("https://github.com/acme/bento/pull/388", 388, "merged")];
 }
 
+/// The same pull requests while an agent is mid turn, or held open after one.
+fn with_pull_requests_live(s: &mut State, turn: TurnState) {
+    with_pull_requests(s);
+    if let Some(r) = s.card.detail.as_mut().and_then(|d| d.runs.first_mut()) {
+        r.status = bento_client::RunStatus::Running;
+        r.live_session = Some(true);
+    }
+    s.card.turn.on_turn(turn);
+    if let Some(c) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.id == "events") {
+        c.status = crate::model::Status::Running;
+        c.held = turn == TurnState::Waiting;
+    }
+}
+
 fn publishable(s: &mut State, can_publish: Option<bool>) {
     open(
         s,
@@ -181,6 +195,8 @@ pub const SCENES: &[Scene] = &[
         s.card.turn.on_turn(TurnState::Working);
     }),
     ("card/pull-requests", with_pull_requests),
+    ("card/pull-requests-working", |s| with_pull_requests_live(s, TurnState::Working)),
+    ("card/pull-requests-waiting", |s| with_pull_requests_live(s, TurnState::Waiting)),
     ("card/stageless", stageless),
     ("card/stageless-waiting", |s| {
         stageless(s);

@@ -451,10 +451,6 @@ export function FeatureDrawer({
   const checkStateByUrl = new Map(checkStates.map((state) => [state.url, state]));
   const pullRequestStateByUrl = new Map(pullRequestStates.map((state) => [state.url, state.state]));
   const earlierPullRequests = pullRequestHistory.filter((pr) => !pr.current);
-  const failedCheckUrls = new Set(
-    checkStates.filter((s) => s.state === "failed").map((s) => s.url),
-  );
-  const hasFailedChecks = failedCheckUrls.size > 0;
   /**
    * Every card offers Create PR and a row per repository, whatever its stage.
    * Live pull requests are on those rows, so only the branches the card has
@@ -1016,14 +1012,6 @@ export function FeatureDrawer({
         <Tabs.Content value="changes" forceMount hidden={activeDrawerTab !== "changes"} className="feature-pane">
         <section className="section">
           <span className="label">Pull requests</span>
-          {hasFailedChecks && !finished && (
-            <p className="warn">
-              {failedCheckUrls.size === 1
-                ? "CI checks are failing on this card's pull request."
-                : "CI checks are failing on some of this card's pull requests."}{" "}
-              Use Fix CI tests on the row below.
-            </p>
-          )}
           {detailsPending ? (
             <div className="skeleton-stack">
               <Skeleton height={36} />

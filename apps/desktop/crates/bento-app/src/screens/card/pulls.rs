@@ -16,6 +16,9 @@ const NO_BRANCH: &str = "Run an agent on this card first.";
 const NO_GITHUB: &str = "Needs a GitHub connection. Save a GitHub token under Settings, GitHub.";
 const NO_REMOTE: &str = "This repository has no GitHub remote configured.";
 pub const AGENT_WORKING: &str = "An agent is working this card. Publish when it finishes.";
+const FIX_CONFLICTS_WORKING: &str = "The agent is still working. You can fix conflicts when it finishes.";
+const FIX_CI_WORKING: &str = "The agent is still working. You can fix CI when it finishes.";
+const REQUEST_RUNNING: &str = "Another action on this card is still going through. Try again in a moment.";
 
 impl CardState {
     fn finished(&self) -> bool {
@@ -56,13 +59,26 @@ impl CardState {
     }
 }
 
+/// `help` on hover, or why the button cannot be pressed.
+pub fn explained(b: Button, refusal: Option<&str>, help: &str) -> Button {
+    b.disabled(refusal.is_some()).help(refusal.unwrap_or(help))
+}
+
+/// Why a fix run cannot start now; None when it can. An agent held between
+/// turns does not count: the server releases it first.
+fn fix_refusal(s: &State, working: &'static str) -> Option<&'static str> {
+    if s.card.agent_working() {
+        Some(working)
+    } else {
+        s.busy.then_some(REQUEST_RUNNING)
+    }
+}
+
 fn create_pr(s: &State, k: &Kit, refusal: Option<&'static str>, key: String) -> El {
     let name = if s.card.publishing { "Creating…" } else { "Create PR" };
-    let mut b = Button::new(name).variant(ButtonVariant::Neutral).disabled(s.busy || refusal.is_some()).on_press(publish);
-    if let Some(r) = refusal {
-        b = b.help(r);
-    }
-    b.build(k).key(key)
+    let refusal = refusal.or(s.busy.then_some(REQUEST_RUNNING));
+    let b = Button::new(name).variant(ButtonVariant::Neutral).on_press(publish);
+    explained(b, refusal, "Push this branch and open a pull request on GitHub").build(k).key(key)
 }
 
 /// Create PR beside the other card actions, for a card whose Pull requests
@@ -201,7 +217,6 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
         line = line.child(label("No pull request yet", 11.5, 400.0, t.faint));
     }
     line = line.child(spacer());
-    let busy = s.busy || c.run_active();
     // A repository with no pull request offers Create PR on its own row. One
     // with no remote says why it cannot.
     if r.pr.is_none() && r.live {
@@ -211,40 +226,17 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
             line = line.child(create_pr(s, k, c.publish_refusal(), format!("pr-create-{n}")));
         }
     }
-    let working = c.run_active().then_some(());
     if conflicted && !finished {
-        let help = working.map_or("The stage agent rebases the branch onto the latest base branch and resolves the conflicts.", |_| {
-            "An agent is working this card. Fix conflicts when it finishes."
-        });
-        let b = Button::new("Fix conflicts").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(busy).help(help).on_press(|s: &mut State| start(s, true));
-        line = line.child(b.build(k).key(format!("pr-fix-conflicts-{n}")));
+        let b = Button::new("Fix conflicts").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut State| start(s, true));
+        let help = "The stage agent rebases the branch onto the latest base branch and resolves the conflicts.";
+        line = line.child(explained(b, fix_refusal(s, FIX_CONFLICTS_WORKING), help).build(k).key(format!("pr-fix-conflicts-{n}")));
     }
     if ci_failed && !finished {
-        let help = working.map_or("The stage agent fixes the failing CI checks and commits the result.", |_| "An agent is working this card. Fix CI when it finishes.");
-        let b = Button::new("Fix CI").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(busy).help(help).on_press(|s: &mut State| start(s, false));
-        line = line.child(b.build(k).key(format!("pr-fix-ci-{n}")));
+        let b = Button::new("Fix CI").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut State| start(s, false));
+        let help = "The stage agent fixes the failing CI checks and commits the result.";
+        line = line.child(explained(b, fix_refusal(s, FIX_CI_WORKING), help).build(k).key(format!("pr-fix-ci-{n}")));
     }
     line
-}
-
-/// The sentence above the rows when CI fails on a live pull request. A merge
-/// conflict needs none: the row's pill and Fix conflicts say it.
-fn warnings(s: &State, t: &Tokens) -> Vec<El> {
-    let c = &s.card;
-    let Some(d) = c.detail.as_ref() else { return Vec::new() };
-    if c.finished() {
-        return Vec::new();
-    }
-    let failing = d.pull_requests.iter().filter(|pr| {
-        !matches!(CardState::state_of(&c.ended, &pr.url), Some("merged" | "closed"))
-            && CardState::state_of(&c.checks, &pr.url) == Some("failed")
-    }).count();
-    let mut out = Vec::new();
-    if failing > 0 {
-        let which = if failing == 1 { "CI checks are failing on this card's pull request." } else { "CI checks are failing on some of this card's pull requests." };
-        out.push(label(format!("{which} Use Fix CI on the row below."), 12.0, 400.0, t.failed).wrap().key("pr-warn-ci"));
-    }
-    out
 }
 
 pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
@@ -256,11 +248,6 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
         return None;
     }
     let mut p = col().key("pull-requests").w_full().gap(8.0).pb(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
-    if show {
-        for w in warnings(s, t) {
-            p = p.child(w);
-        }
-    }
     let mut n = 0;
     let mut next = || {
         n += 1;
@@ -290,4 +277,22 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
         p = p.child(label(text.clone(), 12.0, 400.0, if *failed { t.failed } else { t.dim }).wrap().selectable(true).key(format!("publish-note-{i}")));
     }
     Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fix_is_refused_only_while_the_agent_is_mid_turn() {
+        let refusal = |name: &str| {
+            let mut s = State::new();
+            let (_, scene) = super::super::SCENES.iter().find(|(n, _)| *n == name).expect("the scene");
+            scene(&mut s);
+            fix_refusal(&s, FIX_CONFLICTS_WORKING)
+        };
+        assert_eq!(refusal("card/pull-requests-working"), Some(FIX_CONFLICTS_WORKING));
+        assert_eq!(refusal("card/pull-requests-waiting"), None, "an agent held between turns lets go first");
+        assert_eq!(refusal("card/pull-requests"), None);
+    }
 }
