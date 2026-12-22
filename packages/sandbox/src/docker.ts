@@ -1,7 +1,7 @@
 import type Docker from "dockerode";
 import { randomUUID } from "node:crypto";
 import { createDockerClient } from "./docker-client.js";
-import { collectExec, execTimeoutMessage, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
+import { collectExec, execTimeoutMessage, writeStdinLine, type ExecChunk, type ExecOptions, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "./driver.js";
 import { DURABLE_DIR, DURABLE_READER, DURABLE_RUNNER, LIVE_DURABLE_FINDER, SANDBOX_NODE, parseDurableRecord } from "./docker-durable.js";
 
 const DEFAULT_IMAGE = "bento-sandbox:dev";
@@ -160,7 +160,8 @@ export class DockerDriver implements SandboxDriver {
       void (async () => {
         try {
           for await (const line of opts.stdin!) {
-            stream.write(line.endsWith("\n") ? line : `${line}\n`);
+            if (stream.destroyed) break;
+            await writeStdinLine(stream, line);
           }
         } catch {
           // The stream died first; the exit chunk tells the story.

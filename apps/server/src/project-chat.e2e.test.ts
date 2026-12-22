@@ -1,14 +1,15 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { serve, type ServerType } from "@hono/node-server";
-import { and, asc, eq } from "drizzle-orm";
-import { agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
-import { LocalProcessDriver, WorktreeManager } from "@bento/sandbox";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { agentProfiles, agentRuns, createDb, createPool, featureMessages, featurePullRequests, features, projectCoordinators, projectSessions, pullRequestUpdates, runArtifacts, runEvents, runMigrations, sandboxes, stages } from "@bento/db";
+import { LocalProcessDriver, WorktreeManager, type SandboxHandle } from "@bento/sandbox";
 import PgBoss from "pg-boss";
 import pg from "pg";
 import { createApp } from "./app.js";
@@ -17,11 +18,13 @@ import { ensureLocalUser, type AppContext } from "./context.js";
 import { loadEnv } from "./env.js";
 import { EventBus } from "./events.js";
 import { mintRunGrant } from "./mcp/grants.js";
-import { THREAD_STARTED_PREFIX, coordinatorFollowUp, memoryVersion, sessionOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
-import { refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
+import { MAX_UNATTENDED_TURNS, THREAD_REPORT_LEAD, THREAD_STARTED_PREFIX, THREAD_UPDATE_MAX, coordinatorFollowUp, memoryVersion, sessionOf, startThread, summaryOwed } from "./orchestrator/project-chat.js";
+import { finishMergedSessions, refreshProjectPullRequests } from "./orchestrator/project-pulls.js";
 import { projectContext, projectContextPrompt } from "./orchestrator/project-context.js";
 import { buildCoordinatorPrompt } from "./orchestrator/project-chat-prompt.js";
 import { registerJobs } from "./orchestrator/run-executor.js";
+import { captureRunPullRequestDescription } from "./orchestrator/pull-request-description.js";
+import { ownershipOf } from "./orchestrator/run-ownership.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
 
@@ -61,7 +64,6 @@ before(async () => {
     BENTO_DATA_DIR: dataDir,
     BENTO_SANDBOX_DRIVER: "local-process",
     BENTO_LIVE_IDLE_SEC: "0",
-    BENTO_BETA_FEATURES: "true",
   } as NodeJS.ProcessEnv);
   const pool = createPool(testUrl);
   const db = createDb(pool);
@@ -110,8 +112,11 @@ async function until<T>(what: string, read: () => Promise<T | null | undefined |
   throw new Error(`timed out waiting for ${what}`);
 }
 
+// The status is written before the run hands over messages that arrived meanwhile. A message sent
+// in between is answered 200 and queued, so a run has ended here only once this process lets it go.
 const runEnded = (id: string) =>
   until(`run ${id} to end`, async () => {
+    if (ownershipOf(ctx).owned.has(id)) return null;
     const [row] = await ctx.db.select({ status: agentRuns.status }).from(agentRuns).where(eq(agentRuns.id, id));
     return row && ["succeeded", "failed", "cancelled"].includes(row.status) ? row.status : null;
   });
@@ -133,6 +138,8 @@ interface ChatView {
   coordinatorAgent: { cli: string; model: string } | null;
   threadAgent: { cli: string; model: string } | null;
   maxThreads: number;
+  files: { id: string; name: string }[];
+  fileMaxBytes: number | null;
   threads: { id: string; title: string; state: string; startedByCoordinator: boolean; sessionId: string | null }[];
 }
 const chat = async (projectId: string) => (await (await app.request(`/api/projects/${projectId}/chat`)).json()) as ChatView;
@@ -177,6 +184,13 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
   assert.ok(threadRun);
   assert.equal(await runEnded(threadRun.id), "succeeded");
+  // The agent gets the brief and the rules, and the thread opens with what the person asked.
+  assert.match(threadRun.prompt, /Do the fake work[\s\S]*handed to you by the project's coordinator/);
+  const opening = await ctx.db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .where(and(eq(runEvents.runId, threadRun.id), eq(runEvents.type, "message"), sql`${runEvents.payload}->>'role' = 'user'`));
+  assert.deepEqual(opening.map((e) => (e.payload as { text: string }).text), ["Please SPAWN_THREAD for the fake work"]);
 
   // Its ending is reported to the coordinator as a message no person wrote, which starts the coordinator again.
   const report = await until("the report", async () => {
@@ -227,15 +241,6 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
     view.threads.map((t) => [t.id, t.title, t.startedByCoordinator, t.sessionId]),
     [[thread.id, "Fake thread", true, firstSession?.id]],
   );
-
-  // The Projects page counts the chats and the project's open threads.
-  const overview = (await (await app.request("/api/project-overview")).json()) as {
-    projects: { id: string; chats: number; latestChat: string | null; threads: { open: number } }[];
-  };
-  const listed = overview.projects.find((p) => p.id === projectId);
-  assert.equal(listed?.chats, 2);
-  assert.equal(listed?.threads.open, 1);
-  assert.ok(listed?.latestChat);
 
   // The coordinator's card is nobody's card: not on the board, not a session.
   const board = (await (await app.request(`/api/features?projectId=${projectId}`)).json()) as { id: string }[];
@@ -354,6 +359,37 @@ test("a project's goal, links and files reach its coordinator's workspace and pr
   });
   await runEnded(next.id);
   await assert.rejects(access(path.join(sandbox.workdir, ".bento-project", "notes_on_limits.txt")));
+});
+
+test("a local server takes a project file of any size as a stream, and it lands intact in the workspace", { timeout: 180_000 }, async () => {
+  const projectId = await project("Big file");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  assert.equal((await chat(projectId)).fileMaxBytes, null);
+
+  const big = randomBytes(8 * 1024 * 1024 + 5);
+  const sha = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  const up = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files?name=${encodeURIComponent("big data.bin")}`, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: big,
+  });
+  assert.equal(up.status, 201, await up.clone().text());
+  const view = (await up.json()) as { files: { name: string; mime: string; sizeBytes: number }[] };
+  assert.deepEqual(view.files.map((f) => [f.name, f.mime, f.sizeBytes]), [["big_data.bin", "application/octet-stream", big.length]]);
+
+  const unnamed = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files`, { method: "POST", body: Buffer.from("x") });
+  assert.equal(unnamed.status, 400);
+  const empty = await fetch(`${serverUrl}/api/projects/${projectId}/chat/files?name=empty.txt`, { method: "POST", body: Buffer.alloc(0) });
+  assert.equal(empty.status, 400);
+  assert.equal((await chat(projectId)).files.length, 1, "a refused upload adds nothing");
+
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Read the file." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await runEnded(first.run.id), "succeeded");
+  const [sandbox] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, first.featureId));
+  assert.ok(sandbox);
+  assert.equal(sha(await readFile(path.join(sandbox.workdir, ".bento-project", "big_data.bin"))), sha(big));
 });
 
 test("the thread limit counts working threads, and the commands reach only threads", { timeout: 120_000 }, async () => {
@@ -502,6 +538,7 @@ test("the coordinator keeps a memory, starts threads on the project's thread age
     toolsReachable: true,
   });
   assert.match(prompt, /The summary that session wrote for you:\nThe person is shipping the API\./);
+  assert.match(prompt, /send you an update while it works.*Pass it on to the person at once/);
 });
 
 test("a coordinator close to its ceiling is asked for a summary, once", { timeout: 120_000 }, async () => {
@@ -562,7 +599,9 @@ test("a thread opens its own pull request, and the project lists what its thread
   const thread = await startThread(ctx, { coordinator: coordinator!, session: session!, callerRun: callerRun!, title: "Ship it", brief: "Do the work." });
   assert.ok(thread.ok);
   await runEnded(thread.run.id);
-  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request/);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request.*description@.*pull-request\.md/);
+  assert.match(await lastPrompt(thread.feature.id), /## How can we test the changes\?/);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/tell_coordinator.*text=YOUR UPDATE/);
 
   const setStatus = (status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, thread.run.id));
   await setStatus("running");
@@ -572,8 +611,50 @@ test("a thread opens its own pull request, and the project lists what its thread
   try {
     // No GitHub connection here: the refusal is in words, and no other command answers a thread.
     assert.match(await call("open_pull_request"), /No pull request was opened: no GitHub connection/);
+    // A description sent with the command waits for the pull request it will open.
+    const described = await fetch(`${serverUrl}/api/project-tools/open_pull_request`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ description: "## What changes does this PR add?\nA search box." }),
+    });
+    assert.match(await described.text(), /No pull request was opened/);
+    const kept = await ctx.db.select().from(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, thread.feature.id));
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.kind, "description");
+    assert.equal(kept[0]!.body, "## What changes does this PR add?\nA search box.");
+    assert.equal(kept[0]!.appliedAt, null);
+    // The same text read back from the workspace as the run ends is not kept twice.
+    const workdir = await mkdtemp(path.join(tmpdir(), "bento-pr-file-"));
+    await writeFile(path.join(workdir, "pull-request.md"), "## What changes does this PR add?\nA search box.\n");
+    const handle = { externalId: "local", provider: "local-process", workdir } as SandboxHandle;
+    assert.equal(await captureRunPullRequestDescription(ctx, { driver: ctx.drivers.default, handle, feature: thread.feature, runId: thread.run.id }), false);
+    await assert.rejects(access(path.join(workdir, "pull-request.md")));
+    await writeFile(path.join(workdir, "pull-request.md"), "## What changes does this PR add?\nA search box, and filters.\n");
+    assert.equal(await captureRunPullRequestDescription(ctx, { driver: ctx.drivers.default, handle, feature: thread.feature, runId: thread.run.id }), true);
+    const amended = await ctx.db.select().from(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, thread.feature.id));
+    assert.equal(amended.length, 1);
+    assert.match(amended[0]!.body, /and filters/);
     assert.match(await call("start_thread"), /Unknown command/);
     assert.match(await call("list_threads"), /Unknown command/);
+
+    // An update the thread pushes mid turn reaches its chat's coordinator at once, as a report.
+    const tell = async (text: string) =>
+      (await fetch(`${serverUrl}/api/project-tools/tell_coordinator`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams({ text }) })).text();
+    assert.match(await tell("  "), /Nothing was sent: the update is empty/);
+    assert.match(await tell("x".repeat(THREAD_UPDATE_MAX + 1)), /at most/);
+    const before = (await sessionOf(ctx.db, first.featureId))!.unattendedTurns;
+    assert.match(await tell("Main is broken by the copy step. Do not tag a release."), /^Sent\./);
+    const pushed = await ctx.db.select().from(featureMessages).where(and(eq(featureMessages.featureId, first.featureId), eq(featureMessages.source, "thread")));
+    const update = pushed.find((m) => m.text.includes("sent an update while it works"));
+    assert.ok(update, "the update is a message on the coordinator's card");
+    assert.ok(update!.text.startsWith(THREAD_REPORT_LEAD));
+    assert.match(update!.text, /Do not tag a release\./);
+    assert.equal(update!.sourceFeatureId, thread.feature.id);
+    assert.equal((await sessionOf(ctx.db, first.featureId))!.unattendedTurns, before + 1);
+    // Past the unattended ceiling it waits for a person, and the thread is told to report it at the end of its turn.
+    await ctx.db.update(projectSessions).set({ unattendedTurns: MAX_UNATTENDED_TURNS }).where(eq(projectSessions.featureId, first.featureId));
+    assert.match(await tell("Another."), /Not sent now/);
+    await ctx.db.update(projectSessions).set({ unattendedTurns: 0 }).where(eq(projectSessions.featureId, first.featureId));
   } finally {
     await setStatus("succeeded");
   }
@@ -603,32 +684,223 @@ test("a thread opens its own pull request, and the project lists what its thread
   await ctx.db.update(featurePullRequests).set({ stateCheckedAt: null }).where(eq(featurePullRequests.featureId, thread.feature.id));
   await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7, 3]));
   assert.equal(await status(), "done", "a thread whose pull requests all merged on GitHub is finished");
+
+  // Merged while its agent was mid turn: the refresh lets it be, and the reap's sweep finishes it once the turn is over.
+  await ctx.db.update(features).set({ status: "running" }).where(eq(features.id, thread.feature.id));
+  await ctx.db.update(featurePullRequests).set({ state: "open", stateCheckedAt: null }).where(eq(featurePullRequests.featureId, thread.feature.id));
+  await setStatus("running");
+  try {
+    ctx.bus.deliverRunTurn(thread.run.id, "working");
+    await refreshProjectPullRequests(ctx, projectId, callerRun!.startedBy!, github([7, 3]));
+    assert.equal(await status(), "running", "an agent mid turn is not cut off");
+    await finishMergedSessions(ctx);
+    assert.equal(await status(), "running");
+    const board = async () => (await app.request(`/api/projects/${projectId}/board/plain`)).text();
+    assert.doesNotMatch(await board(), /^waiting\|/m, "an agent mid turn is working");
+    ctx.bus.deliverRunTurn(thread.run.id, "waiting");
+    assert.match(await board(), new RegExp(`^waiting\\|${thread.feature.id}$`, "m"), "the board says a held agent waits");
+    ctx.bus.deliverRunTurn(thread.run.id, "working");
+  } finally {
+    await setStatus("succeeded");
+  }
+  await finishMergedSessions(ctx);
+  assert.equal(await status(), "done", "a merged thread whose agent is done is finished by the sweep");
+
+  // A message reopens it, and the agent takes the message.
+  const sent = await post(`/api/features/${thread.feature.id}/message`, { text: "One more thing." });
+  assert.equal(sent.status, 201, await sent.clone().text());
+  assert.notEqual(await status(), "done");
+  const [next] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id)).orderBy(desc(agentRuns.queuedAt)).limit(1);
+  assert.notEqual(next!.id, thread.run.id, "the message started a run");
+  await runEnded(next!.id);
 });
 
-test("the commands serve no run in a project whose chat has not started", { timeout: 120_000 }, async () => {
+test("a thread's session is told its commands once, and again only after a run that did not have them", { timeout: 120_000 }, async () => {
+  const projectId = await project("Reminders");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
+  assert.equal(started.status, 201, await started.clone().text());
+  const first = (await started.json()) as { featureId: string; run: { id: string } };
+  await runEnded(first.run.id);
+  const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, projectId));
+  const [callerRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, first.run.id));
+  const thread = await startThread(ctx, { coordinator: coordinator!, session: (await sessionOf(ctx.db, first.featureId))!, callerRun: callerRun!, title: "Remind", brief: "Do the work." });
+  assert.ok(thread.ok);
+  await runEnded(thread.run.id);
+  const [opened] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, thread.run.id));
+  assert.equal(opened!.threadTools, true);
+  assert.ok(opened!.cliSessionId, "the fake agent reports a session to resume");
+
+  const followUp = async (text: string) => {
+    const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id));
+    assert.equal((await post(`/api/features/${thread.feature.id}/message`, { text })).status, 201);
+    const next = await until("the follow-up run", async () => {
+      const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id));
+      return rows.find((r) => !before.some((b) => b.id === r.id));
+    });
+    await runEnded(next.id);
+    const [row] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, next.id));
+    return { run: row!, prompt: await lastPrompt(thread.feature.id) };
+  };
+  const resumed = await followUp("Keep going.");
+  assert.equal(resumed.run.cliSessionId, opened!.cliSessionId);
+  assert.doesNotMatch(resumed.prompt, /BENTO_PROJECT_URL/, "a session that has its commands is not told them again");
+  assert.match(resumed.prompt, /run your open_pull_request command, and again after each later commit/, "but every resumed turn says who publishes");
+  assert.equal(resumed.run.threadTools, true);
+
+  // A run whose agent did not have them (an older run, or one that could not reach Bento) leaves the next one to say them.
+  await ctx.db.update(agentRuns).set({ threadTools: false }).where(eq(agentRuns.id, resumed.run.id));
+  const reminded = await followUp("And more.");
+  assert.match(reminded.prompt, /BENTO_PROJECT_URL\/open_pull_request/);
+  assert.match(reminded.prompt, /BENTO_PROJECT_URL\/tell_coordinator/);
+  assert.equal(reminded.run.threadTools, true);
+});
+
+test("a plain session's run reaches only its own pull request command", { timeout: 120_000 }, async () => {
   const projectId = await project("Tools");
   const call = (token: string, tool = "list_threads") =>
     fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
   assert.equal((await call("bmg_nothing")).status, 404);
   assert.equal((await fetch(`${serverUrl}/api/project-tools/list_threads`, { method: "POST" })).status, 404);
 
-  // A session's run holds no grant the commands accept, even while it runs.
+  // A session's grant opens its own pull request and nothing of a coordinator's.
   const session = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "SPAWN_THREAD from a plain session" });
   assert.equal(session.status, 201, await session.clone().text());
   const { run: sessionRun } = (await session.json()) as { run: { id: string } };
   assert.equal(await runEnded(sessionRun.id), "succeeded");
   const cards = await ctx.db.select({ id: features.id }).from(features).where(eq(features.projectId, projectId));
   assert.equal(cards.length, 1, "a session cannot start a thread");
+  assert.match(await lastPrompt(cards[0]!.id), /BENTO_PROJECT_URL\/open_pull_request/, "a session outside a workstream is given the command");
+
+  await ctx.db.update(agentRuns).set({ status: "running" }).where(eq(agentRuns.id, sessionRun.id));
+  const token = await mintRunGrant(ctx, { runId: sessionRun.id, organizationId: null, actingUserId: null, serverIds: [], ttlMs: 60_000 });
+  for (const tool of ["list_threads", "read_memory", "start_thread", "tell_coordinator"]) {
+    const answer = await call(token, tool);
+    assert.equal(answer.status, 200);
+    assert.match(await answer.text(), /Unknown command\. The command is open_pull_request\./, `${tool} is not a plain session's`);
+  }
+  assert.match(await (await call(token, "open_pull_request")).text(), /No pull request was opened/);
+  await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, sessionRun.id));
 });
 
-test("the chat is hidden without beta features", async () => {
-  const projectId = await project("Hidden");
-  ctx.env.BENTO_BETA_FEATURES = false;
-  try {
-    assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 404);
-    assert.equal((await app.request("/api/project-overview")).status, 404);
-    assert.equal((await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" })).status, 404);
-  } finally {
-    ctx.env.BENTO_BETA_FEATURES = true;
-  }
+test("the chat is open without beta features", async () => {
+  const projectId = await project("Open");
+  assert.ok(!ctx.env.BENTO_BETA_FEATURES);
+  assert.equal((await app.request(`/api/projects/${projectId}/chat`)).status, 200);
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "hi" });
+  assert.equal(started.status, 201, await started.clone().text());
+  await runEnded(((await started.json()) as { run: { id: string } }).run.id);
+});
+
+test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {
+  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string; includeStageNotesInPr: boolean };
+  const first = await read();
+  assert.equal(first.pullRequestTemplate, first.defaultPullRequestTemplate);
+  assert.match(first.pullRequestTemplate, /How can we test the changes\?/);
+
+  const saved = await post("/api/github/settings", { pullRequestTemplate: "## Summary\n\n## Risk\n" }, "PATCH");
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.equal(((await saved.json()) as { pullRequestTemplate: string }).pullRequestTemplate, "## Summary\n\n## Risk");
+  assert.equal((await read()).pullRequestTemplate, "## Summary\n\n## Risk");
+
+  // The stage notes switch alone leaves the template alone.
+  await post("/api/github/settings", { includeStageNotesInPr: true }, "PATCH");
+  const both = await read();
+  assert.equal(both.includeStageNotesInPr, true);
+  assert.equal(both.pullRequestTemplate, "## Summary\n\n## Risk");
+
+  await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
+  assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
+});
+
+test("/agent-<name> starts a thread on that agent in a chat, and hands a session to it", { timeout: 120_000 }, async () => {
+  const projectId = await project("Named agents");
+  await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
+  const opened = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello" });
+  assert.equal(opened.status, 201, await opened.clone().text());
+  const chatStart = (await opened.json()) as { featureId: string; run: { id: string } };
+  await runEnded(chatStart.run.id);
+  const session = await sessionOf(ctx.db, chatStart.featureId);
+
+  const saved = async (name: string, model: string, skill: string) => {
+    const res = await post("/api/profiles", { name, cli: "fake", model, skill });
+    assert.equal(res.status, 201, await res.clone().text());
+    return ((await res.json()) as { id: string }).id;
+  };
+  const reviewer = await saved("Reviewer", "fake-review", "Review closely.");
+  const twin = await saved("Terse reviewer", "fake-review", "Be terse.");
+
+  // In a chat: a thread on the named agent, the chat's own, with the message as its brief.
+  const unknown = await post(`/api/projects/${projectId}/chat/threads`, { session: session!.id, agentProfileId: crypto.randomUUID(), prompt: "Look" });
+  assert.equal(unknown.status, 400);
+  const asked = await post(`/api/projects/${projectId}/chat/threads`, { session: session!.id, agentProfileId: reviewer, prompt: "Review the login change" });
+  assert.equal(asked.status, 201, await asked.clone().text());
+  const thread = (await asked.json()) as { featureId: string; run: { id: string; agentProfileId: string } };
+  assert.equal(thread.run.agentProfileId, reviewer);
+  const [threadCard] = await ctx.db.select().from(features).where(eq(features.id, thread.featureId));
+  assert.equal(threadCard?.projectSessionId, session!.id);
+  assert.match(threadCard!.description, /Review the login change/);
+  await runEnded(thread.run.id);
+  assert.match(await lastPrompt(thread.featureId), /Review closely\./);
+
+  // A new workstream that opens with the command: the chat starts, and the named agent takes the brief as a thread.
+  const bare = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer", agentProfileId: reviewer });
+  assert.equal(bare.status, 400);
+  assert.match(((await bare.json()) as { error: string }).error, /What should Reviewer work on/);
+  const fresh = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-reviewer Investigate the slow login", agentProfileId: reviewer });
+  assert.equal(fresh.status, 201, await fresh.clone().text());
+  const freshStart = (await fresh.json()) as { featureId: string; run: { id: string }; thread: { featureId?: string; error?: string } };
+  assert.ok(freshStart.thread.featureId, freshStart.thread.error);
+  const [freshThread] = await ctx.db.select().from(features).where(eq(features.id, freshStart.thread.featureId!));
+  assert.equal(freshThread?.projectSessionId, (await sessionOf(ctx.db, freshStart.featureId))!.id);
+  assert.match(freshThread!.description, /Investigate the slow login/);
+  const [freshChat] = await ctx.db.select().from(features).where(eq(features.id, freshStart.featureId));
+  assert.equal(freshChat?.title, "Investigate the slow login");
+  const [coordinatorRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, freshStart.run.id));
+  assert.equal(coordinatorRun?.prompt, "/agent-reviewer Investigate the slow login", "the chat shows what the person typed");
+  await runEnded(freshStart.run.id);
+
+  // A thread that cannot start takes the new chat with it, so no coordinator is told of a thread that is not there.
+  const absent = await saved("Absent", "fake-review", "Never runs.");
+  await ctx.db.update(agentProfiles).set({ cli: "codex", model: "gpt-5.5" }).where(eq(agentProfiles.id, absent));
+  const chatsBefore = (await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length;
+  const refused = await post(`/api/projects/${projectId}/chat/start`, { prompt: "/agent-absent Look at the login", agentProfileId: absent });
+  assert.equal(refused.status, 409, await refused.clone().text());
+  assert.equal((await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, projectId))).length, chatsBefore);
+
+  // In a session: the named agent answers from then on.
+  const begun = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt: "Find the login flow" });
+  assert.equal(begun.status, 201, await begun.clone().text());
+  const conversation = (await begun.json()) as { featureId: string; run: { id: string } };
+  await runEnded(conversation.run.id);
+
+  const message = (body: object) => post(`/api/features/${conversation.featureId}/message`, body);
+  assert.equal((await message({ text: "hi", agentProfileId: crypto.randomUUID() })).status, 400);
+
+  // Another model cannot continue the session: a fresh one, with the conversation compacted into it.
+  const moved = await message({ text: "Review what you found", agentProfileId: reviewer });
+  assert.equal(moved.status, 201, await moved.clone().text());
+  const movedRun = ((await moved.json()) as { run: { id: string; agentProfileId: string; cliSessionId: string | null } }).run;
+  assert.equal(movedRun.agentProfileId, reviewer);
+  assert.equal(movedRun.cliSessionId, null);
+  await runEnded(movedRun.id);
+  const movedPrompt = await lastPrompt(conversation.featureId);
+  assert.match(movedPrompt, /Previous conversation on this card, compacted/);
+  assert.match(movedPrompt, /Review closely\./);
+
+  // The same tool and model keep the session, and hear the new agent's instructions.
+  const [after] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, movedRun.id));
+  const kept = await message({ text: "Shorter please", agentProfileId: twin });
+  assert.equal(kept.status, 201, await kept.clone().text());
+  const keptRun = ((await kept.json()) as { run: { id: string; cliSessionId: string | null } }).run;
+  assert.equal(keptRun.cliSessionId, after?.cliSessionId);
+  await runEnded(keptRun.id);
+  assert.match(await lastPrompt(conversation.featureId), /Be terse\./);
+
+  // A later message without a command stays with the agent it was handed to.
+  const next = await message({ text: "And the tests?" });
+  const nextRun = ((await next.json()) as { run: { id: string; agentProfileId: string } }).run;
+  assert.equal(nextRun.agentProfileId, twin);
+  await runEnded(nextRun.id);
 });

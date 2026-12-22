@@ -311,14 +311,25 @@ went wrong still says so in full.
 
 Those lines are marked as steps (`progress: true` on the message
 event; the drivers pass `{ step: true }` to `onProgress`, the executor
-to `saySystem`), and a console draws a run of them as one line that
-changes: `foldProgress` in `@bento/core`, which the web console and
-the TUI both call. Every step is still a row in `run_events`, in
-order, because a restart and the stall reaper read what the last one
-was; do not make the server update a row in place. Only a step
-directly followed by another is folded, so a retry or a warning
-between two steps keeps the step before it on screen. A new routine
-boot line gets the mark; a line someone should keep reading does not.
+to `saySystem`), and a console never shows them as lines. It shows
+one status line in plain words ("Starting…" while the machine comes
+up, "Working…" once the agent is spawned, "Thinking…" once it said its
+first thing: `stepLabel`), only while a step is the latest thing a run
+that is still going said. Once anything else follows, or the run
+ends, the steps are gone. `foldProgress` in `@bento/core` is that rule
+for the web console and the TUI, and `push_event` in the Mac app's
+`model.rs` keeps it as `Entry::Step`. Every step is still a row in
+`run_events`, in order, because a restart and the stall reaper read
+what the last one was; do not make the server update a row in place.
+A new routine boot line gets the mark; a line someone should keep
+reading does not.
+
+A standing note that holds for every run of a card (a tool with no
+remote MCP support, a locked network leaving MCP servers off) is said
+once per conversation: `prepareRunMcp`'s notes go through
+`saidEarlier` in `orchestrator/transcript.ts`, which looks for the
+same line in an earlier run of the card, the swarm task, or the swarm
+planner.
 
 `sandbox ready` says where the wait went: `prepare_ms` (this server
 before a provider is asked, mostly the seed bundles it reads from
@@ -780,7 +791,7 @@ stage change (`followUpSource`). A different agent starts fresh on
 purpose: a reviewer on its own profile was given the stage to look
 with its own eyes. A resumed session that came from another stage
 gets the stage's prompt before the person's words (`carried` in
-`agentRunPrompt`, from `sessionCameFromAnotherStage`), because the
+`agentRunPrompt`, from `sessionCameFromElsewhere`), because the
 session knows the card and not the stage.
 
 The hold is as long as the machine is cheap. `liveIdleSeconds` in
@@ -846,8 +857,9 @@ every run after the first.
 
 ## A project's coordinator is a card of its own kind, and its tools are shell commands
 
-Projects mode (beta) gives a project long conversations (chats) with
-coordinator agents that hand work to threads. Nothing about it is a new
+Projects mode gives every signed in user long conversations in a project
+(chats, which the Mac app calls workstreams) with coordinator agents that
+hand work to threads. Nothing about it is a new
 kind of run. Each chat's coordinator is a session card with
 `features.kind = 'coordinator'`, and its runs are ordinary `role:
 "stage"` runs, so the live session, the hold, resume, steering, Stop
@@ -867,6 +879,12 @@ cards filters it out with `NOT_COORDINATOR` (the board, the plain
 board, Sessions, the MCP endpoint's list and search), and a new list
 has to as well. It is found only through its `project_sessions` row.
 
+A thread's agent is handed its brief, the project's standing
+instructions and the reporting rule, but its transcript opens with what
+the person last wrote in the chat (`personsLatestWords`), or the brief
+when nobody has. That is `agent_runs.shown_prompt`, which the executor
+writes in place of the prompt; a run without it shows its prompt.
+
 The tools are HTTP, not MCP. `prepareRunMcp` attaches nothing on the
 local process driver, which is the Mac app's default, and every
 harness has a shell. So a coordinator's run gets `BENTO_PROJECT_URL`
@@ -884,8 +902,10 @@ can reach the server before the prompt offers the commands
 (`probeModelProxy`, the same address), and a run that cannot is told it
 has none. The
 bearer is the run's grant, so it dies with the run, and the route
-serves only a grant whose run is on a coordinator card, for that
-card's project. Every other caller gets the same 404; a request it
+serves a grant whose run is on a coordinator card, for that card's
+project, and a session's own run for `open_pull_request` on its own
+card (and `tell_coordinator` when a chat started it). Every other
+caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
 `project-chat.e2e.test.ts` serves the app on a socket for it.
@@ -906,6 +926,19 @@ again until one does (`personWroteToCoordinator`), so two agents
 cannot spend a night answering each other. A report is data: the
 prompt says so, and `read_thread` labels a thread's output the same
 way.
+
+A thread that cannot wait for its turn to end pushes the news itself:
+a thread a chat started also gets `tell_coordinator` (`threadUpdate`),
+for what the person or another thread must know now (main is broken,
+hold the release), and the prompt says not to use it for progress.
+It goes to the chat's card at once as a report (`THREAD_REPORT_LEAD`,
+which the Mac app draws as "From your threads"), counts toward
+`MAX_UNATTENDED_TURNS` like any wake, and past that ceiling is refused
+in words so the agent puts it in its end of turn report instead. A
+thread's commands (`threadTools`) are in the prompt that opens its
+session; a resumed session is told them again only when the run it
+resumes did not have them (`agent_runs.thread_tools`), not on every
+message.
 
 The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the
@@ -960,9 +993,10 @@ under its composer. The coordinator does not choose among
 agents: a person once allowed it a list, and it was removed as more
 setting than the choice was worth.
 
-The Mac app's Project page opens on every project the person can see
-(`GET /api/project-overview`, scoped by `visibleProjectFilter`, beta like
-the rest): each one's goal, chats and thread counts, a click from its chat.
+A person calls a chat a workstream: the Mac app's Workstreams page lists
+the open project's chats from the chat route (`sessions`), each with its
+own threads' counts, and a click opens one. It never lists another
+project's, because the project the sidebar picked is the top level.
 
 The consoles act on a thread with the card's own routes (message,
 interrupt, cancel, answer a question, merge), since a thread is a card.
@@ -980,9 +1014,8 @@ project's owner or a team owner or admin may ask (`mayMerge`).
 A thread opens its own pull request, and the project lists them. Bento
 still does the push (`publishCard` in `orchestrator/publish-card.ts`,
 which the Create PR route calls too), so no GitHub credential enters a
-sandbox. A session's run in a project whose chat has started gets the
-same two variables as the coordinator and one command,
-`open_pull_request`, for its own card; the coordinator has it for any
+sandbox. Every session's run gets the same two variables as the
+coordinator and one command, `open_pull_request`, for its own card; the coordinator has it for any
 thread, and `list_pull_requests`. A refusal (no GitHub connection, no
 commits) is words the agent can act on. `feature_pull_requests` keeps
 what GitHub last said (`state`, `checks`, `mergeable`, `title`), and
@@ -991,8 +1024,60 @@ then asks GitHub about the open ones after its transaction commits
 (`refreshProjectPullRequests`, at most every thirty seconds a row) and
 replaces the answer if anything changed. The read is the sync because
 the Mac app's local server receives no webhooks. A session whose pull
-requests all merged on GitHub, with no agent working, is finished by
-that refresh, as a merge from Bento finishes it.
+requests all merged on GitHub is finished by that refresh, as a merge
+from Bento finishes it, and so is one the drawer's
+`/pull-request-status` read finds merged, since a person looking at the
+thread often sees the merge first. An agent held between turns is let
+go first (`finishMergedSession`); one mid turn is not cut off, and the
+`runner.reap` sweep (`finishMergedSessions`) finishes the session once
+its turn is over, because each refresh sees a merge only once. A
+finished session is not closed for good: a message to it reopens it
+and starts the agent on the message, so a thread resolved by its merge
+takes a follow up without a reopen button.
+
+## Nothing is pushed unless someone asked, and a merged branch is never published again
+
+`ensurePullRequest` returns the branch's open pull request or opens one,
+so any push to a branch whose pull request merged opens a second pull
+request for the same commits. Bento once pushed a card's new commits to
+"its pull request" after every turn and at the end of every run. A held
+session's merge released its agent, the run's end pushed, and GitHub,
+with nothing open on the branch, was given a new pull request.
+
+That automatic push is gone. A card's branch reaches GitHub three ways:
+a stage with `createPr` when its run succeeds, a person's Create PR, and
+the agent's own `open_pull_request`, which every session's run is given
+(`threadTools`), in a workstream or not, and which the agent runs again
+after each later commit. Do not add a push that nobody asked for.
+
+All three go through `publishFeatureBranches`, which asks GitHub about
+the branch's recorded pull request first (`mergedPullRequests`, the
+stored state when GitHub cannot be read) and refuses a merged one in
+words (`mergedPullRequestRefusal`). New work after a merge goes on the
+rotated branch the next run cuts (`branchForRun`). A new publish path
+for a card goes through `publishFeatureBranches` so it keeps the rule.
+
+## `/agent-<name>` hands a conversation to a saved agent
+
+In the Mac app's composers, `/agent-<name>` names one of the person's own
+agents (`agent_command.rs`; the name is lowercased, other characters become
+hyphens). In Sessions the message route takes it as `agentProfileId` and
+that agent answers from then on (`switchedFollowUp` in
+`orchestrator/agent-switch.ts`): the CLI session is kept on the same tool when
+the model is the same or the tool resumes onto another model of the same
+provider (`resumesOnModel` in `@bento/core`, mirrored by `resumes_on_model` in
+the Mac app; a chat's coordinator follows the same rule when its model is
+switched), and otherwise the run starts fresh on the compacted conversation,
+which the composer warns about until the person turns the notice off. A held
+agent is released first; one mid turn is refused, never cut off. A chat's
+coordinator keeps its agent: there the message becomes a thread on the named
+agent (`POST /api/projects/:id/chat/threads`, through `startThread` with a
+person as the asker). A new workstream's first message may open with the
+command too: `chat/start` takes `agentProfileId`, starts the thread on the rest
+of the message after its transaction commits, and only then the coordinator's
+turn on the message as typed, so the coordinator is never told of a thread that
+does not exist; a refused thread removes the new chat and answers 409. An agent of another team is refused
+like an unknown one.
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
@@ -1729,6 +1814,21 @@ page links to the console with `?waitlist=swarms`: it is kept in local
 storage, and sign in carries it in the callback address too, so a
 verification link opened in another browser still brings it, and the
 board joins once it knows the person is waitlisted.
+
+## Every desktop window has its own desk, and a handler enters its window first
+
+The desktop app (`apps/desktop`) opens more than one window (File, New Window), and Rune gives
+every window the same `State`. What one window shows (its page, project, selection, composers,
+toasts and page state) is a `Desk`; `State` derefs to the current one, and `State::enter` makes a
+window's desk current. Each window's view enters first (`window_view`), and so does every input
+event (`on_window_event`), key, focus change and menu action (the last focused window's). A
+handler that no input event comes before, such as `on_layout_tx` or `on_mount`, must call
+`s.enter_window(tx)` before it touches a desk, or it writes into whichever window drew last.
+Work started from a window answers there: a clone of the bus is pinned to the window current as
+it is made, `data::drain` enters each message's window, and a closed window's answers are dropped
+unless the whole app waits on them (`Msg::app_wide`). Streams are held per window in `Conn`. What
+is the same in every window (the server, projects, settings, updates, onboarding, backdrop)
+stays on `State` itself. A periodic step for every window goes in `poll`'s `each_window`.
 
 ## Verify against something real before calling it done
 

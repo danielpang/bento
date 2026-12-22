@@ -8,7 +8,7 @@ WORKDIR /app
 RUN corepack enable
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml turbo.json tsconfig.base.json ./
-# pnpm reads patch files even when their package is outside this workspace subset.
+# pnpm refuses to install without the patches package.json names.
 COPY patches ./patches
 COPY packages ./packages
 COPY apps/server ./apps/server

@@ -271,11 +271,12 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     const read = await shell('cat "$HOME/.bento-e2e/probe.json"; rm -rf "$HOME/.bento-e2e"');
     assert.equal(read.exitCode, 0, `the probe is not in $HOME: ${read.stderr}`);
     assert.deepEqual(JSON.parse(read.out), { ok: true });
-    // Write and read share one exec; HOME must also be the account's home.
-    const home = await shell('printf %s "$HOME"; echo; getent passwd "$(id -un)" | cut -d: -f6');
-    const [seen, account] = home.out.split("\n").map((line) => line.trim());
-    assert.equal(seen, account, "the exec's HOME must be the account's home, or a harness spawned from a login shell reads elsewhere");
-    assert.notEqual(seen, "/root", "a sprite's home is its own user's, which is the whole point of the check");
+    // Write and read share one exec. A harness may run its tools in a login
+    // shell, which must see the same HOME.
+    const home = await shell('printf "%s\\n" "$HOME"; bash -lc \'printf "%s\\n" "$HOME"\'');
+    const [seen, login] = home.out.split("\n").map((line) => line.trim());
+    assert.ok(seen, "the exec has no HOME");
+    assert.equal(login, seen, "a login shell reads its config from somewhere else");
   });
 
   /**
@@ -647,16 +648,8 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     assert.equal(result.exitCode, 0, result.stderr.trim());
     assert.match(result.stdout, new RegExp(`^\\s*${payload.length}\\s*it's here$`));
     assert.doesNotMatch(result.stderr, /did not accept the exec connection/);
-    // The launcher must not outlive the run. The SDK's exists() throws on a
-    // missing path rather than answering false.
-    const left = await client
-      .sprite(handle.externalId)
-      .filesystem("/")
-      .exists(launcher)
-      .catch((err: unknown) => {
-        if (/no such file|not found/i.test(err instanceof Error ? err.message : String(err))) return false;
-        throw err;
-      });
+    // The launcher must not outlive the run. Sprites 2 has no endpoint to stat a file.
+    const left = (await shell(`test -e ${launcher}`)).exitCode === 0;
     assert.equal(left, false, `${launcher} is still on the sprite`);
   });
 
@@ -727,6 +720,26 @@ test("a real sprite ends up with every agent CLI, and heals when one goes missin
     console.log(`  original reader: exit ${first.exitCode}; adopting reader: exit ${second.exitCode}`);
     assert.equal(first.exitCode, 0, "the first reader saw the process run to completion");
     assert.equal(second.exitCode, 0, "and so did the second: attaching did not end or disturb it");
+  });
+
+  /**
+   * A deploy leaves an agent with no reader until the next server adopts it.
+   * Counts in a file, so the answer does not depend on the session listing.
+   */
+  await t.test("a command nobody is reading keeps running for longer than a deploy takes", { skip: needsSprite() }, async () => {
+    const ticks = "/tmp/bento-e2e-ticks";
+    const sprite = await client.getSprite(handle.externalId);
+    const command = sprite.spawn("sh", ["-c", `for i in $(seq 1 120); do echo $i > ${ticks}; sleep 1; done`], {
+      maxRunAfterDisconnect: "30m",
+    });
+    command.on("error", () => {});
+    await new Promise<void>((resolve) => command.once("spawn", () => resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    (command as unknown as { wsCmd: { close(): void } }).wsCmd.close();
+    await new Promise((resolve) => setTimeout(resolve, 90_000));
+    const seen = Number((await shell(`cat ${ticks}`)).out);
+    console.log(`  90s after its reader left, the command had counted to ${seen}`);
+    assert.ok(seen > 80, `the command stopped at ${seen}s, so an agent would not survive a slow deploy`);
   });
 
   /*

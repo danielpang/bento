@@ -149,8 +149,6 @@ export const opencodeAdapter: AgentAdapter = {
       // reaches the error tail.
       "--print-logs",
       "--auto",
-      "--dir",
-      input.cwd,
       "-m",
       input.model,
     ];
@@ -171,7 +169,8 @@ export const opencodeAdapter: AgentAdapter = {
     /** Profile arguments are for `opencode run`; `opencode acp` takes none. */
     appliesTo: (input) => !input.extraArgs?.length,
     buildCommand(input: BuildCommandInput): string[] {
-      return ["opencode", "acp", "--print-logs", "--cwd", input.cwd];
+      // No --cwd: opencode 2 refuses it. The driver starts us in the workdir, and session/new names it.
+      return ["opencode", "acp", "--print-logs"];
     },
     connect: (input, how) => opencodeAcpProtocol(input, how),
   },
@@ -247,11 +246,9 @@ export const opencodeAdapter: AgentAdapter = {
         if (!text) return null;
         return { type: "message", role: "assistant", text, raw: parsed };
       }
-      case "reasoning": {
-        const text = parsed.part?.text ?? "";
-        if (!text) return null;
-        return { type: "message", role: "system", text, raw: parsed };
-      }
+      // Not a transcript line: system lines read as Bento speaking, not the agent thinking.
+      case "reasoning":
+        return null;
       case "tool_use": {
         const status = parsed.part?.state?.status;
         return {

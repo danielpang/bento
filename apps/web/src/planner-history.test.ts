@@ -131,6 +131,50 @@ function labeled(container: { querySelectorAll(selector: string): Iterable<{ tex
   return found;
 }
 
+test("only a local send resumes following when scrolled up in swarm output", () => serial(async () => {
+  const dom = installDom();
+  const { createRoot } = await import("react-dom/client");
+  const { act } = await import("react");
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.appendChild(container);
+  const root = createRoot(container as unknown as HTMLElement);
+  let stream: Parameters<BentoClient["streamRun"]>[1] | undefined;
+  const client = { streamRun(_id, handlers) { stream = handlers; return () => {}; } } satisfies Pick<BentoClient, "streamRun">;
+  const render = (sentCount: number) => root.render(createElement(SwarmRunOutput, {
+    client: client as BentoClient, runId: "run-1", agentName: "Worker", sentCount,
+  }));
+  try {
+    await act(async () => { render(0); });
+    const chat = container.querySelector<import("happy-dom").HTMLElement>(".swarm-output-chat")!;
+    Object.defineProperties(chat, { clientHeight: { value: 200 }, scrollHeight: { value: 800, configurable: true } });
+    await act(async () => {
+      chat.scrollTop = 50;
+      chat.dispatchEvent(new dom.window.Event("scroll"));
+      stream?.onEvent?.({ type: "message", role: "user", text: "Message from another viewer" }, 1);
+    });
+    await act(async () => { await dom.window.happyDOM.waitUntilComplete(); });
+    assert.match(container.textContent!, /Message from another viewer/);
+    assert.ok(container.querySelector(".chat-jump"));
+    assert.equal(chat.scrollTop, 50);
+
+    await act(async () => { render(1); });
+    assert.ok(chat.scrollTop >= chat.scrollHeight - chat.clientHeight);
+    assert.equal(container.querySelector(".chat-jump"), null);
+
+    Object.defineProperty(chat, "scrollHeight", { value: 1000 });
+    await act(async () => {
+      stream?.onEvent?.({ type: "message", role: "user", text: "Echo of my message" }, 2);
+    });
+    await act(async () => { await dom.window.happyDOM.waitUntilComplete(); });
+    assert.match(container.textContent!, /Echo of my message/);
+    assert.ok(chat.scrollTop >= chat.scrollHeight - chat.clientHeight);
+  } finally {
+    await act(async () => { root.unmount(); });
+    await dom.window.happyDOM.abort();
+    dom.restore();
+  }
+}));
+
 const runs = [1, 2, 3].map((index) => ({
   id: `run-${index}`,
   queuedAt: `2026-09-04T12:0${index}:00.000Z`,
@@ -239,7 +283,7 @@ test("load earlier prepends one page, and a failed page stays for retry", () => 
     assert.equal(count(html, "earlier line"), 1);
     assert.equal(count(html, "later line"), 1);
     assert.equal(count(html, "Could not load earlier planner output."), 0);
-    assert.equal(container.querySelectorAll("button").length, 0);
+    assert.equal(container.querySelectorAll("button:not(.chat-action)").length, 0, "every page is loaded, so only the messages' own copy buttons are left");
   } finally {
     await act(async () => { root.unmount(); });
     await dom.window.happyDOM.abort();

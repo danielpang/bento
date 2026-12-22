@@ -1,5 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { seedAgentFor } from "../free-models.js";
+import { attachToMessage, messageAttachments } from "../message-attachments.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
@@ -478,6 +480,7 @@ export function swarmRoutes(ctx: AppContext) {
           : await ensureSwarmAgents(db(c, ctx), {
               ownerId: actor(c),
               organizationId: ctx.env.BENTO_MODE === "multi" ? project.organizationId : null,
+              agent: await seedAgentFor(ctx, db(c, ctx), actor(c), project.organizationId),
             });
       const plannerProfileId = body.plannerProfileId ?? defaults?.planner ?? null;
       const workerProfileId = body.workerProfileId ?? defaults?.worker ?? null;
@@ -1398,7 +1401,8 @@ export function swarmRoutes(ctx: AppContext) {
      */
     .post(
       "/:id/messages",
-      zValidator("json", z.object({ text: z.string().trim().min(1).max(20_000), taskId: z.string().uuid().nullish() })),
+      bodyLimit({ maxSize: 12 * 1024 * 1024 }),
+      zValidator("json", z.object({ text: z.string().trim().max(20_000), taskId: z.string().uuid().nullish(), attachments: messageAttachments.optional() })),
       async (c) => {
         const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
         if (!swarm) return c.json({ error: "not found" }, 404);
@@ -1416,17 +1420,37 @@ export function swarmRoutes(ctx: AppContext) {
           if (!task) return c.json({ error: "not found" }, 404);
           workerRunId = task.assignedRunId;
         }
+        let text = body.text;
+        if (!text && !body.attachments?.length) return c.json({ error: "Enter a message or attach a file." }, 400);
+        if (body.attachments?.length) {
+          // The planner works in the swarm's own machine, a worker in its task's.
+          const [sandbox] = await db(c, ctx)
+            .select()
+            .from(sandboxes)
+            .where(
+              and(
+                eq(sandboxes.swarmId, swarm.id),
+                body.taskId ? eq(sandboxes.swarmTaskId, body.taskId) : isNull(sandboxes.swarmTaskId),
+                ne(sandboxes.status, "destroyed"),
+              ),
+            )
+            .orderBy(desc(sandboxes.createdAt))
+            .limit(1);
+          const attached = await attachToMessage(ctx, sandbox, body.attachments, text);
+          if ("error" in attached) return c.json({ error: attached.error }, attached.status);
+          text = attached.text;
+        }
 
         const message = await recordSwarmAnswer(db(c, ctx), {
           swarmId: swarm.id,
           taskId: body.taskId ?? null,
-          text: body.text,
+          text,
           userId: actor(c),
         });
         /* An answer may have cleared an attention pause, which only a tick rolls up. */
         deferAfterCommit(c, () => enqueueSwarmTick(ctx, swarm.id));
         const liveWorker = workerRunId ? ctx.liveInputs.get(workerRunId) : undefined;
-        if (liveWorker && workerRunId && (await liveWorker.deliver(body.text))) {
+        if (liveWorker && workerRunId && (await liveWorker.deliver(text))) {
           const sentAt = new Date();
           await db(c, ctx)
             .update(swarmMessages)

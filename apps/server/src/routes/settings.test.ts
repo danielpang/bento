@@ -85,6 +85,7 @@ test("CLI sharing enables the next run and settings can disable it across a rest
       gitAuthorName: "Test Author",
       gitAuthorEmail: "test@example.com",
       includeStageNotesInPr: true,
+      pullRequestTemplate: null,
     };
     await writeSettings(ctx, original);
     await applyInitialAgentAuthSharing(ctx, undefined);

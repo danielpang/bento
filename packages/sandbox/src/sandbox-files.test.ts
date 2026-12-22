@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { LocalProcessDriver } from "./local-process.js";
-import { sandboxFileExists, writeSandboxFiles } from "./sandbox-files.js";
+import { sandboxFileExists, streamSandboxFile, writeSandboxFiles } from "./sandbox-files.js";
 
 async function workspace() {
   const dir = await mkdtemp(path.join(tmpdir(), "bento-files-"));
@@ -62,4 +62,18 @@ test("a name is only ever a word in the script, and a path or line break is refu
   for (const name of ["../escape", "a/b", "line\nbreak", "", ".."]) {
     await assert.rejects(writeSandboxFiles(driver, handle, dir, [{ name, data: "" }], { overwrite: true }));
   }
+});
+
+test("a streamed file arrives byte for byte across many stdin lines, and replaces one of the same name", async () => {
+  const { dir, driver, handle } = await workspace();
+  const big = randomBytes(3 * 1024 * 1024 + 7);
+  const target = path.join(dir, ".bento-project");
+  async function* chunks(data: Buffer) {
+    for (let at = 0; at < data.length; at += 100_000) yield data.subarray(at, at + 100_000);
+  }
+  await writeSandboxFiles(driver, handle, target, [{ name: "data.bin", data: Buffer.from("old").toString("base64") }], { overwrite: true });
+  const written = await streamSandboxFile(driver, handle, target, "data.bin", chunks(big), { timeoutMs: 60_000 });
+  assert.equal(written, path.join(target, "data.bin"));
+  assert.deepEqual(await readFile(written), big);
+  await assert.rejects(streamSandboxFile(driver, handle, target, "../x", chunks(big), { timeoutMs: 60_000 }), /not a file name/);
 });

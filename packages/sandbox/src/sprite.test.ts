@@ -1228,6 +1228,37 @@ test("Sprite exec explains a connection that closed without an exit", async () =
   assert.match(result.stderr, /connection to the sandbox closed before the command reported an exit/);
 });
 
+test("a finished command Sprites 2 still lists is not a leftover, and Sprites 1's quiet one is", async () => {
+  const attachOn = async (backend: "sprites_1" | "sprites_2", execution?: { provider: "sprite"; id: string }) => {
+    const sprite = {
+      backend,
+      spawn() {
+        const child = fakeChild();
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      },
+      async listSessions() {
+        return [
+          { id: "s-1", command: "claude", workdir: "/w", created: new Date(0), bytesPerSecond: 0, isActive: false, tty: false },
+        ];
+      },
+    };
+    const driver = new SpriteDriver({ token: "token" });
+    stubClient(driver, sprite);
+    const controller = new AbortController();
+    const found = await driver.attach(
+      { externalId: "sprite", provider: "sprite", workdir: "/w" },
+      ["claude"],
+      { signal: controller.signal, ...(execution ? { execution } : {}) },
+    );
+    controller.abort();
+    return found;
+  };
+  assert.equal(await attachOn("sprites_2"), null);
+  assert.ok(await attachOn("sprites_1"));
+  assert.ok(await attachOn("sprites_2", { provider: "sprite", id: "s-1" }), "a named session still answers with its exit");
+});
+
 /**
  * The socket is not the process: a close without an exit finds the surviving
  * session and picks the stream back up.

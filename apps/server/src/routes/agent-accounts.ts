@@ -5,9 +5,10 @@ import { z } from "zod";
 import { agentAccounts, agentAccountLogins } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { TokenBuckets } from "../mcp/rate-limit.js";
-import { actor } from "../middleware/actor.js";
-import { tenantDb } from "../middleware/tenant.js";
+import { actor, activeOrg } from "../middleware/actor.js";
+import { deferAfterCommit, tenantDb } from "../middleware/tenant.js";
 import { accountProvider, AccountLoginError, beginLogin, completeLogin, type LoginState } from "../agent-accounts/oauth.js";
+import { captureProviderConnected } from "../onboarding-analytics.js";
 
 const starts = new TokenBuckets({ capacity: 3, refillPerMs: 1 / 20_000 });
 
@@ -42,23 +43,36 @@ export function agentAccountRoutes(ctx: AppContext) {
       zValidator("json", z.object({ id: z.string().uuid(), code: z.string().max(4096).optional() })), async (c) => {
         const { provider } = c.req.valid("param");
         const body = c.req.valid("json");
-        return tenantDb(c, ctx).transaction(async (tx) => {
+        const connected = await tenantDb(c, ctx).transaction(async (tx) => {
           const [row] = await tx.select().from(agentAccountLogins).where(and(eq(agentAccountLogins.id, body.id),
             eq(agentAccountLogins.userId, actor(c)), eq(agentAccountLogins.provider, provider))).for("update");
-          if (!row || row.expiresAt.getTime() <= Date.now()) return c.json({ error: "Login expired or cancelled. Start again." }, 404);
-          if (row.nextPollAt.getTime() > Date.now()) return c.json({ status: "pending" as const });
+          if (!row || row.expiresAt.getTime() <= Date.now()) return "missing" as const;
+          if (row.nextPollAt.getTime() > Date.now()) return "pending" as const;
           const state = JSON.parse(ctx.secretBox.decrypt(row.ciphertext)) as LoginState;
           const credential = await completeLogin(provider, state, body.code);
           if (!credential) {
             await tx.update(agentAccountLogins).set({ nextPollAt: new Date(Date.now() + state.interval * 1000), ciphertext: ctx.secretBox.encrypt(JSON.stringify(state)) }).where(eq(agentAccountLogins.id, row.id));
-            return c.json({ status: "pending" as const });
+            return "pending" as const;
           }
           // Reconnect gets a new id: an old run cannot spend a new connection.
           await tx.delete(agentAccounts).where(and(eq(agentAccounts.userId, actor(c)), eq(agentAccounts.provider, provider)));
           await tx.insert(agentAccounts).values({ id: row.id, userId: actor(c), provider, ciphertext: ctx.secretBox.encrypt(JSON.stringify(credential)), expiresAt: new Date(credential.expires) });
           await tx.delete(agentAccountLogins).where(eq(agentAccountLogins.id, row.id));
-          return c.json({ status: "connected" as const });
+          return "connected" as const;
         });
+        if (connected === "missing") return c.json({ error: "Login expired or cancelled. Start again." }, 404);
+        if (connected === "pending") return c.json({ status: "pending" as const });
+        const userId = actor(c);
+        const organizationId = activeOrg(c);
+        deferAfterCommit(c, async () => {
+          captureProviderConnected(ctx.analytics, {
+            userId,
+            organizationId,
+            method: "subscription",
+            provider,
+          });
+        });
+        return c.json({ status: "connected" as const });
       })
     .delete("/:provider/login/:id", zValidator("param", z.object({ provider: accountProvider, id: z.string().uuid() })), async (c) => {
       const { provider, id } = c.req.valid("param");

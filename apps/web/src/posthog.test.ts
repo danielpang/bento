@@ -3,9 +3,18 @@ import test from "node:test";
 import {
   BROWSER_PERSISTENCE,
   captureException,
+  captureOnboardingFinishClicked,
+  captureOnboardingIntroShown,
+  captureOnboardingIntroSkipped,
+  captureOnboardingIntroStarted,
+  captureOnboardingSkipClicked,
+  captureOnboardingStepOpened,
+  captureOnboardingStepViewed,
+  captureOnboardingWalkthroughShown,
   identifyUser,
   resetUser,
   sessionIdentityChange,
+  setAnalyticsClientForTests,
   shouldStartErrorTracking,
 } from "./posthog.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
@@ -15,6 +24,71 @@ test("capture and identify are safe before the client starts", () => {
   captureException("a string, not an Error");
   identifyUser("user-1", { email: "a@b.test", name: "A" });
   resetUser();
+});
+
+test("onboarding walkthrough captures are safe before the client starts", () => {
+  captureOnboardingIntroShown();
+  captureOnboardingIntroStarted();
+  captureOnboardingIntroSkipped();
+  captureOnboardingWalkthroughShown("repository");
+  captureOnboardingStepViewed("github");
+  captureOnboardingStepOpened("providers");
+  captureOnboardingFinishClicked("pipeline");
+  captureOnboardingSkipClicked({ source: "intro" });
+  captureOnboardingSkipClicked({ source: "walkthrough", step: "agents" });
+});
+
+test("onboarding walkthrough captures send lowercase event names and step context", () => {
+  const seen: { event: string; properties?: Record<string, unknown> }[] = [];
+  setAnalyticsClientForTests({
+    capture: (event, properties) => {
+      seen.push({ event, properties });
+    },
+    captureException: () => {},
+    identify: () => {},
+    reset: () => {},
+    register: () => {},
+  });
+  try {
+    captureOnboardingIntroShown();
+    captureOnboardingIntroStarted();
+    captureOnboardingStepViewed("github");
+    captureOnboardingStepOpened("github");
+    captureOnboardingFinishClicked("pipeline");
+    captureOnboardingSkipClicked({ source: "walkthrough", step: "repository" });
+    assert.deepEqual(
+      seen.map((row) => row.event),
+      [
+        "onboarding intro shown",
+        "onboarding intro started",
+        "onboarding step viewed",
+        "onboarding step opened",
+        "onboarding finish clicked",
+        "onboarding skip clicked",
+      ],
+    );
+    assert.deepEqual(seen[2]?.properties, { step: "github" });
+    assert.deepEqual(seen[5]?.properties, { source: "walkthrough", step: "repository" });
+  } finally {
+    setAnalyticsClientForTests(null);
+  }
+});
+
+test("a throwing browser analytics client never reaches the caller", () => {
+  setAnalyticsClientForTests({
+    capture: () => {
+      throw new Error("blocked");
+    },
+    captureException: () => {},
+    identify: () => {},
+    reset: () => {},
+    register: () => {},
+  });
+  try {
+    captureOnboardingIntroShown();
+  } finally {
+    setAnalyticsClientForTests(null);
+  }
 });
 
 test("artifact analytics calls are safe before the client starts", async () => {

@@ -27,7 +27,7 @@ Keys are encrypted and **personal by default**, including keys saved through the
 
 ## Personal and shared API keys
 
-Open **Agents → Model provider keys**, select the provider, paste the key, and save. New keys and endpoint settings belong to you. With beta features on, you can also save your own key for a custom provider under **Agents → Custom provider keys** after an owner or admin defines the provider.
+Open **Agents → Model provider keys**, select the provider, paste the key, and save. New keys and endpoint settings belong to you. You can also save your own key for a custom provider under **Agents → Custom provider keys** after an owner or admin defines the provider.
 
 Owners and admins can turn on **Shared organization key** before saving. With the toggle off, the field is labeled **Personal API key**. Enabling the toggle shares that credential with the current team. The toggle selects where the next save goes; it does not move an existing key. To change an existing key's scope, save it in the desired scope and remove the old copy. Members can always manage their own keys, but cannot manage shared keys or anyone else's personal keys. Only share credentials licensed for team use; a subscription key intended for one person must remain personal.
 
@@ -58,7 +58,7 @@ The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own UR
 
 ## Custom model providers
 
-With beta features on (locally, the launcher's **Try beta and experimental features** box; on hosted Bento, allowed by the team in **Settings, Team** and turned on by you in **Settings, Account**), you can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there or in **Agents, Custom provider keys**. In multi mode, owners and admins manage provider definitions. Each user can save a personal key; only owners and admins can save a shared key. An agent model is selected as `provider-id/model-id`.
+You can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there or in **Agents, Custom provider keys**. In multi mode, owners and admins manage provider definitions. Each user can save a personal key; only owners and admins can save a shared key. An agent model is selected as `provider-id/model-id`.
 
 | Protocol | Harnesses |
 | --- | --- |
@@ -215,6 +215,17 @@ Gateway authentication is `AI_GATEWAY_API_KEY`. A custom Chat Completions connec
 `--full-access` disables fx's own permission checks: Bento's sandbox is the boundary. `fx ask --json` prints one object when the process exits (no streamed tool or thinking events). Runs resume by session id (`--resume`). Headless mode accepts no mid-run input. Does not report cost: the JSON carries token counts, not a dollar figure.
 
 MCP servers attach through `~/.fx/mcp.json`, which Bento rewrites before every run. fx refuses a literal Authorization header, so the run grant travels as `BENTO_MCP_GRANT` and the file names that variable.
+
+## Running with no provider: OpenCode Zen's free models
+
+Local Bento with nothing set up (no saved key, no connected subscription, no custom provider, no provider key in the environment it started with, and no shared Claude Code or Codex login) runs its agents on opencode with OpenCode Zen's free models, starting on `opencode/big-pickle`. Zen serves these to the opencode CLI signed out, with no account and no key, so no other harness can stand in. In that state:
+
+- A new project's default agents, and a new swarm's planner and worker, are made on `opencode/big-pickle`.
+- Skipping the desktop app's setup walkthrough moves agents still on Bento's untouched default (Claude Code on its default model) to it. Agents someone chose a tool or model for stay as they are.
+- A new session or chat in the desktop app starts on it.
+- When opencode is not on PATH, Bento downloads a pinned release (the one this was checked against) into `<data dir>/tools/bin`, which it adds to the end of its own PATH.
+
+Hosted Bento never does this: Zen's free allowance is per address, and a hosted server is one address for everybody. Free models rotate every few weeks and may keep prompts to improve the model; add a provider for anything you would not share.
 
 ## Personal account connections
 

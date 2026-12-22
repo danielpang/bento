@@ -1,0 +1,74 @@
+name: Desktop app tests
+
+on:
+  pull_request:
+    paths: &paths
+      - "apps/desktop/**"
+      # The desktop tests compare their model rules with this file.
+      - "packages/core/src/models.ts"
+      - ".github/workflows/desktop-tests.yml"
+  # A run on main fills the build cache that pull requests read.
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        description: Exact commit to test, already resolved by the release workflow
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The runners the release packages on. Each system compiles code the other skips.
+          - runner: macos-15
+            name: Mac
+          - runner: ubuntu-22.04
+            name: Linux
+    env:
+      # Smaller, faster builds. Nobody debugs these binaries.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit }}
+      - name: Install the Rust toolchain
+        working-directory: apps/desktop
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: desktop-tests-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          restore-keys: desktop-tests-${{ runner.os }}-${{ runner.arch }}-
+      - name: Test
+        working-directory: apps/desktop
+        run: cargo test --locked --no-fail-fast
+      # Only main saves, so pull requests do not push each other's caches out.
+      - uses: actions/cache/save@v4
+        if: ${{ github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

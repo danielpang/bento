@@ -4,7 +4,8 @@ import type { Analytics } from "./analytics.js";
  * Sign in and sign up outcomes, reported to PostHog from better-auth's after
  * hook. The OAuth callback also serves the account-link flow (no session, not
  * a sign in). Sign up successes are counted from the user row in auth.ts.
- * Failures carry no user and only a checked error code.
+ * Failures carry no user and only a checked error code; a failed callback
+ * also says which parameters it carried, never their values.
  */
 
 export type AuthFlow = "sign in" | "sign up";
@@ -23,7 +24,17 @@ export interface AuthEvent {
     /** Failures only. */
     status?: number;
     code?: string;
-  };
+  } & Partial<CallbackShape>;
+}
+
+/** What a failed OAuth callback carried, to tell a provider's redirect from a bare hit. */
+export interface CallbackShape {
+  has_code: boolean;
+  has_state: boolean;
+  /** With setup_action, what GitHub adds when it sends someone back from installing the App. */
+  has_installation_id: boolean;
+  setup_action?: string;
+  user_agent?: string;
 }
 
 export function authEventName(event: AuthEvent): string {
@@ -33,6 +44,7 @@ export function authEventName(event: AuthEvent): string {
 export interface AuthHookContext {
   path?: string | undefined;
   params?: Record<string, unknown> | undefined;
+  query?: unknown;
   body?: unknown;
   headers?: Headers | undefined;
   context: {
@@ -73,6 +85,8 @@ const EXPECTED_REFUSALS = new Set([
   "TOKEN_EXPIRED",
   "INVALID_TOKEN",
   "access_denied",
+  // A callback with no state was not started by Bento: a bot, or a redirect begun on the provider's side.
+  "state_not_found",
 ]);
 
 export function describeAuthEvent(ctx: AuthHookContext): AuthEvent | null {
@@ -92,7 +106,8 @@ export function describeAuthEvent(ctx: AuthHookContext): AuthEvent | null {
   if (refusal) {
     // A callback with a session in hand is the account-link flow.
     if (route === "/callback/:id" && holdsSession(ctx)) return null;
-    return { flow, outcome: "failed", properties: { method, route, ...refusal } };
+    const shape = route === "/callback/:id" ? callbackShape(ctx) : {};
+    return { flow, outcome: "failed", properties: { method, route, ...refusal, ...shape } };
   }
 
   // A start, so a provider that never sends anyone back shows up as starts with no outcome.
@@ -152,6 +167,24 @@ function locationOf(headers: unknown): string | null {
 /** Codes are property values and fingerprints, so they are held to better-auth's own alphabet. */
 function safeCode(code: unknown): string {
   return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "other";
+}
+
+const SETUP_ACTIONS = new Set(["install", "update", "request"]);
+
+function callbackShape(ctx: AuthHookContext): CallbackShape {
+  const present = (key: string) => {
+    const value = field(ctx.query, key) ?? field(ctx.body, key);
+    return typeof value === "string" && value.length > 0;
+  };
+  const setupAction = field(ctx.query, "setup_action");
+  const userAgent = ctx.headers?.get("user-agent");
+  return {
+    has_code: present("code"),
+    has_state: present("state"),
+    has_installation_id: present("installation_id"),
+    ...(typeof setupAction === "string" ? { setup_action: SETUP_ACTIONS.has(setupAction) ? setupAction : "other" } : {}),
+    ...(userAgent ? { user_agent: userAgent.slice(0, 200) } : {}),
+  };
 }
 
 function holdsSession(ctx: AuthHookContext): boolean {

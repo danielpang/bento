@@ -888,6 +888,35 @@ test("a message waits for the planner rather than starting a second one", async 
   assert.equal(refused.status, 404);
 });
 
+test("files sent to the planner or a worker land in that agent's own machine", async () => {
+  const swarm = await createSwarm();
+  const file = { name: "spec.pdf", mime: "application/pdf", data: Buffer.from("%PDF").toString("base64") };
+  const empty = await post(`/api/swarms/${swarm.id}/messages`, { text: "" });
+  assert.equal(empty.status, 400);
+  const early = await post(`/api/swarms/${swarm.id}/messages`, { text: "read this", attachments: [file] });
+  assert.equal(early.status, 409, "a planner with no machine yet has nowhere to put the file");
+
+  const [leaf] = await db.insert(swarmTasks).values({ swarmId: swarm.id, title: "leaf" }).returning();
+  const plannerDir = await mkdtemp(path.join(tmpdir(), "swarm-planner-"));
+  const workerDir = await mkdtemp(path.join(tmpdir(), "swarm-worker-"));
+  await db.insert(sandboxes).values([
+    { projectId, swarmId: swarm.id, provider: "docker", externalId: "attach-planner", status: "ready", workdir: plannerDir },
+    { projectId, swarmId: swarm.id, swarmTaskId: leaf!.id, provider: "docker", externalId: "attach-worker", status: "ready", workdir: workerDir },
+  ]);
+
+  const toPlanner = await post(`/api/swarms/${swarm.id}/messages`, { text: "read this", attachments: [file] });
+  assert.equal(toPlanner.status, 201, await toPlanner.clone().text());
+  const plannerText = ((await toPlanner.json()) as { text: string }).text;
+  assert.ok(plannerText.startsWith("read this"));
+  assert.ok(plannerText.includes(plannerDir), "the planner is pointed at its own machine");
+
+  const toWorker = await post(`/api/swarms/${swarm.id}/messages`, { text: "", taskId: leaf!.id, attachments: [file] });
+  assert.equal(toWorker.status, 201, await toWorker.clone().text());
+  const workerText = ((await toWorker.json()) as { text: string }).text;
+  assert.ok(workerText.includes(workerDir), "the worker is pointed at its own machine");
+  assert.ok(!workerText.includes(plannerDir));
+});
+
 test("a swarm with agents working is not deleted out from under them", async () => {
   const swarm = await createSwarm();
   const busy = await app.request(`/api/swarms/${swarm.id}`, { method: "DELETE" });

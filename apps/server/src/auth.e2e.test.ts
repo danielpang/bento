@@ -805,6 +805,45 @@ test("a team's swarm and its planner run carry the team, under RLS", async () =>
   );
 });
 
+test("a hosted server refuses a project file over 5 MB in either form", async () => {
+  const signed = await jsonPost("/api/auth/sign-up/email", { email: "hosted-files@bento.test", password: "correct-horse-battery", name: "Files" });
+  const token = signed.headers.get("set-auth-token")!;
+  const team = (await (await jsonPost("/api/auth/organization/create", { name: "hosted-files", slug: "hosted-files" }, token)).json()) as { id: string };
+  await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
+  await setBetaFeatures(["hosted-files@bento.test"], true);
+  const project = (await (await jsonPost("/api/projects", { name: "Files", localPath: "/tmp" }, token)).json()) as { id: string };
+  const auth = { authorization: `Bearer ${token}` };
+  const url = (name: string) => `/api/projects/${project.id}/chat/files?name=${name}`;
+  const over = Buffer.alloc(5 * 1024 * 1024 + 1, 1);
+
+  const declared = await app.request(url("big.bin"), { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: over });
+  assert.equal(declared.status, 413);
+  assert.match(((await declared.json()) as { error: string }).error, /^A file is at most 5 MB on this server\.$/);
+
+  // No length up front: the stream is cut off as it passes the limit.
+  const streamed = await app.request(url("big.bin"), {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/octet-stream" },
+    body: new ReadableStream({
+      start(controller) {
+        for (let at = 0; at < over.length; at += 1024 * 1024) controller.enqueue(over.subarray(at, at + 1024 * 1024));
+        controller.close();
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  assert.equal(streamed.status, 413);
+
+  const legacy = await jsonPost(`/api/projects/${project.id}/chat/files`, { name: "big.bin", data: over.toString("base64") }, token);
+  assert.equal(legacy.status, 413);
+
+  const ok = await app.request(url("small.txt"), { method: "POST", headers: { ...auth, "content-type": "text/plain" }, body: "fits" });
+  assert.equal(ok.status, 201, await ok.clone().text());
+  const view = (await ok.json()) as { files: { name: string; mime: string; sizeBytes: number }[]; fileMaxBytes: number | null };
+  assert.deepEqual(view.files.map((f) => [f.name, f.mime, f.sizeBytes]), [["small.txt", "text/plain", 4]]);
+  assert.equal(view.fileMaxBytes, 5 * 1024 * 1024);
+});
+
 test("every entity route refuses a foreign tenant", async () => {
   const owner = await jsonPost("/api/auth/sign-up/email", {
     email: "matrix-owner@bento.test",
@@ -988,8 +1027,10 @@ test("every entity route refuses a foreign tenant", async () => {
     ["PATCH", `/api/projects/${project.id}/chat`, { body: JSON.stringify({ maxThreads: 9 }) }],
     ["GET", `/api/projects/${project.id}/chat/pull-requests`],
     ["POST", `/api/projects/${project.id}/chat/files`, { body: JSON.stringify({ name: "injected.txt", mime: "text/plain", data: "aGk=" }) }],
+    ["POST", `/api/projects/${project.id}/chat/files?name=injected.txt`, { body: "hi", headers: { "content-type": "text/plain" } }],
     ["DELETE", `/api/projects/${project.id}/chat/files/00000000-0000-4000-8000-000000000000`],
     ["POST", `/api/projects/${project.id}/chat/start`, { body: JSON.stringify({ cli: "fake", model: "fake-1", prompt: "Injected" }) }],
+    ["POST", `/api/projects/${project.id}/chat/threads`, { body: JSON.stringify({ session: "00000000-0000-4000-8000-000000000000", agentProfileId: "00000000-0000-4000-8000-000000000000", prompt: "Injected" }) }],
     ["GET", `/api/projects/${project.id}/artifacts`],
     ["GET", `/api/projects/${project.id}/usage`],
     ["GET", `/api/projects/${project.id}/completions`],
@@ -1012,6 +1053,8 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/features/${feature.id}/back`],
     ["POST", `/api/features/${feature.id}/move`, { body: JSON.stringify({ stageId: null }) }],
     ["POST", `/api/features/${feature.id}/finish`],
+    ["POST", `/api/features/${feature.id}/archive`],
+    ["POST", `/api/features/${feature.id}/unarchive`],
     ["GET", `/api/features/${feature.id}/gate`],
     ["GET", `/api/features/${feature.id}/changes`],
     ["GET", `/api/features/${feature.id}/artifacts`],
@@ -1023,6 +1066,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["GET", `/api/artifacts/${swarmArtifact!.id}/content`],
     ["GET", `/api/artifacts/${swarmArtifact!.id}/preview`],
     ["POST", `/api/features/${feature.id}/message`, { body: JSON.stringify({ text: "injected" }) }],
+    ["POST", `/api/features/${feature.id}/message`, { body: JSON.stringify({ text: "injected", agentProfileId: "00000000-0000-4000-8000-000000000000" }) }],
     ["POST", `/api/features/${feature.id}/message`, { body: JSON.stringify({ text: "injected", attachments: [{ name: "image.png", mime: "image/png", data: "dGVzdA==" }] }) }],
     ["GET", `/api/features/${feature.id}/conversation`],
     ["POST", "/api/stages", { body: JSON.stringify({ pipelineId: pipeline.id, name: "Injected" }) }],
@@ -1293,7 +1337,6 @@ test("custom providers keep definitions and keys inside their organization", asy
     const [memberUser] = await ctx.db.select({ id: user.id }).from(user).where(eq(user.email, "provider-member@bento.test"));
     await ctx.db.insert(member).values({ id: crypto.randomUUID(), organizationId: firstOrg.id, userId: memberUser!.id, role: "member" });
     await jsonPost("/api/auth/organization/set-active", { organizationId: firstOrg.id }, memberToken);
-    await setBetaFeatures(["provider-a@bento.test", "provider-b@bento.test", "provider-member@bento.test"], true);
     const asUser = (token: string, path: string, init: RequestInit = {}) => app.request(path, {
       ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers ?? {}) },
     });
@@ -3141,6 +3184,147 @@ test("an account that is already set up never sees the walkthrough, unless it as
   assert.equal(await read(), true, "turning it back on in Settings wins over the account being set up");
 });
 
+test("onboarding decisions and setup milestones reach PostHog as the signed-in user", async () => {
+  const recorded = recordingAnalytics();
+  const previous = ctx.analytics;
+  ctx.analytics = recorded.analytics;
+  try {
+    const signup = await jsonPost("/api/auth/sign-up/email", {
+      email: "onboarding-metrics@bento.test",
+      password: "correct-horse-battery",
+      name: "Metrics",
+    });
+    const token = signup.headers.get("set-auth-token")!;
+    const userId = ((await signup.json()) as { user: { id: string } }).user.id;
+    const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    const skip = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: false, outcome: "skipped", source: "intro" }),
+    });
+    assert.equal(skip.status, 200);
+    const skipped = recorded.events.find((event) => event.event === "onboarding skipped");
+    assert.equal(skipped?.userId, userId);
+    assert.equal(skipped?.properties?.source, "intro");
+    assert.equal((skipped?.properties?.$set as { onboarding_status?: string } | undefined)?.onboarding_status, "skipped");
+
+    const reopen = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: true }),
+    });
+    assert.equal(reopen.status, 200);
+    assert.equal(recorded.events.some((event) => event.event === "onboarding reenabled" && event.userId === userId), true);
+
+    const finish = await app.request("/api/account/onboarding", {
+      method: "PATCH",
+      headers: auth,
+      body: JSON.stringify({ walkthrough: false, outcome: "completed", source: "walkthrough" }),
+    });
+    assert.equal(finish.status, 200);
+    const completed = recorded.events.find((event) => event.event === "onboarding completed");
+    assert.equal(completed?.userId, userId);
+    assert.equal(completed?.properties?.source, "walkthrough");
+
+    const team = (await (
+      await jsonPost("/api/auth/organization/create", { name: "Metrics Co", slug: "onboarding-metrics" }, token)
+    ).json()) as { id: string };
+    await jsonPost("/api/auth/organization/set-active", { organizationId: team.id }, token);
+    const project = await jsonPost("/api/projects", { name: "Metrics", localPath: "/tmp" }, token);
+    assert.equal(project.status, 201);
+    const projectId = ((await project.json()) as { id: string }).id;
+    const created = recorded.events.find((event) => event.event === "project created" && event.userId === userId);
+    assert.equal(created?.properties?.project_id, projectId);
+    assert.equal(created?.organizationId, team.id);
+    assert.equal(
+      recorded.events.some((event) => event.event === "repository added" && event.userId === userId),
+      true,
+    );
+
+    const key = await app.request("/api/secrets", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ name: "ANTHROPIC_API_KEY", value: "sk-ant-must-not-leak", scope: "user" }),
+    });
+    assert.equal(key.status, 201);
+    const provider = recorded.events.find((event) => event.event === "provider connected" && event.userId === userId);
+    assert.equal(provider?.properties?.provider, "ANTHROPIC_API_KEY");
+    assert.equal(provider?.properties?.method, "api_key");
+    assert.equal(JSON.stringify(recorded.events).includes("sk-ant-must-not-leak"), false);
+
+    const github = await app.request("/api/secrets", {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ name: "GITHUB_TOKEN", value: "ghp_must_not_leak" }),
+    });
+    assert.equal(github.status, 201);
+    const connected = recorded.events.find((event) => event.event === "github connected" && event.userId === userId);
+    assert.equal(connected?.properties?.method, "token");
+    assert.equal(JSON.stringify(recorded.events).includes("ghp_must_not_leak"), false);
+  } finally {
+    ctx.analytics = previous;
+  }
+});
+
+test("creating or joining a team reports the organization to PostHog", async () => {
+  const recorded = recordingAnalytics();
+  const hooks: AuthHooks = {
+    onOrganizationCreated: ({ userId, organizationId }) =>
+      recorded.analytics.capture({ event: "organization created", userId, organizationId }),
+    onOrganizationJoined: ({ userId, organizationId, role }) =>
+      recorded.analytics.capture({ event: "organization joined", userId, organizationId, properties: { role } }),
+  };
+  const hookedAuth = createAuth(ctx.env, ctx.db, { description: "test", async send() {} }, hooks);
+  assert.ok(hookedAuth);
+  const hookedApp = createApp({ ...ctx, auth: hookedAuth, analytics: recorded.analytics });
+  const post = (path: string, body: unknown, token?: string) =>
+    hookedApp.request(path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+
+  const ownerSignUp = await post("/api/auth/sign-up/email", {
+    email: "org-metrics-owner@bento.test",
+    password: "correct-horse-battery",
+    name: "Owner",
+  });
+  const ownerToken = ownerSignUp.headers.get("set-auth-token")!;
+  const ownerId = ((await ownerSignUp.json()) as { user: { id: string } }).user.id;
+  const org = (await (await post("/api/auth/organization/create", { name: "Hooked Co", slug: "hooked-co" }, ownerToken)).json()) as {
+    id: string;
+  };
+  const created = recorded.events.find((event) => event.event === "organization created");
+  assert.equal(created?.userId, ownerId);
+  assert.equal(created?.organizationId, org.id);
+
+  const memberSignUp = await post("/api/auth/sign-up/email", {
+    email: "org-metrics-member@bento.test",
+    password: "correct-horse-battery",
+    name: "Member",
+  });
+  const memberToken = memberSignUp.headers.get("set-auth-token")!;
+  const memberId = ((await memberSignUp.json()) as { user: { id: string } }).user.id;
+  await post("/api/auth/organization/set-active", { organizationId: org.id }, ownerToken);
+  const invite = (await (
+    await post(
+      "/api/auth/organization/invite-member",
+      { email: "org-metrics-member@bento.test", role: "member", organizationId: org.id },
+      ownerToken,
+    )
+  ).json()) as { id: string };
+  const accepted = await post("/api/auth/organization/accept-invitation", { invitationId: invite.id }, memberToken);
+  assert.equal(accepted.status, 200);
+  const joined = recorded.events.find((event) => event.event === "organization joined");
+  assert.equal(joined?.userId, memberId);
+  assert.equal(joined?.organizationId, org.id);
+  assert.equal(joined?.properties?.role, "member");
+});
+
 test("the board mascots are on for everyone until dismissed", async () => {
   const signup = await jsonPost("/api/auth/sign-up/email", {
     email: "mascots@bento.test",
@@ -3676,9 +3860,37 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.equal(callback.status, 302);
   assert.match(callback.headers.get("location") ?? "", /error=state_mismatch/);
   assert.equal(events[6]?.event, "sign in failed");
-  assert.deepEqual(events[6]?.properties, { method: "github", route: "/callback/:id", status: 302, code: "state_mismatch" });
+  assert.deepEqual(events[6]?.properties, {
+    method: "github",
+    route: "/callback/:id",
+    status: 302,
+    code: "state_mismatch",
+    has_code: true,
+    has_state: true,
+    has_installation_id: false,
+  });
   assert.equal(exceptions.length, 2);
   assert.equal(exceptions[1].properties?.$exception_fingerprint, "sign in failed:github:state_mismatch");
+
+  // A callback with no state was not started here: counted with its shape, never an issue.
+  const bare = await socialApp.request("/api/auth/callback/google?code=abc&installation_id=42&setup_action=install", {
+    headers: { "user-agent": "probe/1.0" },
+  });
+  assert.equal(bare.status, 302);
+  assert.match(bare.headers.get("location") ?? "", /error=state_not_found/);
+  assert.equal(events[7]?.event, "sign in failed");
+  assert.deepEqual(events[7]?.properties, {
+    method: "unknown",
+    route: "/callback/:id",
+    status: 302,
+    code: "state_not_found",
+    has_code: true,
+    has_state: false,
+    has_installation_id: true,
+    setup_action: "install",
+    user_agent: "probe/1.0",
+  });
+  assert.equal(exceptions.length, 2);
 
   // The same refusal while signed in is the account-link flow, which is not a sign in.
   const sessionCookie = right.headers
@@ -3688,12 +3900,12 @@ test("sign in and sign up outcomes reach PostHog through better-auth's own hooks
   assert.ok(sessionCookie, "signing in sets the session cookie");
   const linking = await socialApp.request("/api/auth/callback/github?code=abc&state=nope", { headers: { cookie: sessionCookie } });
   assert.equal(linking.status, 302);
-  assert.equal(events.length, 7, "a refused link is not a failed sign in");
+  assert.equal(events.length, 8, "a refused link is not a failed sign in");
 
   const token = right.headers.get("set-auth-token")!;
   const session = await socialApp.request("/api/auth/get-session", { headers: { authorization: `Bearer ${token}` } });
   assert.equal(session.status, 200);
-  assert.equal(events.length, 7);
+  assert.equal(events.length, 8);
 
   // Nothing that identifies the person rides along on a failure.
   for (const event of events) {

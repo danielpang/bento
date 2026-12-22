@@ -1,10 +1,23 @@
-import { DEFAULT_AGENTS, DEFAULT_STAGES, MODEL_GUIDANCE, SWARM_AGENTS } from "@bento/core";
+import { DEFAULT_AGENTS, DEFAULT_STAGES, MODEL_GUIDANCE, SWARM_AGENTS, type AgentCli } from "@bento/core";
 import { eq } from "drizzle-orm";
 import type { Db } from "./client.js";
 import { agentProfiles, pipelines, stages } from "./schema/index.js";
 
-const SEED_CLI = "claude-code" as const;
-const SEED_MODEL = MODEL_GUIDANCE.find((tool) => tool.cli === SEED_CLI)?.defaultModel ?? "claude-sonnet-5";
+export const SEED_CLI = "claude-code" as const;
+export const SEED_MODEL = MODEL_GUIDANCE.find((tool) => tool.cli === SEED_CLI)?.defaultModel ?? "claude-sonnet-5";
+
+/** The tool and model new default agents get. */
+export interface SeedAgent {
+  cli: AgentCli;
+  model: string;
+}
+
+export interface SeedOwner {
+  ownerId: string;
+  organizationId: string | null;
+  /** Claude Code on its default model when absent. */
+  agent?: SeedAgent | undefined;
+}
 
 /**
  * Seeds the default pipeline with an agent per stage. Agents are matched by
@@ -13,7 +26,7 @@ const SEED_MODEL = MODEL_GUIDANCE.find((tool) => tool.cli === SEED_CLI)?.default
 export async function seedDefaultPipeline(
   db: Db,
   projectId: string,
-  owner?: { ownerId: string; organizationId: string | null },
+  owner?: SeedOwner,
 ): Promise<string> {
   const [pipeline] = await db
     .insert(pipelines)
@@ -43,7 +56,7 @@ export async function seedDefaultPipeline(
 /** Default agents by stage slug, matched on name so none is duplicated. */
 async function ensureDefaultAgents(
   db: Db,
-  owner: { ownerId: string; organizationId: string | null },
+  owner: SeedOwner,
 ): Promise<Map<string, string>> {
   const existing = await db.select().from(agentProfiles).where(eq(agentProfiles.ownerId, owner.ownerId));
   const byName = new Map(existing.map((profile) => [profile.name, profile.id]));
@@ -57,8 +70,8 @@ async function ensureDefaultAgents(
           ownerId: owner.ownerId,
           organizationId: owner.organizationId,
           name: agent.name,
-          cli: SEED_CLI,
-          model: SEED_MODEL,
+          cli: owner.agent?.cli ?? SEED_CLI,
+          model: owner.agent?.model ?? SEED_MODEL,
           skill: agent.skill,
         })),
       )
@@ -77,7 +90,7 @@ async function ensureDefaultAgents(
 /** A swarm's planner and worker agents, by role. Matched on name. */
 export async function ensureSwarmAgents(
   db: Db,
-  owner: { ownerId: string; organizationId: string | null },
+  owner: SeedOwner,
 ): Promise<{ planner: string | null; worker: string | null }> {
   const existing = await db.select().from(agentProfiles).where(eq(agentProfiles.ownerId, owner.ownerId));
   const byName = new Map(existing.map((profile) => [profile.name, profile.id]));
@@ -91,8 +104,8 @@ export async function ensureSwarmAgents(
           ownerId: owner.ownerId,
           organizationId: owner.organizationId,
           name: agent.name,
-          cli: SEED_CLI,
-          model: SEED_MODEL,
+          cli: owner.agent?.cli ?? SEED_CLI,
+          model: owner.agent?.model ?? SEED_MODEL,
           skill: agent.skill,
         })),
       )

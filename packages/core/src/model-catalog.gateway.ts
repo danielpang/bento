@@ -249,6 +249,10 @@ export const GATEWAY_CATALOG: readonly CatalogProvider[] = [
         "name": "Claude Sonnet 5.5"
       },
       {
+        "id": "anthropic/claude-sonnet-5.6",
+        "name": "Claude Sonnet 5.6"
+      },
+      {
         "id": "arcee-ai/trinity-large-thinking",
         "name": "Trinity Large Thinking"
       },

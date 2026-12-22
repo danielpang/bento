@@ -624,6 +624,41 @@
       "when": 1794500000000,
       "tag": "0088_project_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1794600000000,
+      "tag": "0089_feature_archived_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1794700000000,
+      "tag": "0090_run_input_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1794800000000,
+      "tag": "0091_pull_request_template",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1794900000000,
+      "tag": "0092_run_thread_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1795000000000,
+      "tag": "0093_run_shown_prompt",
+      "breakpoints": true
     }
   ]
 }

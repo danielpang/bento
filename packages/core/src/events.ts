@@ -18,6 +18,10 @@ export const agentEvent = z.discriminatedUnion("type", [
      * last.
      */
     progress: z.boolean().optional(),
+    /** Files this line announces, which a console draws in place of the words. */
+    artifacts: z
+      .array(z.object({ id: z.string(), path: z.string(), kind: z.string(), mime: z.string() }))
+      .optional(),
     raw: z.unknown().optional(),
   }),
   z.object({
@@ -45,14 +49,26 @@ export const agentEvent = z.discriminatedUnion("type", [
 export type AgentEvent = z.infer<typeof agentEvent>;
 
 /**
- * Folds a run of progress lines into its latest. Only a line directly
- * followed by another is dropped. Pure, so history and the live stream fold
- * alike.
+ * The boot steps as a person sees them: one status line, only while it is the
+ * latest thing a run that is still going said, and in plain words
+ * (`stepLabel`). Once the agent says anything the steps are gone. Pure, so
+ * history and the live stream fold alike.
  */
-export function foldProgress<T extends AgentEvent>(events: readonly T[]): T[] {
-  const isProgress = (event: T | undefined): boolean =>
-    event !== undefined && event.type === "message" && event.progress === true;
-  return events.filter((event, index) => !(isProgress(event) && isProgress(events[index + 1])));
+export function foldProgress<T extends AgentEvent>(events: readonly T[], running: boolean): T[] {
+  const last = events.length - 1;
+  const out: T[] = [];
+  events.forEach((event, index) => {
+    if (!(event.type === "message" && event.progress === true)) out.push(event);
+    else if (running && index === last) out.push({ ...event, text: stepLabel(event.text) });
+  });
+  return out;
+}
+
+/** A boot step in the words a status line uses: getting ready, then working, then thinking. */
+export function stepLabel(text: string): string {
+  if (text === "Agent started.") return "Thinking…";
+  if (text === "Starting agent.") return "Working…";
+  return "Starting…";
 }
 
 /** A transcript read includes the database's timestamp, not the agent's clock. */

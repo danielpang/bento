@@ -42,7 +42,6 @@ import pg from "pg";
 import { createApp } from "./app.js";
 import { DiskArtifactStore } from "./artifact-store.js";
 import { publishFeatureBranches, resolvePublishBaseSha } from "./orchestrator/publish.js";
-import { pushToOpenPullRequests } from "./orchestrator/pull-request-follow-up.js";
 import { linkGitHubRemotes } from "./orchestrator/repo-remote.js";
 import { SecretBox } from "./secrets.js";
 import { ensureLocalUser, type AppContext } from "./context.js";
@@ -58,7 +57,7 @@ import {
   recoverInterruptedRuns,
 } from "./orchestrator/run-executor.js";
 import { reapSandbox } from "./orchestrator/reap-sandbox.js";
-import { appendRunEvent } from "./orchestrator/transcript.js";
+import { appendRunEvent, saidEarlier } from "./orchestrator/transcript.js";
 import {
   JUDGE_PROMPT_PREFIX,
   advanceFeature,
@@ -510,12 +509,101 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
     new Set([first.featureId, second.featureId]),
   );
 
+  const sessionIds = async (query = "") =>
+    (await json<{ sessions: { featureId: string }[] }>(await app.request(`/api/projects/${project.id}/sessions${query}`))).sessions.map(
+      (s) => s.featureId,
+    );
+  const archived = await app.request(`/api/features/${first.featureId}/archive`, { method: "POST" });
+  assert.equal(archived.status, 200, await archived.clone().text());
+  assert.deepEqual(await sessionIds(), [second.featureId], "an archived session leaves the list");
+  const archivedCount = async () =>
+    (await json<{ archivedCount: number }>(await app.request(`/api/projects/${project.id}/sessions`))).archivedCount;
+  assert.equal(await archivedCount(), 1);
+  assert.deepEqual(await sessionIds("?archived=true"), [first.featureId]);
+  assert.deepEqual(await sessionIds("?archived=true&q=LOGIN%20flow"), [first.featureId], "search is by title, any case");
+  assert.deepEqual(await sessionIds("?archived=true&q=logout"), []);
+  assert.deepEqual(await sessionIds("?archived=true&q=%25"), [], "a wildcard is matched literally");
+  const restored = await app.request(`/api/features/${first.featureId}/unarchive`, { method: "POST" });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(new Set(await sessionIds()), new Set([first.featureId, second.featureId]));
+  assert.deepEqual(await sessionIds("?archived=true"), []);
+  assert.equal(await archivedCount(), 0);
+
   const refused = await app.request(`/api/projects/${project.id}/sessions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ cli: "fake", model: "x", prompt: "   " }),
   });
   assert.equal(refused.status, 400);
+});
+
+test("a project started with a new repository runs an agent in it", { timeout: 90_000 }, async () => {
+  const both = await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Both", localPath: repoDir, newRepository: true }),
+  });
+  assert.equal(both.status, 400, "a chosen repository and a new one are refused together");
+
+  const res = await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Fresh Start", newRepository: true }),
+  });
+  assert.equal(res.status, 201, await res.clone().text());
+  const project = (await res.json()) as { id: string; localPath: string; defaultBranch: string };
+  assert.equal(project.defaultBranch, "main");
+  assert.equal(path.dirname(project.localPath), path.join(ctx.env.BENTO_DATA_DIR, "repositories"));
+  assert.equal(path.basename(project.localPath), "fresh-start");
+  const [repo] = await json<{ localPath: string; repoUrl: string | null }[]>(
+    await app.request(`/api/projects/${project.id}/repositories`),
+  );
+  assert.equal(repo?.localPath, project.localPath);
+  assert.equal(repo?.repoUrl, null);
+  assert.deepEqual(await readdir(project.localPath), [".git"], "the folder starts empty");
+
+  const again = await json<{ localPath: string }>(await app.request("/api/projects", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Fresh Start", newRepository: true }),
+  }));
+  assert.equal(path.basename(again.localPath), "fresh-start-2", "a second project of the same name gets its own folder");
+
+  const started = await app.request(`/api/projects/${project.id}/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cli: "fake", model: "fake-session-1", prompt: "Start a new app here" }),
+  });
+  assert.equal(started.status, 201, await started.clone().text());
+  const { featureId, run: firstRun } = (await started.json()) as { featureId: string; run: { id: string } };
+  assert.equal(await waitForRun(firstRun.id), "succeeded");
+  const [card] = await ctx.db.select().from(features).where(eq(features.id, featureId));
+  const { stdout } = await run("git", ["-C", project.localPath, "rev-list", "--count", `main..${card!.branchName}`]);
+  assert.ok(Number(stdout.trim()) >= 1, "the agent's commit is on the session's branch");
+});
+
+test("files sent with a session's first message reach its workspace and its prompt", { timeout: 90_000 }, async () => {
+  const { project } = await setupProject("Session first message files");
+  const res = await app.request(`/api/projects/${project.id}/sessions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      cli: "fake",
+      model: "fake-session-files",
+      prompt: "What is in this file?",
+      attachments: [{ name: "notes one.txt", mime: "text/plain", data: Buffer.from("attached bytes").toString("base64") }],
+    }),
+  });
+  assert.equal(res.status, 201, await res.clone().text());
+  const { run } = (await res.json()) as { run: { id: string } };
+  assert.equal(await waitForRun(run.id), "succeeded");
+
+  const [row] = await ctx.db.select({ inputFiles: agentRuns.inputFiles, featureId: agentRuns.featureId }).from(agentRuns).where(eq(agentRuns.id, run.id));
+  assert.equal(row?.inputFiles, null, "placed files are no longer waiting");
+  const workspace = ctx.worktrees.workspacePath(row!.featureId!);
+  const inputs = (await readdir(workspace)).filter((name) => name.startsWith(".bento-input-"));
+  assert.equal(inputs.length, 1, "the files are in one folder of the workspace");
+  assert.equal(await readFile(path.join(workspace, inputs[0]!, "1-notes_one.txt"), "utf8"), "attached bytes");
 });
 
 test("GET /api/projects/:id/artifacts aggregates pipeline cards without leaking content", async () => {
@@ -751,6 +839,37 @@ test("a run that auto moved from a sprite to Modal records Modal as its provider
   } finally {
     ctx.drivers = previousDrivers;
   }
+});
+
+/** A standing note, like a tool with no MCP support, is not repeated by every follow-up. */
+test("a system note an earlier run of the card said is not said again", { timeout: 90_000 }, async () => {
+  const { project } = await setupProject("Said once");
+  const feature = await createFeature(project.id, "Note once");
+  const other = await createFeature(project.id, "Another card");
+  for (const id of [feature.id, other.id]) await app.request(`/api/features/${id}/advance`, { method: "POST" });
+  const fake = await fakeProfile("said-once-fake");
+  const start = async (featureId: string) =>
+    json<{ id: string }>(
+      await app.request("/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ featureId, agentProfileId: fake.id, prompt: "hello" }),
+      }),
+    );
+  const note = "pi does not support remote MCP servers yet, so this organization's MCP servers are not attached to this run.";
+  const card = (featureId: string) => ({ featureId, swarmId: null, swarmTaskId: null });
+  const first = await start(feature.id);
+  assert.equal(await waitForRun(first.id), "succeeded");
+  await appendRunEvent(ctx, first.id, { type: "message", role: "system", text: note });
+  const second = await start(feature.id);
+  assert.equal(await waitForRun(second.id), "succeeded");
+  const elsewhere = await start(other.id);
+  assert.equal(await waitForRun(elsewhere.id), "succeeded");
+
+  assert.equal(await saidEarlier(ctx, second.id, card(feature.id), note), true);
+  assert.equal(await saidEarlier(ctx, first.id, card(feature.id), note), false, "a run's own line is not an earlier one");
+  assert.equal(await saidEarlier(ctx, elsewhere.id, card(other.id), note), false, "another card has not heard it");
+  assert.equal(await saidEarlier(ctx, second.id, card(feature.id), "Something else."), false);
 });
 
 /** The pipeline's set still travels, as the set to bake into a Modal image. */
@@ -1084,6 +1203,8 @@ test("a live session hears messages mid-run without a second run", { timeout: 12
   assert.equal(sent.queued, false, "a live session hears the message now");
   assert.equal(sent.live, true);
   assert.equal(sent.delivery, "queue", "the fake declares queue-behind-turn semantics");
+  const parked = await json<{ pending: { text: string }[] }>(await app.request(`/api/features/${feature.id}/conversation`));
+  assert.deepEqual(parked.pending, [], "a message the agent has is not also shown as waiting");
 
   assert.equal(await waitForRun(first.id, 90_000), "succeeded");
   const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
@@ -2392,6 +2513,28 @@ test("a message the agent never confirmed is redelivered to the next run", { tim
   const [after] = await ctx.db.select().from(featureMessages).where(eq(featureMessages.id, message!.id));
   assert.equal(after?.status, "delivered", "the redelivering run's result confirms it");
   assert.equal(after?.runId, resume.id, "and the message records which run answered");
+});
+
+test("a message is shown once from the moment it is sent until its run answers", async () => {
+  const { project, stages: projectStages } = await setupProject("Shown once");
+  const feature = await createFeature(project.id, "Shown once card");
+  const profile = await fakeProfile("shown-once-fake");
+  const stage = projectStages[0]!;
+  const pending = async () =>
+    (await json<{ pending: { text: string }[] }>(await app.request(`/api/features/${feature.id}/conversation`))).pending.map((m) => m.text);
+
+  // A run a message started, still waiting for a slot: nothing has written its prompt yet.
+  const [queued] = await ctx.db
+    .insert(agentRuns)
+    .values({ type: "pipeline", featureId: feature.id, stageId: stage.id, agentProfileId: profile.id, prompt: "fix the footer", status: "queued", executor: "server" })
+    .returning();
+  await ctx.db.insert(featureMessages).values({ featureId: feature.id, text: "fix the footer", status: "delivered", runId: queued!.id, deliveredAt: new Date() });
+  assert.deepEqual(await pending(), ["fix the footer"], "a message whose run has not started is still shown");
+
+  await ctx.db.update(agentRuns).set({ status: "starting" }).where(eq(agentRuns.id, queued!.id));
+  assert.deepEqual(await pending(), ["fix the footer"], "claimed but not yet written");
+  await appendRunEvent(ctx, queued!.id, { type: "message", role: "user", text: "fix the footer" });
+  assert.deepEqual(await pending(), [], "once the run says it, the transcript is the only place it shows");
 });
 
 /** Requeueing a run's own prompt made a failing card spawn runs forever. */
@@ -5794,12 +5937,12 @@ test("a branch the agent pushed itself is published over, because Bento's commit
   assert.equal((await run("git", ["-C", bare, "rev-parse", branch])).stdout.trim(), head);
 });
 
-test("a card that already has a pull request gets each follow-up commit pushed to it, and a card without one gets nothing", { timeout: 90_000 }, async () => {
-  const bare = await mkdtemp(path.join(tmpdir(), "bento-remote-follow-up-"));
+test("a publish updates the card's open pull request, and refuses a branch whose pull request merged", { timeout: 90_000 }, async () => {
+  const bare = await mkdtemp(path.join(tmpdir(), "bento-remote-merged-"));
   await run("git", ["-C", bare, "init", "--bare", "-b", "main"]);
-  const work = await fixtureRepo("publishing-follow-up");
+  const work = await fixtureRepo("publishing-merged");
   await run("git", ["-C", work, "push", bare, "main"]);
-  const branch = "feature/follow-up";
+  const branch = "feature/merged";
   const commit = async (file: string) => {
     await writeFile(path.join(work, file), `${file}\n`);
     await run("git", ["-C", work, "add", "-A"]);
@@ -5808,53 +5951,47 @@ test("a card that already has a pull request gets each follow-up commit pushed t
   await run("git", ["-C", work, "checkout", "-q", "-b", branch]);
   await commit("first.md");
 
-  const { project } = await setupProject("Follow-up push");
-  const feature = await createFeature(project.id, "Follow-up push");
+  const { project } = await setupProject("Merged publish");
+  const feature = await createFeature(project.id, "Merged publish");
+  let merged = false;
+  let opened = 0;
   const github = {
     async pushToken() {
       return "not used by a path remote";
     },
+    async getPullRequest() {
+      return { title: "Merged publish", body: null, state: merged ? "closed" : "open", merged };
+    },
     async ensurePullRequest() {
+      opened += 1;
       return { prNumber: 15, url: "https://github.com/acme/app/pull/15" };
     },
   };
-  const said: string[] = [];
-  const target = {
-    feature: { id: feature.id, title: "Follow-up push", organizationId: null },
-    publisher: github as never,
-    branch,
-    repoRows: [
-      { id: null, name: "app", repoUrl: "https://github.com/acme/app", githubRepoId: null, defaultBranch: "main" },
-    ] as never,
-    prepared: [{ name: "app", localPath: work, worktreePath: work }],
-    handle: { externalId: "host", provider: "local-process", workdir: work },
-    driver: {},
-    say: async (text: string) => {
-      said.push(text);
-    },
-  };
-  const remoteHead = async () => (await run("git", ["-C", bare, "rev-parse", "--verify", "-q", branch]).catch(() => ({ stdout: "" }))).stdout.trim();
+  const publish = () =>
+    publishFeatureBranches(ctx.db, github as never, {
+      featureId: feature.id,
+      featureTitle: "Merged publish",
+      branch,
+      repositories: [{ id: null, name: "app", repoUrl: "https://github.com/acme/app", defaultBranch: "main", worktreePath: work }],
+    }, { remoteUrl: () => bare });
+  const remoteHead = async () => (await run("git", ["-C", bare, "rev-parse", branch])).stdout.trim();
+  const localHead = async () => (await run("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
 
-  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
-  assert.equal(await remoteHead(), "", "nothing is opened for a card without a pull request");
-  assert.deepEqual(said, []);
-
-  const opened = await publishFeatureBranches(ctx.db, github, {
-    featureId: feature.id,
-    featureTitle: "Follow-up push",
-    branch,
-    repositories: [{ id: null, name: "app", repoUrl: "https://github.com/acme/app", defaultBranch: "main", worktreePath: work }],
-  }, { remoteUrl: () => bare });
-  assert.deepEqual(opened.failures, []);
-
+  assert.deepEqual((await publish()).failures, []);
   await commit("second.md");
-  const head = (await run("git", ["-C", work, "rev-parse", "HEAD"])).stdout.trim();
-  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
-  assert.equal(await remoteHead(), head, "the follow-up commit is on the pull request's branch");
-  assert.deepEqual(said, ["Pushed the new commits to pull request #15: https://github.com/acme/app/pull/15"]);
+  const updated = await publish();
+  assert.equal(updated.published[0]?.prNumber, 15, "the same pull request is updated");
+  assert.equal(await remoteHead(), await localHead());
 
-  await pushToOpenPullRequests(ctx, target, { remoteUrl: () => bare });
-  assert.equal(said.length, 1, "nothing new, nothing said");
+  // The pull request merges on GitHub, which Bento's row has not heard.
+  merged = true;
+  const head = await remoteHead();
+  await commit("third.md");
+  const again = await publish();
+  assert.deepEqual(again.published, []);
+  assert.match(again.failures[0]?.reason ?? "", /pull request #15 was already merged/);
+  assert.equal(await remoteHead(), head, "a merged pull request's branch takes no push");
+  assert.equal(opened, 2, "and no second pull request is asked for");
 });
 
 test("publish succeeds when the feature branch forked before main moved forward", { timeout: 90_000 }, async () => {
@@ -7284,6 +7421,28 @@ test("a card keeps every pull request it has opened, and answers only for the li
     const current = await json<{ number: number }[]>(await app.request(`/api/features/${feature.id}/${route}`));
     assert.deepEqual(current.map((pr) => pr.number), [12], "default status reads remain scoped to the current branch");
   }
+});
+
+test("PR status keeps a recorded merge scoped to its repository when PR numbers match", async () => {
+  const { project } = await setupProject("pr-status-repos");
+  const feature = await createFeature(project.id, "Publish to two repositories");
+  const branch = "feature/publish-to-two-repositories";
+  await ctx.db.update(features).set({ branchName: branch }).where(eq(features.id, feature.id));
+  const number = 7;
+  const api = "https://github.com/acme/api";
+  const docs = "https://github.com/acme/docs";
+  const apiPr = `${api}/pull/${number}`;
+  const docsPr = `${docs}/pull/${number}`;
+  await ctx.db.insert(featurePullRequests).values([
+    { featureId: feature.id, branch, number, repoUrl: api, url: apiPr },
+    { featureId: feature.id, branch, number, repoUrl: docs, url: docsPr },
+  ]);
+  const { recordEnded } = await import("./orchestrator/project-pulls.js");
+  await recordEnded(ctx.db, feature.id, [apiPr], "merged");
+  const states = await json<{ url: string; state: string }[]>(await app.request(`/api/features/${feature.id}/pull-request-status`));
+  assert.deepEqual(Object.fromEntries(states.map((pr) => [pr.url, pr.state])), { [apiPr]: "merged", [docsPr]: "unknown" });
+  const rows = await ctx.db.select().from(featurePullRequests).where(eq(featurePullRequests.featureId, feature.id));
+  assert.equal(rows.find((pr) => pr.url === docsPr)?.state, "open");
 });
 
 /** A forwarded Anthropic credential would go to the server OLLAMA_BASE_URL names. */

@@ -13,16 +13,22 @@ import { recordingAnalytics } from "./test-analytics.js";
 function hook(input: {
   path: string;
   params?: Record<string, unknown>;
+  query?: Record<string, string>;
   body?: unknown;
   cookie?: string;
+  userAgent?: string;
   returned?: unknown;
   newSession?: { user: { id: string } } | null;
 }): AuthHookContext {
   return {
     path: input.path,
     params: input.params,
+    query: input.query,
     body: input.body,
-    headers: new Headers(input.cookie ? { cookie: input.cookie } : {}),
+    headers: new Headers({
+      ...(input.cookie ? { cookie: input.cookie } : {}),
+      ...(input.userAgent ? { "user-agent": input.userAgent } : {}),
+    }),
     context: {
       returned: input.returned,
       newSession: input.newSession ?? null,
@@ -133,12 +139,21 @@ test("an OAuth callback that redirected with an error is a sign in failure, unde
   const event = describeAuthEvent(hook({
     path: "/callback/:id",
     params: { id: "github" },
+    query: { code: "abc", state: "xyz" },
     returned: redirected("http://localhost:4400/api/auth/error?error=state_mismatch"),
   }));
   assert.deepEqual(event, {
     flow: "sign in",
     outcome: "failed",
-    properties: { method: "github", route: "/callback/:id", status: 302, code: "state_mismatch" },
+    properties: {
+      method: "github",
+      route: "/callback/:id",
+      status: 302,
+      code: "state_mismatch",
+      has_code: true,
+      has_state: true,
+      has_installation_id: false,
+    },
   });
   const { analytics, exceptions } = recordingAnalytics();
   reportAuthEvent(analytics, event!);
@@ -156,6 +171,48 @@ test("an OAuth callback that redirected with an error is a sign in failure, unde
   reportAuthEvent(declinedReport.analytics, declined!);
   assert.equal(declinedReport.events[0]?.event, "sign in failed");
   assert.equal(declinedReport.exceptions.length, 0);
+});
+
+test("a callback with no state is counted with what it carried, and is not an issue", () => {
+  // Nothing Bento starts lands here without a state: this is a bot, or a redirect begun at the provider.
+  const bare = describeAuthEvent(hook({
+    path: "/callback/:id",
+    params: { id: "not-a-provider" },
+    query: {},
+    userAgent: "python-requests/2.32",
+    returned: redirected("/api/auth/error?error=state_not_found"),
+  }));
+  assert.deepEqual(bare?.properties, {
+    method: "unknown",
+    route: "/callback/:id",
+    status: 302,
+    code: "state_not_found",
+    has_code: false,
+    has_state: false,
+    has_installation_id: false,
+    user_agent: "python-requests/2.32",
+  });
+  const { analytics, events, exceptions } = recordingAnalytics();
+  reportAuthEvent(analytics, bare!);
+  assert.equal(events[0]?.event, "sign in failed");
+  assert.equal(exceptions.length, 0);
+
+  // GitHub's redirect after an install begun on github.com: the values themselves are never recorded.
+  const install = describeAuthEvent(hook({
+    path: "/callback/:id",
+    params: { id: "github" },
+    query: { code: "secret-code", installation_id: "123456", setup_action: "install" },
+    userAgent: "x".repeat(300),
+    returned: redirected("/api/auth/error?error=state_not_found"),
+  }));
+  assert.equal(install?.properties.has_code, true);
+  assert.equal(install?.properties.has_installation_id, true);
+  assert.equal(install?.properties.setup_action, "install");
+  assert.equal(install?.properties.user_agent?.length, 200);
+  assert.equal(JSON.stringify(install).includes("secret-code"), false);
+  assert.equal(JSON.stringify(install).includes("123456"), false);
+  const odd = describeAuthEvent(hook({ path: "/callback/:id", params: { id: "github" }, query: { setup_action: "<script>" }, returned: redirected("/?error=state_not_found") }));
+  assert.equal(odd?.properties.setup_action, "other");
 });
 
 test("the account-link flow shares the callback and is not a sign in", () => {

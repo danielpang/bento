@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BentoClient } from "@bento/api-client";
 import { MISSING_REPOSITORY, ONBOARDING_REENABLE_NOTE, onboardingWarning } from "../onboarding.js";
+import {
+  captureOnboardingIntroShown,
+  captureOnboardingIntroSkipped,
+  captureOnboardingIntroStarted,
+  captureOnboardingSkipClicked,
+} from "../posthog.js";
 import { OnboardingSkipWarning } from "./OnboardingSkipWarning.js";
 import { useToast } from "./Toasts.js";
 
@@ -25,10 +31,16 @@ export function OnboardingIntro({
   const [busy, setBusy] = useState(false);
   const [warning, setWarning] = useState(false);
 
+  useEffect(() => {
+    if (!started) captureOnboardingIntroShown();
+  }, [started]);
+
   async function skip() {
     setBusy(true);
     try {
-      await client.setOnboarding(false);
+      captureOnboardingSkipClicked({ source: "intro" });
+      await client.setOnboarding(false, { outcome: "skipped", source: "intro" });
+      captureOnboardingIntroSkipped();
       toast.note(ONBOARDING_REENABLE_NOTE);
       onSkipped();
     } catch (err) {
@@ -49,7 +61,16 @@ export function OnboardingIntro({
           You decide when it moves forward.
         </p>
         <div className="onboarding-intro-actions">
-          <button type="button" className="btn btn-primary" disabled={busy || started} onClick={onStart} autoFocus>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || started}
+            onClick={() => {
+              captureOnboardingIntroStarted();
+              onStart();
+            }}
+            autoFocus
+          >
             Start onboarding
           </button>
           <button type="button" className="btn onboarding-intro-skip" disabled={busy || started} onClick={() => setWarning(true)}>
@@ -63,6 +84,7 @@ export function OnboardingIntro({
           busy={busy}
           onKeep={() => {
             setWarning(false);
+            captureOnboardingIntroStarted();
             onStart();
           }}
           onSkip={() => void skip()}

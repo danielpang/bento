@@ -115,7 +115,7 @@ export function SwarmNodeDrawer({
    * setter for the working row above the composer, so the activity is per
    * drawer and per leaf.
    */
-  transcript?: ReactNode | ((onActivity: (activity: RunActivity) => void) => ReactNode);
+  transcript?: ReactNode | ((onActivity: (activity: RunActivity) => void, sentCount: number) => ReactNode);
   busy?: boolean;
   actionError?: string;
   /** A done or stopped swarm's tasks change only through a reopen. */
@@ -267,6 +267,8 @@ export function SwarmNodeDrawer({
   // the message waits for the next one.
   const canMessage = !!onMessage && task.nodeType === "leaf" && !["done", "cancelled"].includes(task.status);
 
+  const [sentCount, setSentCount] = useState(0);
+
   async function sendMessage() {
     const text = messageText.trim();
     if (!text || sending || !onMessage) return;
@@ -275,6 +277,7 @@ export function SwarmNodeDrawer({
     try {
       const receipt = await onMessage(task.id, text);
       setMessageText("");
+      setSentCount((count) => count + 1);
       setMessageNote({
         tone: "ok",
         text: receipt.live ? "Sent." : "Queued.",
@@ -640,7 +643,7 @@ export function SwarmNodeDrawer({
                   <details><summary>Technical details</summary><pre>{String(task.flags.landingError)}</pre></details>
                 </div>
               )}
-              {(typeof transcript === "function" ? transcript(setWorkerActivity) : transcript) ??
+              {(typeof transcript === "function" ? transcript(setWorkerActivity, sentCount) : transcript) ??
                 <p className="muted">Worker logs will appear here when this task starts.</p>}
               {reviewNote && (
                 <div className="swarm-review-status" role="status" data-review={node.review ?? "waiting"}>

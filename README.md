@@ -1,27 +1,37 @@
-```
-╭────────────╮                                               
-│ ██████ ███ │   ██████╗ ███████╗███╗   ██╗████████╗ ██████╗ 
-│ ██████ ███ │   ██╔══██╗██╔════╝████╗  ██║╚══██╔══╝██╔═══██╗
-│ ██████ ███ │   ██████╔╝█████╗  ██╔██╗ ██║   ██║   ██║   ██║
-│ ███ ██████ │   ██╔══██╗██╔══╝  ██║╚██╗██║   ██║   ██║   ██║
-│ ███ ██████ │   ██████╔╝███████╗██║ ╚████║   ██║   ╚██████╔╝
-╰────────────╯   ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝    ╚═════╝ 
+<div align="center">
 
-```
+<img src="./assets/readme/icon.png" alt="" width="88" />
 
 # Bento
 
-Orchestrate your coding agents. 
+Orchestrate your coding agents.
+
+[**Download**](https://usebento.ai/download) · [Changelog](https://usebento.ai/changelog)
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./assets/readme/app-light.png" />
+  <img src="./assets/readme/app-dark.png" alt="The Bento desktop app: feature cards moving through pipeline stages, with an agent's conversation open beside the board" width="880" />
+</picture>
+
+</div>
 
 Bento is an application for running AI coding agents across your software development pipeline. Engineers are shipping features faster with coding agents. However, engineers are losing track of all their sessions and the quality of PRs are dropping.
 
 With Bento, You define the stages of your software development process, for example: product investigation, UI/UX design, engineering requirements, implementation, code review, and quality engineering. Each stage gets an agent, model and a skill to define what work needs to be done. Features move across each stage as agents work on them, each feature has its own sandbox.
 
-## Mac application
+## Desktop app
 
-[Download Bento for Mac](https://usebento.ai/download) (Apple Silicon and Intel). The Mac app runs Bento locally or signs in to hosted Bento.
+Bento Desktop is a native app for Mac and Linux that runs Bento locally (`apps/desktop`).
 
-See the [Mac application guide](./apps/desktop/README.md) for packaging and setup.
+| Platform | Download |
+| -------- | -------- |
+| macOS (Apple Silicon and Intel) | [Download for Mac](https://usebento.ai/download) |
+| Linux x64 | [AppImage](https://usebento.ai/download/linux/x64/appimage) · [.deb](https://usebento.ai/download/linux/x64/deb) |
+| Linux ARM64 | [AppImage](https://usebento.ai/download/linux/arm64/appimage) · [.deb](https://usebento.ai/download/linux/arm64/deb) |
+
+Every build is also attached to the [latest release](https://github.com/danielpang/bento/releases/latest). The AppImage updates itself; the .deb points you to the new release when one is out.
+
+See the [desktop app guide](./apps/desktop/scripts/README.md) for packaging and signing, and the [sidecar guide](./apps/desktop/sidecar/README.md) for how it runs the local server.
 
 ## CLI
 
@@ -106,7 +116,7 @@ Turn on "Create a pull request" for a stage and a successful run there pushes th
 | [Pull requests](./docs/pull-requests.md)   | Publishing, what stays out of the diff, connecting GitHub                 |
 | [Swarms](./docs/swarms.md)                 | A planner and workers on one feature tree, the merge queue, publishing    |
 | [Web app setup](./docs/web-app.md)         | Running it for a team, multi mode, troubleshooting, contributing          |
-| [macOS app](./apps/desktop/README.md)      | Electron desktop setup, packaging, and verification                       |
+| [Desktop app](./apps/desktop/scripts/README.md) | Native Mac and Linux app packaging, signing, and updates                |
 
 
 ## Security model

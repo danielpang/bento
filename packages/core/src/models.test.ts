@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_GUIDANCE } from "./credentials.js";
+import { FREE_AGENT_CLI, FREE_AGENT_MODEL, runsOnFreeModels } from "./free-models.js";
 import {
   MODEL_CATALOG,
   checkAgentPairing,
   customModelStringFor,
   customProviderRunError,
+  modelPrice,
   mergeCatalogs,
   modelStringFor,
   supportsCustomProvider,
@@ -30,6 +32,28 @@ test("the generated provider catalog carries usable list prices", () => {
         && model.cost!.output >= 0),
       `${id} carries an invalid list price`,
     );
+  }
+});
+
+test("the catalog offers Claude Opus 5.5 and Sonnet 5.6 on their published routes", () => {
+  for (const [slug, name, cost] of [
+    ["opus-5.5", "Claude Opus 5.5", { input: 4, output: 20 }],
+    ["sonnet-5.6", "Claude Sonnet 5.6", { input: 2, output: 10 }],
+  ] as const) {
+    const direct = `claude-${slug.replace(".", "-")}`;
+    const routed = `anthropic/claude-${slug}`;
+    for (const [cli, providerId, id] of [
+      ["claude-code", "anthropic", direct],
+      ["claude-code", "openrouter", routed],
+      ["fx", "vercel", routed],
+    ] as const) {
+      const provider = providersForCli(cli).find((entry) => entry.id === providerId);
+      assert.equal(provider?.models.find((entry) => entry.id === id)?.name, name);
+      const model = modelStringFor(cli, providerId, id);
+      assert.equal(providerForProfile(cli, model)?.id, providerId);
+      assert.equal(checkAgentPairing(cli, model).status, providerId === "openrouter" ? "routed" : "ok");
+      if (providerId !== "vercel") assert.deepEqual(modelPrice(cli, model), cost);
+    }
   }
 });
 
@@ -520,4 +544,16 @@ test("the latest OpenAI models are listed for Codex", () => {
     assert.ok(openai?.models.some((m) => m.id === id), id);
   }
   assert.ok(providersForCli("claude-code").find((p) => p.id === "anthropic")?.models.some((m) => m.id === "claude-fable-5-2"));
+});
+
+test("OpenCode Zen's free models run on opencode with no key", () => {
+  const pairing = checkAgentPairing(FREE_AGENT_CLI, FREE_AGENT_MODEL);
+  assert.equal(pairing.status, "ok");
+  assert.equal(pairing.provider?.id, "opencode");
+  assert.deepEqual(pairing.provider?.env, []);
+  assert.ok(runsOnFreeModels(FREE_AGENT_CLI, FREE_AGENT_MODEL));
+  assert.equal(modelPrice(FREE_AGENT_CLI, FREE_AGENT_MODEL)?.input, 0);
+  // Zen's ids are opencode's alone; a bare one names no provider elsewhere.
+  assert.equal(checkAgentPairing("claude-code", "big-pickle").status, "unknown");
+  assert.ok(!runsOnFreeModels("pi", FREE_AGENT_MODEL));
 });

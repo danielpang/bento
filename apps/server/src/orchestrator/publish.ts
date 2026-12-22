@@ -222,8 +222,88 @@ export async function recordFeaturePush(
     .where(eq(features.id, featureId));
 }
 
+/**
+ * What a card's pull request says when it opens: the team's template, for a
+ * person to fill in, until an agent's own description replaces it.
+ */
+export function defaultFeaturePullRequestBody(title: string, template: string | null, draft: boolean): string {
+  const lines = [`Opened by Bento for "${title}".`];
+  if (draft) {
+    lines.push(
+      "",
+      "This pull request is a draft because the branch could not be rebased onto the base branch automatically. It may have merge conflicts until the branch is rebased.",
+    );
+  }
+  return template?.trim() ? `${template.trim()}\n\n---\n\n${lines.join("\n")}` : lines.join("\n");
+}
+
 /** A branch pushed again after its pull request closed gets a new one, which is open. */
 const STATE_UNLESS_SAME_NUMBER = sql`case when ${featurePullRequests.number} = excluded.number then ${featurePullRequests.state} else 'open' end`;
+
+/** Why a branch whose pull request merged is not published again. */
+export function mergedPullRequestRefusal(number: number): string {
+  return `pull request #${number} was already merged, so there is nothing to update. The next run on this card starts a new branch from the base, which gets its own pull request; commits made here since the merge stay on this branch and have to be carried over.`;
+}
+
+const MERGED_READ_TIMEOUT_MS = 8000;
+
+/**
+ * The branch's recorded pull requests that merged, as numbers by repository
+ * URL. GitHub is asked, because the stored state is only as fresh as the last
+ * read; an unreadable one falls back to the stored state.
+ */
+async function mergedPullRequests(
+  db: Db,
+  publisher: GitHubPublisher,
+  featureId: string,
+  branch: string,
+): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ repoUrl: featurePullRequests.repoUrl, number: featurePullRequests.number, state: featurePullRequests.state })
+    .from(featurePullRequests)
+    .where(and(eq(featurePullRequests.featureId, featureId), eq(featurePullRequests.branch, branch)));
+  const merged = new Map<string, number>();
+  await Promise.all(
+    rows.map(async (row) => {
+      const parsed = parseRepoUrl(row.repoUrl);
+      let state = row.state;
+      if (parsed) {
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const details = await Promise.race([
+            publisher.getPullRequest({ owner: parsed.owner, repo: parsed.repo, prNumber: row.number }),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("timed out")), MERGED_READ_TIMEOUT_MS);
+            }),
+          ]);
+          state = details.merged ? "merged" : details.state;
+        } catch {
+          // The stored state stands.
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (state !== "merged") return;
+      merged.set(row.repoUrl, row.number);
+      // Recorded, so the sweep that finishes a merged session sees it without a console's read.
+      if (row.state !== "merged") {
+        await db
+          .update(featurePullRequests)
+          .set({ state: "merged", checks: null, mergeable: null, stateCheckedAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(
+              eq(featurePullRequests.featureId, featureId),
+              eq(featurePullRequests.branch, branch),
+              eq(featurePullRequests.repoUrl, row.repoUrl),
+              eq(featurePullRequests.number, row.number),
+            ),
+          )
+          .catch(() => {});
+      }
+    }),
+  );
+  return merged;
+}
 
 export async function publishFeatureBranches(
   db: Db,
@@ -233,6 +313,8 @@ export async function publishFeatureBranches(
     featureTitle: string;
     branch: string;
     repositories: PublishableRepository[];
+    /** The team's description template, shown until an agent's description replaces it. */
+    template?: string | null;
   },
   options: {
     remoteUrl?: (owner: string, repo: string) => string;
@@ -244,17 +326,20 @@ export async function publishFeatureBranches(
     onlyRepositories?: string[];
   } = {},
 ): Promise<PublishOutcome> {
+  const merged = await mergedPullRequests(db, publisher, args.featureId, args.branch);
+  // A merged branch takes no push: GitHub has no open pull request for it,
+  // so ensurePullRequest would open a second one for the same commits.
+  const skipped = new Map(
+    args.repositories.flatMap((repo) => {
+      const number = repo.repoUrl ? merged.get(repo.repoUrl) : undefined;
+      return number === undefined ? [] : [[repo.name, number] as const];
+    }),
+  );
   const result = await publishBranches(publisher, {
     branch: args.branch,
     title: args.featureTitle,
-    body: options.draft
-      ? [
-          `Opened by Bento for "${args.featureTitle}".`,
-          "",
-          "This pull request is a draft because the branch could not be rebased onto the base branch automatically. It may have merge conflicts until the branch is rebased.",
-        ].join("\n")
-      : `Opened by Bento for "${args.featureTitle}".`,
-    repositories: args.repositories,
+    body: defaultFeaturePullRequestBody(args.featureTitle, args.template ?? null, options.draft === true),
+    repositories: args.repositories.filter((repo) => !skipped.has(repo.name)),
     protectedBranchRefusal: (branch) =>
       `the card's branch is named ${branch}, which is a protected branch. Rename the feature branch, then run again.`,
     ...options,
@@ -282,6 +367,12 @@ export async function publishFeatureBranches(
         });
     },
   });
+
+  const only = options.onlyRepositories ? new Set(options.onlyRepositories) : null;
+  for (const [name, number] of skipped) {
+    if (only && !only.has(name)) continue;
+    result.failures.push({ name, reason: mergedPullRequestRefusal(number) });
+  }
 
   // The feature's own pr_number mirrors the first repository's.
   const first = result.published[0];

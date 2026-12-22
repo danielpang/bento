@@ -285,6 +285,26 @@ export interface ExecOptions {
 }
 
 /**
+ * Writes one stdin line and waits for the pipe to drain, so a large stream
+ * is never buffered whole in this process. Resolves on close as well, when
+ * the reader is gone and the exit chunk says why.
+ */
+export async function writeStdinLine(stream: NodeJS.WritableStream & { once(event: string, listener: () => void): unknown; off?(event: string, listener: () => void): unknown }, line: string): Promise<void> {
+  if (stream.write(line.endsWith("\n") ? line : `${line}\n`)) return;
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      stream.off?.("drain", done);
+      stream.off?.("close", done);
+      stream.off?.("error", done);
+      resolve();
+    };
+    stream.once("drain", done);
+    stream.once("close", done);
+    stream.once("error", done);
+  });
+}
+
+/**
  * The executor writes lines and the driver consumes them as
  * ExecOptions.stdin. One writer, one reader.
  */

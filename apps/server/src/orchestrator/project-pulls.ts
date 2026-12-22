@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { agentRuns, featurePullRequests, features, projects, repositories, type Db } from "@bento/db";
 import { parseRepoUrl, type GitHubClient, type GitHubPublisher } from "@bento/github";
 import type { AppContext } from "../context.js";
@@ -6,7 +6,7 @@ import { pullRequestStateOf } from "../feature-prs.js";
 import { githubConnectionFor } from "../github.js";
 import { cardBranch } from "./branch-rotation.js";
 import { finishFeature } from "./gate-evaluator.js";
-import { releaseHeldRuns } from "./held-run.js";
+import { afterRelease, releaseHeldRuns } from "./held-run.js";
 import { NOT_COORDINATOR, isCoordinatorCard } from "./project-chat.js";
 import { isSessionCard } from "./session-card.js";
 import { ACTIVE_RUN_STATUSES } from "./start-run.js";
@@ -161,16 +161,45 @@ export async function refreshProjectPullRequests(
   return changed;
 }
 
-/** Records what a merge from Bento did, so the list need not wait for a refresh. */
-export async function recordMerged(db: Db, featureId: string, numbers: number[]): Promise<void> {
-  if (numbers.length === 0) return;
+/** PR numbers are local to a repository. Match the full URL. */
+export async function recordEnded(db: Db, featureId: string, urls: string[], state: "merged" | "closed"): Promise<void> {
+  if (urls.length === 0) return;
   await db
     .update(featurePullRequests)
-    .set({ state: "merged", checks: null, mergeable: null, stateCheckedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(featurePullRequests.featureId, featureId), inArray(featurePullRequests.number, numbers)));
+    .set({ state, checks: null, mergeable: null, stateCheckedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(featurePullRequests.featureId, featureId), inArray(featurePullRequests.url, urls), ne(featurePullRequests.state, state), ne(featurePullRequests.state, "merged")));
 }
 
-async function finishMergedSession(ctx: AppContext, featureId: string, by: string): Promise<void> {
+/**
+ * Finishes every unfinished session whose recorded pull requests all merged.
+ * The refresh finishes one only as it sees the merge, which a session whose
+ * agent was mid turn then let pass.
+ */
+export async function finishMergedSessions(ctx: AppContext): Promise<void> {
+  const rows = await ctx.db
+    .selectDistinct({ id: features.id })
+    .from(features)
+    .innerJoin(featurePullRequests, eq(featurePullRequests.featureId, features.id))
+    .where(
+      and(
+        eq(features.standalone, true),
+        isNull(features.currentStageId),
+        NOT_COORDINATOR,
+        notInArray(features.status, ["done", "cancelled"]),
+        eq(featurePullRequests.state, "merged"),
+      ),
+    );
+  for (const row of rows) {
+    try {
+      await finishMergedSession(ctx, row.id);
+    } catch (err) {
+      console.warn(`could not finish merged session ${row.id}:`, err);
+    }
+  }
+}
+
+/** A session whose pull requests all merged, with no agent working, is finished. */
+export async function finishMergedSession(ctx: AppContext, featureId: string, by?: string): Promise<void> {
   const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);
   if (!feature || feature.status === "done" || feature.status === "cancelled" || !isSessionCard(feature) || isCoordinatorCard(feature)) return;
   const live = await ctx.db
@@ -186,6 +215,14 @@ async function finishMergedSession(ctx: AppContext, featureId: string, by: strin
     .from(agentRuns)
     .where(and(eq(agentRuns.featureId, featureId), inArray(agentRuns.status, [...ACTIVE_RUN_STATUSES])))
     .limit(1);
-  if (active && (await releaseHeldRuns(ctx, featureId)) !== "idle") return;
+  if (active) {
+    const agent = await releaseHeldRuns(ctx, featureId);
+    // Mid turn: the reap's sweep asks again once the turn is over.
+    if (agent === "working") return;
+    if (agent === "releasing") {
+      afterRelease(ctx, featureId, () => finishMergedSession(ctx, featureId, by));
+      return;
+    }
+  }
   await finishFeature(ctx, featureId, by);
 }

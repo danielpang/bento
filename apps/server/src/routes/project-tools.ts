@@ -16,10 +16,12 @@ import {
   listThreads,
   sendToCard,
   startThread,
+  threadUpdate,
   type ThreadSummary,
 } from "../orchestrator/project-chat.js";
 import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
 import { publishCard } from "../orchestrator/publish-card.js";
+import { recordPullRequestDescription } from "../orchestrator/pull-request-description.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { appendRunEvent } from "../orchestrator/transcript.js";
@@ -31,8 +33,9 @@ import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
  * the local process driver attaches no MCP servers, and every harness has a
  * shell. Authenticated by the run's grant token, outside the actor and tenant
  * middleware, so the run's own card decides everything: a run on a
- * coordinator card is served for that card's project, and a thread's run only
- * to open its own pull request. Every refusal
+ * coordinator card is served for that card's project, and a session's run only
+ * to open or update its own pull request and, when a chat started it, to tell
+ * that chat's coordinator something now. Every refusal
  * of the caller is the same 404; a refusal of the request is 200 with words
  * the agent can act on.
  */
@@ -52,10 +55,14 @@ type Session = typeof projectSessions.$inferSelect;
 export function projectToolRoutes(ctx: AppContext) {
   const notFound = (c: Context) => c.text("not found\n", 404);
 
-  /** A coordinator's run, with its chat, or a thread's: a session in a project whose chat has started. */
+  /** A coordinator's run, with its chat, or a session's own run, which has neither. */
   async function caller(
     c: Context,
-  ): Promise<{ run: Run; feature: Feature; coordinator: Coordinator; session: Session | null; grantId: string; thread: boolean } | null> {
+  ): Promise<
+    | { run: Run; feature: Feature; coordinator: Coordinator; session: Session; grantId: string }
+    | { run: Run; feature: Feature; coordinator: null; session: null; grantId: string }
+    | null
+  > {
     const auth = c.req.header("authorization") ?? "";
     if (!auth.startsWith("Bearer ")) return null;
     const grant = await resolveGrant(ctx, auth.slice("Bearer ".length).trim());
@@ -68,14 +75,15 @@ export function projectToolRoutes(ctx: AppContext) {
       .limit(1);
     if (!row) return null;
     const thread = !isCoordinatorCard(row.feature);
-    if (thread && (row.feature.kind !== "card" || !isSessionCard(row.feature) || row.run.role !== "stage")) return null;
+    if (thread) {
+      if (row.feature.kind !== "card" || !isSessionCard(row.feature) || row.run.role !== "stage") return null;
+      return { run: row.run, feature: row.feature, coordinator: null, session: null, grantId: grant.id };
+    }
     const [coordinator] = await ctx.db.select().from(projectCoordinators).where(eq(projectCoordinators.projectId, row.feature.projectId)).limit(1);
     if (!coordinator) return null;
-    const [session] = thread
-      ? await ctx.db.select().from(projectSessions).where(eq(projectSessions.projectId, row.feature.projectId)).limit(1)
-      : await ctx.db.select().from(projectSessions).where(eq(projectSessions.featureId, row.feature.id)).limit(1);
+    const [session] = await ctx.db.select().from(projectSessions).where(eq(projectSessions.featureId, row.feature.id)).limit(1);
     if (!session) return null;
-    return { run: row.run, feature: row.feature, coordinator, session: thread ? null : session, grantId: grant.id, thread };
+    return { run: row.run, feature: row.feature, coordinator, session, grantId: grant.id };
   }
 
   /** Publishes a session's branch and says what happened in words an agent can act on. */
@@ -94,7 +102,7 @@ export function projectToolRoutes(ctx: AppContext) {
         : "No pull request was opened: that thread's branch has no commits beyond the base branch.";
     }
     if (result.published.length > 0) {
-      lines.push(own ? "Bento pushes your later commits to it each time you finish a turn." : "The person sees it in the project's pull requests.");
+      lines.push(own ? "Later commits are not pushed for you: run this again after you commit more work." : "The person sees it in the project's pull requests.");
     }
     return lines.join("\n");
   }
@@ -131,7 +139,13 @@ export function projectToolRoutes(ctx: AppContext) {
     const { coordinator, run, session } = who;
 
     if (!session) {
-      if (c.req.param("tool") !== "open_pull_request") return say("Unknown command. The command is open_pull_request.");
+      const tool = c.req.param("tool");
+      if (tool === "tell_coordinator" && who.feature.projectSessionId) return say(await threadUpdate(ctx, who.feature, arg("text"), run.startedBy));
+      if (tool !== "open_pull_request") {
+        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request and tell_coordinator." : "Unknown command. The command is open_pull_request.");
+      }
+      const description = arg("description");
+      if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
       return say(await openPullRequest(who.feature, run.startedBy, true));
     }
 

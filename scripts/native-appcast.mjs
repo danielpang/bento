@@ -1,16 +1,19 @@
-// The Mac native app's Sparkle feed (apps/mac/crates/bento-app/src/updates.rs
-// reads it).
+// The native app's update feeds: Sparkle's on macOS, and the same format for the
+// Linux AppImage (apps/desktop/crates/bento-app/src/updates.rs and linux_updates.rs
+// read them).
 // node scripts/native-appcast.mjs public-key < private-key
-// node scripts/native-appcast.mjs write <version> <arch> <zip> <signature>
-// <public-key> <out.xml>
+// node scripts/native-appcast.mjs sign <file> < private-key
+// node scripts/native-appcast.mjs write <version> <arch> <zip or AppImage>
+// <signature> <public-key> <out.xml>
 // node scripts/native-appcast.mjs should-publish <new.xml> [current.xml]
-import { createPrivateKey, createPublicKey, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const RELEASES = "https://github.com/danielpang/bento/releases";
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ARCHES = ["arm64", "x64"];
+const PLATFORMS = { mac: "zip", linux: "AppImage" };
 // Sparkle's Ed25519 keys are the raw 32 bytes; these DER prefixes wrap them for node:crypto.
 const PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -27,8 +30,8 @@ export function compare(a, b) {
   return 0;
 }
 
-export function downloadUrl(version, arch) {
-  return `${RELEASES}/download/v${version}/Bento-Native-${version}-${arch}.zip`;
+export function downloadUrl(version, arch, platform = "mac") {
+  return `${RELEASES}/download/v${version}/Bento-${version}-${arch}.${PLATFORMS[platform]}`;
 }
 
 function raw(base64, length, what) {
@@ -38,9 +41,18 @@ function raw(base64, length, what) {
 }
 
 /** The public key (SUPublicEDKey) for a private key exported with `generate_keys -x`. */
+function privateKeyObject(privateKey) {
+  return createPrivateKey({ key: Buffer.concat([PKCS8_PREFIX, raw(privateKey, 32, "The private key")]), format: "der", type: "pkcs8" });
+}
+
 export function publicKey(privateKey) {
-  const key = createPrivateKey({ key: Buffer.concat([PKCS8_PREFIX, raw(privateKey, 32, "The private key")]), format: "der", type: "pkcs8" });
+  const key = privateKeyObject(privateKey);
   return createPublicKey(key).export({ format: "der", type: "spki" }).subarray(SPKI_PREFIX.length).toString("base64");
+}
+
+/** Sparkle's `sign_update`: the private key's Ed25519 signature over `data`, in base64. */
+export function signature(data, privateKey) {
+  return sign(null, data, privateKeyObject(privateKey)).toString("base64");
 }
 
 /** Whether `signature` is the public key's Ed25519 signature over `data`, as Sparkle checks it. */
@@ -51,24 +63,26 @@ export function signatureValid(data, signature, publicKeyBase64) {
 
 const xml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function appcast({ version, arch, length, signature, date = new Date() }) {
+export function appcast({ version, arch, platform = "mac", length, signature, date = new Date() }) {
   stable(version);
   if (!ARCHES.includes(arch)) throw new Error(`Unknown architecture ${arch}.`);
-  if (!Number.isSafeInteger(length) || length <= 0) throw new Error("The zip is empty.");
+  if (!PLATFORMS[platform]) throw new Error(`Unknown platform ${platform}.`);
+  if (!Number.isSafeInteger(length) || length <= 0) throw new Error("The download is empty.");
   raw(signature, 64, "The signature");
+  const name = platform === "mac" ? arch : `${platform}-${arch}`;
+  const minimum = platform === "mac" ? "\n      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>" : "";
   return `<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Bento Native (${arch})</title>
+    <title>Bento (${name})</title>
     <link>${RELEASES}</link>
     <item>
-      <title>Bento Native ${version}</title>
+      <title>Bento ${version}</title>
       <link>${RELEASES}/tag/v${version}</link>
       <sparkle:version>${version}</sparkle:version>
-      <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:shortVersionString>${version}</sparkle:shortVersionString>${minimum}
       <pubDate>${date.toUTCString()}</pubDate>
-      <enclosure url="${xml(downloadUrl(version, arch))}" length="${length}" type="application/octet-stream" sparkle:edSignature="${xml(signature.trim())}" />
+      <enclosure url="${xml(downloadUrl(version, arch, platform))}" length="${length}" type="application/octet-stream" sparkle:edSignature="${xml(signature.trim())}" />
     </item>
   </channel>
 </rss>
@@ -78,11 +92,14 @@ export function appcast({ version, arch, length, signature, date = new Date() })
 export function offered(feed) {
   const version = /<sparkle:version>([^<]*)<\/sparkle:version>/.exec(feed)?.[1];
   const url = /<enclosure\s[^>]*url="([^"]*)"/.exec(feed)?.[1];
-  const arch = /Bento-Native-[^/]*-(arm64|x64)\.zip$/.exec(url ?? "")?.[1];
+  const [, arch, extension] = /Bento-[^/]*-(arm64|x64)\.(zip|AppImage)$/.exec(url ?? "") ?? [];
+  const platform = Object.keys(PLATFORMS).find((p) => PLATFORMS[p] === extension);
   if ((feed.match(/<item>/g) ?? []).length !== 1 || !version || !url || !arch) throw new Error("The feed must offer exactly one release.");
-  if (url !== downloadUrl(version, arch)) throw new Error(`The feed's download ${url} is not ${version}'s own release.`);
+  // The live feeds name the download Bento-Native until the first release under the new name.
+  const own = downloadUrl(version, arch, platform);
+  if (url !== own && url !== own.replace(`/Bento-${version}`, `/Bento-Native-${version}`)) throw new Error(`The feed's download ${url} is not ${version}'s own release.`);
   stable(version);
-  return { version, arch };
+  return { version, arch, platform };
 }
 
 /**
@@ -96,7 +113,9 @@ export function shouldPublish(next, current) {
   if (current === undefined) return true;
   let c;
   try { c = offered(current); } catch (error) { throw new Error(`The current feed cannot be read (${error.message}); it was left as it is.`); }
-  if (c.arch !== n.arch) throw new Error(`The ${n.arch} feed cannot replace the ${c.arch} feed.`);
+  if (c.arch !== n.arch || c.platform !== n.platform) {
+    throw new Error(`The ${n.platform} ${n.arch} feed cannot replace the ${c.platform} ${c.arch} feed.`);
+  }
   return compare(n.version, c.version) > 0;
 }
 
@@ -104,13 +123,16 @@ function main([command, ...args]) {
   switch (command) {
     case "public-key":
       return console.log(publicKey(readFileSync(0, "utf8")));
+    case "sign":
+      return console.log(signature(readFileSync(args[0]), readFileSync(0, "utf8")));
     case "write": {
-      const [version, arch, zip, signature, key, out] = args;
-      const data = readFileSync(zip);
+      const [version, arch, file, signature, key, out] = args;
+      const data = readFileSync(file);
       if (!signatureValid(data, signature, key)) {
-        throw new Error("The zip's EdDSA signature does not match the app's SUPublicEDKey: installed apps would refuse this update.");
+        throw new Error("The download's EdDSA signature does not match the app's public key: installed apps would refuse this update.");
       }
-      writeFileSync(out, appcast({ version, arch, length: statSync(zip).size, signature }));
+      const platform = file.endsWith(".AppImage") ? "linux" : "mac";
+      writeFileSync(out, appcast({ version, arch, platform, length: statSync(file).size, signature }));
       return console.log(out);
     }
     case "should-publish": {
@@ -118,7 +140,7 @@ function main([command, ...args]) {
       return console.log(shouldPublish(readFileSync(next, "utf8"), current ? readFileSync(current, "utf8") : undefined) ? "yes" : "no");
     }
     default:
-      throw new Error("Use public-key, write, or should-publish.");
+      throw new Error("Use public-key, sign, write, or should-publish.");
   }
 }
 

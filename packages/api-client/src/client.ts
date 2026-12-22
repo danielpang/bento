@@ -650,9 +650,13 @@ export class BentoClient {
     return this.request<Project[]>("/api/projects");
   }
 
-  /** Give `localPath` (one repository) or `repositories` (several), not both. */
+  /**
+   * Give `localPath` (one repository), `repositories` (several), or
+   * `newRepository` (a local server makes an empty one), at most one.
+   */
   createProject(input: {
     name: string;
+    newRepository?: boolean;
     localPath?: string;
     defaultBranch?: string;
     repositories?: {
@@ -755,11 +759,18 @@ export class BentoClient {
   }
 
   githubSettings() {
-    return this.request<{ includeStageNotesInPr: boolean; canManage: boolean }>("/api/github/settings");
+    return this.request<{
+      includeStageNotesInPr: boolean;
+      canManage: boolean;
+      /** Absent on a server older than the template. */
+      pullRequestTemplate?: string;
+      defaultPullRequestTemplate?: string;
+    }>("/api/github/settings");
   }
 
-  setGitHubSettings(input: { includeStageNotesInPr: boolean }) {
-    return this.request<{ includeStageNotesInPr: boolean }>("/api/github/settings", {
+  /** A null template puts Bento's default back. */
+  setGitHubSettings(input: { includeStageNotesInPr?: boolean; pullRequestTemplate?: string | null }) {
+    return this.request<{ includeStageNotesInPr: boolean; pullRequestTemplate?: string }>("/api/github/settings", {
       method: "PATCH",
       body: JSON.stringify(input),
     });
@@ -1470,10 +1481,13 @@ export class BentoClient {
   }
 
   /** Off once skipped or finished; on again from Settings, Account. */
-  setOnboarding(walkthrough: boolean) {
+  setOnboarding(
+    walkthrough: boolean,
+    decision?: { outcome?: "completed" | "skipped"; source?: "intro" | "walkthrough" | "settings" },
+  ) {
     return this.request<{ walkthrough: boolean }>("/api/account/onboarding", {
       method: "PATCH",
-      body: JSON.stringify({ walkthrough }),
+      body: JSON.stringify({ walkthrough, ...decision }),
     });
   }
 

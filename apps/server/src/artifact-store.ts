@@ -1,5 +1,8 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { AwsClient } from "aws4fetch";
 import type { Env } from "./env.js";
 
@@ -14,7 +17,33 @@ export interface ArtifactStore {
   put(key: string, data: Buffer, mime: string): Promise<void>;
   /** Null when the object is gone, which callers report rather than hide. */
   get(key: string): Promise<Buffer | null>;
+  /**
+   * Writes `body` without holding it in memory where the store allows, and
+   * answers its size. Past `maxBytes` it throws ArtifactTooLarge and keeps
+   * nothing.
+   */
+  putStream(key: string, body: Readable, mime: string, maxBytes: number | null): Promise<number>;
+  getStream(key: string): Promise<Readable | null>;
   remove(keys: string[]): Promise<void>;
+}
+
+export class ArtifactTooLarge extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`the body is larger than ${maxBytes} bytes`);
+    this.name = "ArtifactTooLarge";
+  }
+}
+
+function counter(maxBytes: number | null): Transform & { bytes: number } {
+  const transform = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      transform.bytes += chunk.byteLength;
+      if (maxBytes !== null && transform.bytes > maxBytes) done(new ArtifactTooLarge(maxBytes));
+      else done(null, chunk);
+    },
+  }) as Transform & { bytes: number };
+  transform.bytes = 0;
+  return transform;
 }
 
 /**
@@ -43,6 +72,23 @@ export class DiskArtifactStore implements ArtifactStore {
     await writeFile(file, data);
   }
 
+  async putStream(key: string, body: Readable, _mime: string, maxBytes: number | null): Promise<number> {
+    assertSafeKey(key);
+    const file = path.join(this.root, key);
+    await mkdir(path.dirname(file), { recursive: true });
+    // A reader never sees a partial file under the key.
+    const partial = `${file}.partial-${crypto.randomUUID()}`;
+    const count = counter(maxBytes);
+    try {
+      await pipeline(body, count, createWriteStream(partial, { flags: "wx" }));
+      await rename(partial, file);
+    } catch (err) {
+      await rm(partial, { force: true });
+      throw err;
+    }
+    return count.bytes;
+  }
+
   async get(key: string): Promise<Buffer | null> {
     assertSafeKey(key);
     try {
@@ -51,6 +97,22 @@ export class DiskArtifactStore implements ArtifactStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
+  }
+
+  async getStream(key: string): Promise<Readable | null> {
+    assertSafeKey(key);
+    const stream = createReadStream(path.join(this.root, key));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        stream.once("open", () => resolve());
+        stream.once("error", reject);
+      });
+    } catch (err) {
+      stream.destroy();
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+    return stream;
   }
 
   async remove(keys: string[]): Promise<void> {
@@ -100,11 +162,30 @@ export class S3ArtifactStore implements ArtifactStore {
     if (!res.ok) throw new Error(`artifact store PUT ${key} answered ${res.status}: ${await res.text()}`);
   }
 
+  /** Buffered: a signed PUT needs its length up front. */
+  async putStream(key: string, body: Readable, mime: string, maxBytes: number | null): Promise<number> {
+    const chunks: Buffer[] = [];
+    await pipeline(body, counter(maxBytes), async function* (source: AsyncIterable<Buffer>) {
+      for await (const chunk of source) chunks.push(chunk);
+    });
+    const data = Buffer.concat(chunks);
+    await this.put(key, data, mime);
+    return data.byteLength;
+  }
+
   async get(key: string): Promise<Buffer | null> {
     const res = await this.client.fetch(this.url(key), { method: "GET" });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`artifact store GET ${key} answered ${res.status}: ${await res.text()}`);
     return Buffer.from(await res.arrayBuffer());
+  }
+
+  async getStream(key: string): Promise<Readable | null> {
+    const res = await this.client.fetch(this.url(key), { method: "GET" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`artifact store GET ${key} answered ${res.status}: ${await res.text()}`);
+    if (!res.body) return Readable.from([]);
+    return Readable.fromWeb(res.body as import("node:stream/web").ReadableStream);
   }
 
   async remove(keys: string[]): Promise<void> {

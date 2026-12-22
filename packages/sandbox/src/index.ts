@@ -44,4 +44,4 @@ export {
   toolchainCheckScript,
   type AgentBinary,
 } from "./agent-toolchain.js";
-export { sandboxFileExists, writeSandboxFiles, type SandboxFile } from "./sandbox-files.js";
+export { sandboxFileExists, streamSandboxFile, writeSandboxFiles, type SandboxFile } from "./sandbox-files.js";

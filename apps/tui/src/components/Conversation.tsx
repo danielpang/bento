@@ -27,6 +27,8 @@ import {
   type ConversationEntry,
 } from "./conversation-layout.js";
 
+const ACTIVE_RUN = new Set(["queued", "starting", "running"]);
+
 export interface ConversationViewState {
   following: boolean;
   offset: number;
@@ -362,18 +364,18 @@ export function Conversation({
       return {
         kind: "run",
         id,
-        running: ["queued", "starting", "running"].includes(status),
+        running: ACTIVE_RUN.has(status),
         label: `${stageName} · ${name} · ${status}`,
         text: new Date(queuedAt).toLocaleString(),
       };
     };
     for (const block of history.blocks) {
       output.push(runHeader(block.runId, block.agentName, block.status, block.queuedAt));
-      output.push(...foldProgress(block.events).flatMap((event) => conversationEvent(event, block.agentName)));
+      output.push(...foldProgress(block.events, ACTIVE_RUN.has(block.status)).flatMap((event) => conversationEvent(event, block.agentName)));
     }
     if (run) {
       output.push(runHeader(run.id, agent, run.status, run.queuedAt));
-      output.push(...foldProgress(live).flatMap((event) => conversationEvent(event, agent)));
+      output.push(...foldProgress(live, ACTIVE_RUN.has(run.status)).flatMap((event) => conversationEvent(event, agent)));
       if (draft) output.push({ kind: "assistant", label: `${agent} · Writing…`, text: draft });
       else if (!live.length) output.push({ kind: "system", label: "Waiting for agent output…", text: "" });
     }

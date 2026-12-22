@@ -55,3 +55,37 @@ export function isUniqueViolation(err: unknown): boolean {
   }
   return false;
 }
+
+/** The runs one conversation is made of: a card's, a swarm task's, or a swarm planner's. */
+export interface ConversationScope {
+  featureId: string | null;
+  swarmId: string | null;
+  swarmTaskId: string | null;
+}
+
+/**
+ * Whether an earlier run of the same conversation already said this system
+ * line. A standing note (a tool with no MCP support, a locked network) is
+ * said once, not again on every follow-up.
+ */
+export async function saidEarlier(ctx: AppContext, runId: string, scope: ConversationScope, text: string): Promise<boolean> {
+  const sameConversation = scope.featureId
+    ? sql`${agentRuns.featureId} = ${scope.featureId}::uuid`
+    : scope.swarmTaskId
+      ? sql`${agentRuns.swarmTaskId} = ${scope.swarmTaskId}::uuid`
+      : scope.swarmId
+        ? sql`${agentRuns.swarmId} = ${scope.swarmId}::uuid and ${agentRuns.swarmTaskId} is null`
+        : null;
+  if (!sameConversation) return false;
+  const found = await ctx.db.execute(sql`
+    select 1 from ${runEvents}
+    join ${agentRuns} on ${agentRuns.id} = ${runEvents.runId}
+    where ${sameConversation}
+      and ${agentRuns.id} <> ${runId}::uuid
+      and ${runEvents.type} = 'message'
+      and ${runEvents.payload}->>'role' = 'system'
+      and ${runEvents.payload}->>'text' = ${text}
+    limit 1
+  `);
+  return found.rows.length > 0;
+}

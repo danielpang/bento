@@ -1,0 +1,264 @@
+//! The window: the boot screen until the server is up, then sidebar, main pane and inspector.
+
+mod board;
+mod boot;
+pub(crate) mod card;
+pub(crate) mod drawer;
+mod empty;
+pub(crate) mod feedback;
+pub(crate) mod inspector;
+pub(crate) mod menu;
+pub(crate) mod message;
+pub(crate) mod model_picker;
+pub(crate) mod new_card;
+pub(crate) mod new_project;
+pub(crate) mod onboarding;
+pub(crate) mod parts;
+mod sidebar;
+
+use rune::{Cx, El, Tx};
+use rune_kit::shell::{PaneState, SplitView, Toolbar};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
+
+use crate::icons;
+use crate::metal;
+use crate::pages;
+use crate::state::{Phase, Screen, State};
+use crate::theme::{self, Tokens};
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let t = Tokens { still: cx.is_reduced_motion(), ..pages::settings::window_tokens(s, cx.system_dark()) };
+    let k = theme::kit(&t);
+    metal::set_key(t.key);
+    metal::set_running(t.running, k.c.bg_base);
+    cx.focus_ring(2.0, 2.0, t.focus);
+    cx.help_look(theme::tooltip(&t));
+    let mut layer = Vec::new();
+    let base = match &s.phase {
+        Phase::Booting(message) => boot::starting(message, &t, &k),
+        Phase::Failed(message) => boot::failed(message, &t, &k),
+        Phase::Ready => shell(s, cx, &t, &k, &mut layer),
+    };
+    let update = s.updates.notice().filter(|_| s.phase == Phase::Ready && s.updates.details_open());
+    if !s.toasts.is_empty() || update.is_some() {
+        let mut toasts: Vec<El> = s.toasts.iter().map(|toast| message_toast(toast.id, &toast.text, &k)).collect();
+        let bottom = if update.is_some() && !s.sidebar_shown() { 124.0 } else { 56.0 };
+        if let Some(n) = update {
+            toasts.push(update_details(&n, &t, &k));
+        }
+        layer.push(toast_region(toasts, bottom));
+    }
+    rune_kit::root(base, layer)
+}
+
+/// Notices sit at the bottom left, above Settings. The kit's bottom right
+/// region would cover message boxes and send buttons, and the top right holds
+/// the drawer's actions.
+fn toast_region(toasts: Vec<El>, bottom: f32) -> El {
+    rune::col().key("toast-region").role("region").label("Notifications").pin(Some(16.0), None, None, Some(bottom)).gap(12.0).items_start().children(toasts)
+}
+
+/// A notice is a whole sentence, so it wraps and the toast grows, where the
+/// kit's toast cuts its title to one line. The rest matches the kit's toast.
+fn message_toast(id: u64, text: &str, k: &Kit) -> El {
+    let c = &k.c;
+    let words = rune::text(text.to_owned())
+        .key("title")
+        .font(rune::TextStyle { line_height: 20.0, ..k.ty.ui_medium })
+        .color(c.text_base)
+        .wrap()
+        .selectable(true)
+        .w_full();
+    let content = rune::col().key("content").grow(1.0).shrink().a11y_hidden().child(words);
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Close")
+        .on_press(move |s: &mut State| s.dismiss(id))
+        .build(k)
+        .key("close");
+    let top = rune::row().key("top").w_full().gap(12.0).items_start().child(content).child(close);
+    let root = rune::col().key(format!("toast-{id}")).role("status").label(text.to_owned()).w(320.0).padding(12.0).radius(8.0).fill(c.layer_01);
+    k.elevate(root, &k.elevation.floating)
+        .child(top)
+        .transition(rune::Transition::move_edge(rune::Edge::Bottom))
+        .motion(rune::Spring::new(0.28, 0.0))
+}
+
+fn update_indicator(s: &State, k: &Kit) -> Option<El> {
+    let n = s.updates.notice()?;
+    let title = n.title();
+    let glyph = if n.busy { &icons::RETRY } else { &icons::DOWNLOAD };
+    Some(IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(title)
+        .help(title)
+        .on_press(|s: &mut State| s.updates.toggle_details())
+        .build(k)
+        .expanded(s.updates.details_open())
+        .key("update-indicator"))
+}
+
+fn update_details(n: &crate::updates::Notice, t: &Tokens, k: &Kit) -> El {
+    use crate::updates::NoticeAction;
+
+    let title = n.title();
+    let description = n.description();
+    let glyph = match (n.busy, n.action) {
+        (true, _) => &icons::RETRY,
+        (false, NoticeAction::Restart) => &icons::CHECK,
+        (false, NoticeAction::Review) => &icons::DOWNLOAD,
+    };
+    let mark = if n.busy && !t.still {
+        Spinner::new().size(18.0).color(t.brand).build(k)
+    } else {
+        rune::icon(glyph, 18.0).color(t.brand)
+    };
+    let badge = rune::row().key("update-mark").size(32.0, 32.0).radius(8.0).center()
+        .fill(theme::mix(t.raised, t.brand, 0.12)).child(mark).a11y_hidden();
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label("Close update details")
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.updates.close_details();
+            tx.focus("update-indicator", true);
+        })
+        .build(k)
+        .key("update-dismiss");
+    let header = rune::row().w_full().gap(10.0).center_y()
+        .child(badge)
+        .child(theme::label(title, 15.0, 650.0, t.text).wrap().grow(1.0).shrink().a11y_hidden())
+        .child(close);
+    let detail = theme::label(description, 13.0, 400.0, t.dim).wrap().w_full().a11y_hidden();
+    let root = rune::col().key(format!("update-{}", n.version)).role("status").label(title).description(description)
+        .w(272.0).padding(12.0).gap(8.0).radius(10.0).fill(t.raised).border(1.0, t.line);
+    let mut toast = k.elevate(root, &k.elevation.floating).child(header).child(detail);
+    if let Some(label) = n.button() {
+        let action = Button::new(label)
+            .variant(ButtonVariant::Contrast)
+            .on_press(|s: &mut State| {
+                if let Some(r) = s.updates.restart() {
+                    crate::request_update(s, r);
+                }
+            })
+            .build(k)
+            .key("update-action");
+        toast = toast
+            .child(rune::el().w_full().h(1.0).fill(t.line).a11y_hidden())
+            .child(rune::row().w_full().justify_end().child(action));
+    }
+    if !t.still {
+        toast = toast.transition(rune::Transition::move_edge(rune::Edge::Bottom)).motion(rune::Spring::new(0.28, 0.0));
+    }
+    toast
+}
+
+/// The narrowest the page beside a side pane is drawn, so a chat's header and composer keep their line.
+const MAIN_MIN: f32 = 420.0;
+/// The frame's inset and the gaps between its panes.
+const FRAME_GAPS: f32 = 32.0;
+
+fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+    // The New card chat takes the board's place until the card is added or the chat closed.
+    let composing = s.screen == Screen::Board && s.project.is_some() && s.new_card.is_some();
+    let title = sidebar::NAV.iter().find(|(screen, ..)| *screen == s.screen).map_or(pages::settings::TITLE, |(_, name, _)| name);
+    let title = if composing {
+        "New card"
+    } else if s.screen == Screen::Swarms && pages::swarms::composing(s) {
+        "New swarm"
+    } else {
+        title
+    };
+    let mut toolbar = Toolbar::new().title(title);
+    if composing {
+        let busy = s.new_card.as_ref().is_some_and(|f| f.busy);
+        toolbar = toolbar.trailing(
+            icons::button(&icons::CLOSE, "Close").disabled(busy).on_press(new_card::close).build(k).key("new-card-close"),
+        );
+    } else if s.project.is_some() && s.screen == Screen::Board {
+        let open: fn(&mut State, &mut Tx) = |s, _| new_card::open(s);
+        toolbar = toolbar.trailing(icons::key(&icons::PLUS, "New card", metal::KEY, t, Some(open)).key("new-card"));
+    }
+    if let Some(trailing) = pages::toolbar(s, cx, t, k) {
+        toolbar = toolbar.trailing(trailing);
+    }
+    let main = if s.projects.is_empty() && s.screen != Screen::Settings {
+        // The first run intro takes the empty board's place until it has played.
+        if s.screen == Screen::Board && onboarding::shows_intro(s) { onboarding::intro(s, t, k) } else { empty::no_projects(s, t) }
+    } else {
+        match s.screen {
+            Screen::Board if composing => new_card::view(s, t, k, layer),
+            Screen::Board => board::board(s, t),
+            _ => pages::view(s, cx, t, k, layer),
+        }
+    };
+    let side = match s.screen {
+        Screen::Board if composing => None,
+        Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
+        _ => pages::inspector(s, cx, t, k, layer),
+    };
+    // A glass, picture or animated background shows through the frame and, as much as the slider says, the panes.
+    let under = crate::backdrop::layer(s, k.c.bg_deep, t, crate::backdrop::moves(t.still, cx.window_focused()));
+    let mut frame = k.clone();
+    if under.is_some() {
+        frame.c.bg_deep = rune::Color::TRANSPARENT;
+        frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
+    }
+    let side = side.map(|e| theme::floating_pane(e, t, &frame));
+    card::dialogs(s, t, k, layer);
+    onboarding::walkthrough(s, t, k, layer);
+    onboarding::warning(s, t, k, layer);
+    feedback::dialog(s, t, k, layer);
+    new_project::dialog(s, t, k, layer);
+    crate::media::lightbox(s, k, layer);
+    // A hidden sidebar leaves its pages as a rail of icons: the split sees an
+    // open pane the rail's width.
+    let rail = PaneState::new(sidebar::RAIL).range(sidebar::RAIL, sidebar::RAIL);
+    let open = s.sidebar_shown();
+    let (pane, content) = if open { (&s.sidebar, sidebar::sidebar(s, t, k)) } else { (&rail, sidebar::rail(s, t, k)) };
+    let mut split = SplitView::new(main).sidebar(pane, |s: &mut State| &mut s.sidebar, content);
+    if !open {
+        split = split.hide_sidebar_toggle();
+    }
+    if let Some(side) = side {
+        let mut pane = match s.screen {
+            Screen::Project => pages::project::side_pane(s),
+            Screen::Sessions => s.session_inspector,
+            _ => s.inspector,
+        };
+        // A narrow window shows the pane at its narrowest. Dragging still
+        // sets the width kept for a wider window.
+        if s.narrow() {
+            pane.set_width(pane.min_width());
+        }
+        // The page beside the pane keeps room to read; the pane gives way first, down to its narrowest.
+        if s.window_w > 0.0 {
+            let sidebar = if open { s.sidebar.width() } else { sidebar::RAIL };
+            let room = s.window_w - sidebar - MAIN_MIN - FRAME_GAPS;
+            if pane.width() > room {
+                pane.set_width(room.max(pane.min_width()));
+            }
+        }
+        split = split.inspector(&pane, |s: &mut State| s.inspector_mut(), side);
+    }
+    let shell = split
+        .toolbar(toolbar)
+        .titlebar_inset(cx.titlebar_inset())
+        .frame_inset(8.0)
+        .toolbar_in_panel()
+        .sidebar_padding(if open { 18.0 } else { 16.0 }, if open { 10.0 } else { 16.0 })
+        .reduced_motion(cx.is_reduced_motion())
+        .build(&frame)
+        .on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut Tx| {
+            s.enter_window(tx);
+            if (s.window_w - r[2]).abs() >= 1.0 {
+                s.window_w = r[2];
+            }
+            crate::backdrop::resized(s, r[2], r[3]);
+        });
+    match under {
+        Some(under) => rune::el().key("window").w_full().h_full().child(under).child(shell.w_full().h_full()),
+        None => shell,
+    }
+}

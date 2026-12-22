@@ -96,6 +96,8 @@ export interface AuthHooks {
   onUserSignedUp?: (user: { id: string; email: string; name: string; method: string; route: string }) => void;
   /** A sign in or sign up outcome from better-auth's after hook. Sign up successes come through onUserSignedUp. */
   onAuthEvent?: (event: AuthEvent) => void;
+  onOrganizationCreated?: (info: { userId: string; organizationId: string }) => void;
+  onOrganizationJoined?: (info: { userId: string; organizationId: string; role: string }) => void;
 }
 
 function buildAuth(env: Env, db: Db, mailer: Mailer, hooks: AuthHooks) {
@@ -267,6 +269,24 @@ function buildAuth(env: Env, db: Db, mailer: Mailer, hooks: AuthHooks) {
       organization({
         allowUserToCreateOrganization: true,
         organizationHooks: {
+          async afterCreateOrganization({ organization: org, user: createdBy }) {
+            try {
+              hooks.onOrganizationCreated?.({ userId: createdBy.id, organizationId: org.id });
+            } catch (err) {
+              console.warn("organization created hook failed:", err);
+            }
+          },
+          async afterAcceptInvitation({ organization: org, user: joined, member: membership }) {
+            try {
+              hooks.onOrganizationJoined?.({
+                userId: joined.id,
+                organizationId: org.id,
+                role: membership.role,
+              });
+            } catch (err) {
+              console.warn("organization joined hook failed:", err);
+            }
+          },
           // Before, not after: if the subscription cannot be cancelled the
           // deletion fails.
           async beforeDeleteOrganization({ organization: org }) {

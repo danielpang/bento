@@ -82,6 +82,23 @@ export const MANUAL_CATALOG: readonly CatalogProvider[] = [
     models: [{ id: "poolside/laguna-s-2.1", name: "Laguna S 2.1" }],
   },
   {
+    id: "opencode",
+    name: "OpenCode Zen",
+    // No key: signed out, opencode reaches these as the public free tier.
+    env: [],
+    logo: "",
+    /**
+     * Zen's free models, opencode's signed-out defaults first. The tier
+     * rotates every few weeks; a local server replaces this list with the
+     * CLI's own (agent-models.ts).
+     */
+    models: [
+      { id: "big-pickle", name: "Big Pickle", cost: { input: 0, output: 0 } },
+      { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash (free)", cost: { input: 0, output: 0 } },
+      { id: "muse-spark-1.3-contributor-free", name: "Muse Spark 1.3 Contributor (free)", cost: { input: 0, output: 0 } },
+    ],
+  },
+  {
     id: "opencode-go",
     name: "OpenCode Go",
     env: ["OPENCODE_API_KEY"],

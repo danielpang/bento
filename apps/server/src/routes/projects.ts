@@ -2,7 +2,9 @@ import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, count, desc, eq, inArray, isNull, max, ne, sql, sum } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, max, ne, sql, sum } from "drizzle-orm";
+import { bodyLimit } from "hono/body-limit";
+import { messageAttachments, stashRunInputs } from "../message-attachments.js";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { TERMINAL_RUN_STATUSES, WORKSPACE_ARTIFACT_DIR, agentCli, checkAgentPairing, modelGuidanceFor } from "@bento/core";
@@ -31,15 +33,19 @@ import {
   getActiveOrganizationMembership,
   visibleProjectFilter,
 } from "../access.js";
+import { captureProjectCreated, captureRepositoryAdded } from "../onboarding-analytics.js";
 import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driver.js";
+import { seedAgentFor } from "../free-models.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
+import { NEW_REPOSITORY_BRANCH, createProjectRepository } from "../orchestrator/project-workspace.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { NOT_COORDINATOR, bareProfileFor } from "../orchestrator/project-chat.js";
 import { defaultFeatureBranch } from "../orchestrator/gate-evaluator.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
+import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
 import { duplicateRepositoryLocation, sameRepositoryLocation } from "../repository-identity.js";
 import { projectAnalytics, resolveAnalyticsWindow } from "../project-analytics.js";
 
@@ -49,6 +55,9 @@ const startSession = z.object({
   model: z.string().trim().min(1).max(200),
   prompt: z.string().trim().min(1).max(20000),
   title: z.string().trim().max(200).optional(),
+  attachments: messageAttachments.optional(),
+  /** A saved agent, `/agent-<name>` in the composer: its skill comes along, and its tool and model win over cli and model. */
+  agentProfileId: z.string().uuid().optional(),
 });
 
 /** Shared by the add and edit routes. Blank arrives as null: no such step. */
@@ -127,13 +136,15 @@ const completionWindows: Record<
 
 /**
  * Repositories are optional at creation: the person naming a project is often
- * not the one who can connect the GitHub App.
+ * not the one who can connect the GitHub App. `newRepository` asks a local
+ * server for a new, empty one instead, for work that starts from nothing.
  */
 const createProject = z.object({
   name: projectName,
   localPath: z.string().min(1).optional(),
   defaultBranch: branchName.optional(),
   repositories: z.array(repositoryInput).max(20).optional(),
+  newRepository: z.boolean().optional(),
 });
 
 /**
@@ -226,6 +237,7 @@ type ResolvedRepository = Omit<RepositoryInput, "localPath" | "githubRepoId" | "
 type RepositoryResolution = { ok: true; repo: ResolvedRepository } | { ok: false; error: string };
 
 const UNAVAILABLE = "repository is not available to this organization";
+const NEW_REPOSITORY_UNAVAILABLE = "Only Bento on your own machine can start a project with a new repository. Choose a repository instead.";
 
 async function resolveRepositoryInput(
   ctx: AppContext,
@@ -357,6 +369,26 @@ export function projectRoutes(ctx: AppContext) {
       // on a hosted deployment is a clone driver, which cannot mount a path.
       // The add-repository route refuses the same input.
       const newProjectDriver = candidateDrivers(ctx.drivers, "auto").driver;
+      if (body.newRepository) {
+        if (requestedInputs.length > 0) {
+          return c.json({ error: "choose a repository or ask for a new one, not both" }, 400);
+        }
+        // A clone driver has nowhere to put a folder on this machine.
+        if (ctx.env.BENTO_MODE !== "local" || newProjectDriver.workspace === "clone") {
+          return c.json({ error: NEW_REPOSITORY_UNAVAILABLE }, 400);
+        }
+        try {
+          requestedInputs.push({
+            localPath: await createProjectRepository(ctx.env.BENTO_DATA_DIR, body.name),
+            defaultBranch: NEW_REPOSITORY_BRANCH,
+            setupCommand: null,
+            testCommand: null,
+          });
+        } catch (err) {
+          console.error("could not create a repository for a new project:", err);
+          return c.json({ error: "Bento could not create a folder for this project. Check that git is installed." }, 500);
+        }
+      }
       const repoInputs = [];
       for (const requested of requestedInputs) {
         const resolved = await resolveRepositoryInput(
@@ -413,6 +445,16 @@ export function projectRoutes(ctx: AppContext) {
       await seedDefaultPipeline(db(c, ctx), project.id, {
         ownerId: actor(c),
         organizationId: membership?.organizationId ?? null,
+        agent: await seedAgentFor(ctx, db(c, ctx), actor(c), membership?.organizationId ?? null),
+      });
+      const createdBy = actor(c);
+      deferAfterCommit(c, async () => {
+        captureProjectCreated(ctx.analytics, {
+          userId: createdBy,
+          organizationId: project.organizationId,
+          projectId: project.id,
+          repositoryCount: repoInputs.length,
+        });
       });
       return c.json(project, 201);
     })
@@ -497,6 +539,16 @@ export function projectRoutes(ctx: AppContext) {
         return c.json({ error: `This checkout is already connected as ${result.name}.` }, 409);
       }
       const row = result.row;
+      const addedBy = actor(c);
+      deferAfterCommit(c, async () => {
+        captureRepositoryAdded(ctx.analytics, {
+          userId: addedBy,
+          organizationId: membership?.organizationId ?? null,
+          projectId,
+          repositoryCount: 1,
+          source: "project_settings",
+        });
+      });
       return c.json(row, 201);
     })
     /** Edits commands in place: re-adding would lose position and pull requests. */
@@ -567,7 +619,9 @@ export function projectRoutes(ctx: AppContext) {
       return c.json(project);
     })
     /**
-     * One entry per card that has runs, judge runs left out. Two queries
+     * One entry per card that has runs, judge runs left out; archived cards
+     * only with `?archived=true`, and `q` matches titles. `archivedCount` counts
+     * every archived one, whatever `q` says. Two queries
      * sized by card count: a grouped rollup, and the newest run per card by
      * DISTINCT ON over the (feature, queued_at) index.
      */
@@ -575,8 +629,16 @@ export function projectRoutes(ctx: AppContext) {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
 
-      const conversationRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
-      const [totals, latest] = await Promise.all([
+      const archived = c.req.query("archived") === "true";
+      const q = c.req.query("q")?.trim();
+      const pattern = q ? `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%` : null;
+      const projectRuns = and(eq(features.projectId, projectId), NOT_COORDINATOR, ne(agentRuns.role, "judge"));
+      const conversationRuns = and(
+        projectRuns,
+        archived ? isNotNull(features.archivedAt) : isNull(features.archivedAt),
+        pattern ? ilike(features.title, pattern) : undefined,
+      );
+      const [totals, latest, [archivedTotal]] = await Promise.all([
         db(c, ctx)
           .select({
             featureId: agentRuns.featureId,
@@ -611,6 +673,11 @@ export function projectRoutes(ctx: AppContext) {
           .leftJoin(agentProfiles, eq(agentProfiles.id, agentRuns.agentProfileId))
           .where(conversationRuns)
           .orderBy(agentRuns.featureId, desc(agentRuns.queuedAt)),
+        db(c, ctx)
+          .select({ n: countDistinct(agentRuns.featureId) })
+          .from(agentRuns)
+          .innerJoin(features, eq(features.id, agentRuns.featureId))
+          .where(and(projectRuns, isNotNull(features.archivedAt))),
       ]);
 
       const latestByFeature = new Map(latest.map(({ featureId, ...run }) => [featureId, run]));
@@ -624,7 +691,7 @@ export function projectRoutes(ctx: AppContext) {
         }))
         .filter((s) => s.latestRun !== undefined)
         .sort((a, b) => b.latestRun.queuedAt.getTime() - a.latestRun.queuedAt.getTime());
-      return c.json({ sessions });
+      return c.json({ sessions, archivedCount: Number(archivedTotal?.n ?? 0) });
     })
     /**
      * Starts a conversation without a stage: a standalone backlog card, so
@@ -632,10 +699,14 @@ export function projectRoutes(ctx: AppContext) {
      * stage only because every card run names one. The agent is a bare one
      * with that tool and model, reused or created.
      */
-    .post("/:id/sessions", zValidator("json", startSession), async (c) => {
+    .post("/:id/sessions", bodyLimit({ maxSize: 12 * 1024 * 1024 }), zValidator("json", startSession), async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
       const body = c.req.valid("json");
+      if (body.attachments?.length && !ctx.artifacts) return c.json({ error: "This server has no file storage, so it cannot take files with a first message." }, 409);
+      const named = body.agentProfileId ? await ownedProfile(db(c, ctx), actor(c), body.agentProfileId) : null;
+      if (body.agentProfileId && !named) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
+      if (named) Object.assign(body, { cli: named.cli, model: named.model });
       const pairing = checkAgentPairing(body.cli, body.model);
       if (pairing.status === "impossible") return c.json({ error: pairing.detail }, 400);
       const tx = db(c, ctx);
@@ -644,6 +715,7 @@ export function projectRoutes(ctx: AppContext) {
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
       const [pipeline] = await tx.select().from(pipelines).where(eq(pipelines.projectId, projectId)).limit(1);
       if (!project || !pipeline) return c.json({ error: "project has no pipeline" }, 400);
+      if (named && named.organizationId !== project.organizationId) return c.json({ error: UNKNOWN_AGENT, code: "UNKNOWN_AGENT" }, 400);
       // A CLI this computer does not have is refused now, before a card
       // exists.
       if ((project.executor ?? "server") === "server") {
@@ -658,7 +730,7 @@ export function projectRoutes(ctx: AppContext) {
         .limit(1);
       if (!firstStage) return c.json({ error: "Add a stage to this project's pipeline before starting a session." }, 400);
 
-      const profileId = await bareProfileFor(tx, {
+      const profileId = named?.id ?? await bareProfileFor(tx, {
         organizationId: project.organizationId,
         ownerId: actor(c),
         cli: body.cli,
@@ -697,6 +769,10 @@ export function projectRoutes(ctx: AppContext) {
         await tx.delete(features).where(eq(features.id, feature.id));
         if (run !== "busy" && run !== "gone") return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
         return c.json({ error: "something went wrong starting the session; try again" }, 500);
+      }
+      if (body.attachments?.length) {
+        const inputFiles = await stashRunInputs(ctx, run.id, body.attachments);
+        await tx.update(agentRuns).set({ inputFiles }).where(eq(agentRuns.id, run.id));
       }
       const startedBy = actor(c);
       deferAfterCommit(c, async () => {
@@ -930,6 +1006,13 @@ export function projectRoutes(ctx: AppContext) {
             cost === null ? "-" : cost.toFixed(2)
           }|${outputByFeature.get(f.id) || "-"}|${f.title}`,
         );
+      }
+      // A live agent held between turns is waiting for a message, not working.
+      for (const f of featureRows) {
+        const lastRun = runRows.find((r) => r.featureId === f.id);
+        if (lastRun && ["starting", "running"].includes(lastRun.status) && ctx.bus.runTurn(lastRun.id) === "waiting") {
+          lines.push(`waiting|${f.id}`);
+        }
       }
       return c.text(lines.join("\n"));
     })

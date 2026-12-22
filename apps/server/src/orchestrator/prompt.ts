@@ -4,6 +4,32 @@ import type { features, stages } from "@bento/db";
 type Feature = typeof features.$inferSelect;
 type Stage = typeof stages.$inferSelect;
 
+/** How a run hands Bento its description: the card tool when it has one, else a file in the workspace. */
+export type DescriptionChannel = { tool: true } | { file: string };
+
+/** The ask, in the template the team chose. `required` for a run whose end opens the pull request. */
+export function pullRequestDescriptionAsk(template: string, channel: DescriptionChannel, required: boolean): string {
+  const how =
+    "tool" in channel
+      ? "call the set_pull_request tool with a title and a description"
+      : `write a description to ${channel.file} (outside the repositories, and never committed; Bento reads it when the run ends)`;
+  return [
+    required
+      ? `Before you finish, ${how} for the pull request.`
+      : `If you committed code changes, ${how} for the pull request before you finish, replacing any earlier one so it covers the whole branch.`,
+    "Write it for a reviewer, briefly, following this template and filling in every section:",
+    "",
+    template.trim(),
+  ].join("\n");
+}
+
+/** What a run is told about its pull request's description. */
+export interface PullRequestDescriptionPrompt {
+  template: string;
+  /** The workspace file a run without the card tools writes it to. */
+  file: string;
+}
+
 type PromptRepository = { name: string; mountPath: string; testCommand?: string | null };
 
 /** Shared with resumed turns, which do not repeat the full stage prompt. */
@@ -45,6 +71,7 @@ export function buildStagePrompt(
    * pull request paragraphs included.
    */
   cardTools = false,
+  pullRequest?: PullRequestDescriptionPrompt,
 ): string {
   const artifact = stageArtifactPath(stage.slug);
   const priorStages = allStages.filter((s) => s.position < stage.position);
@@ -96,11 +123,18 @@ export function buildStagePrompt(
     }.`,
   );
   /** The pull request's own text, asked for separately from the card's write-up. */
-  if (cardTools) {
+  if (pullRequest) {
     lines.push(
+      pullRequestDescriptionAsk(pullRequest.template, cardTools ? { tool: true } : { file: pullRequest.file }, stage.createPr),
+      "",
       stage.createPr
-        ? "Before you finish, call the set_pull_request tool with the pull request's title and a description written for the reviewer: what changed, why, and how to verify it. Bento applies it when this run publishes, or at once if the card already has a pull request. To leave a note for the reviewer on the pull request, call add_pull_request_comment. This does not replace the write-up above."
-        : "The set_pull_request and add_pull_request_comment tools set the pull request's title and description and post comments on it. If this card already has a pull request, Bento applies them at once; otherwise it keeps them until the branch is published.",
+        ? "Bento applies it when this run publishes, or at once if the card already has a pull request. This does not replace the write-up above."
+        : "Bento keeps it until the branch is published, or applies it at once if the card already has a pull request. This does not replace the write-up above.",
+    );
+    if (cardTools) lines.push("To leave a note for the reviewer on the pull request, call add_pull_request_comment.");
+  } else if (cardTools) {
+    lines.push(
+      "The set_pull_request and add_pull_request_comment tools set the pull request's title and description and post comments on it. If this card already has a pull request, Bento applies them at once; otherwise it keeps them until the branch is published.",
     );
   }
   if (repositories.length > 1) {
@@ -116,7 +150,7 @@ export function buildStagePrompt(
    */
   if (artifactsDir) {
     lines.push(
-      `If your work here produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the feature card. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
+      `If your work here produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the feature card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
   /**
@@ -135,18 +169,22 @@ export function buildStagePrompt(
   return lines.join("\n");
 }
 
-/**
- * Bento publishes, so committing is enough. Push is not forbidden: a person
- * who asks for one should get it.
- */
+/** Push is not forbidden: a person who asks for one should get it. */
 const PUBLISHING =
-  "Bento publishes your branch to GitHub and opens the pull request, so committing your work is enough. Once the card has a pull request, Bento pushes your new commits to it each time you finish a turn. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+  "Bento publishes your branch to GitHub and opens the pull request, and it pushes nothing by itself between publishes. If the person asks you to push, push this branch; if git or your tools refuse it, say so and leave the commit for Bento to publish. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+
+/** For a run that holds open_pull_request: the agent publishes, so nothing here says Bento will. */
+const PUBLISHING_BY_COMMAND =
+  "Nothing from this conversation reaches GitHub until you run your open_pull_request command, and again after each later commit: Bento pushes nothing by itself. If the person asks for a plain git push, push this branch; if git or your tools refuse it, say so and use the command. Do not run gh pr create, and do not ask the user for GitHub tokens inside the sandbox.";
+
+const REMINDER_LEAD = "How publishing works now, in place of anything said about it earlier in this conversation:";
 
 /**
  * Repeated on every resumed turn: a resumed session keeps its first prompt
  * and would obey an older publishing rule.
  */
-export const PUBLISHING_REMINDER = `How publishing works now, in place of anything said about it earlier in this conversation: ${PUBLISHING}`;
+export const PUBLISHING_REMINDER = `${REMINDER_LEAD} ${PUBLISHING}`;
+export const PUBLISHING_BY_COMMAND_REMINDER = `${REMINDER_LEAD} ${PUBLISHING_BY_COMMAND}`;
 
 /**
  * The prompt for a session from the Sessions tab: no stage goal, write-up, or
@@ -159,6 +197,7 @@ export function buildSessionPrompt(
   cardTools = false,
   /** How this run opens its own pull request, when it can. */
   pullRequestTool: string | null = null,
+  pullRequest?: PullRequestDescriptionPrompt,
 ): string {
   const lines = [
     agent
@@ -180,14 +219,17 @@ export function buildSessionPrompt(
   }
   lines.push(...repositoryInstructions(repositories));
   lines.push(
-    PUBLISHING,
+    pullRequestTool ? PUBLISHING_BY_COMMAND : PUBLISHING,
     (pullRequestTool
-      ? `${pullRequestTool}\nUntil then nothing from this conversation is published. `
+      ? `${pullRequestTool}\n`
       : "Nothing from this conversation is published until the person opens a pull request with Create PR, on the card or on the Sessions page. ") +
       "When you change code, commit it with a descriptive message" +
       (repositories.length > 1 ? " in every repository you changed" : "") +
       ".",
   );
+  if (pullRequest) {
+    lines.push(pullRequestDescriptionAsk(pullRequest.template, cardTools ? { tool: true } : { file: pullRequest.file }, false));
+  }
   if (cardTools) {
     lines.push(
       "The set_pull_request and add_pull_request_comment tools set the pull request's title and description and post comments on it. If this card already has a pull request, Bento applies them at once; otherwise it keeps them until the branch is published.",
@@ -195,7 +237,7 @@ export function buildSessionPrompt(
   }
   if (artifactsDir) {
     lines.push(
-      `If your work produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the card. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
+      `If your work produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
   lines.push(

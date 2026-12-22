@@ -755,7 +755,9 @@ export class SpriteDriver implements SandboxDriver {
     const { command } = launch.spawn;
     const sprite = await this.openSprite(handle.externalId);
     if (opts?.execution && opts.execution.provider !== "sprite") throw new Error("Execution belongs to another provider");
-    const mine = selectSpriteSession(await sessionsOf(sprite), launch.commandLines, opts?.execution?.id);
+    // A known id may be finished: attaching to it still answers with its exit.
+    const sessions = await (opts?.execution ? sessionsOf(sprite) : runningSessionsOf(sprite));
+    const mine = selectSpriteSession(sessions, launch.commandLines, opts?.execution?.id);
     if (!mine) return null;
 
     await opts?.onExecution?.({ provider: "sprite", id: mine.id });
@@ -1637,7 +1639,7 @@ async function readExportIfReady(
  */
 async function exportSessionListed(sprite: Sprite, gitLine: string, bundlePath: string): Promise<boolean> {
   try {
-    const sessions = await sessionsOf(sprite);
+    const sessions = await runningSessionsOf(sprite);
     if (newestSessionFor(sessions, [gitLine])) return true;
     return sessions.some((session) => !session.tty && session.command.includes(bundlePath));
   } catch {
@@ -1866,6 +1868,15 @@ async function callFilesystem<T>(
 /** A session listing that fails the run closed, rather than parking it. */
 function sessionsOf(sprite: Pick<Sprite, "listSessions">): Promise<SpriteSession[]> {
   return bounded(sprite.listSessions(), SESSION_LIST_TIMEOUT_MS, "listing sessions");
+}
+
+/**
+ * Sprites 2 lists a finished session for thirty more seconds. Sprites 1 drops
+ * it at once, and there isActive is false for a quiet command too.
+ */
+async function runningSessionsOf(sprite: Pick<Sprite, "listSessions" | "backend">): Promise<SpriteSession[]> {
+  const sessions = await sessionsOf(sprite);
+  return sprite.backend === "sprites_2" ? sessions.filter((session) => session.isActive) : sessions;
 }
 
 function bounded<T>(work: Promise<T>, ms: number, what: string): Promise<T> {

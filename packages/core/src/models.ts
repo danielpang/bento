@@ -148,7 +148,7 @@ const BY_CLI: Record<string, readonly string[]> = {
   // providerForProfile.
   codex: ["openai", "openrouter", "vercel"],
   cursor: ["anthropic", "openai", "google", "xai", "cursor"],
-  opencode: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "ollama"],
+  opencode: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go", "opencode", "ollama"],
   pi: ["anthropic", "openai", "google", "deepseek", "openrouter", "vercel", "opencode-go"],
   pool: ["poolside"],
   dsh: ["deepseek", "opencode-go", "ollama"],
@@ -318,9 +318,9 @@ function providerOfModel(model: string): CatalogProvider | undefined {
     const named = MODEL_CATALOG.find((p) => p.id === model.slice(0, slash));
     if (named) return named;
   }
-  // Never Ollama or OpenCode Go by a bare id: both reuse other makers' ids,
+  // Never Ollama, OpenCode Go or Zen by a bare id: they reuse other makers' ids,
   // and a tool pointed at its own Ollama server must not be refused.
-  return MODEL_CATALOG.find((p) => p.id !== "ollama" && p.id !== "opencode-go" && p.models.some((m) => m.id === model));
+  return MODEL_CATALOG.find((p) => p.id !== "ollama" && p.id !== "opencode-go" && p.id !== "opencode" && p.models.some((m) => m.id === model));
 }
 
 /**

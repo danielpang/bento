@@ -160,6 +160,8 @@ export const organizationPolicies = pgTable("organization_policies", {
   allowedHosts: text("allowed_hosts").array().notNull().default(sql`'{}'::text[]`),
   /** Whether docs/bento/ write-ups go into pull requests. They stay on the branch. */
   includeStageNotesInPr: boolean("include_stage_notes_in_pr").notNull().default(false),
+  /** The team's pull request description template. Null is Bento's default. */
+  pullRequestTemplate: text("pull_request_template"),
   ...timestamps,
 });
 
@@ -215,6 +217,8 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** Set when a person archived the session; Sessions lists it only under Archived. */
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,
   },
   // Postgres does not index FK columns. Boards read by project, groups by
@@ -458,6 +462,13 @@ export const agentRuns = pgTable(
     .notNull()
     .default("queued"),
   prompt: text("prompt").notNull(),
+  /** What the transcript opens with when it is not the prompt: a thread shows what the person asked, not its brief and rules. */
+  shownPrompt: text("shown_prompt"),
+  /**
+   * Files sent with a session's first message, waiting in the artifact store
+   * until the run has a workspace to put them in. Cleared once placed.
+   */
+  inputFiles: jsonb("input_files").$type<{ name: string; mime: string; key: string }[]>(),
   /** Which board. `role` cannot say (both have judges). No default, on purpose. */
   type: text("type", { enum: ["pipeline", "swarm"] }).notNull(),
   /**
@@ -490,6 +501,8 @@ export const agentRuns = pgTable(
    * `liveSinceRecord`).
    */
   liveSession: boolean("live_session"),
+  /** Whether this run's agent knew a thread's project commands, so the next run of its session is not told them again. */
+  threadTools: boolean("thread_tools").notNull().default(false),
   sandboxExecution: jsonb("sandbox_execution").$type<{
     provider: "docker" | "sprite" | "modal" | "local-process";
     id: string;

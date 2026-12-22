@@ -18,9 +18,9 @@ async function scratchDir(prefix: string): Promise<string> {
   return realpath(await mkdtemp(path.join(tmpdir(), prefix)));
 }
 
-async function fixtureRepo(): Promise<string> {
+async function fixtureRepo(base = "main"): Promise<string> {
   const dir = await scratchDir("bento-worktree-repo-");
-  await run("git", ["-C", dir, "init", "-qb", "main"]);
+  await run("git", ["-C", dir, "init", "-qb", base]);
   await writeFile(path.join(dir, "README.md"), "fixture\n");
   await run("git", ["-C", dir, "add", "-A"]);
   await run("git", ["-C", dir, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "init"]);
@@ -315,6 +315,56 @@ test("a new card fetches its configured base while existing worktrees keep their
     manager.ensureAll([{ ...specs[0]!, defaultBranch: "missing" }], "bad", "feature/bad"),
     /Could not refresh origin\/missing/,
   );
+});
+
+/** A checkout whose base branch and origin's copy of it are both one commit behind its remote. */
+async function behindItsRemote(base = "main"): Promise<{ repo: string; remote: string; latest: string }> {
+  const repo = await fixtureRepo(base);
+  const remote = await scratchDir("bento-behind-remote-");
+  await run("git", ["clone", "-q", "--bare", repo, remote]);
+  await run("git", ["-C", repo, "remote", "add", "origin", remote]);
+  await run("git", ["-C", repo, "fetch", "-q", "origin"]);
+  const upstream = await scratchDir("bento-behind-upstream-");
+  await run("git", ["clone", "-q", remote, upstream]);
+  await writeFile(path.join(upstream, "merged.md"), "merged on GitHub\n");
+  await run("git", ["-C", upstream, "add", "-A"]);
+  await run("git", ["-C", upstream, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "merged"]);
+  await run("git", ["-C", upstream, "push", "-q", "origin", base]);
+  const { stdout } = await run("git", ["-C", upstream, "rev-parse", "HEAD"]);
+  return { repo, remote, latest: stdout.trim() };
+}
+
+test("a new branch starts from the remote's latest base even when the checkout has its own copy", async () => {
+  const { repo, latest } = await behindItsRemote();
+  const { stdout: localMain } = await run("git", ["-C", repo, "rev-parse", "main"]);
+  const manager = new WorktreeManager(await scratchDir("bento-behind-data-"));
+  const specs = [{ name: "app", localPath: repo, defaultBranch: "main" }];
+  const started = await Promise.all(
+    ["one", "two", "three"].map((key) => manager.ensureAll(specs, key, `feature/${key}`)),
+  );
+  for (const [work] of started) {
+    assert.equal((await run("git", ["-C", work!.worktreePath, "rev-parse", "HEAD"])).stdout.trim(), latest);
+    assert.equal(work!.staleBase, undefined);
+  }
+  assert.equal((await run("git", ["-C", repo, "rev-parse", "main"])).stdout, localMain, "the person's own main is not moved");
+});
+
+test("a repository whose default branch is master starts from the remote's latest master", async () => {
+  const { repo, latest } = await behindItsRemote("master");
+  const manager = new WorktreeManager(await scratchDir("bento-master-data-"));
+  const [work] = await manager.ensureAll([{ name: "app", localPath: repo, defaultBranch: "master" }], "master", "feature/master");
+  assert.equal((await run("git", ["-C", work!.worktreePath, "rev-parse", "HEAD"])).stdout.trim(), latest);
+  assert.equal((await run("git", ["-C", repo, "rev-parse", "origin/master"])).stdout.trim(), latest);
+});
+
+test("a remote that cannot be reached leaves a new branch on the local copy, and says so", async () => {
+  const { repo, remote } = await behindItsRemote();
+  await rm(remote, { recursive: true, force: true });
+  const { stdout: localMain } = await run("git", ["-C", repo, "rev-parse", "main"]);
+  const manager = new WorktreeManager(await scratchDir("bento-offline-data-"));
+  const [work] = await manager.ensureAll([{ name: "app", localPath: repo, defaultBranch: "main" }], "offline", "feature/offline");
+  assert.equal((await run("git", ["-C", work!.worktreePath, "rev-parse", "HEAD"])).stdout, localMain);
+  assert.equal(work!.staleBase, true);
 });
 
 test("a missing local base fails instead of silently inheriting HEAD", async () => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /**
  * Placeholder examples an empty composer cycles through. The Mac app uses the
- * same lists (`apps/mac/crates/bento-app/src/suggestions.rs`).
+ * same lists (`apps/desktop/crates/bento-app/src/suggestions.rs`).
  */
 
 export const SUGGESTION_PERIOD_MS = 2000;
