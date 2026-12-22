@@ -414,8 +414,10 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   const screen = workspaceScreen(path);
   const artifactsRoute = parseArtifactsRoute(path);
   const artifactsCardId = artifactsRoute && "cardId" in artifactsRoute ? artifactsRoute.cardId : null;
-  const workScreen = screen === "board" || (beta && screen === "sessions");
+  const archivedSessionsPage = screen === "sessions" && new URLSearchParams(window.location.search).get("archived") === "true";
+  const workScreen = screen === "board" || (beta && screen === "sessions" && !archivedSessionsPage);
   const [sessions, setSessions] = useState<ProjectSession[]>([]);
+  const [archivedSessionCount, setArchivedSessionCount] = useState(0);
   /** Null until the list has answered. An empty array means no projects. */
   const [projects, setProjects] = useState<{ id: string; name: string }[] | null>(null);
   // Desktop windows remember their own board; new windows start with the last
@@ -475,7 +477,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** The new session composer on the Sessions tab. Exclusive with a selected card. */
   const [composingSession, setComposingSession] = useState(false);
-  const sessionsList = beta && screen === "sessions";
+  const sessionsList = beta && screen === "sessions" && !archivedSessionsPage;
   const startNew = () => {
     if (sessionsList) {
       setSelectedId(null);
@@ -643,7 +645,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         setLoadedFor(null);
         return;
       }
-      if (screen === "artifacts") {
+      if (screen === "artifacts" || archivedSessionsPage) {
         setLoadedFor(forProject);
         if (projectsHeld.current !== null) setLoadError("");
         return;
@@ -660,8 +662,9 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       if (seq !== refreshSeq.current) return;
       setStages(pipeline.stages);
       setPipelineId(pipeline.id);
-      setFeatures(featureRows);
+      setFeatures(screen === "sessions" ? featureRows.filter((feature) => !feature.archivedAt) : featureRows);
       setSessions(conversations?.sessions ?? []);
+      setArchivedSessionCount(conversations?.archivedCount ?? 0);
       setRunStatus(snapshot.statuses);
       setLastOutput(snapshot.outputs);
       setLoadedFor(forProject);
@@ -675,7 +678,7 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       setLoadedFor(forProject);
       setLoadError(err instanceof Error ? err.message : String(err));
     }
-  }, [projectId, beta, screen]);
+  }, [projectId, beta, screen, archivedSessionsPage]);
 
   const loadProjectList = useCallback(() => {
     const wantedFeature = new URLSearchParams(window.location.search).get("feature");
@@ -1257,9 +1260,12 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
         primary={
           workScreen && !swarming ? (
             sessionsList ? (
-              <button className="btn btn-primary" title="New session (n)" aria-pressed={composingSession} onClick={startNew}>
-                New session
-              </button>
+              <>
+                {archivedSessionCount > 0 && <a className="btn btn-ghost" href="/sessions?archived=true">Archived ({archivedSessionCount})</a>}
+                <button className="btn btn-primary" title="New session (n)" aria-pressed={composingSession} onClick={startNew}>
+                  New session
+                </button>
+              </>
             ) : (
               <button className="btn btn-primary" title="New card (n)" onClick={() => setDialog("feature")}>
                 New card
@@ -1300,10 +1306,10 @@ function BoardScreen({ showSignOut, mode }: { showSignOut: boolean; mode: "local
       )}
 
       <div className="board-workspace">
-      {screen === "sessions" && !beta ? (
+      {screen === "sessions" && (!beta || archivedSessionsPage) ? (
         // Its own boundary, so the chunk load does not blank the chrome.
         <Suspense fallback={<SessionsListSkeleton framed />}>
-          <SessionsPage client={client} projectId={projectId} profiles={profiles} />
+          <SessionsPage key={projectId} client={client} projectId={projectId} profiles={profiles} archiveOnly={archivedSessionsPage} />
         </Suspense>
       ) : screen === "artifacts" ? (
         <Suspense fallback={<ArtifactsGridSkeleton framed={!artifactsCardId} />}>

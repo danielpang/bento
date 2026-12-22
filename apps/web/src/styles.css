@@ -5131,6 +5131,20 @@ a.pr-row:hover .pr-external {
 .sessions-list .session-card:last-child {
   border-bottom: 0;
 }
+.session-archive-row {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.session-archive-row:last-child {
+  border-bottom: 0;
+}
+.session-archive-row .session-card {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
 .session-card:hover {
   background: var(--panel-raised);
 }

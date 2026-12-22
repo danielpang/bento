@@ -913,6 +913,7 @@ export function projectRoutes(ctx: AppContext) {
         z.object({
           name: projectName.optional(),
           autoStartPipeline: z.boolean().optional(),
+          sessionAutoArchiveDays: z.number().int().min(0).max(3650).optional(),
         }),
       ),
       async (c) => {
@@ -925,6 +926,7 @@ export function projectRoutes(ctx: AppContext) {
         const patch: Partial<typeof projects.$inferInsert> = { updatedAt: new Date() };
         if (body.name !== undefined) patch.name = body.name;
         if (body.autoStartPipeline !== undefined) patch.autoStartPipeline = body.autoStartPipeline;
+        if (body.sessionAutoArchiveDays !== undefined) patch.sessionAutoArchiveDays = body.sessionAutoArchiveDays;
         const [updated] = await db(c, ctx)
           .update(projects)
           .set(patch)

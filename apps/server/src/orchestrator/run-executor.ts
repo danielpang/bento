@@ -187,6 +187,7 @@ import { enqueueSwarmTick, SWARM_TICK_QUEUE, tickAllLiveSwarms, tickSwarm } from
 import { SWARM_LAND_QUEUE, resumeClaimedLandings } from "./swarm/landing.js";
 import { SWARM_PUSH_QUEUE, ensureSwarmPushWorker, remoteBranchBundles } from "./swarm/remote-branches.js";
 import { reapIdleCardSandboxes } from "./idle-card-sandbox.js";
+import { archiveIdleSessions } from "./session-auto-archive.js";
 import { SWARM_START_OVER_QUEUE } from "./swarm/start-over.js";
 import {
   claimQueuedMessages,
@@ -3785,6 +3786,7 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
        */
       const steps: [string, () => Promise<void>][] = [
         ["swarm_reap", () => reapFinishedSwarmSandboxes(ctx)],
+        ["session_auto_archive", () => archiveIdleSessions(ctx)],
         ["card_idle_reap", () => reapIdleCardSandboxes(ctx)],
         ["modal_sweep", () => sweepOrphanModalSandboxes(ctx)],
       ];
@@ -3798,6 +3800,10 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
       }
     }),
   );
+  void archiveIdleSessions(ctx).catch((err: unknown) => {
+    console.warn("the idle session archive sweep did not finish:", err);
+    ctx.analytics?.captureException(err, null, null, { source: "session_auto_archive" });
+  });
   /** Not awaited: reclaiming machines must not delay boot. */
   void reapFinishedSandboxes(ctx)
     .catch((err: unknown) => {

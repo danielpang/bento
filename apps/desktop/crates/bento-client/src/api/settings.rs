@@ -106,6 +106,11 @@ impl Client {
         self.call("PATCH", &format!("/api/projects/{}", encode(id)), Some(Self::json(&Body { name })?))
     }
 
+    pub fn set_session_auto_archive_days(&self, id: &str, days: u32) -> Result<crate::types::Project> {
+        let body = serde_json::json!({"sessionAutoArchiveDays": days});
+        self.call("PATCH", &format!("/api/projects/{}", encode(id)), Some(Self::json(&body)?))
+    }
+
     /// Removes the project with everything in it. 409 while an agent is
     /// working one of its cards.
     pub fn delete_project(&self, id: &str) -> Result<Removed> {

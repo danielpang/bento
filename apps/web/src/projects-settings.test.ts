@@ -13,6 +13,7 @@ function project(id: string, name: string, localPath: string | null = null): Pro
     localPath,
     defaultBranch: "main",
     autoStartPipeline: false,
+    sessionAutoArchiveDays: 30,
     sandboxProvider: null,
     linearCreateIssues: false,
     linearTeamId: null,

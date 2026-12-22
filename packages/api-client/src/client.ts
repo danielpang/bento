@@ -671,7 +671,7 @@ export class BentoClient {
   }
 
   /** Only what is passed is written. */
-  updateProject(projectId: string, patch: { name?: string; autoStartPipeline?: boolean }) {
+  updateProject(projectId: string, patch: { name?: string; autoStartPipeline?: boolean; sessionAutoArchiveDays?: number }) {
     return this.request<Project>(`/api/projects/${projectId}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
@@ -685,8 +685,14 @@ export class BentoClient {
     });
   }
 
-  listSessions(projectId: string) {
-    return this.request<{ sessions: ProjectSession[] }>(`/api/projects/${projectId}/sessions`);
+  listSessions(projectId: string, archived = false) {
+    return this.request<{ sessions: ProjectSession[]; archivedCount: number }>(
+      `/api/projects/${projectId}/sessions${archived ? "?archived=true" : ""}`,
+    );
+  }
+
+  restoreSession(featureId: string) {
+    return this.request<Feature>(`/api/features/${featureId}/unarchive`, { method: "POST" });
   }
 
   /** Starts a conversation with an agent without a stage, as a card in the backlog. */
