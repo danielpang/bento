@@ -466,7 +466,8 @@ fn compose(s: &State, task: &SwarmTask, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     let attach = crate::attach::control(s, crate::attach::Target::SwarmTask, "task-attach", s.swarms.busy, k, layer);
     let chips = crate::attach::chips(s, crate::attach::Target::SwarmTask, "task", t, k);
     let keys = icons::send("Send", t, (!(empty || s.swarms.busy)).then_some(send)).key("task-send");
-    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.swarms.task_text.focused).key("task-composer");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.swarms.task_text.focused || crate::attach::dropping(s, crate::attach::Target::SwarmTask)).key("task-composer");
+    let field = crate::attach::drop_target(field, crate::attach::Target::SwarmTask, s.swarms.busy);
     let mut c = col().key("task-compose").w_full().gap(6.0).child(field);
     if let Some((ok, note)) = &s.swarms.task_note {
         c = c.child(label(note.clone(), 11.5, 450.0, if *ok { t.faint } else { t.failed }).wrap().key("task-note"));

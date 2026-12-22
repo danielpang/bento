@@ -546,7 +546,8 @@ fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, lay
         .build(k);
     let attach = crate::attach::control(s, Target::Session, "session-attach", o.busy, k, layer);
     let chips = crate::attach::chips(s, Target::Session, "session", t, k);
-    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused).key("session-composer");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused || crate::attach::dropping(s, Target::Session)).key("session-composer");
+    let field = crate::attach::drop_target(field, Target::Session, o.busy);
     crate::agent_command::popup(s, "session-agents", "session-composer", &o.composer.text, &o.agents, SESSION_AGENTS, t, k, layer);
     let thread = s.screen == Screen::Project;
     let named = crate::agent_command::agent_in(&o.composer.text, crate::agent_command::profiles(s));
@@ -642,7 +643,8 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
     }
     let missing = crate::pages::settings::agent_form::missing_tool_note(s, named.map_or(c.cli, |p| p.cli.as_str()), "compose", not_installed, t, k);
     tools = tools.child(icons::send("Start session", t, (c.ready() && missing.is_none()).then_some(start)).key("compose-start"));
-    let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, t.line).child(prompt);
+    let edge = if crate::attach::dropping(s, Target::Compose) { t.focus } else { t.line };
+    let mut card = col().key("compose-card").w_full().padding(12.0).gap(10.0).radius(12.0).fill(t.panel).border(1.0, edge).child(prompt);
     if let Some(chips) = crate::attach::chips(s, Target::Compose, "compose", t, k) {
         card = card.child(chips.px(0.0).pt(0.0));
     }
@@ -652,7 +654,7 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
     if let Some(e) = &c.error {
         card = card.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("compose-error"));
     }
-    card = card.child(tools);
+    card = crate::attach::drop_target(card.child(tools), Target::Compose, c.busy);
     let under = row().w_full().gap(8.0).center_y().child(spacer()).child(crate::screens::parts::send_hint(c.busy.then_some("Starting the agent…"), t));
     let column = col()
         .w_full()

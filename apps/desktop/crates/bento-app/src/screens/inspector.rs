@@ -244,6 +244,7 @@ fn composer(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let attach = crate::attach::control(s, crate::attach::Target::Card, "attach", s.transcript.sending, k, layer);
     let chips = crate::attach::chips(s, crate::attach::Target::Card, "composer", t, k);
     let keys = icons::send("Send", t, (!empty).then_some(send)).key("send");
-    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.composer.focused).key("composer");
+    let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.composer.focused || crate::attach::dropping(s, crate::attach::Target::Card)).key("composer");
+    let field = crate::attach::drop_target(field, crate::attach::Target::Card, s.transcript.sending);
     col().key("composer-box").w_full().child(field)
 }

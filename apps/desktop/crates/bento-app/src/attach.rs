@@ -52,6 +52,8 @@ pub struct Attach {
     pub files: HashMap<Target, Vec<Picked>>,
     /// A file that was not added, and why.
     pub note: Option<(Target, String)>,
+    /// The composer files are being dragged over.
+    pub drop_over: Option<Target>,
 }
 
 pub fn files(s: &State, target: Target) -> &[Picked] {
@@ -133,6 +135,30 @@ pub fn add(s: &mut State, target: Target, paths: Vec<PathBuf>) {
         list.push(Picked { attachment: Attachment::new(name.clone(), mime_of(&path), &bytes), name, size: bytes.len() });
     }
     s.attach.note = note.map(|n| (target, n));
+}
+
+pub fn dropping(s: &State, target: Target) -> bool {
+    s.attach.drop_over == Some(target)
+}
+
+/// Makes `el` take files dragged onto it from another app, as the plus's picker would. Being the
+/// innermost target, it wins over a page's own drop target around it.
+pub fn drop_target(el: El, target: Target, disabled: bool) -> El {
+    if disabled {
+        return el;
+    }
+    el.on_drop_files(move |s: &mut State, paths: &[PathBuf], _: &mut Tx| {
+        s.attach.drop_over = None;
+        s.attach.menu = None;
+        add(s, target, paths.to_vec());
+    })
+    .on_drop_hover(move |s: &mut State, over, _: &mut Tx| {
+        if over {
+            s.attach.drop_over = Some(target);
+        } else if s.attach.drop_over == Some(target) {
+            s.attach.drop_over = None;
+        }
+    })
 }
 
 pub fn mime_of(path: &Path) -> &'static str {

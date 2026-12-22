@@ -303,6 +303,16 @@ pub const SCENES: &[Scene] = &[
         s.sessions.compose = Some(c);
         crate::attach::fixture(s, crate::attach::Target::Compose);
     }),
+    ("sessions/drop", |s| {
+        base(s);
+        open(s, "running", true);
+        s.attach.drop_over = Some(crate::attach::Target::Session);
+    }),
+    ("sessions/compose-drop", |s| {
+        base(s);
+        s.sessions.compose = Some(Compose::new(Some(("claude-code", "claude-sonnet-5"))));
+        s.attach.drop_over = Some(crate::attach::Target::Compose);
+    }),
     ("sessions/list", base),
     ("sessions/finished", |s| {
         base(s);
