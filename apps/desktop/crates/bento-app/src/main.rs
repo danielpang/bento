@@ -97,6 +97,12 @@ fn menu_keys(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         new_card(s, tx);
         return true;
     }
+    for &(_, keys, action) in CREATE_ACTIONS {
+        if pressed(keys) {
+            action(s, tx);
+            return true;
+        }
+    }
     for (n, (screen, _)) in shortcuts::PAGES.into_iter().enumerate() {
         if pressed(&shortcuts::page(n)) {
             go(screen)(s, tx);
@@ -336,6 +342,25 @@ fn new_card(s: &mut State, _: &mut Tx) {
     }
 }
 
+fn new_session(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    if s.phase == Phase::Ready && s.project.is_some() {
+        pages::show(s, Screen::Sessions);
+        s.sessions.archive = None;
+        if s.sessions.compose.is_none() {
+            pages::sessions::compose(s);
+        }
+    }
+}
+
+fn new_workstream(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    if s.phase == Phase::Ready && s.project.is_some() {
+        pages::show(s, Screen::Project);
+        pages::project::new_chat(s);
+    }
+}
+
 fn new_project(s: &mut State, _: &mut Tx) {
     s.enter(s.focused);
     if s.phase == Phase::Ready {
@@ -350,6 +375,14 @@ fn send_feedback(s: &mut State, _: &mut Tx) {
     }
 }
 
+type MenuAction = fn(&mut State, &mut Tx);
+
+const CREATE_ACTIONS: &[(&str, &str, MenuAction)] = &[
+    ("New Session", shortcuts::NEW_SESSION, new_session),
+    ("New Workstream", shortcuts::NEW_WORKSTREAM, new_workstream),
+    ("New Project…", shortcuts::NEW_PROJECT, new_project),
+];
+
 /// The menu bar beside winit's app menu and the standard Edit and Window
 /// menus. `update` is the update item's title and whether it can be picked
 /// (`Updates::menu`).
@@ -361,9 +394,11 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         MenuItem::new("New Window", new_window).menu("File").key_equivalent(chord(shortcuts::NEW_WINDOW)),
         MenuItem::new("New Window", new_window).id("dock-new-window").dock(),
         MenuItem::new("New Card", new_card).menu("File").key_equivalent(chord(shortcuts::NEW_CARD)),
-        MenuItem::new("New Project…", new_project).menu("File"),
-        MenuItem::new("Send Feedback…", send_feedback).menu("Help"),
     ];
+    for &(title, keys, action) in CREATE_ACTIONS {
+        items.push(MenuItem::new(title, action).menu("File").key_equivalent(chord(keys)));
+    }
+    items.push(MenuItem::new("Send Feedback…", send_feedback).menu("Help"));
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
         items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));
     }
@@ -481,5 +516,33 @@ mod tests {
     fn menus_build() {
         let items = super::menus(super::updates::Updates::new(None).menu());
         assert!(items.len() > super::shortcuts::PAGES.len());
+        for &(title, keys, _) in super::CREATE_ACTIONS {
+            let item = items.iter().find(|item| item.title() == title).unwrap();
+            assert_eq!(item.key_equivalent_shortcut(), Some(&super::chord(keys)));
+        }
+    }
+
+    #[test]
+    fn creation_actions_open_the_right_composer_and_keep_drafts() {
+        use super::*;
+        let mut s = State::new();
+        let mut tx = Tx::default();
+        fixtures::board(&mut s);
+
+        new_session(&mut s, &mut tx);
+        assert_eq!(s.screen, Screen::Sessions);
+        s.sessions.compose.as_mut().unwrap().prompt.text = "Session draft".into();
+
+        new_workstream(&mut s, &mut tx);
+        assert_eq!(s.screen, Screen::Project);
+        assert!(s.chat.new_chat);
+        assert!(s.chat.page.compose.is_none());
+
+        new_session(&mut s, &mut tx);
+        assert_eq!(s.sessions.compose.as_ref().unwrap().prompt.text, "Session draft");
+
+        s.project = None;
+        new_project(&mut s, &mut tx);
+        assert!(s.new_project.is_some());
     }
 }

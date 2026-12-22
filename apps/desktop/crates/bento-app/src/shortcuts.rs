@@ -7,6 +7,9 @@ use crate::state::Screen;
 
 pub const NEW_CARD: &str = "mod+n";
 pub const NEW_WINDOW: &str = "mod+shift+n";
+pub const NEW_SESSION: &str = "mod+shift+s";
+pub const NEW_WORKSTREAM: &str = "mod+shift+w";
+pub const NEW_PROJECT: &str = "mod+shift+p";
 /// N alone on the board, when no field has the keys.
 pub const NEW_CARD_ON_BOARD: &str = "n";
 pub const SETTINGS: &str = "mod+comma";
@@ -46,6 +49,9 @@ pub fn groups() -> Vec<Group> {
     let mut general = vec![
         bind(&[NEW_CARD], "New card"),
         bind(&[NEW_WINDOW], "New window"),
+        bind(&[NEW_SESSION], "New session"),
+        bind(&[NEW_WORKSTREAM], "New workstream"),
+        bind(&[NEW_PROJECT], "New project"),
         bind(&[SETTINGS], "Settings"),
         bind(&[SIDEBAR, "mod+shift+b"], "Show or hide the sidebar"),
         bind(&[INSPECTOR], "Show or hide the inspector"),
