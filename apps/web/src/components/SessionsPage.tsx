@@ -28,14 +28,20 @@ export function SessionsPage({
   client,
   projectId,
   profiles,
+  archiveOnly = false,
 }: {
   client: BentoClient;
   projectId: string | null;
   profiles: AgentProfile[];
+  archiveOnly?: boolean;
 }) {
   const toast = useToast();
   const [sessions, setSessions] = useState<ProjectSession[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
+  const archived = archiveOnly || showArchive;
+  const [archivedCount, setArchivedCount] = useState(0);
+  const [restoring, setRestoring] = useState<string | null>(null);
   /** Not in the address on purpose: /session is what deep links open. */
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** Bumped by the board stream so the open pane refetches off this subscription. */
@@ -56,18 +62,34 @@ export function SessionsPage({
     if (!projectId) return;
     const seq = ++requestSeq.current;
     try {
-      const list = await client.listSessions(projectId);
+      const list = await client.listSessions(projectId, archived);
       if (seq !== requestSeq.current) return;
       setSessions(list.sessions);
+      setArchivedCount(list.archivedCount ?? 0);
       setLoadFailed(false);
     } catch (err) {
       if (seq !== requestSeq.current) return;
       toastRef.current.fail(err);
       setLoadFailed(true);
     }
-  }, [client, projectId]);
+  }, [client, projectId, archived]);
 
-  // A project switch clears the old project's rows and open conversation.
+  const refreshCurrent = useRef(refresh);
+  refreshCurrent.current = refresh;
+
+  async function restore(featureId: string) {
+    setRestoring(featureId);
+    try {
+      await client.restoreSession(featureId);
+      await refreshCurrent.current();
+    } catch (err) {
+      toast.fail(err);
+    } finally {
+      setRestoring(null);
+    }
+  }
+
+  // A project or archive-view switch clears the old rows and open conversation.
   useEffect(() => {
     setSessions(null);
     setLoadFailed(false);
@@ -190,7 +212,7 @@ export function SessionsPage({
   }
 
   /* No conversations yet: the composer is the screen. */
-  if (sessions?.length === 0 && projectId && selectedId === null) {
+  if (!archived && archivedCount === 0 && sessions?.length === 0 && projectId && selectedId === null) {
     return (
       <div className="sessions-screen sessions-screen-compose" ref={screenRef}>
         <SessionComposer
@@ -217,11 +239,23 @@ export function SessionsPage({
       <div className="sessions-pane">
         <header className="surface-heading">
           <div>
-            <h1>Sessions</h1>
+            <h1>{archived ? "Archived sessions" : "Sessions"}</h1>
           </div>
           <div className="surface-heading-actions">
             {sessions && <span className="surface-count">{sessions.length} conversations</span>}
-            {projectId && (
+            {archiveOnly ? (
+              <a className="btn btn-ghost" href="/sessions">Back to Sessions</a>
+            ) : (archived || archivedCount > 0) && (
+              <button className="btn btn-ghost" aria-pressed={archived} disabled={restoring !== null}
+                onClick={() => {
+                  if (paneOpen) closePane();
+                  setSessions(null);
+                  setShowArchive(!archived);
+                }}>
+                Archived ({archivedCount})
+              </button>
+            )}
+            {projectId && !archived && (
               <button
                 className="btn btn-primary"
                 aria-label="New session"
@@ -234,6 +268,7 @@ export function SessionsPage({
           </div>
         </header>
         {sessions === null && <SessionsListSkeleton />}
+        {sessions?.length === 0 && <p className="muted">{archived ? "No archived sessions." : "No active sessions."}</p>}
         {sessions && sessions.length > 0 && (
           <div className="sessions-list">
             {sessions.map((session) => {
@@ -242,7 +277,7 @@ export function SessionsPage({
               const agent = run.agentName ?? profile?.name ?? "agent";
               // The coding agent, not the profile's name.
               const cli = run.agentCli ?? profile?.cli ?? null;
-              return (
+              const card = (
                 <a
                   key={session.featureId}
                   className="session-card"
@@ -285,6 +320,15 @@ export function SessionsPage({
                   </span>
                 </a>
               );
+              return archived ? (
+                <div className="session-archive-row" key={session.featureId}>
+                  {card}
+                  <button className="btn btn-ghost" type="button" aria-label={`Restore ${session.title}`}
+                    disabled={restoring !== null} onClick={() => void restore(session.featureId)}>
+                    {restoring === session.featureId ? "Restoring…" : "Restore"}
+                  </button>
+                </div>
+              ) : card;
             })}
           </div>
         )}

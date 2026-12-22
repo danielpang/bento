@@ -59,6 +59,12 @@ export function ProjectSettings({
         </div>
         {project.localPath && <p className="muted">{project.localPath}</p>}
       </section>
+      <SessionArchiveCard
+        key={`${project.id}:${project.sessionAutoArchiveDays}`}
+        client={client}
+        project={project}
+        onChanged={onChanged}
+      />
       {/* Hidden when Linear is not connected: the toggle would do nothing. */}
       {status?.connected && (
         <InboundCard
@@ -78,6 +84,51 @@ export function ProjectSettings({
         onChanged={onChanged}
       />
     </>
+  );
+}
+
+function SessionArchiveCard({ client, project, onChanged }: {
+  client: BentoClient;
+  project: Project;
+  onChanged: () => void;
+}) {
+  const toast = useToast();
+  const [saved, setSaved] = useState(project.sessionAutoArchiveDays);
+  const [value, setValue] = useState(String(saved));
+  const [busy, setBusy] = useState(false);
+  const days = Number(value);
+  const valid = value !== "" && Number.isInteger(days) && days >= 0 && days <= 3650;
+
+  return (
+    <section className="section settings-card">
+      <h3 className="settings-title">Session auto-archive</h3>
+      <p className="muted" id="session-archive-help">
+        Move inactive sessions in this project to Archived. You can restore them at any time.
+        Enter 0 to turn off auto-archiving.
+      </p>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy || !valid || days === saved) return;
+        setBusy(true);
+        try {
+          const updated = await client.updateProject(project.id, { sessionAutoArchiveDays: days });
+          setSaved(updated.sessionAutoArchiveDays);
+          onChanged();
+        } catch (err) {
+          toast.fail(err);
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label className="field">
+          <span className="label">Days of inactivity</span>
+          <input className="input" type="number" min={0} max={3650} step={1} required
+            aria-describedby="session-archive-help" value={value} disabled={busy}
+            onChange={(e) => setValue(e.target.value)} />
+        </label>
+        <button className="btn btn-primary" type="submit" disabled={busy || !valid || days === saved}>Save</button>
+      </form>
+    </section>
   );
 }
 

@@ -46,6 +46,8 @@ export const projects = pgTable("projects", {
   sandboxProvider: text("sandbox_provider", { enum: ["auto", "sprite", "modal", "docker"] }).default("auto"),
   /** Whether a Linear issue enters the first stage instead of the backlog. */
   autoStartPipeline: boolean("auto_start_pipeline").notNull().default(false),
+  /** 0 turns off automatic session archiving. */
+  sessionAutoArchiveDays: integer("session_auto_archive_days").notNull().default(30),
   /** Whether a card created here files a Linear issue. */
   linearCreateIssues: boolean("linear_create_issues").notNull().default(true),
   /**
@@ -217,7 +219,7 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
-  /** Set when a person archived the session; Sessions lists it only under Archived. */
+  /** Sessions lists the card only under Archived when set. */
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,
   },

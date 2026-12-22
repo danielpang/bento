@@ -162,6 +162,7 @@ pub enum Msg {
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
     Renamed(Result<(), String>),
+    SessionArchiveSaved(Result<Project, String>),
     ProjectRemoved(Result<String, String>),
     StageSaved(Result<(), String>),
     Active(Result<usize, String>),
@@ -237,6 +238,7 @@ pub fn apply(s: &mut State, m: Msg) {
                 Err(e) => s.toast(e),
             }
         }
+        Msg::SessionArchiveSaved(result) => projects::archive_saved(s, result),
         Msg::ProjectRemoved(result) => {
             s.settings.busy = false;
             match result {

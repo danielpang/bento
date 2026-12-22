@@ -61,8 +61,14 @@ pub struct Project {
     pub created_at: Option<String>,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default = "default_session_auto_archive_days")]
+    pub session_auto_archive_days: u32,
     #[serde(flatten)]
     pub linear: crate::api::linear::ProjectLinear,
+}
+
+fn default_session_auto_archive_days() -> u32 {
+    30
 }
 
 /// The body of `POST /api/projects`. In local mode `local_path` is a git

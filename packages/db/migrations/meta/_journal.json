@@ -659,6 +659,13 @@
       "when": 1795000000000,
       "tag": "0093_run_shown_prompt",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1795100000000,
+      "tag": "0094_session_auto_archive",
+      "breakpoints": true
     }
   ]
 }

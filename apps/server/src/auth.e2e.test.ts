@@ -1005,6 +1005,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["GET", `/api/projects/${project.id}`],
     ["PATCH", `/api/projects/${project.id}`, { body: JSON.stringify({ name: "Stolen" }) }],
     ["PATCH", `/api/projects/${project.id}`, { body: JSON.stringify({ autoStartPipeline: true }) }],
+    ["PATCH", `/api/projects/${project.id}`, { body: JSON.stringify({ sessionAutoArchiveDays: 0 }) }],
     ["GET", `/api/projects/${project.id}/pipeline`],
     ["GET", `/api/projects/${project.id}/pipeline/export`],
     [

@@ -510,7 +510,7 @@ export function featureRoutes(ctx: AppContext) {
       if (!feature.archivedAt) return c.json(feature);
       const [updated] = await db(c, ctx)
         .update(features)
-        .set({ archivedAt: null })
+        .set({ archivedAt: null, updatedAt: new Date() })
         .where(eq(features.id, feature.id))
         .returning();
       if (!updated) return c.json({ error: "not found" }, 404);

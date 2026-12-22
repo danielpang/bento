@@ -47,6 +47,7 @@ pub struct Projects {
     pub rename: Option<Rename>,
     pub remove: Option<Remove>,
     pub stage: Option<StageDraft>,
+    archive_days: Option<TextEdit>,
     pub linear: linear::Page,
 }
 
@@ -73,6 +74,7 @@ pub fn load_pipeline(s: &mut State) {
 
 fn open(s: &mut State, id: Option<String>) {
     s.settings.projects.open = id;
+    s.settings.projects.archive_days = None;
     s.settings.projects.pipeline = Load::Loading;
     load_pipeline(s);
     if s.settings.projects.open.is_some() {
@@ -139,6 +141,38 @@ pub fn what_goes_with_it(cards: Option<usize>) -> String {
         None => format!("Its cards, their runs and transcripts, its repositories, and its pipeline all go with it. {undone}"),
         Some(0) => format!("It has no cards. Its repositories and its pipeline go with it. {undone}"),
         Some(n) => format!("Its {n} card{}, their runs and transcripts, its repositories, and its pipeline all go with it. {undone}", if n == 1 { "" } else { "s" }),
+    }
+}
+
+fn archive_days(edit: &TextEdit) -> Option<u32> {
+    edit.text.trim().parse::<u32>().ok().filter(|&days| days <= 3650)
+}
+
+fn save_archive_days(s: &mut State, _: &mut Tx) {
+    let p = &s.settings.projects;
+    let (Some(id), Some(days)) = (p.open.clone(), p.archive_days.as_ref().and_then(archive_days)) else { return };
+    let Load::Ready(projects) = &p.list else { return };
+    if s.settings.busy || !projects.iter().any(|project| project.id == id && project.session_auto_archive_days != days) {
+        return;
+    }
+    s.settings.busy = s.conn.spawn(move |c| Msg::SessionArchiveSaved(c.set_session_auto_archive_days(&id, days).map_err(data::err)));
+}
+
+pub fn archive_saved(s: &mut State, result: Result<Project, String>) {
+    s.settings.busy = false;
+    match result {
+        Ok(updated) => {
+            let p = &mut s.settings.projects;
+            if p.open.as_deref() == Some(updated.id.as_str()) {
+                p.archive_days = None;
+            }
+            if let Load::Ready(projects) = &mut p.list {
+                if let Some(project) = projects.iter_mut().find(|project| project.id == updated.id) {
+                    project.session_auto_archive_days = updated.session_auto_archive_days;
+                }
+            }
+        }
+        Err(err) => s.toast(err),
     }
 }
 
@@ -310,7 +344,30 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             pipe = pipe.child(rows);
         }
     }
-    linear::view(s, project, t, k, layer).into_iter().fold(col().w_full().gap(14.0).child(head).child(pipe), El::child)
+    let body = col().w_full().gap(14.0).child(head).child(session_archive(s, project, t, k)).child(pipe);
+    linear::view(s, project, t, k, layer).into_iter().fold(body, El::child)
+}
+
+fn session_archive(s: &State, project: &Project, t: &Tokens, k: &Kit) -> El {
+    let saved = project.session_auto_archive_days;
+    let initial = saved.to_string();
+    let fallback = TextEdit::new(&initial);
+    let edit = s.settings.projects.archive_days.as_ref().unwrap_or(&fallback);
+    let busy = s.settings.busy;
+    let dirty = archive_days(edit).is_some_and(|days| days != saved);
+    let input = TextInput::new(edit)
+        .label("Days of inactivity")
+        .width(None)
+        .disabled(busy)
+        .on_edit(move |s: &mut State| s.settings.projects.archive_days.get_or_insert_with(|| TextEdit::new(&initial)))
+        .on_submit(save_archive_days)
+        .build(k)
+        .key("session-archive-days");
+    panel("session-auto-archive", t)
+        .child(title_row("Session auto-archive", None, t))
+        .child(note("Move inactive sessions in this project to Archived. You can restore them at any time. Enter 0 to turn off auto-archiving.", t))
+        .child(Field::new().label("Days of inactivity (0 to 3650)").control(input).build(k))
+        .child(crate::screens::parts::primary("Save", t, dirty && !busy, save_archive_days).key("session-archive-save"))
 }
 
 /// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR automatically]".

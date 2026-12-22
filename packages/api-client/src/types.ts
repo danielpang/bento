@@ -7,6 +7,7 @@ export interface Project {
   localPath: string | null;
   defaultBranch: string;
   autoStartPipeline: boolean;
+  sessionAutoArchiveDays: number;
   /**
    * Always "auto" (a Fly sprite, then Modal, when hosted): nothing in the
    * product sets anything else.
@@ -135,6 +136,7 @@ export interface Feature {
    * publishes on its own.
    */
   standalone?: boolean;
+  archivedAt?: string | null;
 }
 
 export interface RelatedCard {

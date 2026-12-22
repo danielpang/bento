@@ -57,6 +57,7 @@ import {
   recoverInterruptedRuns,
 } from "./orchestrator/run-executor.js";
 import { reapSandbox } from "./orchestrator/reap-sandbox.js";
+import { archiveIdleSessions } from "./orchestrator/session-auto-archive.js";
 import { appendRunEvent, saidEarlier } from "./orchestrator/transcript.js";
 import {
   JUDGE_PROMPT_PREFIX,
@@ -535,6 +536,70 @@ test("a session starts an agent without a stage and stays in the backlog", { tim
     body: JSON.stringify({ cli: "fake", model: "x", prompt: "   " }),
   });
   assert.equal(refused.status, 400);
+});
+
+test("idle sessions follow the project's archive window and can be restored", async () => {
+  const { project, stages: projectStages } = await setupProject("Session retention");
+  const { project: disabled, stages: disabledStages } = await setupProject("No automatic archive");
+  const profile = await fakeProfile("Retention fixture");
+  const now = new Date();
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+  const old = ago(31);
+  const session = async (title: string, options: {
+    projectId?: string; card?: Partial<typeof features.$inferInsert>; run?: Partial<typeof agentRuns.$inferInsert>;
+  } = {}) => {
+    const card = await createFeature(options.projectId ?? project.id, title);
+    await ctx.db.update(features).set({ standalone: true, updatedAt: old, ...options.card }).where(eq(features.id, card.id));
+    await ctx.db.insert(agentRuns).values({
+      type: "pipeline", featureId: card.id, agentProfileId: profile.id, prompt: "fixture",
+      stageId: (options.projectId === disabled.id ? disabledStages : projectStages)[0]!.id,
+      status: "succeeded", executor: "runner", queuedAt: old, endedAt: old, ...options.run,
+    });
+    return card.id;
+  };
+  const stale = await session("Idle for 31 days");
+  const boundary = await session("Exactly 30 days", { card: { updatedAt: ago(30) } });
+  const recent = await session("Idle for 10 days", { run: { endedAt: ago(10) } });
+  await session("Active", { run: { status: "running", endedAt: null } });
+  const pending = await session("Has a pending message");
+  await ctx.db.insert(featureMessages).values({ featureId: pending, text: "Still waiting", status: "queued", createdAt: old });
+  const messaged = await session("Recent message");
+  await ctx.db.insert(featureMessages).values({ featureId: messaged, text: "Recently delivered", status: "delivered", createdAt: ago(1) });
+  await session("Workstream", { card: { kind: "coordinator" } });
+  await session("Pipeline card", { card: { currentStageId: projectStages[0]!.id } });
+  const alreadyArchived = await session("Manually archived", { card: { archivedAt: old } });
+  const optOut = await session("Idle but opted out", { projectId: disabled.id });
+
+  const url = (id: string) => `/api/projects/${id}`;
+  const setting = (id: string, days: number) => app.request(url(id), {
+    method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sessionAutoArchiveDays: days }),
+  });
+  assert.equal((await json<{ sessionAutoArchiveDays: number }>(await app.request(url(project.id)))).sessionAutoArchiveDays, 30);
+  for (const invalid of [-1, 2.5, 3651]) assert.equal((await setting(project.id, invalid)).status, 400);
+  assert.equal((await json<{ sessionAutoArchiveDays: number }>(await setting(disabled.id, 0))).sessionAutoArchiveDays, 0);
+  const archivedIds = async (id: string) => new Set((await json<{ sessions: { featureId: string }[] }>(
+    await app.request(`${url(id)}/sessions?archived=true`),
+  )).sessions.map(({ featureId }) => featureId));
+  const events: string[] = [];
+  const unsubscribe = ctx.bus.onBoardEvent(project.id, (event) => {
+    if (event.type === "feature_updated") events.push(event.featureId);
+  });
+  try {
+    await archiveIdleSessions(ctx, now);
+    await archiveIdleSessions(ctx, now);
+    assert.deepEqual(events, [stale], "only newly archived sessions announce an update");
+    assert.deepEqual(await archivedIds(project.id), new Set([stale, alreadyArchived]));
+    assert.deepEqual(await archivedIds(disabled.id), new Set());
+  } finally {
+    unsubscribe();
+  }
+  assert.equal((await app.request(`/api/features/${stale}/unarchive`, { method: "POST" })).status, 200);
+  await setting(project.id, 7);
+  await setting(disabled.id, 7);
+  await archiveIdleSessions(ctx, now);
+  assert.deepEqual(await archivedIds(project.id), new Set([boundary, recent, alreadyArchived]));
+  assert.deepEqual(await archivedIds(disabled.id), new Set([optOut]));
 });
 
 test("a project started with a new repository runs an agent in it", { timeout: 90_000 }, async () => {
