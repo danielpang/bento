@@ -477,7 +477,7 @@ fn entries(s: &State) -> [Entry; 5] {
             title: "Share analytics",
             // Off is always the person's own choice, made here or in Settings.
             done: Done::reviewed_or(true, o.reviewed_analytics || !crate::telemetry::enabled()),
-            body: "Would you like to share usage analytics and error reports? They help us improve Bento. The data is anonymous, and you can opt out any time in Settings, Account.",
+            body: "Would you like to share usage analytics and error reports? They help us improve Bento. The data is anonymous, and you can opt out any time in Settings.",
             action: None,
             hint: None,
         },
@@ -541,7 +541,7 @@ pub fn walkthrough(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let mut title = row().w_full().gap(8.0).center_y().child(label(current.title, 15.0, 600.0, t.text));
     match current.done {
         Done::Yes => title = title.child(badge("Done", t.succeeded, t)),
-        Done::Defaults => title = title.child(badge("Using defaults", t.idle, t)),
+        Done::Defaults if current.step != Step::Analytics => title = title.child(badge("Using defaults", t.idle, t)),
         _ => {}
     }
     let mut body = col()
