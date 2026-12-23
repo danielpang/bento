@@ -14,7 +14,6 @@ pub mod linear;
 pub mod mcp;
 pub mod project_chat;
 pub mod providers;
-pub mod requirements;
 pub mod review;
 pub mod sessions;
 pub mod settings;

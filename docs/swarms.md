@@ -11,19 +11,6 @@ A swarm takes one goal and works it with many agents at once. A planner agent sp
 5. **Merge.** An accepted branch joins the merge queue and is committed to the swarm's branch. If two branches conflict, an agent reconciles them, and nothing else merges until that is settled.
 6. **Final check.** Once everything else is done, the judge agent and the check command (if set) run. Either one can send work back.
 
-## Who can use swarms
-
-The **Swarms** tab is shown to everyone. Beta features do not decide who can run swarms.
-
-| Where | What it takes |
-| --- | --- |
-| Local Bento | Always available. Swarms run in your own Docker. |
-| Hosted Bento | The team's plan must include swarms (Pro and above). Then you must be let in from the waitlist. |
-
-On a hosted team without a paid plan, the tab says swarms are only available on paid plans, with **Subscribe** for an owner or admin. On a paid plan before you have access, the tab offers **Join waitlist**, and you get an email once you are let in. If access could not be checked, the tab says so and offers **Try again**.
-
-A hosted swarm keeps its work on GitHub, so it needs a GitHub connection ("Connect GitHub under Settings, GitHub to run swarms.") and a GitHub remote on every repository in the project. A project that runs its agents on your own machines (a runner) cannot run a swarm.
-
 ## Creating a swarm
 
 The Swarms tab opens on the composer when a project has no swarms yet; otherwise press **Create swarm** in the swarm switcher. A goal is enough; everything else starts with a sensible default. Press **Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) or the send button to create the swarm. Enter starts a new line.
@@ -85,7 +72,6 @@ A run whose sandbox failed before its agent started is restarted by Bento withou
 | Budget reached | Spend hit the budget | **Raise budget** |
 | Time limit reached | The swarm ran past its time limit | **Raise time limit** |
 | Usage limit | Your agents hit their provider's usage limit | Starts again by itself at the reset, or **Resume work** sooner |
-| Agent hours used | The hosted team used all its agent hours | New agents start when hours are available |
 
 **Stop swarm** ends the swarm for good and stops agents where they are. A finished swarm offers **Add follow up** to add work on the same branch.
 
@@ -102,10 +88,10 @@ Nothing opens a pull request automatically. Once any task is committed to the sw
 
 The description is the planner's summary for reviewers, cut to fit GitHub's length limit. If opening was cut off midway, click again to finish it. If the sandbox was lost before some tasks reached GitHub, the result lists them as missing.
 
-## Cost and agent hours
+## Cost
 
-The figures under the title show a **Spend estimate** once agents report a cost or the swarm has a budget. Each drawer shows its own task's spend. On hosted Bento, sandbox time counts against the team's agent hours, the same as a card's run. A run that failed because of Bento or its sandbox is not charged. On local Bento, runs that use your own signed in agent show their cost as notional; the budget then warns rather than stops the swarm.
+The figures under the title show a **Spend estimate** once agents report a cost or the swarm has a budget. Each drawer shows its own task's spend. Runs that use your own signed in agent show their cost as notional; the budget then warns rather than stops the swarm.
 
 ## Sandboxes after a swarm ends
 
-A swarm's sandbox is kept while the swarm can still be resumed or retried. A failed swarm keeps its sandbox for about a week so its tasks and merge queue can be retried, and the page shows until when. Opening a pull request for a swarm that has ended releases its sandboxes as soon as its merge queue has nothing waiting or left to retry, because its work is on GitHub and a retry rebuilds from there. A failed task keeps its own sandbox so it can still be retried in place. **Archive** a finished swarm, or **Delete swarm**, to release its sandbox. When a swarm is done, cancelled, or released this way, every task's sandbox goes with the swarm's. Deleting removes the swarm, its plan, runs, and transcripts; published branches and pull requests remain. Before a hosted sandbox is removed, Bento makes sure the swarm's branch, and the branch of any task that never merged, is on GitHub. On local Bento with Docker, a task's checkout is removed only when your repository has every commit in it and it holds no uncommitted files; otherwise it is left in place for you.
+A swarm's sandbox is kept while the swarm can still be resumed or retried. A failed swarm keeps its sandbox for about a week so its tasks and merge queue can be retried, and the page shows until when. Opening a pull request for a swarm that has ended releases its sandboxes as soon as its merge queue has nothing waiting or left to retry, because its work is on GitHub and a retry rebuilds from there. A failed task keeps its own sandbox so it can still be retried in place. **Archive** a finished swarm, or **Delete swarm**, to release its sandbox. When a swarm is done, cancelled, or released this way, every task's sandbox goes with the swarm's. Deleting removes the swarm, its plan, runs, and transcripts; published branches and pull requests remain. A task's checkout is removed only when your repository has every commit in it and it holds no uncommitted files; otherwise it is left in place for you.

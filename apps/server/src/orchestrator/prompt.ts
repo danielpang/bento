@@ -110,9 +110,7 @@ export function buildStagePrompt(
   }
   lines.push(
     PUBLISHING,
-    stage.createPr
-      ? "Automatic PR creation is enabled for this stage. After a successful run, Bento pushes the committed changes and opens or updates the pull requests using its GitHub connection."
-      : "Automatic PR creation is off for this stage. To publish, the user can press Create PR on the card or enable automatic PR creation in stage settings.",
+    "Bento does not publish by itself. To publish, the user can press Create PR on the card.",
     "",
   );
   const artifactRepo = repositories[0];
@@ -125,11 +123,9 @@ export function buildStagePrompt(
   /** The pull request's own text, asked for separately from the card's write-up. */
   if (pullRequest) {
     lines.push(
-      pullRequestDescriptionAsk(pullRequest.template, cardTools ? { tool: true } : { file: pullRequest.file }, stage.createPr),
+      pullRequestDescriptionAsk(pullRequest.template, cardTools ? { tool: true } : { file: pullRequest.file }, false),
       "",
-      stage.createPr
-        ? "Bento applies it when this run publishes, or at once if the card already has a pull request. This does not replace the write-up above."
-        : "Bento keeps it until the branch is published, or applies it at once if the card already has a pull request. This does not replace the write-up above.",
+      "Bento keeps it until the branch is published, or applies it at once if the card already has a pull request. This does not replace the write-up above.",
     );
     if (cardTools) lines.push("To leave a note for the reviewer on the pull request, call add_pull_request_comment.");
   } else if (cardTools) {

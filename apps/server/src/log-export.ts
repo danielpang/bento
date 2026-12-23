@@ -44,9 +44,6 @@ export function startLogExport(env: Env): LogExport | null {
     resource: resourceFromAttributes({
       "service.name": env.OTEL_SERVICE_NAME,
       "bento.mode": env.BENTO_MODE,
-      // The same name and values the events carry, so one filter works across
-      // metrics, errors and logs.
-      environment: env.BENTO_ENVIRONMENT,
     }),
     processors: [
       new BatchLogRecordProcessor({

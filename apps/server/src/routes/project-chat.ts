@@ -12,7 +12,7 @@ import { agentProfiles, agentRuns, features, pipelines, projectCoordinators, pro
 import { canAccessProject } from "../access.js";
 import type { AppContext } from "../context.js";
 import { actor } from "../middleware/actor.js";
-import { deferAfterCommit, deferOnRollback, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
@@ -37,7 +37,6 @@ import {
   PROJECT_LINKS_MAX,
   projectContext,
   projectFileKey,
-  projectFileMaxBytes,
   projectFileName,
 } from "../orchestrator/project-context.js";
 import { enqueueRun } from "../orchestrator/queue.js";
@@ -167,8 +166,7 @@ export function projectChatRoutes(ctx: AppContext) {
       goal: context.goal,
       links: context.links,
       files: context.files.map((f) => ({ id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes })),
-      /** Null when this server takes a file of any size. */
-      fileMaxBytes: projectFileMaxBytes(ctx.env),
+      fileMaxBytes: null,
       sessions: chats,
       coordinatorAgent: agent(coordinator?.coordinatorProfileId),
       threadAgent: agent(coordinator?.threadProfileId),
@@ -306,7 +304,6 @@ export function projectChatRoutes(ctx: AppContext) {
     .post("/:id/chat/files", async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const maxBytes = projectFileMaxBytes(ctx.env);
       const legacy = (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
       let name: string;
       let mime: string;
@@ -324,8 +321,6 @@ export function projectChatRoutes(ctx: AppContext) {
         if (!parsedName.success) return c.json({ error: "Name the file with ?name=." }, 400);
         name = parsedName.data;
         mime = uploadMime.parse(c.req.header("content-type")?.split(";")[0]);
-        const declared = Number(c.req.header("content-length"));
-        if (maxBytes !== null && declared > maxBytes) return c.json({ error: tooLargeMessage(maxBytes) }, 413);
       }
       const tx = db(c, ctx);
       const [project] = await tx.select().from(projects).where(eq(projects.id, projectId)).limit(1);
@@ -343,13 +338,12 @@ export function projectChatRoutes(ctx: AppContext) {
       let sizeBytes: number;
       if (legacyData) {
         const data = legacyData;
-        if (maxBytes !== null && data.byteLength > maxBytes) return c.json({ error: tooLargeMessage(maxBytes) }, 413);
         await artifacts.put(storageKey, data, mime);
         sizeBytes = data.byteLength;
       } else {
         const body = c.req.raw.body ? Readable.fromWeb(c.req.raw.body as WebReadableStream) : Readable.from([]);
         try {
-          sizeBytes = await artifacts.putStream(storageKey, body, mime, maxBytes);
+          sizeBytes = await artifacts.putStream(storageKey, body, mime, null);
         } catch (err) {
           if (err instanceof ArtifactTooLarge) return c.json({ error: tooLargeMessage(err.maxBytes) }, 413);
           throw err;
@@ -359,12 +353,11 @@ export function projectChatRoutes(ctx: AppContext) {
           return c.json({ error: "The file is empty." }, 400);
         }
       }
-      deferOnRollback(c, () => artifacts.remove([storageKey]));
       try {
         if (replaced) await tx.delete(projectFiles).where(eq(projectFiles.id, replaced.id));
         await tx.insert(projectFiles).values({ id, projectId, name, mime, sizeBytes, storageKey });
       } catch (err) {
-        if (ctx.env.BENTO_MODE !== "multi") await artifacts.remove([storageKey]).catch(() => {});
+        await artifacts.remove([storageKey]).catch(() => {});
         throw err;
       }
       if (replaced) deferAfterCommit(c, () => artifacts.remove([replaced.storageKey]).catch(() => {}));
@@ -458,7 +451,7 @@ export function projectChatRoutes(ctx: AppContext) {
           cliSessionId: null,
           executor,
           startedBy: actor(c),
-        }, ctx.entitlements, ctx.analytics, defer, ctx.env.BENTO_MODE);
+        }, ctx.analytics, defer);
 
       if (named) {
         /*

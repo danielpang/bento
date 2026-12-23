@@ -1,7 +1,6 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { agentAccounts, agentProfiles, agentRuns, repositories, swarmLandings, type Db } from "@bento/db";
 import type { Analytics } from "../analytics.js";
-import type { Entitlements } from "../context.js";
 import { personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
 import { pinPersonalCredentials } from "../agent-accounts/credentials.js";
 import { budgetRefusal } from "./swarm/ledger.js";
@@ -69,28 +68,23 @@ export const CARD_BUSY_ARCHIVE = "An agent is working this session. Stop it firs
  * Inserts a run only when the feature has no run queued or working. The
  * feature row is locked first, so concurrent starts serialize and the loser
  * gets "busy"; a delete takes the same lock, so a start racing one answers
- * "gone". The plan's compute allowance is checked here too.
+ * "gone".
  */
 export async function startRunIfIdle(
   db: Db,
   values: PipelineNewRun,
-  entitlements?: Entitlements,
   analytics?: Analytics,
   defer?: (task: () => void) => void,
-  mode?: "local" | "multi",
 ): Promise<AgentRun | "busy" | "gone" | OutOfCompute>;
 export async function startRunIfIdle(
   db: Db,
   values: NewRun,
-  entitlements?: Entitlements,
   analytics?: Analytics,
   defer?: (task: () => void) => void,
-  mode?: "local" | "multi",
 ): Promise<AgentRun | "busy" | "gone" | typeof SWARM_FULL | OutOfCompute>;
 export async function startRunIfIdle(
   db: Db,
   values: NewRun,
-  entitlements?: Entitlements,
   analytics?: Analytics,
   /**
    * Runs the "agent run started" capture after the caller's transaction
@@ -99,11 +93,9 @@ export async function startRunIfIdle(
    * Orchestrator callers omit it.
    */
   defer?: (task: () => void) => void,
-  // Explicit local mode is required before consulting host endpoint variables.
-  mode?: "local" | "multi",
 ): Promise<AgentRun | "busy" | "gone" | typeof SWARM_FULL | OutOfCompute> {
   const result = await db.transaction(async (tx) =>
-    values.type === "swarm" ? insertSwarmRun(tx, values, entitlements) : insertPipelineRun(tx, values, entitlements, mode ?? "multi"),
+    values.type === "swarm" ? insertSwarmRun(tx, values) : insertPipelineRun(tx, values),
   );
 
   if (result !== "busy" && result !== "gone" && result !== SWARM_FULL && !("outOfCompute" in result)) {
@@ -136,8 +128,6 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 async function insertPipelineRun(
   tx: Tx,
   values: PipelineNewRun,
-  entitlements: Entitlements | undefined,
-  mode: "local" | "multi",
 ): Promise<AgentRun | "busy" | "gone" | OutOfCompute> {
   /**
    * organization_id is derived by an insert trigger from the feature, so the
@@ -158,11 +148,6 @@ async function insertPipelineRun(
   // Busy first: it is the more specific answer.
   if (active) return "busy" as const;
 
-  if (entitlements?.canStartRun && organizationId) {
-    const refusal = await entitlements.canStartRun(organizationId, values.featureId);
-    if (refusal) return { outOfCompute: refusal.reason };
-  }
-
   let personalCredentialIds = values.personalCredentialIds ?? {};
   if (values.personalCredentialIds === undefined && values.startedBy && (values.executor ?? "server") === "server" && (values.role ?? "stage") === "stage") {
     const [profile] = await tx.select().from(agentProfiles).where(eq(agentProfiles.id, values.agentProfileId));
@@ -176,7 +161,7 @@ async function insertPipelineRun(
     const [profile] = await tx.select().from(agentProfiles).where(eq(agentProfiles.id, values.agentProfileId));
     const provider = profile && personalProvider(profile.cli, profile.model);
     if (provider) {
-      const redirect = await personalEndpointRedirected(tx, organizationId, provider, mode, personalCredentialIds);
+      const redirect = await personalEndpointRedirected(tx, organizationId, provider, "local", personalCredentialIds);
       const [account] = await tx.select({ id: agentAccounts.id }).from(agentAccounts)
         .where(and(eq(agentAccounts.userId, values.startedBy), eq(agentAccounts.provider, provider)));
       personalAccountId = redirect ? null : account?.id ?? null;
@@ -195,7 +180,6 @@ async function insertPipelineRun(
 async function insertSwarmRun(
   tx: Tx,
   values: SwarmNewRun,
-  entitlements?: Entitlements,
 ): Promise<AgentRun | "busy" | "gone" | typeof SWARM_FULL | OutOfCompute> {
   // A caller bug: a worker or sub planner needs the leaf it works.
   if ((values.role === "worker" || values.role === "subplanner") && !values.swarmTaskId) {
@@ -275,7 +259,7 @@ async function insertSwarmRun(
     }
   }
 
-  const refused = await computeRefusalFor(swarm, entitlements);
+  const refused = await computeRefusalFor(swarm);
   if (refused) return refused;
 
   /*
@@ -301,23 +285,12 @@ interface SwarmCeilings {
 }
 
 /**
- * Whether the swarm may take another agent turn: the plan's hours, then the
- * swarm's budget. Null when it may. A wake written into a held planner must
+ * Whether the swarm's budget allows another agent turn. Null when it does. A wake written into a held planner must
  * ask this too.
  */
-async function computeRefusalFor(swarm: SwarmCeilings, entitlements?: Entitlements): Promise<OutOfCompute | null> {
-  const organizationId = swarm.organization_id ?? null;
-  // The organization comes off the locked row, never the caller.
-  if (entitlements?.canStartRun && organizationId) {
-    const refusal = await entitlements.canStartRun(organizationId);
-    if (refusal) return { outOfCompute: refusal.reason, cap: "plan" };
-  }
-
-  /**
-   * The plan is asked first, so a team out of hours is told that. Notional
-   * spend is not counted (see the ledger). The budget caps starting, never
-   * running: no agent is killed for money.
-   */
+async function computeRefusalFor(swarm: SwarmCeilings): Promise<OutOfCompute | null> {
+  // Notional spend is not counted (see the ledger). The budget caps starting,
+  // never running: no agent is killed for money.
   const budget = budgetRefusal(
     {
       budgetUsd: swarm.budget_usd,
@@ -335,7 +308,6 @@ async function computeRefusalFor(swarm: SwarmCeilings, entitlements?: Entitlemen
 export async function swarmComputeRefusal(
   tx: Pick<Db, "execute">,
   swarmId: string,
-  entitlements?: Entitlements,
 ): Promise<OutOfCompute | null> {
   const locked = await tx.execute(
     sql`select organization_id, budget_usd,
@@ -344,5 +316,5 @@ export async function swarmComputeRefusal(
   );
   const swarm = locked.rows[0] as SwarmCeilings | undefined;
   if (!swarm) return null;
-  return computeRefusalFor(swarm, entitlements);
+  return computeRefusalFor(swarm);
 }

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { linearConnections, linearIssueLinks, linearTeamMappings, member, projects } from "@bento/db";
 import { LinearClient } from "@bento/linear";
 import type { AppContext } from "../context.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { canAccessProject } from "../access.js";
 import { maskSecret } from "../secrets.js";
@@ -524,17 +524,6 @@ async function requireAccess(
   ctx: AppContext,
   c: Parameters<typeof actor>[0],
 ): Promise<{ ok: true; organizationId: string | null; canManage: boolean } | { ok: false }> {
-  const organizationId = activeOrg(c);
-  if (organizationId) {
-    const [row] = await db(c, ctx)
-      .select({ role: member.role })
-      .from(member)
-      .where(and(eq(member.organizationId, organizationId), eq(member.userId, actor(c))))
-      .limit(1);
-    if (!row) return { ok: false };
-    return { ok: true, organizationId, canManage: row.role === "owner" || row.role === "admin" };
-  }
-  if (ctx.env.BENTO_MODE === "multi") return { ok: false };
   return { ok: true, organizationId: null, canManage: true };
 }
 

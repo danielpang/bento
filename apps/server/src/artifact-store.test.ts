@@ -50,14 +50,11 @@ test("boot picks the store the environment describes", () => {
   const local = createArtifactStore(loadEnv({ ...base, BENTO_MODE: "local" } as NodeJS.ProcessEnv));
   assert.ok(local instanceof DiskArtifactStore);
 
-  const bare = createArtifactStore(loadEnv({ ...base, BENTO_MODE: "multi" } as NodeJS.ProcessEnv));
-  assert.equal(bare, null);
-
-  // The names `fly storage create` injects are enough on their own.
+  // The generic S3 names are enough on their own.
   const tigris = createArtifactStore(
     loadEnv({
       ...base,
-      BENTO_MODE: "multi",
+      BENTO_MODE: "local",
       BUCKET_NAME: "bento-artifacts",
       AWS_ENDPOINT_URL_S3: "https://fly.storage.tigris.dev",
       AWS_ACCESS_KEY_ID: "tid_x",
@@ -72,7 +69,7 @@ test("boot picks the store the environment describes", () => {
   const named = createArtifactStore(
     loadEnv({
       ...base,
-      BENTO_MODE: "multi",
+      BENTO_MODE: "local",
       BENTO_ARTIFACTS_BUCKET: "explicit",
       BENTO_ARTIFACTS_ENDPOINT: "https://example.test",
       BENTO_ARTIFACTS_ACCESS_KEY_ID: "a",

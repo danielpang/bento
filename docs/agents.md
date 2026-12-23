@@ -1,6 +1,6 @@
 <h1 align="center">Supported coding agents</h1>
 
-Each stage runs one agent: harness, model, and skill. Tools differ in how you can talk to them while they work, and in what they report.
+An agent is a harness, a model, and a skill. Tools differ in how you can talk to them while they work, and in what they report.
 
 | Tool | Model format | Personal subscription | Steer | Interrupt | Questions | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -15,29 +15,23 @@ Each stage runs one agent: harness, model, and skill. Tools differ in how you ca
 | Poolside (pool) | `poolside/laguna-s-2.1` | No | No: next run (new session) | No | No | No |
 | DeepSeek Harness (dsh, preview) | `deepseek-v4-pro` | No | No: next run (new session) | No | No | No |
 
-- **Personal subscription**: account connections through **Agents → Your personal subscriptions** in local and hosted Bento. Applies to matching models on stage runs you start; see [setup and limits](#personal-account-connections). Other local login-sharing options are described in the per-tool notes.
+- **Personal subscription**: account connections under **Settings, Agents, Subscriptions**. Applies to matching models on runs you start; see [setup and limits](#personal-account-connections). Other local login-sharing options are described in the per-tool notes.
 - **Steer**: what happens to a message you send while the agent works. Yes means it reaches the turn already running. Queued means it waits in the same session for the current turn to end. "Next run" means it waits for the run to end and starts a new one, resuming the conversation where the tool can.
 - **Interrupt**: Stop ends only the current turn, and the agent waits for your next message in the same session. Where it is No, Stop ends the run.
 - **Questions**: the agent can ask you a question on the card and wait for your answer.
 - **Cost**: whether the tool reports a price for the run. "Tokens only" means it reports token counts and no price.
-- Interrupt and questions apply to a card's stage runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
-- Credentials for each tool are set under **Agents** in the web console.
+- Interrupt and questions apply to a session's runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
+- Credentials for each tool are set under **Settings, Agents**.
 
-Keys are encrypted and **personal by default**, including keys saved through the web console or the desktop app. Existing shared keys keep their scope. See [Personal and shared API keys](#personal-and-shared-api-keys).
+## API keys
 
-## Personal and shared API keys
+Open **Settings, Agents**, find **Model provider keys**, pick the provider, paste the key, and save. Keys are encrypted on your machine. A key for a custom provider is saved with the provider under **Settings, Providers**.
 
-Open **Agents → Model provider keys**, select the provider, paste the key, and save. New keys and endpoint settings belong to you. You can also save your own key for a custom provider under **Agents → Custom provider keys** after an owner or admin defines the provider.
-
-Owners and admins can turn on **Shared organization key** before saving. With the toggle off, the field is labeled **Personal API key**. Enabling the toggle shares that credential with the current team. The toggle selects where the next save goes; it does not move an existing key. To change an existing key's scope, save it in the desired scope and remove the old copy. Members can always manage their own keys, but cannot manage shared keys or anyone else's personal keys. Only share credentials licensed for team use; a subscription key intended for one person must remain personal.
-
-Your explicitly started stage runs and stage follow-ups use your personal keys before shared keys. A personal key uses only your own endpoint override for that provider, never an organization endpoint. Save a custom base URL in the same scope as its key. An active personal-key run cannot be steered by teammates. Background stages, judges, conflict resolution, swarms, and remote runners keep their existing shared or machine credential paths; they never borrow the project owner's personal key. GitHub's integration token remains shared.
-
-Deleting a personal key stops subsequent proxied requests using it. Recreating the key does not revive an old run or switch that run to a shared key; start a new run. Replacing the value of an existing personal key rotates it for subsequent proxy requests. Keys for providers that cannot use the model proxy still reach the agent using their existing integration, so removing those keys from Bento cannot revoke a value already handed to a running agent.
+Deleting a key stops later proxied requests that use it. Keys for providers that cannot use the model proxy still reach the agent directly, so removing one of those from Bento cannot revoke a value already handed to a running agent.
 
 ## Model provider keys stay out of agent sandboxes
 
-For supported providers, hosted (multi mode) servers and local Docker sandboxes use proxy tokens instead of personal API keys or shared organization keys. The local proxy can be turned off; exceptions are described below. Each key it would have had is replaced, under the same variable name, by a proxy token that is valid for that one run, and the provider's base URL variable points at Bento's model proxy (`/api/model-proxy/<provider>`). The proxy checks the token, swaps the selected personal or organization key in, and passes the request and the provider's answer through unchanged, streaming included. The token stops working when the run ends, so an agent that a prompt injection talks into printing its environment gives away nothing that outlives the run.
+For supported providers, a Docker sandbox gets proxy tokens instead of your API keys. The proxy can be turned off; exceptions are described below. Each key it would have had is replaced, under the same variable name, by a proxy token that is valid for that one run, and the provider's base URL variable points at Bento's model proxy (`/api/model-proxy/<provider>`). The proxy checks the token, swaps your key in, and passes the request and the provider's answer through unchanged, streaming included. The token stops working when the run ends, so an agent that a prompt injection talks into printing its environment gives away nothing that outlives the run.
 
 | Tool | Keys sent through the proxy |
 | --- | --- |
@@ -50,15 +44,15 @@ For supported providers, hosted (multi mode) servers and local Docker sandboxes 
 
 These still reach the sandbox as they are: a legacy local Claude setup token (personal account connections use the proxy), Cursor's credentials (Cursor's backend is not a model API with a base URL), `META_API_KEY` for Muse Code and `AI_GATEWAY_API_KEY` for fx (neither documents a base URL for its built in route), custom provider keys, and Ollama's.
 
-A base URL saved for a key (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `DEEPSEEK_BASE_URL`, `POOLSIDE_STANDALONE_BASE_URL`) still decides where the requests go, and when it is a public `https` address, Bento's server makes the call, not the sandbox. A saved base URL that is plain `http` or a private network address cannot be reached by the proxy (the same rule MCP servers follow), so that key is not proxied: the run gets the key and the base URL as it did before the proxy existed, and the transcript says so. With the network lock on, a sandbox whose keys are proxied needs only Bento's own address, not the providers'.
+A base URL saved for a key (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `DEEPSEEK_BASE_URL`, `POOLSIDE_STANDALONE_BASE_URL`) still decides where the requests go, and Bento's server makes the call, not the sandbox. A saved base URL that names your machine itself (`localhost`, `127.0.0.1`, `host.docker.internal`) means something else inside the container, so that key is not proxied: the run gets the key and the base URL directly, and the transcript says so.
 
-The proxy forwards only what an agent needs from a provider: its completion endpoints, token counting and model listings. A request for anything else in the provider's API (files, fine tuning, batches, account and admin endpoints) is refused, so the proxy token cannot spend the selected key on them.
+The proxy forwards only what an agent needs from a provider: its completion endpoints, token counting and model listings. A request for anything else in the provider's API (files, fine tuning, batches, account and admin endpoints) is refused, so the proxy token cannot spend your key on them.
 
-The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own URL), the same address MCP servers use. A deployment with no address its sandboxes can use (a remote sandbox and a server on `localhost` with no `BENTO_MCP_GATEWAY_URL`) keeps giving them the keys, and says so in the run's transcript. Bento cannot see whether a network lets the sandbox reach an address it was given, so a Docker deployment with the network lock on must route its restricted network to Bento (see [web-app.md](./web-app.md#network-lock-on-docker)). When the proxy itself fails a request (it cannot read or decrypt the key, or its own code fails), the agent gets an error naming Bento, and a run that fails while that is the latest word on its model calls is not billed; once the provider answers a later request, the run is billed as usual. A provider that is down or does not answer in time is the provider's failure, as it is without the proxy: the agent is told to retry, and the run is billed. Local mode proxies Docker sandboxes too, reading the key from Bento's own environment or the keys saved in Settings, unless `BENTO_MODEL_PROXY=false` (the Mac app's **Model proxy** box). There a local base URL on your network goes through the proxy, one naming your machine itself (`localhost`, `host.docker.internal`) stays in the sandbox, a sandbox that cannot reach the proxy keeps its keys for that run, and the local process driver always gets the keys directly. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
+The sandbox reaches the proxy at `BENTO_MCP_GATEWAY_URL` (or the server's own URL), the same address MCP servers use. A sandbox that cannot reach the proxy keeps its keys for that run, and the transcript says so. The local process driver always gets the keys directly, because its agent runs as you on your machine. Turn the proxy off with the app's **Model proxy** box, or `BENTO_MODEL_PROXY=false`. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
 
 ## Custom model providers
 
-You can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there or in **Agents, Custom provider keys**. In multi mode, owners and admins manage provider definitions. Each user can save a personal key; only owners and admins can save a shared key. An agent model is selected as `provider-id/model-id`.
+You can add a provider in **Settings, Providers**. Enter its API base URL, protocol, and model IDs, then save its API key there. An agent model is selected as `provider-id/model-id`.
 
 | Protocol | Harnesses |
 | --- | --- |
@@ -81,26 +75,38 @@ To use a vendor key, pick pi or opencode without the prefix. To bill through Ope
 
 **DeepSeek:** use pi or opencode for streamed runs with `DEEPSEEK_API_KEY` or `openrouter/deepseek/...`. DeepSeek Harness (`dsh`) is preview-only (see below). Warm sandboxes reinstall pi below 0.70.1, opencode below 1.14.24, or dsh when `--version` does not match the pin.
 
-Export/import agents as YAML from **Agents**, **Settings, Config**, or `bento agents export` / `import`. See [pipeline.md](./pipeline.md#the-agents-file).
+Export/import agents as YAML from **Agents**, **Settings, Config**, or `bento agents export` / `import`. The file lists agents by name:
+
+```yaml
+version: 1
+agents:
+  - name: Code Reviewer
+    tool: opencode
+    model: openrouter/openai/gpt-5.6-sol
+    skill: |
+      Review the changes on this branch for bugs and missing tests.
+```
+
+Import matches by name, and leaves agents the file does not mention unchanged.
 
 ## Talking to a working agent
 
 The card composer accepts input during runs. Behavior by tool:
 
-- **pi:** message delivered after the current tool call (steering). Manual stages keep the session open after a turn.
-- **Claude Code:** message queued, and runs as one more turn in the same session after the current one. Manual stages keep the session open.
-- **Codex:** message steers the running turn: Codex cuts the model call in flight and the next one carries the message. Manual stages keep the session open after a turn.
-- **opencode:** message carried by the next model call in the same session. Manual stages keep the session open.
+- **pi:** message delivered after the current tool call (steering). The session stays open after a turn.
+- **Claude Code:** message queued, and runs as one more turn in the same session after the current one. The session stays open.
+- **Codex:** message steers the running turn: Codex cuts the model call in flight and the next one carries the message. The session stays open after a turn.
+- **opencode:** message carried by the next model call in the same session. The session stays open.
 - **Cursor, Antigravity, Muse Code, fx, and Codex and opencode profiles that keep the one-shot command:** message delivered when the current run ends; next run resumes the session.
-- **pool, dsh:** message delivered when the current run ends; next run starts fresh with stage prompt and compacted transcript.
+- **pool, dsh:** message delivered when the current run ends; next run starts fresh with a compacted transcript.
 
 If the session is unavailable (sandbox recreated or CLI session lost), Bento starts a new run with the same instructions and compacted transcript.
 
 **Stop** on a tool without interrupts terminates the run immediately. Pending messages remain queued on the card.
 
-**Stop interrupts, and never ends the run (Claude Code, Codex, opencode and pi):** while the agent is working, Stop ends its current turn, as Escape does in a terminal, and the agent does no more work. It then waits for your next message, which continues the same session; while it waits, Stop has nothing to stop and rests. If nothing is sent within the stage's idle window, the run closes as stopped (not failed, and the card stays where it is). What the agent did before the stop still counts: its cost is recorded, and its commits are published if the stage creates a pull request. The sandbox is kept, and your next message continues the same session in a new run. This applies to a card's stage runs; Stop on a judge or a conflict resolution run ends it. For other tools, Stop ends the run at once: Cursor's headless mode, which Bento runs, takes no input once started, so the next message resumes its chat in a new run.
+**Stop interrupts, and never ends the run (Claude Code, Codex, opencode and pi):** while the agent is working, Stop ends its current turn, as Escape does in a terminal, and the agent does no more work. It then waits for your next message, which continues the same session; while it waits, Stop has nothing to stop and rests. If nothing is sent within the idle window, the run closes as stopped (not failed). What the agent did before the stop still counts: its cost is recorded, and its commits stay on the branch. The sandbox is kept, and your next message continues the same session in a new run. This applies to a session's runs; Stop on a judge or a conflict resolution run ends it. For other tools, Stop ends the run at once: Cursor's headless mode, which Bento runs, takes no input once started, so the next message resumes its chat in a new run.
 
-**Questions (Claude Code, Codex and pi):** in a card's stage run, the agent can ask you a question. It appears above the composer with its options, one question at a time: pick one where the agent asked for one answer, or any number where it allows several, and type your own answer in the free text field when no option fits. Tapping an option of a one answer question moves on to the next question by itself; otherwise use Next. Back, or a question's chip at the top, returns to an earlier answer to change it. With several questions, the last step reviews every answer before you send them. The agent waits for the answers and continues with them. A question goes away once the agent stops waiting for it: an interrupt, the end of its turn, or the end of the run. Runs nobody is watching (swarms, judges, rebases) do not offer the tool, and a question asked there is declined for the agent.
+**Questions (Claude Code, Codex and pi):** in a session, the agent can ask you a question. It appears above the composer with its options, one question at a time: pick one where the agent asked for one answer, or any number where it allows several, and type your own answer in the free text field when no option fits. Tapping an option of a one answer question moves on to the next question by itself; otherwise use Next. Back, or a question's chip at the top, returns to an earlier answer to change it. With several questions, the last step reviews every answer before you send them. The agent waits for the answers and continues with them. A question goes away once the agent stops waiting for it: an interrupt, the end of its turn, or the end of the run. Runs nobody is watching (swarms, judges, rebases) do not offer the tool, and a question asked there is declined for the agent.
 
 - **Claude Code** asks with its own AskUserQuestion tool, single or multiple choice.
 - **Codex** asks with its `request_user_input` tool. Its questions are always single choice, with your own words as the alternative. Outside Plan mode the tool is one of Codex's features under development, which Bento turns on for these runs only.
@@ -109,7 +115,7 @@ If the session is unavailable (sandbox recreated or CLI session lost), Bento sta
 
 ## Claude Code on a subscription
 
-Use **Your personal subscriptions** in Agents for browser login in local or hosted mode (see [Personal account connections](#personal-account-connections)). The older setup-token option below is local mode only.
+Use **Subscriptions** under **Settings, Agents** for browser login (see [Personal account connections](#personal-account-connections)). The older setup-token option is below.
 
 ```bash
 claude setup-token
@@ -117,8 +123,8 @@ claude setup-token
 
 Save the token in:
 
-- **Web console:** Agents → Claude subscription
-- `.env` as `CLAUDE_CODE_OAUTH_TOKEN=` (docker compose). Console value overrides `.env`.
+- **Settings, Agents, Subscriptions**, under "Use a Claude token instead"
+- the environment of a server you start with `bento serve`, as `CLAUDE_CODE_OAUTH_TOKEN`. A token saved in the app wins.
 
 When a subscription token is present, `ANTHROPIC_API_KEY` is not sent. Claude Code prefers API keys when both are available. `ANTHROPIC_BASE_URL` forces API key use (tokens are valid only at Anthropic's endpoint).
 
@@ -133,7 +139,7 @@ Three tools can run a model on Ollama: Claude Code, opencode, and DeepSeek Harne
 Bento does not run Ollama. Runs go to one of two places:
 
 - **Ollama Cloud**, by default. Save `OLLAMA_API_KEY` under Agents, Ollama. The model picker lists the models Ollama Cloud serves.
-- **A server you run**, when `OLLAMA_BASE_URL` is saved, for example `http://gpu-box:11434`. A key is optional there. Type the model's name as that server knows it. The sandbox has to reach the address: in local mode with Docker sandboxes, `localhost` is rewritten to `host.docker.internal`, and Ollama has to listen on an address the container can reach. A Sprite cannot reach a server on your machine.
+- **A server you run**, when `OLLAMA_BASE_URL` is saved, for example `http://gpu-box:11434`. A key is optional there. Type the model's name as that server knows it. The sandbox has to reach the address: with Docker sandboxes, `localhost` is rewritten to `host.docker.internal`, and Ollama has to listen on an address the container can reach.
 
 How each tool is pointed at it:
 
@@ -199,7 +205,7 @@ MCP servers attach through `~/.gemini/config/mcp_config.json`, which Bento rewri
 
 Meta's `muse`, run headlessly (`muse exec --json --yolo --disable-request-user-input --user-input-auto-resolve`). Bare Muse Spark ids: `muse-spark-1.3`, `muse-spark-1.2`, `muse-spark-1.3-contributor`. Unlisted ids may be typed manually. Reasoning effort is a `--reasoning-effort` extra arg, not part of the model id.
 
-Authentication is `META_API_KEY`. Muse Code normally signs in with a browser, which no sandbox can do, so the key is the whole of its authentication here. Local mode can share this machine's `~/.config/muse` (Agents, "Use this machine's logins"), with the same risk that sharing any login carries.
+Authentication is `META_API_KEY`. Muse Code normally signs in with a browser, which no sandbox can do, so the key is the whole of its authentication here. Bento can share this machine's `~/.config/muse` (Agents, "Use this machine's logins"), with the same risk that sharing any login carries.
 
 `--yolo` disables Muse's own approvals and OS sandbox: Bento's sandbox is the boundary. `--disable-request-user-input` withholds the question tool, which `--yolo` stopped doing in Muse Code 1.4.13, so a headless run cannot wait on a person. `--user-input-auto-resolve` still cancels a question on a binary that handles it that way. Runs resume by session id (`--session-id`). Headless mode accepts no mid-run input. Does not report cost.
 
@@ -209,7 +215,7 @@ MCP servers attach through `~/.config/muse/settings.json`, which Bento rewrites 
 
 Vercel's `fx`, run headlessly (`fx ask --json --full-access`). Gateway slugs, vendor prefix included: `moonshotai/kimi-k3`, `openai/gpt-5.4`. Unlisted slugs may be typed manually. `fx ask` has no `--model` flag; Bento sets `FX_MODEL`.
 
-Gateway authentication is `AI_GATEWAY_API_KEY`. A custom Chat Completions connection instead reads the selected encrypted personal API key or shared organization key through `BENTO_CUSTOM_PROVIDER_API_KEY`, with its endpoint and model selected in Settings. Bento installs an fx [custom connections preview](https://fx.sh/docs/configure-fx/custom-model-connections) build in sandboxes. fx can also sign in with Vercel, or with a Codex or Grok subscription, which no sandbox can do. Local mode can share this machine's `~/.fx` (Agents, "Use this machine's logins"), with the same risk that sharing any login carries.
+Gateway authentication is `AI_GATEWAY_API_KEY`. A custom Chat Completions connection instead reads the saved key through `BENTO_CUSTOM_PROVIDER_API_KEY`, with its endpoint and model selected in Settings. Bento installs an fx [custom connections preview](https://fx.sh/docs/configure-fx/custom-model-connections) build in sandboxes. fx can also sign in with Vercel, or with a Codex or Grok subscription, which no sandbox can do. Bento can share this machine's `~/.fx` (Agents, "Use this machine's logins"), with the same risk that sharing any login carries.
 
 `--full-access` disables fx's own permission checks: Bento's sandbox is the boundary. `fx ask --json` prints one object when the process exits (no streamed tool or thinking events). Runs resume by session id (`--resume`). Headless mode accepts no mid-run input. Does not report cost: the JSON carries token counts, not a dollar figure.
 
@@ -217,18 +223,18 @@ MCP servers attach through `~/.fx/mcp.json`, which Bento rewrites before every r
 
 ## Running with no provider: OpenCode Zen's free models
 
-Local Bento with nothing set up (no saved key, no connected subscription, no custom provider, no provider key in the environment it started with, and no shared Claude Code or Codex login) runs its agents on opencode with OpenCode Zen's free models, starting on `opencode/big-pickle`. Zen serves these to the opencode CLI signed out, with no account and no key, so no other harness can stand in. In that state:
+Bento with nothing set up (no saved key, no connected subscription, no custom provider, no provider key in the environment it started with, and no shared Claude Code or Codex login) runs its agents on opencode with OpenCode Zen's free models, starting on `opencode/big-pickle`. Zen serves these to the opencode CLI signed out, with no account and no key, so no other harness can stand in. In that state:
 
 - A new project's default agents, and a new swarm's planner and worker, are made on `opencode/big-pickle`.
 - Skipping the desktop app's setup walkthrough moves agents still on Bento's untouched default (Claude Code on its default model) to it. Agents someone chose a tool or model for stay as they are.
 - A new session or chat in the desktop app starts on it.
 - When opencode is not on PATH, Bento downloads a pinned release (the one this was checked against) into `<data dir>/tools/bin`, which it adds to the end of its own PATH.
 
-Hosted Bento never does this: Zen's free allowance is per address, and a hosted server is one address for everybody. Free models rotate every few weeks and may keep prompts to improve the model; add a provider for anything you would not share.
+Free models rotate every few weeks and may keep prompts to improve the model; add a provider for anything you would not share.
 
 ## Personal account connections
 
-Connect your own Claude, ChatGPT, or OpenCode Go subscription under **Agents → Your personal subscriptions**. Setup is the same in local and hosted Bento. On hosted Bento, sign in with your own Bento user account before connecting. Each person connects separately; companies and teams must not share subscription logins.
+Connect your own Claude, ChatGPT, or OpenCode Go subscription under **Settings, Agents, Subscriptions**. A subscription login is for one person; do not share it.
 
 | Connection | Coding agents | Matching models |
 | --- | --- | --- |
@@ -238,7 +244,7 @@ Connect your own Claude, ChatGPT, or OpenCode Go subscription under **Agents →
 
 ### Connect Claude
 
-1. Open **Agents → Your personal subscriptions** and click **Connect Claude**.
+1. Open **Settings, Agents, Subscriptions** and click **Connect Claude**.
 2. Open the **Claude sign in** link, sign in to your own Claude account, and authorize the connection.
 3. Copy the complete authorization code, including the `#` and the text after it (`code#state`).
 4. Paste it into **Paste the complete authorization code** in Bento and click **Finish connection**.
@@ -248,7 +254,7 @@ This one connection supports both Claude Code and pi with Anthropic models.
 
 ### Connect ChatGPT
 
-1. Open **Agents → Your personal subscriptions** and click **Connect ChatGPT**.
+1. Open **Settings, Agents, Subscriptions** and click **Connect ChatGPT**.
 2. Open the **ChatGPT sign in** link and sign in to your own ChatGPT account.
 3. Enter the device code shown in Bento and approve the connection. If the provider refuses device-code login, enable it in your account's security settings and start again.
 4. Keep Bento open while it checks for approval. When complete, ChatGPT shows **Connected to your account**; there is no authorization code to paste back into Bento.
@@ -258,7 +264,7 @@ This one connection supports both Codex and pi with models available through Cod
 ### Connect OpenCode Go
 
 1. Subscribe to Go, Go Plus, or Go Teams in the OpenCode Console.
-2. Open **Agents → Your personal subscriptions** and click **Connect OpenCode Go**.
+2. Open **Settings, Agents, Subscriptions** and click **Connect OpenCode Go**.
 3. Open the **OpenCode sign in** link, sign in, approve the code shown in Bento, and pick the workspace that has Go.
 4. Keep Bento open while it checks for approval. OpenCode Go then shows **Connected to your account**.
 
@@ -266,18 +272,16 @@ Runs on opencode with an `opencode-go/` model then spend your Go plan's limits. 
 
 ### Start a run
 
-Choose a matching agent and model, then explicitly start a card's stage run or send a follow-up message. A connected subscription takes priority for matching models, so you do not need a separate provider API key for those runs. In Codex, a provider-prefixed model such as `openai/gpt-5-mini` selects OpenRouter, not your ChatGPT subscription.
+Choose a matching agent and model, then start a session or send a follow-up message. A connected subscription takes priority for matching models, so you do not need a separate provider API key for those runs. In Codex, a provider-prefixed model such as `openai/gpt-5-mini` selects OpenRouter, not your ChatGPT subscription.
 
-Custom provider endpoints keep using their API keys. Background stages, judges, conflict resolution, swarms, and remote runners keep their existing credentials. They do not borrow your subscription or the project owner's login.
-
-Your connection belongs to you, even inside a team. Other members, including owners and admins, cannot list, change, or use it. They cannot steer, answer questions on, or change your card while your personal subscription run is active. Follow-ups from different people are handled in separate runs.
+Custom provider endpoints keep using their API keys.
 
 ### Reconnect or disconnect
 
-Return to **Agents → Your personal subscriptions** and click **Reconnect** if Bento asks you to sign in again. For an expired device code, start a new connection. For an invalid Claude authorization code, paste the complete `code#state` from the current login attempt. **Cancel connection** cancels a pending login.
+Return to **Settings, Agents, Subscriptions** and click **Reconnect** if Bento asks you to sign in again. For an expired device code, start a new connection. For an invalid Claude authorization code, paste the complete `code#state` from the current login attempt. **Cancel connection** cancels a pending login.
 
 Click **Disconnect** to stop using a connection. Its next model request is refused; start a new run to use your configured API credentials. A running subscription task never silently switches to paid API credentials. Reconnecting creates a new connection, so start a new run after reconnecting rather than trying to revive an old task. Automatic retries retain the original user and connection.
 
-Bento encrypts your provider tokens and refreshes them on the server. Agents receive only a temporary Bento run token through the model proxy. Provider subscription limits and Bento hosting charges still apply; a reported subscription model cost is a notional list price, not an API charge.
+Bento encrypts your provider tokens and refreshes them on the server. Agents receive only a temporary Bento run token through the model proxy. Provider subscription limits still apply; a reported subscription model cost is a notional list price, not an API charge.
 
-For a remote sandbox, set `BENTO_MCP_GATEWAY_URL` to a Bento server address the sandbox can reach. Personal connections always use the model proxy, including local mode. The proxy checks the initiating user, current team membership, and original connection on each request. Provider access and refresh tokens never enter the sandbox, and subscription requests use fixed vendor endpoints.
+If a sandbox cannot reach Bento's address, set `BENTO_MCP_GATEWAY_URL` to one it can. Personal connections always use the model proxy. Provider access and refresh tokens never enter the sandbox, and subscription requests use fixed vendor endpoints.

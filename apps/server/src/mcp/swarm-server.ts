@@ -22,7 +22,6 @@ import { quoteUntrusted } from "../orchestrator/swarm/planner-prompt.js";
 import { commitSwarmDesignDocument, PULL_REQUEST_DESCRIPTION_MAX_CHARS, SWARM_DESIGN_PATH } from "../orchestrator/swarm/design-document.js";
 import { loadPlanSources, PLAN_SOURCE_DIR, planSourceFileName } from "../orchestrator/swarm/plan-sources.js";
 import { describeSource } from "../orchestrator/swarm/planner-prompt.js";
-import { queueSwarmSlackNotify } from "../orchestrator/slack-notify.js";
 import { MCP_PROTOCOL_VERSION } from "./client.js";
 import type { ResolvedGrant } from "./grants.js";
 
@@ -1106,12 +1105,6 @@ async function askUser(
         .set({ pausedReason: "attention", updatedAt: new Date() })
         .where(eq(swarms.id, caller.swarmId));
     }
-  });
-  await queueSwarmSlackNotify(ctx, {
-    type: "swarm_question",
-    swarmId: caller.swarmId,
-    taskId: task?.id ?? null,
-    question: args.question,
   });
   if (task) events.push(taskEvent(caller, task.id, task.status));
   else events.push({ type: "swarm_updated", projectId: caller.projectId, swarmId: caller.swarmId });

@@ -90,7 +90,6 @@ pub struct LinearProjectOption {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectLinear {
-    pub auto_start_pipeline: bool,
     pub linear_create_issues: bool,
     pub linear_team_id: Option<String>,
     pub linear_team_key: Option<String>,
@@ -179,15 +178,6 @@ impl Client {
         self.call::<serde_json::Value>("PATCH", &format!("/api/linear/projects/{}/settings", encode(project_id)), Some(Self::json(patch)?)).map(drop)
     }
 
-    pub fn set_auto_start_pipeline(&self, project_id: &str, on: bool) -> Result<()> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Body {
-            auto_start_pipeline: bool,
-        }
-        self.call::<serde_json::Value>("PATCH", &format!("/api/projects/{}", encode(project_id)), Some(Self::json(&Body { auto_start_pipeline: on })?)).map(drop)
-    }
-
     /// One page of a team's open backlog issues, after `after` when given.
     pub fn linear_issues(&self, team_id: &str, after: Option<&str>) -> Result<LinearIssuePage> {
         let cursor = after.map(|a| format!("&after={}", encode(a))).unwrap_or_default();
@@ -239,7 +229,7 @@ mod tests {
             r#"{"id":"p1","name":"Sample","autoStartPipeline":true,"linearCreateIssues":true,"linearTeamId":"t1","linearTeamKey":"ENG","linearTeamName":"Engineering","linearProjectId":null,"linearImportTeamId":null}"#,
         )
         .unwrap();
-        assert!(p.linear.auto_start_pipeline && p.linear.linear_create_issues);
+        assert!(p.linear.linear_create_issues);
         assert_eq!(p.linear.linear_team_key.as_deref(), Some("ENG"));
         assert!(p.linear.linear_import_team_id.is_none());
     }

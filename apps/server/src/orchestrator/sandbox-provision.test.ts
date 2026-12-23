@@ -1,5 +1,3 @@
-import { SANDBOX_CAPACITY_MESSAGE } from "@bento/core";
-import { SANDBOX_CAPACITY_EVENT } from "./sandbox-metrics.js";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -8,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { createDb, createPool, features, pipelines, projects, repositories, runMigrations, sandboxes } from "@bento/db";
-import { ProvisionFailure, WorktreeManager, spriteName, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
+import { ProvisionFailure, WorktreeManager, type ProvisionSpec, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import pg from "pg";
 import { ensureLocalUser, type AppContext } from "../context.js";
 import { loadEnv } from "../env.js";
@@ -145,88 +143,6 @@ async function provisionOn(
   });
 }
 
-test("auto lands on the sprite when Fly answers, and says so in the metric", async () => {
-  const featureId = await seedFeature("Sprite answers");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const sprite = stubDriver("sprite", asked);
-  const modal = stubDriver("modal", asked, { restricted: true });
-  const before = provisionEvents().length;
-
-  const result = await provisionOn(featureId, sprite, [modal], said);
-
-  assert.deepEqual(asked, ["sprite"]);
-  assert.equal(result.driver.provider, sprite.provider);
-  assert.equal(result.handle.provider, "sprite");
-  assert.equal(result.origin, "new");
-  assert.equal(result.sandboxRow?.provider, "sprite");
-  assert.equal(result.sandboxRow?.size, "sprite-standard");
-  assert.deepEqual(said, []);
-  const events = provisionEvents().slice(before);
-  assert.equal(events.length, 1);
-  assert.equal(events[0]?.userId, ctx.userId);
-  assert.deepEqual(events[0]?.properties, {
-    provider: "sprite",
-    selection: "auto",
-    fell_back_from: null,
-    fell_back: false,
-    attempts: 1,
-    project_id: projectId,
-    run_id: `run-${featureId}`,
-    role: "stage",
-    run_type: "pipeline",
-    feature_id: featureId,
-  });
-});
-
-test("auto falls back to Modal when the sprite cannot be provisioned", async () => {
-  const featureId = await seedFeature("Fly is down");
-  const asked: string[] = [];
-  const said: string[] = [];
-  // Fly's concurrent sprite limit, as the SDK reports it, with no error code.
-  const outOfSprites = new Error('Failed to create sprite (status 429): {"error":"concurrent_sprite_limit_exceeded"}\nmore detail');
-  const sprite = stubDriver("sprite", asked, { fail: outOfSprites });
-  const modal = stubDriver("modal", asked, { restricted: true });
-  const before = provisionEvents().length;
-  const exceptionsBefore = analytics.exceptions.length;
-
-  const result = await provisionOn(featureId, sprite, [modal], said);
-
-  assert.deepEqual(asked, ["sprite", "modal"]);
-  assert.equal(result.driver.provider, modal.provider);
-  assert.notEqual(result.driver.provider, sprite.provider);
-  assert.equal(result.handle.provider, "modal");
-  assert.equal(result.handle.externalId, `modal-${featureId}`);
-  const [row] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, featureId));
-  assert.equal(row?.provider, "modal");
-  assert.equal(row?.size, "modal-small");
-  assert.equal(row?.status, "busy");
-  // The transcript never names a provider.
-  assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
-
-  const events = provisionEvents().slice(before);
-  assert.equal(events.length, 1);
-  assert.deepEqual(events[0]?.properties, {
-    provider: "modal",
-    selection: "auto",
-    fell_back_from: "sprite",
-    fell_back: true,
-    attempts: 2,
-    project_id: projectId,
-    run_id: `run-${featureId}`,
-    role: "stage",
-    run_type: "pipeline",
-    feature_id: featureId,
-  });
-  const fallbackErrors = analytics.exceptions.slice(exceptionsBefore);
-  assert.equal(fallbackErrors.length, 1);
-  assert.equal(fallbackErrors[0]?.error, outOfSprites);
-  assert.equal(fallbackErrors[0]?.properties?.source, "sandbox_provision_fallback");
-  assert.equal(fallbackErrors[0]?.properties?.provider, "sprite");
-  assert.equal(fallbackErrors[0]?.properties?.next_provider, "modal");
-  assert.equal(fallbackErrors[0]?.properties?.error_kind, "capacity");
-});
-
 test("a project that named its provider fails plainly instead of moving", async () => {
   const featureId = await seedFeature("Pinned to Fly");
   const asked: string[] = [];
@@ -248,95 +164,6 @@ test("a project that named its provider fails plainly instead of moving", async 
   assert.equal(provisionEvents().length, before);
   const rows = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, featureId));
   assert.equal(rows.length, 0);
-});
-
-test("when every driver fails, the last error is the run's and the first is still counted", async () => {
-  const featureId = await seedFeature("Everything is down");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const sprite = stubDriver("sprite", asked, { fail: new Error("sprite failed") });
-  const modal = stubDriver("modal", asked, { fail: new Error("modal failed"), restricted: true });
-  const before = provisionEvents().length;
-  const exceptionsBefore = analytics.exceptions.length;
-
-  // The run's error names no provider. Both attempts ride on the error for
-  // the log and error tracking.
-  await assert.rejects(provisionOn(featureId, sprite, [modal], said), (err: unknown) => {
-    assert.ok(err instanceof SandboxProvisionError);
-    assert.equal(err.message, SANDBOX_UNAVAILABLE_MESSAGE);
-    assert.equal(err.blame, "provider");
-    assert.deepEqual(err.failures.map((f) => f.provider), ["sprite", "modal"]);
-    assert.deepEqual(err.describeFailures(), ["sprite: sprite failed", "modal: modal failed"]);
-    assert.equal((err.cause as Error).message, "modal failed");
-    return true;
-  });
-
-  assert.deepEqual(asked, ["sprite", "modal"]);
-  assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
-  assert.equal(provisionEvents().length, before);
-  const fallbackErrors = analytics.exceptions.slice(exceptionsBefore);
-  assert.equal(fallbackErrors.length, 1);
-  assert.equal(fallbackErrors[0]?.error.message, "sprite failed");
-  assert.equal(fallbackErrors[0]?.properties?.error_kind, "other");
-});
-
-test("a locked network never asks the sprite and goes straight to Modal", async () => {
-  const featureId = await seedFeature("Locked down");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const sprite = stubDriver("sprite", asked);
-  const modal = stubDriver("modal", asked, { restricted: true });
-  const before = provisionEvents().length;
-
-  const result = await provisionOn(featureId, sprite, [modal], said, true);
-
-  assert.deepEqual(asked, ["modal"]);
-  assert.equal(result.driver.provider, modal.provider);
-  assert.deepEqual(said, []);
-  const events = provisionEvents().slice(before);
-  assert.equal(events[0]?.properties?.provider, "modal");
-  assert.equal(events[0]?.properties?.fell_back_from, null);
-  assert.equal(events[0]?.properties?.attempts, 1);
-});
-
-test("a card whose machine predates the lock keeps its open network, and says so", async () => {
-  const featureId = await seedFeature("Locked after the fact");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const networks: (string | undefined)[] = [];
-  const sprite = {
-    ...stubDriver("sprite", asked),
-    async provision(spec: ProvisionSpec): Promise<SandboxHandle> {
-      asked.push("sprite");
-      networks.push(spec.network);
-      return { externalId: `sprite-${spec.workspaceKey}`, provider: "sprite", workdir: "/workspace" };
-    },
-  } as SandboxDriver;
-
-  const result = await provisionWorkspace(ctx, {
-    driver: sprite,
-    fallbackDrivers: [],
-    selection: "existing",
-    projectId,
-    organizationId: null,
-    workspaceKey: featureId,
-    branch: `bento/${featureId}`,
-    repoRows: [],
-    authMounts: [],
-    restrictNetwork: true,
-    owner: { featureId },
-    run: null,
-    say: async (text) => {
-      said.push(text);
-    },
-  });
-
-  assert.equal(result.driver.provider, sprite.provider);
-  assert.deepEqual(asked, ["sprite"]);
-  assert.deepEqual(networks, [undefined]);
-  assert.deepEqual(said, [
-    "This card's sandbox was made before the team locked its network, so it keeps the network it started with. New cards run locked down.",
-  ]);
 });
 
 test("a failure the driver blames on the project ends the run and keeps the sprite, instead of trying Modal", async () => {
@@ -371,29 +198,6 @@ test("a failure the driver blames on the project ends the run and keeps the spri
   assert.deepEqual(asked, ["sprite"], "Modal would refuse the same clone, so it is not asked");
   assert.deepEqual(destroyed, [], "the sprite stays for the retry to reuse by name");
   assert.deepEqual(said, []);
-});
-
-test("a failure the driver blames on the provider moves on to Modal, with its phase recorded", async () => {
-  const featureId = await seedFeature("Control plane down, Fly's fault");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const destroyed: string[] = [];
-  const exceptionsBefore = analytics.exceptions.length;
-  const down = new ProvisionFailure("sprite", "acquire", "provider", new Error("Network error: fetch failed"));
-  const sprite = stubDriver("sprite", asked, { fail: down, destroyed });
-  const modal = stubDriver("modal", asked, { restricted: true });
-
-  const result = await provisionOn(featureId, sprite, [modal], said);
-
-  assert.equal(result.driver.provider, modal.provider);
-  assert.deepEqual(asked, ["sprite", "modal"]);
-  assert.deepEqual(destroyed, [spriteName(featureId)]);
-  assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
-  const recorded = analytics.exceptions.slice(exceptionsBefore);
-  assert.equal(recorded.length, 1);
-  assert.equal(recorded[0]?.error.message, "Network error: fetch failed", "error tracking gets the cause, not the wrapper");
-  assert.equal(recorded[0]?.properties?.phase, "acquire");
-  assert.equal(recorded[0]?.properties?.blame, "provider");
 });
 
 test("a clone URL the server cannot reach fails the run before any provider is asked", async () => {
@@ -466,45 +270,6 @@ test("a clone URL the server can reach passes the check and the drivers are aske
   });
   assert.equal(result.driver.provider, sprite.provider);
   assert.deepEqual(asked, ["sprite"]);
-});
-
-test("a locked network with no driver that honors it refuses before asking any", async () => {
-  const featureId = await seedFeature("Locked with nowhere to go");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const sprite = stubDriver("sprite", asked);
-  const other = stubDriver("modal", asked);
-
-  await assert.rejects(provisionOn(featureId, sprite, [other], said, true), /without network access/);
-  assert.deepEqual(asked, []);
-  const finals = analytics.events.filter(
-    (e) => e.event === SANDBOX_PROVISION_FAILED_EVENT && e.properties?.feature_id === featureId,
-  );
-  assert.equal(finals.length, 1);
-  assert.equal(finals[0]?.properties?.phase, "preflight");
-  assert.equal(finals[0]?.properties?.blame, "policy");
-  assert.equal(finals[0]?.properties?.attempts, 0);
-});
-
-test("a sprite that failed is destroyed by name when the loop moves on to Modal, whatever the failure", async () => {
-  // A plain error, not a leak report: the sprite is destroyed by its
-  // workspace name on any failure that moves on.
-  const featureId = await seedFeature("Sprite failed, Modal next");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const destroyed: string[] = [];
-  const sprite = stubDriver("sprite", asked, { fail: new Error("tool install failed"), destroyed });
-  const modal = stubDriver("modal", asked, { restricted: true });
-
-  const result = await provisionOn(featureId, sprite, [modal], said);
-
-  assert.equal(result.driver.provider, modal.provider);
-  assert.deepEqual(asked, ["sprite", "modal"]);
-  assert.deepEqual(destroyed, [spriteName(featureId)]);
-  assert.equal(destroyed[0], `bento-${featureId}`);
-  assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
-  const [row] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.featureId, featureId));
-  assert.equal(row?.provider, "modal");
 });
 
 test("a sprite that failed is kept when it was the last driver, for the retry to reuse by name", async () => {
@@ -591,92 +356,6 @@ function failedEvents() {
 function propertyText(event: { properties?: Record<string, unknown> | undefined }): string {
   return JSON.stringify(event.properties ?? {});
 }
-
-test("a sprite that auto moved on from is one failed attempt, marked as a fallback, and no final", async () => {
-  const featureId = await seedFeature("Failed event, fallback");
-  const asked: string[] = [];
-  const said: string[] = [];
-  // A message carrying a URL and a token, as a control plane error can.
-  // Neither may reach the analytics event.
-  const leaky = new ProvisionFailure(
-    "sprite",
-    "acquire",
-    "provider",
-    new Error('Failed to create sprite (status 429) at https://api.sprites.dev/v1?token=sk-secret-123: {"error":"concurrent_sprite_limit_exceeded"}'),
-  );
-  const sprite = stubDriver("sprite", asked, { fail: leaky });
-  const modal = stubDriver("modal", asked, { restricted: true });
-  const before = failedEvents().length;
-
-  const result = await provisionOn(featureId, sprite, [modal], said);
-  assert.equal(result.driver.provider, modal.provider);
-
-  const events = failedEvents().slice(before);
-  assert.equal(events.length, 1);
-  assert.equal(events[0]?.userId, ctx.userId);
-  assert.deepEqual(events[0]?.properties, {
-    kind: "attempt",
-    provider: "sprite",
-    selection: "auto",
-    phase: "acquire",
-    blame: "provider",
-    error_kind: "capacity",
-    error_name: "Error",
-    attempts: 1,
-    fell_back: true,
-    next_provider: "modal",
-    project_id: projectId,
-    run_id: `run-${featureId}`,
-    role: "stage",
-    run_type: "pipeline",
-    feature_id: featureId,
-  });
-  assert.doesNotMatch(propertyText(events[0]!), /sk-secret|https?:|sprites\.dev/);
-  assert.deepEqual(said, ["Failed to provision sandbox, retrying."]);
-});
-
-test("when every provider fails, each attempt is an event and the end is one final event", async () => {
-  const featureId = await seedFeature("Failed event, all down");
-  const asked: string[] = [];
-  const said: string[] = [];
-  const sprite = stubDriver("sprite", asked, { fail: new Error("sprite failed with token ghp_abcdef") });
-  const modal = stubDriver("modal", asked, {
-    fail: new ProvisionFailure("modal", "create", "provider", new TypeError("modal failed at https://modal.example")),
-    restricted: true,
-  });
-  const before = failedEvents().length;
-
-  await assert.rejects(provisionOn(featureId, sprite, [modal], said), SandboxProvisionError);
-
-  const events = failedEvents().slice(before);
-  assert.deepEqual(
-    events.map((e) => [e.properties?.kind, e.properties?.provider, e.properties?.attempts, e.properties?.fell_back]),
-    [
-      ["attempt", "sprite", 1, true],
-      ["attempt", "modal", 2, false],
-      ["final", "modal", 2, undefined],
-    ],
-  );
-  assert.equal(events[0]?.properties?.next_provider, "modal");
-  assert.equal(events[0]?.properties?.phase, undefined, "an untagged failure has no phase");
-  assert.equal(events[1]?.properties?.next_provider, undefined);
-  assert.deepEqual(events[2]?.properties, {
-    kind: "final",
-    provider: "modal",
-    selection: "auto",
-    phase: "create",
-    blame: "provider",
-    error_kind: "other",
-    error_name: "TypeError",
-    attempts: 2,
-    project_id: projectId,
-    run_id: `run-${featureId}`,
-    role: "stage",
-    run_type: "pipeline",
-    feature_id: featureId,
-  });
-  for (const event of events) assert.doesNotMatch(propertyText(event), /ghp_|https?:|modal\.example/);
-});
 
 test("a project failure is one attempt and a final, both blamed on the project", async () => {
   const featureId = await seedFeature("Failed event, project's fault");
@@ -799,36 +478,6 @@ test("a provision refused for two repositories on one checkout is a preflight fi
   assert.equal(finals[0]?.properties?.run_id, runFor(featureId).id, "named by its run");
 });
 
-test("a locked team's preflight refusal names the lockable provider it would have asked, not the sprite", async () => {
-  const featureId = await seedFeature("Locked and unreachable");
-  const asked: string[] = [];
-  const [row] = await ctx.db
-    .insert(repositories)
-    .values({ projectId, name: "locked-ghost", localPath: "/nowhere/locked", repoUrl: "file:///nonexistent/locked.git", defaultBranch: "main", position: 12 })
-    .returning();
-  await assert.rejects(
-    provisionWorkspace(ctx, {
-      driver: stubDriver("sprite", asked),
-      fallbackDrivers: [stubDriver("modal", asked, { restricted: true })],
-      selection: "auto",
-      projectId,
-      organizationId: null,
-      workspaceKey: featureId,
-      branch: `bento/${featureId}`,
-      repoRows: [row!],
-      authMounts: [],
-      restrictNetwork: true,
-      owner: { featureId },
-      run: runFor(featureId),
-      say: async () => {},
-    }),
-    /cannot be reached/,
-  );
-  const finals = failedEvents().filter((e) => e.properties?.feature_id === featureId);
-  assert.equal(finals.length, 1);
-  assert.equal(finals[0]?.properties?.provider, "modal");
-});
-
 for (const phase of ["handle", "completion"] as const) {
   for (const createdSandbox of [true, false]) {
     test(`a journal ${phase} failure ${createdSandbox ? "cleans up a new machine" : "preserves a reused machine"}`, async () => {
@@ -865,39 +514,3 @@ for (const phase of ["handle", "completion"] as const) {
     });
   }
 }
-
-for (const providers of [["sprite", "modal"], ["sprite"], ["modal"]] as const) {
-  test(`capacity is recorded for ${providers.join(" and ")} and once for the blocked run`, async () => {
-    const featureId = await seedFeature("At capacity");
-    const asked: string[] = [];
-    const drivers = providers.map((provider) => stubDriver(provider, asked, {
-      fail: new Error(provider === "sprite" ? "concurrent_sprite_limit_exceeded token=secret" : "Concurrent sandbox limit exceeded token=secret"),
-      restricted: true,
-    }));
-    const before = analytics.events.length;
-    await assert.rejects(provisionOn(featureId, drivers[0]!, drivers.slice(1), []), (err: unknown) => {
-      assert.ok(err instanceof SandboxProvisionError);
-      assert.equal(err.message, SANDBOX_CAPACITY_MESSAGE);
-      return true;
-    });
-    const events = analytics.events.slice(before).filter((event) => event.event === SANDBOX_CAPACITY_EVENT);
-    assert.equal(events.length, providers.length + 1);
-    assert.deepEqual(events.map((event) => event.properties?.kind), [...providers.map(() => "provider"), "exhausted"]);
-    assert.deepEqual(events.at(-1)?.properties?.providers, [...providers]);
-    assert.equal(events.at(-1)?.properties?.run_id, `run-${featureId}`);
-    assert.equal(events.at(-1)?.properties?.feature_id, featureId);
-    for (const event of events) assert.doesNotMatch(propertyText(event), /secret|token/);
-  });
-}
-
-test("capacity covered by fallback is recorded without declaring Bento exhausted", async () => {
-  const featureId = await seedFeature("Capacity covered");
-  const asked: string[] = [];
-  const before = analytics.events.length;
-  await provisionOn(featureId,
-    stubDriver("sprite", asked, { fail: new Error("max sprites per org exceeded") }),
-    [stubDriver("modal", asked)], []);
-  const events = analytics.events.slice(before).filter((event) => event.event === SANDBOX_CAPACITY_EVENT);
-  assert.equal(events.length, 1);
-  assert.equal(events[0]?.properties?.kind, "provider");
-});

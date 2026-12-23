@@ -586,24 +586,6 @@ export class BentoClient {
     return body;
   }
 
-  exportPipeline(projectId: string) {
-    return this.requestText(`/api/projects/${projectId}/pipeline/export`);
-  }
-
-  /** Applies one. Stages are matched by slug, so a live board keeps its cards. */
-  importPipeline(projectId: string, yaml: string) {
-    return this.request<{
-      stages: number;
-      agents: number;
-      removedStages: string[];
-      skippedRepositories: string[];
-    }>(`/api/projects/${projectId}/pipeline/import`, {
-      method: "POST",
-      headers: { "content-type": "application/yaml" },
-      body: yaml,
-    });
-  }
-
   exportAgents() {
     return this.requestText("/api/profiles/export");
   }

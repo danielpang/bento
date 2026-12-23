@@ -5,7 +5,7 @@ import { z } from "zod";
 import { agentAccounts, agentAccountLogins } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { TokenBuckets } from "../mcp/rate-limit.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, tenantDb } from "../middleware/tenant.js";
 import { accountProvider, AccountLoginError, beginLogin, completeLogin, type LoginState } from "../agent-accounts/oauth.js";
 import { captureProviderConnected } from "../onboarding-analytics.js";
@@ -63,7 +63,7 @@ export function agentAccountRoutes(ctx: AppContext) {
         if (connected === "missing") return c.json({ error: "Login expired or cancelled. Start again." }, 404);
         if (connected === "pending") return c.json({ status: "pending" as const });
         const userId = actor(c);
-        const organizationId = activeOrg(c);
+        const organizationId = null;
         deferAfterCommit(c, async () => {
           captureProviderConnected(ctx.analytics, {
             userId,

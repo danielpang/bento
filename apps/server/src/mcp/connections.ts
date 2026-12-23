@@ -134,5 +134,5 @@ export function recordConnectionUse(ctx: AppContext, connectionId: string): void
  * call and never cached, so turning beta off stops an existing token.
  */
 export async function connectionOwnerIsBetaTester(ctx: AppContext, ownerId: string, organizationId: string | null): Promise<boolean> {
-  return hasBetaFeatures(ctx, ownerId, organizationId);
+  return hasBetaFeatures(ctx);
 }

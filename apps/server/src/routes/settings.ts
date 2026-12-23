@@ -46,7 +46,6 @@ export function settingsRoutes(
     inContainer?: () => Promise<boolean>;
   } = {},
 ) {
-  const localOnly = ctx.env.BENTO_MODE !== "multi";
   const pickerCommand = picker.command ?? (() => folderPickerCommand());
   const pick = picker.run ?? runPicker;
   const inContainer = picker.inContainer ?? runsInContainer;
@@ -59,7 +58,6 @@ export function settingsRoutes(
      * is not proof of a usable login.
      */
     .get("/", async (c) => {
-      if (!localOnly) return c.json({ mode: "multi", shareAgentAuth: false, logins: [] });
       const settings = await readSettings(ctx);
       const home = homedir();
 
@@ -86,9 +84,6 @@ export function settingsRoutes(
       });
     })
     .patch("/", zValidator("json", patchSettings), async (c) => {
-      if (!localOnly) {
-        return c.json({ error: "machine settings do not apply to a shared server" }, 400);
-      }
       const body = c.req.valid("json");
       const current = await readSettings(ctx);
       const next = {
@@ -102,16 +97,16 @@ export function settingsRoutes(
     })
     /** Whether Browse can open a folder dialog here: local mode only. */
     .get("/disk-space", async (c) => {
-      if (!localOnly || !ctx.diskSpace) return c.json({ error: "not found" }, 404);
+      if (!ctx.diskSpace) return c.json({ error: "not found" }, 404);
       const status = await ctx.diskSpace.check();
       return c.json({ warning: status?.warning ?? null });
     })
     .get("/folder-picker", async (c) => {
-      if (!localOnly || !isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ available: false });
+      if (!isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ available: false });
       return c.json({ available: (await pickerCommand()) !== null });
     })
     .post("/folder-picker", async (c) => {
-      if (!localOnly || !isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ error: "not found" }, 404);
+      if (!isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ error: "not found" }, 404);
       // Checked by hand: the JSON validator accepts a form post as an empty
       // object, and a cross-origin page can send a form without a preflight.
       if (!/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {

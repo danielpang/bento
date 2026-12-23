@@ -587,15 +587,6 @@ test("a key that cannot be decrypted is Bento's failure too", async () => {
   await saveSecret("org-a", "OPENAI_API_KEY", "sk-openai-real-a");
 });
 
-async function inMulti<T>(fn: () => Promise<T>): Promise<T> {
-  const was = ctx.env.BENTO_MODE;
-  ctx.env.BENTO_MODE = "multi";
-  try {
-    return await fn();
-  } finally {
-    ctx.env.BENTO_MODE = was;
-  }
-}
 
 function proxyInput(runId: string, env: Record<string, string>, extra: Partial<Parameters<typeof proxyModelCredentials>[1]> = {}) {
   const notes: string[] = [];
@@ -616,76 +607,7 @@ function proxyInput(runId: string, env: Record<string, string>, extra: Partial<P
   };
 }
 
-test("in multi mode a run's keys become its token, and its base URLs the proxy", async () => {
-  await saveSecret("org-c", "ANTHROPIC_API_KEY", "sk-ant-real-c");
-  const runId = await newRun("org-c");
-  const resolved = await inMulti(() => resolveAgentEnv(ctx, "org-c", claudeCodeAdapter, "claude-sonnet-5"));
-  assert.equal(resolved.env.ANTHROPIC_API_KEY, "sk-ant-real-c", "resolved from the organization's secrets");
-  const { input, notes } = proxyInput(runId, resolved.env, { organizationId: "org-c" });
-  const { env, grantToken } = await inMulti(() => proxyModelCredentials(ctx, input));
-
-  assert.ok(grantToken?.startsWith("bmg_"));
-  assert.equal(env.ANTHROPIC_API_KEY, grantToken, "the key's own variable holds the token");
-  assert.equal(env.ANTHROPIC_BASE_URL, `${bentoUrl}/api/model-proxy/anthropic`);
-  assert.ok(!Object.values(env).some((value) => value.includes("sk-ant-real-c")), "the key is nowhere in the sandbox");
-  assert.deepEqual(notes, []);
-
-  const resolvedGrant = await resolveGrant(ctx, grantToken!);
-  assert.deepEqual(resolvedGrant?.modelCredentials, ["ANTHROPIC_API_KEY"]);
-  assert.deepEqual(resolvedGrant?.serverIds, []);
-
-  // The token works at the address it was given and reaches the provider with
-  // the real key.
-  seen.length = 0;
-  const res = await withVendorUpstreams(() =>
-    fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
-      method: "POST",
-      headers: { "x-api-key": env.ANTHROPIC_API_KEY! },
-      body: "{}",
-    }),
-  );
-  assert.equal(res.status, 201);
-  assert.equal(seen[0]!.url, "/vendor/anthropic/v1/messages");
-  assert.equal(seen[0]!.headers["x-api-key"], "sk-ant-real-c");
-
-  // A public https base URL the organization saved goes into the grant.
-  const withBase = await inMulti(() =>
-    proxyModelCredentials(ctx, proxyInput(runId, { ANTHROPIC_API_KEY: "sk", ANTHROPIC_BASE_URL: "https://1.1.1.1/gw" }).input),
-  );
-  assert.deepEqual((await resolveGrant(ctx, withBase.grantToken!))?.modelCredentials.sort(), ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]);
-});
-
-test("a saved base URL the proxy could never fetch keeps its key in the sandbox, as before the proxy", async () => {
-  // org-a saved a plain http loopback ANTHROPIC_BASE_URL, which the proxy
-  // would refuse in multi mode.
-  const runId = await newRun();
-  const resolved = await inMulti(() => resolveAgentEnv(ctx, "org-a", claudeCodeAdapter, "claude-sonnet-5"));
-  assert.equal(resolved.env.ANTHROPIC_BASE_URL, `${upstreamBase}/anthropic-root`);
-  const { input, notes } = proxyInput(runId, resolved.env);
-  const out = await inMulti(() => proxyModelCredentials(ctx, input));
-  assert.deepEqual(out, { env: resolved.env, grantToken: null }, "the raw key and the saved base URL, exactly as resolved");
-  assert.equal(await runGrantUses(ctx, runId), null, "and no grant was minted for it");
-  assert.deepEqual(notes, [
-    "ANTHROPIC_BASE_URL is not a public https address that Bento's model proxy can reach, so this run's ANTHROPIC_API_KEY is in its sandbox rather than behind the proxy.",
-  ]);
-
-  // A grant naming such a base URL (saved after the run began) is refused in
-  // words that name the setting.
-  const late = await grant(ANTHROPIC);
-  seen.length = 0;
-  const res = await inMulti(() =>
-    proxied("anthropic/v1/messages", { method: "POST", headers: { "x-api-key": late.token }, body: "{}" }),
-  );
-  assert.equal(res.status, 502);
-  const answer = (await res.json()) as { error: { type: string; message: string } };
-  assert.equal(answer.error.type, "model_proxy_upstream_refused");
-  assert.match(answer.error.message, /ANTHROPIC_BASE_URL/);
-  assert.doesNotMatch(answer.error.message, /MCP/);
-  assert.equal(seen.length, 0);
-  assert.equal(await runHadModelProxyFailure(ctx, late.runId), false, "the organization's setting, not Bento failing");
-});
-
-test("local mode on the local process driver, a login token, and a sandbox with no gateway keep what they had", async () => {
+test("a local agent run as a process keeps its keys", async () => {
   const keyed = { ANTHROPIC_API_KEY: "sk-ant-real-a" };
 
   const local = proxyInput(await newRun(), keyed);
@@ -701,22 +623,6 @@ test("local mode on the local process driver, a login token, and a sandbox with 
       ctx.env.BENTO_MODEL_PROXY = undefined;
     }
   }
-
-  const login = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-login" };
-  const loginRun = await newRun();
-  const withLogin = await inMulti(() => proxyModelCredentials(ctx, proxyInput(loginRun, login).input));
-  assert.deepEqual(withLogin, { env: login, grantToken: null }, "a login is not a key, and no base URL is set for it");
-  assert.equal(await runGrantUses(ctx, loginRun), null, "and no grant was minted");
-
-  const remote = { provider: "sprite", workspace: "clone" } as SandboxDriver;
-  const unreachable = proxyInput(await newRun(), keyed, { driver: remote });
-  const withoutGateway = await inMulti(() => proxyModelCredentials(ctx, unreachable.input));
-  assert.deepEqual(withoutGateway, { env: keyed, grantToken: null }, "a sprite cannot reach a loopback Bento");
-  assert.match(unreachable.notes.join("\n"), /no gateway URL a sandbox can reach/);
-
-  const pi = proxyInput(await newRun(), keyed, { adapter: piAdapter });
-  const piLocal = await inMulti(() => proxyModelCredentials(ctx, pi.input));
-  assert.equal(piLocal.grantToken, null, "pi's addresses travel in a home file, which the local process driver never writes");
 });
 
 /**
@@ -857,63 +763,24 @@ test("a local grant reads a key and base URL from the environment, and a stored 
   }
 });
 
-test("a multi mode server never reads its environment, for any grant", async () => {
-  await ctx.db.delete(secrets).where(and(isNull(secrets.organizationId), eq(secrets.name, "DEEPSEEK_API_KEY")));
-  await withProcessEnv({ DEEPSEEK_API_KEY: "sk-deepseek-operator", ANTHROPIC_API_KEY: "sk-ant-operator" }, async () => {
-    const withoutOrg = await localGrant(["DEEPSEEK_API_KEY"]);
-    const withOrg = await grant(["DEEPSEEK_API_KEY"], "org-c");
-    // org-b holds no Anthropic key: the operator's must not stand in.
-    const orgB = await grant(ANTHROPIC, "org-b");
-    seen.length = 0;
-    for (const { token, path: where } of [
-      { token: withoutOrg.token, path: "deepseek/chat/completions" },
-      { token: withOrg.token, path: "deepseek/chat/completions" },
-      { token: orgB.token, path: "anthropic/v1/messages" },
-    ]) {
-      const res = await withVendorUpstreams(() =>
-        inMulti(() => proxied(where, { method: "POST", headers: { authorization: `Bearer ${token}`, "x-api-key": token }, body: "{}" })),
-      );
-      assert.equal(res.status, 404, `${where} in multi mode`);
-    }
-    // Nor does a local server, for a grant that names an organization.
-    const orgInLocal = await grant(["DEEPSEEK_API_KEY"], "org-c");
-    const res = await withVendorUpstreams(() =>
-      proxied("deepseek/chat/completions", { method: "POST", headers: { authorization: `Bearer ${orgInLocal.token}` }, body: "{}" }),
-    );
-    assert.equal(res.status, 404, "an organization's grant reads its organization's secrets only");
-    assert.equal(seen.length, 0, "no operator key reached any provider");
-
-    // The control: the same grant with no organization, on a local server, is
-    // served from the environment, so the refusals above are the mode's and
-    // the organization's.
-    const res2 = await withVendorUpstreams(() =>
-      proxied("deepseek/chat/completions", { method: "POST", headers: { authorization: `Bearer ${withoutOrg.token}` }, body: "{}" }),
-    );
-    assert.equal(res2.status, 201);
-    assert.equal(seen[0]!.headers.authorization, "Bearer sk-deepseek-operator");
-  });
-});
-
 test("a grant with no organization never spends an organization's secrets, nor the reverse", async () => {
   // org-a has an Anthropic key stored; nothing without an organization does.
   await ctx.db.delete(secrets).where(isNull(secrets.organizationId));
   await withProcessEnv({ ANTHROPIC_API_KEY: undefined, ANTHROPIC_BASE_URL: undefined }, async () => {
     const none = await localGrant(ANTHROPIC);
     seen.length = 0;
-    for (const mode of ["local", "multi"] as const) {
-      const call = () => proxied("anthropic/v1/messages", { method: "POST", headers: { "x-api-key": none.token }, body: "{}" });
-      const res = await withVendorUpstreams(() => (mode === "multi" ? inMulti(call) : call()));
-      assert.equal(res.status, 404, `in ${mode} mode`);
-    }
+    const res = await withVendorUpstreams(() =>
+      proxied("anthropic/v1/messages", { method: "POST", headers: { "x-api-key": none.token }, body: "{}" }),
+    );
+    assert.equal(res.status, 404);
     // And a key stored with no organization is not org-b's.
     await saveSecret(null, "ANTHROPIC_API_KEY", "sk-ant-no-org");
     try {
       const orgB = await grant(ANTHROPIC, "org-b");
-      for (const mode of ["local", "multi"] as const) {
-        const call = () => proxied("anthropic/v1/messages", { method: "POST", headers: { "x-api-key": orgB.token }, body: "{}" });
-        const res = await withVendorUpstreams(() => (mode === "multi" ? inMulti(call) : call()));
-        assert.equal(res.status, 404, `org-b in ${mode} mode`);
-      }
+      const other = await withVendorUpstreams(() =>
+        proxied("anthropic/v1/messages", { method: "POST", headers: { "x-api-key": orgB.token }, body: "{}" }),
+      );
+      assert.equal(other.status, 404, "org-b");
     } finally {
       await ctx.db.delete(secrets).where(isNull(secrets.organizationId));
     }
@@ -921,7 +788,7 @@ test("a grant with no organization never spends an organization's secrets, nor t
   });
 });
 
-test("BENTO_MODEL_PROXY=false keeps a local run's raw keys, and cannot turn the proxy off in multi mode", async () => {
+test("BENTO_MODEL_PROXY=false keeps a local run's raw keys", async () => {
   const keyed = { ANTHROPIC_API_KEY: "sk-ant-local" };
   ctx.env.BENTO_MODEL_PROXY = false;
   try {
@@ -933,10 +800,6 @@ test("BENTO_MODEL_PROXY=false keeps a local run's raw keys, and cannot turn the 
     assert.equal(docker.calls.length, 0, "nothing asked of the sandbox");
     assert.equal(await runGrantUses(ctx, runId), null, "and no grant minted");
 
-    const multi = proxyInput(await newRun("org-c"), keyed, { organizationId: "org-c" });
-    const proxiedInMulti = await inMulti(() => proxyModelCredentials(ctx, multi.input));
-    assert.ok(proxiedInMulti.grantToken?.startsWith("bmg_"), "multi mode proxies whatever the variable says");
-    assert.equal(proxiedInMulti.env.ANTHROPIC_API_KEY, proxiedInMulti.grantToken);
   } finally {
     ctx.env.BENTO_MODEL_PROXY = undefined;
   }
@@ -1000,147 +863,6 @@ test("a local base URL is proxied unless it names this machine", async () => {
   assert.ok(out.grantToken);
   assert.deepEqual(through.notes, []);
   assert.deepEqual((await runGrantUses(ctx, runId))?.modelCredentials.sort(), ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]);
-});
-
-test("the resolver refuses organization subscription tokens", async () => {
-  await saveSecret("org-b", "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-org-b");
-  try {
-    const resolved = await inMulti(() => resolveAgentEnv(ctx, "org-b", claudeCodeAdapter, "claude-sonnet-5"));
-    assert.deepEqual(resolved.missing, ["ANTHROPIC_API_KEY"]);
-    const runId = await newRun("org-b");
-    const proxiedEnv = await inMulti(() => proxyModelCredentials(ctx, proxyInput(runId, resolved.env, { organizationId: "org-b" }).input));
-    assert.deepEqual(proxiedEnv.env, {});
-  } finally {
-    await ctx.db.delete(secrets).where(eq(secrets.name, "CLAUDE_CODE_OAUTH_TOKEN"));
-  }
-});
-
-test("MCP joins the proxy's grant, and a reattach extends it for either", async () => {
-  const runId = await newRun();
-  const { env, grantToken } = await inMulti(() => proxyModelCredentials(ctx, proxyInput(runId, { ANTHROPIC_API_KEY: "sk-ant-real-a" }).input));
-  assert.ok(grantToken);
-
-  // What prepareRunMcp does with a token in hand: the servers join the row
-  // and the token still works.
-  await setRunGrantServers(ctx, runId, ["bento"]);
-  const joined = await resolveGrant(ctx, grantToken);
-  assert.deepEqual(joined?.serverIds, ["bento"]);
-  assert.deepEqual(joined?.modelCredentials, ["ANTHROPIC_API_KEY"]);
-  // A config that could not be written detaches the servers, not the model.
-  await setRunGrantServers(ctx, runId, []);
-  assert.ok(await resolveGrant(ctx, grantToken), "the proxy's token survives a failed MCP write");
-  assert.deepEqual(await runGrantUses(ctx, runId), { serverIds: [], modelCredentials: ["ANTHROPIC_API_KEY"] });
-
-  // A reattach extends the grant the sandbox's environment still holds.
-  await ctx.db.update(mcpRunGrants).set({ expiresAt: new Date(Date.now() + 1_000) }).where(eq(mcpRunGrants.runId, runId));
-  await extendRunGrant(ctx, runId, 60 * 60_000);
-  const [row] = await ctx.db.select().from(mcpRunGrants).where(eq(mcpRunGrants.runId, runId));
-  assert.ok(row!.expiresAt.getTime() > Date.now() + 30 * 60_000);
-  assert.equal(env.ANTHROPIC_API_KEY, grantToken);
-});
-
-/**
- * The whole path through executeRun, with a stand-in `claude` on PATH that
- * makes one model call per step when told, then fails its run.
- */
-let stubRepo = false;
-async function runStubAgent(steps: { before: () => Promise<void>; expect: number }[]) {
-  const bin = await mkdtemp(path.join(tmpdir(), "bento-proxy-bin-"));
-  const script = `#!/usr/bin/env node
-const fs = require("fs");
-const dir = ${JSON.stringify(bin)};
-fs.writeFileSync(dir + "/env.json", JSON.stringify({ key: process.env.ANTHROPIC_API_KEY, base: process.env.ANTHROPIC_BASE_URL }));
-(async () => {
-  const statuses = [];
-  for (let step = 0; step < ${steps.length}; step++) {
-    while (!fs.existsSync(dir + "/go-" + step)) await new Promise((r) => setTimeout(r, 50));
-    const res = await fetch(process.env.ANTHROPIC_BASE_URL + "/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": process.env.ANTHROPIC_API_KEY, "content-type": "application/json" },
-      body: "{}",
-    });
-    statuses.push(res.status);
-    fs.writeFileSync(dir + "/done-" + step, String(res.status));
-  }
-  console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "stub-1", model: "claude-sonnet-5" }));
-  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "API Error: " + statuses.join(","), session_id: "stub-1" }));
-  process.exit(1);
-})();
-`;
-  await writeFile(path.join(bin, "claude"), script);
-  await chmod(path.join(bin, "claude"), 0o755);
-  const savedPath = process.env.PATH;
-  process.env.PATH = `${bin}:${savedPath}`;
-
-  if (!stubRepo) {
-    stubRepo = true;
-    await ctx.pool.query(`insert into repositories (project_id, name, local_path, default_branch)
-      select id, 'repo', $1, 'main' from projects where organization_id is null`, [repoDir]);
-  }
-  const ids = projectsByOrg.none!;
-  await ctx.db.update(features).set({ currentStageId: ids.stage, status: "active" }).where(eq(features.id, ids.feature));
-  await ctx.db.delete(secrets).where(isNull(secrets.organizationId));
-  await saveSecret(null, "ANTHROPIC_API_KEY", "sk-ant-local-org");
-  const runId = await newRun("none", "queued");
-
-  const waitFor = async (file: string) => {
-    const deadline = Date.now() + 60_000;
-    while (!existsSync(path.join(bin, file))) {
-      if (Date.now() > deadline) assert.fail(`the agent never wrote ${file}`);
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  };
-  try {
-    const finished = inMulti(() => executeRun(ctx, runId));
-    await waitFor("env.json");
-    const given = JSON.parse(readFileSync(path.join(bin, "env.json"), "utf8")) as { key: string; base: string };
-    assert.ok(given.key.startsWith("bmg_"), "the sandbox got the token");
-    assert.equal(given.base, `${bentoUrl}/api/model-proxy/anthropic`, "and the proxy's address");
-    for (const [index, step] of steps.entries()) {
-      await step.before();
-      writeFileSync(path.join(bin, `go-${index}`), "");
-      await waitFor(`done-${index}`);
-      assert.equal(Number(readFileSync(path.join(bin, `done-${index}`), "utf8")), step.expect, `call ${index}`);
-    }
-    await finished;
-    const [run] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, runId));
-    const [row] = await ctx.db.select().from(mcpRunGrants).where(eq(mcpRunGrants.runId, runId));
-    return { run: run!, grant: row! };
-  } finally {
-    process.env.PATH = savedPath;
-  }
-}
-
-const breakKey = async () => {
-  await ctx.db.update(secrets).set({ ciphertext: "broken" }).where(and(isNull(secrets.organizationId), eq(secrets.name, "ANTHROPIC_API_KEY")));
-};
-const mendKey = async () => {
-  await ctx.db
-    .update(secrets)
-    .set({ ciphertext: ctx.secretBox.encrypt("sk-ant-local-org") })
-    .where(and(isNull(secrets.organizationId), eq(secrets.name, "ANTHROPIC_API_KEY")));
-};
-
-test("a run the model proxy failed under is not billed", async () => {
-  // The proxy cannot read the key it is meant to swap in.
-  const { run, grant: row } = await runStubAgent([{ before: breakKey, expect: 502 }]);
-  assert.equal(run.status, "failed");
-  assert.equal(run.billable, false, "Bento failed it, so it is not billed");
-  assert.ok(row.proxyFailedAt, "the proxy recorded its own failure");
-  assert.ok(row.revokedAt, "and the token died with the run");
-});
-
-test("a run whose model calls recovered from a proxy failure is billed for its own", async () => {
-  const { run, grant: row } = await withVendorUpstreams(() =>
-    runStubAgent([
-      { before: breakKey, expect: 502 },
-      { before: mendKey, expect: 201 },
-    ]),
-  );
-  assert.equal(seen.at(-1)?.headers["x-api-key"], "sk-ant-local-org", "the second call reached the provider");
-  assert.equal(row.proxyFailedAt, null, "the answered call cleared the first one's stamp");
-  assert.equal(run.status, "failed");
-  assert.equal(run.billable, true, "the run failed on its own, after the proxy recovered");
 });
 
 test("a run cancelled by a bare update loses its token at the proxy and the MCP gateway at once", async () => {
@@ -1301,15 +1023,6 @@ test("personal subscriptions cannot be borrowed, survive disconnect, or outlive 
     assert.equal(seen.at(-1)?.headers["chatgpt-account-id"], "real-account");
     assert.ok(seen.at(-1)?.url.endsWith("/responses"));
     assert.ok(!seen.at(-1)?.url.includes("/codex/responses"));
-    const previousMode = ctx.env.BENTO_MODE;
-    ctx.env.BENTO_MODE = "multi";
-    try {
-      assert.equal((await request()).status, 401, "no membership, even after a successful request");
-      await ctx.db.insert(member).values({ id: crypto.randomUUID(), organizationId: "org-a", userId, role: "member" });
-      assert.equal((await request()).status, 201);
-      await ctx.db.delete(member).where(and(eq(member.userId, userId), eq(member.organizationId, "org-a")));
-      assert.equal((await request()).status, 401, "removal takes effect immediately");
-    } finally { ctx.env.BENTO_MODE = previousMode; }
     await ctx.db.update(agentRuns).set({ startedBy: null }).where(eq(agentRuns.id, runId));
     assert.equal((await request()).status, 401, "a grant cannot borrow another starter's account");
     await ctx.db.update(agentRuns).set({ startedBy: userId }).where(eq(agentRuns.id, runId));
@@ -1368,11 +1081,6 @@ test("personal API keys use the existing proxy without leaking to shared endpoin
     assert.equal((await request()).status, 201);
     assert.equal(seen.at(-1)?.headers["x-api-key"], "rotated-private-key");
     const calls = seen.length;
-    const mode = ctx.env.BENTO_MODE;
-    ctx.env.BENTO_MODE = "multi";
-    try {
-      assert.notEqual((await request()).status, 201, "membership is rechecked even after a successful call");
-    } finally { ctx.env.BENTO_MODE = mode; }
     await ctx.db.delete(userSecrets).where(eq(userSecrets.id, own!.id));
     assert.notEqual((await request()).status, 201, "removal never falls back to the shared key");
     assert.equal(seen.length, calls);

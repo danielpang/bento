@@ -42,16 +42,12 @@ test("Browse answers with the chosen folder, or null when the dialog is cancelle
   assert.deepEqual(await (await post(cancelled)).json(), { path: null });
 });
 
-test("no dialog opens on a shared server, in a container, or from a form post", async () => {
+test("no dialog opens in a container or from a form post", async () => {
   let opened = 0;
   const run = async () => {
     opened++;
     return { stdout: "/x", cancelled: false };
   };
-  const multi = settingsRoutes({ env: { BENTO_MODE: "multi" } } as AppContext, { command: fakeCommand, run, inContainer: async () => false });
-  assert.deepEqual(await (await multi.request("/folder-picker")).json(), { available: false });
-  assert.equal((await post(multi)).status, 404);
-
   const container = settingsRoutes(local, { command: fakeCommand, run, inContainer: async () => true });
   assert.deepEqual(await (await container.request("/folder-picker")).json(), { available: false });
   assert.equal((await post(container)).status, 404);

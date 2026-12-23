@@ -219,6 +219,5 @@ export function createArtifactStore(env: Env): ArtifactStore | null {
       region: env.BENTO_ARTIFACTS_REGION ?? env.AWS_REGION ?? "auto",
     });
   }
-  if (env.BENTO_MODE !== "multi") return new DiskArtifactStore(env.BENTO_DATA_DIR);
-  return null;
+  return new DiskArtifactStore(env.BENTO_DATA_DIR);
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, encode};
 use crate::error::{Error, Result};
-use crate::types::{GateType, Stage};
+use crate::types::Stage;
 
 /// A saved credential. The server never returns its value, only a masked hint.
 #[derive(Debug, Clone, Deserialize)]
@@ -33,20 +33,12 @@ pub struct Removed {
     pub deleted_runs: Option<u64>,
 }
 
-/// What `PATCH /api/stages/:id` changes. Requirements are never sent from
-/// here, so ones this client cannot read survive an edit.
+/// What `PATCH /api/stages/:id` changes.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `Some(None)` unassigns the agent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_agent_profile_id: Option<Option<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gate_type: Option<GateType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub create_pr: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -149,13 +141,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_stage_patch_sends_only_what_changed() {
-        let patch = StagePatch { default_agent_profile_id: Some(None), gate_type: Some(GateType::Auto), ..StagePatch::default() };
-        assert_eq!(serde_json::to_string(&patch).unwrap(), r#"{"defaultAgentProfileId":null,"gateType":"auto"}"#);
-        assert_eq!(serde_json::to_string(&StagePatch::default()).unwrap(), "{}");
-    }
 
     #[test]
     fn a_secret_list_reads_without_values() {

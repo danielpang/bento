@@ -124,11 +124,10 @@ To let agents use the Claude, Codex, Cursor, opencode, pi or Muse Code login alr
 A runner executes the agent runs a remote Bento server holds for this machine. The server keeps the conversations; agents work in Docker on this machine against your local checkouts, so your code and agent keys stay here.
 
 ```sh
-bento login --server https://bento.example.com
 bento runner --server https://bento.example.com
 ```
 
-Sign in through the browser when `login` prints the address. Set `BENTO_URL` to avoid repeating `--server`. Work waits when your runner is offline. The remote server cannot publish local worktrees; use server-side agents for Bento's automatic GitHub pull requests. See [server setup](./web-app.md) to host your own server.
+Set `BENTO_URL` to avoid repeating `--server`. Work waits when your runner is offline. The remote server cannot publish local worktrees.
 
 ## Manage a project from a script
 
@@ -139,8 +138,6 @@ bento repos add ../api --setup "npm ci" --test "npm test"
 bento agents add Reviewer --tool claude-code --model claude-sonnet-5
 bento agents export agents.yaml
 bento agents import agents.yaml --project "Another project"
-bento pipeline export pipeline.yaml
-bento pipeline import pipeline.yaml --project "Another project"
 bento mcp add docs --url https://mcp.example.com
 bento sessions
 bento spend

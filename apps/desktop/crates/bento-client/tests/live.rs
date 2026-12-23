@@ -93,13 +93,6 @@ fn create_project_seeds_a_pipeline_with_agents() {
     assert!(!pipeline.stages.is_empty());
     let positions: Vec<i64> = pipeline.stages.iter().map(|s| s.position).collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "lanes in order: {positions:?}");
-
-    let profiles = client.profiles().expect("profiles");
-    for stage in &pipeline.stages {
-        if let Some(agent) = &stage.default_agent_profile_id {
-            assert!(profiles.iter().any(|p| &p.id == agent), "stage {:?} names an agent the profiles list has", stage.name);
-        }
-    }
 }
 
 #[test]
@@ -230,11 +223,10 @@ fn board_stream_for_an_unknown_project_ends_with_not_found() {
 fn a_run_streams_to_its_end_and_lands_in_the_conversation() {
     let Some(client) = client() else { return };
     let project = new_project(&client);
-    let pipeline = client.pipeline(&project.id).unwrap();
-    let stage = pipeline.stages.iter().find(|s| s.default_agent_profile_id.is_some()).expect("a stage with an agent");
+    let stage = client.pipeline(&project.id).unwrap().stages.into_iter().next().expect("a lane");
     let card = client.create_feature(&NewFeature::new(&project.id, "Run card")).unwrap();
-    let agent = stage.default_agent_profile_id.clone().expect("the stage's agent");
-    let run = client.start_run(&StartRun { feature_id: card.id.clone(), agent_profile_id: agent, stage_id: Some(stage.id.clone()), prompt: None }).expect("start a run");
+    let agent = client.profiles().expect("profiles").into_iter().next().expect("an agent").id;
+    let run = client.start_run(&StartRun { feature_id: card.id.clone(), agent_profile_id: agent, stage_id: Some(stage.id), prompt: None }).expect("start a run");
 
     // However the run goes, the stream must replay its lines in order and end with `done`.
     let (_handle, rx) = client.run_channel(&run.id, 0).unwrap();

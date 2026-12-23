@@ -20,8 +20,8 @@ export interface SeedOwner {
 }
 
 /**
- * Seeds the default pipeline with an agent per stage. Agents are matched by
- * name, so a second project reuses them.
+ * Seeds a project's board lanes and the owner's default agents. Agents are
+ * matched by name, so a second project reuses them.
  */
 export async function seedDefaultPipeline(
   db: Db,
@@ -34,7 +34,7 @@ export async function seedDefaultPipeline(
     .returning({ id: pipelines.id });
   if (!pipeline) throw new Error("failed to create default pipeline");
 
-  const agents = owner ? await ensureDefaultAgents(db, owner) : new Map<string, string>();
+  if (owner) await ensureDefaultAgents(db, owner);
 
   await db.insert(stages).values(
     DEFAULT_STAGES.map((stage, i) => ({
@@ -43,48 +43,31 @@ export async function seedDefaultPipeline(
       name: stage.name,
       slug: stage.slug,
       description: stage.description,
-      gateType: stage.gateType,
-      gateCriteria: stage.gateCriteria as unknown[],
-      createPr: stage.createPr,
-      ...(agents.has(stage.slug) ? { defaultAgentProfileId: agents.get(stage.slug)! } : {}),
+      gateType: "manual" as const,
+      gateCriteria: [],
+      createPr: false,
     })),
   );
 
   return pipeline.id;
 }
 
-/** Default agents by stage slug, matched on name so none is duplicated. */
-async function ensureDefaultAgents(
-  db: Db,
-  owner: SeedOwner,
-): Promise<Map<string, string>> {
-  const existing = await db.select().from(agentProfiles).where(eq(agentProfiles.ownerId, owner.ownerId));
-  const byName = new Map(existing.map((profile) => [profile.name, profile.id]));
-
-  const missing = DEFAULT_AGENTS.filter((agent) => !byName.has(agent.name));
-  if (missing.length > 0) {
-    const created = await db
-      .insert(agentProfiles)
-      .values(
-        missing.map((agent) => ({
-          ownerId: owner.ownerId,
-          organizationId: owner.organizationId,
-          name: agent.name,
-          cli: owner.agent?.cli ?? SEED_CLI,
-          model: owner.agent?.model ?? SEED_MODEL,
-          skill: agent.skill,
-        })),
-      )
-      .returning({ id: agentProfiles.id, name: agentProfiles.name });
-    for (const profile of created) byName.set(profile.name, profile.id);
-  }
-
-  const bySlug = new Map<string, string>();
-  for (const agent of DEFAULT_AGENTS) {
-    const id = byName.get(agent.name);
-    if (id) bySlug.set(agent.stageSlug, id);
-  }
-  return bySlug;
+/** The default agents, matched on name so none is duplicated. */
+async function ensureDefaultAgents(db: Db, owner: SeedOwner): Promise<void> {
+  const existing = await db.select({ name: agentProfiles.name }).from(agentProfiles).where(eq(agentProfiles.ownerId, owner.ownerId));
+  const names = new Set(existing.map((profile) => profile.name));
+  const missing = DEFAULT_AGENTS.filter((agent) => !names.has(agent.name));
+  if (missing.length === 0) return;
+  await db.insert(agentProfiles).values(
+    missing.map((agent) => ({
+      ownerId: owner.ownerId,
+      organizationId: owner.organizationId,
+      name: agent.name,
+      cli: owner.agent?.cli ?? SEED_CLI,
+      model: owner.agent?.model ?? SEED_MODEL,
+      skill: agent.skill,
+    })),
+  );
 }
 
 /** A swarm's planner and worker agents, by role. Matched on name. */

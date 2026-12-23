@@ -5,11 +5,11 @@ import { z } from "zod";
 import { MODEL_GUIDANCE, agentCli, checkAgentPairing } from "@bento/core";
 import { agentProfiles, agentRuns, projects, stages } from "@bento/db";
 import type { SandboxDriver } from "@bento/sandbox";
-import { canAccessProject, getActiveOrganizationMembership } from "../access.js";
+import { canAccessProject } from "../access.js";
 import { driverForProject } from "../orchestrator/sandbox-driver.js";
 import { parseAgentFile, writeAgentFile } from "../agent-file.js";
 import type { AppContext } from "../context.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { FREE_AGENT, freeModelsApply, moveDefaultAgentsToFreeModels } from "../free-models.js";
 import { missingAgentTool, toolAvailability } from "../tool-availability.js";
@@ -98,7 +98,7 @@ export function profileRoutes(ctx: AppContext) {
      * else is set up, and on which tool and model.
      */
     .get("/free-models", async (c) => {
-      const active = await freeModelsApply(ctx, db(c, ctx), actor(c), activeOrg(c));
+      const active = await freeModelsApply(ctx, db(c, ctx), actor(c), null);
       return c.json({ active, cli: FREE_AGENT.cli, model: FREE_AGENT.model });
     })
     /**
@@ -108,7 +108,7 @@ export function profileRoutes(ctx: AppContext) {
      * a working setup.
      */
     .post("/free-models", async (c) => {
-      if (!(await freeModelsApply(ctx, db(c, ctx), actor(c), activeOrg(c)))) {
+      if (!(await freeModelsApply(ctx, db(c, ctx), actor(c), null))) {
         return c.json({ error: "Agents already have a model provider to run on." }, 409);
       }
       const moved = await moveDefaultAgentsToFreeModels(db(c, ctx), actor(c));
@@ -150,17 +150,13 @@ export function profileRoutes(ctx: AppContext) {
      * deleting one takes its recorded runs with it.
      */
     .post("/import", async (c) => {
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && activeOrg(c) && !membership) {
-        return c.json({ error: "not found" }, 404);
-      }
 
       const parsed = parseAgentFile(await c.req.text());
       if ("error" in parsed) return c.json({ error: parsed.error }, 400);
 
       const applied = await upsertAgentsFromFile(db(c, ctx), parsed.data.agents, {
         ownerId: actor(c),
-        organizationId: membership?.organizationId ?? null,
+        organizationId: null,
       });
       if ("error" in applied) return c.json({ error: applied.error }, 400);
       return c.json({ agents: parsed.data.agents.length });
@@ -171,10 +167,6 @@ export function profileRoutes(ctx: AppContext) {
      * unknown model passes.
      */
     .post("/", zValidator("json", createProfile), async (c) => {
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && activeOrg(c) && !membership) {
-        return c.json({ error: "not found" }, 404);
-      }
       const body = c.req.valid("json");
       const pairing = checkAgentPairing(body.cli, body.model);
       if (pairing.status === "impossible") {
@@ -182,7 +174,7 @@ export function profileRoutes(ctx: AppContext) {
       }
       const [profile] = await db(c, ctx)
         .insert(agentProfiles)
-        .values({ ownerId: actor(c), organizationId: membership?.organizationId ?? null, ...body })
+        .values({ ownerId: actor(c), organizationId: null, ...body })
         .returning();
       if (!profile) return c.json({ error: "something went wrong saving the agent; try again" }, 500);
       return c.json(profile, 201);

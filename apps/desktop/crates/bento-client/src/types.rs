@@ -111,42 +111,6 @@ impl NewProject {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GateType {
-    Manual,
-    Auto,
-    #[serde(other)]
-    Other,
-}
-
-/// One exit criterion of an automatic stage (`packages/core/src/gates.ts`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
-pub enum GateCriterion {
-    Manual,
-    RunSucceeded,
-    AgentJudge { agent_profile_id: String },
-    PrCommentsResolved,
-    ChecksPass,
-    Command {
-        cmd: String,
-        #[serde(default)]
-        timeout_sec: Option<u32>,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdvanceRule<'a> {
-    /// A person approves or rejects ("Review before advancing").
-    Manual,
-    /// Advances once every criterion passes. An empty list means the stage's
-    /// own run succeeding.
-    Automatic(&'a [GateCriterion]),
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stage {
@@ -158,26 +122,6 @@ pub struct Stage {
     pub slug: String,
     #[serde(default)]
     pub description: String,
-    /// The agent assigned to the lane; resolve its name with `profiles`.
-    #[serde(default)]
-    pub default_agent_profile_id: Option<String>,
-    pub gate_type: GateType,
-    #[serde(default)]
-    pub gate_criteria: Vec<GateCriterion>,
-    #[serde(default)]
-    pub create_pr: bool,
-}
-
-impl Stage {
-    /// A stage carrying a legacy `manual` criterion is manual whatever its
-    /// mode says, as the server reads it.
-    pub fn advance_rule(&self) -> AdvanceRule<'_> {
-        if self.gate_type == GateType::Manual || self.gate_criteria.contains(&GateCriterion::Manual) {
-            AdvanceRule::Manual
-        } else {
-            AdvanceRule::Automatic(&self.gate_criteria)
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -375,14 +319,6 @@ pub struct AgentProfile {
     pub model: String,
     #[serde(default)]
     pub skill: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApproveResult {
-    pub feature: Feature,
-    #[serde(default)]
-    pub gate_checks: Vec<Value>,
 }
 
 /// What `POST /api/features/:id/message` did with the message.
@@ -922,26 +858,14 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_and_gate_rules() {
+    fn a_pipeline_reads_its_lanes() {
         let p: Pipeline = serde_json::from_str(r#"{"id":"250edbef","projectId":"162bbe5c","organizationId":null,"name":"Default","isDefault":true,"stages":[
             {"id":"44866512","pipelineId":"250edbef","organizationId":null,"position":0,"name":"Engineering requirements","slug":"engineering-requirements","description":"Define engineering requirements and technical system design.","defaultAgentProfileId":"b72cb62b","gateType":"manual","gateCriteria":[],"createPr":true},
             {"id":"8c609a6c","pipelineId":"250edbef","position":1,"name":"Implementation","slug":"implementation","description":"","defaultAgentProfileId":null,"gateType":"auto","gateCriteria":[{"type":"run_succeeded"},{"type":"command","cmd":"pnpm test","timeoutSec":600},{"type":"agent_judge","agentProfileId":"55a014b4"},{"type":"from_the_future","x":1}],"createPr":false},
             {"id":"addc63ea","pipelineId":"250edbef","position":2,"name":"Legacy","slug":"legacy","description":"","defaultAgentProfileId":null,"gateType":"auto","gateCriteria":[{"type":"manual"}],"createPr":false}
         ]}"#).unwrap();
         assert_eq!(p.stages.len(), 3);
-        assert_eq!(p.stages[0].default_agent_profile_id.as_deref(), Some("b72cb62b"));
-        assert_eq!(p.stages[0].advance_rule(), AdvanceRule::Manual);
-        let AdvanceRule::Automatic(criteria) = p.stages[1].advance_rule() else { panic!() };
-        assert_eq!(
-            criteria,
-            &[
-                GateCriterion::RunSucceeded,
-                GateCriterion::Command { cmd: "pnpm test".into(), timeout_sec: Some(600) },
-                GateCriterion::AgentJudge { agent_profile_id: "55a014b4".into() },
-                GateCriterion::Unknown,
-            ]
-        );
-        assert_eq!(p.stages[2].advance_rule(), AdvanceRule::Manual);
+        assert_eq!(p.stages[1].name, "Implementation");
     }
 
     const FEATURE_DETAIL: &str = r#"{"id":"d65bccc0-5ece-4277-bfe1-d25527e9b933","projectId":"162bbe5c-abf7-417b-b597-2bc1619a27f9","organizationId":null,"pipelineId":"250edbef-06b2-4c11-8b53-c16d1a010772","title":"First card","description":"hello","status":"gated","currentStageId":"8c609a6c-7152-4c86-b248-427efcd3d283","boardPosition":"0","branchName":"feature/first-card-d65bccc0","prNumber":null,"pushedHeads":{},"parentId":null,"standalone":false,"createdAt":"2026-11-27T06:24:07.001Z","updatedAt":"2026-11-27T06:24:09.439Z","prUrl":null,"runs":[{"id":"b267ea2b-bb9f-4951-8c52-d878b404899b","featureId":"d65bccc0-5ece-4277-bfe1-d25527e9b933","organizationId":null,"stageId":"8c609a6c-7152-4c86-b248-427efcd3d283","swarmId":null,"swarmTaskId":null,"agentProfileId":"b01cfb8a-0ecd-4375-9403-ed2069cd224f","sandboxId":"544b8712-c56e-449c-ae14-3ff0e2aff8ab","startedBy":null,"status":"failed","prompt":"","type":"pipeline","role":"stage","executor":"server","cliSessionId":null,"liveSession":null,"exitCode":null,"costUsd":"0.4213","inputTokens":null,"outputTokens":null,"numTurns":null,"error":"No ANTHROPIC_API_KEY is configured, so Claude Code cannot start.","queuedAt":"2026-11-27T06:24:08.100Z","startedAt":"2026-11-27T06:24:08.134Z","agentStartedAt":null,"endedAt":"2026-11-27T06:24:08.257Z","billable":true}],"pullRequests":[],"pullRequestHistory":[]}"#;
@@ -1042,8 +966,6 @@ mod tests {
         assert!(!m.queued && m.live == Some(true) && m.run.is_none());
         let i: InterruptResult = serde_json::from_str(r#"{"interrupted":false,"outcome":"waiting"}"#).unwrap();
         assert_eq!(i.outcome, "waiting");
-        let a: ApproveResult = serde_json::from_str(r#"{"feature":{"id":"a","projectId":"p","title":"t","status":"active","currentStageId":"s2"},"gateChecks":[]}"#).unwrap();
-        assert_eq!(a.feature.current_stage_id.as_deref(), Some("s2"));
     }
 
     #[test]

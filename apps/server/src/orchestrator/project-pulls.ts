@@ -5,7 +5,7 @@ import type { AppContext } from "../context.js";
 import { pullRequestStateOf } from "../feature-prs.js";
 import { githubConnectionFor } from "../github.js";
 import { cardBranch } from "./branch-rotation.js";
-import { finishFeature } from "./gate-evaluator.js";
+import { finishFeature } from "./feature-lifecycle.js";
 import { afterRelease, releaseHeldRuns } from "./held-run.js";
 import { NOT_COORDINATOR, isCoordinatorCard } from "./project-chat.js";
 import { isSessionCard } from "./session-card.js";
@@ -122,7 +122,7 @@ export async function refreshProjectPullRequests(
     .orderBy(sql`${featurePullRequests.stateCheckedAt} asc nulls first`)
     .limit(REFRESH_MAX);
   if (due.length === 0) return false;
-  const connection = using ?? (await githubConnectionFor(ctx, project.organizationId));
+  const connection = using ?? (await githubConnectionFor(ctx));
   if (!connection) return false;
 
   let changed = false;

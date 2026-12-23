@@ -403,7 +403,7 @@ export const sandboxes = pgTable("sandboxes", {
    */
   swarmId: uuid("swarm_id").references((): AnyPgColumn => swarms.id, { onDelete: "set null" }),
   swarmTaskId: uuid("swarm_task_id").references((): AnyPgColumn => swarmTasks.id, { onDelete: "set null" }),
-  provider: text("provider", { enum: ["docker", "sprite", "modal"] }).notNull(),
+  provider: text("provider", { enum: ["docker"] }).notNull(),
   externalId: text("external_id").notNull(),
   status: text("status", {
     enum: ["provisioning", "ready", "busy", "hibernated", "destroyed"],
@@ -508,7 +508,7 @@ export const agentRuns = pgTable(
   /** Whether this run's agent knew a thread's project commands, so the next run of its session is not told them again. */
   threadTools: boolean("thread_tools").notNull().default(false),
   sandboxExecution: jsonb("sandbox_execution").$type<{
-    provider: "docker" | "sprite" | "modal" | "local-process";
+    provider: "docker" | "local-process";
     id: string;
     sandboxId: string;
     generation: number;
@@ -1659,7 +1659,7 @@ export const sandboxOperations = pgTable("sandbox_operations", {
   provider: text("provider").notNull(),
   action: text("action", { enum: ["provision", "hibernate", "wake", "destroy"] }).notNull(),
   state: text("state", { enum: ["executing", "succeeded", "unknown"] }).notNull().default("executing"),
-  handle: jsonb("handle").$type<{ externalId: string; provider: "docker" | "sprite" | "modal" | "local-process"; workdir: string; imageRef?: string }>(),
+  handle: jsonb("handle").$type<{ externalId: string; provider: "docker" | "local-process"; workdir: string; imageRef?: string }>(),
   heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }).notNull().defaultNow(),
   errorClass: text("error_class"),
   ...timestamps,

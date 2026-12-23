@@ -4,29 +4,15 @@ import { startLogExport } from "./log-export.js";
 import { loadEnv } from "./env.js";
 
 /** An unroutable host, so flushes fail fast and nothing ever sends. */
-const FAKE_ENV = {
-  BENTO_MODE: "multi",
-  POSTHOG_API_KEY: "phc_test_key_never_sent_anywhere",
-  POSTHOG_HOST: "http://127.0.0.1:1",
-};
+const FAKE_ENV = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1" };
 
-test("no key means no export and an untouched console", () => {
+test("no endpoint means no export and an untouched console", () => {
   const before = console.log;
   assert.equal(startLogExport(loadEnv({})), null);
-  assert.equal(startLogExport(loadEnv({ BENTO_MODE: "multi" })), null);
   assert.equal(console.log, before);
 });
 
-test("local mode never wraps the console, even with a leftover key", () => {
-  const before = console.log;
-  assert.equal(
-    startLogExport(loadEnv({ BENTO_MODE: "local", POSTHOG_API_KEY: "phc_leftover_from_hosted" })),
-    null,
-  );
-  assert.equal(console.log, before);
-});
-
-test("an OTLP endpoint starts the export without PostHog, even in local mode", async () => {
+test("an OTLP endpoint starts the export", async () => {
   const before = console.log;
   const logExport = startLogExport(
     loadEnv({ BENTO_MODE: "local", OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1" }),
@@ -37,14 +23,6 @@ test("an OTLP endpoint starts the export without PostHog, even in local mode", a
   assert.notEqual(console.log, before);
   await logExport.stop();
   assert.equal(console.log, before);
-});
-
-test("a PostHog key alone reports PostHog as the destination", async () => {
-  const logExport = startLogExport(loadEnv(FAKE_ENV));
-  assert.ok(logExport);
-  assert.equal(logExport.destination, "posthog");
-  assert.equal(logExport.url, "http://127.0.0.1:1/i/v1/logs");
-  await logExport.stop();
 });
 
 test("stop restores the exact console functions, aliasing included", async () => {

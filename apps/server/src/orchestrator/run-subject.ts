@@ -22,6 +22,7 @@ import { workerBranchName } from "./swarm/branches.js";
 import { enqueueSwarmTick } from "./swarm/coordinator.js";
 import { enqueueSwarmPush } from "./swarm/remote-branches.js";
 import type { PipelineRun } from "./pipeline-run.js";
+import { reapIfFinished } from "./feature-lifecycle.js";
 
 /**
  * What a run is working on, resolved once at the top of the executor. Every
@@ -132,8 +133,10 @@ async function pipelineSubject(
         runId: run.id,
         text,
       }),
+    // A person may have finished the card while the run was provisioning,
+    // when the reap could not yet see the machine.
     settle: async (context) => {
-      await context.boss.send("gate.evaluate", { featureId: feature.id });
+      await reapIfFinished(context, feature.id);
     },
   };
 }
@@ -239,5 +242,5 @@ async function repositoriesFor(ctx: AppContext, projectId: string) {
   if (selected.length === 0) return selected;
   // Repositories added by path before their remote was read have no URL. Read
   // it from the checkout once.
-  return ctx.env.BENTO_MODE === "multi" ? selected : linkGitHubRemotes(ctx.db, selected);
+  return linkGitHubRemotes(ctx.db, selected);
 }

@@ -4,9 +4,9 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { CUSTOM_PROVIDER_PROTOCOLS, MODEL_CATALOG } from "@bento/core";
 import { customModelProviders, userSecrets } from "@bento/db";
-import { getAccessibleCustomProvider, getActiveOrganizationMembership } from "../access.js";
+import { getAccessibleCustomProvider } from "../access.js";
 import type { AppContext } from "../context.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { tenantDb as db } from "../middleware/tenant.js";
 import { customKeyName } from "../agent-accounts/credentials.js";
 import { maskSecret } from "../secrets.js";
@@ -33,17 +33,7 @@ function publicProvider(row: typeof customModelProviders.$inferSelect) {
 }
 
 export function customProviderRoutes(ctx: AppContext) {
-  const scope = async (c: Context) => {
-    if (ctx.env.BENTO_MODE !== "multi") return { orgId: null, where: isNull(customModelProviders.organizationId), canManage: true };
-    if (!activeOrg(c)) return null;
-    const membership = await getActiveOrganizationMembership(ctx, c);
-    if (!membership) return null;
-    return {
-      orgId: membership.organizationId,
-      where: eq(customModelProviders.organizationId, membership.organizationId),
-      canManage: membership.role === "owner" || membership.role === "admin",
-    };
-  };
+  const scope = async (_c: Context) => ({ orgId: null, where: isNull(customModelProviders.organizationId), canManage: true });
   const accessible = async (c: Context) => {
     const permission = await scope(c);
     if (!permission) return null;

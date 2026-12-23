@@ -26,14 +26,7 @@
     "dev": {
       "cache": false,
       "persistent": true,
-      "env": [
-        "MODAL_TOKEN_ID",
-        "MODAL_TOKEN_SECRET",
-        "MODAL_ENVIRONMENT",
-        "MODAL_SANDBOX_CPU",
-        "MODAL_SANDBOX_MEMORY_MIB",
-        "BENTO_MODEL_PROXY"
-      ]
+      "env": ["BENTO_MODEL_PROXY"]
     }
   }
 }

@@ -18,7 +18,7 @@ import { swarmBranchName, swarmWorkspaceKey } from "./sandbox.js";
 import { workerBranchName } from "./branches.js";
 import { pushSwarmBranch } from "./remote-branches.js";
 import { driverForSandbox } from "../sandbox-driver.js";
-import { SandboxGone, wakeSwarmSandbox } from "../hibernate-sandbox.js";
+import { SandboxGone, requireSandbox } from "../sandbox-gone.js";
 
 /**
  * Publishing a swarm: push its branch and open a pull request in every
@@ -61,7 +61,7 @@ export async function publishFinishedSwarm(
     return { published: [], failures: [], skipped: "nothing has been committed to the swarm's branch yet" };
   }
 
-  const publisher = await githubConnectionFor(ctx, swarm.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   if (!publisher) {
     return {
       published: [],
@@ -265,7 +265,7 @@ async function swarmSandbox(
   const driver = driverForSandbox(ctx.drivers, row, ctx);
   if (driver.workspace === "clone") {
     try {
-      await wakeSwarmSandbox(ctx, row, swarm, swarm.plannerProfileId);
+      await requireSandbox(row);
     } catch (err) {
       if (err instanceof SandboxGone) return null;
       throw err;

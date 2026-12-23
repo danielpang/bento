@@ -91,7 +91,7 @@ export async function recordPullRequestDescription(
 
 /** Writes pending descriptions to pull requests the card already has. A card without one keeps them for its publish. */
 export async function applyToOpenPullRequests(ctx: AppContext, feature: Feature, say?: (text: string) => Promise<void>) {
-  const publisher = await githubConnectionFor(ctx, feature.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   if (!publisher) return;
   const targets = await featurePullRequestTargets(ctx.db, feature);
   if (targets.length === 0) return;

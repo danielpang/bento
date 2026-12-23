@@ -23,9 +23,6 @@ export async function customProviderRunEnv(
   actingUserId: string | null = null,
   personalCredentialIds: PersonalCredentialIds = {},
 ): Promise<CustomProviderRunConfig | null> {
-  // An organization-less project on a multi-tenant server must never receive
-  // a key saved in local mode.
-  if (ctx.env.BENTO_MODE === "multi" && !organizationId) return null;
   const slug = model.split("/")[0];
   if (!slug) return null;
   const [row] = await ctx.db.select().from(customModelProviders).where(and(

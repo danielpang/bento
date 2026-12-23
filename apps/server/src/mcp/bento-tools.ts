@@ -298,7 +298,7 @@ async function applyNow(
   what: string,
   rowIds: string[],
 ): Promise<string> {
-  const publisher = await githubConnectionFor(ctx, feature.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   const targets = publisher ? await featurePullRequestTargets(ctx.db, feature) : [];
   const applied =
     publisher && targets.length > 0

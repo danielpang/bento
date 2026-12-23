@@ -177,25 +177,18 @@ test("the Gemini key and Antigravity's base URL are storable", () => {
 });
 
 /**
- * A storable key must be suppliable in local mode (process environment) and
- * Compose (its `environment:` block). Base URLs are excluded: they are set
- * from the console.
+ * A storable key must be suppliable through the process environment. Base
+ * URLs are excluded: they are set in the app.
  */
 test("every storable key can be supplied through a deployment's environment", async () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
   const envExample = await readFile(path.join(root, ".env.example"), "utf8");
-  const compose = await readFile(path.join(root, "docker-compose.yml"), "utf8");
 
   for (const credential of AGENT_CREDENTIALS.filter((c) => c.secret)) {
     assert.match(
       envExample,
       new RegExp(`^${credential.name}=`, "m"),
       `${credential.name} is storable but absent from .env.example, so nobody is told it exists`,
-    );
-    assert.match(
-      compose,
-      new RegExp(`^\\s+- ${credential.name}=`, "m"),
-      `${credential.name} is storable but the Compose server never receives it`,
     );
   }
 });

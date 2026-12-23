@@ -6,7 +6,7 @@ import path from "node:path";
 export type Mode = "client" | "runner" | "local";
 
 /** "help" is what a bare `bento` runs. */
-export type Command = "help" | "serve" | "runner" | "login" | "update" | "uninstall" | "repos" | "agents" | "pipeline" | "spend" | "sessions" | "mcp" | "swarm";
+export type Command = "help" | "serve" | "runner" | "update" | "uninstall" | "repos" | "agents" | "spend" | "sessions" | "mcp" | "swarm";
 
 export interface CliOptions {
   command: Command;
@@ -53,9 +53,6 @@ Commands
                        keep a server up on a machine you own.
   runner --server <url>
                        Execute agent runs this server holds for this machine.
-  login --server <url>
-                       Sign this machine in. The login is shared with the
-                       other commands.
   update               Install the latest stable CLI release in place.
                        Source checkouts use Git.
   uninstall            Remove this CLI installation after confirming with Y.
@@ -75,26 +72,18 @@ Commands
   agents add <name> --tool <cli> --model <model> [--skill <text>]
                        Pair a tool with a model.
   agents edit <name> [--name <new>] [--tool <cli>] [--model <model>] [--skill <text>]
-                       Change one in place. Every stage using it follows,
-                       which deleting and re-adding would not do.
+                       Change one in place.
   agents remove <name> Remove one.
   agents export [file] Write every named agent as YAML: the tool, the
                        model, and the skill. Prints to stdout with no file.
   agents import <file> Apply one. Agents are matched by name, so importing
                        twice edits rather than duplicating.
-  pipeline export [file]
-                       Write the whole pipeline as YAML: its stages, their
-                       requirements, the agents that run them, and each
-                       repository's commands. Prints to stdout with no file.
-  pipeline import <file>
-                       Apply one. Stages are matched by slug and updated in
-                       place, so a live board keeps its cards where they are.
   spend                Agent spend for the project, one line per card.
   sessions             Conversations in the project, newest activity first.
   mcp [list]           MCP servers agents can call, one per line.
   mcp add <name> --url <url> [--key <value>]
                        Add a custom server. Pass --key for API key auth.
-                       OAuth servers are connected in the web console.
+                       OAuth servers are connected in the Bento app.
   mcp remove <name>    Remove one.
 
 Options
@@ -129,7 +118,7 @@ Options
                        against. Without it, bento uses the repository's
                        default (origin/HEAD, then main or master).
   --skill <text>       The agent's operating instructions, sent with every
-                       run. Define what its stage write-up must contain.
+                       run.
   --tool <cli>         Coding tool for an agent: claude-code, codex, cursor,
                        opencode, pi, pool, dsh, antigravity, muse, fx.
   --model <model>      Model for an agent.
@@ -156,10 +145,6 @@ Examples
       Make the project span a second repository. Cards then get a
       worktree of each.
 
-  bento pipeline export team-pipeline.yaml
-      Keep the pipeline beside the code it describes, and import it into
-      the next project rather than clicking it together again.
-
   bento agents export team-agents.yaml
       Keep the named agents beside the code they work in, and import them
       into the next install rather than pairing them again.
@@ -174,11 +159,9 @@ export function parseCliOptions(argv: string[]): CliOptions {
     if (
       first !== "serve" &&
       first !== "runner" &&
-      first !== "login" &&
       first !== "update" &&
       first !== "uninstall" &&
       first !== "repos" &&
-      first !== "pipeline" &&
       first !== "agents" &&
       first !== "spend" &&
       first !== "sessions" &&
@@ -186,7 +169,7 @@ export function parseCliOptions(argv: string[]): CliOptions {
       first !== "swarm"
     ) {
       throw new Error(
-        `unknown command "${first}". Use serve, runner, login, update, uninstall, repos, pipeline, agents, spend, sessions, or mcp.`,
+        `unknown command "${first}". Use serve, runner, update, uninstall, repos, agents, spend, sessions, or mcp.`,
       );
     }
     command = first;
@@ -201,7 +184,6 @@ export function parseCliOptions(argv: string[]): CliOptions {
   if (
     command === "repos" ||
     command === "agents" ||
-    command === "pipeline" ||
     command === "mcp"
   ) {
     while (args[0] && !args[0].startsWith("-")) {
@@ -256,9 +238,6 @@ export function parseCliOptions(argv: string[]): CliOptions {
   }
   if (command === "runner" && !server) {
     throw new Error("runner needs --server <url>: it executes work that a server is holding");
-  }
-  if (command === "login" && !server) {
-    throw new Error("login needs --server <url>: there is nothing to sign in to otherwise");
   }
 
   const port = values.port ? Number(values.port) : 0;

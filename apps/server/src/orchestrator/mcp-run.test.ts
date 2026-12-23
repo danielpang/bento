@@ -42,11 +42,6 @@ test("an explicit gateway URL is always honored, even on loopback", () => {
   assert.equal(resolveGatewayBase(ctx, ctx.drivers.default), "http://127.0.0.1:9000");
 });
 
-test("a sprite on a loopback base has no reachable gateway", () => {
-  const ctx = fakeCtx({ BETTER_AUTH_URL: "http://localhost:4400" }, "sprite");
-  assert.equal(resolveGatewayBase(ctx, ctx.drivers.default), null);
-});
-
 /** A local process agent shares the server's host, so the loopback base is right. */
 test("local-process uses a loopback base as it is", () => {
   const ctx = fakeCtx({ BETTER_AUTH_URL: "http://localhost:4400" }, "local-process");
@@ -150,59 +145,4 @@ test("prepareRunMcp keeps going when writing the config throws", async () => {
   assert.equal(notes.length, 1);
   assert.match(notes[0] ?? "", /Could not write the MCP configuration/);
   assert.doesNotMatch(notes[0] ?? "", /[—–]/);
-});
-
-/** Locked MCP servers attach only on Modal, whose allowlist includes the gateway. */
-test("a locked run attaches MCP servers on Modal and leaves them off elsewhere", async () => {
-  const attempt = async (provider: "modal" | "docker") => {
-    let writes = 0;
-    const notes: string[] = [];
-    const driver = {
-      provider,
-      workspace: provider === "modal" ? "clone" : "host",
-      async *exec() {
-        writes += 1;
-        throw new Error("stop here");
-      },
-    } as unknown as SandboxDriver;
-    const ctx = {
-      env: { BETTER_AUTH_URL: "https://bento.example.com", BENTO_RUN_TIMEOUT_MIN: 30 },
-      drivers: singleDriver(driver),
-      db: {
-        select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }),
-        insert: () => ({ values: () => ({ onConflictDoUpdate: () => Promise.resolve() }) }),
-        update: () => ({ set: () => ({ where: () => Promise.resolve() }) }),
-      },
-    } as unknown as AppContext;
-    const adapter = {
-      cli: "claude",
-      mcp: {
-        renderConfig: () => [{ path: "/opt/bento/mcp/claude.json", content: "{}" }],
-        extraArgs: () => ["--mcp-config", "/opt/bento/mcp/claude.json"],
-      },
-    } as unknown as AgentAdapter;
-    await prepareRunMcp(ctx, {
-      runId: "run-1",
-      organizationId: "org-1",
-      actingUserId: null,
-      driver,
-      adapter,
-      handle: { externalId: "bento-feature", provider, workdir: "/workspace" },
-      restrictNetwork: true,
-      mountedConfigPaths: [],
-      ownServers: [{ id: BENTO_SERVER_ID, slug: BENTO_SERVER_ID }],
-      say: async (text) => {
-        notes.push(text);
-      },
-    });
-    return { writes, notes };
-  };
-
-  const modal = await attempt("modal");
-  assert.equal(modal.writes, 1, "Modal went on to write the config");
-  assert.equal(modal.notes.some((note) => /restricts sandbox network access/.test(note)), false);
-
-  const docker = await attempt("docker");
-  assert.equal(docker.writes, 0, "Docker's locked network attaches nothing");
-  assert.match(docker.notes[0] ?? "", /restricts sandbox network access/);
 });

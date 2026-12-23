@@ -25,7 +25,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   if (!feature.branchName) {
     return { refused: "this card has no branch yet; run an agent on it first" };
   }
-  const publisher = await githubConnectionFor(ctx, feature.organizationId, tx);
+  const publisher = await githubConnectionFor(ctx);
   if (!publisher) {
     return { refused: GITHUB_NOT_CONNECTED };
   }
@@ -39,10 +39,9 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   }
   // Repositories added by path before their remote was read have no URL,
   // so it is read here.
-  const repoRows =
-    ctx.env.BENTO_MODE === "multi" ? selected : await linkGitHubRemotes(tx, selected);
-  const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
-  const template = await pullRequestTemplateFor(ctx, feature.organizationId);
+  const repoRows = await linkGitHubRemotes(tx, selected);
+  const includeStageNotes = await shouldIncludeStageNotes(ctx);
+  const template = await pullRequestTemplateFor(ctx);
 
   // The row picks the driver: a clone driver exports bundles, a host
   // driver reads its worktrees.

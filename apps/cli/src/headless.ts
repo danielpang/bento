@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { ApiError, unwrapError } from "@bento/api-client";
+import { unwrapError } from "@bento/api-client";
 import { checkAgentPairing, planFileIsBinary, planFileMime } from "@bento/core";
 import { LocalRunner } from "./runner.js";
 import { startEmbedded } from "./embedded.js";
@@ -9,9 +9,6 @@ import type { CliOptions } from "./cli-options.js";
 import { prepareRepositoryPath, repositoryPathOwnerForMode } from "./repository-path.js";
 
 type HeadlessEvent =
-  | "verify_url"
-  | "verify_code"
-  | "token"
   | "ready"
   | "connected"
   | "sandbox"
@@ -21,10 +18,6 @@ type HeadlessEvent =
 
 function emit(event: HeadlessEvent, detail = ""): void {
   const spoken: Record<HeadlessEvent, string> = {
-    verify_url: `Open this page to sign in: ${detail}`,
-    verify_code: `Enter this code: ${detail}`,
-    // Never the token itself: it is in the credentials file.
-    token: "Signed in. The runner and the other commands will use this login.",
     ready: `Ready. The API is at ${detail}`,
     connected: `Connected to ${detail}. Claiming runs.`,
     sandbox: `Agents run in ${detail}.`,
@@ -200,60 +193,6 @@ export async function runRepos(options: CliOptions): Promise<void> {
   }
 }
 
-/** Reads and writes a project's pipeline as a YAML file. */
-export async function runPipeline(options: CliOptions): Promise<void> {
-  const { BentoClient } = await import("@bento/api-client");
-  const { readFile, writeFile } = await import("node:fs/promises");
-
-  let embedded: { url: string; stop(): Promise<void> } | undefined;
-  let baseUrl = options.server;
-  if (!baseUrl) {
-    embedded = await startEmbedded(options, bootProgress(options));
-    baseUrl = embedded.url;
-  }
-
-  try {
-    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
-    const project = await resolveProject(client, options);
-    if (!project) return;
-
-    const [action, argument] = options.positionals;
-    switch (action) {
-      case "export": {
-        const yaml = await client.exportPipeline(project.id);
-        // A path writes a file and says so on stderr; without one the
-        // document goes to stdout.
-        if (argument) {
-          await writeFile(argument, yaml, "utf8");
-          console.error(`bento: wrote ${argument}`);
-        } else {
-          process.stdout.write(yaml);
-        }
-        return;
-      }
-      case "import": {
-        if (!argument) throw new Error("pipeline import needs a file: bento pipeline import pipeline.yaml");
-        const result = await client.importPipeline(project.id, await readFile(argument, "utf8"));
-        console.log(`${result.stages} stages, ${result.agents} agents`);
-        for (const name of result.removedStages) console.log(`removed stage\t${name}`);
-        // Named rather than swallowed: a file written for another project can
-        // carry commands for repositories this one lacks.
-        for (const name of result.skippedRepositories) {
-          console.error(`bento: no repository called "${name}" here, so its commands were skipped`);
-        }
-        return;
-      }
-      default:
-        throw new Error(`unknown pipeline action "${action ?? ""}". Use export or import.`);
-    }
-  } catch (err) {
-    console.error(readableError(err));
-    process.exitCode = 1;
-  } finally {
-    await embedded?.stop().catch(() => {});
-  }
-}
-
 /** Spend per card, as the agent CLI printed it. A dash means nothing reported. */
 export async function runSpend(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
@@ -312,7 +251,7 @@ export async function runSessions(options: CliOptions): Promise<void> {
     if (!project) return;
     const [{ sessions }, profiles] = await Promise.all([client.listSessions(project.id), client.listProfiles()]);
     if (sessions.length === 0) {
-      console.log("No sessions yet. Start an agent from the board to begin a conversation.");
+      console.log("No sessions yet. Start one in the Bento app.");
       return;
     }
     const nameById = new Map(profiles.map((p) => [p.id, p.name]));
@@ -333,7 +272,7 @@ export async function runSessions(options: CliOptions): Promise<void> {
   }
 }
 
-/** Manages the organization's MCP servers. OAuth connect needs the web console. */
+/** Manages MCP servers. OAuth connect needs the Bento app. */
 export async function runMcp(options: CliOptions): Promise<void> {
   const { BentoClient } = await import("@bento/api-client");
 
@@ -449,10 +388,6 @@ function bootProgress(options: CliOptions): (message: string) => void {
 /** Shows the sentence inside the API's `{"error":"..."}` envelope. */
 function readableError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
-  // A 401 has one fix, so name it instead of printing "Unauthorized".
-  if (err instanceof ApiError && err.status === 401) {
-    return `${message}. Sign in first: bento login --server <url>`;
-  }
   // An error from elsewhere can also carry a response body, so unwrap it the
   // same way.
   return unwrapError(message);
@@ -577,55 +512,5 @@ export async function runAgents(options: CliOptions): Promise<void> {
     process.exitCode = 1;
   } finally {
     await embedded?.stop().catch(() => {});
-  }
-}
-
-/** Signs this machine in. Every command shares the stored token. */
-export async function runLogin(options: CliOptions): Promise<void> {
-  if (!options.server) {
-    emit("error", "login needs --server <url>");
-    process.exit(2);
-  }
-
-  const tokens = new FileTokenStore(options.server);
-  const existing = await tokens.get();
-  if (existing) {
-    // A stored token may have been revoked, so one authenticated call checks
-    // it.
-    if (await stillAccepted(options.server, tokens)) {
-      emit("token");
-      return;
-    }
-    emit("status", "The saved login is no longer accepted. Signing in again.");
-    await tokens.set(null);
-  }
-
-  try {
-    const { DeviceFlow } = await import("@bento/api-client");
-    const flow = new DeviceFlow({
-      baseUrl: options.server,
-      clientId: "bento-desktop",
-      onPrompt: (code) => {
-        emit("verify_url", code.verification_uri_complete ?? code.verification_uri);
-        emit("verify_code", code.user_code);
-      },
-    });
-    const token = await flow.login();
-    await tokens.set(token);
-    emit("token");
-  } catch (err) {
-    emit("error", err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  }
-}
-
-/** Only a refusal counts: an unreachable server says nothing about the token. */
-async function stillAccepted(server: string, tokens: FileTokenStore): Promise<boolean> {
-  const { BentoClient } = await import("@bento/api-client");
-  try {
-    await new BentoClient({ baseUrl: server, tokens }).listProjects();
-    return true;
-  } catch (err) {
-    return !(err instanceof ApiError && (err.status === 401 || err.status === 403));
   }
 }

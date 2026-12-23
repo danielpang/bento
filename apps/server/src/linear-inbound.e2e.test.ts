@@ -226,62 +226,9 @@ async function cardFor(linearIssueId: string, timeoutMs = 30_000) {
   throw new Error(`no card was imported for issue ${linearIssueId} within ${timeoutMs}ms`);
 }
 
-async function waitForStage(featureId: string, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId));
-    if (feature?.currentStageId) return feature;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`card ${featureId} never left the backlog within ${timeoutMs}ms`);
-}
 
-async function setAutoStart(project: string, on: boolean): Promise<void> {
-  await ctx.db.update(projects).set({ autoStartPipeline: on }).where(eq(projects.id, project));
-}
-
-test("an issue created in Linear enters the first stage when its project asked for it", async () => {
-  await setAutoStart(projectId, true);
-  const payload = JSON.stringify({
-    type: "Issue",
-    action: "create",
-    data: {
-      id: "issue-webhook",
-      identifier: "INB-1",
-      title: "Straight to work",
-      url: "https://linear.app/bento/issue/INB-1",
-      teamId: "team-inbound",
-      projectId: "linear-inbound",
-      state: { id: "s", name: "Backlog", type: "backlog" },
-    },
-    webhookTimestamp: Date.now(),
-  });
-  const res = await app.request("/api/webhooks/linear/local", {
-    method: "POST",
-    body: payload,
-    headers: { "linear-signature": createHmac("sha256", webhookSecret).update(payload).digest("hex") },
-  });
-  assert.equal(res.status, 200, await res.text());
-
-  const imported = await cardFor("issue-webhook");
-  const started = await waitForStage(imported.id);
-  assert.equal(started.currentStageId, firstStageId, "the card must be on the first stage");
-  assert.equal(started.status, "active");
-  assert.ok(started.branchName, "a card that left the backlog has a branch");
-
-  const [move] = await ctx.db
-    .select()
-    .from(featureEvents)
-    .where(eq(featureEvents.featureId, imported.id));
-  assert.equal(move?.kind, "stage_moved");
-  assert.equal(move?.fromStageId, null, "the card came from the backlog");
-  assert.equal(move?.toStageId, firstStageId);
-  // Its own trigger, so the history says the card was started by Linear.
-  assert.equal(move?.trigger, "linear_auto");
-});
 
 test("with the setting off the same issue waits in the backlog", async () => {
-  await setAutoStart(projectId, false);
   await handleLinearInbound(ctx, {
     organizationId: null,
     action: "create",
@@ -295,40 +242,7 @@ test("with the setting off the same issue waits in the backlog", async () => {
   assert.equal(events.length, 0, "nothing moved, so nothing is logged");
 });
 
-test("each project decides for itself, so one starts while the other waits", async () => {
-  // The setting is per project: two followed Linear projects, one setting
-  // each.
-  const eager = await setupProject(ctx.userId, "Eager", null);
-  const patient = await setupProject(ctx.userId, "Patient", null);
-  await setAutoStart(eager, true);
-  await setAutoStart(patient, false);
-  try {
-    for (const [id, team] of [
-      ["eager-issue", "team-eager"],
-      ["patient-issue", "team-patient"],
-    ] as const) {
-      await handleLinearInbound(ctx, {
-        organizationId: null,
-        action: "create",
-        issue: issueCreated(id, `Filed in ${team}`, team),
-      });
-    }
-
-    const started = await cardFor("eager-issue");
-    assert.equal(started.projectId, eager);
-    assert.ok((await waitForStage(started.id)).currentStageId, "the eager project's card moves");
-
-    const waiting = await cardFor("patient-issue");
-    assert.equal(waiting.projectId, patient);
-    assert.equal(waiting.currentStageId, null, "the other project's card stays put");
-    assert.equal(waiting.status, "backlog");
-  } finally {
-    await setAutoStart(eager, false);
-  }
-});
-
 test("an issue labeled long after it was filed is imported without starting", async () => {
-  await setAutoStart(projectId, true);
   try {
     // A bento label added to an existing issue arrives as an update, so it
     // lands in the backlog and is not started.
@@ -342,12 +256,10 @@ test("an issue labeled long after it was filed is imported without starting", as
     assert.equal(card.status, "backlog");
     assert.equal(card.currentStageId, null);
   } finally {
-    await setAutoStart(projectId, false);
   }
 });
 
 test("the backlog sweep imports without starting anything", async () => {
-  await setAutoStart(projectId, true);
   backlogIssues.push({
     id: "issue-old",
     identifier: "INB-9",
@@ -366,15 +278,11 @@ test("the backlog sweep imports without starting anything", async () => {
     assert.equal(card.status, "backlog");
   } finally {
     backlogIssues.length = 0;
-    await setAutoStart(projectId, false);
   }
 });
 
-test("an issue created with the bento label starts too, in the default project", async () => {
-  // An issue filed with the label is as new as one in a mapped team, so the
-  // setting applies.
+test("an issue created with the bento label lands in the default project", async () => {
   const labelProject = await setupProject(ctx.userId, "Labeled", null);
-  await setAutoStart(labelProject, true);
   await ctx.db.update(linearConnections).set({ defaultProjectId: labelProject });
   try {
     await handleLinearInbound(ctx, {
@@ -389,44 +297,8 @@ test("an issue created with the bento label starts too, in the default project",
 
     const card = await cardFor("tagged");
     assert.equal(card.projectId, labelProject);
-    const started = await waitForStage(card.id);
-    assert.equal(started.status, "active");
   } finally {
-    await setAutoStart(labelProject, false);
     await ctx.db.update(linearConnections).set({ defaultProjectId: null });
-  }
-});
-
-test("a plan with no room for another live card leaves the import in the backlog", async () => {
-  await ctx.db.insert(organization).values({ id: "org-full", name: "Full", slug: "full" });
-  const orgProject = await setupProject(ctx.userId, "Full", "org-full");
-  await setAutoStart(orgProject, true);
-  await ctx.db.insert(linearConnections).values({
-    ownerId: ctx.userId,
-    organizationId: "org-full",
-    encryptedApiKey: ctx.secretBox.encrypt("lin_api_test"),
-  });
-  ctx.entitlements = {
-    async canAddMember() {
-      return null;
-    },
-    async canActivateFeature() {
-      return { reason: "your plan allows 3 live features" };
-    },
-  };
-  try {
-    await handleLinearInbound(ctx, {
-      organizationId: "org-full",
-      action: "create",
-      issue: issueCreated("capped", "No room", "team-full"),
-    });
-
-    const card = await cardFor("capped");
-    assert.equal(card.projectId, orgProject);
-    assert.equal(card.status, "backlog", "the import stays, the pipeline does not start");
-    assert.equal(card.currentStageId, null);
-  } finally {
-    delete ctx.entitlements;
   }
 });
 
@@ -447,7 +319,6 @@ async function linkFor(linearIssueId: string) {
 
 test("only issues in the followed Linear project become cards, including ones moved in later", async () => {
   const follower = await setupProject(ctx.userId, "Follower", null);
-  await setAutoStart(follower, true);
   try {
     await handleLinearInbound(ctx, {
       organizationId: null,
@@ -456,7 +327,6 @@ test("only issues in the followed Linear project become cards, including ones mo
     });
     const card = await cardFor("in-project");
     assert.equal(card.projectId, follower);
-    assert.ok((await waitForStage(card.id)).currentStageId, "a new issue starts like any other arrival");
 
     await handleLinearInbound(ctx, {
       organizationId: null,
@@ -481,7 +351,6 @@ test("only issues in the followed Linear project become cards, including ones mo
     assert.equal(moved.projectId, follower);
     assert.equal(moved.currentStageId, null);
   } finally {
-    await setAutoStart(follower, false);
   }
 });
 
@@ -573,9 +442,8 @@ test("two organizations following the same Linear project each import only their
   assert.equal(links[0]!.organizationId, "org-a");
 });
 
-test("a new issue in Triage is imported and starts like any other", async () => {
+test("a new issue in Triage is imported", async () => {
   const triaged = await setupProject(ctx.userId, "Triaged", null);
-  await setAutoStart(triaged, true);
   try {
     await handleLinearInbound(ctx, {
       organizationId: null,
@@ -584,7 +452,6 @@ test("a new issue in Triage is imported and starts like any other", async () => 
     });
     const card = await cardFor("in-triage");
     assert.equal(card.projectId, triaged);
-    assert.ok((await waitForStage(card.id)).currentStageId);
 
     await handleLinearInbound(ctx, {
       organizationId: null,
@@ -593,6 +460,5 @@ test("a new issue in Triage is imported and starts like any other", async () => 
     });
     assert.equal(await linkFor("started"), undefined, "work already under way in Linear stays there");
   } finally {
-    await setAutoStart(triaged, false);
   }
 });

@@ -27,10 +27,9 @@ import { landWorkerBranch, landWorkerBundles, type LandOutcome } from "./landing
 type LandFailure = Exclude<Extract<LandOutcome, { ok: false }>, { reason: "empty" }>;
 import { SWARM_TICK_QUEUE, enqueueSwarmTick } from "./coordinator.js";
 import { queueSwarmTaskSandboxReap } from "../reap-sandbox.js";
-import { queueSwarmSlackNotify } from "../slack-notify.js";
 import { swarmBranchName, swarmWorkspaceKey } from "./sandbox.js";
 import { driverForSandbox } from "../sandbox-driver.js";
-import { SandboxGone, wakeSwarmSandbox } from "../hibernate-sandbox.js";
+import { SandboxGone, requireSandbox } from "../sandbox-gone.js";
 import { enqueueSwarmPush, remoteBranchBundles } from "./remote-branches.js";
 import { enqueueTaskStartOver } from "./start-over.js";
 import { retryLeaf } from "./task-actions.js";
@@ -411,7 +410,7 @@ async function landingSandboxHandlesFromRows(
     });
     if (bundles.size === 0) return { missing: "worker" };
     try {
-      await wakeSwarmSandbox(ctx, swarmSandbox, swarm, swarm.plannerProfileId);
+      await requireSandbox(swarmSandbox);
     } catch (err) {
       throw new LandingWakeFailed(err);
     }
@@ -427,8 +426,8 @@ async function landingSandboxHandlesFromRows(
   /** A hibernated machine is woken before it is exec'd into. */
   // Both settle before either failure is read.
   const woken = await Promise.allSettled([
-    wakeSwarmSandbox(ctx, swarmSandbox, swarm, swarm.plannerProfileId),
-    wakeSwarmSandbox(ctx, workerSandbox, swarm, task.agentProfileId ?? swarm.workerProfileId),
+    requireSandbox(swarmSandbox),
+    requireSandbox(workerSandbox),
   ]);
   const failures = woken.flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
   if (failures.length > 0) {
@@ -683,7 +682,6 @@ async function succeed(
   /** The swarm's branch and this task's landed form go to GitHub first. */
   await enqueueSwarmPush(ctx, { kind: "swarm", swarmId: swarm.id, landedTaskId: task.id });
   await queueSwarmTaskSandboxReap(ctx, task.id);
-  await queueSwarmSlackNotify(ctx, { type: "swarm_landed", swarmId: swarm.id, taskId: task.id });
   await enqueueSwarmTick(ctx, swarm.id);
   return { landingId: landing.id, status: "landed", landed, resolverRunId: null, reason: null };
 }

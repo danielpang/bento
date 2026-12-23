@@ -13,10 +13,6 @@ import {
   resolveTeamState,
   stateTypeForStatus,
 } from "../linear.js";
-// The gate evaluator imports this module and this imports it back. The cycle
-// is harmless only because both sides call each other at run time, never at
-// load.
-import { advanceFeature } from "./gate-evaluator.js";
 import { INTERACTIVE_POLL_SECONDS } from "./queue.js";
 
 const BENTO_LABEL = "bento";
@@ -161,7 +157,7 @@ export async function handleLinearInbound(
   }
   if (!projectId) return;
 
-  const featureId = await importLinearIssue(ctx, {
+  await importLinearIssue(ctx, {
     organizationId,
     projectId,
     issue: {
@@ -173,48 +169,6 @@ export async function handleLinearInbound(
       teamId: issue.teamId,
     },
   });
-  // Only a new card, and only on the create event: a dedupe or lost race
-  // returns no id, and an update is an edit to an old ticket.
-  if (featureId && action === "create") {
-    await autoStartImportedFeature(ctx, { organizationId, projectId, featureId });
-  }
-}
-
-/**
- * Advances a just-imported card into the first stage when its project asks.
- * Only the webhook's create event reaches here: the sweep would start every
- * old ticket at once.
- */
-async function autoStartImportedFeature(
-  ctx: AppContext,
-  target: { organizationId: string | null; projectId: string; featureId: string },
-): Promise<void> {
-  const { organizationId, projectId, featureId } = target;
-  try {
-    const [project] = await ctx.db
-      .select({ autoStartPipeline: projects.autoStartPipeline })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .limit(1);
-    if (!project?.autoStartPipeline) return;
-
-    // A card leaving the backlog goes live, which the plan counts. Refused,
-    // the import stays in the backlog.
-    if (organizationId && ctx.entitlements) {
-      const refusal = await ctx.entitlements.canActivateFeature(organizationId);
-      if (refusal) {
-        console.warn(`linear auto-start skipped for feature ${featureId}: ${refusal.reason}`);
-        return;
-      }
-    }
-
-    // expectedStageId null: only a card still in the backlog moves.
-    await advanceFeature(ctx, featureId, "linear_auto", undefined, null);
-  } catch (err) {
-    // Failing to start the card must not fail the inbound job, whose retry
-    // would find the issue linked and do nothing.
-    console.error(`linear auto-start for feature ${featureId} failed:`, err);
-  }
 }
 
 async function defaultProjectFor(ctx: AppContext, organizationId: string | null): Promise<string | null> {

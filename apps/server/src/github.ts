@@ -1,56 +1,23 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { githubInstallations, secrets, type Db } from "@bento/db";
+import { secrets } from "@bento/db";
 import { GitHubTokenClient, type GitHubClient, type GitHubPublisher, type ReviewThread } from "@bento/github";
-import type { GitHubAppClient } from "@bento/github";
 import type { AppContext } from "./context.js";
 
 /**
- * Resolves the server-owned GitHub client for one tenant. HTTP routes pass
- * their request's `db(c, ctx)`, because a nested `ctx.db` read inside the
- * tenant transaction would check out a second pooled connection. Workers omit
- * it.
+ * The GitHub connection for publishing: the saved GITHUB_TOKEN, else the
+ * environment's. A server credential, never part of an agent's environment.
  */
-export async function githubForOrganization(
-  ctx: AppContext,
-  organizationId: string | null,
-  db: Db = ctx.db,
-): Promise<GitHubAppClient | undefined> {
-  if (!ctx.githubApp || !organizationId) return undefined;
-  const [row] = await db
-    .select({ installationId: githubInstallations.installationId })
-    .from(githubInstallations)
-    .where(eq(githubInstallations.organizationId, organizationId))
-    .limit(1);
-  return row ? ctx.githubApp.forInstallation(row.installationId) : undefined;
-}
-
-/**
- * The GitHub connection for gates and publishing: the organization's App
- * installation, otherwise a stored GITHUB_TOKEN. The token is a server
- * credential and never part of an agent's environment.
- */
-export async function githubConnectionFor(
-  ctx: AppContext,
-  organizationId: string | null,
-  db: Db = ctx.db,
-): Promise<(GitHubClient & GitHubPublisher) | undefined> {
-  const app = await githubForOrganization(ctx, organizationId, db);
-  if (app) return app;
-  const token = await savedGitHubToken(ctx, organizationId, db);
+export async function githubConnectionFor(ctx: AppContext): Promise<(GitHubClient & GitHubPublisher) | undefined> {
+  if (ctx.github) return ctx.github;
+  const token = await savedGitHubToken(ctx);
   return token ? new GitHubTokenClient(token) : undefined;
 }
 
-/** A stored GITHUB_TOKEN for the organization, or in local mode the environment's. */
-export async function savedGitHubToken(ctx: AppContext, organizationId: string | null, db: Db = ctx.db): Promise<string | undefined> {
-  const [row] = await db
+export async function savedGitHubToken(ctx: AppContext): Promise<string | undefined> {
+  const [row] = await ctx.db
     .select({ ciphertext: secrets.ciphertext })
     .from(secrets)
-    .where(
-      and(
-        organizationId ? eq(secrets.organizationId, organizationId) : isNull(secrets.organizationId),
-        eq(secrets.name, "GITHUB_TOKEN"),
-      ),
-    )
+    .where(and(isNull(secrets.organizationId), eq(secrets.name, "GITHUB_TOKEN")))
     .limit(1);
   if (row) {
     try {
@@ -59,11 +26,7 @@ export async function savedGitHubToken(ctx: AppContext, organizationId: string |
       // Encrypted under a rotated key: fall through to the environment.
     }
   }
-
-  // Local mode trusts its own environment. Multi mode does not: the
-  // operator's token must never publish a tenant's branches.
-  if (ctx.env.BENTO_MODE !== "multi" && ctx.env.GITHUB_TOKEN) return ctx.env.GITHUB_TOKEN;
-  return undefined;
+  return ctx.env.GITHUB_TOKEN;
 }
 
 export interface BranchReview {
@@ -88,12 +51,10 @@ const THREADS_PER_REPOSITORY = 20;
  */
 export async function reviewForBranch(
   ctx: AppContext,
-  organizationId: string | null,
   branch: string,
   repositories: { name: string; repoUrl: string | null }[],
-  db?: Db,
 ): Promise<BranchReview[]> {
-  const client = await githubConnectionFor(ctx, organizationId, db ?? ctx.db);
+  const client = await githubConnectionFor(ctx);
   if (!client?.pullRequestForBranch || !client.openReviewThreads) return [];
 
   const found: BranchReview[] = [];

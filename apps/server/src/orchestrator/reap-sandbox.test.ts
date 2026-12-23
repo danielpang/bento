@@ -51,7 +51,7 @@ import {
   swarmMachineReleasable,
   swarmTaskMachineReleasable,
 } from "./reap-sandbox.js";
-import { evaluateFeatureGate } from "./gate-evaluator.js";
+import { reapIfFinished } from "./feature-lifecycle.js";
 import { swarmReleasesMachine } from "./swarm/coordinator.js";
 import { swarmTaskWorkspaceKey, swarmWorkspaceKey } from "./swarm/sandbox.js";
 
@@ -812,8 +812,7 @@ test("settlement reaps a machine provisioned after its card was finished", async
     await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, run.id));
     await runSandboxReapJob(ctx, jobs[1]!);
     assert.equal(destroyed.includes(machine!.externalId), false);
-    // Every card run's settle queues gate.evaluate.
-    await evaluateFeatureGate(ctx, card.featureId);
+    await reapIfFinished(ctx, card.featureId);
     assert.deepEqual(jobs[2]!.machines, [{ id: machine!.id, generation: machine!.generation }]);
     await runSandboxReapJob(ctx, jobs[2]!);
     assert.equal(destroyed.includes(machine!.externalId), true);
@@ -828,10 +827,10 @@ test("completion cleanup leaves a card reopened before settlement or reap alone"
   const previous = ctx.boss;
   ctx.boss = { send: async (_name: string, data: SandboxReapTarget) => { jobs.push(data); return "job"; } } as AppContext["boss"];
   try {
-    await evaluateFeatureGate(ctx, card.featureId);
+    await reapIfFinished(ctx, card.featureId);
     assert.equal(jobs.length, 1);
     await ctx.db.update(features).set({ status: "active" }).where(eq(features.id, card.featureId));
-    await evaluateFeatureGate(ctx, card.featureId);
+    await reapIfFinished(ctx, card.featureId);
     assert.equal(jobs.length, 1);
     const count = destroyed.length;
     await runSandboxReapJob(ctx, jobs[0]!);

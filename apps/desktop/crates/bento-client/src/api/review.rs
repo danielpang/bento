@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::client::{Client, encode};
 use crate::error::Result;
-use crate::types::{AgentEvent, Feature, FeatureStatus};
+use crate::types::AgentEvent;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -20,28 +20,6 @@ pub struct CheckCriterion {
 pub struct CheckDetail {
     #[serde(default)]
     pub message: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GateCheck {
-    pub id: String,
-    pub criterion: CheckCriterion,
-    /// "pending", "passed" or "failed".
-    pub status: String,
-    #[serde(default)]
-    pub detail: Option<CheckDetail>,
-}
-
-/// `GET /api/features/:id/gate`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GateState {
-    pub status: FeatureStatus,
-    #[serde(default)]
-    pub current_stage_id: Option<String>,
-    #[serde(default)]
-    pub checks: Vec<GateCheck>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -97,15 +75,6 @@ impl From<RawEventsPage> for EventsPage {
 }
 
 impl Client {
-    pub fn feature_gate(&self, feature_id: &str) -> Result<GateState> {
-        self.get(&format!("/api/features/{}/gate", encode(feature_id)))
-    }
-
-    /// Evaluates the stage's requirements again. Refused for a card in no stage, or finished.
-    pub fn recheck_gate(&self, feature_id: &str) -> Result<Feature> {
-        self.post_empty(&format!("/api/features/{}/recheck", encode(feature_id)))
-    }
-
     /// Everything that has happened to the card, oldest first.
     pub fn feature_history(&self, feature_id: &str) -> Result<Vec<FeatureEvent>> {
         self.get(&format!("/api/features/{}/history", encode(feature_id)))
@@ -122,15 +91,6 @@ mod tests {
 
     #[test]
     fn decodes_the_servers_shapes() {
-        let gate: GateState = serde_json::from_str(
-            r#"{"status":"gated","currentStageId":"s1","checks":[
-                {"id":"c1","featureId":"f","stageId":"s1","criterion":{"type":"command","cmd":"pnpm test"},"status":"failed","detail":{"message":"exit 1"},"evaluatedAt":"2026-11-27T06:30:54.000Z"},
-                {"id":"c2","criterion":{"type":"run_succeeded"},"status":"pending","detail":null}]}"#,
-        )
-        .unwrap();
-        assert_eq!(gate.checks[0].criterion.cmd.as_deref(), Some("pnpm test"));
-        assert_eq!(gate.checks[0].detail.as_ref().and_then(|d| d.message.as_deref()), Some("exit 1"));
-        assert!(gate.checks[1].detail.is_none());
         let history: Vec<FeatureEvent> = serde_json::from_str(
             r#"[{"id":"e1","featureId":"f","kind":"stage_moved","fromStageId":null,"toStageId":"s1","fromStatus":null,"toStatus":null,
                 "trigger":"manual","actorUserId":null,"actorName":null,"actorEmail":null,"runId":null,"detail":null,"at":"2026-11-27T06:30:54.000Z"}]"#,

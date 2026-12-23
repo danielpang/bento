@@ -3,9 +3,7 @@ import { HELP, parseCliOptions, type CliOptions } from "./cli-options.js";
 import { cliVersion } from "./version.js";
 import {
   runAgents,
-  runLogin,
   runMcp,
-  runPipeline,
   runRepos,
   runRunner,
   runServe,
@@ -53,14 +51,10 @@ if (options.command === "update") {
   await runServe(options);
 } else if (options.command === "runner") {
   await runRunner(options);
-} else if (options.command === "login") {
-  await runLogin(options);
 } else if (options.command === "repos") {
   await runRepos(options);
 } else if (options.command === "agents") {
   await runAgents(options);
-} else if (options.command === "pipeline") {
-  await runPipeline(options);
 } else if (options.command === "spend") {
   await runSpend(options);
 } else if (options.command === "sessions") {

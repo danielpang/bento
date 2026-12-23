@@ -110,13 +110,3 @@ fn save(s: &mut State, project: String, patch: ProjectLinearPatch) {
         s.settings.busy = false;
     }
 }
-
-fn set_auto_start(s: &mut State, project: String, on: bool) {
-    if s.settings.busy {
-        return;
-    }
-    s.settings.busy = true;
-    if !s.conn.spawn(move |c| Msg::Saved(c.set_auto_start_pipeline(&project, on).map_err(data::err))) {
-        s.settings.busy = false;
-    }
-}

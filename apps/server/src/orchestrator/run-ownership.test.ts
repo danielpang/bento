@@ -40,32 +40,3 @@ test("coalesced surfaces a failing pass to its callers and recovers after", asyn
   await task();
   assert.equal(attempt, 2, "the next request runs a fresh pass");
 });
-
-/** A web role pass announces each orphan as a release and adopts none. */
-test("a web role process announces orphans and adopts none", async () => {
-  const { adoptOrphanedRuns } = await import("./run-executor.js");
-  const announced: Array<{ runId: string; action: string }> = [];
-  const rows = [{ id: "run-1", status: "running" }, { id: "run-2", status: "starting" }];
-  const ctx = {
-    draining: false,
-    env: { BENTO_ROLE: "web", BENTO_MAX_CONCURRENT_RUNS: 4 },
-    bus: { emitRunControl: (c: { runId: string; action: string }) => announced.push(c) },
-    db: {
-      select() {
-        return this;
-      },
-      from() {
-        return this;
-      },
-      update() {
-        throw new Error("a web process must not adopt");
-      },
-      where: async () => rows,
-    },
-  } as unknown as import("../context.js").AppContext;
-  assert.deepEqual(await adoptOrphanedRuns(ctx), { resumed: 0, closed: 0 });
-  assert.deepEqual(announced, [
-    { runId: "run-1", action: "released" },
-    { runId: "run-2", action: "released" },
-  ]);
-});

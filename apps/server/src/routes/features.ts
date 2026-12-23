@@ -34,17 +34,7 @@ import { canAccessProject, getAccessibleFeature } from "../access.js";
 import { driverForSandbox, SandboxDriverUnavailable } from "../orchestrator/sandbox-driver.js";
 import { childCount, parentRefusal, relatedGroup } from "../feature-tree.js";
 import { getBetaTester, runsForCaller } from "../feature-flags.js";
-import {
-  advanceFeature,
-  evaluateFeatureGate,
-  finishFeature,
-  moveFeatureBack,
-  moveFeatureTo,
-  recordManualApproval,
-  recordRejection,
-  reopenFeature,
-  activationRefusal,
-} from "../orchestrator/gate-evaluator.js";
+import { finishFeature, reopenFeature } from "../orchestrator/feature-lifecycle.js";
 import { ACTIVE_RUN_STATUSES, CARD_BUSY_ARCHIVE, CARD_BUSY_DELETE, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { liveDeliveryOf, nudgeAndAwaitSent } from "../orchestrator/remote-live.js";
@@ -55,7 +45,7 @@ import {
   markMessagesDelivered,
   requeueMessages,
 } from "../orchestrator/messages.js";
-import { latestConversationRun, resolveFollowUpRun } from "../orchestrator/stage-agent.js";
+import { latestConversationRun } from "../orchestrator/conversation-run.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { AGENT_SWITCH_WHILE_WORKING, UNKNOWN_AGENT, ownedProfile, switchedFollowUp } from "../orchestrator/agent-switch.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
@@ -620,8 +610,6 @@ export function featureRoutes(ctx: AppContext) {
         return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
       }
       if (reopens) {
-        const refused = await activationRefusal(ctx, feature);
-        if (refused) return c.json({ error: refused }, 402);
         if (!(await reopenFeature(ctx, feature.id, actor(c)))) return c.json({ error: "the card moved while you were looking at it" }, 409);
       }
       let text = body.text.trim();
@@ -708,23 +696,18 @@ export function featureRoutes(ctx: AppContext) {
         });
         return c.json({ queued: true as const });
       }
-      /**
-       * A follow-up continues the card's own work, never a judge's: the
-       * newest non-judge run names the agent, stage and session, unless the
-       * card has moved stage, whose pipeline agent then takes over.
-       */
+      // A follow-up continues the card's own work, never a judge's.
       const conversation = await latestConversationRun(db(c, ctx), feature.id);
-      const followUp = await resolveFollowUpRun(db(c, ctx), feature, conversation ?? latest);
+      const followUp = conversation ?? latest;
       const resumeFrom = await coordinatorFollowUp(
         db(c, ctx),
         feature,
         switchTo ? await switchedFollowUp(db(c, ctx), followUp, switchTo) : followUp,
         ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS,
       );
-      // Only this person's messages may spend this person's connection.
-      // Legacy local messages have no author, but local mode has one user.
+      // Older messages have no author.
       const claimed = await claimQueuedMessages(db(c, ctx), feature.id, {
-        userId: actor(c), includeAnonymous: ctx.env.BENTO_MODE !== "multi",
+        userId: actor(c), includeAnonymous: true,
       });
       if (claimed.length === 0) {
         // A terminal path claimed it in the same instant; its run
@@ -742,7 +725,7 @@ export function featureRoutes(ctx: AppContext) {
         // The person sending the message owns the hours the resumed run
         // spends.
         startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
+      }, ctx.analytics, (task) => deferAfterCommit(c, async () => task()));
       // A run started meanwhile: the messages wait for it like any other.
       if (run === "busy") {
         await requeueMessages(db(c, ctx), claimed.map((m) => m.id));
@@ -806,90 +789,28 @@ export function featureRoutes(ctx: AppContext) {
       if (!feature) return c.json({ error: "not found" }, 404);
       return c.json(await relatedGroup(db(c, ctx), feature));
     })
-    /** Advances unconditionally: the user is the gate. /approve honors criteria. */
-    .post("/:id/advance", async (c) => {
-      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-      if (!feature) return c.json({ error: "not found" }, 404);
-      if (feature.status === "done" || feature.status === "cancelled") {
-        return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
-      }
-      if (!feature.currentStageId) {
-        const refused = await activationRefusal(ctx, feature);
-        if (refused) return c.json({ error: refused }, 402);
-      }
-      // The stage guard makes a double click one advance, not two.
-      const result = await advanceFeature(ctx, feature.id, "manual", actor(c), feature.currentStageId);
-      if (!result) return c.json({ error: "this project has no stages yet; add them under Pipeline first" }, 400);
-      const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-      return c.json(updated);
-    })
+    /** Reopens a finished card. */
     .post("/:id/back", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      if (feature.status === "cancelled") return c.json({ error: "feature is cancelled" }, 409);
-
-      /**
-       * From done, back means reopen into the stage it finished in. Asked
-       * before the backlog refusal, because a card finished from the backlog
-       * has no stage.
-       */
-      if (feature.status === "done") {
-        const refused = await activationRefusal(ctx, feature);
-        if (refused) return c.json({ error: refused }, 402);
-        const result = await reopenFeature(ctx, feature.id, actor(c));
-        if (!result) return c.json({ error: "the card moved while you were looking at it" }, 409);
-        const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-        return c.json(updated);
-      }
-
-      if (!feature.currentStageId) return c.json({ error: "feature is already in the backlog" }, 409);
-
-      const result = await moveFeatureBack(ctx, feature.id, "manual", actor(c));
-      if (!result) return c.json({ error: "the card moved while you were looking at it" }, 409);
+      if (feature.status !== "done") return c.json({ error: "only a finished card can be reopened" }, 409);
+      const result = await reopenFeature(ctx, feature.id, actor(c));
+      if (!result) return c.json({ error: "the card changed while you were looking at it" }, 409);
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
-    /** Done from anywhere. Not a /move target: done is a status with no stage id. */
+    /** Marks the card done. */
     .post("/:id/finish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
       if (feature.status === "done") return c.json({ error: "feature is already done" }, 409);
       if (feature.status === "cancelled") return c.json({ error: "feature is cancelled; reopen it first" }, 409);
-      // No activation check: a done card is not live, and the plan counts
-      // live cards.
       const result = await finishFeature(ctx, feature.id, actor(c));
-      if (!result) return c.json({ error: "the card moved while you were looking at it" }, 409);
+      if (!result) return c.json({ error: "the card changed while you were looking at it" }, 409);
       const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
       return c.json(updated);
     })
-    /**
-     * Any stage or the backlog (a drag between lanes). Forward acts like
-     * advance, backward like send-back, and neither records an approval.
-     */
-    .post(
-      "/:id/move",
-      zValidator("json", z.object({ stageId: z.string().uuid().nullable() })),
-      async (c) => {
-        const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-        if (!feature) return c.json({ error: "not found" }, 404);
-        if (feature.status === "done" || feature.status === "cancelled") {
-          return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
-        }
-        const target = c.req.valid("json").stageId;
-        if (!feature.currentStageId && target) {
-          const refused = await activationRefusal(ctx, feature);
-          if (refused) return c.json({ error: refused }, 402);
-        }
-        const result = await moveFeatureTo(ctx, feature.id, target, actor(c));
-        if (!result) return c.json({ error: "that stage is not part of this card's pipeline" }, 400);
-        const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-        return c.json(updated);
-      },
-    )
-    /**
-     * Files the card under a lane of a manual board. A label only: no agent
-     * starts or stops and no gate is read.
-     */
+    /** Files the card under a lane of the board. A label only: no agent starts or stops. */
     .post(
       "/:id/lane",
       zValidator("json", z.object({ stageId: z.string().uuid().nullable() })),
@@ -919,72 +840,10 @@ export function featureRoutes(ctx: AppContext) {
         return c.json(updated);
       },
     )
-    /** Approves a manual stage, advancing the card without consulting criteria. */
-    .post("/:id/approve", async (c) => {
-      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-      if (!feature) return c.json({ error: "not found" }, 404);
-      if (!feature.currentStageId) return c.json({ error: "feature is not in a stage" }, 400);
-      if (feature.status === "done" || feature.status === "cancelled") {
-        return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
-      }
-
-      // The approval is still recorded, so the history says who decided and
-      // when.
-      await recordManualApproval(ctx, feature.id, feature.currentStageId);
-      const result = await advanceFeature(ctx, feature.id, "manual", actor(c), feature.currentStageId);
-      if (!result) return c.json({ error: "this project has no stages yet; add them under Pipeline first" }, 400);
-
-      const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-      const checks = await db(c, ctx).select().from(gateChecks).where(eq(gateChecks.featureId, feature.id));
-      return c.json({ feature: updated, gateChecks: checks });
-    })
-    .post("/:id/reject", async (c) => {
-      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-      if (!feature) return c.json({ error: "not found" }, 404);
-      if (!feature.currentStageId) return c.json({ error: "feature is not in a stage" }, 400);
-      if (feature.status === "done" || feature.status === "cancelled") {
-        return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
-      }
-      const reason = c.req.query("reason")?.slice(0, 500);
-
-      await recordRejection(ctx, feature.id, feature.currentStageId, reason);
-      const result = await moveFeatureBack(ctx, feature.id, "manual", actor(c));
-      if (!result) return c.json({ error: "the card moved while you were looking at it" }, 409);
-
-      const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-      return c.json(updated);
-    })
-    .get("/:id/gate", async (c) => {
-      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-      if (!feature) return c.json({ error: "not found" }, 404);
-      const checks = feature.currentStageId
-        ? await db(c, ctx)
-            .select()
-            .from(gateChecks)
-            .where(and(eq(gateChecks.featureId, feature.id), eq(gateChecks.stageId, feature.currentStageId)))
-        : [];
-      return c.json({ status: feature.status, currentStageId: feature.currentStageId, checks });
-    })
-    /** Forces a gate re-check (the "re-run checks" button). */
-    .post("/:id/recheck", async (c) => {
-      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
-      if (!feature) return c.json({ error: "not found" }, 404);
-      // Refused out loud: the evaluator would quietly skip these.
-      if (feature.status === "done" || feature.status === "cancelled") {
-        return c.json({ error: `feature is ${feature.status}; reopen it first` }, 409);
-      }
-      if (!feature.currentStageId) {
-        return c.json({ error: "feature is not in a stage; there is no gate to check" }, 400);
-      }
-      await evaluateFeatureGate(ctx, feature.id);
-      const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
-      return c.json(updated);
-    })
     /**
      * Publishes the card's branch and pull requests on demand. The server
      * pushes, never the agent: a push credential must not enter a sandbox. A
-     * host driver reads worktrees and a clone driver exports bundles. The
-     * GitHub App installation is tried before a saved token.
+     * host driver reads worktrees and a clone driver exports bundles.
      */
     .post("/:id/publish", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
@@ -1001,7 +860,7 @@ export function featureRoutes(ctx: AppContext) {
         ? await featurePullRequestHistory(db(c, ctx), feature)
         : await featurePullRequestTargets(db(c, ctx), feature);
       if (rows.length === 0) return c.json([]);
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       const states = await readMergeStates(connection, rows);
       // defaultBranch is the resolve route's business and is dropped here.
       return c.json(states.map(({ defaultBranch, ...pr }) => pr));
@@ -1015,7 +874,7 @@ export function featureRoutes(ctx: AppContext) {
       const current = await featurePullRequestTargets(db(c, ctx), feature);
       const rows = [...history, ...current.filter((pr) => !urls.has(pr.url))];
       if (rows.length === 0) return c.json([]);
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       const states = await readPullRequestStates(connection, rows);
       const ended = (state: "merged" | "closed") => states.filter((pr) => pr.state === state).map((pr) => pr.url);
       const merged = ended("merged");
@@ -1039,7 +898,7 @@ export function featureRoutes(ctx: AppContext) {
         ? await featurePullRequestHistory(db(c, ctx), feature)
         : await featurePullRequestTargets(db(c, ctx), feature);
       if (rows.length === 0) return c.json([]);
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       const states = await readCheckStates(connection, rows);
       return c.json(states);
     })
@@ -1050,12 +909,9 @@ export function featureRoutes(ctx: AppContext) {
     .post("/:id/merge", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
       if (!feature) return c.json({ error: "not found" }, 404);
-      if (!(await mayMerge(ctx, c, feature))) {
-        return c.json({ error: "Only the project's owner or a team owner or admin can merge from Bento." }, 403);
-      }
       const rows = await featurePullRequestTargets(db(c, ctx), feature);
       if (rows.length === 0) return c.json({ error: "This card has no open pull request." }, 409);
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       const merge = connection?.mergePullRequest?.bind(connection);
       if (!merge) return c.json({ error: "Connect GitHub to merge from Bento." }, 409);
       const by = actor(c);
@@ -1099,7 +955,7 @@ export function featureRoutes(ctx: AppContext) {
       if (rows.length === 0) {
         return c.json({ error: "this card has no pull request yet; publish it first" }, 409);
       }
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       if (!connection) {
         return c.json({ error: GITHUB_NOT_CONNECTED }, 409);
       }
@@ -1154,7 +1010,7 @@ export function featureRoutes(ctx: AppContext) {
       if (rows.length === 0) {
         return c.json({ error: "this card has no pull request yet; publish it first" }, 409);
       }
-      const connection = await githubConnectionFor(ctx, feature.organizationId, db(c, ctx));
+      const connection = await githubConnectionFor(ctx);
       if (!connection) {
         return c.json({ error: GITHUB_NOT_CONNECTED }, 409);
       }
@@ -1197,7 +1053,6 @@ export function featureRoutes(ctx: AppContext) {
         .where(eq(features.id, c.req.param("id")))
         .returning();
       if (!updated) return c.json({ error: "not found" }, 404);
-      await ctx.boss.send("gate.evaluate", { featureId: updated.id });
       return c.json(updated);
     })
     .get("/:id/history", async (c) => {
@@ -1221,19 +1076,4 @@ export function featureRoutes(ctx: AppContext) {
         .orderBy(asc(featureEvents.at));
       return c.json(rows);
     });
-}
-
-/** Merging writes to a default branch, which GitHub's own rights do not check when Bento's credential does it. */
-async function mayMerge(ctx: AppContext, c: Context, feature: { projectId: string; organizationId: string | null }): Promise<boolean> {
-  if (ctx.env.BENTO_MODE !== "multi") return true;
-  const tx = db(c, ctx);
-  const [project] = await tx.select({ ownerId: projects.ownerId }).from(projects).where(eq(projects.id, feature.projectId)).limit(1);
-  if (project?.ownerId === actor(c)) return true;
-  if (!feature.organizationId) return false;
-  const [membership] = await tx
-    .select({ role: member.role })
-    .from(member)
-    .where(and(eq(member.userId, actor(c)), eq(member.organizationId, feature.organizationId)))
-    .limit(1);
-  return membership?.role === "owner" || membership?.role === "admin";
 }

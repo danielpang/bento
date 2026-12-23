@@ -35,7 +35,7 @@ export function driverForSandbox(drivers: SandboxDrivers, row: { provider: strin
 
 /**
  * The drivers a new sandbox would be made with. `fallbacks` are asked in turn
- * when `driver` throws, and are empty unless the project is on "auto".
+ * when `driver` throws.
  */
 export interface ProvisionDrivers {
   driver: SandboxDriver;
@@ -43,23 +43,10 @@ export interface ProvisionDrivers {
   selection: SandboxSelection;
 }
 
-/** "auto": a Fly sprite, then a Modal sandbox, each only when this process built it. */
-export const AUTO_PROVIDER_ORDER: readonly string[] = ["sprite", "modal"];
-
-export function autoDrivers(drivers: SandboxDrivers): SandboxDriver[] {
-  const found: SandboxDriver[] = [];
-  for (const provider of AUTO_PROVIDER_ORDER) {
-    const driver = drivers.get(provider);
-    if (driver) found.push(driver);
-  }
-  return found;
-}
-
 /**
  * What a stored provider setting means (candidateDrivers), decided only here.
- * Null is the deployment default. "auto" is sprite then Modal, only when the
- * default is itself one of those. Any other name is that driver when built,
- * else the default.
+ * A name is that driver when this process built it. Anything else, "auto"
+ * included, is the default.
  */
 function defaultChoice(drivers: SandboxDrivers): ProvisionDrivers {
   return { driver: drivers.default, fallbacks: [], selection: "default" };
@@ -69,12 +56,6 @@ export function candidateDrivers(drivers: SandboxDrivers, setting: string | null
   const byDefault = defaultChoice(drivers);
   if (!setting) return byDefault;
   if (setting === drivers.default.provider) return { ...byDefault, selection: "project" };
-  if (setting === "auto") {
-    if (!AUTO_PROVIDER_ORDER.includes(drivers.default.provider)) return byDefault;
-    const [first, ...rest] = autoDrivers(drivers);
-    if (!first) return byDefault;
-    return { driver: first, fallbacks: rest, selection: "auto" };
-  }
   const named = drivers.get(setting);
   return named ? { driver: named, fallbacks: [], selection: "project" } : byDefault;
 }
@@ -241,9 +222,6 @@ export function singleDriver(driver: SandboxDriver): SandboxDrivers {
     default: driver,
     get(provider) {
       return provider === driver.provider ? driver : undefined;
-    },
-    selectable() {
-      return driver.provider === "sprite" ? ["sprite"] : [];
     },
   };
 }

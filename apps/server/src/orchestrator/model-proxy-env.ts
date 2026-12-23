@@ -37,14 +37,9 @@ export async function planModelProxy(
 ): Promise<ModelProxyPlan> {
   const none = { keys: [], gatewayBase: null, unreachableBaseUrls: [] };
   if (!modelProxyEnabled(ctx.env) || !adapter.modelProxy) return none;
-  const local = ctx.env.BENTO_MODE !== "multi";
   // A local process agent is the user, on the host, and reads the environment
   // the key came from. A token would protect nothing.
-  if (local && driver.provider === "local-process") return none;
-  // The local process driver writes nothing into the home it shares with the
-  // operator, so a tool wired through a file there would get a token and no
-  // address.
-  if (adapter.modelProxy.homeFile && driver.provider === "local-process") return none;
+  if (driver.provider === "local-process") return none;
   const candidates = adapter.modelProxy.keys.filter((key) => env[key]?.trim() && modelProviderForKey(key)?.proxy);
   const keys: string[] = [];
   const unreachableBaseUrls: ModelProxyPlan["unreachableBaseUrls"] = [];
@@ -52,7 +47,7 @@ export async function planModelProxy(
   for (const key of candidates) {
     const baseUrlKey = modelProviderForKey(key)?.baseUrlKey;
     const saved = baseUrlKey ? env[baseUrlKey]?.trim() : undefined;
-    const keep = saved && (local ? namesThisMachine(saved) : !(await fetchable(saved, policy)));
+    const keep = saved && namesThisMachine(saved);
     if (baseUrlKey && keep) {
       unreachableBaseUrls.push({ key, baseUrlKey });
       continue;
@@ -189,7 +184,7 @@ export async function proxyModelCredentials(
     say: (text: string) => Promise<void>;
   },
 ): Promise<{ env: Record<string, string>; grantToken: string | null }> {
-  const mode = ctx.env.BENTO_MODE === "multi" ? "multi" : "local";
+  const mode = "local" as const;
   const plan = await planModelProxy(ctx, input.adapter, input.driver, input.env);
   for (const entry of plan.unreachableBaseUrls) await input.say(unreachableBaseUrlNote(entry, mode));
   if (plan.keys.length === 0) return { env: input.env, grantToken: null };

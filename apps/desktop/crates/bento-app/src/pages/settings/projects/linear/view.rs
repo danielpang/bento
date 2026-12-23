@@ -4,7 +4,7 @@ use rune_kit::{Checkbox, Kit};
 
 use super::super::super::linear::{Pick, select};
 use super::super::super::{Load, note, panel, state_line, title_row};
-use super::{save, set_auto_start};
+use super::save;
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
@@ -91,7 +91,7 @@ fn inbound(s: &State, project: &Project, st: &LinearStatus, t: &Tokens, k: &Kit,
     let l = &project.linear;
     let disabled = busy || !st.can_manage;
     let team_id = l.linear_import_team_id.as_deref();
-    let (pid, pid2, pid3) = (project.id.clone(), project.id.clone(), project.id.clone());
+    let (pid, pid2) = (project.id.clone(), project.id.clone());
     let team = choice(
         s,
         Choice {
@@ -120,20 +120,11 @@ fn inbound(s: &State, project: &Project, st: &LinearStatus, t: &Tokens, k: &Kit,
         k,
         layer,
     );
-    let on = l.auto_start_pipeline;
     panel("project-linear-inbound", t)
         .child(title_row("Issues from Linear", None, t))
         .child(note("Open issues in the Linear project below become cards here. Until one is chosen, nothing arrives.", t))
         .child(field("project-linear-import-team-field", "Team", "", team, t))
         .child(field("project-linear-import-project-field", "Linear project", "", linear_project, t))
-        .child(
-            Checkbox::new(on)
-                .label("Start the pipeline when an issue arrives from Linear")
-                .disabled(busy)
-                .on_toggle(move |s: &mut State| set_auto_start(s, pid3.clone(), !on))
-                .build(k)
-                .key("project-linear-auto-start"),
-        )
 }
 
 fn outbound(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {

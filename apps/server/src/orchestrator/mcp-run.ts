@@ -31,7 +31,6 @@ export interface PrepareRunMcpInput {
   driver: SandboxDriver;
   adapter: AgentAdapter;
   handle: SandboxHandle;
-  restrictNetwork: boolean;
   /** Absolute container paths mounted read-only, from agentAuthMounts. */
   mountedConfigPaths: string[];
   /**
@@ -73,17 +72,6 @@ export async function prepareRunMcp(
   // which an attached config would overwrite. Nothing is attached and nothing
   // is said.
   if (input.driver.provider === "local-process") return none;
-  // A locked Modal sandbox has the gateway on its allowlist. Any other locked
-  // network is not known to reach it.
-  if (input.restrictNetwork && input.driver.provider !== "modal") {
-    if (await hasServers()) {
-      await input.say(
-        "This organization restricts sandbox network access, so its MCP servers are not attached to this run.",
-      );
-    }
-    return none;
-  }
-
   const gatewayBase = resolveGatewayBase(ctx, input.driver);
   if (!gatewayBase) {
     if (await hasServers()) {

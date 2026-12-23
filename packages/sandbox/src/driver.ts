@@ -3,7 +3,7 @@ import type { AgentBinary } from "./agent-toolchain.js";
 export interface SandboxHandle {
   /** Driver-specific identifier: container id, sprite name, or process tag. */
   externalId: string;
-  provider: "docker" | "sprite" | "local-process" | "modal";
+  provider: "docker" | "local-process";
   workdir: string;
   /** Hibernation image id. Only Modal's destroy deletes it. */
   imageRef?: string;
