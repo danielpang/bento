@@ -15,13 +15,13 @@ Orchestrate your coding agents.
 
 </div>
 
-Bento is a beautiful desktop application to run your coding agents. It works with all the popular coding agents, has themes and personalization, and provides workstreams and swarms to manage parallel agents.
+Bento is a beautiful desktop application for running your coding agents. It works with all the popular coding agents, supports themes and personalization, and provides workstreams and swarms for managing agents in parallel.
 
 - **Workstreams** are for ongoing work. You talk to one coordinator agent. It starts a thread for each piece of work, follows them all, and tells you when one is finished or needs an answer. It remembers your project's goal, files, and decisions from one conversation to the next.
 - **Swarms** are for one large goal. A planner breaks it into a tree of tasks for you to approve, workers build them in parallel on their own branches, and a merge queue brings the branches together into one result.
 - **Sessions** are for when you just want to talk to one agent.
 
-**Make it yours.** Build your own agents from a harness (Claude Code, Codex, opencode, pi, Cursor, and more), a model, and a skill that defines your process. Pick which agent coordinates, which ones write the code, and which one judges the output. Then customize the app the way you like, with animated themes, your own colours, and your own background.
+**Make it yours.** Build your own agents from a harness (Claude Code, Codex, opencode, pi, Cursor, and more), a model, and a skill that defines your process. Pick which agent coordinates, which ones write the code, and which one judges the output. Then customize the app the way you like, with animated themes, your own colors, and your own background.
 
 ## Desktop app
 
