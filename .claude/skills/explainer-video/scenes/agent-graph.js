@@ -1,7 +1,7 @@
 /*
  * "Agent Graph": board mode, told as stages wired together.
  *
- * Three claims, each true to the pipeline (docs/pipeline.md):
+ * Three claims, each true to the pipeline:
  *   repeated prompts  a stage's skill rides along on every run, and a
  *                     stage's agent starts on its own when a card arrives
  *   context window    stages hand off through one committed write-up

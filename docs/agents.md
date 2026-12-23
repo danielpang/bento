@@ -1,6 +1,6 @@
 <h1 align="center">Supported coding agents</h1>
 
-Each stage runs one agent: harness, model, and skill. Tools differ in how you can talk to them while they work, and in what they report.
+An agent is a harness, a model, and a skill. Tools differ in how you can talk to them while they work, and in what they report.
 
 | Tool | Model format | Personal subscription | Steer | Interrupt | Questions | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -15,12 +15,12 @@ Each stage runs one agent: harness, model, and skill. Tools differ in how you ca
 | Poolside (pool) | `poolside/laguna-s-2.1` | No | No: next run (new session) | No | No | No |
 | DeepSeek Harness (dsh, preview) | `deepseek-v4-pro` | No | No: next run (new session) | No | No | No |
 
-- **Personal subscription**: account connections through **Agents → Your personal subscriptions** in local and hosted Bento. Applies to matching models on stage runs you start; see [setup and limits](#personal-account-connections). Other local login-sharing options are described in the per-tool notes.
+- **Personal subscription**: account connections through **Agents → Your personal subscriptions** in local and hosted Bento. Applies to matching models on runs you start; see [setup and limits](#personal-account-connections). Other local login-sharing options are described in the per-tool notes.
 - **Steer**: what happens to a message you send while the agent works. Yes means it reaches the turn already running. Queued means it waits in the same session for the current turn to end. "Next run" means it waits for the run to end and starts a new one, resuming the conversation where the tool can.
 - **Interrupt**: Stop ends only the current turn, and the agent waits for your next message in the same session. Where it is No, Stop ends the run.
 - **Questions**: the agent can ask you a question on the card and wait for your answer.
 - **Cost**: whether the tool reports a price for the run. "Tokens only" means it reports token counts and no price.
-- Interrupt and questions apply to a card's stage runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
+- Interrupt and questions apply to a session's runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
 - Credentials for each tool are set under **Agents** in the web console.
 
 Keys are encrypted and **personal by default**, including keys saved through the web console or `bento setup`. Existing shared keys keep their scope. See [Personal and shared API keys](#personal-and-shared-api-keys).
@@ -31,7 +31,7 @@ Open **Agents → Model provider keys**, select the provider, paste the key, and
 
 Owners and admins can turn on **Shared organization key** before saving. With the toggle off, the field is labeled **Personal API key**. Enabling the toggle shares that credential with the current team. The toggle selects where the next save goes; it does not move an existing key. To change an existing key's scope, save it in the desired scope and remove the old copy. Members can always manage their own keys, but cannot manage shared keys or anyone else's personal keys. Only share credentials licensed for team use; a subscription key intended for one person must remain personal.
 
-Your explicitly started stage runs and stage follow-ups use your personal keys before shared keys. A personal key uses only your own endpoint override for that provider, never an organization endpoint. Save a custom base URL in the same scope as its key. An active personal-key run cannot be steered by teammates. Background stages, judges, conflict resolution, swarms, and remote runners keep their existing shared or machine credential paths; they never borrow the project owner's personal key. GitHub's integration token remains shared.
+Runs you start and your follow-ups use your personal keys before shared keys. A personal key uses only your own endpoint override for that provider, never an organization endpoint. Save a custom base URL in the same scope as its key. An active personal-key run cannot be steered by teammates. Judges, conflict resolution, swarms, and remote runners keep their existing shared or machine credential paths; they never borrow the project owner's personal key. GitHub's integration token remains shared.
 
 Deleting a personal key stops subsequent proxied requests using it. Recreating the key does not revive an old run or switch that run to a shared key; start a new run. Replacing the value of an existing personal key rotates it for subsequent proxy requests. Keys for providers that cannot use the model proxy still reach the agent using their existing integration, so removing those keys from Bento cannot revoke a value already handed to a running agent.
 
@@ -81,26 +81,38 @@ To use a vendor key, pick pi or opencode without the prefix. To bill through Ope
 
 **DeepSeek:** use pi or opencode for streamed runs with `DEEPSEEK_API_KEY` or `openrouter/deepseek/...`. DeepSeek Harness (`dsh`) is preview-only (see below). Warm sandboxes reinstall pi below 0.70.1, opencode below 1.14.24, or dsh when `--version` does not match the pin.
 
-Export/import agents as YAML from **Agents**, **Settings, Config**, or `bento agents export` / `import`. See [pipeline.md](./pipeline.md#the-agents-file).
+Export/import agents as YAML from **Agents**, **Settings, Config**, or `bento agents export` / `import`. The file lists agents by name:
+
+```yaml
+version: 1
+agents:
+  - name: Code Reviewer
+    tool: opencode
+    model: openrouter/openai/gpt-5.6-sol
+    skill: |
+      Review the changes on this branch for bugs and missing tests.
+```
+
+Import matches by name, and leaves agents the file does not mention unchanged.
 
 ## Talking to a working agent
 
 The card composer accepts input during runs. Behavior by tool:
 
-- **pi:** message delivered after the current tool call (steering). Manual stages keep the session open after a turn.
-- **Claude Code:** message queued, and runs as one more turn in the same session after the current one. Manual stages keep the session open.
-- **Codex:** message steers the running turn: Codex cuts the model call in flight and the next one carries the message. Manual stages keep the session open after a turn.
-- **opencode:** message carried by the next model call in the same session. Manual stages keep the session open.
+- **pi:** message delivered after the current tool call (steering). The session stays open after a turn.
+- **Claude Code:** message queued, and runs as one more turn in the same session after the current one. The session stays open.
+- **Codex:** message steers the running turn: Codex cuts the model call in flight and the next one carries the message. The session stays open after a turn.
+- **opencode:** message carried by the next model call in the same session. The session stays open.
 - **Cursor, Antigravity, Muse Code, fx, and Codex and opencode profiles that keep the one-shot command:** message delivered when the current run ends; next run resumes the session.
-- **pool, dsh:** message delivered when the current run ends; next run starts fresh with stage prompt and compacted transcript.
+- **pool, dsh:** message delivered when the current run ends; next run starts fresh with a compacted transcript.
 
 If the session is unavailable (sandbox recreated or CLI session lost), Bento starts a new run with the same instructions and compacted transcript.
 
 **Stop** on a tool without interrupts terminates the run immediately. Pending messages remain queued on the card.
 
-**Stop interrupts, and never ends the run (Claude Code, Codex, opencode and pi):** while the agent is working, Stop ends its current turn, as Escape does in a terminal, and the agent does no more work. It then waits for your next message, which continues the same session; while it waits, Stop has nothing to stop and rests. If nothing is sent within the stage's idle window, the run closes as stopped (not failed, and the card stays where it is). What the agent did before the stop still counts: its cost is recorded, and its commits are published if the stage creates a pull request. The sandbox is kept, and your next message continues the same session in a new run. This applies to a card's stage runs; Stop on a judge or a conflict resolution run ends it. For other tools, Stop ends the run at once: Cursor's headless mode, which Bento runs, takes no input once started, so the next message resumes its chat in a new run.
+**Stop interrupts, and never ends the run (Claude Code, Codex, opencode and pi):** while the agent is working, Stop ends its current turn, as Escape does in a terminal, and the agent does no more work. It then waits for your next message, which continues the same session; while it waits, Stop has nothing to stop and rests. If nothing is sent within the idle window, the run closes as stopped (not failed). What the agent did before the stop still counts: its cost is recorded, and its commits stay on the branch. The sandbox is kept, and your next message continues the same session in a new run. This applies to a session's runs; Stop on a judge or a conflict resolution run ends it. For other tools, Stop ends the run at once: Cursor's headless mode, which Bento runs, takes no input once started, so the next message resumes its chat in a new run.
 
-**Questions (Claude Code, Codex and pi):** in a card's stage run, the agent can ask you a question. It appears above the composer with its options, one question at a time: pick one where the agent asked for one answer, or any number where it allows several, and type your own answer in the free text field when no option fits. Tapping an option of a one answer question moves on to the next question by itself; otherwise use Next. Back, or a question's chip at the top, returns to an earlier answer to change it. With several questions, the last step reviews every answer before you send them. The agent waits for the answers and continues with them. A question goes away once the agent stops waiting for it: an interrupt, the end of its turn, or the end of the run. Runs nobody is watching (swarms, judges, rebases) do not offer the tool, and a question asked there is declined for the agent.
+**Questions (Claude Code, Codex and pi):** in a session, the agent can ask you a question. It appears above the composer with its options, one question at a time: pick one where the agent asked for one answer, or any number where it allows several, and type your own answer in the free text field when no option fits. Tapping an option of a one answer question moves on to the next question by itself; otherwise use Next. Back, or a question's chip at the top, returns to an earlier answer to change it. With several questions, the last step reviews every answer before you send them. The agent waits for the answers and continues with them. A question goes away once the agent stops waiting for it: an interrupt, the end of its turn, or the end of the run. Runs nobody is watching (swarms, judges, rebases) do not offer the tool, and a question asked there is declined for the agent.
 
 - **Claude Code** asks with its own AskUserQuestion tool, single or multiple choice.
 - **Codex** asks with its `request_user_input` tool. Its questions are always single choice, with your own words as the alternative. Outside Plan mode the tool is one of Codex's features under development, which Bento turns on for these runs only.
@@ -267,9 +279,9 @@ Runs on opencode with an `opencode-go/` model then spend your Go plan's limits. 
 
 ### Start a run
 
-Choose a matching agent and model, then explicitly start a card's stage run or send a follow-up message. A connected subscription takes priority for matching models, so you do not need a separate provider API key for those runs. In Codex, a provider-prefixed model such as `openai/gpt-5-mini` selects OpenRouter, not your ChatGPT subscription.
+Choose a matching agent and model, then start a session or send a follow-up message. A connected subscription takes priority for matching models, so you do not need a separate provider API key for those runs. In Codex, a provider-prefixed model such as `openai/gpt-5-mini` selects OpenRouter, not your ChatGPT subscription.
 
-Custom provider endpoints keep using their API keys. Background stages, judges, conflict resolution, swarms, and remote runners keep their existing credentials. They do not borrow your subscription or the project owner's login.
+Custom provider endpoints keep using their API keys. Judges, conflict resolution, swarms, and remote runners keep their existing credentials. They do not borrow your subscription or the project owner's login.
 
 Your connection belongs to you, even inside a team. Other members, including owners and admins, cannot list, change, or use it. They cannot steer, answer questions on, or change your card while your personal subscription run is active. Follow-ups from different people are handled in separate runs.
 
