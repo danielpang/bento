@@ -47,7 +47,7 @@ An agent's model calls go through Bento, so a run left going in its container wh
 
 New model API keys are personal by default. Only owners and admins can enable **Shared organization key** before saving; otherwise the field is labeled **Personal API key**. Existing shared keys retain their scope. Personal keys are encrypted and isolated by user, including from organization owners and admins. Custom provider definitions remain managed by owners and admins, while each member can save their own key.
 
-Explicitly started server stage runs and stage follow-ups use the initiating user's personal keys before shared keys. A personal key never uses an organization's endpoint override. Teammates cannot steer a run using someone else's personal key. Background stages, judges, conflict resolution, swarms, and remote runners retain their shared or machine credential paths. GitHub integration tokens remain shared.
+Runs a person starts on the server, and their follow-ups, use the initiating user's personal keys before shared keys. A personal key never uses an organization's endpoint override. Teammates cannot steer a run using someone else's personal key. Judges, conflict resolution, swarms, and remote runners retain their shared or machine credential paths. GitHub integration tokens remain shared.
 
 The proxy rechecks the user's organization membership and the pinned personal key on each request. Removing the key or losing membership blocks subsequent requests, without falling back to a shared key. Recreating a deleted key does not revive an old run; start a new run. Replacing the value of an existing key rotates it for subsequent proxy requests. Removing a key cannot revoke a raw value already handed to an agent through an integration outside proxy coverage.
 

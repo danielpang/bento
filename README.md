@@ -68,7 +68,7 @@ An agent is a harness, a model, and a **skill**. The skill is its standing instr
 
 |                                            |                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------- |
-| [Bento Quick Overview](./docs/concepts.md) | Cards, sandboxes, worktrees, spend, tenancy                               |
+| [Bento Quick Overview](./docs/concepts.md) | Sessions, sandboxes, worktrees, spend, tenancy                               |
 | [Coding agents](./docs/agents.md)          | What each tool can do, how each authenticates, talking to a working agent |
 | [Security](./docs/security.md)             | Proxy tokens, the MCP gateway, git access, network access                 |
 | [Pull requests](./docs/pull-requests.md)   | Publishing, what stays out of the diff, connecting GitHub                 |
