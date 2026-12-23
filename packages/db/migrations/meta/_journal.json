@@ -673,6 +673,13 @@
       "when": 1795200000000,
       "tag": "0095_run_thread_tools_version",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1795300000000,
+      "tag": "0096_feature_follow_up_branch",
+      "breakpoints": true
     }
   ]
 }

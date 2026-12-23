@@ -89,6 +89,7 @@ import {
 import { publishableRepositories } from "./publishable.js";
 import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
+import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { recoverAncestryPublishFailures } from "./rebase-run.js";
 import { runRepositorySetup } from "./repo-setup.js";
 import { captureRunArtifacts, type CaptureArgs } from "./capture-artifacts.js";
@@ -376,30 +377,27 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   let readyPhases: SandboxReadyPhases = {};
   let sandboxOrigin: SandboxOrigin = "new";
   const publisher = await githubConnectionFor(ctx, subject.organizationId);
+  // Work a run cut off by a crash or a cancel left on the follow-up branch.
+  await settleFollowUpBranch(ctx, { driver, runId, subject, repoRows });
   /**
-   * A card whose pull request merged gets a new branch off the base. Work
-   * runs only: a judge or rebase is not new work, and a swarm's branches
-   * belong to the merge queue.
+   * A card whose pull request merged runs on the current base. Work runs
+   * only: a judge or rebase is not new work, and a swarm's branches belong
+   * to the merge queue.
    */
   const rotation =
     subject.kind === "pipeline" && subject.run.role === "stage"
-      ? await branchForRun(ctx.db, publisher, { featureId: subject.feature.id, branch: subject.branch })
+      ? await branchForRun(ctx.db, publisher, {
+          featureId: subject.feature.id,
+          branch: cardBranch(subject.feature),
+          followUpBranch: subject.feature.followUpBranch,
+        })
       : { branch: subject.branch, replaced: [] as Awaited<ReturnType<typeof branchForRun>>["replaced"] };
   const { branch, replaced } = rotation;
-  if (replaced.length > 0) {
-    const numbers = replaced.map((pr) => `#${pr.number}`);
-    const landed =
-      numbers.length === 1
-        ? `Pull request ${numbers[0]} merged`
-        : `Pull requests ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} merged`;
-    await saySystem(
-      `${landed}, so this card continues on a new branch, ${branch}, started from the base branch. The next publish opens a new pull request.`,
-    );
-    // The new branch starts at origin/<base>. Host drivers share a checkout,
-    // so fetch it first.
-    if (driver.workspace === "host") {
-      await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
-    }
+  if (subject.kind === "pipeline" && replaced.length > 0) subject.feature = { ...subject.feature, followUpBranch: branch };
+  // The follow-up branch starts at origin/<base>. Host drivers share a
+  // checkout, so fetch it first.
+  if (replaced.length > 0 && driver.workspace === "host") {
+    await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
   }
   const restrictNetwork = await organizationRestrictsNetwork(ctx, subject.organizationId);
   try {
@@ -844,7 +842,10 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     const conversation = withTurnCapture(
       await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0),
       runId,
-      () => captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows)),
+      async () => {
+        await settleFollowUpBranch(ctx, { driver, handle, runId, subject, repoRows });
+        await captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows));
+      },
     );
     const liveHold = attachLiveConversation({
       runId,
@@ -1212,6 +1213,7 @@ function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversati
 async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Promise<void> {
   const { driver, runId, subject, repoRows, prepared, handle, branch, publisher, argv, result, emitBoard } = settlement;
   await settleTurnCaptures(runId);
+  await settleFollowUpBranch(ctx, { driver, handle, runId, subject, repoRows });
   const { profile } = subject;
   const runRole = subject.run.role;
   const saySystem = (text: string) =>
@@ -1693,6 +1695,37 @@ function artifactCapture(
     say: (text) => appendRunEvent(ctx, runId, { type: "message", role: "system", text }),
     sayKept: (text, artifacts) => appendRunEvent(ctx, runId, { type: "message", role: "system", text, artifacts }),
   };
+}
+
+/** Moves the card onto its follow-up branch if this run changed something there, and says so. */
+async function settleFollowUpBranch(
+  ctx: AppContext,
+  run: {
+    driver: SandboxDriver;
+    handle?: SandboxHandle;
+    runId: string;
+    subject: RunSubject;
+    repoRows: { name: string; defaultBranch: string }[];
+  },
+): Promise<void> {
+  const { subject } = run;
+  if (subject.kind !== "pipeline") return;
+  if (!subject.feature.followUpBranch) return;
+  const { driver, handle, repoRows } = run;
+  try {
+    const taken = await takeFollowUpBranch(ctx, ctx.db, { featureId: subject.feature.id, driver, handle, repositories: repoRows });
+    // Read back, because the agent's own open_pull_request may have moved the card already.
+    const [now] = await ctx.db
+      .select({ branchName: features.branchName, followUpBranch: features.followUpBranch, prNumber: features.prNumber })
+      .from(features)
+      .where(eq(features.id, subject.feature.id));
+    if (now) subject.feature = { ...subject.feature, ...now };
+    if (taken) await appendRunEvent(ctx, run.runId, { type: "message", role: "system", text: taken.note });
+  } catch (err) {
+    // The branch still waits, so the next turn or run asks again.
+    console.warn(`could not move card ${subject.feature.id} onto its follow-up branch:`, err);
+    ctx.analytics?.captureException(err, null, null, { run_id: run.runId, source: "follow_up_branch" });
+  }
 }
 
 /** The capture each finished turn started, so the run's own capture waits for it. */
@@ -3519,7 +3552,10 @@ async function resumeInterruptedRun(
     const conversation = withTurnCapture(
       await liveConversationFor(ctx, subject, driver),
       run.id,
-      () => captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows)),
+      async () => {
+        await settleFollowUpBranch(ctx, { driver, handle, runId: run.id, subject, repoRows });
+        await captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows));
+      },
     );
     liveSession = attachLiveConversation({
       runId: run.id,

@@ -4,7 +4,7 @@ import type { AppContext } from "../context.js";
 import { featurePullRequestTargets } from "../feature-prs.js";
 import { childCardsFor, childCount, MAX_CHILDREN_PER_CARD, parentRefusal } from "../feature-tree.js";
 import { githubConnectionFor } from "../github.js";
-import { cardBranch } from "../orchestrator/branch-rotation.js";
+import { cardBranch, workBranch } from "../orchestrator/branch-rotation.js";
 import { queueLinearIssueCreate } from "../orchestrator/linear-sync.js";
 import { applyPendingPullRequestUpdates } from "../orchestrator/pull-request-updates.js";
 import type { ResolvedGrant } from "./grants.js";
@@ -297,14 +297,16 @@ async function applyNow(
   feature: typeof features.$inferSelect,
   what: string,
   rowIds: string[],
+  branch: string,
 ): Promise<string> {
   const publisher = await githubConnectionFor(ctx, feature.organizationId);
-  const targets = publisher ? await featurePullRequestTargets(ctx.db, feature) : [];
+  // Only the card's own branch has pull requests; a follow-up branch gets its first at its publish.
+  const targets = publisher && branch === cardBranch(feature) ? await featurePullRequestTargets(ctx.db, feature) : [];
   const applied =
     publisher && targets.length > 0
       ? await applyPendingPullRequestUpdates(ctx.db, publisher, {
           featureId: feature.id,
-          branch: cardBranch(feature),
+          branch,
           targets: targets.map((t) => ({ name: t.name, repoUrl: t.repoUrl, prNumber: t.number, url: t.url })),
         })
       : null;
@@ -347,7 +349,7 @@ async function setPullRequest(ctx: AppContext, grant: ResolvedGrant, args: Recor
   if (!feature) return say("The card this run belongs to no longer exists, so nothing was set.", true);
   const repos = await resolveRepositories(ctx, feature.projectId, args.repository);
   if (!repos.ok) return say(`Nothing was set: ${repos.reason}.`, true);
-  const branch = cardBranch(feature);
+  const branch = workBranch(feature);
 
   // A second call before the first is applied amends it: parts given again
   // replace, parts left out stay.
@@ -395,7 +397,7 @@ async function setPullRequest(ctx: AppContext, grant: ResolvedGrant, args: Recor
   }
 
   const what = title && body ? "the pull request title and description" : title ? "the pull request title" : "the pull request description";
-  return say(await applyNow(ctx, feature, what, rowIds));
+  return say(await applyNow(ctx, feature, what, rowIds, branch));
 }
 
 async function addPullRequestComment(ctx: AppContext, grant: ResolvedGrant, args: Record<string, unknown>) {
@@ -426,5 +428,5 @@ async function addPullRequestComment(ctx: AppContext, grant: ResolvedGrant, args
     )
     .returning({ id: pullRequestUpdates.id });
 
-  return say(await applyNow(ctx, feature, "the comment", rows.map((r) => r.id)));
+  return say(await applyNow(ctx, feature, "the comment", rows.map((r) => r.id), branch));
 }
