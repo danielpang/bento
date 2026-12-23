@@ -32,7 +32,7 @@ A repository can carry two commands:
 
 A setup command that exits with an error fails the run before the agent starts, and its output appears in the transcript.
 
-A sandbox is a Docker container (the default) or, with the local process driver, a process on your machine with no isolation.
+A sandbox is a process on your machine with no isolation (the desktop app's default) or a Docker container (the default for `bento serve`). Choose in the app's settings.
 
 ## Spend
 
