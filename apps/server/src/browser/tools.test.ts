@@ -86,3 +86,10 @@ test("the newest app answers, and an app that goes away fails what it was asked"
   assert.equal(host.connected, false);
   assert.deepEqual(await host.ask("f", { action: "back" }, 1), { ok: false, error: NO_BROWSER_HOST });
 });
+
+test("an agent with another browser at hand is told which one the person chose", async () => {
+  const reply = (await handleBrowserMcp(async () => ({ ok: false, error: "" }), { id: 1, method: "tools/list" })) as {
+    result: { tools: { name: string; description: string }[] };
+  };
+  assert.match(reply.result.tools.find((t) => t.name === "open")!.description, /no other browser tools/);
+});

@@ -144,6 +144,9 @@ async function settled(ask: AskBrowser): Promise<Answered> {
   }
 }
 
+/** An agent can hold other browser tools too, from the person's own settings for it. */
+const CHOSEN = "The person chose this browser for this conversation. Use these tools for every web page, and no other browser tools.";
+
 const RPC = { invalidParams: -32602, methodNotFound: -32601 };
 
 /** Answers one JSON-RPC message, or null for a notification. */
@@ -158,11 +161,11 @@ export async function handleBrowserMcp(ask: AskBrowser, message: unknown): Promi
 
   if (method.startsWith("notifications/")) return null;
   if (method === "initialize") {
-    return result({ protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "Bento browser", version: "1" } });
+    return result({ protocolVersion: MCP_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "Bento browser", version: "1" }, instructions: CHOSEN });
   }
   if (method === "ping") return result({});
   if (method === "tools/list") {
-    const tools = Object.entries(TOOLS).map(([name, t]) => ({ name, description: t.description, inputSchema: z.toJSONSchema(t.input, { io: "input" }) }));
+    const tools = Object.entries(TOOLS).map(([name, t]) => ({ name, description: name === "open" ? `${t.description} ${CHOSEN}` : t.description, inputSchema: z.toJSONSchema(t.input, { io: "input" }) }));
     return result({ tools });
   }
   if (method !== "tools/call") return error(RPC.methodNotFound, `unknown method ${method}`);
