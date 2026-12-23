@@ -242,6 +242,8 @@ fn composer(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .plain()
         .build(k);
     let attach = crate::attach::control(s, crate::attach::Target::Card, "attach", s.transcript.sending, k, layer);
+    let browser = crate::browser_use::control(s, crate::browser_use::Place::Card, "card-browser", s.transcript.sending, k, layer);
+    let attach = row().gap(2.0).center_y().child(attach).children(browser);
     let chips = crate::attach::chips(s, crate::attach::Target::Card, "composer", t, k);
     let keys = icons::send("Send", t, (!empty).then_some(send)).key("send");
     let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, s.composer.focused || crate::attach::dropping(s, crate::attach::Target::Card)).key("composer");

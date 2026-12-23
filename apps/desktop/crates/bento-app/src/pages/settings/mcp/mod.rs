@@ -271,9 +271,7 @@ fn open_sign_in(s: &mut State, tx: &mut Tx, url: &str) {
         s.toast("This sign in address is not a secure web address, so it was not opened.");
         return;
     }
-    if let Err(e) = tx.open_url(url) {
-        s.toast(e.to_string());
-    }
+    crate::browser::open_outside(s, tx, url);
 }
 
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -649,9 +647,7 @@ fn catalog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                     .role("link")
                     .focusable(true)
                     .on_press(|s: &mut State, tx: &mut Tx| {
-                        if let Err(e) = tx.open_url(REGISTRY) {
-                            s.toast(e.to_string());
-                        }
+                        crate::browser::open_link(s, tx, REGISTRY);
                     })
                     .key("mcp-registry"),
             )

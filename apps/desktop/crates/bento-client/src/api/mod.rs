@@ -6,6 +6,7 @@ pub mod account;
 pub mod agents;
 pub mod analytics;
 pub mod artifacts;
+pub mod browser;
 pub mod card;
 pub mod config;
 pub mod feedback;

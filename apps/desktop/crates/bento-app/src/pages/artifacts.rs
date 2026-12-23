@@ -642,9 +642,7 @@ fn file_row(s: &State, card: &ProjectArtifactCard, a: &RunArtifact, t: &Tokens) 
 
 pub(crate) fn open_in_browser(url: String) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(e.to_string());
-        }
+        crate::browser::open_link(s, tx, &url);
     }
 }
 

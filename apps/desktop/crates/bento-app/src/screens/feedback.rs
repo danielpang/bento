@@ -237,9 +237,7 @@ fn done(sent: &FeedbackSent, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     };
     let filed = matches!(sent, FeedbackSent::Filed { .. });
     let open = move |s: &mut State, tx: &mut Tx| {
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(format!("Could not open GitHub: {e}"));
-        }
+        crate::browser::open_link(s, tx, &url);
         if !filed {
             s.feedback = None;
         }

@@ -32,7 +32,10 @@ const TOOLS: Record<string, Tool> = {
   open: tool({
     description: "Opens a web address in the browser panel the person sees beside this conversation. localhost works.",
     input: z.object({ url: webAddress }),
-    run: async (ask, { url }) => ({ text: `Opened.\n${where(await asked(ask, { action: "open", url }))}` }),
+    run: async (ask, { url }) => {
+      await asked(ask, { action: "open", url });
+      return { text: `Opened.\n${where(await settled(ask))}` };
+    },
   }),
   read: tool({
     description: "Reads the page as text. Links, buttons and fields are numbered, and the other tools take those numbers.",

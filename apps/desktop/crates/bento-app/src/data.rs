@@ -42,6 +42,8 @@ pub enum Msg {
     Media(crate::media::Msg),
     UsageSummary { until: i64, result: Result<bento_client::UsageSummary, String> },
     Backdrop(crate::backdrop::Msg),
+    BrowserUse(crate::browser_use::Msg),
+    Browser(crate::browser::Msg),
     Restarted(u64),
 }
 
@@ -57,6 +59,7 @@ impl Msg {
                 | Msg::Onboarding(_)
                 | Msg::Media(_)
                 | Msg::Backdrop(_)
+                | Msg::Browser(_)
                 | Msg::Restarted(_)
                 | Msg::UsageSummary { .. }
         )
@@ -78,6 +81,18 @@ impl From<crate::media::Msg> for Msg {
 impl From<crate::backdrop::Msg> for Msg {
     fn from(m: crate::backdrop::Msg) -> Msg {
         Msg::Backdrop(m)
+    }
+}
+
+impl From<crate::browser::Msg> for Msg {
+    fn from(m: crate::browser::Msg) -> Msg {
+        Msg::Browser(m)
+    }
+}
+
+impl From<crate::browser_use::Msg> for Msg {
+    fn from(m: crate::browser_use::Msg) -> Msg {
+        Msg::BrowserUse(m)
     }
 }
 
@@ -368,6 +383,7 @@ fn connected(s: &mut State, url: &str) {
         Ok(c) => {
             s.conn.client = Some(c);
             load_projects(s);
+            crate::browser::start(s);
             // The models every model picker lists; Settings, Agents reads the same list again.
             s.conn.spawn(|c| crate::pages::settings::Msg::Catalog(c.model_catalog().map_err(err)));
             // Each harness's own list belongs to the server that asked its
@@ -434,6 +450,8 @@ pub fn refetch_board(s: &mut State) {
 
 pub fn select_card(s: &mut State, id: &str) {
     s.selected = Some(id.to_owned());
+    // The card's drawer and the browser share one place.
+    s.browser.pane.set_open(false);
     if s.transcript.feature != id {
         s.transcript = Transcript { feature: id.to_owned(), loading: true, ..Transcript::default() };
         s.conn.here().run_stream = None;
@@ -765,6 +783,8 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
         Msg::UsageSummary { until, result } => crate::telemetry::summarized(until, result),
+        Msg::Browser(m) => crate::browser::apply(s, m),
+        Msg::BrowserUse(m) => crate::browser_use::apply(s, m),
         Msg::Backdrop(m) => crate::backdrop::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),

@@ -97,9 +97,7 @@ pub fn offer(d: &SwarmDetail) -> Option<Offer> {
 
 fn open(url: String) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(e.to_string());
-        }
+        crate::browser::open_link(s, tx, &url);
     }
 }
 

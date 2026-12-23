@@ -15,6 +15,7 @@ pub const CLOSE_WINDOW: &str = "mod+shift+w";
 pub const NEW_CARD_ON_BOARD: &str = "n";
 pub const SETTINGS: &str = "mod+comma";
 pub const INSPECTOR: &str = "mod+alt+i";
+pub const BROWSER: &str = "mod+alt+b";
 /// rune-kit's sidebar toggle (`shell::is_sidebar_toggle`), which also takes ⇧⌘B.
 pub const SIDEBAR: &str = "cmd+ctrl+s";
 
@@ -57,6 +58,9 @@ pub fn groups() -> Vec<Group> {
         bind(&[SIDEBAR, "mod+shift+b"], "Show or hide the sidebar"),
         bind(&[INSPECTOR], "Show or hide the inspector"),
     ];
+    if cfg!(target_os = "macos") {
+        general.push(bind(&[BROWSER], "Open or close the browser"));
+    }
     for (n, (_, name)) in PAGES.iter().enumerate() {
         general.push(Binding { keys: vec![page(n)], action: format!("Go to {name}") });
     }

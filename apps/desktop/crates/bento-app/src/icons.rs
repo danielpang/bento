@@ -41,6 +41,9 @@ glyph!(SEARCH, "bento-search", r#"<circle cx="7" cy="7" r="4" stroke="currentCol
 
 glyph!(ATTACH, "bento-attach", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="8" r="6"/><path d="M8 5.2V10.8M5.2 8H10.8"/></g>"#);
 
+glyph!(GLOBE, "bento-globe", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"><circle cx="8" cy="8" r="6"/><path d="M2.2 8H13.8M8 2C10 4 10.6 6 10.6 8C10.6 10 10 12 8 14C6 12 5.4 10 5.4 8C5.4 6 6 4 8 2Z"/></g>"#);
+glyph!(POINTER, "bento-pointer", r#"<path d="M3.2 3.2L13.2 6.9L8.9 8.9L6.9 13.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" fill="none"/>"#);
+glyph!(FORWARD, "bento-forward", r#"<path d="M3 8H12.5M8.5 4L12.5 8L8.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(IMAGE, "bento-image", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.6"/><circle cx="5.75" cy="6.25" r="1.1"/><path d="M2.6 12.6L7.4 8.2C7.9 7.8 8.6 7.8 9.1 8.2L13.6 12.2"/></g>"#);
 glyph!(AUDIO, "bento-audio", r#"<path d="M2.5 7V9M5 5V11M7.5 3V13M10 5.5V10.5M12.5 7V9M14.5 7.75V8.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/>"#);
 glyph!(PDF, "bento-pdf", r#"<g stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M9.5 1.75H4.5C3.8 1.75 3.25 2.3 3.25 3V13C3.25 13.7 3.8 14.25 4.5 14.25H11.5C12.2 14.25 12.75 13.7 12.75 13V5Z"/><path d="M9.5 1.75V5H12.75"/><path d="M5.75 8.5H10.25M5.75 11H8.75"/></g>"#);

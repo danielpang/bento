@@ -16,7 +16,7 @@ async function call(name: string, args: object, answer: (command: BrowserCommand
 }
 
 test("an address is opened as a person would type it, and only on the web", async () => {
-  const opened = async (url: string) => (await call("open", { url }, () => page)).seen;
+  const opened = async (url: string) => (await call("open", { url }, () => page)).seen.slice(0, 1);
   assert.deepEqual(await opened("example.com/x"), [{ action: "open", url: "https://example.com/x" }]);
   assert.deepEqual(await opened("localhost:3000"), [{ action: "open", url: "http://localhost:3000" }]);
   assert.deepEqual(await opened("http://a.test"), [{ action: "open", url: "http://a.test" }]);

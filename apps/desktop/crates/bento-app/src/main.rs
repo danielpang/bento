@@ -9,6 +9,8 @@ mod agent_marks;
 mod attach;
 mod clock;
 mod backdrop;
+mod browser;
+mod browser_use;
 mod fixtures;
 mod icons;
 mod instance;
@@ -147,8 +149,9 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         let paged = pages::poll(s, t, tx);
         let carded = screens::card::poll(s, t, tx);
         let suggested = suggestions::poll(s, t, tx);
+        let browsed = browser::poll(s, tx);
         waiting = waiting.max(pages::project::waiting_on_person(s));
-        windows |= aged || uncopied || paged || carded || suggested;
+        windows |= aged || uncopied || paged || carded || suggested || browsed;
     });
     let updated = poll_updates(s, t, tx);
     let onboarded = screens::onboarding::poll(s);
@@ -446,6 +449,8 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
     for &(title, keys, action) in CREATE_ACTIONS {
         items.push(MenuItem::new(title, action).menu("File").key_equivalent(chord(keys)));
     }
+    // From the menu, because a page that has the keyboard keeps every other key.
+    items.push(MenuItem::new("Browser", |s: &mut State, _: &mut Tx| if s.phase == state::Phase::Ready { browser::toggle(s) }).menu("View").key_equivalent(chord(shortcuts::BROWSER)));
     items.push(MenuItem::new("Send Feedback…", send_feedback).menu("Help"));
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
         items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));
@@ -495,6 +500,7 @@ fn main() {
             .iter()
             .copied()
             .chain(pages::scenes())
+            .chain(browser::SCENES.iter().copied())
             .chain(screens::card::SCENES.iter().copied())
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())

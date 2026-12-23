@@ -521,9 +521,7 @@ fn pull_row(pr: &ProjectPull, p: &super::PageState, now: i64, t: &Tokens, k: &Ki
         icons::button(&icons::OPEN, "Open on GitHub")
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Err(e) = tx.open_url(&url) {
-                    s.toast(e.to_string());
-                }
+                crate::browser::open_link(s, tx, &url);
             })
             .build(k)
             .key(format!("pull-open-{}", pr.id)),
