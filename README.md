@@ -55,13 +55,13 @@ Open **Workstreams** and describe what you want done. A coordinator agent splits
 
 For one agent on one task, start a session in **Sessions** instead.
 
-### 4. Shape your agents
+### 4. Run a swarm for a larger goal
+
+Open **Swarms** and describe the goal. A planner writes a tree of tasks and waits for you to approve it, then workers take the tasks in parallel. See [docs/swarms.md](./docs/swarms.md).
+
+### 5. Shape your agents
 
 An agent is a harness, a model, and a **skill**. The skill is its standing instructions, sent every time the agent starts. Edit agents in **Settings → Agents**. The defaults are short on purpose so that you can start immediately, but over time you will want to tune the skills for your own process.
-
-### 5. Move features through a pipeline
-
-The **Board** takes a card through the stages you define. A new project starts with engineering requirements, implementation, and code review, each with an agent. Every stage waits for your approval until you set it to advance automatically. Edit the stages in **Settings → Projects**. See [docs/pipeline.md](./docs/pipeline.md) for gates, judge agents, and the pipeline file, and [docs/pull-requests.md](./docs/pull-requests.md) for how a stage opens a pull request.
 
 ## Going deeper
 
@@ -69,7 +69,6 @@ The **Board** takes a card through the stages you define. A new project starts w
 |                                            |                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------- |
 | [Bento Quick Overview](./docs/concepts.md) | Cards, sandboxes, worktrees, spend, tenancy                               |
-| [Pipelines](./docs/pipeline.md)            | Stages, gates, judge agents, the pipeline file, repository commands       |
 | [Coding agents](./docs/agents.md)          | What each tool can do, how each authenticates, talking to a working agent |
 | [Security](./docs/security.md)             | Proxy tokens, the MCP gateway, git access, network access                 |
 | [Pull requests](./docs/pull-requests.md)   | Publishing, what stays out of the diff, connecting GitHub                 |
