@@ -192,7 +192,7 @@ pub fn loaded(s: &mut State, detail: FeatureDetail, conversation: &Conversation)
     r.pages = conversation
         .blocks
         .iter()
-        .map(|b| match old.iter().find(|p| p.run == b.run_id && p.paged) {
+        .map(|b| match old.iter().find(|p| p.run == b.run_id && (p.paged || p.loading)) {
             Some(kept) => kept.clone(),
             None => RunPage {
                 older_todos: b.older_todos.clone(),

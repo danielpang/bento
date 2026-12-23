@@ -554,7 +554,7 @@ pub fn drain(s: &mut State) -> bool {
     changed
 }
 
-fn apply(s: &mut State, m: Msg) {
+pub(crate) fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Sidecar(generation, _) if generation != s.conn.sidecar_gen => {}
         Msg::Sidecar(_, e) => match e {
@@ -679,7 +679,7 @@ fn apply(s: &mut State, m: Msg) {
             let t = &mut s.transcript;
             match update {
                 RunUpdate::Event { event, recorded_at, .. } => {
-                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
+                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. } | AgentEvent::Result { .. }) {
                         t.draft.clear();
                     }
                     if let Some(live) = t.live.as_mut() {
@@ -690,13 +690,7 @@ fn apply(s: &mut State, m: Msg) {
                         crate::screens::drawer::refresh(s);
                     }
                 }
-                RunUpdate::Delta(d) if d.channel == "text" => {
-                    let offset = d.offset as usize;
-                    if offset <= t.draft.len() && t.draft.is_char_boundary(offset) {
-                        t.draft.truncate(offset);
-                        t.draft.push_str(&d.text);
-                    }
-                }
+                RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut t.draft, d.offset, &d.text),
                 RunUpdate::Done { .. } => {
                     s.conn.here().run_stream = None;
                     load_detail(s);
@@ -723,7 +717,13 @@ fn apply(s: &mut State, m: Msg) {
                 }
             }
         },
-        Msg::Sent { feature, .. } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {}
+        Msg::Sent { feature, text, result } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {
+            // The composer is the desk's, not the card's: what one card took must not wait in it for the next.
+            if result.is_ok() && s.composer.text.trim() == text {
+                s.composer.clear();
+                crate::attach::clear(s, crate::attach::Target::Card);
+            }
+        }
         Msg::Sent { text, result, .. } => {
             s.transcript.sending = false;
             match result {
