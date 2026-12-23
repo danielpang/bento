@@ -751,7 +751,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       : { loginEnv: authEnv };
   if (browsing.refused && !(await saidEarlier(ctx, runId, run, browsing.refused))) await saySystem(browsing.refused);
 
-  const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadTools: knowsThreadTools } = await buildRunCommand(ctx, {
+  const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadToolsVersion } = await buildRunCommand(ctx, {
     driver,
     subject,
     adapter,
@@ -943,7 +943,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const [stillOurs] = await ctx.db
     .update(agentRuns)
     // live_session is recorded for a reattach (see liveSessionFor).
-    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null, threadTools: knowsThreadTools })
+    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null, threadTools: threadToolsVersion > 0, threadToolsVersion })
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "starting")))
     .returning({ id: agentRuns.id });
   if (!stillOurs) {
@@ -1785,7 +1785,7 @@ async function buildRunCommand(
   toolEnv: Record<string, string>;
   files: McpFile[];
   /** The agent was handed a thread's project commands, now or earlier in its session. */
-  threadTools: boolean;
+  threadToolsVersion: number;
 }> {
   const { driver, subject, adapter, prepared, handle } = input;
   const { run, profile, repoRows } = subject;
@@ -1852,10 +1852,12 @@ async function buildRunCommand(
     inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
       ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id, !coordinator)
       : "";
+  const workstreamThread = subject.kind === "pipeline" && Boolean(subject.feature.projectSessionId);
   const sessionTools =
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
-      ? threadTools(workspacePullRequestFile(handle.workdir), Boolean(subject.feature.projectSessionId))
+      ? threadTools(workspacePullRequestFile(handle.workdir), workstreamThread)
       : null;
+  const toolsVersion = sessionTools ? (workstreamThread ? WORKSTREAM_THREAD_TOOLS_VERSION : 1) : 0;
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
@@ -1864,9 +1866,10 @@ async function buildRunCommand(
         ? PUBLISHING_BY_COMMAND_REMINDER
         : PUBLISHING_REMINDER
       : "";
-  // A resumed session is told its commands once, unless the run it resumes already knew them.
   const toolsReminder =
-    sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && !(await sessionKnewThreadTools(ctx.db, run)) ? sessionTools : "";
+    sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && (await sessionThreadToolsVersion(ctx.db, run)) < toolsVersion
+      ? sessionTools
+      : "";
   const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, toolsReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
@@ -1905,20 +1908,22 @@ async function buildRunCommand(
     workdir,
     toolEnv: adapter.env?.(commandInput) ?? {},
     files: adapter.files?.(commandInput) ?? [],
-    threadTools: sessionTools !== null && input.sendInitialPrompt,
+    threadToolsVersion: input.sendInitialPrompt ? toolsVersion : 0,
   };
 }
 
-/** Whether the run whose CLI session this one resumes had a thread's commands. */
-async function sessionKnewThreadTools(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<boolean> {
-  if (!run.featureId || !run.cliSessionId) return false;
+// Version 1 predates the Workstream checklist command.
+const WORKSTREAM_THREAD_TOOLS_VERSION = 2;
+
+async function sessionThreadToolsVersion(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<number> {
+  if (!run.featureId || !run.cliSessionId) return 0;
   const [previous] = await db
-    .select({ threadTools: agentRuns.threadTools })
+    .select({ threadTools: agentRuns.threadTools, version: agentRuns.threadToolsVersion })
     .from(agentRuns)
     .where(and(eq(agentRuns.featureId, run.featureId), eq(agentRuns.cliSessionId, run.cliSessionId), ne(agentRuns.id, run.id)))
     .orderBy(desc(agentRuns.queuedAt))
     .limit(1);
-  return previous?.threadTools ?? false;
+  return previous?.threadTools ? previous.version || 1 : 0;
 }
 
 /**

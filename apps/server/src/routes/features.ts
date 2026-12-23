@@ -7,7 +7,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { attachToMessage, messageAttachments } from "../message-attachments.js";
 import { z } from "zod";
-import { continuedRunIds, parentDeleteRefusal, withoutBootSteps } from "@bento/core";
+import { continuedRunIds, parentDeleteRefusal, withoutBootSteps, type AgentEvent } from "@bento/core";
 import {
   agentProfiles,
   agentRuns,
@@ -564,7 +564,7 @@ export function featureRoutes(ctx: AppContext) {
       const blocks = [];
       for (const run of finishedRuns) {
         const tail = await db(c, ctx)
-          .select({ seq: runEvents.seq, payload: runEvents.payload, ts: runEvents.ts })
+          .select({ seq: runEvents.seq, type: runEvents.type, payload: runEvents.payload, ts: runEvents.ts })
           .from(runEvents)
           .where(eq(runEvents.runId, run.id))
           .orderBy(desc(runEvents.seq))
@@ -578,6 +578,16 @@ export function featureRoutes(ctx: AppContext) {
               .from(runEvents)
               .where(and(eq(runEvents.runId, run.id), sql`${runEvents.seq} < ${firstSeq}`));
         const earlier = earlierRows[0]?.earlier ?? 0;
+        // Keep the checklist visible without adding out-of-page rows to the transcript.
+        const olderTodos = feature.projectSessionId && firstSeq !== null && earlier > 0 && !tail.some((e) => e.type === "thread_todos")
+          ? (await db(c, ctx)
+              .select({ seq: runEvents.seq, payload: runEvents.payload })
+              .from(runEvents)
+              .where(and(eq(runEvents.runId, run.id), eq(runEvents.type, "thread_todos"), sql`${runEvents.seq} < ${firstSeq}`))
+              .orderBy(desc(runEvents.seq))
+              .limit(1))[0]
+          : undefined;
+        const todoEvent = olderTodos?.payload as AgentEvent | undefined;
         blocks.push({
           runId: run.id,
           agentName: names.get(run.agentProfileId) ?? "agent",
@@ -590,6 +600,7 @@ export function featureRoutes(ctx: AppContext) {
             : tail.map(recordedRunEvent),
           firstSeq,
           earlier,
+          ...(olderTodos && todoEvent?.type === "thread_todos" ? { olderTodos: { seq: olderTodos.seq, items: todoEvent.items } } : {}),
         });
       }
       // Messages not yet a user line in any transcript, so a reload shows

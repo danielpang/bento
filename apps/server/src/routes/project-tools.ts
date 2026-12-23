@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
+import { threadTodoItems } from "@bento/core";
 import { agentRuns, features, projectCoordinators, projectSessions, runEvents } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { resolveGrant, recordGrantUse } from "../mcp/grants.js";
@@ -34,8 +35,8 @@ import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
  * shell. Authenticated by the run's grant token, outside the actor and tenant
  * middleware, so the run's own card decides everything: a run on a
  * coordinator card is served for that card's project, and a session's run only
- * to open or update its own pull request and, when a chat started it, to tell
- * that chat's coordinator something now. Every refusal
+ * to publish its own pull request and, when a chat started it, to update its
+ * checklist or tell that chat's coordinator something now. Every refusal
  * of the caller is the same 404; a refusal of the request is 200 with words
  * the agent can act on.
  */
@@ -137,19 +138,32 @@ export function projectToolRoutes(ctx: AppContext) {
     const arg = (name: string) => (typeof form[name] === "string" ? (form[name] as string).trim() : "");
     const say = (text: string) => c.text(`${text}\n`);
     const { coordinator, run, session } = who;
+    const tool = c.req.param("tool");
+
+    if (tool === "update_todos") {
+      if (session || !who.feature.projectSessionId) return notFound(c);
+      const raw = arg("items");
+      const invalid = "No todo list was updated. Send items as a JSON array of 1 to 12 objects with text (1 to 200 characters) and done (true or false).";
+      if (raw.length > 16000) return say(invalid);
+      let value: unknown;
+      try { value = JSON.parse(raw); } catch { return say(invalid); }
+      const items = threadTodoItems.safeParse(value);
+      if (!items.success) return say(invalid);
+      await appendRunEvent(ctx, run.id, { type: "thread_todos", items: items.data });
+      return say("Updated this thread's todo list.");
+    }
 
     if (!session) {
-      const tool = c.req.param("tool");
       if (tool === "tell_coordinator" && who.feature.projectSessionId) return say(await threadUpdate(ctx, who.feature, arg("text"), run.startedBy));
       if (tool !== "open_pull_request") {
-        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request and tell_coordinator." : "Unknown command. The command is open_pull_request.");
+        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, tell_coordinator and update_todos." : "Unknown command. The command is open_pull_request.");
       }
       const description = arg("description");
       if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
       return say(await openPullRequest(who.feature, run.startedBy, true));
     }
 
-    switch (c.req.param("tool")) {
+    switch (tool) {
       case "open_pull_request": {
         const thread = await threadOf(coordinator, arg("id"));
         if (!thread) return say("No pull request was opened: no thread in this project has that id. list_threads shows them.");

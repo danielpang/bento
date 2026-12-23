@@ -940,6 +940,7 @@ export function toChatItems(
     calls = [];
   };
   for (const event of foldProgress(events, running)) {
+    if (event.type === "thread_todos") continue;
     if (event.type === "init" && !turnStartIsInit) {
       turnStart = stamp(event);
       turnStartIsInit = true;

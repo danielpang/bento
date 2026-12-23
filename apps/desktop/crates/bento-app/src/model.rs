@@ -172,6 +172,7 @@ pub enum Entry {
     Agent(String, Said),
     System(String),
     Tools(Vec<ToolCall>),
+    ThreadTodos(Vec<bento_client::ThreadTodo>),
     Failed(String),
     /// Files the run saved, drawn as the files themselves (`media::strip`).
     Media(Vec<bento_client::MediaFile>),
@@ -232,7 +233,7 @@ pub fn push_recorded(entries: &mut Vec<Entry>, event: &AgentEvent, at: Option<&s
     let said = match event {
         AgentEvent::Message { role: MessageRole::System, text } => !text.trim().is_empty() && !HIDDEN_SYSTEM_LINES.contains(&text.trim()),
         AgentEvent::Message { text, .. } => !text.trim().is_empty(),
-        AgentEvent::Tool { .. } | AgentEvent::Media { .. } => true,
+        AgentEvent::Tool { .. } | AgentEvent::Media { .. } | AgentEvent::ThreadTodos(_) => true,
         AgentEvent::Result { ok: false, error: Some(e), interrupted: false, .. } => !e.trim().is_empty(),
         _ => false,
     };
@@ -251,6 +252,18 @@ fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent, said: Said) {
             _ => Entry::System(text.clone()),
         }),
         AgentEvent::Media { files, .. } => entries.push(Entry::Media(files.clone())),
+        AgentEvent::ThreadTodos(items) => {
+            // Keep the checklist where it first appeared instead of adding a line per update.
+            let current = entries.iter_mut().rev().take_while(|e| !matches!(e, Entry::User(..))).find_map(|e| match e {
+                Entry::ThreadTodos(current) => Some(current),
+                _ => None,
+            });
+            if let Some(current) = current {
+                current.clone_from(items);
+            } else {
+                entries.push(Entry::ThreadTodos(items.clone()));
+            }
+        }
         AgentEvent::Tool { name, phase, detail, raw } => {
             let call = tools::activity(name, *phase == ToolPhase::End, detail.as_ref(), raw.as_ref());
             // An end, or a start repeated by a resumed stream, lands on the call it names.
@@ -302,6 +315,26 @@ mod tests {
 
     fn run(status: RunStatus, output: Option<&str>) -> CardRun {
         CardRun { run_id: Some("r".into()), status, cost_usd: None, output: output.map(Into::into), waiting: false }
+    }
+
+    #[test]
+    fn todo_snapshots_replace_the_checklist_in_place_until_the_next_message() {
+        let todo = |done| {
+            AgentEvent::from_value(serde_json::json!({
+                "type": "thread_todos", "items": [{"text": "Verify the change", "done": done}]
+            }))
+        };
+        let AgentEvent::ThreadTodos(done) = todo(true) else { panic!("expected a decoded checklist") };
+        let mut entries = Vec::new();
+        push_event(&mut entries, &todo(false));
+        push_event(&mut entries, &AgentEvent::Message { role: MessageRole::Assistant, text: "Verified it.".into() });
+        push_event(&mut entries, &todo(true));
+        assert_eq!(entries, vec![Entry::ThreadTodos(done.clone()), Entry::Agent("Verified it.".into(), None)]);
+
+        push_event(&mut entries, &AgentEvent::Message { role: MessageRole::User, text: "Do something else.".into() });
+        push_event(&mut entries, &todo(false));
+        assert_eq!(entries[0], Entry::ThreadTodos(done));
+        assert!(matches!(&entries[3], Entry::ThreadTodos(items) if !items[0].done));
     }
 
     #[test]

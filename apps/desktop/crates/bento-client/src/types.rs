@@ -420,6 +420,13 @@ pub struct InterruptResult {
     pub outcome: String,
 }
 
+/// A checklist snapshot from before a run's loaded transcript.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct OlderThreadTodos {
+    pub seq: u64,
+    pub items: Vec<ThreadTodo>,
+}
+
 /// One finished run in a card's conversation: the tail of its events.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", from = "RawConversationBlock")]
@@ -437,6 +444,7 @@ pub struct ConversationBlock {
     pub first_seq: Option<u64>,
     /// How many lines precede `events[0]`.
     pub earlier: u64,
+    pub older_todos: Option<OlderThreadTodos>,
 }
 
 #[derive(Deserialize)]
@@ -454,6 +462,8 @@ struct RawConversationBlock {
     first_seq: Option<u64>,
     #[serde(default)]
     earlier: u64,
+    #[serde(default)]
+    older_todos: Option<OlderThreadTodos>,
 }
 
 impl From<RawConversationBlock> for ConversationBlock {
@@ -469,6 +479,7 @@ impl From<RawConversationBlock> for ConversationBlock {
             recorded_at,
             first_seq: r.first_seq,
             earlier: r.earlier,
+            older_todos: r.older_todos,
         }
     }
 }
@@ -610,6 +621,7 @@ pub enum AgentEvent {
     Step(String),
     /// A system line announcing files the run saved, which a conversation draws as the files.
     Media { text: String, files: Vec<MediaFile> },
+    ThreadTodos(Vec<ThreadTodo>),
     Tool {
         name: String,
         phase: ToolPhase,
@@ -631,6 +643,12 @@ pub enum AgentEvent {
     Unknown(Value),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ThreadTodo {
+    pub text: String,
+    pub done: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 enum KnownAgentEvent {
@@ -648,6 +666,7 @@ enum KnownAgentEvent {
         #[serde(default)]
         artifacts: Vec<MediaFile>,
     },
+    ThreadTodos { items: Vec<ThreadTodo> },
     Tool {
         name: String,
         phase: ToolPhase,
@@ -682,6 +701,7 @@ impl AgentEvent {
             Ok(KnownAgentEvent::Message { text, progress: true, .. }) => AgentEvent::Step(text),
             Ok(KnownAgentEvent::Message { text, artifacts, .. }) if !artifacts.is_empty() => AgentEvent::Media { text, files: artifacts },
             Ok(KnownAgentEvent::Message { role, text, .. }) => AgentEvent::Message { role, text },
+            Ok(KnownAgentEvent::ThreadTodos { items }) => AgentEvent::ThreadTodos(items),
             Ok(KnownAgentEvent::Tool { name, phase, detail, raw }) => AgentEvent::Tool { name, phase, detail, raw },
             Ok(KnownAgentEvent::Result {
                 ok,
