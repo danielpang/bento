@@ -28,8 +28,10 @@ export function browserHostRoutes(ctx: AppContext, host: BrowserHost) {
   });
 
   /** What agents ask of the panel, as they ask it. */
-  routes.get("/requests", (c) =>
-    streamSSE(c, async (stream) => {
+  routes.get("/requests", (c) => {
+    // Every browser names one of these from another site; the app sends neither. A web page must not take the panel's place.
+    if (c.req.header("origin") || c.req.header("sec-fetch-site")) return c.json({ error: "not found" }, 404);
+    return streamSSE(c, async (stream) => {
       let ended = () => {};
       const end = new Promise<void>((resolve) => (ended = resolve));
       const disconnect = host.connect((request: BrowserRequest) => {
@@ -44,8 +46,8 @@ export function browserHostRoutes(ctx: AppContext, host: BrowserHost) {
         clearInterval(alive);
         disconnect();
       }
-    }),
-  );
+    });
+  });
 
   routes.post("/requests/:id", async (c) => {
     const answer = answerBody.safeParse(await c.req.json().catch(() => null));

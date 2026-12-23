@@ -555,13 +555,12 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     confirm(s, t, k, layer);
     let content = col().key("settings-content").w_full().max_w(680.0).px(28.0).py(22.0).gap(14.0).child(body);
-    row()
-        .key("settings")
-        .w_full()
-        .h_full()
-        .child(nav(s, t))
-        .child(el().w(1.0).h_full().fill(t.line))
-        .child(col().key("settings-scroll").grow(1.0).shrink().min_w(0.0).h_full().scroll(ScrollSpec::default()).child(content))
+    let mut out = row().key("settings").w_full().h_full();
+    // The browser is the third panel, so the section beside it takes the list's room.
+    if !s.browser.is_open() {
+        out = out.child(nav(s, t)).child(el().w(1.0).h_full().fill(t.line));
+    }
+    out.child(col().key("settings-scroll").grow(1.0).shrink().min_w(0.0).h_full().scroll(ScrollSpec::default()).child(content))
 }
 
 fn nav_icon(section: Section) -> &'static rune::Icon {

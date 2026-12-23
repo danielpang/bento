@@ -166,9 +166,9 @@ fn bentos(p: &Page, import: &Import, t: &Tokens, k: &Kit) -> El {
     let words = if p.sources.is_empty() {
         "Found no browser here to bring sign ins from. Safari's cookies are closed to other apps."
     } else {
-        "Bring over another browser's cookies to be signed in here too. Agents you let use it are signed in with you. Safari's cookies are closed to other apps."
+        "Bring over the cookies of another browser's last used profile to be signed in here too. Agents you let use it are signed in with you. Safari's cookies are closed to other apps."
     };
-    let mut keys = row().w_full().gap(8.0).center_y();
+    let mut keys = row().w_full().gap(8.0).center_y().flex_wrap();
     for source in p.sources.clone() {
         let name = if import.busy == Some(source.name) { format!("Importing from {}…", source.name) } else { format!("Import from {}", source.name) };
         let id = format!("browser-import-{}", source.name.to_lowercase());

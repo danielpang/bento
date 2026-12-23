@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserHost, NO_BROWSER_HOST, type BrowserAnswer, type BrowserCommand } from "./host.js";
 import { handleBrowserMcp } from "./tools.js";
+import type { AppContext } from "../context.js";
+import { browserHostRoutes } from "../routes/browser.js";
 
 const page = { ok: true, url: "https://a.test/", title: "A", loading: false } as const;
 
@@ -42,6 +44,33 @@ test("what goes wrong in the page or the app reaches the agent as a tool error",
   assert.equal(gone.text, "Nothing is numbered 9.");
   const blank = await call("read", {}, () => ({ ...page, url: "" }));
   assert.equal(blank.text, "No page is open. Open one first.");
+});
+
+test("waiting for text outlasts a page that is on its way to another", async () => {
+  let asked = 0;
+  const { text } = await call("wait_for", { text: "Done", seconds: 3 }, () => (++asked === 1 ? { ok: false, error: "The page could not be worked." } : { ...page, value: JSON.stringify({ value: "true" }) }));
+  assert.equal(text, 'The page shows "Done".');
+  const never = await call("wait_for", { text: "Done", seconds: 1 }, () => ({ ...page, url: "" }));
+  assert.match(never.text, /did not show "Done" within 1 seconds. No page is open/);
+});
+
+test("a second app that comes and goes leaves the first one connected", async () => {
+  const host = new BrowserHost();
+  host.connect((r) => host.settle(r.id, page));
+  host.connect(() => {})();
+  assert.deepEqual(await host.ask("f", { action: "state" }), page);
+});
+
+test("a web page cannot take the panel's place", async () => {
+  const host = new BrowserHost();
+  const routes = browserHostRoutes({ env: { BENTO_MODE: "local" } } as AppContext, host);
+  for (const headers of [{ "sec-fetch-site": "cross-site" }, { origin: "https://a.test" }]) {
+    assert.equal((await routes.request("http://localhost/requests", { headers })).status, 404);
+  }
+  assert.equal(host.connected, false);
+  const app = await routes.request("http://localhost/requests");
+  assert.equal(app.status, 200);
+  await app.body?.cancel();
 });
 
 test("the newest app answers, and an app that goes away fails what it was asked", async () => {

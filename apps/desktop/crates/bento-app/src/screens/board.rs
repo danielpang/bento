@@ -77,7 +77,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .role("button")
         .label(spoken(c, s.card.asks(c)))
         .focusable(true).touch(t)
-        .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
+        .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) && !s.browser.is_open() { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
     let asks = s.card.asks(c);
     match c.status {

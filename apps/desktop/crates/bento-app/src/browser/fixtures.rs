@@ -47,6 +47,15 @@ pub const SCENES: &[Scene] = &[
         s.browser.tabs[1].web.pretend(super::Shown { url: "http://localhost:3000/".into(), failure: Some("Could not connect to the server.".into()), ..Default::default() });
         s.browser.show(1);
     }),
+    ("browser/file", |s| {
+        beside(s, "sessions");
+        with_tabs(s);
+        super::say_file(s, "https://a.test/report.zip");
+    }),
+    ("browser/settings", |s| {
+        beside(s, "settings/browser");
+        with_tabs(s);
+    }),
     ("browser/agent-waiting", |s| {
         beside(s, "project/thread");
         let tab = s.browser.add(page("http://localhost:3000/", "Checkout"), Some("t2".into()));

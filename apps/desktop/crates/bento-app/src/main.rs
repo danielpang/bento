@@ -426,6 +426,13 @@ fn send_feedback(s: &mut State, _: &mut Tx) {
     }
 }
 
+fn toggle_browser(s: &mut State, _: &mut Tx) {
+    s.enter(s.focused);
+    if s.phase == state::Phase::Ready {
+        browser::toggle(s);
+    }
+}
+
 type MenuAction = fn(&mut State, &mut Tx);
 
 const CREATE_ACTIONS: &[(&str, &str, MenuAction)] = &[
@@ -450,7 +457,7 @@ fn menus(update: (&'static str, bool)) -> Vec<MenuItem<State>> {
         items.push(MenuItem::new(title, action).menu("File").key_equivalent(chord(keys)));
     }
     // From the menu, because a page that has the keyboard keeps every other key.
-    items.push(MenuItem::new("Browser", |s: &mut State, _: &mut Tx| if s.phase == state::Phase::Ready { browser::toggle(s) }).menu("View").key_equivalent(chord(shortcuts::BROWSER)));
+    items.push(MenuItem::new("Browser", toggle_browser).menu("View").key_equivalent(chord(shortcuts::BROWSER)));
     items.push(MenuItem::new("Send Feedback…", send_feedback).menu("Help"));
     for (n, (screen, name)) in shortcuts::PAGES.into_iter().enumerate() {
         items.push(MenuItem::with_action(name, go(screen)).id(format!("view-{name}")).menu("View").key_equivalent(chord(&shortcuts::page(n))));

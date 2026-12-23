@@ -116,6 +116,7 @@ globalThis.bentoPage ??= (() => {
 
   const click = (ref) => {
     const el = at(ref);
+    if (el.tagName === "INPUT" && el.type === "file") throw new Error("[" + ref + "] chooses a file, which only the person can do. Ask them to choose it in the browser panel.");
     el.scrollIntoView({ block: "center", inline: "center" });
     const box = el.getBoundingClientRect();
     const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2, button: 0 };
@@ -141,8 +142,9 @@ globalThis.bentoPage ??= (() => {
     el.scrollIntoView({ block: "center" });
     el.focus();
     if (el.isContentEditable) {
-      document.getSelection().selectAllChildren(el);
-      if (!document.execCommand("insertText", false, text)) el.textContent = text;
+      const page = el.ownerDocument;
+      page.getSelection().selectAllChildren(el);
+      if (!page.execCommand("insertText", false, text)) el.textContent = text;
     } else if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
       fill(el, text);
     } else {
@@ -152,15 +154,54 @@ globalThis.bentoPage ??= (() => {
     return "Typed into " + JSON.stringify(nameOf(el)) + ".";
   };
 
+  const focused = () => {
+    let el = document.activeElement ?? document.body;
+    for (;;) {
+      let inner = el.shadowRoot?.activeElement;
+      try { inner ??= el.tagName === "IFRAME" ? el.contentDocument?.activeElement : null; } catch {}
+      if (!inner) return el;
+      el = inner;
+    }
+  };
+
+  const BUTTONS = "a[href], button, summary, input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio]";
+  const writes = (el) => el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" && !el.matches(BUTTONS);
+
+  const insert = (el, text) => {
+    if (el.ownerDocument.execCommand("insertText", false, text)) return;
+    if (!el.isContentEditable) fill(el, el.value + text);
+  };
+
+  const focusNext = (el) => {
+    const page = el.ownerDocument;
+    const all = [...page.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]")];
+    const stops = all.filter((e) => e === el || e.tabIndex >= 0 && !e.disabled && e.type !== "hidden" && shown(e));
+    const at = stops.indexOf(el);
+    const next = stops[(at + 1) % stops.length];
+    next?.focus();
+    return next;
+  };
+
+  /** Script cannot press a real key, so what the browser would do for it is done here. */
   const press = (key) => {
-    const el = document.activeElement ?? document.body;
+    const el = focused();
     const go = pressed(el, "keydown", key);
+    let did = "";
     if (go && key === "Enter") {
-      if (el.form && el.tagName !== "TEXTAREA") el.form.requestSubmit();
-      else if (el.matches?.("a[href], button, summary")) el.click();
+      if (el.matches(BUTTONS)) el.click();
+      else if (el.isContentEditable || el.tagName === "TEXTAREA") insert(el, "\n");
+      else if (el.tagName === "INPUT") el.form?.requestSubmit();
+    } else if (go && key === "Tab") {
+      const next = focusNext(el);
+      did = next ? " The focus is on " + JSON.stringify(nameOf(next)) + "." : " Nothing here takes the focus.";
+    } else if (go && key === " " && el.matches(BUTTONS)) {
+      el.click();
+    } else if (go && key.length === 1) {
+      if (!writes(el)) did = " No text field has the focus.";
+      else insert(el, key);
     }
     pressed(el, "keyup", key);
-    return "Pressed " + key + ".";
+    return "Pressed " + key + "." + did;
   };
 
   const choose = (ref, option) => {
@@ -175,10 +216,20 @@ globalThis.bentoPage ??= (() => {
   };
 
   const scroll = (direction) => {
-    const by = innerHeight * 0.85 * (direction === "up" ? -1 : 1);
-    scrollBy({ top: by, behavior: "instant" });
-    const page = document.scrollingElement;
-    return "Scrolled " + direction + ". " + Math.round(((page.scrollTop + innerHeight) / page.scrollHeight) * 100) + "% of the page is above the bottom of the view.";
+    const page = document.scrollingElement ?? document.documentElement;
+    const scrolls = (el) => el === page || el.scrollHeight > el.clientHeight + 1 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY);
+    // Many pages stay still and scroll a part of themselves: the one in the middle of the view.
+    const around = [];
+    for (let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2); el; el = el.parentElement ?? el.getRootNode().host) if (scrolls(el)) around.push(el);
+    if (!around.includes(page)) around.push(page);
+    for (const el of around) {
+      const before = el.scrollTop;
+      el.scrollBy({ top: el.clientHeight * 0.85 * (direction === "up" ? -1 : 1), behavior: "instant" });
+      if (Math.abs(el.scrollTop - before) < 1) continue;
+      const seen = Math.min(100, Math.round(((el.scrollTop + el.clientHeight) / el.scrollHeight) * 100));
+      return "Scrolled " + direction + ". " + seen + "% of " + (el === page ? "the page" : "the part that scrolls") + " is above the bottom of the view.";
+    }
+    return "Nothing moved: it is already at the " + (direction === "up" ? "top" : "bottom") + ".";
   };
 
   const has = (text) => String(squash(document.body?.innerText).toLowerCase().includes(squash(text).toLowerCase()));

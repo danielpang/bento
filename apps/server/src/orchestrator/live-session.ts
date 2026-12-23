@@ -20,6 +20,11 @@ export interface LiveConversation {
    * marks them sent or requeues them.
    */
   claim(): Promise<{ id: string; text: string }[]>;
+  /**
+   * False once what comes next needs the agent started again. It ends with
+   * its turn then, and messages stay parked for the next run.
+   */
+  goesOn?(): Promise<boolean>;
   markSent(ids: string[]): Promise<void>;
   requeue(ids: string[]): Promise<void>;
   /**
@@ -149,8 +154,10 @@ export function attachLiveConversation(input: {
     liveChannel.end();
   };
 
+  const goesOn = async () => (await conversation.goesOn?.()) ?? true;
+
   const deliver = async (text: string): Promise<boolean> => {
-    if (detached) return false;
+    if (detached || !(await goesOn()) || detached) return false;
     clearIdle();
     const accepted = write(text);
     if (accepted) {
@@ -165,7 +172,7 @@ export function attachLiveConversation(input: {
    * write requeues them.
    */
   const pumpParked = async (): Promise<boolean> => {
-    if (detached) return false;
+    if (detached || !(await goesOn())) return false;
     const claimed = await conversation.claim();
     if (claimed.length === 0) return false;
     clearIdle();
@@ -249,8 +256,9 @@ export function attachLiveConversation(input: {
     // own turn), so the agent is not "waiting" yet.
     if (wire.working) return;
 
+    const stays = await goesOn();
     // A person stopped the turn to say something else: wait for it.
-    if (interrupted && quiet()) {
+    if (stays && interrupted && quiet()) {
       const idleSec = conversation.holdAfterInterrupt?.() ?? 0;
       if (idleSec > 0 && fits(idleSec)) {
         await hold(idleSec, conversation.interruptedNotice?.(idleSec) ?? null);
@@ -258,7 +266,7 @@ export function attachLiveConversation(input: {
       }
     }
 
-    if (quiet()) {
+    if (stays && quiet()) {
       const idleSec = await conversation.holdFor(ok);
       if (idleSec > 0 && fits(idleSec)) {
         let notice: string | null = null;

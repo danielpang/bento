@@ -40,6 +40,10 @@ struct Ivars {
     told: Cell<bool>,
     /// Pages this one opened in a window of their own.
     opened: RefCell<Vec<WebView>>,
+    /// The page closed its own window.
+    closed: Cell<bool>,
+    /// A file a page pointed at, which is not shown or saved here.
+    file: RefCell<Option<String>>,
 }
 
 define_class!(
@@ -56,7 +60,12 @@ define_class!(
         /// Pages stay on the web: any other scheme would open an app or a file.
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_action(&self, _view: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
-            let scheme = unsafe { action.request() }.URL().and_then(|u| u.scheme()).map(|s| s.to_string().to_lowercase());
+            let url = unsafe { action.request() }.URL();
+            if unsafe { action.shouldPerformDownload() } {
+                self.found_file(url);
+                return decide.call((WKNavigationActionPolicy::Cancel,));
+            }
+            let scheme = url.and_then(|u| u.scheme()).map(|s| s.to_string().to_lowercase());
             let web = matches!(scheme.as_deref(), None | Some("http" | "https" | "about" | "blob" | "data"));
             decide.call((if web { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
         }
@@ -66,7 +75,7 @@ define_class!(
             if unsafe { response.canShowMIMEType() } {
                 return decide.call((WKNavigationResponsePolicy::Allow,));
             }
-            self.fail("This is a file to download. Open it in your own browser.".into());
+            self.found_file(unsafe { response.response() }.URL());
             decide.call((WKNavigationResponsePolicy::Cancel,));
         }
 
@@ -99,6 +108,11 @@ define_class!(
             let view = web.0.view.clone();
             self.ivars().opened.borrow_mut().push(web);
             Some(view)
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn closed(&self, _view: &WKWebView) {
+            self.ivars().closed.set(true);
         }
 
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
@@ -134,6 +148,10 @@ impl Delegate {
         let this = Delegate::alloc(mtm).set_ivars(Ivars::default());
         // SAFETY: NSObject's init takes no arguments and returns the object.
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn found_file(&self, url: Option<Retained<NSURL>>) {
+        self.ivars().file.replace(url.and_then(|u| u.absoluteString()).map(|u| u.to_string()));
     }
 
     fn fail(&self, why: String) {
@@ -207,7 +225,9 @@ impl WebView {
 
     pub fn load(&self, url: &str) {
         self.0.delegate.ivars().failure.replace(None);
-        match NSURL::URLWithString(&NSString::from_str(url)) {
+        // Encoded first: older systems refuse an address with a space or an accent in it.
+        let encoded = url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from);
+        match NSURL::URLWithString(&NSString::from_str(&encoded)) {
             Some(url) => {
                 unsafe { self.0.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
             }
@@ -227,6 +247,14 @@ impl WebView {
 
     pub fn take_opened(&self) -> Vec<WebView> {
         self.0.delegate.ivars().opened.take()
+    }
+
+    pub fn take_closed(&self) -> bool {
+        self.0.delegate.ivars().closed.take()
+    }
+
+    pub fn take_file(&self) -> Option<String> {
+        self.0.delegate.ivars().file.take()
     }
 
     /// Puts the page in the panel's slot, which sizes it from then on.

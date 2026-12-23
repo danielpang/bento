@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use rune::NativeView;
 
@@ -9,6 +9,9 @@ const NO_PAGES: &str = "This computer cannot show web pages in Bento.";
 #[derive(Default)]
 pub struct WebView {
     shown: RefCell<Shown>,
+    opened: RefCell<Vec<WebView>>,
+    closed: Cell<bool>,
+    file: RefCell<Option<String>>,
 }
 
 impl WebView {
@@ -34,7 +37,15 @@ impl WebView {
     }
 
     pub fn take_opened(&self) -> Vec<WebView> {
-        Vec::new()
+        self.opened.take()
+    }
+
+    pub fn take_closed(&self) -> bool {
+        self.closed.take()
+    }
+
+    pub fn take_file(&self) -> Option<String> {
+        self.file.take()
     }
 
     pub fn attach(&self, _: &NativeView) {}
@@ -49,6 +60,22 @@ impl WebView {
 
     pub fn picture(&self, done: impl FnOnce(Shown, Result<String, String>) + 'static) {
         done(self.shown(), Err(NO_PAGES.into()));
+    }
+}
+
+/// What a page does on its own, for tests.
+#[cfg(test)]
+impl WebView {
+    pub fn pretend_opened(&self, web: WebView) {
+        self.opened.borrow_mut().push(web);
+    }
+
+    pub fn pretend_closed(&self) {
+        self.closed.set(true);
+    }
+
+    pub fn pretend_file(&self, url: &str) {
+        self.file.replace(Some(url.to_owned()));
     }
 }
 

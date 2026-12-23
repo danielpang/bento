@@ -1616,13 +1616,13 @@ function execFailureReason(ctx: AppContext, err: unknown): string {
 /** A live hold ends a minute short of the run limit, leaving the CLI room to exit. */
 const HOLD_MARGIN_MS = 60_000;
 
-/** An agent's tools are fixed when it starts, so one whose browser setting changed ends with its turn. */
-function releasedOnBrowserChange(ctx: AppContext, feature: Pick<typeof features.$inferSelect, "id" | "browser">, conversation: LiveConversation): LiveConversation {
+/** An agent's tools are fixed when it starts, so one whose browser setting changed hears nothing more. */
+function endedByBrowserChange(ctx: AppContext, feature: Pick<typeof features.$inferSelect, "id" | "browser">, conversation: LiveConversation): LiveConversation {
   return {
     ...conversation,
-    holdFor: async (ok) => {
+    goesOn: async () => {
       const [now] = await ctx.db.select({ browser: features.browser }).from(features).where(eq(features.id, feature.id)).limit(1);
-      return now && now.browser !== feature.browser ? 0 : conversation.holdFor(ok);
+      return !now || now.browser === feature.browser;
     },
   };
 }
@@ -1636,7 +1636,7 @@ async function liveConversationFor(
   projectTools = true,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
-    const conversation = releasedOnBrowserChange(ctx, subject.feature, cardConversation(ctx, {
+    const conversation = endedByBrowserChange(ctx, subject.feature, cardConversation(ctx, {
       featureId: subject.feature.id,
       runId: subject.run.id,
       role: subject.run.role,

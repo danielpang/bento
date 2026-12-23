@@ -59,7 +59,7 @@ const TOOLS: Record<string, Tool> = {
     run: (ask, i) => act(ask, "choose", i.ref, i.option),
   }),
   press: tool({
-    description: "Presses one key where the focus is: Enter, Escape, Tab, ArrowDown or a character.",
+    description: "Presses one key where the focus is: Enter, Escape, Tab, a character, or another key the page itself listens for.",
     input: z.object({ key: z.string().min(1).max(20) }),
     run: (ask, i) => act(ask, "press", i.key),
   }),
@@ -81,12 +81,20 @@ const TOOLS: Record<string, Tool> = {
     input: z.object({ text: z.string().min(1).max(500), seconds: z.number().min(1).max(30).default(10) }),
     run: async (ask, i) => {
       const until = Date.now() + i.seconds * 1000;
+      let why = "";
       do {
-        const { value } = await inPage(ask, "has", i.text);
-        if (value === "true") return { text: `The page shows ${JSON.stringify(i.text)}.` };
+        // A page on its way to another cannot be asked, so only the deadline ends the wait.
+        try {
+          why = "";
+          const { value } = await inPage(ask, "has", i.text);
+          if (value === "true") return { text: `The page shows ${JSON.stringify(i.text)}.` };
+        } catch (err) {
+          if (!(err instanceof Refusal)) throw err;
+          why = ` ${err.message}`;
+        }
         await sleep(500);
       } while (Date.now() < until);
-      throw new Refusal(`The page did not show ${JSON.stringify(i.text)} within ${i.seconds} seconds.`);
+      throw new Refusal(`The page did not show ${JSON.stringify(i.text)} within ${i.seconds} seconds.${why}`);
     },
   }),
   screenshot: tool({

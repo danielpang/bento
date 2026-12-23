@@ -425,3 +425,29 @@ test("what closes the run's questions can wait for the ones still being stored",
   await waited;
   assert.deepEqual(stored, ["req-9"], "stored before anything withdraws the run's questions");
 });
+
+test("an agent that must be started again hears nothing more and is not held", async () => {
+  for (const interrupted of [false, true]) {
+    const channel = new LineChannel();
+    let claims = 0;
+    const handle = attachLiveConversation({
+      runId: "r-changed",
+      wire,
+      liveChannel: channel,
+      conversation: {
+        ...conversation(60),
+        goesOn: async () => false,
+        holdAfterInterrupt: () => 60,
+        claim: async () => (claims++, [{ id: "m", text: "next" }]),
+      },
+      sayAsUser: async () => assert.fail("a message went to the old agent"),
+      saySystem: async () => {},
+    });
+    assert.equal(await handle.deliver("next"), false, "it stays parked");
+    assert.equal(await handle.pump(), false);
+    await handle.onTurnFinished(true, interrupted);
+    assert.equal(claims, 0);
+    assert.equal(handle.waiting(), false);
+    assert.equal(channel.write("x"), false, "stdin is closed, so the next run starts");
+  }
+});

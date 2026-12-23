@@ -91,12 +91,12 @@ fn offered_file() -> PathBuf {
     data::data_dir().join("mac-app").join("browser-import-offered")
 }
 
-/// Offers the default browser's sign ins the first time the panel opens.
+/// Offers the sign ins of the default browser, or of the first one Bento can read, the first time the panel opens.
 pub fn offer(s: &mut State) {
     if offered_file().exists() {
         return;
     }
-    let Some(source) = default_source(sources()) else { return };
+    let Some(source) = sources().into_iter().next() else { return };
     let file = offered_file();
     let _ = file.parent().map(std::fs::create_dir_all);
     let _ = std::fs::write(file, "");
@@ -105,18 +105,10 @@ pub fn offer(s: &mut State) {
 
 fn say_offer(s: &mut State, name: &str) {
     s.toast_with(format!("Bring your {name} sign ins into Bento's browser? Agents you let use it are signed in too."), "Import", |s, _| {
-        if let Some(source) = default_source(sources()) {
+        if let Some(source) = sources().into_iter().next() {
             start(s, source);
         }
     });
-}
-
-fn default_source(sources: Vec<Source>) -> Option<Source> {
-    #[cfg(target_os = "macos")]
-    let default = web_view::default_browser();
-    #[cfg(not(target_os = "macos"))]
-    let default: Option<String> = None;
-    sources.into_iter().find(|s| default.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(s.bundle)))
 }
 
 /// Reads the cookies off the UI thread, since macOS asks the person for their keychain first.

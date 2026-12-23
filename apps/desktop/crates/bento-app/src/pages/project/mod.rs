@@ -335,7 +335,7 @@ pub fn new_chat(s: &mut State) {
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
 pub fn open_thread(s: &mut State, id: &str) {
-    if thread_open(s) == Some(id) {
+    if thread_open(s) == Some(id) && !s.browser.is_open() {
         return close_thread(s);
     }
     s.chat.form = None;
@@ -393,6 +393,9 @@ pub fn keep_link(s: &mut State) {
 }
 
 pub fn toggle_form(s: &mut State) {
+    if crate::browser::uncover(s) && s.chat.form.is_some() {
+        return;
+    }
     s.chat.form = match (&s.chat.form, &s.chat.chat) {
         (None, Some(chat)) => Some(Form::new(chat)),
         _ => None,

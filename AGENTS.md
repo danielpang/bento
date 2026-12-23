@@ -1852,8 +1852,12 @@ addresses open, on both sides. A screenshot is left out of the transcript row
 (`withoutPictures`), because rows are read back whole.
 
 The panel takes the side pane's place, so a window never has more than three
-panels, and Sessions gives up its list while a conversation and the browser
-are both open. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
+panels: Sessions gives up its list while a conversation and the browser are
+both open, and Settings its list of sections. A press that shows something in
+the side pane calls `browser::uncover` first, or nothing seems to happen. An
+agent's tools are fixed when it starts, so one whose browser setting changed
+hears no further message (`goesOn`): it ends with its turn and the message
+starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
 elsewhere `browsing.supported` is false, the globe is hidden and links open in
 the person's browser. A new link goes through `browser::open_link`; a sign in
 or an extension page goes through `open_outside`. Cookies are imported by the

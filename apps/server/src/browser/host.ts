@@ -24,21 +24,21 @@ const ANSWER_WITHIN_MS = 45_000;
 
 /**
  * The desktop app, as the browser agents use. The app holds one stream open
- * and answers each request by its id; the newest app to connect is the one asked.
+ * and answers each request by its id; the newest app still connected is the one asked.
  */
 export class BrowserHost {
-  private send: ((request: BrowserRequest) => void) | null = null;
+  private apps: ((request: BrowserRequest) => void)[] = [];
   private waiting = new Map<string, { owner: unknown; answer: (answer: BrowserAnswer) => void }>();
 
   get connected(): boolean {
-    return this.send !== null;
+    return this.apps.length > 0;
   }
 
   /** Returns what to call when the app's stream ends. */
   connect(send: (request: BrowserRequest) => void): () => void {
-    this.send = send;
+    this.apps.push(send);
     return () => {
-      if (this.send === send) this.send = null;
+      this.apps = this.apps.filter((app) => app !== send);
       for (const [id, wait] of this.waiting) {
         if (wait.owner === send) this.settle(id, { ok: false, error: NO_BROWSER_HOST });
       }
@@ -46,7 +46,7 @@ export class BrowserHost {
   }
 
   ask(featureId: string, command: BrowserCommand, withinMs = ANSWER_WITHIN_MS): Promise<BrowserAnswer> {
-    const { send } = this;
+    const send = this.apps.at(-1);
     if (!send) return Promise.resolve({ ok: false, error: NO_BROWSER_HOST });
     const id = randomUUID();
     return new Promise((resolve) => {
