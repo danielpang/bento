@@ -15,9 +15,13 @@ Orchestrate your coding agents.
 
 </div>
 
-Bento is an application for running AI coding agents across your software development pipeline. Engineers are shipping features faster with coding agents. However, engineers are losing track of all their sessions and the quality of PRs are dropping.
+Bento is a desktop app for getting work done with teams of coding agents. Most agent apps give you a window for each agent and leave the rest to you: splitting up the work, keeping track of every session, and merging the results. Bento gives you a level above that. You describe the outcome, and agents plan, hand out, and coordinate the work.
 
-With Bento, You define the stages of your software development process, for example: product investigation, UI/UX design, engineering requirements, implementation, code review, and quality engineering. Each stage gets an agent, model and a skill to define what work needs to be done. Features move across each stage as agents work on them, each feature has its own branch and worktree.
+- **Workstreams** are for ongoing work. You talk to one coordinator agent. It starts a thread for each piece of work, follows them all, and tells you when one is finished or needs an answer. It remembers your project's goal, files, and decisions from one conversation to the next.
+- **Swarms** are for one large goal. A planner breaks it into a tree of tasks for you to approve, workers build them in parallel on their own branches, and a merge queue brings the branches together into one result.
+- **Sessions** are for when you just want to talk to one agent.
+
+**Make it yours.** Build your own agents from a harness (Claude Code, Codex, opencode, pi, Cursor, and more), a model, and a skill that says how you want the work done. Pick which agent coordinates, which ones write the code, and which one judges a swarm's result. Then make the app look the way you like, with animated themes, your own colors, and your own background.
 
 ## Desktop app
 
