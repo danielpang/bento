@@ -175,6 +175,32 @@ test("a card's new branch starts from the base branch and the worktree follows",
   assert.equal(at.trim(), landed.trim(), "the new branch starts at the merge, not at the branch that merged");
 });
 
+test("a follow-up branch with nothing on it catches up with the base, and one with a commit does not move", async () => {
+  const repo = await fixtureRepo();
+  const manager = new WorktreeManager(await scratchDir("bento-follow-up-data-"));
+  await manager.ensureAll([{ name: "app", localPath: repo }], "feat-8", "feature/x");
+  const follow = async () => {
+    const [prepared] = await manager.ensureAll(
+      [{ name: "app", localPath: repo, startFromBranch: "main" }],
+      "feat-8",
+      "feature/x-2",
+      { branchChanged: true },
+    );
+    return (await run("git", ["-C", prepared!.worktreePath, "rev-parse", "HEAD"])).stdout.trim();
+  };
+  const commit = (cwd: string) =>
+    run("git", ["-C", cwd, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "more"]);
+
+  await follow();
+  await commit(repo);
+  assert.equal(await follow(), (await run("git", ["-C", repo, "rev-parse", "main"])).stdout.trim());
+
+  await commit(manager.worktreePath("feat-8", "app"));
+  const own = (await run("git", ["-C", repo, "rev-parse", "feature/x-2"])).stdout.trim();
+  await commit(repo);
+  assert.equal(await follow(), own);
+});
+
 test("a new card starts from main and does not inherit the host feature branch", async () => {
   const repo = await fixtureRepo();
   await run("git", ["-C", repo, "checkout", "-qb", "stacked"]);

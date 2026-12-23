@@ -280,19 +280,21 @@ export class WorktreeManager {
    * Puts an existing worktree on the branch this run works, since a reused
    * workspace does not notice the card's branch changing. The workspace is
    * kept: installed dependencies are untracked and survive the checkout. Git
-   * refuses to overwrite an untracked file, the one case that stops it.
+   * refuses to overwrite an untracked file, the one case that stops it. A
+   * branch already here with no commits of its own catches up with its base.
    */
   private async switchBranch(worktreePath: string, branch: string, startFromBranch?: string): Promise<void> {
     const { stdout } = await run("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", "HEAD"]);
-    if (stdout.trim() === branch) return;
+    const start = await startPointIn(worktreePath, startFromBranch);
 
     // -b only for a new branch. Resetting an existing one would move
     // somebody's work to the start point.
     if (await branchExists(worktreePath, branch)) {
-      await run("git", ["-C", worktreePath, "checkout", branch]);
+      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", branch]);
+      // Refused when the branch has commits or an edit in the way, and both stay as they are.
+      if (start) await run("git", ["-C", worktreePath, "merge", "--ff-only", start]).catch(() => {});
       return;
     }
-    const start = await startPointIn(worktreePath, startFromBranch);
     await run("git", ["-C", worktreePath, "checkout", "-b", branch, ...(start ? [start] : [])]);
   }
 

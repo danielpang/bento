@@ -1059,9 +1059,25 @@ after each later commit. Do not add a push that nobody asked for.
 All three go through `publishFeatureBranches`, which asks GitHub about
 the branch's recorded pull request first (`mergedPullRequests`, the
 stored state when GitHub cannot be read) and refuses a merged one in
-words (`mergedPullRequestRefusal`). New work after a merge goes on the
-rotated branch the next run cuts (`branchForRun`). A new publish path
-for a card goes through `publishFeatureBranches` so it keeps the rule.
+words (`mergedPullRequestRefusal`). A new publish path for a card goes
+through `publishFeatureBranches` so it keeps the rule.
+
+New work after a merge goes on a follow-up branch, and the card takes it
+only once something changed. A question asked after the merge once moved
+the card to a new branch, dropped its pull request, and said so, for no
+change at all. So `branchForRun` checks the run out on the current base,
+on the next branch name, and records only `features.follow_up_branch`:
+the card keeps its branch and its merged pull request. `takeFollowUpBranch`
+(`orchestrator/follow-up-branch.ts`) moves the card, with one transcript
+line, when a checkout has a commit the base lacks or an edit to a tracked
+file. It runs at each turn's end, at the run's end, before a publish, and
+before the next run, so an interrupted run's work is found too. Until
+then a later run fast-forwards the empty branch to the base as it is
+then. A session with a follow-up branch waiting is not finished by the
+merge sweeps, because the person wrote after the merge. Code that asks
+where new work lands uses `workBranch`; code that asks what the card
+published uses `cardBranch`. The runner route takes the branch at once,
+because the server cannot look into a runner's checkout.
 
 ## `/agent-<name>` hands a conversation to a saved agent
 

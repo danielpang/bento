@@ -18,7 +18,7 @@ import { queueRunFinishedSlack } from "../orchestrator/slack-notify.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 import { reportSandboxReady, sandboxOrigin } from "../orchestrator/sandbox-metrics.js";
 import { asPipelineRun, isPipelineRun } from "../orchestrator/pipeline-run.js";
-import { branchForRun, cardBranch } from "../orchestrator/branch-rotation.js";
+import { branchForRun, cardBranch, mergedSentence } from "../orchestrator/branch-rotation.js";
 import { githubConnectionFor } from "../github.js";
 
 const claimInput = z.object({
@@ -159,8 +159,9 @@ export function runnerRoutes(ctx: AppContext) {
       });
 
       /**
-       * As in the server executor, a card whose pull request merged continues
-       * on a new branch off the base. Decided here so both executors agree.
+       * A card whose pull request merged continues on a new branch off the
+       * base. This server cannot look into a runner's checkout for changes,
+       * so the card takes the branch at once.
        */
       const { branch, replaced } =
         candidate.run.role === "stage"
@@ -172,15 +173,14 @@ export function runnerRoutes(ctx: AppContext) {
           : { branch: cardBranch(candidate.feature), replaced: [] };
       /** Said here: the runner does not know why its branch changed. */
       if (replaced.length > 0) {
-        const numbers = replaced.map((pr) => `#${pr.number}`);
-        const landed =
-          numbers.length === 1
-            ? `Pull request ${numbers[0]} merged`
-            : `Pull requests ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} merged`;
+        await db(c, ctx)
+          .update(features)
+          .set({ branchName: branch, followUpBranch: null, prNumber: null })
+          .where(eq(features.id, candidate.feature.id));
         await appendRunEvent(ctx, candidate.run.id, {
           type: "message",
           role: "system",
-          text: `${landed}, so this card continues on a new branch, ${branch}, started from the base branch. The next publish opens a new pull request.`,
+          text: `${mergedSentence(replaced)}, so this card continues on a new branch, ${branch}, started from the base branch. The next publish opens a new pull request.`,
         });
       }
 
