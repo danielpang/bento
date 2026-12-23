@@ -10,7 +10,10 @@ import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const RELEASES = "https://github.com/danielpang/bento/releases";
+export const RELEASES = "https://github.com/collective-sw/bento/releases";
+// Where the repository was before it moved. Installed apps up to 0.3.22 refuse a
+// download from anywhere else, so the feeds name it until those have updated.
+const FORMER_RELEASES = "https://github.com/danielpang/bento/releases";
 const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ARCHES = ["arm64", "x64"];
 const PLATFORMS = { mac: "zip", linux: "AppImage" };
@@ -30,8 +33,9 @@ export function compare(a, b) {
   return 0;
 }
 
-export function downloadUrl(version, arch, platform = "mac") {
-  return `${RELEASES}/download/v${version}/Bento-${version}-${arch}.${PLATFORMS[platform]}`;
+/** The download a feed names. GitHub redirects the former address to the release. */
+export function downloadUrl(version, arch, platform = "mac", releases = FORMER_RELEASES) {
+  return `${releases}/download/v${version}/Bento-${version}-${arch}.${PLATFORMS[platform]}`;
 }
 
 function raw(base64, length, what) {
@@ -96,8 +100,8 @@ export function offered(feed) {
   const platform = Object.keys(PLATFORMS).find((p) => PLATFORMS[p] === extension);
   if ((feed.match(/<item>/g) ?? []).length !== 1 || !version || !url || !arch) throw new Error("The feed must offer exactly one release.");
   // The live feeds name the download Bento-Native until the first release under the new name.
-  const own = downloadUrl(version, arch, platform);
-  if (url !== own && url !== own.replace(`/Bento-${version}`, `/Bento-Native-${version}`)) throw new Error(`The feed's download ${url} is not ${version}'s own release.`);
+  const own = [RELEASES, FORMER_RELEASES].map((releases) => downloadUrl(version, arch, platform, releases));
+  if (!own.some((o) => url === o || url === o.replace(`/Bento-${version}`, `/Bento-Native-${version}`))) throw new Error(`The feed's download ${url} is not ${version}'s own release.`);
   stable(version);
   return { version, arch, platform };
 }
