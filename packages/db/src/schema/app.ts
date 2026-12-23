@@ -225,6 +225,8 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** The browser its agents may use: Bento's own panel, the person's browser, or none. A thread takes its chat's choice when it starts. */
+  browser: text("browser", { enum: ["bento", "own"] }),
   /** Sessions lists the card only under Archived when set. */
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,

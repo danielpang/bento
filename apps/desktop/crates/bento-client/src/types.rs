@@ -25,6 +25,16 @@ fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error>
     })
 }
 
+/// A browser a conversation's agents are given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserChoice {
+    /// The panel in this app.
+    Bento,
+    /// The person's own browser, through an extension.
+    Own,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -236,6 +246,9 @@ pub struct Feature {
     /// Started from the Sessions tab rather than the board.
     #[serde(default)]
     pub standalone: bool,
+    /// The browser its agents may use, if any.
+    #[serde(default)]
+    pub browser: Option<BrowserChoice>,
     /// Set while the session is archived, out of the Sessions list.
     #[serde(default)]
     pub archived_at: Option<String>,

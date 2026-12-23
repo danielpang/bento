@@ -154,9 +154,13 @@ pub fn split_message(text: &str) -> (String, String) {
 pub struct Toast {
     pub id: u64,
     pub text: String,
+    /// What the notice offers to do about it, by name.
+    pub action: Option<(&'static str, ToastAction)>,
     /// Clock seconds at which it goes; set on the first poll that sees it.
     pub until: Option<f64>,
 }
+
+pub type ToastAction = fn(&mut State, &mut rune::Tx);
 
 /// What one window shows and holds: its page, its project, its selection and composers. Each
 /// window has its own; `State` derefs to the one whose window is being drawn or handled.
@@ -167,6 +171,10 @@ pub struct Desk {
     pub inspector: PaneState,
     /// The Sessions page's side pane, sized on its own: it holds less than a card drawer.
     pub session_inspector: PaneState,
+    /// The browser panel, which takes the side pane's place while it is open.
+    pub browser: crate::browser::Browser,
+    /// The composer whose menu of browsers is open.
+    pub browser_menu: Option<crate::browser_use::Place>,
     /// The window's width in points, from its last layout (0 before the first).
     pub window_w: f32,
     /// The person opened the sidebar while the window was narrow, which otherwise shows the rail.
@@ -214,6 +222,8 @@ impl Desk {
             sidebar: PaneState::new(232.0).range(180.0, 360.0),
             inspector: PaneState::new(480.0).range(320.0, 760.0),
             session_inspector: PaneState::new(360.0).range(280.0, 760.0),
+            browser: Default::default(),
+            browser_menu: None,
             window_w: 0.0,
             narrow_sidebar: false,
             board_w: 0.0,
@@ -254,8 +264,16 @@ impl Desk {
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
+        self.push_toast(text.into(), None);
+    }
+
+    pub fn toast_with(&mut self, text: impl Into<String>, name: &'static str, action: ToastAction) {
+        self.push_toast(text.into(), Some((name, action)));
+    }
+
+    fn push_toast(&mut self, text: String, action: Option<(&'static str, ToastAction)>) {
         self.next_toast += 1;
-        self.toasts.push(Toast { id: self.next_toast, text: text.into(), until: None });
+        self.toasts.push(Toast { id: self.next_toast, text, action, until: None });
         // Three at most; the oldest goes first.
         if self.toasts.len() > 3 {
             self.toasts.remove(0);
@@ -270,7 +288,7 @@ impl Desk {
     pub fn age_toasts(&mut self, now: f64) -> (bool, Option<f64>) {
         const SHOWN_FOR: f64 = 6.0;
         for t in &mut self.toasts {
-            t.until.get_or_insert(now + SHOWN_FOR);
+            t.until.get_or_insert(now + if t.action.is_some() { 2.0 * SHOWN_FOR } else { SHOWN_FOR });
         }
         let before = self.toasts.len();
         self.toasts.retain(|t| t.until.is_some_and(|u| u > now));
@@ -339,6 +357,7 @@ pub struct State {
     pub media: crate::media::Media,
     pub backdrop: crate::backdrop::Backdrop,
     pub app_icon: crate::app_icon::AppIcon,
+    pub browsing: crate::browser::Host,
     /// The window that last had focus, which the menu bar acts on.
     pub focused: WinId,
     desks: Desks,
@@ -443,6 +462,7 @@ impl State {
     /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
     pub fn inspector_mut(&mut self) -> &mut PaneState {
         match self.screen {
+            _ if self.browser.is_open() => &mut self.browser.pane,
             Screen::Project => crate::pages::project::side_pane_mut(self),
             Screen::Sessions => &mut self.session_inspector,
             _ => &mut self.inspector,
@@ -489,6 +509,7 @@ impl State {
             media: crate::media::Media::default(),
             backdrop: crate::backdrop::Backdrop::default(),
             app_icon: crate::app_icon::AppIcon::default(),
+            browsing: Default::default(),
             focused: 0,
             desks: Desks::new(Desk::new()),
         }

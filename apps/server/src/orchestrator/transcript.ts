@@ -5,16 +5,27 @@ import type { AppContext } from "../context.js";
 import { recordedRunEvent } from "../events.js";
 import { disownRun, ownedByMeOrNobody, yielded } from "./run-ownership.js";
 
+const PICTURE_MIN_CHARS = 2_000;
+
+/** The event with the pictures inside it left out: a page screenshot in base64 would be read back with every transcript. */
+export function withoutPictures(event: AgentEvent): AgentEvent {
+  const json = JSON.stringify(event, (_, value: unknown) =>
+    typeof value === "string" && value.length >= PICTURE_MIN_CHARS && /^(data:image\/[a-z+.-]+;base64,)?[A-Za-z0-9+/]+=*$/.test(value) ? "(picture)" : value,
+  );
+  return JSON.parse(json) as AgentEvent;
+}
+
 /**
  * Appends one event to a run's transcript and announces it. Every transcript
  * write goes through here: the database allocates seq, because two processes
  * can drive one run during a restart. A (run_id, seq) violation means another
  * writer landed, so the insert retries.
  */
-export async function appendRunEvent(ctx: AppContext, runId: string, event: AgentEvent): Promise<void> {
+export async function appendRunEvent(ctx: AppContext, runId: string, said: AgentEvent): Promise<void> {
   // A draining process, or one whose run another server adopted, writes
   // nothing.
   if (yielded(ctx, runId)) return;
+  const event = withoutPictures(said);
   /**
    * For a run this process drives, the owner check rides on the insert
    * (ownedByMeOrNobody): zero rows back means the lease was taken, and the

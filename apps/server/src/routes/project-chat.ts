@@ -104,6 +104,8 @@ const start = z.object({
   attachments: messageAttachments.optional(),
   /** The first message opened with `/agent-<name>`: that agent takes it as a thread. */
   agentProfileId: z.string().uuid().optional(),
+  /** Lets the workstream's agents use a browser: Bento's panel or the person's own. */
+  browser: z.enum(["bento", "own"]).optional(),
 });
 
 /** What follows `/agent-<name>` in a first message, the thread's brief. */
@@ -439,6 +441,7 @@ export function projectChatRoutes(ctx: AppContext) {
           description: "",
           standalone: true,
           kind: "coordinator",
+          browser: body.browser ?? null,
           // Never published: the coordinator only reads.
           branchName: `bento/coordinator-${featureId.slice(0, 8)}`,
         })

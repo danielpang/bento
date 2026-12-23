@@ -77,7 +77,7 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
         .role("button")
         .label(spoken(c, s.card.asks(c)))
         .focusable(true).touch(t)
-        .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) { s.selected = None } else { data::select_card(s, &id) });
+        .on_press(move |s: &mut State| if s.selected.as_deref() == Some(&id) && !s.browser.is_open() { s.selected = None } else { data::select_card(s, &id) });
     // Metal says the card is alive (chrome, flowing) or waiting on a person (gold, still).
     let asks = s.card.asks(c);
     match c.status {
@@ -148,9 +148,7 @@ fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {
     let chip = label(format!("PR #{number}"), 11.0, 500.0, t.dim).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("pr-chip");
     match url {
         Some(url) => chip.role("link").label(format!("PR #{number}")).focusable(true).touch(t).on_press(move |s: &mut State, tx: &mut rune::Tx| {
-            if let Err(e) = tx.open_url(&url) {
-                s.toast(e.to_string());
-            }
+            crate::browser::open_link(s, tx, &url);
         }),
         None => chip,
     }

@@ -191,9 +191,7 @@ fn pr_row(s: &State, r: RowSpec, n: usize, t: &Tokens, k: &Kit) -> El {
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{number} in {} on GitHub", r.name))
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Err(e) = tx.open_url(&url) {
-                    s.toast(e.to_string());
-                }
+                crate::browser::open_link(s, tx, &url);
             });
         let link = open.build(k).key(format!("pr-open-{n}"));
         line = line.child(if state == Some("merged") {

@@ -170,9 +170,7 @@ pub fn show_artifact(s: &mut State, a: &bento_client::RunArtifact, tx: &mut Tx) 
         s.media.zoomed = Some(file);
     } else if matches!(a.kind.as_str(), "markdown" | "mermaid" | "html") {
         let Some(url) = s.conn.client.as_ref().map(|c| c.artifact_console_url(&a.id)) else { return };
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(e.to_string());
-        }
+        crate::browser::open_link(s, tx, &url);
     } else {
         open(s, &file);
     }

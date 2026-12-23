@@ -26,6 +26,8 @@ import {
   openLiveWire,
   writeFileCommand,
   type AgentAdapter,
+  BENTO_BROWSER_TOKEN_ENV,
+  type BrowserAccess,
   type BuildCommandInput,
   type LiveAsk,
   type LiveSession,
@@ -33,6 +35,7 @@ import {
   type McpFile,
   type CustomProviderSelection,
 } from "@bento/agents";
+import { browserForRun } from "./browser-access.js";
 import {
   agentProfiles,
   agentRuns,
@@ -598,7 +601,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const coordinatorRun = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
   // A session opens and updates its own pull request with the same grant.
   const threadRun = subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature);
-  let toolsBase = coordinatorRun || threadRun ? resolveGatewayBase(ctx, driver) : null;
+  const browserWanted = subject.kind === "pipeline" && run.role === "stage" ? subject.feature.browser : null;
+  let toolsBase = coordinatorRun || threadRun || browserWanted === "bento" ? resolveGatewayBase(ctx, driver) : null;
   // A local server binds loopback, which not every Docker forwards to. The
   // proxy's readiness route is this server at the same address.
   if (toolsBase && ctx.env.BENTO_MODE === "local" && driver.provider !== "local-process") {
@@ -623,7 +627,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     }
   }
   const projectToolsEnv: Record<string, string> =
-    toolsBase && grantToken
+    (coordinatorRun || threadRun) && toolsBase && grantToken
       ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
       : {};
 
@@ -732,6 +736,19 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     await saySystem("Dependency setup needs attention. Starting the agent with the error details so it can diagnose and repair the environment.");
   }
 
+  const browsing: Awaited<ReturnType<typeof browserForRun>> =
+    browserWanted
+      ? await browserForRun({
+          wanted: browserWanted,
+          panelUrl: toolsBase && grantToken ? `${toolsBase}/api/browser-tools/mcp` : null,
+          provider: driver.provider,
+          cli: profile.cli,
+          env: { ...adapter.env?.({ prompt: "", model: profile.model, cwd: "", credentials: runEnv }), ...runEnv, ...customProvider?.env },
+          loginEnv: authEnv,
+        })
+      : { loginEnv: authEnv };
+  if (browsing.refused && !(await saidEarlier(ctx, runId, run, browsing.refused))) await saySystem(browsing.refused);
+
   const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadToolsVersion } = await buildRunCommand(ctx, {
     driver,
     subject,
@@ -744,14 +761,16 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     projectTools: Object.keys(projectToolsEnv).length > 0,
     setupWarning: setupFailure,
     credentials: runEnv,
+    ...(browsing.browser ? { browser: browsing.browser } : {}),
     ...(customProvider?.selection ? { customProvider: customProvider.selection } : {}),
   });
 
   const execEnv = {
-    ...mergeAgentExecEnv(toolEnv, runEnv, authEnv, await gitIdentityEnv(ctx)),
-    ...(customProvider?.env ?? {}),
+    ...mergeAgentExecEnv(toolEnv, runEnv, browsing.loginEnv, await gitIdentityEnv(ctx)),
+    ...withToolConfig(customProvider?.env ?? {}, toolEnv),
     ...mcpEnv,
     ...projectToolsEnv,
+    ...(browsing.browser?.via === "bento" && grantToken ? { [BENTO_BROWSER_TOKEN_ENV]: grantToken } : {}),
   };
 
   // Tool settings files, written before every run because the sandbox
@@ -1163,6 +1182,13 @@ export function runnerReportedError(
   const advice = toolFailureAdvice(cli, base);
   if (advice) return `${base} ${advice}`;
   return withProviderOutageAdvice(base, { cli, model });
+}
+
+/** A custom provider brings opencode's whole config in one variable, so what the adapter put there is merged in. */
+export function withToolConfig(providerEnv: Record<string, string>, toolEnv: Record<string, string>): Record<string, string> {
+  const name = "OPENCODE_CONFIG_CONTENT";
+  if (!providerEnv[name] || !toolEnv[name]) return providerEnv;
+  return { ...providerEnv, [name]: JSON.stringify({ ...JSON.parse(toolEnv[name]), ...JSON.parse(providerEnv[name]) }) };
 }
 
 export function mergeAgentExecEnv(
@@ -1592,6 +1618,17 @@ function execFailureReason(ctx: AppContext, err: unknown): string {
 /** A live hold ends a minute short of the run limit, leaving the CLI room to exit. */
 const HOLD_MARGIN_MS = 60_000;
 
+/** An agent's tools are fixed when it starts, so one whose browser setting changed hears nothing more. */
+function endedByBrowserChange(ctx: AppContext, feature: Pick<typeof features.$inferSelect, "id" | "browser">, conversation: LiveConversation): LiveConversation {
+  return {
+    ...conversation,
+    goesOn: async () => {
+      const [now] = await ctx.db.select({ browser: features.browser }).from(features).where(eq(features.id, feature.id)).limit(1);
+      return !now || now.browser === feature.browser;
+    },
+  };
+}
+
 /** Who a run on a live adapter is talking to, or null for a run nobody can message. */
 async function liveConversationFor(
   ctx: AppContext,
@@ -1601,14 +1638,14 @@ async function liveConversationFor(
   projectTools = true,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
-    const conversation = cardConversation(ctx, {
+    const conversation = endedByBrowserChange(ctx, subject.feature, cardConversation(ctx, {
       featureId: subject.feature.id,
       runId: subject.run.id,
       role: subject.run.role,
       gateType: subject.stage.gateType,
       session: isSessionCard(subject.feature),
       idleSec: liveIdleSeconds({ configured: ctx.env.BENTO_LIVE_IDLE_SEC, provider: driver.provider }),
-    });
+    }));
     const featureId = subject.feature.id;
     // A held thread's run does not end with its turn, so the turn's end and a
     // question are what its coordinator hears.
@@ -1766,6 +1803,7 @@ async function buildRunCommand(
     /** Absent on reattach, where the live process already carries its environment. */
     credentials?: Record<string, string>;
     customProvider?: CustomProviderSelection;
+    browser?: BrowserAccess;
     /** The prompt mentions splitting a card only when the tool for it is there. */
     cardTools?: boolean;
     /** Whether a coordinator's thread commands reach this server. */
@@ -1878,6 +1916,7 @@ async function buildRunCommand(
     ...(combinedArgs.length ? { extraArgs: combinedArgs } : {}),
     ...(input.credentials ? { credentials: input.credentials } : {}),
     ...(input.customProvider ? { customProvider: input.customProvider } : {}),
+    ...(input.browser ? { browser: input.browser } : {}),
   };
   const live = liveSessionFor({ adapter, driver, subject, commandInput, attach: !input.sendInitialPrompt });
   /**

@@ -41,7 +41,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let update = s.updates.notice().filter(|_| s.phase == Phase::Ready && s.updates.details_open());
     if !s.toasts.is_empty() || update.is_some() {
-        let mut toasts: Vec<El> = s.toasts.iter().map(|toast| message_toast(toast.id, &toast.text, &k)).collect();
+        let mut toasts: Vec<El> = s.toasts.iter().map(|toast| message_toast(toast, &k)).collect();
         let bottom = if update.is_some() && !s.sidebar_shown() { 124.0 } else { 56.0 };
         if let Some(n) = update {
             toasts.push(update_details(&n, &t, &k));
@@ -60,9 +60,9 @@ fn toast_region(toasts: Vec<El>, bottom: f32) -> El {
 
 /// A notice is a whole sentence, so it wraps and the toast grows, where the
 /// kit's toast cuts its title to one line. The rest matches the kit's toast.
-fn message_toast(id: u64, text: &str, k: &Kit) -> El {
-    let c = &k.c;
-    let words = rune::text(text.to_owned())
+fn message_toast(toast: &crate::state::Toast, k: &Kit) -> El {
+    let (id, text, c) = (toast.id, &toast.text, &k.c);
+    let words = rune::text(text.clone())
         .key("title")
         .font(rune::TextStyle { line_height: 20.0, ..k.ty.ui_medium })
         .color(c.text_base)
@@ -78,9 +78,20 @@ fn message_toast(id: u64, text: &str, k: &Kit) -> El {
         .build(k)
         .key("close");
     let top = rune::row().key("top").w_full().gap(12.0).items_start().child(content).child(close);
-    let root = rune::col().key(format!("toast-{id}")).role("status").label(text.to_owned()).w(320.0).padding(12.0).radius(8.0).fill(c.layer_01);
-    k.elevate(root, &k.elevation.floating)
-        .child(top)
+    let root = rune::col().key(format!("toast-{id}")).role("status").label(text.clone()).w(320.0).padding(12.0).radius(8.0).fill(c.layer_01);
+    let action = toast.action.map(|(name, act)| {
+        let press = move |s: &mut State, tx: &mut rune::Tx| {
+            s.dismiss(id);
+            act(s, tx);
+        };
+        let button = rune_kit::Button::new(name).variant(rune_kit::ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(press).build(k).key("action");
+        rune::row().w_full().pt(8.0).child(button)
+    });
+    let root = k.elevate(root, &k.elevation.floating).child(top);
+    match action {
+        Some(a) => root.child(a),
+        None => root,
+    }
         .transition(rune::Transition::move_edge(rune::Edge::Bottom))
         .motion(rune::Spring::new(0.28, 0.0))
 }
@@ -183,6 +194,9 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     if let Some(trailing) = pages::toolbar(s, cx, t, k) {
         toolbar = toolbar.trailing(trailing);
     }
+    if let Some(globe) = crate::browser::globe(s, t, k) {
+        toolbar = toolbar.trailing(globe);
+    }
     let main = if s.projects.is_empty() && s.screen != Screen::Settings {
         // The first run intro takes the empty board's place until it has played.
         if s.screen == Screen::Board && onboarding::shows_intro(s) { onboarding::intro(s, t, k) } else { empty::no_projects(s, t) }
@@ -193,7 +207,9 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             _ => pages::view(s, cx, t, k, layer),
         }
     };
+    let browsing = s.browser.is_open();
     let side = match s.screen {
+        _ if browsing => Some(crate::browser::panel(s, t, k)),
         Screen::Board if composing => None,
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
         _ => pages::inspector(s, cx, t, k, layer),
@@ -223,6 +239,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     }
     if let Some(side) = side {
         let mut pane = match s.screen {
+            _ if browsing => s.browser.pane,
             Screen::Project => pages::project::side_pane(s),
             Screen::Sessions => s.session_inspector,
             _ => s.inspector,

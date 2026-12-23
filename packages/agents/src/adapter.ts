@@ -1,5 +1,6 @@
 import type { AgentCli, AgentDelta, AgentEvent, CustomProviderProtocol, RunOutcome } from "@bento/core";
 import { hasOllamaCredentials, OLLAMA_CREDENTIAL_NAMES, ollamaNeedsSavedCredentials, routesToOllama } from "@bento/core";
+import type { BrowserAccess } from "./browser.js";
 
 export interface BuildCommandInput {
   prompt: string;
@@ -15,6 +16,8 @@ export interface BuildCommandInput {
   customProvider?: CustomProviderSelection;
   /** A person can answer on this run, so a tool that can ask may. Off elsewhere. */
   askUser?: boolean;
+  /** The browser this run may use. Off unless the person turned it on for the session. */
+  browser?: BrowserAccess;
 }
 
 export interface CustomProviderSelection {

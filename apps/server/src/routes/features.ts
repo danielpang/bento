@@ -517,6 +517,24 @@ export function featureRoutes(ctx: AppContext) {
       ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
       return c.json(updated);
     })
+    /** Which browser this card's agents may use, or null for none. A held agent is let go, since its tools are fixed. */
+    .put("/:id/browser", zValidator("json", z.object({ browser: z.enum(["bento", "own"]).nullable() })), async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      const { browser } = c.req.valid("json");
+      if (feature.browser === browser) return c.json(feature);
+      const [updated] = await db(c, ctx)
+        .update(features)
+        .set({ browser, updatedAt: new Date() })
+        .where(eq(features.id, feature.id))
+        .returning();
+      if (!updated) return c.json({ error: "not found" }, 404);
+      deferAfterCommit(c, async () => {
+        await releaseHeldRuns(ctx, feature.id, { waitMs: 0 }).catch(() => {});
+        ctx.bus.emitBoardEvent({ type: "feature_updated", projectId: feature.projectId, featureId: feature.id });
+      });
+      return c.json(updated);
+    })
     /** Every finished run's events in order. The live run is streamed instead. */
     .get("/:id/conversation", async (c) => {
       const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));

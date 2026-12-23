@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::client::{Client, encode};
 use crate::error::Result;
-use crate::types::{AgentRun, Feature, RunStatus};
+use crate::types::{BrowserChoice, AgentRun, Feature, RunStatus};
 
 fn lenient_f64<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<f64>, D::Error> {
     Ok(match Option::<Value>::deserialize(d)? {
@@ -75,6 +75,9 @@ pub struct NewSession {
     /// A saved agent named with `/agent-<name>`: its skill comes along, and its tool and model win.
     #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
     pub agent_profile_id: Option<String>,
+    /// Lets its agents use a browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserChoice>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -183,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_session_without_a_title_sends_none() {
-        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None, attachments: Vec::new(), agent_profile_id: None }).unwrap();
+        let body = serde_json::to_value(NewSession { cli: "fake".into(), model: "fake-1".into(), prompt: "hi".into(), title: None, attachments: Vec::new(), agent_profile_id: None, browser: None }).unwrap();
         assert_eq!(body, serde_json::json!({"cli": "fake", "model": "fake-1", "prompt": "hi"}));
     }
 }

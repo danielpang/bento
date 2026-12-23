@@ -1056,6 +1056,7 @@ test("every entity route refuses a foreign tenant", async () => {
     ["POST", `/api/features/${feature.id}/move`, { body: JSON.stringify({ stageId: null }) }],
     ["POST", `/api/features/${feature.id}/finish`],
     ["POST", `/api/features/${feature.id}/archive`],
+    ["PUT", `/api/features/${feature.id}/browser`, { body: JSON.stringify({ browser: "own" }) }],
     ["POST", `/api/features/${feature.id}/unarchive`],
     ["GET", `/api/features/${feature.id}/gate`],
     ["GET", `/api/features/${feature.id}/changes`],

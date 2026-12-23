@@ -10,6 +10,8 @@ import { getAdapter } from "@bento/agents";
 import { agentCli } from "@bento/core";
 import type { AppContext } from "../context.js";
 import { readSettings, writeSettings, shouldShareAgentAuth } from "../settings.js";
+import { installBrowse } from "../browse-install.js";
+import { browseCommand, browserSetup, connectBrowse } from "../orchestrator/browser-access.js";
 import { gitIdentityEnv, localAgentAuthEnv } from "../orchestrator/agent-auth.js";
 import {
   cleanPickedPath,
@@ -105,6 +107,23 @@ export function settingsRoutes(
       if (!localOnly || !ctx.diskSpace) return c.json({ error: "not found" }, 404);
       const status = await ctx.diskSpace.check();
       return c.json({ warning: status?.warning ?? null });
+    })
+    /** What this computer has for letting agents use a browser. */
+    .get("/browser", async (c) => {
+      if (!localOnly) return c.json({ error: "not found" }, 404);
+      return c.json(await browserSetup(ctx));
+    })
+    /** Installs Browse if it is missing, then opens the page that connects its extension. */
+    .post("/browser/connect", async (c) => {
+      if (!localOnly || !isLoopbackHost(c.req.url)) return c.json({ error: "not found" }, 404);
+      // A cross-origin page can post a form without a preflight, but not JSON.
+      if (!/^application\/json\b/i.test(c.req.header("content-type") ?? "")) return c.json({ error: "send JSON" }, 415);
+      try {
+        await connectBrowse((await browseCommand()) ?? (await installBrowse(ctx.env.BENTO_DATA_DIR)));
+      } catch (err) {
+        return c.json({ error: `Could not set up Browse: ${err instanceof Error ? err.message : String(err)}` }, 502);
+      }
+      return c.json(await browserSetup(ctx));
     })
     .get("/folder-picker", async (c) => {
       if (!localOnly || !isLoopbackHost(c.req.url) || (await inContainer())) return c.json({ available: false });

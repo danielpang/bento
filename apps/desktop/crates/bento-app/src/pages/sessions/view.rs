@@ -5,6 +5,7 @@ use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, Segmente
 
 use super::{Archive, Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
 use crate::attach::Target;
+use crate::browser_use::Place;
 use crate::icons;
 use crate::data;
 use crate::metal::{self, orb};
@@ -47,6 +48,8 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         return centered("sessions", note("Loading sessions.", t));
     }
     let alone = p.alone();
+    // The browser is the third panel, so the conversation beside it takes the list's room.
+    let narrow = s.narrow() || s.browser.is_open();
     let pane = match (&p.compose, &p.open) {
         (Some(c), _) => Some(composer(s, c, alone && p.archive.is_none(), "What should the agent do?", t, k, layer)),
         (None, Some(o)) => Some(session(s, o, t, k, layer)),
@@ -54,7 +57,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     if let Some(a) = &p.archive {
         return match pane {
-            Some(pane) if s.narrow() => pane,
+            Some(pane) if narrow => pane,
             Some(pane) => row()
                 .key("sessions")
                 .w_full()
@@ -73,7 +76,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
             .h_full()
             .child(col().w_full().grow(1.0).shrink().min_h(0.0).child(pane))
             .child(archived_footer(p.archived_count, t)),
-        (List::Ready(_), Some(pane)) if alone || s.narrow() => pane,
+        (List::Ready(_), Some(pane)) if alone || narrow => pane,
         (List::Ready(rows), None) if rows.is_empty() => centered("sessions", note("Loading sessions.", t)),
         (List::Ready(rows), None) => col()
             .key("sessions")
@@ -545,6 +548,8 @@ fn composer_bar(s: &State, o: &Open, agent: Option<El>, t: &Tokens, k: &Kit, lay
         .plain()
         .build(k);
     let attach = crate::attach::control(s, Target::Session, "session-attach", o.busy, k, layer);
+    let browser = crate::browser_use::control(s, Place::Session, "session-browser", o.busy, k, layer);
+    let attach = row().gap(2.0).center_y().child(attach).children(browser);
     let chips = crate::attach::chips(s, Target::Session, "session", t, k);
     let field = crate::screens::parts::chat_box(attach, field, keys, chips, k, o.composer.focused || crate::attach::dropping(s, Target::Session)).key("session-composer");
     let field = crate::attach::drop_target(field, Target::Session, o.busy);
@@ -627,7 +632,8 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         .gap(8.0)
         .center_y()
         .flex_wrap()
-        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer));
+        .child(crate::attach::control(s, Target::Compose, "compose-attach", c.busy, k, layer))
+        .children(crate::browser_use::control(s, Place::Compose, "compose-browser", c.busy, k, layer));
     // In a workstream the pickers still choose the coordinator; the named agent gets a thread.
     let pickers = |tools: El| tools.child(row().gap(4.0).center_y().child(tool_key("Harness")).child(harness)).child(row().gap(6.0).center_y().child(tool_key("Model")).child(model));
     tools = match named {
@@ -779,9 +785,7 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
             .variant(ButtonVariant::Ghost)
             .help(format!("Open pull request #{number} in {name} on GitHub"))
             .on_press(move |s: &mut State, tx: &mut Tx| {
-                if let Err(e) = tx.open_url(&url) {
-                    s.toast(e.to_string());
-                }
+                crate::browser::open_link(s, tx, &url);
             })
             .build(k)
             .key(format!("session-pr-{n}"));

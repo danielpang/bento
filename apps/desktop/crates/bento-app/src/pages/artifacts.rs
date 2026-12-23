@@ -626,7 +626,10 @@ fn file_row(s: &State, card: &ProjectArtifactCard, a: &RunArtifact, t: &Tokens) 
         .role("button")
         .label(base_name(&a.path).to_owned())
         .focusable(true).pressable(t)
-        .on_press(move |s: &mut State| select(s, &feature, &id, true))
+        .on_press(move |s: &mut State| {
+            crate::browser::uncover(s);
+            select(s, &feature, &id, true);
+        })
         .child(ext_badge(kind_ext(&a.kind, Some(&a.path)), t, 40.0))
         .child(
             col()
@@ -642,9 +645,7 @@ fn file_row(s: &State, card: &ProjectArtifactCard, a: &RunArtifact, t: &Tokens) 
 
 pub(crate) fn open_in_browser(url: String) -> impl Fn(&mut State, &mut Tx) + 'static {
     move |s: &mut State, tx: &mut Tx| {
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(e.to_string());
-        }
+        crate::browser::open_link(s, tx, &url);
     }
 }
 

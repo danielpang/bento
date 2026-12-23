@@ -1856,6 +1856,33 @@ unless the whole app waits on them (`Msg::app_wide`). Streams are held per windo
 is the same in every window (the server, projects, settings, updates, onboarding, backdrop)
 stays on `State` itself. A periodic step for every window goes in `poll`'s `each_window`.
 
+## Agents reach a browser one conversation at a time, and Bento's own is drawn by the app
+
+`features.browser` says which browser a card's agents may use: null, `bento`
+or `own`. Its agent gets an MCP server for it only then
+(`orchestrator/browser-access.ts`), and only on the local process driver for
+`own`, because a sandbox cannot reach the person's browser.
+
+`bento` is the desktop app's browser panel. The server holds no browser: its
+tools (`browser/tools.ts`) ask the newest app connected to
+`GET /api/browser/requests` and wait for its answer (`browser/host.ts`), and
+the app works a tab of that conversation's own (`browser/agent.rs`). Page
+text is untrusted, and `read` says so to the agent. Only http and https
+addresses open, on both sides. A screenshot is left out of the transcript row
+(`withoutPictures`), because rows are read back whole.
+
+The panel takes the side pane's place, so a window never has more than three
+panels: Sessions gives up its list while a conversation and the browser are
+both open, and Settings its list of sections. A press that shows something in
+the side pane calls `browser::uncover` first, or nothing seems to happen. An
+agent's tools are fixed when it starts, so one whose browser setting changed
+hears no further message (`goesOn`): it ends with its turn and the message
+starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
+elsewhere `browsing.supported` is false, the globe is hidden and links open in
+the person's browser. A new link goes through `browser::open_link`; a sign in
+or an extension page goes through `open_outside`. Cookies are imported by the
+app when the person asks, and never through the server, so no agent can ask.
+
 ## Verify against something real before calling it done
 
 Type checks and green tests have repeatedly agreed with each other while
