@@ -288,6 +288,23 @@ fn push_line(entries: &mut Vec<Entry>, event: &AgentEvent, said: Said) {
     }
 }
 
+/// Writes a streamed fragment into the draft at `offset`, which the server counts in UTF-16 units.
+pub fn splice_draft(draft: &mut String, offset: u64, text: &str) {
+    let mut units = 0;
+    let mut at = draft.len();
+    for (i, c) in draft.char_indices() {
+        if units >= offset {
+            at = i;
+            break;
+        }
+        units += c.len_utf16() as u64;
+    }
+    if units == offset {
+        draft.truncate(at);
+        draft.push_str(text);
+    }
+}
+
 /// "Bash, Read ×3, Edit": names in first-use order with repeat counts.
 pub fn tools_line(calls: &[ToolCall]) -> String {
     let mut seen: Vec<(&str, usize)> = Vec::new();
@@ -304,6 +321,15 @@ pub fn tools_line(calls: &[ToolCall]) -> String {
 mod tests {
     use super::*;
     use bento_client::{Pipeline, Stage};
+
+    #[test]
+    fn a_draft_fragment_lands_at_its_utf16_offset() {
+        let mut draft = String::new();
+        for (offset, text) in [(0, "é"), (1, "😀"), (3, "a"), (9, "lost"), (2, "torn"), (1, "b")] {
+            splice_draft(&mut draft, offset, text);
+        }
+        assert_eq!(draft, "éb");
+    }
 
     fn feature(id: &str, status: &str, stage: Option<&str>, pos: &str) -> Feature {
         serde_json::from_value(serde_json::json!({"id": id, "projectId": "p", "title": id, "status": status, "currentStageId": stage, "boardPosition": pos})).unwrap()

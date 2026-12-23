@@ -752,7 +752,7 @@ pub fn apply(s: &mut State, m: Msg) {
             let Some(o) = page!(s).open.as_mut() else { return };
             match update {
                 RunUpdate::Event { event, recorded_at, .. } => {
-                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
+                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. } | AgentEvent::Result { .. }) {
                         o.transcript.draft.clear();
                     }
                     o.turn.on_event(&event);
@@ -766,14 +766,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     }
                     crate::screens::card::session_event(s, &event);
                 }
-                RunUpdate::Delta(d) if d.channel == "text" => {
-                    let draft = &mut o.transcript.draft;
-                    let offset = d.offset as usize;
-                    if offset <= draft.len() && draft.is_char_boundary(offset) {
-                        draft.truncate(offset);
-                        draft.push_str(&d.text);
-                    }
-                }
+                RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut o.transcript.draft, d.offset, &d.text),
                 RunUpdate::Turn(turn) => o.turn.on_turn(turn),
                 RunUpdate::Done { .. } => {
                     o.streaming = None;

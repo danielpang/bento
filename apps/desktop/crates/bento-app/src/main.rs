@@ -29,6 +29,8 @@ mod sparkle;
 mod state;
 mod suggestions;
 mod telemetry;
+#[cfg(feature = "tear")]
+mod tear_models;
 mod theme;
 mod updates;
 
@@ -466,6 +468,12 @@ fn transparent_window() -> rune::WindowOptions {
     options
 }
 
+#[cfg(feature = "tear")]
+fn main() {
+    tear_models::serve();
+}
+
+#[cfg(not(feature = "tear"))]
 fn main() {
     telemetry::load();
     let mut instance = None;
