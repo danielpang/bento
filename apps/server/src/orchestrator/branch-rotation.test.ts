@@ -76,6 +76,13 @@ test("a recorded merge is believed without asking GitHub", async () => {
   assert.equal(result.branch, "feature/x-a1b2c3d4-2");
 });
 
+test("a follow-up branch already waiting is kept when GitHub cannot be read", async () => {
+  const { db } = fakeDb(ONE_PR);
+  const result = await branchForRun(db, publisherSaying({}), { featureId: "card-1", branch: "feature/x-a1b2c3d4", followUpBranch: "feature/x-a1b2c3d4-2" });
+  assert.equal(result.branch, "feature/x-a1b2c3d4-2");
+  assert.equal(result.replaced.length, 1);
+});
+
 test("an open pull request keeps the card on its branch", async () => {
   const { db, wrote, deletedRows } = fakeDb(ONE_PR);
   const result = await branchForRun(db, publisherSaying({ 7: false }), {

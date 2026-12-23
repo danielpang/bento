@@ -17,6 +17,8 @@ import { loadEnv } from "../env.js";
 import { EventBus } from "../events.js";
 import { SecretBox } from "../secrets.js";
 import { finishMergedSessions } from "./project-pulls.js";
+import { takeFollowUpBranch } from "./follow-up-branch.js";
+import { publishCard } from "./publish-card.js";
 import { registerJobs } from "./run-executor.js";
 import { ownershipOf } from "./run-ownership.js";
 import { singleDriver } from "./sandbox-driver.js";
@@ -201,4 +203,30 @@ test("work a cancelled run left is found, and publishing with none is refused", 
     `Pull request #8 merged, so these changes are on a new branch, ${next}. The next publish opens a new pull request.`,
   ]);
   assert.equal((await cardOf(card!.id)).branchName, next);
+});
+
+test("the merged branch's own commits are not follow-up work", async () => {
+  const [card] = await ctx.db.select().from(features);
+  const [repo] = await ctx.db.select().from(repositories).where(eq(repositories.projectId, card!.projectId));
+  const worktree = ctx.worktrees.worktreePath(card!.id, repo!.name);
+  await git("-C", worktree, "commit", "--allow-empty", "-qam", "Shipped by a squash merge");
+  const waiting = `${card!.branchName}-next`;
+  await ctx.db.update(features).set({ followUpBranch: waiting }).where(eq(features.id, card!.id));
+
+  // As a run that failed before its checkout moved leaves it.
+  const taken = await takeFollowUpBranch(ctx, ctx.db, { featureId: card!.id, driver: ctx.drivers.default, repositories: [repo!] });
+  assert.equal(taken, null);
+  assert.equal((await cardOf(card!.id)).followUpBranch, waiting);
+});
+
+test("a publish inside a request's transaction leaves the card free for the push to record", async () => {
+  const [card] = await ctx.db.select().from(features);
+  const [repo] = await ctx.db.select().from(repositories).where(eq(repositories.projectId, card!.projectId));
+  // No remote, so the publish stops before it reaches GitHub.
+  await ctx.db.update(repositories).set({ repoUrl: "" }).where(eq(repositories.id, repo!.id));
+  await git("-C", ctx.worktrees.worktreePath(card!.id, repo!.name), "checkout", "-qb", card!.followUpBranch!);
+  await ctx.db.transaction(async (tx) => {
+    await publishCard(ctx, tx as never, card!, ctx.userId, () => {});
+    assert.equal((await cardOf(card!.id)).branchName, card!.followUpBranch);
+  });
 });

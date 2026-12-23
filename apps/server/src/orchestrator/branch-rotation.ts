@@ -44,7 +44,7 @@ export function mergedSentence(pulls: { number: number }[]): string {
 export async function branchForRun(
   db: Db,
   publisher: GitHubPublisher | undefined,
-  args: { featureId: string; branch: string },
+  args: { featureId: string; branch: string; followUpBranch?: string | null },
   options: { timeoutMs?: number } = {},
 ): Promise<RunBranch> {
   const unchanged: RunBranch = { branch: args.branch, replaced: [] };
@@ -69,8 +69,8 @@ export async function branchForRun(
   // rotated and not yet republished.
   if (rows.length === 0) return unchanged;
 
-  // Merged is final, so a recorded merge needs no read.
-  const unread = rows.filter((row) => row.state !== "merged");
+  // Merged is final, so a recorded merge, or a follow-up branch cut for one, needs no read.
+  const unread = args.followUpBranch ? [] : rows.filter((row) => row.state !== "merged");
   if (unread.length > 0) {
     if (!publisher) return unchanged;
     const merged = await withTimeout(allMerged(publisher, unread), options.timeoutMs ?? MERGED_READ_TIMEOUT_MS);

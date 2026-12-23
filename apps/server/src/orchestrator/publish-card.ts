@@ -61,13 +61,15 @@ export async function publishCard(ctx: AppContext, tx: Db, card: Feature, by: st
     return { refused: err instanceof Error ? err.message : "no driver configured on this server" };
   }
   if (feature.followUpBranch) {
-    const taken = await takeFollowUpBranch(ctx, tx, {
+    // Not on `tx`: the push below records itself on this row over another
+    // connection, and would wait on a transaction that is waiting on it.
+    const taken = await takeFollowUpBranch(ctx, ctx.db, {
       featureId: feature.id,
       driver: publishDriver,
       handle: sandbox ? { externalId: sandbox.externalId, provider: publishDriver.provider, workdir: sandbox.workdir } : undefined,
       repositories: repoRows,
     });
-    const [fresh] = await tx.select().from(features).where(eq(features.id, feature.id)).limit(1);
+    const [fresh] = await ctx.db.select().from(features).where(eq(features.id, feature.id)).limit(1);
     if (fresh) feature = fresh;
     if (!taken && feature.followUpBranch) {
       return { refused: "this card's pull request was already merged and nothing has been committed since, so there is nothing to publish" };

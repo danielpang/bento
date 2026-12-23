@@ -386,7 +386,11 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
    */
   const rotation =
     subject.kind === "pipeline" && subject.run.role === "stage"
-      ? await branchForRun(ctx.db, publisher, { featureId: subject.feature.id, branch: cardBranch(subject.feature) })
+      ? await branchForRun(ctx.db, publisher, {
+          featureId: subject.feature.id,
+          branch: cardBranch(subject.feature),
+          followUpBranch: subject.feature.followUpBranch,
+        })
       : { branch: subject.branch, replaced: [] as Awaited<ReturnType<typeof branchForRun>>["replaced"] };
   const { branch, replaced } = rotation;
   if (subject.kind === "pipeline" && replaced.length > 0) subject.feature = { ...subject.feature, followUpBranch: branch };

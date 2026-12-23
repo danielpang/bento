@@ -168,7 +168,11 @@ export function runnerRoutes(ctx: AppContext) {
           ? await branchForRun(
               db(c, ctx),
               await githubConnectionFor(ctx, candidate.feature.organizationId, db(c, ctx)),
-              { featureId: candidate.feature.id, branch: cardBranch(candidate.feature) },
+              {
+                featureId: candidate.feature.id,
+                branch: cardBranch(candidate.feature),
+                followUpBranch: candidate.feature.followUpBranch,
+              },
             )
           : { branch: cardBranch(candidate.feature), replaced: [] };
       /** Said here: the runner does not know why its branch changed. */

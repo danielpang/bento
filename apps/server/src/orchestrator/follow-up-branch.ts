@@ -13,10 +13,12 @@ const CHECK_TIMEOUT_MS = 30_000;
 /**
  * Exit 0 when the checkout holds work: a commit the base lacks, or an edit to
  * a tracked file. Untracked files do not count, because an earlier run may
- * have left them.
+ * have left them. Neither does a checkout still on the merged branch ($2),
+ * whose commits a squash merge leaves outside the base.
  */
 const HAS_WORK = [
   `git rev-parse --git-dir >/dev/null 2>&1 || exit 1`,
+  `[ "$(git symbolic-ref --short -q HEAD)" != "$2" ] || exit 1`,
   `[ -z "$(git status --porcelain --untracked-files=no)" ] || exit 0`,
   `base="origin/$1"`,
   `git rev-parse --verify --quiet "$base^{commit}" >/dev/null || base="$1"`,
@@ -35,18 +37,18 @@ export interface Workspace {
  * Moves the card onto its follow-up branch once a checkout holds work, and
  * returns the line that says so. Null when no branch is waiting or nothing
  * changed. Called wherever work may have appeared: a turn's end, a run's end,
- * a publish, and the start of the next run.
+ * a publish, the start of the next run, and an idle card's save.
  */
 export async function takeFollowUpBranch(ctx: AppContext, db: Db, workspace: Workspace): Promise<{ branch: string; note: string } | null> {
   const [feature] = await db.select().from(features).where(eq(features.id, workspace.featureId)).limit(1);
   const branch = feature?.followUpBranch;
   if (!feature || !branch) return null;
-  if (!(await anyHasWork(ctx, workspace))) return null;
+  if (!(await anyHasWork(ctx, workspace, cardBranch(feature)))) return null;
 
   // Its pull request rows stay as the card's record, under the branch that merged.
   const [taken] = await db
     .update(features)
-    .set({ branchName: branch, followUpBranch: null, prNumber: null, updatedAt: new Date() })
+    .set({ branchName: branch, followUpBranch: null, prNumber: null })
     .where(and(eq(features.id, feature.id), eq(features.followUpBranch, branch)))
     .returning({ id: features.id });
   if (!taken) return null;
@@ -69,10 +71,10 @@ export async function takeFollowUpBranch(ctx: AppContext, db: Db, workspace: Wor
   };
 }
 
-async function anyHasWork(ctx: AppContext, workspace: Workspace): Promise<boolean> {
+async function anyHasWork(ctx: AppContext, workspace: Workspace, mergedBranch: string): Promise<boolean> {
   const answers = await Promise.all(
     workspace.repositories.map(async (repo) => {
-      const argv = ["-c", HAS_WORK, "sh", repo.defaultBranch];
+      const argv = ["-c", HAS_WORK, "sh", repo.defaultBranch, mergedBranch];
       try {
         if (workspace.driver.workspace === "host") {
           await run("sh", argv, { cwd: ctx.worktrees.worktreePath(workspace.featureId, repo.name), timeout: CHECK_TIMEOUT_MS });

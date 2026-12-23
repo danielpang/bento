@@ -1071,12 +1071,16 @@ the card keeps its branch and its merged pull request. `takeFollowUpBranch`
 (`orchestrator/follow-up-branch.ts`) moves the card, with one transcript
 line, when a checkout has a commit the base lacks or an edit to a tracked
 file. It runs at each turn's end, at the run's end, before a publish, and
-before the next run, so an interrupted run's work is found too. Until
-then a later run fast-forwards the empty branch to the base as it is
-then. A session with a follow-up branch waiting is not finished by the
-merge sweeps, because the person wrote after the merge. Code that asks
-where new work lands uses `workBranch`; code that asks what the card
-published uses `cardBranch`. The runner route takes the branch at once,
+before the next run, so an interrupted run's work is found too. A
+checkout still on the merged branch never counts: a squash merge leaves
+that branch's commits outside the base. The idle reap takes the branch
+as well, after it commits leftovers, so the save goes to the follow-up
+branch. Until then a later run fast-forwards the empty branch to the
+base as it is then. A session with a follow-up branch waiting is not
+finished by the merge sweeps, because the person wrote after the merge.
+Code that asks where new work lands uses `workBranch`; code that asks
+what the card published uses `cardBranch`. The runner route takes the
+branch at once,
 because the server cannot look into a runner's checkout.
 
 ## `/agent-<name>` hands a conversation to a saved agent
