@@ -904,7 +904,7 @@ has none. The
 bearer is the run's grant, so it dies with the run, and the route
 serves a grant whose run is on a coordinator card, for that card's
 project, and a session's own run for `open_pull_request` on its own
-card (and `tell_coordinator` when a chat started it). Every other
+card (and `tell_coordinator` and `update_todos` when a chat started it). Every other
 caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
@@ -936,9 +936,15 @@ which the Mac app draws as "From your threads"), counts toward
 `MAX_UNATTENDED_TURNS` like any wake, and past that ceiling is refused
 in words so the agent puts it in its end of turn report instead. A
 thread's commands (`threadTools`) are in the prompt that opens its
-session; a resumed session is told them again only when the run it
-resumes did not have them (`agent_runs.thread_tools`), not on every
-message.
+session. On resume they are repeated only if the preceding run had no
+commands or an older `agent_runs.thread_tools_version`. The legacy
+`thread_tools` flag predates `update_todos` and counts as version 1.
+
+Workstream threads use `update_todos` to record checklist snapshots in
+`run_events`. Desktop draws them only in the Workstream thread view.
+If the latest snapshot in a finished run predates the transcript tail,
+the conversation block carries it separately as `olderTodos`. Paging
+in its original event replaces the snapshot rather than duplicating it.
 
 The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the

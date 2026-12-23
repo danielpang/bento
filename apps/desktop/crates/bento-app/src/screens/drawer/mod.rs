@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use bento_client::{
-    AgentEvent, AgentProfile, Client, Conversation, EventsPage, FeatureChanges, FeatureDetail, FeatureEvent, GateState, RunArtifact,
+    AgentEvent, AgentProfile, Client, Conversation, EventsPage, FeatureChanges, FeatureDetail, FeatureEvent, GateState, OlderThreadTodos, RunArtifact,
 };
 use rune::{El, ImageCache, Tx, row};
 use rune_kit::Kit;
@@ -54,13 +54,42 @@ pub struct RunPage {
     /// When each of `events` was recorded, at the same index.
     pub recorded_at: Vec<Option<String>>,
     pub entries: Vec<Entry>,
+    pub older_todos: Option<OlderThreadTodos>,
     pub paged: bool,
     pub loading: bool,
 }
 
 impl RunPage {
     fn new(run: &str, first_seq: Option<u64>, earlier: u64, events: Vec<AgentEvent>, recorded_at: Vec<Option<String>>) -> RunPage {
-        RunPage { run: run.to_owned(), first_seq, earlier, entries: data::entries_at(&events, &recorded_at), events, recorded_at, paged: false, loading: false }
+        RunPage { run: run.to_owned(), first_seq, earlier, entries: data::entries_at(&events, &recorded_at), events, recorded_at, older_todos: None, paged: false, loading: false }
+    }
+
+    fn prepend(&mut self, got: EventsPage) {
+        let (mut events, mut recorded_at) = (got.events, got.recorded_at);
+        recorded_at.resize(events.len(), None);
+        events.append(&mut self.events);
+        recorded_at.append(&mut self.recorded_at);
+        let first_seq = got.first_seq.or(self.first_seq);
+        // Once the original update is in the transcript, it replaces the snapshot.
+        let older_todos = self.older_todos.take().filter(|todos| first_seq.is_some_and(|seq| todos.seq < seq));
+        *self = RunPage { paged: true, older_todos, ..RunPage::new(&self.run, first_seq, got.earlier, events, recorded_at) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earlier_pages_keep_the_checklist_snapshot_until_its_event_arrives() {
+        let mut page = RunPage::new("run", Some(401), 400, vec![], vec![]);
+        let items = vec![bento_client::ThreadTodo { text: "Test the change".into(), done: true }];
+        page.older_todos = Some(OlderThreadTodos { seq: 101, items: items.clone() });
+        page.prepend(EventsPage { first_seq: Some(201), earlier: 200, events: vec![], recorded_at: vec![] });
+        assert!(page.older_todos.is_some());
+        page.prepend(EventsPage { first_seq: Some(101), earlier: 100, events: vec![AgentEvent::ThreadTodos(items.clone())], recorded_at: vec![] });
+        assert!(page.older_todos.is_none());
+        assert_eq!(page.entries, vec![Entry::ThreadTodos(items)]);
     }
 }
 
@@ -165,7 +194,10 @@ pub fn loaded(s: &mut State, detail: FeatureDetail, conversation: &Conversation)
         .iter()
         .map(|b| match old.iter().find(|p| p.run == b.run_id && p.paged) {
             Some(kept) => kept.clone(),
-            None => RunPage::new(&b.run_id, b.first_seq, b.earlier, b.events.clone(), b.recorded_at.clone()),
+            None => RunPage {
+                older_todos: b.older_todos.clone(),
+                ..RunPage::new(&b.run_id, b.first_seq, b.earlier, b.events.clone(), b.recorded_at.clone())
+            },
         })
         .collect();
     r.detail = Some(detail);
@@ -236,14 +268,7 @@ pub fn apply(s: &mut State, m: Msg) {
             let Some(page) = r.pages.iter_mut().find(|p| p.run == run) else { return };
             page.loading = false;
             match result {
-                Ok(got) => {
-                    let (mut events, mut recorded_at) = (got.events, got.recorded_at);
-                    // A page's times line up with its events only when every earlier one had one.
-                    recorded_at.resize(events.len(), None);
-                    events.append(&mut page.events);
-                    recorded_at.append(&mut page.recorded_at);
-                    *page = RunPage { paged: true, ..RunPage::new(&page.run, got.first_seq.or(page.first_seq), got.earlier, events, recorded_at) };
-                }
+                Ok(got) => page.prepend(got),
                 Err(e) => s.toast(e),
             }
         }

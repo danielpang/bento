@@ -27,6 +27,7 @@ import { captureRunPullRequestDescription } from "./orchestrator/pull-request-de
 import { ownershipOf } from "./orchestrator/run-ownership.js";
 import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SecretBox } from "./secrets.js";
+import { CONVERSATION_EVENTS_PER_RUN } from "./routes/features.js";
 
 /**
  * Projects mode against a real server socket: the coordinator's agent reaches
@@ -684,6 +685,35 @@ test("a thread opens its own pull request, and the project lists what its thread
     await setStatus("succeeded");
   }
 
+  const conversation = async () => {
+    const res = await app.request(`/api/features/${thread.feature.id}/conversation`);
+    assert.equal(res.status, 200);
+    const { blocks } = await res.json();
+    return blocks.find((b: { runId: string }) => b.runId === thread.run.id);
+  };
+  const short = await conversation();
+  assert.equal(short.olderTodos, undefined, "an inline checklist does not need a snapshot");
+  const [last] = await ctx.db.select({ seq: runEvents.seq }).from(runEvents)
+    .where(eq(runEvents.runId, thread.run.id)).orderBy(desc(runEvents.seq)).limit(1);
+  const afterSeq = last!.seq;
+  const output = { type: "message", role: "assistant", text: "More output" };
+  await ctx.db.insert(runEvents).values(Array.from({ length: CONVERSATION_EVENTS_PER_RUN }, (_, i) => ({
+    runId: thread.run.id, seq: afterSeq + i + 1, type: output.type, payload: output,
+  })));
+  const long = await conversation();
+  assert.equal(long.firstSeq, afterSeq + 1);
+  assert.equal(long.earlier, short.earlier + short.events.length);
+  assert.equal(long.events.length, CONVERSATION_EVENTS_PER_RUN);
+  assert.ok(long.events.every((e: { type: string }) => e.type !== "thread_todos"));
+  const older = await app.request(`/api/runs/${thread.run.id}/events/before?seq=${long.firstSeq}`);
+  assert.equal(older.status, 200);
+  const { events } = await older.json();
+  const latestTodo = events.findLast((e: { type: string }) => e.type === "thread_todos");
+  assert.ok(latestTodo, "the original update is still available through pagination");
+  assert.deepEqual(long.olderTodos.items, [{ text: "Test the change", done: true }]);
+  assert.deepEqual(long.olderTodos.items, latestTodo.items);
+  assert.ok(long.olderTodos.seq < long.firstSeq);
+
   const branch = thread.feature.branchName!;
   await ctx.db.insert(featurePullRequests).values([
     { featureId: thread.feature.id, repoUrl: "https://github.com/acme/app", branch, number: 7, url: "https://github.com/acme/app/pull/7" },
@@ -740,7 +770,7 @@ test("a thread opens its own pull request, and the project lists what its thread
   await runEnded(next!.id);
 });
 
-test("a thread's session is told its commands once, and again only after a run that did not have them", { timeout: 120_000 }, async () => {
+test("a thread's session gets a reminder only when its commands are missing or outdated", { timeout: 120_000 }, async () => {
   const projectId = await project("Reminders");
   await post(`/api/projects/${projectId}/chat`, { coordinator: { cli: "fake", model: "fake-coordinator" } }, "PATCH");
   const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Hello." });
@@ -755,6 +785,7 @@ test("a thread's session is told its commands once, and again only after a run t
   const [opened] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, thread.run.id));
   assert.equal(opened!.threadTools, true);
   assert.ok(opened!.cliSessionId, "the fake agent reports a session to resume");
+  assert.ok(opened!.threadToolsVersion > 1);
 
   const followUp = async (text: string) => {
     const before = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, thread.feature.id));
@@ -773,13 +804,20 @@ test("a thread's session is told its commands once, and again only after a run t
   assert.match(resumed.prompt, /run your open_pull_request command, and again after each later commit/, "but every resumed turn says who publishes");
   assert.equal(resumed.run.threadTools, true);
 
-  // A run whose agent did not have them (an older run, or one that could not reach Bento) leaves the next one to say them.
-  await ctx.db.update(agentRuns).set({ threadTools: false }).where(eq(agentRuns.id, resumed.run.id));
+  // A pre-upgrade run knew the old commands but not update_todos.
+  await ctx.db.update(agentRuns).set({ threadToolsVersion: 0 }).where(eq(agentRuns.id, resumed.run.id));
   const reminded = await followUp("And more.");
   assert.match(reminded.prompt, /BENTO_PROJECT_URL\/open_pull_request/);
   assert.match(reminded.prompt, /BENTO_PROJECT_URL\/tell_coordinator/);
   assert.match(reminded.prompt, /BENTO_PROJECT_URL\/update_todos/);
-  assert.equal(reminded.run.threadTools, true);
+  assert.equal(reminded.run.threadToolsVersion, opened!.threadToolsVersion);
+  const afterUpgrade = await followUp("Carry on.");
+  assert.equal(afterUpgrade.run.cliSessionId, opened!.cliSessionId);
+  assert.doesNotMatch(afterUpgrade.prompt, /BENTO_PROJECT_URL\/update_todos/);
+
+  await ctx.db.update(agentRuns).set({ threadTools: false, threadToolsVersion: 0 }).where(eq(agentRuns.id, afterUpgrade.run.id));
+  const afterUnreachable = await followUp("Finish up.");
+  assert.match(afterUnreachable.prompt, /BENTO_PROJECT_URL\/update_todos/);
 });
 
 test("a plain session's run reaches only its own pull request command", { timeout: 120_000 }, async () => {

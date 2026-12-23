@@ -16,16 +16,22 @@ use crate::state::{Block, State};
 use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
-    pane(s, t, k, Some(layer), None)
+    pane(s, t, k, Some(layer), Surface::Board)
 }
 
 /// A project's thread in place of the thread list: the card drawer without the board's lane
 /// actions, since a thread has no stage, and with a way back to the list.
 pub fn thread(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
-    pane(s, t, k, Some(layer), Some(crate::pages::project::close_thread))
+    pane(s, t, k, Some(layer), Surface::WorkstreamThread)
 }
 
-fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: Option<fn(&mut State)>) -> El {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Board,
+    WorkstreamThread,
+}
+
+fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, surface: Surface) -> El {
     let Some(c) = s.selected.as_deref().and_then(|id| s.card(id)) else {
         return col().key("inspector").w_full().h_full().center().child(label("Select a card", 13.0, 400.0, t.faint));
     };
@@ -46,11 +52,11 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
         place = place.child(no_stage_chip(t));
     }
     let mut title = row().gap(10.0).center_y();
-    if let Some(back) = back {
-        title = title.child(icons::button(&icons::BACK, "Back to threads").on_press(back).build(k).key("thread-back"));
+    if surface == Surface::WorkstreamThread {
+        title = title.child(icons::button(&icons::BACK, "Back to threads").on_press(crate::pages::project::close_thread).build(k).key("thread-back"));
     }
     title = title.child(orb(material, flow, 18.0)).child(label(c.title.clone(), 14.0, 600.0, t.text).wrap().selectable(true).shrink());
-    if back.is_none() {
+    if surface == Surface::Board {
         title = title.child(spacer()).child(icons::button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.selected = None).build(k).key("drawer-close"));
     }
     let mut head = col().key("inspector-head").w_full().gap(10.0).child(place.child(label(lane, 11.5, 400.0, t.faint)));
@@ -61,7 +67,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
         head = head.child(label(c.note.clone(), 12.5, 400.0, t.dim).wrap());
     }
     if let Some(layer) = layer.as_deref_mut()
-        && back.is_none()
+        && surface == Surface::Board
     {
         head = head.child(card::actions(s, c, t, k, layer));
     }
@@ -76,7 +82,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
         .child(col().w_full().child(pane_head(title)).child(head))
         .child(card::panels(s, t, k))
         .child(drawer::tabs(s, &c.id, t))
-        .child(drawer::body(s, &c.id, back.is_some(), t, k));
+        .child(drawer::body(s, &c.id, surface == Surface::WorkstreamThread, t, k));
     if conversation {
         let mut scratch = Vec::new();
         pane = pane.child(composer(s, t, k, layer.unwrap_or(&mut scratch)));

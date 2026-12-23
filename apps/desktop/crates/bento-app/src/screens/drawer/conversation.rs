@@ -188,6 +188,9 @@ fn finished(s: &State, b: &Block, i: usize, page: Option<&RunPage>, thread: bool
             let more = row().w_full().center().child(pill);
             c = c.child(more);
         }
+        if thread && let Some(todos) = &p.older_todos {
+            c = c.child(checklist(&todos.items, format!("older-todos-{i}"), t));
+        }
         return entries(c, &p.entries, &i.to_string(), false, thread, days, s, t, k);
     }
     entries(c, &b.entries, &i.to_string(), false, thread, days, s, t, k)

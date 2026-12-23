@@ -407,6 +407,13 @@ pub struct InterruptResult {
     pub outcome: String,
 }
 
+/// A checklist snapshot from before a run's loaded transcript.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct OlderThreadTodos {
+    pub seq: u64,
+    pub items: Vec<ThreadTodo>,
+}
+
 /// One finished run in a card's conversation: the tail of its events.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", from = "RawConversationBlock")]
@@ -424,6 +431,7 @@ pub struct ConversationBlock {
     pub first_seq: Option<u64>,
     /// How many lines precede `events[0]`.
     pub earlier: u64,
+    pub older_todos: Option<OlderThreadTodos>,
 }
 
 #[derive(Deserialize)]
@@ -441,6 +449,8 @@ struct RawConversationBlock {
     first_seq: Option<u64>,
     #[serde(default)]
     earlier: u64,
+    #[serde(default)]
+    older_todos: Option<OlderThreadTodos>,
 }
 
 impl From<RawConversationBlock> for ConversationBlock {
@@ -456,6 +466,7 @@ impl From<RawConversationBlock> for ConversationBlock {
             recorded_at,
             first_seq: r.first_seq,
             earlier: r.earlier,
+            older_todos: r.older_todos,
         }
     }
 }
