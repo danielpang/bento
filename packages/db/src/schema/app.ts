@@ -219,6 +219,8 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** Its agents may use the person's browser. A thread takes its chat's choice when it starts. */
+  browser: boolean("browser").notNull().default(false),
   /** Sessions lists the card only under Archived when set. */
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,

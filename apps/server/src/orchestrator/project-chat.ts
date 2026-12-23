@@ -324,6 +324,7 @@ export async function startThread(
     : [];
   if (!pipeline || !firstStage) return { ok: false, reason: "this project's pipeline has no stage, so no session can start" };
 
+  const [chat] = await db.select({ browser: features.browser }).from(features).where(eq(features.id, session.featureId)).limit(1);
   const shownPrompt = "person" in input ? input.brief.trim() : ((await personsLatestWords(db, session.featureId)) ?? input.brief.trim());
   const featureId = crypto.randomUUID();
   const afterCommit: (() => void)[] = [];
@@ -341,6 +342,7 @@ export async function startThread(
           standalone: true,
           coordinatorId: coordinator.id,
           projectSessionId: session.id,
+          browser: chat?.browser ?? false,
           branchName: defaultFeatureBranch({ id: featureId, title: input.title }),
         })
         .returning();

@@ -58,6 +58,8 @@ const startSession = z.object({
   attachments: messageAttachments.optional(),
   /** A saved agent, `/agent-<name>` in the composer: its skill comes along, and its tool and model win over cli and model. */
   agentProfileId: z.string().uuid().optional(),
+  /** Lets the session's agent use the person's browser. */
+  browser: z.boolean().optional(),
 });
 
 /** Shared by the add and edit routes. Blank arrives as null: no such step. */
@@ -776,6 +778,7 @@ export function projectRoutes(ctx: AppContext) {
           title,
           description: body.prompt,
           standalone: true,
+          browser: body.browser ?? false,
           branchName: defaultFeatureBranch({ id: featureId, title }),
         })
         .returning();

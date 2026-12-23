@@ -6,6 +6,7 @@ import {
   type BuildCommandInput,
   type RecoveredMessage,
 } from "./adapter.js";
+import { claudeBrowserArgs } from "./browser.js";
 import { claudeCodeLiveProtocol } from "./claude-code-live.js";
 
 interface ClaudeContentBlock {
@@ -310,6 +311,7 @@ function sharedFlags(input: BuildCommandInput): string[] {
     input.customProvider?.modelId ?? ollamaModelId(input.model),
   ];
   if (input.resumeSessionId) flags.push("--resume", input.resumeSessionId);
+  flags.push(...claudeBrowserArgs(input.browser));
   if (input.extraArgs?.length) flags.push(...input.extraArgs);
   return flags;
 }
