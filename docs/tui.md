@@ -16,7 +16,7 @@ curl -fsSL https://usebento.ai/install.sh | sh
 
 Alternatively, you can [install from source](#install-from-source).
 
-Follow the installer's PATH instruction, adding it to `~/.zshrc` or `~/.bashrc`, then run `bento --version`. It prints the release tag, such as `v0.1.2`, and shows the same version during startup. A source checkout also shows its commit and dirty state when it differs from the tag. For a specific version, use its installer link from [GitHub Releases](https://github.com/danielpang/bento/releases).
+Follow the installer's PATH instruction, adding it to `~/.zshrc` or `~/.bashrc`, then run `bento --version`. It prints the release tag, such as `v0.1.2`, and shows the same version during startup. A source checkout also shows its commit and dirty state when it differs from the tag. For a specific version, use its installer link from [GitHub Releases](https://github.com/collective-sw/bento/releases).
 
 The [Mac app](../apps/desktop/scripts/README.md) uses the same Bento release version.
 One Git tag builds and publishes both applications.
@@ -95,7 +95,7 @@ Run `bento` and `bento update` from Ubuntu. For local sign-in sharing, install a
 With Git, Node.js 22.19+, pnpm 9.15.4, and Docker installed:
 
 ```sh
-git clone https://github.com/danielpang/bento.git
+git clone https://github.com/collective-sw/bento.git
 cd bento
 pnpm install
 docker build -t bento-sandbox:dev infra/sandbox-image

@@ -44,7 +44,7 @@ export async function runUpdate(installationRoot = fileURLToPath(new URL("../", 
         // whatever overrides a previous install left.
         BENTO_INSTALL_DIR: root,
         BENTO_BIN_DIR: binDir,
-        BENTO_GITHUB_REPO: "danielpang/bento",
+        BENTO_GITHUB_REPO: "collective-sw/bento",
         BENTO_VERSION: "",
         BENTO_UPDATE: "1",
       },
