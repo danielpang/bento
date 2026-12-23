@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-/** Normalized agent event: every adapter maps its CLI's stream into this shape. */
+export const threadTodoItems = z.array(z.object({
+  text: z.string().trim().min(1).max(200),
+  done: z.boolean(),
+})).min(1).max(12);
+
+/** Normalized agent events, from the CLI stream or from Bento itself. */
 export const agentEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("init"),
@@ -29,6 +34,11 @@ export const agentEvent = z.discriminatedUnion("type", [
     name: z.string(),
     phase: z.enum(["start", "end"]),
     detail: z.unknown().optional(),
+    raw: z.unknown().optional(),
+  }),
+  z.object({
+    type: z.literal("thread_todos"),
+    items: threadTodoItems,
     raw: z.unknown().optional(),
   }),
   z.object({
