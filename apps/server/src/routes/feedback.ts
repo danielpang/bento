@@ -5,7 +5,7 @@ import type { AppContext } from "../context.js";
 import { savedGitHubToken } from "../github.js";
 import { actor } from "../middleware/actor.js";
 
-export const FEEDBACK_REPOSITORY = "danielpang/bento";
+export const FEEDBACK_REPOSITORY = "collective-sw/bento";
 
 /** GitHub reads a prefilled issue from the address, which browsers cut past a few thousand characters. */
 const PREFILL_BODY_MAX = 6000;

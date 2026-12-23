@@ -298,11 +298,11 @@ fn scene_idea(s: &mut State) {
 }
 
 fn scene_sent(s: &mut State) {
-    scene_form(s).sent = Some(FeedbackSent::Filed { number: 412, url: "https://github.com/danielpang/bento/issues/412".into() });
+    scene_form(s).sent = Some(FeedbackSent::Filed { number: 412, url: "https://github.com/collective-sw/bento/issues/412".into() });
 }
 
 fn scene_finish(s: &mut State) {
-    scene_form(s).sent = Some(FeedbackSent::Prefilled { url: "https://github.com/danielpang/bento/issues/new".into(), reason: "no_token".into() });
+    scene_form(s).sent = Some(FeedbackSent::Prefilled { url: "https://github.com/collective-sw/bento/issues/new".into(), reason: "no_token".into() });
 }
 
 #[cfg(test)]

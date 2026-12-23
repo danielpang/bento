@@ -54,6 +54,8 @@ Put the printed public key in `apps/desktop/scripts/sparkle-public-key`, add the
 
 The feed is `appcast-<arch>.xml` on the `native-updates` release, which `release.yml` replaces only after a stable release whose native build succeeded. Its download must be that release's own `Bento-<version>-<arch>.zip`; the app refuses any other address.
 
+The repository moved from `danielpang/bento` to `collective-sw/bento` after v0.3.22. The app accepts a download at either address, but v0.3.22 and older accept only the old one, so `native-appcast.mjs` still writes it and GitHub redirects it. Switch it (`FORMER_RELEASES`) once a release that accepts both has been out long enough for installs to update, and never create a repository at the old address, because that ends the redirect.
+
 The app was called Bento Native through v0.3.20. Those installs accept an update only at a `Bento-Native-<version>-<arch>` address, so they have to be replaced by hand once. `~/.bento-native` and the `bento-native` deb package keep their names, so existing data carries over.
 
 ## Usage analytics

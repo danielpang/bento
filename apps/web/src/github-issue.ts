@@ -1,4 +1,4 @@
-export const ISSUES_URL = "https://github.com/danielpang/bento/issues";
+export const ISSUES_URL = "https://github.com/collective-sw/bento/issues";
 
 /** GitHub refuses a new-issue URL past about 8000 characters; the body is cut. */
 const MAX_URL_LENGTH = 7500;

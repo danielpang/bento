@@ -359,9 +359,9 @@ mod link_tests {
 
     #[test]
     fn addresses_are_found_without_the_sentence_around_them() {
-        let text = "Pushed to pull request #381: https://github.com/danielpang/bento/pull/381. See (http://localhost:3000/x)";
+        let text = "Pushed to pull request #381: https://github.com/collective-sw/bento/pull/381. See (http://localhost:3000/x)";
         let found: Vec<&str> = urls(text).into_iter().map(|r| &text[r]).collect();
-        assert_eq!(found, ["https://github.com/danielpang/bento/pull/381", "http://localhost:3000/x"]);
+        assert_eq!(found, ["https://github.com/collective-sw/bento/pull/381", "http://localhost:3000/x"]);
         assert!(urls("no links, nor https:// alone").is_empty());
     }
 }

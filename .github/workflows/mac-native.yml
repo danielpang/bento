@@ -178,7 +178,7 @@ jobs:
           APP="apps/desktop/target/bundle/Bento.app"
           case "$(lipo -archs "$APP/Contents/MacOS/bento-desktop")" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) exit 1 ;; esac
           ZIP="apps/desktop/target/bundle/Bento-$VERSION-$ARCH.zip"
-          FEED="https://github.com/danielpang/bento/releases/download/native-updates/appcast-$ARCH.xml"
+          FEED="https://github.com/collective-sw/bento/releases/download/native-updates/appcast-$ARCH.xml"
           test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "$FEED"
           KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")"
           test "$KEY" = "$(tr -d ' \n' < apps/desktop/scripts/sparkle-public-key)"

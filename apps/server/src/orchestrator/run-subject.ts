@@ -11,6 +11,7 @@ import {
 } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { BENTO_SWARM_SERVER_ID, BENTO_SWARM_SLUG } from "../mcp/swarm-server.js";
+import { workBranch } from "./branch-rotation.js";
 import { linkGitHubRemotes } from "./repo-remote.js";
 import {
   swarmBranchName,
@@ -110,7 +111,7 @@ async function pipelineSubject(
     project,
     organizationId: feature.organizationId,
     repoRows,
-    branch: feature.branchName ?? `feature/${feature.id.slice(0, 8)}`,
+    branch: workBranch(feature),
     workspaceKey: feature.id,
     sandboxOwner: { featureId: feature.id },
     snapshotLabel: `before ${stage.name}`,

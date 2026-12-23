@@ -76,7 +76,7 @@ public_key=${BENTO_SPARKLE_PUBLIC_KEY:-$(tr -d ' \n' < "$here/scripts/sparkle-pu
 updates=
 if printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' && [ -n "$public_key" ]; then
   updates="
-  <key>SUFeedURL</key><string>https://github.com/danielpang/bento/releases/download/native-updates/appcast-$arch.xml</string>
+  <key>SUFeedURL</key><string>https://github.com/collective-sw/bento/releases/download/native-updates/appcast-$arch.xml</string>
   <key>SUPublicEDKey</key><string>$public_key</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUScheduledCheckInterval</key><integer>21600</integer>

@@ -678,7 +678,14 @@
       "idx": 96,
       "version": "7",
       "when": 1795300000000,
-      "tag": "0096_session_browser",
+      "tag": "0096_feature_follow_up_branch",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1795400000000,
+      "tag": "0097_session_browser",
       "breakpoints": true
     }
   ]

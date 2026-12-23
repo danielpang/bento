@@ -33,7 +33,7 @@ Bento Desktop is a native app for Mac and Linux that runs Bento locally (`apps/d
 | Linux x64 | [AppImage](https://usebento.ai/download/linux/x64/appimage) · [.deb](https://usebento.ai/download/linux/x64/deb) |
 | Linux ARM64 | [AppImage](https://usebento.ai/download/linux/arm64/appimage) · [.deb](https://usebento.ai/download/linux/arm64/deb) |
 
-Every build is also attached to the [latest release](https://github.com/danielpang/bento/releases/latest). The AppImage updates itself; the .deb points you to the new release when one is out.
+Every build is also attached to the [latest release](https://github.com/collective-sw/bento/releases/latest). The AppImage updates itself; the .deb points you to the new release when one is out.
 
 See the [desktop app guide](./apps/desktop/scripts/README.md) for packaging and signing, and the [sidecar guide](./apps/desktop/sidecar/README.md) for how it runs the local server.
 
@@ -89,7 +89,7 @@ What a sandbox holds and can reach, model keys, MCP credentials and the network 
 
 ## Report an issue
 
-Found a bug? Open an issue at [github.com/danielpang/bento/issues](https://github.com/danielpang/bento/issues).
+Found a bug? Open an issue at [github.com/collective-sw/bento/issues](https://github.com/collective-sw/bento/issues).
 
 ## License
 

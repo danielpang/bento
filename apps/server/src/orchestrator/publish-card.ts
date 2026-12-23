@@ -1,10 +1,11 @@
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { repositories, sandboxes, type Db, type features } from "@bento/db";
+import { features, repositories, sandboxes, type Db } from "@bento/db";
 import type { SandboxDriver, SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
 import { pullRequestTemplateFor, shouldIncludeStageNotes } from "../settings.js";
 import { driverForSandbox } from "./sandbox-driver.js";
+import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { publishFeatureBranches, type PublishableRepository } from "./publish.js";
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
 import { recoverAncestryPublishFailures, type RebaseTarget } from "./rebase-run.js";
@@ -21,7 +22,8 @@ type Feature = typeof features.$inferSelect;
  * server pushes, never the agent: a push credential must not enter a sandbox.
  * A host driver reads worktrees and a clone driver exports bundles.
  */
-export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by: string, defer: (task: () => void) => void) {
+export async function publishCard(ctx: AppContext, tx: Db, card: Feature, by: string, defer: (task: () => void) => void) {
+  let feature = card;
   if (!feature.branchName) {
     return { refused: "this card has no branch yet; run an agent on it first" };
   }
@@ -58,6 +60,22 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   } catch (err) {
     return { refused: err instanceof Error ? err.message : "no driver configured on this server" };
   }
+  if (feature.followUpBranch) {
+    // Not on `tx`: the push below records itself on this row over another
+    // connection, and would wait on a transaction that is waiting on it.
+    const taken = await takeFollowUpBranch(ctx, ctx.db, {
+      featureId: feature.id,
+      driver: publishDriver,
+      handle: sandbox ? { externalId: sandbox.externalId, provider: publishDriver.provider, workdir: sandbox.workdir } : undefined,
+      repositories: repoRows,
+    });
+    const [fresh] = await ctx.db.select().from(features).where(eq(features.id, feature.id)).limit(1);
+    if (fresh) feature = fresh;
+    if (!taken && feature.followUpBranch) {
+      return { refused: "this card's pull request was already merged and nothing has been committed since, so there is nothing to publish" };
+    }
+  }
+  const branch = feature.branchName!;
   const exportRepository = publishDriver.exportRepository?.bind(publishDriver);
   let publishable: PublishableRepository[];
   if (exportRepository) {
@@ -88,7 +106,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
     const prepared = await ctx.worktrees.ensureAll(
       repoRows.map((r) => ({ name: r.name, localPath: r.localPath, defaultBranch: r.defaultBranch })),
       feature.id,
-      feature.branchName,
+      branch,
     );
     publishable = repoRows.map((row) => {
       const preparedRepo = prepared.find((p) => p.name === row.name);
@@ -106,7 +124,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   const { published, failures } = await publishFeatureBranches(ctx.db, publisher, {
     featureId: feature.id,
     featureTitle: feature.title,
-    branch: feature.branchName,
+    branch,
     repositories: publishable,
     template,
   }, { includeStageNotes });
@@ -122,7 +140,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
     rebaseTargets,
     {
       publisher,
-      branch: feature.branchName,
+      branch,
       repositories: publishable,
       includeStageNotes,
       template,
@@ -139,7 +157,7 @@ export async function publishCard(ctx: AppContext, tx: Db, feature: Feature, by:
   if (allPublished.length > 0) {
     await applyPendingPullRequestUpdates(ctx.db, publisher, {
       featureId: feature.id,
-      branch: feature.branchName,
+      branch,
       targets: allPublished,
     });
   }

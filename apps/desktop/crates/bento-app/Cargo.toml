@@ -8,8 +8,14 @@ publish.workspace = true
 name = "bento-desktop"
 path = "src/main.rs"
 
+[features]
+# Serves the Tear models (src/tear_models.rs) instead of opening the app: scripts/tear.sh.
+tear = ["dep:tear-host", "dep:serde"]
+
 [dependencies]
 bento-client = { path = "../bento-client" }
+tear-host = { git = "https://github.com/anomalyco/tear", tag = "v0.4.0", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { workspace = true }
 rune-fx = { workspace = true }

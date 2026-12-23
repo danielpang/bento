@@ -168,7 +168,7 @@ fn check() {
         if !updates::newer(&o.version, &current) {
             return Ok(None);
         }
-        updates::vet_download(&o.version, &o.display, &o.url, &current, &updates::appimage_url(&o.version, arch))?;
+        updates::vet_download(&o.version, &o.display, &o.url, &current, &updates::appimage_urls(&o.version, arch))?;
         Ok(Some(o))
     });
     match offer {
@@ -302,10 +302,13 @@ mod tests {
         let o = parse_feed(FEED).unwrap();
         assert_eq!(o.version, "1.3.0");
         assert_eq!(o.display, "1.3.0");
-        assert_eq!(o.url, updates::appimage_url("1.3.0", "x64"));
+        assert!(updates::appimage_urls("1.3.0", "x64").contains(&o.url));
         assert_eq!(o.length, 1234);
         assert_eq!(o.signature, "c2ln");
-        assert!(updates::vet_download(&o.version, &o.display, &o.url, "1.2.0", &updates::appimage_url("1.3.0", "x64")).is_ok());
+        let vet = |url: &str| updates::vet_download(&o.version, &o.display, url, "1.2.0", &updates::appimage_urls("1.3.0", "x64"));
+        assert!(vet(&o.url).is_ok());
+        assert!(vet(&o.url.replace("danielpang", "collective-sw")).is_ok());
+        assert!(vet(&o.url.replace("danielpang", "someone")).is_err());
         assert!(parse_feed(&FEED.replace("<item>", "<item></item><item>")).is_err());
         assert!(parse_feed(&FEED.replace(" length=\"1234\"", "")).is_err());
     }
