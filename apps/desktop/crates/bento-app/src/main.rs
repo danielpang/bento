@@ -328,12 +328,14 @@ const SCENES: &[pages::Scene] = &[
 ];
 
 fn readme_dark(s: &mut State) {
-    fixtures::readme(s);
+    pages::project::readme(s);
+    backdrop::fixtures::bundled(s, "bento-dark");
     s.settings.mode = pages::settings::Mode::Dark;
 }
 
 fn readme_light(s: &mut State) {
-    fixtures::readme(s);
+    pages::project::readme(s);
+    backdrop::fixtures::bundled(s, "bento-light");
     s.settings.mode = pages::settings::Mode::Light;
 }
 

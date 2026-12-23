@@ -906,6 +906,15 @@ pub mod fixtures {
         s.backdrop.kind = Kind::Glass;
     }
 
+    /// The window filled with one of the pictures that ship with the app.
+    pub fn bundled(s: &mut State, id: &str) {
+        let art = ART.iter().find(|a| a.id == id && a.bundled.is_some()).expect("a bundled picture");
+        want_art(s, art, false);
+        wait(&s.backdrop.pictures[&art_file(art, false)].pixels);
+        s.backdrop.kind = Kind::Image;
+        s.backdrop.picture = Picture::Art(art.id);
+    }
+
     pub fn picture(s: &mut State) {
         pictures(s);
         s.backdrop.kind = Kind::Image;

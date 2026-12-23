@@ -14,7 +14,7 @@ use crate::data::err;
 use crate::pages::sessions::{self, Compose, HARNESSES, starting_model};
 use crate::state::{Screen, State};
 
-pub use scenes::SCENES;
+pub use scenes::{SCENES, readme};
 pub use view::{all_workstreams, started_thread, thread_questions, toolbar, view};
 
 /// The most threads the settings offer at once; the server allows more.
