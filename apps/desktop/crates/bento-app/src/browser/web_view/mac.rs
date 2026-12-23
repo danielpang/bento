@@ -301,7 +301,8 @@ impl WebView {
         });
         // SAFETY: the block is `'static` and copied by WebKit.
         unsafe {
-            let world = WKContentWorld::worldWithName(&NSString::from_str("bento"), main_thread());
+            // Not a named world: WebKit empties one between calls, and the numbers of the last read with it.
+            let world = WKContentWorld::defaultClientWorld(main_thread());
             self.0.view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&NSString::from_str(script), None, &world, Some(&finished));
         }
     }
