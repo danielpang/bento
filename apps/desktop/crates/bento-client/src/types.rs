@@ -222,6 +222,9 @@ pub struct Feature {
     /// its last stage).
     #[serde(default)]
     pub current_stage_id: Option<String>,
+    /// The board lane the card is filed under. None is the backlog.
+    #[serde(default)]
+    pub board_stage_id: Option<String>,
     /// A decimal string; lexical order is not numeric order.
     #[serde(default)]
     pub board_position: Option<String>,
@@ -548,13 +551,13 @@ pub struct Board {
 
 impl Board {
     pub fn backlog(&self) -> impl Iterator<Item = &Feature> {
-        self.features.iter().filter(|f| f.current_stage_id.is_none() && !f.status.is_finished())
+        // A lane that was removed leaves its cards in the backlog.
+        let lanes = &self.pipeline.stages;
+        self.features.iter().filter(move |f| !f.status.is_finished() && !f.board_stage_id.as_deref().is_some_and(|id| lanes.iter().any(|l| l.id == id)))
     }
 
-    pub fn in_stage<'a>(&'a self, stage_id: &'a str) -> impl Iterator<Item = &'a Feature> + 'a {
-        self.features
-            .iter()
-            .filter(move |f| f.current_stage_id.as_deref() == Some(stage_id) && !f.status.is_finished())
+    pub fn in_lane<'a>(&'a self, stage_id: &'a str) -> impl Iterator<Item = &'a Feature> + 'a {
+        self.features.iter().filter(move |f| f.board_stage_id.as_deref() == Some(stage_id) && !f.status.is_finished())
     }
 
     pub fn completed(&self) -> impl Iterator<Item = &Feature> {
@@ -1066,16 +1069,17 @@ mod tests {
     #[test]
     fn board_lanes() {
         let f = |id: &str, status: &str, stage: Option<&str>| -> Feature {
-            serde_json::from_value(serde_json::json!({"id": id, "projectId": "p", "title": id, "status": status, "currentStageId": stage})).unwrap()
+            serde_json::from_value(serde_json::json!({"id": id, "projectId": "p", "title": id, "status": status, "boardStageId": stage})).unwrap()
         };
+        let lane: Stage = serde_json::from_value(serde_json::json!({"id": "s1", "pipelineId": "pl", "position": 0, "name": "Doing", "gateType": "manual"})).unwrap();
         let board = Board {
-            pipeline: Pipeline { id: "pl".into(), name: "Default".into(), stages: vec![] },
-            features: vec![f("a", "backlog", None), f("b", "active", Some("s1")), f("c", "done", Some("s1")), f("d", "cancelled", None)],
+            pipeline: Pipeline { id: "pl".into(), name: "Default".into(), stages: vec![lane] },
+            features: vec![f("a", "backlog", None), f("b", "active", Some("s1")), f("c", "done", Some("s1")), f("d", "cancelled", None), f("e", "active", Some("removed"))],
             runs: HashMap::new(),
         };
         let ids = |it: Box<dyn Iterator<Item = &Feature> + '_>| it.map(|f| f.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids(Box::new(board.backlog())), ["a"]);
-        assert_eq!(ids(Box::new(board.in_stage("s1"))), ["b"]);
+        assert_eq!(ids(Box::new(board.backlog())), ["a", "e"]);
+        assert_eq!(ids(Box::new(board.in_lane("s1"))), ["b"]);
         assert_eq!(ids(Box::new(board.completed())), ["c", "d"]);
     }
 }

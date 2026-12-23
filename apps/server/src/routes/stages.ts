@@ -110,6 +110,15 @@ export function stageRoutes(ctx: AppContext) {
       if (Number(occupied?.n ?? 0) > 0) {
         return c.json({ error: "cards are in this stage; move them first, then remove it" }, 409);
       }
+      // Runs, history and checks keep naming their stage, and a session's runs name the first one.
+      const used = await db(c, ctx).execute(sql`
+        select 1 from agent_runs where stage_id = ${found.stage.id}
+        union all select 1 from feature_events where from_stage_id = ${found.stage.id} or to_stage_id = ${found.stage.id}
+        union all select 1 from gate_checks where stage_id = ${found.stage.id}
+        limit 1`);
+      if (used.rows.length > 0) {
+        return c.json({ error: "agents have run under this stage, so their history still names it. Rename it instead." }, 409);
+      }
       await db(c, ctx).delete(stages).where(eq(stages.id, found.stage.id));
       return c.json({ ok: true });
     })

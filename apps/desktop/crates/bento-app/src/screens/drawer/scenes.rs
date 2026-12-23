@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use bento_client::{AgentEvent, AgentProfile, FeatureChanges, FeatureDetail, FeatureEvent, GateState, MessageRole, RunArtifact, RunStatus, ToolPhase};
+use bento_client::{AgentEvent, AgentProfile, FeatureChanges, FeatureDetail, FeatureEvent, MessageRole, RunArtifact, RunStatus, ToolPhase};
 use rune::ImageCache;
 use serde_json::{Value, json};
 
@@ -111,12 +111,6 @@ fn fixture(s: &mut State) {
     }))
     .unwrap();
     let profiles: Vec<AgentProfile> = serde_json::from_value(json!([{"id": "pm", "name": "Product Manager", "cli": "claude-code", "model": "claude-sonnet-5"}])).unwrap();
-    let gate: GateState = serde_json::from_value(json!({"status": "gated", "currentStageId": "investigation", "checks": [
-        {"id": "c1", "criterion": {"type": "run_succeeded"}, "status": "passed", "detail": {"message": "The agent finished"}},
-        {"id": "c2", "criterion": {"type": "command", "cmd": "test -f CHANGELOG.md"}, "status": "failed", "detail": {"message": "test -f CHANGELOG.md exited 1"}},
-        {"id": "c3", "criterion": {"type": "agent_judge", "agentProfileId": "pm"}, "status": "pending", "detail": null}
-    ]}))
-    .unwrap();
     let changes: FeatureChanges = serde_json::from_value(json!({"branch": "feature/add-a-contributing-guide-6999e2e6", "repositories": [{
         "name": "bento", "branch": "feature/add-a-contributing-guide-6999e2e6", "diff": DIFF, "truncated": false,
         "files": [{"path": "CONTRIBUTING.md", "additions": 9, "deletions": 0}, {"path": "README.md", "additions": 2, "deletions": 1}]
@@ -126,7 +120,6 @@ fn fixture(s: &mut State) {
     changes::show(&mut r.diff, &changes);
     r.detail = Some(detail);
     r.profiles = profiles;
-    r.gate = Load::Ready(gate);
     r.history = Load::Ready(history());
     r.changes = Load::Ready(changes);
     r.artifacts = Load::Ready(vec![

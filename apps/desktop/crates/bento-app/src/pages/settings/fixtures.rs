@@ -187,7 +187,7 @@ pub fn project(s: &mut State) {
          "gateCriteria": [{"type": "run_succeeded"}, {"type": "command", "cmd": "pnpm test", "timeoutSec": 600}], "createPr": true},
         {"id": "s3", "pipelineId": "pl", "position": 2, "name": "Code review", "defaultAgentProfileId": null, "gateType": "manual", "gateCriteria": [], "createPr": true},
     ]}));
-    let features = from!(json!([{"id": "f1", "projectId": "bento", "title": "x", "status": "active", "currentStageId": "s2"}]));
+    let features = from!(json!([{"id": "f1", "projectId": "bento", "title": "x", "status": "active", "boardStageId": "s2"}]));
     p.pipeline = Load::Ready((pipeline, features));
 }
 
@@ -197,12 +197,8 @@ pub fn stage(s: &mut State) {
     let st = pipeline.stages[1].clone();
     s.settings.projects.stage = Some(StageDraft {
         id: Some(st.id.clone()),
-        title: format!("Edit {}", st.name),
+        title: format!("Rename {}", st.name),
         name: TextEdit::new(&st.name),
-        agent: st.default_agent_profile_id.clone(),
-        gate: st.gate_type,
-        create_pr: st.create_pr,
-        criteria: st.gate_criteria.clone(),
     });
 }
 

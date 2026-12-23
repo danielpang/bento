@@ -148,12 +148,11 @@ fn open_thread(s: &mut State) {
         title: "Retry failed webhook deliveries".into(),
         description: String::new(),
         note: String::new(),
-        agent: "Codex CLI".into(),
         status: crate::model::Status::Running,
         run_id: Some("run-t2".into()),
         run_status: Some(RunStatus::Running),
         pr: None,
-        stageless: true,
+        session: true,
         held: false,
     };
     if let Some(lane) = s.lanes.first_mut() {

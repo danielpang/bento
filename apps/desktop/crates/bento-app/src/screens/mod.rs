@@ -206,7 +206,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         frame.c.bg_base = k.c.bg_base.alpha(s.backdrop.tint());
     }
     let side = side.map(|e| theme::floating_pane(e, t, &frame));
-    card::dialogs(s, t, k, layer);
+    card::dialogs(s, k, layer);
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);

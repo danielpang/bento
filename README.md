@@ -35,20 +35,24 @@ See the [desktop app guide](./apps/desktop/scripts/README.md) for packaging and 
 
 ## CLI
 
-The `bento` command runs a Bento server, or a server's agents, on a machine you own. It has no interface of its own. Requires **Node.js 22.19+**, `curl`, `tar`, and macOS or glibc Linux (x64/ARM64), plus **Docker running** for agents on that machine. On Windows, use [WSL 2](./docs/cli.md#windows-wsl-2).
+Requires **Node.js 22.19+**, `curl`, `tar`, and macOS or glibc Linux (x64/ARM64). Local mode also needs **Docker running**.
+
+**Windows:** use [WSL 2 setup](./docs/tui.md#windows-wsl-2), then run the commands below inside Ubuntu.
 
 ```bash
 curl -fsSL https://usebento.ai/install.sh | sh
 ```
 
-Follow the installer's PATH instruction, build the sandbox image, and start the server (use `/usr/local/lib/bento/sandbox` if installed there):
+Follow the installer's PATH instruction. For local agents, build the sandbox and open setup (use `/usr/local/lib/bento/sandbox` if installed there):
 
 ```sh
 docker build -t bento-sandbox:dev "$HOME/.local/lib/bento/sandbox"
-bento serve
+bento setup
 ```
 
-See the **[Bento CLI guide](./docs/cli.md)** for runners, scripted project setup, and `bento update`.
+Connect a repository, configure agents and credentials, then return to the board. Run `bento` next time; use `bento update` to upgrade.
+
+See the **[Bento CLI guide](./docs/tui.md)** for settings, shortcuts, and cloud setup (no local Docker required).
 
 ## Web UI
 
@@ -105,7 +109,7 @@ Turn on "Create a pull request" for a stage and a successful run there pushes th
 |                                            |                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------- |
 | [Bento Quick Overview](./docs/concepts.md) | Cards, sandboxes, worktrees, spend, tenancy                               |
-| [Bento CLI](./docs/cli.md)                 | Run a server or a runner on your own machine, and script project setup    |
+| [Bento CLI](./docs/tui.md)                 | Install, configure, run local or cloud agents, and keyboard shortcuts     |
 | [Pipelines](./docs/pipeline.md)            | Stages, gates, judge agents, the pipeline file, repository commands       |
 | [Coding agents](./docs/agents.md)          | What each tool can do, how each authenticates, talking to a working agent |
 | [Security](./docs/security.md)             | Proxy tokens, the MCP gateway, git access, network access                 |

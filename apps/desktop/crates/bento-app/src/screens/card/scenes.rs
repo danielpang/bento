@@ -69,12 +69,11 @@ fn stageless(s: &mut State) {
             title: "Add a rate limit to the public API".into(),
             description: "Limit each API key to 100 requests a minute on the public routes.".into(),
             note: "Reading src/routes/public.ts".into(),
-            agent: String::new(),
             status: crate::model::Status::Running,
             run_id: Some("run-ratelimit".into()),
             run_status: Some(bento_client::RunStatus::Running),
             pr: None,
-            stageless: true,
+            session: true,
             held: false,
         },
     );
@@ -204,7 +203,7 @@ pub const SCENES: &[Scene] = &[
             r.live_session = Some(true);
         }
         s.card.turn.on_turn(TurnState::Waiting);
-        if let Some(c) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.stageless) {
+        if let Some(c) = s.lanes.iter_mut().flat_map(|l| l.cards.iter_mut()).find(|c| c.id == "ratelimit") {
             c.held = true;
         }
     }),
@@ -224,10 +223,6 @@ pub const SCENES: &[Scene] = &[
         gated(s);
         s.card.more = true;
     }),
-    ("card/reject", |s| {
-        gated(s);
-        s.card.dialog = Some(Dialog::Reject(Box::new(TextEdit::new("The guide skips how to run the e2e tests."))));
-    }),
     ("card/delete", |s| {
         with_pull_requests(s);
         s.card.dialog = Some(Dialog::Delete);
@@ -236,9 +231,9 @@ pub const SCENES: &[Scene] = &[
         gated(s);
         s.card.dialog = Some(Dialog::Rollback);
     }),
-    ("card/move", |s| {
+    ("card/lane", |s| {
         gated(s);
-        s.card.dialog = Some(Dialog::Move);
+        s.card.lane_open = true;
     }),
     ("card/board", |s| {
         running(s, true);
@@ -256,7 +251,6 @@ pub const SCENES: &[Scene] = &[
         let mut form = NewCard::new();
         form.message = TextEdit::new("Add a rate limit to the public API\nLimit each API key to 100 requests a minute on the public routes. Leave the webhooks alone.");
         s.new_card = Some(form);
-        s.card.start_now.on = true;
     }),
     ("card/new-start-now-models", |s| {
         crate::fixtures::board(s);
@@ -264,7 +258,6 @@ pub const SCENES: &[Scene] = &[
         form.message = TextEdit::new("Add a rate limit to the public API\nLimit each API key to 100 requests a minute on the public routes. Leave the webhooks alone.");
         s.new_card = Some(form);
         let now = &mut s.card.start_now;
-        now.on = true;
         let current = now.model.text.clone();
         now.models.step(rune_kit::ComboboxEvent::Toggle { current: Some(&current) });
     }),

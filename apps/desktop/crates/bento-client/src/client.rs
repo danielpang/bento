@@ -168,41 +168,24 @@ impl Client {
         self.post("/api/features", Some(input))
     }
 
-    /// Puts the card in any stage, or the backlog with None. Entering a stage
-    /// with an assigned agent starts that agent.
-    pub fn move_feature(&self, feature_id: &str, stage_id: Option<&str>) -> Result<Feature> {
+    /// Files the card under a board lane, or the backlog with None. A label only.
+    pub fn set_lane(&self, feature_id: &str, stage_id: Option<&str>) -> Result<Feature> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Body<'a> {
             stage_id: Option<&'a str>,
         }
-        self.post(&format!("/api/features/{}/move", encode(feature_id)), Some(&Body { stage_id }))
+        self.post(&format!("/api/features/{}/lane", encode(feature_id)), Some(&Body { stage_id }))
     }
 
-    /// The next stage, or the first from the backlog.
-    pub fn advance_feature(&self, feature_id: &str) -> Result<Feature> {
-        self.post_empty(&format!("/api/features/{}/advance", encode(feature_id)))
-    }
-
-    /// One stage back; from done this reopens the card in its last stage.
-    pub fn move_feature_back(&self, feature_id: &str) -> Result<Feature> {
+    /// Reopens a done card.
+    pub fn reopen_feature(&self, feature_id: &str) -> Result<Feature> {
         self.post_empty(&format!("/api/features/{}/back", encode(feature_id)))
     }
 
-    /// Marks the card done from any stage (the Completed lane's drop).
+    /// Marks the card done from any lane.
     pub fn finish_feature(&self, feature_id: &str) -> Result<Feature> {
         self.post_empty(&format!("/api/features/{}/finish", encode(feature_id)))
-    }
-
-    /// Approves a manual stage, which advances the card.
-    pub fn approve_feature(&self, feature_id: &str) -> Result<ApproveResult> {
-        self.post_empty(&format!("/api/features/{}/approve", encode(feature_id)))
-    }
-
-    /// Rejects a manual stage, sending the card back one stage.
-    pub fn reject_feature(&self, feature_id: &str, reason: Option<&str>) -> Result<Feature> {
-        let query = reason.map(|r| format!("?reason={}", encode(r))).unwrap_or_default();
-        self.post_empty(&format!("/api/features/{}/reject{query}", encode(feature_id)))
     }
 
     pub fn conversation(&self, feature_id: &str) -> Result<Conversation> {

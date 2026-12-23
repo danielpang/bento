@@ -128,14 +128,6 @@ pub fn tool_summary(count: usize, line: String, t: &Tokens, k: &rune_kit::Kit) -
         .child(crate::theme::mono(line, 11.0, t.faint).wrap().selectable(true).selection_color(k.selection()))
 }
 
-/// Said beside a session's card, whose agent works while the card sits in the
-/// backlog, in no stage.
-pub const NO_STAGE: &str = "No stage";
-
-pub fn no_stage_chip(t: &Tokens) -> El {
-    label(NO_STAGE, 11.0, 500.0, t.faint).px(7.0).py(2.0).radius(9.0).border(1.0, t.line).key("no-stage")
-}
-
 /// The material and flow that say what a card is doing.
 pub fn metal_of(st: Status) -> (u32, f32) {
     match st {

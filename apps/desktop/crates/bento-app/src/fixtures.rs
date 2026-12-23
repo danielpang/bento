@@ -3,10 +3,10 @@
 use bento_client::{AgentEvent, MessageRole, RunStatus, ToolPhase};
 
 use crate::data;
-use crate::model::{AUTO_RULE, Card, Lane, LaneKind, NO_AGENT, REVIEW_RULE, Status};
+use crate::model::{Card, Lane, LaneKind, Status};
 use crate::state::{Block, NewCard, Phase, ProjectRow, State, Transcript};
 
-fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card {
+fn card(id: &str, title: &str, note: &str, status: Status) -> Card {
     let run_status = match status {
         Status::Running => Some(RunStatus::Running),
         Status::Gated | Status::Succeeded => Some(RunStatus::Succeeded),
@@ -18,25 +18,17 @@ fn card(id: &str, title: &str, note: &str, agent: &str, status: Status) -> Card 
         title: title.into(),
         description: String::new(),
         note: note.into(),
-        agent: agent.into(),
         status,
         run_id: run_status.map(|_| format!("run-{id}")),
         run_status,
         pr: None,
-        stageless: false,
+        session: true,
         held: false,
     }
 }
 
-fn stage(id: &str, name: &str, manual: bool, agent: Option<&str>, cards: Vec<Card>) -> Lane {
-    Lane {
-        kind: LaneKind::Stage(id.into()),
-        name: name.into(),
-        rule: if manual { REVIEW_RULE } else { AUTO_RULE }.into(),
-        agent: agent.unwrap_or(NO_AGENT).into(),
-        agent_profile_id: agent.map(|_| format!("agent-{id}")),
-        cards,
-    }
+fn stage(id: &str, name: &str, cards: Vec<Card>) -> Lane {
+    Lane { kind: LaneKind::Stage(id.into()), name: name.into(), cards }
 }
 
 /// No provider set up, so agents fall back to OpenCode Zen's free model.
@@ -101,36 +93,30 @@ pub fn board(s: &mut State) {
     s.project = Some("bento".into());
     model_catalog(s);
     listed_models(s);
-    let other = |id, name| Lane { kind: id, name, rule: String::new(), agent: String::new(), agent_profile_id: None, cards: Vec::new() };
+    let other = |id, name| Lane { kind: id, name, cards: Vec::new() };
     let mut backlog = other(LaneKind::Backlog, "Backlog".into());
-    backlog.cards = vec![card("image", "Audit sandbox image size", "", "", Status::Idle)];
+    backlog.cards = vec![card("image", "Audit sandbox image size", "", Status::Idle)];
     let mut completed = other(LaneKind::Completed, "Completed".into());
-    completed.cards = vec![card("copy", "Rename stage gate copy", "Pull request created", "", Status::Succeeded)];
+    completed.cards = vec![card("copy", "Rename stage gate copy", "Pull request created", Status::Succeeded)];
     s.lanes = vec![
         backlog,
         stage(
             "investigation",
             "Product investigation",
-            true,
-            Some("Product Manager"),
-            vec![card("contributing", "Add a CONTRIBUTING guide", "Write-up ready. Two open questions.", "", Status::Gated)],
+            vec![card("contributing", "Add a CONTRIBUTING guide", "Write-up ready. Two open questions.", Status::Succeeded)],
         ),
         stage(
             "implementation",
             "Implementation",
-            false,
-            Some("Software Engineer"),
             vec![
-                card("webhooks", "Retry failed webhook deliveries", "Editing webhook/sender.ts", "Software Engineer", Status::Running),
-                card("launcher", "Dark blue theme for the launcher", "Reading launcher/styles.css", "Software Engineer", Status::Running),
+                card("webhooks", "Retry failed webhook deliveries", "Editing webhook/sender.ts", Status::Running),
+                card("launcher", "Dark blue theme for the launcher", "Reading launcher/styles.css", Status::Running),
             ],
         ),
         stage(
             "review",
             "Code review",
-            true,
-            None,
-            vec![card("events", "Paginate run events", "Checks failed on the pull request.", "", Status::Failed)],
+            vec![card("events", "Paginate run events", "Checks failed on the pull request.", Status::Failed)],
         ),
         completed,
     ];
@@ -166,22 +152,20 @@ pub fn board(s: &mut State) {
 pub fn readme(s: &mut State) {
     board(s);
     s.lanes[0].cards.extend([
-        card("audit", "Export the audit log as CSV", "", "", Status::Idle),
-        card("upload", "Resume interrupted uploads", "", "", Status::Idle),
-        card("digest", "Weekly email digest", "", "", Status::Idle),
+        card("audit", "Export the audit log as CSV", "", Status::Idle),
+        card("upload", "Resume interrupted uploads", "", Status::Idle),
+        card("digest", "Weekly email digest", "", Status::Idle),
     ]);
-    s.lanes[1].cards.push(card("sso", "SAML sign in for teams", "Reading auth/providers.ts", "Product Manager", Status::Running));
-    s.lanes[1].cards.push(card("invites", "Invite teammates by link", "Write-up ready.", "", Status::Gated));
+    s.lanes[1].cards.push(card("sso", "SAML sign in for teams", "Reading auth/providers.ts", Status::Running));
+    s.lanes[1].cards.push(card("invites", "Invite teammates by link", "Write-up ready.", Status::Succeeded));
     s.lanes[2].cards = vec![
-        card("webhooks", "Retry failed webhooks", "Editing webhook/sender.ts", "Software Engineer", Status::Running),
-        card("limits", "Rate limit the public API", "Running the tests", "Software Engineer", Status::Running),
-        card("search", "Search across projects", "Reading search/index.ts", "Software Engineer", Status::Running),
-        card("theme", "Dark theme for emails", "Editing emails/theme.ts", "Software Engineer", Status::Running),
+        card("webhooks", "Retry failed webhooks", "Editing webhook/sender.ts", Status::Running),
+        card("limits", "Rate limit the public API", "Running the tests", Status::Running),
+        card("search", "Search across projects", "Reading search/index.ts", Status::Running),
+        card("theme", "Dark theme for emails", "Editing emails/theme.ts", Status::Running),
     ];
-    s.lanes[3].agent = "Code Reviewer".into();
-    s.lanes[3].agent_profile_id = Some("agent-review".into());
-    s.lanes[3].cards = vec![card("events", "Paginate run events", "Review ready. No blocking issues.", "", Status::Gated)];
-    s.lanes[4].cards.push(card("redirect", "Fix the double redirect", "Pull request merged", "", Status::Succeeded));
+    s.lanes[3].cards = vec![card("events", "Paginate run events", "Review ready. No blocking issues.", Status::Succeeded)];
+    s.lanes[4].cards.push(card("redirect", "Fix the double redirect", "Pull request merged", Status::Succeeded));
     let msg = |role, text: &str| AgentEvent::Message { role, text: text.into() };
     let tool = |name: &str| AgentEvent::Tool { name: name.into(), phase: ToolPhase::Start, detail: None, raw: None };
     s.transcript.blocks.clear();
@@ -245,7 +229,6 @@ pub fn gated(s: &mut State) {
 /// The new card chat starting pi on a computer that does not have it: said before sending.
 pub fn new_card_missing_tool(s: &mut State) {
     new_card(s);
-    s.card.start_now.on = true;
     s.card.start_now.cli = "pi";
     s.card.start_now.model = rune::TextEdit::new("anthropic/claude-sonnet-5");
     s.settings.agents.tools = crate::pages::settings::Load::Ready(

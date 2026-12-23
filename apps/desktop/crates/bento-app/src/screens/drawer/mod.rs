@@ -1,6 +1,6 @@
 //! The card drawer's review tabs: conversation, diff, artifacts and details.
 //! Each tab's data loads when the card's detail does, so it is fresh after
-//! every run, move and approval.
+//! every run and move.
 
 pub(crate) mod artifacts;
 pub(crate) mod changes;
@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use bento_client::{
-    AgentEvent, AgentProfile, Client, Conversation, EventsPage, FeatureChanges, FeatureDetail, FeatureEvent, GateState, RunArtifact,
+    AgentEvent, AgentProfile, Client, Conversation, EventsPage, FeatureChanges, FeatureDetail, FeatureEvent, RunArtifact,
 };
 use rune::{El, ImageCache, Tx, row};
 use rune_kit::Kit;
@@ -69,7 +69,6 @@ pub struct Review {
     pub tab: Tab,
     pub detail: Option<FeatureDetail>,
     pub profiles: Vec<AgentProfile>,
-    pub gate: Load<GateState>,
     pub history: Load<Vec<FeatureEvent>>,
     pub changes: Load<FeatureChanges>,
     pub diff: DiffState,
@@ -82,7 +81,6 @@ pub struct Review {
     pub pages: Vec<RunPage>,
     /// Tool groups and calls shown open, by their keys.
     pub open: HashSet<String>,
-    pub rechecking: bool,
     /// The transcript viewport's bottom edge, in window points.
     viewport_bottom: f32,
     /// The transcript's last line's top, in window points.
@@ -98,7 +96,6 @@ impl Default for Review {
             tab: Tab::Conversation,
             detail: None,
             profiles: Vec::new(),
-            gate: Load::Loading,
             history: Load::Loading,
             changes: Load::Loading,
             diff: changes::wrapped(DiffState::default()),
@@ -110,7 +107,6 @@ impl Default for Review {
             tokens: 0,
             pages: Vec::new(),
             open: HashSet::new(),
-            rechecking: false,
             viewport_bottom: 0.0,
             end_y: 0.0,
             scrolled_up: false,
@@ -132,13 +128,11 @@ impl Review {
 
 pub enum Msg {
     Profiles(Vec<AgentProfile>),
-    Gate { feature: String, result: Result<GateState, bento_client::Error> },
     History { feature: String, result: Result<Vec<FeatureEvent>, bento_client::Error> },
     Changes { feature: String, result: Result<FeatureChanges, bento_client::Error> },
     Artifacts { feature: String, result: Result<Vec<RunArtifact>, bento_client::Error> },
     Body { id: String, image: bool, result: Result<Vec<u8>, bento_client::Error> },
     Earlier { feature: String, run: String, result: Result<EventsPage, String> },
-    Rechecked { feature: String, result: Result<(), String> },
     /// An image finished decoding; the frame it wakes redraws it.
     Decoded,
 }
@@ -179,7 +173,7 @@ fn tokens_of(e: &AgentEvent) -> u64 {
     }
 }
 
-/// Reads the requirements, history, changes and artifacts again, keeping what is shown meanwhile.
+/// Reads the history, changes and artifacts again, keeping what is shown meanwhile.
 pub(crate) fn refresh(s: &mut State) {
     let feature = s.review.feature.clone();
     if feature.is_empty() {
@@ -188,8 +182,6 @@ pub(crate) fn refresh(s: &mut State) {
     if s.review.profiles.is_empty() {
         s.conn.spawn(|c: Client| Msg::Profiles(c.profiles().unwrap_or_default()));
     }
-    let f = feature.clone();
-    s.conn.spawn(move |c: Client| Msg::Gate { result: c.feature_gate(&f), feature: f });
     let f = feature.clone();
     s.conn.spawn(move |c: Client| Msg::History { result: c.feature_history(&f), feature: f });
     let f = feature.clone();
@@ -210,7 +202,6 @@ pub fn apply(s: &mut State, m: Msg) {
     let r = &mut s.review;
     match m {
         Msg::Profiles(p) => r.profiles = p,
-        Msg::Gate { feature, result } if feature == r.feature => keep(&mut r.gate, result),
         Msg::History { feature, result } if feature == r.feature => keep(&mut r.history, result),
         Msg::Changes { feature, result } if feature == r.feature => {
             if let Ok(c) = &result {
@@ -247,16 +238,6 @@ pub fn apply(s: &mut State, m: Msg) {
                 Err(e) => s.toast(e),
             }
         }
-        Msg::Rechecked { feature, result } if feature == r.feature => {
-            r.rechecking = false;
-            match result {
-                Ok(()) => {
-                    data::refetch_board(s);
-                    refresh(s);
-                }
-                Err(e) => s.toast(e),
-            }
-        }
         _ => {}
     }
 }
@@ -278,14 +259,6 @@ pub fn load_earlier(s: &mut State, index: usize) {
     let Some(seq) = page.first_seq.filter(|_| page.earlier > 0 && !page.loading) else { return };
     let run = page.run.clone();
     page.loading = conn.spawn(move |c: Client| Msg::Earlier { result: c.run_events_before(&run, seq, PAGE).map_err(err), feature, run });
-}
-
-pub fn recheck(s: &mut State) {
-    let feature = s.review.feature.clone();
-    if s.review.rechecking {
-        return;
-    }
-    s.review.rechecking = s.conn.spawn(move |c: Client| Msg::Rechecked { result: c.recheck_gate(&feature).map(drop).map_err(err), feature });
 }
 
 /// Reads an artifact in place, fetching only what the reader renders.
@@ -355,6 +328,6 @@ pub fn body(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
         Tab::Conversation => conversation::view(s, card, t, k),
         Tab::Changes => changes::tab(s, card, t, k),
         Tab::Artifacts => artifacts::tab(s, card, t, k),
-        Tab::Details => details::tab(s, card, t, k),
+        Tab::Details => details::tab(s, card, t),
     }
 }

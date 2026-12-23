@@ -11,7 +11,7 @@ use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::message::{self, Days};
-use crate::screens::parts::{metal_of, no_stage_chip, pill, status_color, tool_summary};
+use crate::screens::parts::{metal_of, pill, status_color, tool_summary};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
 
@@ -33,18 +33,15 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
     let open = s.card.detail.as_ref().is_some_and(|d| d.feature.id == c.id);
     let held = c.status == Status::Running && if open { s.card.held() } else { c.held };
     let (material, flow) = if held { metal_of(Status::Idle) } else { metal_of(c.status) };
-    // A stageless session's chip already says where it is, so no lane line.
-    let lane = if c.stageless { String::new() } else { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() };
+    // On the board the lane picker below names the lane.
+    let lane = if back.is_some() { s.lane_of(&c.id).map(|l| l.name.clone()).unwrap_or_default() } else { String::new() };
     let asks = s.card.asks(c);
     let word = if held && !asks { HELD } else { crate::screens::board::pill_word(c.status, c.run_status.is_some(), asks) };
-    let mut place = row().gap(8.0).center_y().child(pill(
+    let place = row().gap(8.0).center_y().child(pill(
         word,
         status_color(if asks { crate::model::Status::Gated } else { c.status }, t),
         t,
     ));
-    if c.stageless {
-        place = place.child(no_stage_chip(t));
-    }
     let mut title = row().gap(10.0).center_y();
     if let Some(back) = back {
         title = title.child(icons::button(&icons::BACK, "Back to threads").on_press(back).build(k).key("thread-back"));
@@ -63,7 +60,7 @@ fn pane(s: &State, t: &Tokens, k: &Kit, mut layer: Option<&mut Vec<El>>, back: O
     if let Some(layer) = layer.as_deref_mut()
         && back.is_none()
     {
-        head = head.child(card::actions(s, c, t, k, layer));
+        head = head.child(card::actions(s, c, k, layer));
     }
     let conversation = s.review.of(&c.id).is_none_or(|r| r.tab == Tab::Conversation);
     let mut pane = col()
