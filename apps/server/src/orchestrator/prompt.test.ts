@@ -82,15 +82,10 @@ test("an agent without the tool is never told about splitting", () => {
 });
 
 test("an agent with the card tools is asked to set the pull request text", () => {
-  const publishing = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, true, pullRequest);
-  assert.match(publishing, /set_pull_request/);
-  assert.match(publishing, /add_pull_request_comment/);
-  assert.match(publishing, /Bento applies it when this run publishes/);
-  assert.match(publishing, /write a concise summary of your work/);
-
-  const notPublishing = buildStagePrompt(feature, { ...stage, createPr: false }, [stage], [], undefined, undefined, true, pullRequest);
-  assert.match(notPublishing, /set_pull_request/);
-  assert.match(notPublishing, /keeps it until the branch is published/);
+  const prompt = buildStagePrompt(feature, stage, [stage], [], undefined, undefined, true, pullRequest);
+  assert.match(prompt, /set_pull_request/);
+  assert.match(prompt, /add_pull_request_comment/);
+  assert.match(prompt, /keeps it until the branch is published/);
 });
 
 test("an agent without the tools is never asked to set the pull request text", () => {
@@ -100,17 +95,17 @@ test("an agent without the tools is never asked to set the pull request text", (
   assert.doesNotMatch(prompt, /add_pull_request_comment/);
 });
 
-test("a publishing stage without the card tools writes the description, in the team's template, to the workspace file", () => {
-  const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, false, pullRequest);
-  assert.match(prompt, /Before you finish, write a description to \/workspace\/pull-request\.md/);
+test("a card run without the card tools writes the description, in the team's template, to the workspace file", () => {
+  const prompt = buildStagePrompt(feature, stage, [stage], [], undefined, undefined, false, pullRequest);
+  assert.match(prompt, /If you committed code changes, write a description to \/workspace\/pull-request\.md/);
   assert.match(prompt, /never committed/);
   assert.match(prompt, /## What changes does this PR add\?\n\n## How can we test the changes\?/);
-  assert.doesNotMatch(prompt, /set_pull_request/);
+  assert.doesNotMatch(prompt, /set_pull_request tool/);
 });
 
-test("a stage with the card tools fills the same template through set_pull_request", () => {
-  const prompt = buildStagePrompt(feature, { ...stage, createPr: true }, [stage], [], undefined, undefined, true, pullRequest);
-  assert.match(prompt, /Before you finish, call the set_pull_request tool/);
+test("a card run with the card tools fills the same template through set_pull_request", () => {
+  const prompt = buildStagePrompt(feature, stage, [stage], [], undefined, undefined, true, pullRequest);
+  assert.match(prompt, /If you committed code changes, call the set_pull_request tool/);
   assert.match(prompt, /## How can we test the changes\?/);
   assert.doesNotMatch(prompt, /pull-request\.md/);
 });
@@ -130,15 +125,14 @@ test("the merge prohibition still comes last, after the split paragraph", () => 
 });
 
 
-test("stage prompts describe server-owned publication and the actual automatic PR setting", () => {
-  for (const createPr of [true, false]) {
-    const prompt = buildStagePrompt(feature, { ...stage, createPr }, [stage]);
-    assert.match(prompt, /If the person asks you to push, push this branch/);
-    assert.doesNotMatch(prompt, /do not run git push/, "a person who asks for a push gets one");
-    assert.match(prompt, /Do not run gh pr create/);
-    assert.match(prompt, /do not ask the user for GitHub tokens/);
-    assert.match(prompt, createPr ? /Automatic PR creation is enabled/ : /Automatic PR creation is off/);
-  }
+test("a card run's prompt says Bento publishes only when asked", () => {
+  const prompt = buildStagePrompt(feature, stage, [stage]);
+  assert.match(prompt, /If the person asks you to push, push this branch/);
+  assert.doesNotMatch(prompt, /do not run git push/, "a person who asks for a push gets one");
+  assert.match(prompt, /Do not run gh pr create/);
+  assert.match(prompt, /do not ask the user for GitHub tokens/);
+  assert.match(prompt, /Bento does not publish by itself/);
+  assert.doesNotMatch(prompt, /Automatic PR creation/);
 });
 
 test("a resumed session is told the current publishing rule, in place of the one it started with", () => {
