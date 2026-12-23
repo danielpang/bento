@@ -342,7 +342,7 @@ export async function startThread(
           standalone: true,
           coordinatorId: coordinator.id,
           projectSessionId: session.id,
-          browser: chat?.browser ?? false,
+          browser: chat?.browser ?? null,
           branchName: defaultFeatureBranch({ id: featureId, title: input.title }),
         })
         .returning();

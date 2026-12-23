@@ -26,6 +26,7 @@ import {
   openLiveWire,
   writeFileCommand,
   type AgentAdapter,
+  BENTO_BROWSER_TOKEN_ENV,
   type BrowserAccess,
   type BuildCommandInput,
   type LiveAsk,
@@ -602,7 +603,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const coordinatorRun = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
   // A session opens and updates its own pull request with the same grant.
   const threadRun = subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature);
-  let toolsBase = coordinatorRun || threadRun ? resolveGatewayBase(ctx, driver) : null;
+  const browserWanted = subject.kind === "pipeline" && run.role === "stage" ? subject.feature.browser : null;
+  let toolsBase = coordinatorRun || threadRun || browserWanted === "bento" ? resolveGatewayBase(ctx, driver) : null;
   // A local server binds loopback, which not every Docker forwards to. The
   // proxy's readiness route is this server at the same address.
   if (toolsBase && ctx.env.BENTO_MODE === "local" && driver.provider !== "local-process") {
@@ -627,7 +629,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     }
   }
   const projectToolsEnv: Record<string, string> =
-    toolsBase && grantToken
+    (coordinatorRun || threadRun) && toolsBase && grantToken
       ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
       : {};
 
@@ -737,8 +739,10 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
 
   const browsing: Awaited<ReturnType<typeof browserForRun>> =
-    subject.kind === "pipeline" && run.role === "stage" && subject.feature.browser
+    browserWanted
       ? await browserForRun({
+          wanted: browserWanted,
+          panelUrl: toolsBase && grantToken ? `${toolsBase}/api/browser-tools/mcp` : null,
           provider: driver.provider,
           cli: profile.cli,
           env: { ...adapter.env?.({ prompt: "", model: profile.model, cwd: "", credentials: runEnv }), ...runEnv, ...customProvider?.env },
@@ -768,6 +772,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ...withToolConfig(customProvider?.env ?? {}, toolEnv),
     ...mcpEnv,
     ...projectToolsEnv,
+    ...(browsing.browser?.via === "bento" && grantToken ? { [BENTO_BROWSER_TOKEN_ENV]: grantToken } : {}),
   };
 
   // Tool settings files, written before every run because the sandbox
@@ -1612,7 +1617,7 @@ function execFailureReason(ctx: AppContext, err: unknown): string {
 const HOLD_MARGIN_MS = 60_000;
 
 /** An agent's tools are fixed when it starts, so one whose browser setting changed ends with its turn. */
-function releasedOnBrowserChange(ctx: AppContext, feature: { id: string; browser: boolean }, conversation: LiveConversation): LiveConversation {
+function releasedOnBrowserChange(ctx: AppContext, feature: Pick<typeof features.$inferSelect, "id" | "browser">, conversation: LiveConversation): LiveConversation {
   return {
     ...conversation,
     holdFor: async (ok) => {

@@ -38,3 +38,16 @@ test("opencode's browser joins the provider settings in one config", () => {
   assert.deepEqual(config.mcp.browse.command, ["/bin/browse", "mcp"]);
   assert.equal(config.provider.google.options.apiKey, "{env:GEMINI_API_KEY}");
 });
+
+test("Bento's panel is an MCP server whose token stays off the command line", () => {
+  const input = { ...base, browser: { via: "bento", url: "http://h/mcp" } } as const;
+  const claude = claudeCodeAdapter.live!.buildCommand(input);
+  assert.deepEqual(JSON.parse(claude[claude.indexOf("--mcp-config") + 1]!).mcpServers.bento_browser, {
+    type: "http", url: "http://h/mcp", headers: { Authorization: "Bearer ${BENTO_BROWSER_TOKEN}" },
+  });
+  const codex = codexAdapter.live!.buildCommand(input);
+  assert.ok(codex.includes('mcp_servers.bento_browser.url="http://h/mcp"'));
+  assert.ok(codex.includes('mcp_servers.bento_browser.bearer_token_env_var="BENTO_BROWSER_TOKEN"'));
+  const { mcp } = JSON.parse(opencodeAdapter.env!({ ...input, model: "opencode/x" }).OPENCODE_CONFIG_CONTENT!);
+  assert.equal(mcp.bento_browser.headers.Authorization, "Bearer {env:BENTO_BROWSER_TOKEN}");
+});

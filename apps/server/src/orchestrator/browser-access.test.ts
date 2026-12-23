@@ -3,10 +3,10 @@ import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { browseCommand, browsersWith, chooseBrowser, CLAUDE_EXTENSION_ID, NOT_ON_THIS_COMPUTER, BROWSER_NOT_SET_UP } from "./browser-access.js";
+import { browseCommand, browsersWith, chooseBrowser, CLAUDE_EXTENSION_ID, NOT_ON_THIS_COMPUTER, PANEL_NOT_REACHABLE, BROWSER_NOT_SET_UP } from "./browser-access.js";
 import { withToolConfig } from "./run-executor.js";
 
-const local = { provider: "local-process", env: {} };
+const local = { wanted: "own", panelUrl: null, provider: "local-process", env: {} } as const;
 const both = { claudeExtension: true, browse: "/bin/browse" };
 
 test("Claude Code on its own login uses Claude in Chrome", () => {
@@ -35,8 +35,16 @@ test("Codex and opencode use Browse, and say so when it is not set up", () => {
   }
 });
 
-test("an agent in a sandbox gets no browser", () => {
-  assert.deepEqual(chooseBrowser({ provider: "docker", env: {}, cli: "codex", tools: both }), { refused: NOT_ON_THIS_COMPUTER });
+test("an agent in a sandbox does not get the person's browser", () => {
+  assert.deepEqual(chooseBrowser({ ...local, provider: "docker", cli: "codex", tools: both }), { refused: NOT_ON_THIS_COMPUTER });
+});
+
+test("Bento's panel serves every agent that can reach it", () => {
+  const url = "http://localhost:4400/api/browser-tools/mcp";
+  for (const cli of ["claude-code", "codex", "opencode"]) {
+    assert.deepEqual(chooseBrowser({ ...local, wanted: "bento", panelUrl: url, cli, tools: { claudeExtension: false, browse: null } }), { browser: { via: "bento", url } });
+  }
+  assert.deepEqual(chooseBrowser({ ...local, wanted: "bento", cli: "codex", tools: both }), { refused: PANEL_NOT_REACHABLE });
 });
 
 test("finds the extension in any profile, and Browse where its installer puts it", async () => {

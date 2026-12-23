@@ -19,6 +19,7 @@ const CLAUDE_LOGIN_OVERRIDES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CL
 
 export const NOT_ON_THIS_COMPUTER =
   "This agent runs in a sandbox, so it cannot use your browser. Set agents to run on this computer in Settings, Local Bento.";
+export const PANEL_NOT_REACHABLE = "This agent cannot reach Bento's browser from where it runs.";
 export const BROWSER_NOT_SET_UP = "This agent has no browser yet. Set one up in Settings, Browser.";
 
 export interface BrowserTools {
@@ -32,15 +33,22 @@ export type BrowserChoice = { browser: BrowserAccess } | { refused: string };
 
 /** Which browser an agent gets. `env` is everything its process will see. */
 export function chooseBrowser(input: {
+  /** Bento's own panel, or the person's browser. */
+  wanted: "bento" | "own";
+  /** Where the panel's tools are served to this agent, or null when it cannot reach them. */
+  panelUrl: string | null;
   provider: string;
   cli: string;
   env: Readonly<Record<string, string | undefined>>;
   tools: BrowserTools;
 }): BrowserChoice {
-  if (input.provider !== "local-process") return { refused: NOT_ON_THIS_COMPUTER };
   if (!BROWSER_CLIS.has(input.cli)) {
-    return { refused: "This agent cannot use your browser. Claude Code, Codex and opencode can." };
+    return { refused: "This agent cannot use a browser. Claude Code, Codex and opencode can." };
   }
+  if (input.wanted === "bento") {
+    return input.panelUrl ? { browser: { via: "bento", url: input.panelUrl } } : { refused: PANEL_NOT_REACHABLE };
+  }
+  if (input.provider !== "local-process") return { refused: NOT_ON_THIS_COMPUTER };
   const { browse, claudeExtension } = input.tools;
   const ownLogin = input.cli === "claude-code" && CLAUDE_LOGIN_OVERRIDES.every((name) => !input.env[name]);
   if (ownLogin && (claudeExtension || !browse)) return { browser: { via: "claude-in-chrome" } };
@@ -53,6 +61,8 @@ export function chooseBrowser(input: {
  * token is left out: with the token, Claude in Chrome stays off.
  */
 export async function browserForRun(input: {
+  wanted: "bento" | "own";
+  panelUrl: string | null;
   provider: string;
   cli: string;
   env: Record<string, string>;
@@ -60,6 +70,8 @@ export async function browserForRun(input: {
 }): Promise<{ browser?: BrowserAccess; refused?: string; loginEnv: Record<string, string> }> {
   const loginEnv = input.provider === "local-process" && input.cli === "claude-code" ? {} : input.loginEnv;
   const choice = chooseBrowser({
+    wanted: input.wanted,
+    panelUrl: input.panelUrl,
     provider: input.provider,
     cli: input.cli,
     env: { ...process.env, ...input.env, ...loginEnv },

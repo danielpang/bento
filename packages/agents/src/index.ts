@@ -13,7 +13,7 @@ import { poolAdapter } from "./pool.js";
 import { opencodeAdapter } from "./opencode.js";
 
 export * from "./adapter.js";
-export type { BrowserAccess } from "./browser.js";
+export { BENTO_BROWSER_TOKEN_ENV, type BrowserAccess } from "./browser.js";
 export { openLiveWire, type LiveWire } from "./live-wire.js";
 export { antigravityAdapter } from "./antigravity.js";
 export { claudeCodeAdapter } from "./claude-code.js";

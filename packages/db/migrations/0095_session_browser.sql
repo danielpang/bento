@@ -1,1 +1,1 @@
-ALTER TABLE "features" ADD COLUMN "browser" boolean DEFAULT false NOT NULL;
+ALTER TABLE "features" ADD COLUMN "browser" text;
