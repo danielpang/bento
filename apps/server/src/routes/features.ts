@@ -24,6 +24,7 @@ import {
   repositories,
   sandboxes,
   user,
+  stages,
 } from "@bento/db";
 import type { SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
@@ -882,6 +883,39 @@ export function featureRoutes(ctx: AppContext) {
         const result = await moveFeatureTo(ctx, feature.id, target, actor(c));
         if (!result) return c.json({ error: "that stage is not part of this card's pipeline" }, 400);
         const [updated] = await db(c, ctx).select().from(features).where(eq(features.id, feature.id));
+        return c.json(updated);
+      },
+    )
+    /**
+     * Files the card under a lane of a manual board. A label only: no agent
+     * starts or stops and no gate is read.
+     */
+    .post(
+      "/:id/lane",
+      zValidator("json", z.object({ stageId: z.string().uuid().nullable() })),
+      async (c) => {
+        const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+        if (!feature) return c.json({ error: "not found" }, 404);
+        const target = c.req.valid("json").stageId;
+        if (target) {
+          const [stage] = await db(c, ctx)
+            .select({ id: stages.id })
+            .from(stages)
+            .where(and(eq(stages.id, target), eq(stages.pipelineId, feature.pipelineId)));
+          if (!stage) return c.json({ error: "that lane is not on this card's board" }, 400);
+        }
+        const [updated] = await db(c, ctx)
+          .update(features)
+          .set({ boardStageId: target, updatedAt: new Date() })
+          .where(eq(features.id, feature.id))
+          .returning();
+        ctx.bus.emitBoardEvent({
+          type: "feature_updated",
+          projectId: feature.projectId,
+          featureId: feature.id,
+          status: feature.status,
+          currentStageId: feature.currentStageId,
+        });
         return c.json(updated);
       },
     )

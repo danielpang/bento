@@ -187,6 +187,8 @@ export const features = pgTable(
     .notNull()
     .default("backlog"),
   currentStageId: uuid("current_stage_id").references(() => stages.id),
+  /** The lane a person filed the card under on a manual board. Starts nothing. */
+  boardStageId: uuid("board_stage_id").references(() => stages.id, { onDelete: "set null" }),
   boardPosition: numeric("board_position").notNull().default("0"),
   branchName: text("branch_name"),
   /** The first repository's pull request, mirrored from feature_pull_requests. */

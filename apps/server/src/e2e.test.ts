@@ -3171,6 +3171,31 @@ test("parked messages survive send-back and reach the new agent", { timeout: 60_
   await markCancelled(ctx, started!.id);
 });
 
+test("filing a card under a board lane is a label, and starts nothing", async () => {
+  const { project, stages: projectStages } = await setupProject("Manual board");
+  const other = await setupProject("Another board");
+  const feature = await createFeature(project.id, "Track me");
+  const lane = (stageId: string | null) =>
+    app.request(`/api/features/${feature.id}/lane`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stageId }),
+    });
+
+  const filed = await json<{ status: string; currentStageId: string | null; boardStageId: string | null }>(
+    await lane(projectStages[1]!.id),
+  );
+  assert.equal(filed.boardStageId, projectStages[1]!.id);
+  assert.equal(filed.currentStageId, null, "the card never enters the stage");
+  assert.equal(filed.status, "backlog");
+  const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
+  assert.equal(runs.length, 0, "no agent starts because a card changed lanes");
+
+  assert.equal((await lane(other.stages[0]!.id)).status, 400, "a lane of another board is refused");
+  const cleared = await json<{ boardStageId: string | null }>(await lane(null));
+  assert.equal(cleared.boardStageId, null);
+});
+
 test("a done card refuses new work and can be reopened", { timeout: 90_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Right edge");
   const feature = await createFeature(project.id, "Finish me");
