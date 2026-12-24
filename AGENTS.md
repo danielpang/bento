@@ -111,16 +111,35 @@ So when touching this: an adapter with `sessionRecovery` must give
 before it reads the stream, not after. The test is "a restart recovers
 what the agent said while no server was attached" in `e2e.test.ts`.
 
-## A sandbox is a Docker container or a process on this machine
+## A sandbox is a Docker container or a process on this machine, sandboxed or not
 
 `BENTO_SANDBOX_DRIVER` picks the driver for the whole server: `docker`
-(the default) or `local-process`. What a setting means lives in one
+(the default), `local-process` or `sandbox-runtime`. What a setting means lives in one
 place, `candidateDrivers` in
 `apps/server/src/orchestrator/sandbox-driver.ts`, and every run gets
 its machine through `provisionWorkspace`, which checks the project
 first (a project with no repositories fails the run before a machine
 is made) and returns the driver that made the machine. Do not add a
 second place that provisions.
+
+`sandbox-runtime` is the local process driver inside the operating
+system's sandbox (`SandboxedProcessDriver`, on
+`@anthropic-ai/sandbox-runtime`: Seatbelt on macOS, bubblewrap on
+Linux). Its provider is still `local-process`, on purpose: the agent is
+the person's own CLI with their own logins, so everything decided by
+that name (no model proxy, the person's own browser, the CLI asked for
+its models) holds, and only what the process can touch changes.
+`policyFor` is the one place that says what that is: writes to the
+run's worktree, the main repository's `.git` (a worktree commits
+there) with its `hooks` and `config` denied, the agent CLIs' own
+folders and the package caches; no reads of the credential stores in
+`HOME_DENY_READ` or of Bento's data folder outside the worktree. The
+network is open unless `BENTO_SANDBOX_ALLOWED_DOMAINS` names hosts,
+and a named list also cuts the agent off from Bento's own loopback
+server (the thread tools), which nothing adds to it yet. Boot calls
+the driver's `prepare`, so a machine without bubblewrap fails the
+start with that reason, not every run after it. The bundle copies the
+runtime's Linux seccomp helpers to `dist/bin/vendor`.
 
 An existing sandbox row keeps its driver. A failure that is the
 project's (git refused the checkout) is shown in git's words, because

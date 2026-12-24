@@ -59,7 +59,7 @@ export function createApp(ctx: AppContext) {
   app.get("/api/health", async (c) => {
     try {
       await ping(ctx.db);
-      return c.json({ ok: true, mode: ctx.env.BENTO_MODE, driver: ctx.drivers.default.provider });
+      return c.json({ ok: true, mode: ctx.env.BENTO_MODE, driver: ctx.drivers.default.provider, sandbox: ctx.env.BENTO_SANDBOX_DRIVER });
     } catch (err) {
       return c.json({ ok: false, error: String(err) }, 503);
     }

@@ -1,6 +1,7 @@
+import path from "node:path";
 import type { Db } from "@bento/db";
 import { user } from "@bento/db";
-import { DockerDriver, LocalProcessDriver, WorktreeManager, type SandboxDriver } from "@bento/sandbox";
+import { DockerDriver, LocalProcessDriver, SandboxedProcessDriver, WorktreeManager, type SandboxDriver } from "@bento/sandbox";
 import type PgBoss from "pg-boss";
 import type pg from "pg";
 import type { Analytics } from "./analytics.js";
@@ -98,11 +99,21 @@ export interface SandboxDrivers {
   get(provider: string): SandboxDriver | undefined;
 }
 
+function listOf(value: string, separator: string): string[] {
+  return value.split(separator).map((entry) => entry.trim()).filter(Boolean);
+}
+
 export function createDrivers(env: Env): SandboxDrivers {
   const driver: SandboxDriver =
     env.BENTO_SANDBOX_DRIVER === "local-process"
       ? new LocalProcessDriver()
-      : new DockerDriver(undefined, env.BENTO_SANDBOX_RESTRICTED_NETWORK);
+      : env.BENTO_SANDBOX_DRIVER === "sandbox-runtime"
+        ? new SandboxedProcessDriver({
+            dataDir: env.BENTO_DATA_DIR,
+            ...(env.BENTO_SANDBOX_ALLOWED_DOMAINS === undefined ? {} : { allowedDomains: listOf(env.BENTO_SANDBOX_ALLOWED_DOMAINS, ",") }),
+            extraWritePaths: listOf(env.BENTO_SANDBOX_WRITE_PATHS ?? "", path.delimiter),
+          })
+        : new DockerDriver(undefined, env.BENTO_SANDBOX_RESTRICTED_NETWORK);
   return {
     default: driver,
     get: (provider) => (provider === driver.provider ? driver : undefined),

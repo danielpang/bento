@@ -213,7 +213,7 @@ pub fn local(s: &mut State) {
 
 pub fn local_changed(s: &mut State) {
     local(s);
-    s.settings.local.draft = Some(Options { docker: true, beta: true, model_proxy: true });
+    s.settings.local.draft = Some(Options { sandbox: super::local::Sandbox::Docker, beta: true, model_proxy: true });
 }
 
 pub fn appearance(s: &mut State) {

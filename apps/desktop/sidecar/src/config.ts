@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type SandboxDriver = "local-process" | "docker";
+export type SandboxDriver = "local-process" | "sandbox-runtime" | "docker";
 
 export interface SidecarConfig {
   dataDir: string;
@@ -27,8 +27,8 @@ export interface SidecarConfig {
  */
 export function readConfig(env: NodeJS.ProcessEnv, bundleDir: string): SidecarConfig {
   const sandbox = env.BENTO_SANDBOX_DRIVER ?? "local-process";
-  if (sandbox !== "local-process" && sandbox !== "docker") {
-    throw new Error(`BENTO_SANDBOX_DRIVER must be "local-process" or "docker", not "${sandbox}".`);
+  if (sandbox !== "local-process" && sandbox !== "sandbox-runtime" && sandbox !== "docker") {
+    throw new Error(`BENTO_SANDBOX_DRIVER must be "local-process", "sandbox-runtime" or "docker", not "${sandbox}".`);
   }
   const port = Number(env.BENTO_SIDECAR_PORT ?? "0");
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
