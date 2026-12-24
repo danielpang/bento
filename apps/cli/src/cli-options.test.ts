@@ -57,3 +57,10 @@ test("a bare bento prints help, and the board's commands are gone", () => {
   assert.equal(parseCliOptions(["--server", "https://bento.example.com"]).command, "help");
   assert.throws(() => parseCliOptions(["setup"]), /unknown command "setup"/);
 });
+
+test("the sandbox flag takes the three drivers and refuses anything else", () => {
+  assert.equal(parseCliOptions(["serve"]).sandbox, "docker");
+  assert.equal(parseCliOptions(["serve", "--sandbox", "sandbox-runtime"]).sandbox, "sandbox-runtime");
+  assert.equal(parseCliOptions(["runner", "--server", "http://localhost:1", "--sandbox", "local-process"]).sandbox, "local-process");
+  assert.throws(() => parseCliOptions(["serve", "--sandbox", "vm"]), /sandbox-runtime/);
+});

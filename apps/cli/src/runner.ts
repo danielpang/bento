@@ -14,6 +14,7 @@ import {
 import {
   DockerDriver,
   LocalProcessDriver,
+  SandboxedProcessDriver,
   WorktreeManager,
   repositoryPathIn,
   type SandboxDriver,
@@ -51,7 +52,7 @@ export interface RunnerOptions {
   baseUrl: string;
   tokens?: TokenStore | undefined;
   runnerId: string;
-  sandbox: "docker" | "local-process";
+  sandbox: "docker" | "local-process" | "sandbox-runtime";
   dataDir: string;
   sandboxImage?: string;
   shareAgentAuth?: boolean;
@@ -77,7 +78,12 @@ export class LocalRunner {
   private active = 0;
 
   constructor(private options: RunnerOptions) {
-    this.driver = options.sandbox === "docker" ? new DockerDriver() : new LocalProcessDriver();
+    this.driver =
+      options.sandbox === "docker"
+        ? new DockerDriver()
+        : options.sandbox === "sandbox-runtime"
+          ? new SandboxedProcessDriver({ dataDir: options.dataDir })
+          : new LocalProcessDriver();
     this.worktrees = new WorktreeManager(options.dataDir);
   }
 
@@ -92,6 +98,7 @@ export class LocalRunner {
   /** Polls for work until stopped. One run at a time keeps output readable. */
   async start(): Promise<void> {
     const pollMs = this.options.pollMs ?? 3000;
+    await (this.driver as { prepare?: () => Promise<void> }).prepare?.();
     while (!this.stopped) {
       try {
         const claimed = await this.claim();
