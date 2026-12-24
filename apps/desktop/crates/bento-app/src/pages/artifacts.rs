@@ -728,7 +728,8 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
                 .child(el().aspect_fit(w as f32 / h as f32).max_w(w as f32).max_h(h as f32).radius(4.0).pixels_fit(img.pixels(), SurfaceFit::Fill)),
             _ => centered("artifact-loading", vec![note("Loading.", t)]),
         },
-        Load::Ready(Body::Text(text)) if matches!(a.kind.as_str(), "markdown" | "mermaid") => {
+        // A diagram too large to be one is shown as its text, which is cut to what a reader shows.
+        Load::Ready(Body::Text(text)) if a.kind == "markdown" || (a.kind == "mermaid" && text.len() <= TEXT_SHOWN) => {
             let text = if a.kind == "mermaid" { mermaid_block(text) } else { text.clone() };
             scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(crate::theme::markdown(text).build(k).w_full()))
         }

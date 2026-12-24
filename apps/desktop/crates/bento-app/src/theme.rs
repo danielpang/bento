@@ -2,8 +2,7 @@
 
 use rune::color::Color;
 use rune::{El, TextStyle, row, text};
-use rune_kit::markdown::{FenceContext, MarkdownRenderers};
-use rune_kit::{Kit, Markdown, PaletteSeed, mermaid};
+use rune_kit::{Kit, Markdown, PaletteSeed};
 
 pub mod catalog;
 pub mod custom;
@@ -263,22 +262,10 @@ pub mod dialog {
 /// Markdown an agent or a person wrote. Every place that draws it starts here, so a block the
 /// app learns to draw (a diagram) is drawn in all of them.
 pub fn markdown(s: impl Into<String>) -> Markdown {
-    Markdown::new(s).selectable(true).renderers(renderers())
-}
-
-/// One set for the whole thread, so the kit's cache sees the same renderers every frame.
-fn renderers() -> MarkdownRenderers {
-    thread_local! {
-        static SET: MarkdownRenderers = MarkdownRenderers::new().with_diagram(diagram);
-    }
-    SET.with(Clone::clone)
-}
-
-/// A `mermaid` block. The kit lays a diagram out for its own widest size, whatever column it
-/// is in, so a narrower column (a drawer) scrolls it sideways instead of cutting it off.
-fn diagram(src: &str, cx: &FenceContext<'_>) -> Option<El> {
-    let card = mermaid::diagram(src, cx.style, mermaid::FenceState::new(cx.streaming, cx.open), None)?;
-    Some(row().w_full().scroll_x().child(card))
+    // The kit lays a diagram out for its own widest size, whatever column it is in, so a
+    // narrower column (a drawer) scrolls it sideways instead of cutting it off. A frame with a
+    // key keeps the kit's cache, which a renderer of our own would turn off.
+    Markdown::new(s).selectable(true).diagram_frame(|card, _| row().w_full().scroll_x().child(card)).diagram_frame_key("scroll")
 }
 
 /// A draft still arriving, drawn as the finished message will be.
