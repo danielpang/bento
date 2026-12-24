@@ -81,7 +81,7 @@ pub fn with_actions(message: El, bubble: bool, text: &str, said: Said, key: &str
 pub fn show_as_view(home: crate::view::Home, key: &str, k: &Kit) -> El {
     icons::button(&icons::VIEW, "Show as a view")
         .control_size(ControlSize::Small)
-        .on_press(move |s: &mut State| crate::view::answer(s, home, crate::view::SHOW_AS_VIEW.to_owned(), None))
+        .on_press(move |s: &mut State| crate::view::answer(s, home, crate::view::SHOW_AS_VIEW.to_owned()))
         .build(k)
         .key(format!("{key}-as-view"))
 }

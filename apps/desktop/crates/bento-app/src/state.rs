@@ -58,6 +58,8 @@ pub struct Transcript {
     pub sent: Vec<String>,
     /// A message is on its way to the server.
     pub sending: bool,
+    /// What a part of a view sent, until a read of the conversation shows it.
+    pub answering: Option<String>,
     pub follow_after_send: bool,
     /// The newest conversation read asked for; an answer to an older one is stale.
     pub asked: u64,
@@ -74,6 +76,19 @@ impl Transcript {
         read == self.asked
     }
 
+    /// Whether the user line `line` holds the message `wanted` among others. The server joins
+    /// the messages one run takes with a newline.
+    fn joined(line: &str, wanted: &str) -> bool {
+        let line = line.trim();
+        line.starts_with(&format!("{wanted}\n")) || line.ends_with(&format!("\n{wanted}")) || line.contains(&format!("\n{wanted}\n"))
+    }
+
+    /// Whether the user line `line` is, or holds, the message `wanted`.
+    pub fn says(line: &str, wanted: &str) -> bool {
+        let wanted = wanted.trim();
+        line.trim() == wanted || Transcript::joined(line, wanted)
+    }
+
     /// The messages to draw as waiting: pending and sent, less any the live run has already
     /// written as a user line. A run that takes several messages writes them as one line.
     pub fn waiting(&self) -> Vec<&str> {
@@ -86,17 +101,12 @@ impl Transcript {
                 _ => None,
             })
             .collect();
-        // The server joins the messages one run takes with a newline.
-        let joined = |line: &str, wanted: &str| {
-            let line = line.trim();
-            line.starts_with(&format!("{wanted}\n")) || line.ends_with(&format!("\n{wanted}")) || line.contains(&format!("\n{wanted}\n"))
-        };
         let mut out = Vec::new();
         for text in self.pending.iter().chain(&self.sent) {
             let wanted = text.trim();
             if let Some(i) = said.iter().position(|line| line.trim() == wanted) {
                 said.remove(i);
-            } else if !said.iter().any(|line| joined(line, wanted)) {
+            } else if !said.iter().any(|line| Transcript::joined(line, wanted)) {
                 out.push(text.as_str());
             }
         }

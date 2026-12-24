@@ -22,7 +22,9 @@ use bento_view::{Refusal, View};
 use rune::El;
 use rune_kit::{Kit, Markdown};
 
-pub use act::{Home, SHOW_AS_VIEW, answer, offers_view, refused};
+#[cfg(test)]
+pub use act::Turn;
+pub use act::{Home, SHOW_AS_VIEW, answer, offers_view};
 pub use code::lang_of;
 pub use shown::Shown;
 
@@ -46,23 +48,35 @@ struct Around {
     home: Home,
     /// A message sent from here would go somewhere.
     answers: bool,
-    /// There is a card whose files can be read.
-    reads: bool,
+    /// Where the message stands: whether it can still be answered, and what answered it.
+    turn: act::Turn,
+    /// The card whose files can be read.
+    feature: Option<String>,
     /// The key of what was last copied.
     copied: Option<String>,
 }
 
 impl Around {
-    fn of(home: Home, s: &State) -> Around {
-        Around { home, answers: home.answers(s), reads: home.feature(s).is_some(), copied: s.copied.as_ref().map(|(key, _)| key.clone()) }
+    fn of(text: &str, home: Home, s: &State) -> Around {
+        Around { home, answers: home.answers(s), turn: home.turn(text, s), feature: home.feature(s).map(str::to_owned), copied: copied(s) }
     }
+
+    /// Beside the conversation, where a view is read and not answered: the conversation
+    /// behind the reader can change while it stays open.
+    fn apart(feature: Option<String>, s: &State) -> Around {
+        Around { home: Home::Elsewhere, answers: false, turn: act::Turn::default(), feature, copied: copied(s) }
+    }
+}
+
+fn copied(s: &State) -> Option<String> {
+    s.copied.as_ref().map(|(key, _)| key.clone())
 }
 
 /// A renderer turns off the kit's cache of the whole message, so only a message that holds a
 /// view pays for one.
 fn with_views(md: Markdown, text: &str, home: Home, draft: bool, s: &State, t: &Tokens, k: &Kit) -> Markdown {
     let Some(lead) = lead(text) else { return md };
-    let (message, shown, around, t, k) = (hash(&lead), Rc::clone(&s.views), Around::of(home, s), t.clone(), k.clone());
+    let (message, shown, around, t, k) = (hash(&lead), Rc::clone(&s.views), Around::of(text, home, s), t.clone(), k.clone());
     md.fence_renderer(FENCE, move |src, cx| {
         let view = read(src, draft);
         let view = view.as_ref().as_ref().ok()?;
@@ -70,16 +84,16 @@ fn with_views(md: Markdown, text: &str, home: Home, draft: bool, s: &State, t: &
         let at = block_place(message, cx.index, src);
         let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming };
         let drawn = draw::view(view, src, at, &ctx)?;
-        // A view in the reader is already large.
-        Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(src, at, around.home, &t, &k)) })
+        Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(src, at, around.feature.clone(), &t, &k)) })
     })
 }
 
-/// The view block `src`, whose place is `at`, at whatever width it is given.
-pub fn large(src: &str, at: u64, home: Home, s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+/// The view block `src`, whose place is `at`, at whatever width it is given, reading files
+/// from the card `feature`.
+pub fn large(src: &str, at: u64, feature: Option<&str>, s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let view = read(src, false);
     let view = view.as_ref().as_ref().ok()?;
-    let around = Around::of(home, s);
+    let around = Around::apart(feature.map(str::to_owned), s);
     draw::view(view, src, at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false })
 }
 

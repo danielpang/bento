@@ -208,12 +208,20 @@ fn working(agent: &str, entries: &[Entry], t: &Tokens) -> El {
     row().key("working").gap(8.0).center_y().child(orb(metal::CHROME, 1.0, 14.0)).child(crate::screens::parts::live_label(words, 12.0, 400.0, t))
 }
 
+/// The lines the open card's conversation draws, run by run: a run's page once its earlier
+/// lines were asked for, the transcript's own otherwise.
+pub fn shown_lines(s: &State) -> impl Iterator<Item = &[Entry]> {
+    let tr = &s.transcript;
+    let pages = s.review.of(&tr.feature).map_or(&[][..], |r| &r.pages[..]);
+    let finished = tr.blocks.iter().enumerate().map(move |(i, b)| pages.get(i).map_or(&b.entries[..], |p| &p.entries[..]));
+    finished.chain(tr.live.iter().map(|b| &b.entries[..]))
+}
+
 pub fn view(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
     let tr = &s.transcript;
     let pages = s.review.of(card).map_or(&[][..], |r| &r.pages[..]);
     let mut c = col().key("transcript").w_full().gap(16.0).pr(4.0).selection_group(true);
-    let shown = tr.blocks.iter().enumerate().map(|(i, b)| pages.get(i).map_or(&b.entries[..], |p| &p.entries[..]));
-    let mut days = Days::new(shown.chain(tr.live.iter().map(|b| &b.entries[..])));
+    let mut days = Days::new(shown_lines(s));
     for (i, b) in tr.blocks.iter().enumerate() {
         let page = pages.get(i);
         c = c.child(finished(s, b, i, page, thread, &mut days, t, k));

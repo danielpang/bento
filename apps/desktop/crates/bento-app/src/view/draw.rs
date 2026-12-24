@@ -145,14 +145,15 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
         Tag::Choices => {
             let words: Vec<String> = e.items(Tag::Choice).map(|choice| choice.raw().unwrap_or_default().trim().to_owned()).filter(|w| !w.is_empty()).collect();
             // Not while the set is still arriving: the next choice may be the one meant.
-            let live = c.around.answers && !c.streaming && !e.open;
-            with_strays(e, Tag::Choice, actions::choices(words, c.shown.picked(at), live, at, c.around.home, t), at, c)
+            let live = c.around.answers && c.around.turn.open() && !c.streaming && !e.open;
+            let picked = words.iter().position(|w| c.around.turn.chose(w));
+            with_strays(e, Tag::Choice, actions::choices(words, picked, live, c.around.home, t), at, c)
         }
         Tag::Copy if e.raw().is_some_and(|text| !text.trim().is_empty()) => actions::copy(said(e, "label").as_deref(), e.raw().unwrap_or_default(), at, c.around.copied.as_deref(), t, c.k),
         Tag::Open if e.text("file").is_some_and(|file| !file.trim().is_empty()) => {
             let line = e.number("line").map(|n| n as usize);
-            let home = (c.around.reads && !e.open).then_some(c.around.home);
-            actions::open(e.text("file").unwrap_or_default().trim(), line, e.raw(), home, t)
+            let feature = c.around.feature.clone().filter(|_| !e.open);
+            actions::open(e.text("file").unwrap_or_default().trim(), line, e.raw(), feature, t)
         }
         Tag::Image => data::image(&said(e, "src").unwrap_or_default(), said(e, "alt").as_deref(), t),
         _ => plain(e, at, c),
@@ -305,7 +306,8 @@ mod tests {
                 let part = &src[..end];
                 let read = bento_view::parse(part).unwrap();
                 for (streaming, answers) in [(true, true), (false, true), (false, false)] {
-                    let around = crate::view::Around { home: crate::view::Home::Session, answers, reads: answers, copied: None };
+                    let turn = crate::view::act::Turn { answered: None, latest: true, quiet: true };
+                    let around = crate::view::Around { home: crate::view::Home::Session, answers, turn, feature: answers.then(|| "f".to_owned()), copied: None };
                     view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming });
                 }
             }

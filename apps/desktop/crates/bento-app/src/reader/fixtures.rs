@@ -44,7 +44,7 @@ export function restartsLeft(restarts: number): number {
 
 fn asked(s: &mut State) {
     let feature = crate::pages::sessions::showing(s).open.as_ref().map(|o| o.feature.clone()).unwrap_or_default();
-    s.reader.shown = Some(Reading::File(FileRead { feature, asked: ASKED.into(), line: Some(26), load: Load::Loading }));
+    s.reader.show(Reading::File(FileRead { feature, asked: ASKED.into(), line: Some(26), load: Load::Loading }));
 }
 
 pub fn file(s: &mut State) {
@@ -52,6 +52,17 @@ pub fn file(s: &mut State) {
     let Some(Reading::File(read)) = &s.reader.shown else { return };
     let found = bento_client::CardFile { repository: "bento".into(), path: ASKED.into(), text: TEXT.into(), host_path: Some(format!("/tmp/{ASKED}")) };
     super::apply(s, Msg::File { feature: read.feature.clone(), asked: ASKED.into(), result: Ok(found) });
+}
+
+/// A file long enough that the line asked for is far below the first screen.
+pub fn long_file(s: &mut State) {
+    asked(s);
+    let Some(Reading::File(read)) = s.reader.shown.as_mut() else { return };
+    read.line = Some(180);
+    let feature = read.feature.clone();
+    let text: String = (1..=400).map(|n| if n == 180 { "export const MAX_SANDBOX_RESTARTS = 3;\n".to_owned() } else { format!("export const rule{n} = startsWith(\"prefix {n}\");\n") }).collect();
+    let found = bento_client::CardFile { repository: "bento".into(), path: ASKED.into(), text, host_path: None };
+    super::apply(s, Msg::File { feature, asked: ASKED.into(), result: Ok(found) });
 }
 
 pub fn missing(s: &mut State) {

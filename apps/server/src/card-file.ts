@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { AppContext } from "./context.js";
@@ -49,25 +50,56 @@ function textOf(bytes: Buffer): string | null {
   return bytes.subarray(0, 8000).includes(0) ? null : bytes.toString("utf8");
 }
 
-/** The file in the card's checkout, only when it resolves to a file inside that checkout. */
-async function fromCheckout(checkout: string, relative: string): Promise<{ text: string; hostPath: string } | null> {
+/** Whether both stats are of one file. */
+function sameFile(a: { dev: number; ino: number }, b: { dev: number; ino: number }): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+/**
+ * The card's checkout of a repository, or null when there is none. A sandbox
+ * can write inside its workspace, so a checkout that is a link is not one.
+ */
+async function checkoutRoot(workspace: string, repository: string): Promise<string | "gone" | null> {
   try {
-    const root = await realpath(checkout);
-    const file = await realpath(path.join(root, relative));
-    if (!file.startsWith(root + path.sep)) return null;
-    const found = await stat(file);
-    if (!found.isFile() || found.size > CARD_FILE_MAX_BYTES) return null;
-    const text = textOf(await readFile(file));
-    return text === null ? null : { text, hostPath: file };
-  } catch {
-    return null;
+    const root = path.join(await realpath(workspace), repository);
+    const found = await lstat(root);
+    return found.isDirectory() ? root : null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "gone" : null;
   }
 }
 
-/** The file as the card's branch has it, for a card whose checkout was given back. */
+/** The file in a checkout, only when it resolves to a file inside that checkout. */
+async function fromCheckout(root: string, relative: string): Promise<{ text: string; hostPath: string } | null> {
+  let handle: FileHandle | null = null;
+  try {
+    const file = await realpath(path.join(root, relative));
+    if (!file.startsWith(root + path.sep)) return null;
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.size > CARD_FILE_MAX_BYTES) return null;
+    // The sandbox can move things while this reads, so what was opened has to
+    // still be what the path inside the checkout names.
+    if ((await realpath(path.join(root, relative))) !== file || !sameFile(opened, await lstat(file))) return null;
+    const text = textOf(await handle.readFile());
+    return text === null ? null : { text, hostPath: file };
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+const GIT_FILE_MODES = new Set(["100644", "100755"]);
+
+/** The file as the card's branch has it. A committed link is not a file. */
 async function fromBranch(repoPath: string, branch: string, relative: string): Promise<string | null> {
   try {
-    const { stdout } = await run("git", ["-C", repoPath, "cat-file", "blob", `${branch}:${relative}`], { encoding: "buffer", maxBuffer: CARD_FILE_MAX_BYTES });
+    const listed = await run("git", ["-C", repoPath, "ls-tree", "-z", branch, "--", relative], { maxBuffer: 64 * 1024 });
+    const [entry, name] = (listed.stdout.split("\0")[0] ?? "").split("\t");
+    const [mode, kind, blob] = (entry ?? "").split(" ");
+    if (name !== relative || kind !== "blob" || !blob || !GIT_FILE_MODES.has(mode ?? "")) return null;
+    const { stdout } = await run("git", ["-C", repoPath, "cat-file", "blob", blob], { encoding: "buffer", maxBuffer: CARD_FILE_MAX_BYTES });
     return textOf(stdout);
   } catch {
     return null;
@@ -77,7 +109,7 @@ async function fromBranch(repoPath: string, branch: string, relative: string): P
 /**
  * A text file of a card's work, by the path an agent gave for it. Null for
  * anything else: a path outside the card's repositories, a link that leaves
- * them, a folder, a binary, a file that is too large.
+ * them, a checkout that is itself a link, a folder, a binary, a file that is too large.
  */
 export async function readCardFile(
   ctx: AppContext,
@@ -85,12 +117,20 @@ export async function readCardFile(
   asked: string,
 ): Promise<CardFile | null> {
   const repositories = await projectRepositories(ctx, feature.projectId);
+  const workspace = ctx.worktrees.workspacePath(feature.id);
+  const roots = new Map<string, string | "gone" | null>();
+  for (const repository of repositories) roots.set(repository.name, await checkoutRoot(workspace, repository.name));
   const places = candidates(asked, repositories);
   for (const { repository, relative } of places) {
-    const found = await fromCheckout(ctx.worktrees.worktreePath(feature.id, repository.name), relative);
+    const root = roots.get(repository.name);
+    if (!root || root === "gone") continue;
+    const found = await fromCheckout(root, relative);
     if (found) return { repository: repository.name, path: relative, ...found };
   }
+  // The branch stands in only for a checkout that was given back: a file the
+  // checkout refused or no longer has is not shown as it once was.
   for (const { repository, relative } of places) {
+    if (roots.get(repository.name) !== "gone") continue;
     const text = await fromBranch(repository.localPath, workBranch(feature), relative);
     if (text !== null) return { repository: repository.name, path: relative, text, hostPath: null };
   }

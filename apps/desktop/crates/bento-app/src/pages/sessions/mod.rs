@@ -348,6 +348,26 @@ fn took(s: &mut State, feature: &str, shown: String, result: Result<bento_client
     }
 }
 
+/// The server answered a message a part of a view sent. The person may have left for the
+/// other page meanwhile, and the conversation there must not stay busy.
+fn answered(s: &mut State, feature: &str, text: String, result: Result<bento_client::MessageResult, String>) {
+    let live = result.as_ref().is_ok_and(|sent| sent.live == Some(true));
+    let settle = |page: &mut PageState| {
+        if let Some(o) = page.open.as_mut().filter(|o| o.feature == feature) {
+            o.busy = false;
+            // A live delivery stays the answer until the stream or a read shows it.
+            if !live {
+                o.transcript.answering = None;
+            }
+        }
+    };
+    settle(&mut s.sessions);
+    settle(&mut s.chat.page);
+    if page!(s).open.as_ref().is_some_and(|o| o.feature == feature) {
+        took(s, feature, text, result);
+    }
+}
+
 /// The page whose conversation is showing.
 pub fn showing(s: &State) -> &PageState {
     if s.screen == Screen::Project { &s.chat.page } else { &s.sessions }
@@ -476,6 +496,8 @@ pub fn open_session(s: &mut State, feature: &str) {
         return;
     }
     s.conn.release(home(s), Some("run"));
+    // What the reader shows came from the conversation being left.
+    s.reader.close();
     page!(s).open = Some(Open::new(feature));
     crate::agent_command::load(s);
     page!(s).diff = drawer::changes::wrapped(DiffState::default());
@@ -755,6 +777,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.tokens = conversation.blocks.iter().flat_map(|b| &b.events).map(tokens_of).sum();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
+            t.answering = None;
             o.profiles = profiles;
             let newest = data::active_run(&detail, &conversation).map(|r| (r.id.clone(), r.agent_profile_id.clone(), r.continues));
             o.detail = Some(detail);
@@ -863,12 +886,7 @@ pub fn apply(s: &mut State, m: Msg) {
             }
             took(s, &feature, shown.unwrap_or(text), result);
         }
-        Msg::Answered { feature, .. } if page!(s).open.as_ref().is_none_or(|o| o.feature != feature) => {}
-        Msg::Answered { feature, text, result } => {
-            if !took(s, &feature, text, result) {
-                crate::view::refused(s);
-            }
-        }
+        Msg::Answered { feature, text, result } => answered(s, &feature, text, result),
         Msg::PullStates { screen, feature, read_at, states } => {
             let page = if screen == Screen::Project { &mut s.chat.page } else { &mut s.sessions };
             if let Some(o) = page.open.as_mut().filter(|o| o.feature == feature && o.pulls_read_at == Some(read_at)) && let Some(states) = states {

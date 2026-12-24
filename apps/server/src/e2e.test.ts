@@ -412,8 +412,10 @@ test("a card's committed changes and artifacts can be read back", async () => {
   await run("git", ["-C", repoDir, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "add sites"]);
   await mkdir(path.join(repoDir, "docs", "bento"), { recursive: true });
   await writeFile(path.join(repoDir, "docs", "bento", "product-investigation.md"), "# Findings\nShip it.\n");
+  await symlink("/etc/hostname", path.join(repoDir, "committed-link.txt"));
   await run("git", ["-C", repoDir, "add", "-A"]);
   await run("git", ["-C", repoDir, "-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-qm", "notes"]);
+  await rm(path.join(repoDir, "committed-link.txt"));
   await run("git", ["-C", repoDir, "checkout", "-q", "main"]);
 
   const changes = await json<{
@@ -437,6 +439,7 @@ test("a card's committed changes and artifacts can be read back", async () => {
     const read = await json<{ repository: string; path: string; text: string; hostPath: string | null }>(await file(asked));
     assert.deepEqual(read, { repository: repo.name, path: "sites.ts", text: "export const sites = [];\n", hostPath: null }, asked);
   }
+  assert.equal((await file("committed-link.txt")).status, 404, "a committed link is not a file");
   // The checkout wins over the branch while there is one, and a link out of it is not followed.
   const checkout = ctx.worktrees.worktreePath(feature.id, repo.name);
   await mkdir(checkout, { recursive: true });
@@ -450,7 +453,13 @@ test("a card's committed changes and artifacts can be read back", async () => {
     assert.equal((await file(asked)).status, 404, asked);
   }
   assert.equal((await app.request("/api/features/00000000-0000-4000-8000-000000000000/file?path=sites.ts")).status, 404);
+  assert.equal((await file("docs/bento/product-investigation.md")).status, 404, "a file the checkout lacks is not read from the branch");
+  // A sandbox can replace its checkout with a link to anywhere on this machine.
   await rm(checkout, { recursive: true, force: true });
+  await symlink("/etc", checkout);
+  for (const asked of ["hostname", "sites.ts"]) assert.equal((await file(asked)).status, 404, `${asked} through a linked checkout`);
+  await rm(checkout);
+  assert.equal((await file("docs/bento/product-investigation.md")).status, 200, "the branch stands in once the checkout is gone");
 });
 
 /** The diff base is the fork point, not the default branch's merge-base. */

@@ -1,6 +1,7 @@
 //! The reader as the side pane draws it.
 
 use rune::{El, col, el, row};
+use rune_kit::code_editor::SourceAnchor;
 use rune_kit::{CodeEditor, ControlSize, IconButtonVariant, Kit};
 
 use super::{FileRead, LargeView, Load, Reading};
@@ -12,7 +13,7 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> El {
     let out = col().key("reader").role("region").label("Reader").w_full().h_full();
     let Some(shown) = &s.reader.shown else { return out };
     let (head, body) = match shown {
-        Reading::File(file) => (file_head(file, s, t, k), file_body(file, t, k)),
+        Reading::File(file) => (file_head(file, s, t, k), file_body(file, s.reader.body_h, t, k)),
         Reading::View(view) => (head(&icons::EXPAND, label("View", 13.0, 600.0, t.text), Vec::new(), t, k), view_body(view, s, t, k)),
     };
     out.child(head).child(el().w_full().h(1.0).fill(t.line)).child(body.grow(1.0).min_h(0.0).w_full())
@@ -45,28 +46,48 @@ fn file_head(file: &FileRead, s: &State, t: &Tokens, k: &Kit) -> El {
         .key("reader-copy");
     let mut actions = vec![copy];
     if on_disk {
-        actions.push(small(&icons::OPEN, "Open in its own app").on_press(super::open_outside).build(k).key("reader-outside"));
+        let name = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in its folder" };
+        actions.push(small(&icons::FOLDER, name).on_press(super::show_on_disk).build(k).key("reader-on-disk"));
     }
     head(&icons::ARTIFACTS, mono(name, 12.5, t.text).max_lines(1).help(name), actions, t, k)
 }
 
-fn file_body(file: &FileRead, t: &Tokens, k: &Kit) -> El {
+/// Lines kept above the one asked for, so it is read with what leads to it.
+const LINES_ABOVE: usize = 4;
+
+fn file_body(file: &FileRead, height: f32, t: &Tokens, k: &Kit) -> El {
+    let measured = col().key("reader-body").w_full().h_full().on_layout_tx(|s: &mut State, r: [f32; 4], tx: &mut rune::Tx| {
+        s.enter_window(tx);
+        s.reader.body_h = r[3];
+    });
     let opened = match &file.load {
-        Load::Ready(opened) => opened,
-        Load::Loading => return said("Opening…", t),
-        Load::Missing => return said("This file is not in the conversation's work. It may have been moved or deleted since.", t),
-        Load::Failed(why) => return said(why, t),
+        Load::Ready(opened) if height > 0.0 => opened,
+        Load::Ready(_) | Load::Loading => return measured.child(said("Opening…", t)),
+        Load::Missing => return measured.child(said("This file is not in the conversation's work. It may have been moved or deleted since.", t)),
+        Load::Failed(why) => return measured.child(said(why, t)),
     };
-    CodeEditor::new(&opened.edit)
+    const KEY: &str = "reader-file";
+    // The editor's own viewport, inside the area its scroll bar wraps it in.
+    const SCROLL: &str = "scroll-scroll-area/scroll";
+    let editor = CodeEditor::new(&opened.edit)
         .language(crate::view::lang_of(&opened.name))
         .read_only(true)
+        .label(format!("{}, read only", opened.name))
+        .height(height)
+        .scroll_bar(true)
+        .layout_handle(&opened.layout)
         .on_edit_opt(|s: &mut State| s.reader.edit_mut())
-        .build(k)
-        .key("reader-file")
+        .key(KEY)
+        .build(k);
+    let line = file.line.unwrap_or(1).saturating_sub(1);
+    let top = opened.layout.scroll_y_for_anchor(SourceAnchor::at_line(line.saturating_sub(LINES_ABOVE))).filter(|_| line > 0);
+    // Mounts once per file and line, which is when the editor first has its lines laid out.
+    let reveal = top.map(|y| el().key(format!("reveal-{}-{line}", file.asked)).size(0.0, 0.0).on_mount(move |_: &mut State, tx: &mut rune::Tx| tx.scroll_to_y(format!("{KEY}/{SCROLL}"), y)));
+    reveal.into_iter().fold(measured.child(editor), El::child)
 }
 
 fn view_body(view: &LargeView, s: &State, t: &Tokens, k: &Kit) -> El {
-    let drawn = crate::view::large(&view.src, view.at, view.home, s, t, k).unwrap_or_else(|| said("There is nothing in this view.", t));
+    let drawn = crate::view::large(&view.src, view.at, view.feature.as_deref(), s, t, k).unwrap_or_else(|| said("There is nothing in this view.", t));
     col().key("reader-view").w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().padding(20.0).child(drawn))
 }
 

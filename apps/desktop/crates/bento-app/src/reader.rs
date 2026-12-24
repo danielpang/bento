@@ -8,16 +8,18 @@ mod panel;
 
 use bento_client::CardFile;
 use rune::TextEdit;
+use rune_kit::code_editor::CodeLayoutHandle;
 use rune_kit::shell::PaneState;
 
 use crate::state::State;
-use crate::view::Home;
 
 pub use panel::panel;
 
 pub struct Reader {
     pub pane: PaneState,
     shown: Option<Reading>,
+    /// The height the pane gives a file, which the editor scrolls inside.
+    body_h: f32,
 }
 
 pub enum Reading {
@@ -47,6 +49,8 @@ struct Opened {
     host_path: Option<String>,
     /// The editor's model. Nothing is written back: the editor is read only.
     edit: TextEdit,
+    /// Where the editor laid its lines out, to scroll to the one asked for.
+    layout: CodeLayoutHandle,
 }
 
 /// A view block drawn again at the pane's width. It keeps the block's place, so what was picked
@@ -54,7 +58,8 @@ struct Opened {
 pub struct LargeView {
     pub src: String,
     pub at: u64,
-    pub home: Home,
+    /// The card its files are read from.
+    pub feature: Option<String>,
 }
 
 pub enum Msg {
@@ -63,17 +68,22 @@ pub enum Msg {
 
 impl Default for Reader {
     fn default() -> Reader {
-        Reader { pane: PaneState::new(620.0).range(380.0, 1200.0), shown: None }
+        Reader { pane: PaneState::new(620.0).range(380.0, 1200.0), shown: None, body_h: 0.0 }
     }
 }
 
 impl Reader {
     pub fn is_open(&self) -> bool {
-        self.shown.is_some()
+        self.shown.is_some() && self.pane.is_open()
     }
 
     pub fn close(&mut self) {
         self.shown = None;
+    }
+
+    fn show(&mut self, reading: Reading) {
+        self.shown = Some(reading);
+        self.pane.set_open(true);
     }
 
     /// The editor's model, for the editor to move its caret in.
@@ -89,11 +99,11 @@ impl Reader {
 pub fn open_file(s: &mut State, feature: String, path: String, line: Option<usize>) {
     let (f, asked) = (feature.clone(), path.clone());
     let load = if s.conn.spawn(move |c| Msg::File { result: c.feature_file(&f, &asked), feature: f, asked }) { Load::Loading } else { Load::Failed("Bento is not connected.".into()) };
-    s.reader.shown = Some(Reading::File(FileRead { feature, asked: path, line, load }));
+    s.reader.show(Reading::File(FileRead { feature, asked: path, line, load }));
 }
 
 pub fn open_view(s: &mut State, view: LargeView) {
-    s.reader.shown = Some(Reading::View(view));
+    s.reader.show(Reading::View(view));
 }
 
 pub fn apply(s: &mut State, m: Msg) {
@@ -105,7 +115,7 @@ pub fn apply(s: &mut State, m: Msg) {
             if let Some(line) = file.line {
                 edit.set_caret(line_start(&edit.text, line));
             }
-            Load::Ready(Opened { name: found.path, host_path: found.host_path, edit })
+            Load::Ready(Opened { name: found.path, host_path: found.host_path, edit, layout: CodeLayoutHandle::new() })
         }
         Err(e) if e.is_not_found() => Load::Missing,
         Err(e) => Load::Failed(e.to_string()),
@@ -118,12 +128,21 @@ fn line_start(text: &str, line: usize) -> usize {
     starts.take(line.max(1)).last().unwrap_or(0)
 }
 
-/// Hands the open file to the app this machine opens it with.
-fn open_outside(s: &mut State) {
+/// Shows where the open file is on this machine. An agent wrote the file, so it is never
+/// handed to the app that would open it: that runs a script.
+fn show_on_disk(s: &mut State) {
     let Some(Reading::File(FileRead { load: Load::Ready(Opened { host_path: Some(path), .. }), .. })) = &s.reader.shown else { return };
-    let opened = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(path).spawn();
-    if let Err(e) = opened {
-        s.toast(format!("Could not open the file: {e}"));
+    let mut shows = if cfg!(target_os = "macos") {
+        let mut finder = std::process::Command::new("open");
+        finder.arg("-R").arg(path);
+        finder
+    } else {
+        let mut files = std::process::Command::new("xdg-open");
+        files.arg(std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("/")));
+        files
+    };
+    if let Err(e) = shows.spawn() {
+        s.toast(format!("Could not show the file: {e}"));
     }
 }
 
@@ -140,6 +159,28 @@ mod tests {
         assert_eq!(line_start(text, 0), 0);
         assert_eq!(line_start(text, 99), 8);
         assert_eq!(line_start("", 4), 0);
+    }
+
+    #[test]
+    fn the_reader_gives_its_place_back_when_something_else_is_opened() {
+        let reading = |s: &mut State| open_view(s, LargeView { src: "<Card>x</Card>".into(), at: 1, feature: None });
+        let mut s = State::new();
+        reading(&mut s);
+        assert!(s.reader.is_open() && s.covered());
+        crate::data::select_card(&mut s, "f");
+        assert!(!s.reader.is_open(), "a card's drawer is shown, not left behind the reader");
+        reading(&mut s);
+        crate::pages::show(&mut s, crate::state::Screen::Settings);
+        assert!(!s.reader.is_open(), "the reader does not follow to another page");
+        reading(&mut s);
+        crate::pages::sessions::open_session(&mut s, "other");
+        assert!(!s.reader.is_open(), "another conversation does not keep the last one's file");
+        // A pane that was closed opens again for the next thing to read.
+        reading(&mut s);
+        s.reader.pane.set_open(false);
+        assert!(!s.reader.is_open());
+        reading(&mut s);
+        assert!(s.reader.is_open());
     }
 
     #[test]

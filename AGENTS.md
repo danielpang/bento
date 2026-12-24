@@ -1428,12 +1428,19 @@ the conversation's `Home` (the open session, the side pane's card, or
 it then, so a view in a drawer nobody answers from has nothing to
 press. A `Choice` sends its words as the person's own message through
 `view::answer`, which leaves the composer and its attachments alone and
-gives the choice back if the server refuses. `Open` shows a file in the
-reader (`reader.rs`), which takes the side pane's place before the
-browser does (`Desk::covered`) and reads through
-`GET /api/features/:id/file`: text only, inside the card's own
-repositories, a link out of them not followed, answered as JSON. Do not
-read a path an agent wrote from the app's own disk.
+marks nothing itself. Which choice was picked, and whether a message can
+still be answered, is read from the conversation (`Home::turn`: the
+person's next message after it), so it is the same after a restart and
+never kept in the desk. `Open` shows a file in the reader (`reader.rs`),
+which takes the side pane's place before the browser does
+(`Desk::covered`) and reads through `GET /api/features/:id/file`: text
+only, inside the card's own repositories, answered as JSON. A sandbox
+can write its workspace, so that route refuses a checkout that is a
+link and a file that moved while it was read, and the branch stands in
+only once the checkout is gone. Do not read a path an agent wrote from
+the app's own disk, and do not hand one to the app that opens it: the
+reader shows where the file is instead. A view in the reader is read,
+not answered, because the conversation behind it can change.
 
 Agents learn views from the server, and the app's reader is the only
 judge of one. A run on a card gets one paragraph (`replyShapeLine` in

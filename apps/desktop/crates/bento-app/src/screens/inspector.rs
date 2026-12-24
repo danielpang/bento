@@ -150,6 +150,11 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
 }
 
 /// How the server opens what a project's threads report to its coordinator (`tellCoordinator`).
+/// Whether a user line is Bento's report of a workstream's threads, which no person wrote.
+pub(crate) fn is_thread_report(text: &str) -> bool {
+    text.starts_with(THREAD_REPORT)
+}
+
 const THREAD_REPORT: &str = "Report from Bento about your threads. No person wrote this.";
 
 /// A person's message: on the right, in a bubble tinted with the brand, as the web console draws
