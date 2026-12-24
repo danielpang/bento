@@ -127,6 +127,22 @@ export function repositoryPathIn(sandboxWorkdir: string, repoName: string): stri
  * with the workspace directory mounted into the sandbox. The key is a card's
  * feature id or a swarm's own key.
  */
+/**
+ * `git worktree add` writes the repository's config (a new branch's upstream)
+ * under a lock git does not wait for, so two at once in one repository fail.
+ */
+const queues = new Map<string, Promise<unknown>>();
+
+function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+  const next = (queues.get(repoPath) ?? Promise.resolve()).then(work, work);
+  const settled = next.catch(() => {});
+  queues.set(repoPath, settled);
+  void settled.then(() => {
+    if (queues.get(repoPath) === settled) queues.delete(repoPath);
+  });
+  return next;
+}
+
 export class WorktreeManager {
   constructor(private dataDir: string) {}
 
@@ -156,11 +172,13 @@ export class WorktreeManager {
     const prepared: PreparedRepository[] = [];
     for (const repo of repos) {
       const worktreePath = this.worktreePath(workspaceKey, repo.name);
-      const { staleBase } = await this.ensureOne(repo.localPath, worktreePath, branch, {
-        startFromBranch: repo.startFromBranch,
-        defaultBranch: repo.defaultBranch ?? "main",
-        moveExisting: options.branchChanged === true,
-      });
+      const { staleBase } = await oneAtATime(path.resolve(repo.localPath), () =>
+        this.ensureOne(repo.localPath, worktreePath, branch, {
+          startFromBranch: repo.startFromBranch,
+          defaultBranch: repo.defaultBranch ?? "main",
+          moveExisting: options.branchChanged === true,
+        }),
+      );
       prepared.push({ ...repo, worktreePath, ...(staleBase ? { staleBase } : {}) });
     }
     await this.pruneOrphans(workspace, new Set(repos.map((r) => r.name)));
