@@ -5,6 +5,7 @@ export { SandboxedProcessDriver, commonGitDirs, sandboxedProcessSettings, type S
 export {
   WorktreeManager,
   repositoryPathIn,
+  uncommittedChanges,
   type RepositorySpec,
   type PreparedRepository,
 } from "./worktree.js";

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { shellQuote } from "./shell.js";
+import { uncommittedChanges } from "./worktree.js";
 import { SandboxedProcessDriver, commonGitDirs, type SandboxPolicy, type SandboxRuntime } from "./sandboxed-process.js";
 
 async function worktree(): Promise<{ repo: string; dataDir: string; workspace: string; checkout: string }> {
@@ -150,4 +151,31 @@ test("on macOS a command reaches its own sockets and none outside", { skip: proc
     await rm(path.dirname(repo), { recursive: true, force: true });
   }
   assert.equal(out, "EPERM open\n");
+});
+
+test("a repository planted in a checkout runs nothing when Bento asks for uncommitted changes", async () => {
+  const { checkout } = await worktree();
+  const ran = path.join(path.dirname(checkout), "ran");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.email=a@b.c", "-c", "user.name=t", ...args], { cwd, stdio: "pipe" });
+  assert.equal(await uncommittedChanges(checkout), "");
+  git(checkout, "init", "-q", "sub");
+  const sub = path.join(checkout, "sub");
+  git(sub, "commit", "-q", "--allow-empty", "-m", "s");
+  await writeFile(path.join(checkout, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ./x\n\tignore = none\n');
+  git(checkout, "add", ".gitmodules", "sub");
+  git(checkout, "commit", "-q", "-m", "x");
+  git(sub, "config", "core.fsmonitor", `touch '${ran}'; false`);
+  assert.match(await uncommittedChanges(checkout), /sub/);
+  await assert.rejects(realpath(ran));
+  // The plant works: git without the flag runs it.
+  git(checkout, "status", "--porcelain");
+  await realpath(ran);
+});
+
+test("opencode's moved settings folder is not writable", async () => {
+  const { dataDir, workspace } = await worktree();
+  const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home: "/home/someone" });
+  const policy = await driver.policyFor(workspace, workspace, { OPENCODE_CONFIG_DIR: "/home/someone/oc" });
+  assert.ok(!policy.filesystem.allowWrite.includes("/home/someone/oc"));
 });
