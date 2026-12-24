@@ -12,7 +12,7 @@ export interface CliOptions {
   command: Command;
   mode: Mode;
   server?: string;
-  sandbox: "docker" | "local-process";
+  sandbox: "docker" | "local-process" | "sandbox-runtime";
   /** Database URL for local mode. Absent means "manage one with Docker". */
   db?: string;
   dataDir: string;
@@ -91,9 +91,11 @@ Options
                        Without it, bento runs its own server on this machine.
   --run-agents <host>  Which machine runs agents: local or server.
                        Defaults to local without --server, server with it.
-  --sandbox <driver>   How local agents are isolated: docker (default) or
-                       local-process. local-process gives agents no isolation,
-                       so use it only for development.
+  --sandbox <driver>   How local agents are isolated: docker (default),
+                       sandbox-runtime or local-process. sandbox-runtime runs
+                       agents on this machine inside the operating system's
+                       own sandbox, without Docker. local-process gives agents
+                       no isolation, so use it only for development.
   --db <url>           Postgres for local data. Without this, bento manages its
                        own Postgres container.
   --data-dir <path>    Where worktrees and state live (default ~/.bento)
@@ -224,8 +226,8 @@ export function parseCliOptions(argv: string[]): CliOptions {
   });
 
   const sandbox = values.sandbox ?? "docker";
-  if (sandbox !== "docker" && sandbox !== "local-process") {
-    throw new Error(`--sandbox must be "docker" or "local-process", not "${sandbox}"`);
+  if (sandbox !== "docker" && sandbox !== "local-process" && sandbox !== "sandbox-runtime") {
+    throw new Error(`--sandbox must be "docker", "sandbox-runtime" or "local-process", not "${sandbox}"`);
   }
 
   const server = values.server ?? process.env.BENTO_URL;

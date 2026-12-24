@@ -14,8 +14,10 @@ import {
 import {
   DockerDriver,
   LocalProcessDriver,
+  SandboxedProcessDriver,
   WorktreeManager,
   repositoryPathIn,
+  sandboxedProcessSettings,
   type SandboxDriver,
   type SandboxHandle,
 } from "@bento/sandbox";
@@ -51,7 +53,7 @@ export interface RunnerOptions {
   baseUrl: string;
   tokens?: TokenStore | undefined;
   runnerId: string;
-  sandbox: "docker" | "local-process";
+  sandbox: "docker" | "local-process" | "sandbox-runtime";
   dataDir: string;
   sandboxImage?: string;
   shareAgentAuth?: boolean;
@@ -77,7 +79,12 @@ export class LocalRunner {
   private active = 0;
 
   constructor(private options: RunnerOptions) {
-    this.driver = options.sandbox === "docker" ? new DockerDriver() : new LocalProcessDriver();
+    this.driver =
+      options.sandbox === "docker"
+        ? new DockerDriver()
+        : options.sandbox === "sandbox-runtime"
+          ? new SandboxedProcessDriver({ dataDir: options.dataDir, ...sandboxedProcessSettings(process.env) })
+          : new LocalProcessDriver();
     this.worktrees = new WorktreeManager(options.dataDir);
   }
 
@@ -87,6 +94,11 @@ export class LocalRunner {
 
   get activeRuns(): number {
     return this.active;
+  }
+
+  /** Fails with the reason when this machine cannot run the chosen sandbox, before any work is claimed. */
+  async prepare(): Promise<void> {
+    if (this.driver instanceof SandboxedProcessDriver) await this.driver.prepare();
   }
 
   /** Polls for work until stopped. One run at a time keeps output readable. */

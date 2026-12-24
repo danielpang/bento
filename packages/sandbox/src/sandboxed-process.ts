@@ -16,7 +16,7 @@ export interface SandboxRuntime {
 /** The slice of sandbox-runtime's config this driver writes. */
 export interface SandboxPolicy {
   /** No `allowedDomains` leaves the network open; the runtime reads this object unconditionally. */
-  network: { allowedDomains?: string[]; deniedDomains?: string[] };
+  network: { allowedDomains?: string[]; deniedDomains?: string[]; allowMachLookup?: string[] };
   filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite: string[] };
   allowPty?: boolean;
 }
@@ -41,6 +41,9 @@ const HOME_WRITE_PATHS = [
   ".pi",
   ".cursor",
   ".gemini",
+  ".fx",
+  ".config/poolside",
+  "Library/Application Support/poolside",
   ".config/opencode",
   ".local/share/opencode",
   ".local/state/opencode",
@@ -54,6 +57,13 @@ const HOME_WRITE_PATHS = [
   ".cargo/git",
   "go/pkg",
 ];
+
+/**
+ * macOS checks TLS certificates through this service. Codex, gh and other
+ * tools that use the system's trust store reach no host without it. It can
+ * itself make requests, so a run confined to named hosts does not get it.
+ */
+const CERTIFICATE_SERVICE = "com.apple.trustd.agent";
 
 /** Credential stores no agent needs: Bento pushes and opens pull requests itself. */
 const HOME_DENY_READ = [".ssh", ".aws", ".gnupg", ".kube", ".azure", ".config/gcloud", ".docker", ".netrc"];
@@ -90,7 +100,7 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     const policy = await this.policyFor(handle.workdir, cwd, opts?.env);
     // `exec` so a cancel's signal reaches the sandbox, not a shell in front of it.
     const wrapped = await runtime.wrapWithSandbox(`exec ${argv.map(shellQuote).join(" ")}`, undefined, policy);
-    yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], opts);
+    yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], { ...opts, env: withoutCommitSigning({ ...process.env, ...opts?.env }) });
   }
 
   /** What one run may read and write. Exposed for tests and for saying it in a transcript. */
@@ -108,6 +118,8 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
       tmp,
       os.tmpdir(),
       "/tmp",
+      // sandbox-runtime does not resolve a bare /tmp to where macOS keeps it.
+      ...(process.platform === "darwin" ? ["/private/tmp"] : []),
       ...HOME_WRITE_PATHS.map((entry) => path.join(this.home, entry)),
       ...moved,
       ...(this.options.extraWritePaths ?? []),
@@ -152,10 +164,38 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     // Every run passes its own policy; this one only has to deny by default.
     await runtime.initialize({
       filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
-      network: this.network(),
+      // Read from this config only; a run's own policy cannot add services.
+      network: { ...this.network(), allowMachLookup: this.options.allowedDomains ? [] : [CERTIFICATE_SERVICE] },
     });
     return runtime;
   }
+}
+
+/** The settings an operator gives this driver, read the same way by the server and the runner. */
+export function sandboxedProcessSettings(env: {
+  BENTO_SANDBOX_ALLOWED_DOMAINS?: string | undefined;
+  BENTO_SANDBOX_WRITE_PATHS?: string | undefined;
+}): Pick<SandboxedProcessOptions, "allowedDomains" | "extraWritePaths"> {
+  return {
+    ...(env.BENTO_SANDBOX_ALLOWED_DOMAINS === undefined ? {} : { allowedDomains: listOf(env.BENTO_SANDBOX_ALLOWED_DOMAINS, ",") }),
+    extraWritePaths: listOf(env.BENTO_SANDBOX_WRITE_PATHS ?? "", path.delimiter),
+  };
+}
+
+function listOf(value: string, separator: string): string[] {
+  return value.split(separator).map((entry) => entry.trim()).filter(Boolean);
+}
+
+/** The signing keys are in folders an agent cannot read, so a commit that must be signed fails. */
+function withoutCommitSigning(env: NodeJS.ProcessEnv): Record<string, string> {
+  const count = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
+  const defined = Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return {
+    ...Object.fromEntries(defined),
+    GIT_CONFIG_COUNT: String(count + 1),
+    [`GIT_CONFIG_KEY_${count}`]: "commit.gpgsign",
+    [`GIT_CONFIG_VALUE_${count}`]: "false",
+  };
 }
 
 async function loadRuntime(): Promise<SandboxRuntime> {

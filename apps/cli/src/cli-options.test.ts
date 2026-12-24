@@ -57,3 +57,9 @@ test("a bare bento prints help, and the board's commands are gone", () => {
   assert.equal(parseCliOptions(["--server", "https://bento.example.com"]).command, "help");
   assert.throws(() => parseCliOptions(["setup"]), /unknown command "setup"/);
 });
+
+test("serve and runner take the operating system's sandbox, and refuse one that does not exist", () => {
+  assert.equal(parseCliOptions(["serve", "--sandbox", "sandbox-runtime"]).sandbox, "sandbox-runtime");
+  assert.equal(parseCliOptions(["runner", "--server", "https://b.example", "--sandbox", "sandbox-runtime"]).sandbox, "sandbox-runtime");
+  assert.throws(() => parseCliOptions(["serve", "--sandbox", "sprite"]), /sandbox-runtime/);
+});
