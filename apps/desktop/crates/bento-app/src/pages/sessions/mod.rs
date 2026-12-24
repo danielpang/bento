@@ -207,6 +207,8 @@ pub struct Compose {
     pub model: TextEdit,
     pub harness_open: bool,
     pub models: rune_kit::ComboboxState,
+    /// The browser its agents may use, if any.
+    pub browser: Option<bento_client::BrowserChoice>,
     pub busy: bool,
     pub error: Option<String>,
     /// The `/agent-<name>` suggestions over the message.
@@ -219,7 +221,7 @@ impl Compose {
         let cli = recent.and_then(|(cli, _)| HARNESSES.iter().find(|h| h.0 == cli)).map_or(HARNESSES[0].0, |h| h.0);
         let mut prompt = TextEdit::new("");
         prompt.focused = true;
-        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), harness_open: false, models: Default::default(), busy: false, error: None, agents: Default::default() }
+        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), harness_open: false, models: Default::default(), browser: None, busy: false, error: None, agents: Default::default() }
     }
 
     pub fn label(&self) -> &'static str {
@@ -324,6 +326,16 @@ pub enum Msg {
 /// The page whose conversation is showing.
 pub fn showing(s: &State) -> &PageState {
     if s.screen == Screen::Project { &s.chat.page } else { &s.sessions }
+}
+
+/// The new conversation's form, while it is open.
+pub fn compose_of(s: &mut State) -> Option<&mut Compose> {
+    page!(s).compose.as_mut()
+}
+
+/// The open conversation, when it is `feature`.
+pub fn open_of<'a>(s: &'a mut State, feature: &str) -> Option<&'a mut Open> {
+    page!(s).open.as_mut().filter(|o| o.feature == feature)
 }
 
 fn home(s: &State) -> Screen {
@@ -521,7 +533,7 @@ pub fn start(s: &mut State) {
     let agent = named.as_ref().map(|n| n.4.clone()).filter(|_| chat);
     let attachments = crate::attach::outgoing(s, crate::attach::Target::Compose);
     let Some(c) = page!(s).compose.as_mut() else { return };
-    let mut input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: typed.clone(), title: None, attachments, agent_profile_id: None };
+    let mut input = NewSession { cli: c.cli.to_owned(), model: c.model.text.trim().to_owned(), prompt: typed.clone(), title: None, attachments, agent_profile_id: None, browser: c.browser };
     // In a workstream the pickers choose the coordinator, and the named agent takes the message as a thread.
     if let Some((id, cli, model, rest, _)) = named {
         input = if chat { NewSession { agent_profile_id: Some(id), ..input } } else { NewSession { cli, model, prompt: rest, agent_profile_id: Some(id), ..input } };
@@ -534,8 +546,8 @@ pub fn start(s: &mut State) {
     props["files"] = input.attachments.len().into();
     let started = s.conn.spawn(move |client| {
         let result = if chat {
-            let NewSession { prompt, cli, model, attachments, agent_profile_id, .. } = input;
-            client.start_project_chat(&project, &bento_client::NewChat { prompt, cli, model, attachments, agent_profile_id })
+            let NewSession { prompt, cli, model, attachments, agent_profile_id, browser, .. } = input;
+            client.start_project_chat(&project, &bento_client::NewChat { prompt, cli, model, attachments, agent_profile_id, browser })
         } else {
             client.start_session(&project, &input)
         };
@@ -752,7 +764,7 @@ pub fn apply(s: &mut State, m: Msg) {
             let Some(o) = page!(s).open.as_mut() else { return };
             match update {
                 RunUpdate::Event { event, recorded_at, .. } => {
-                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
+                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. } | AgentEvent::Result { .. }) {
                         o.transcript.draft.clear();
                     }
                     o.turn.on_event(&event);
@@ -766,14 +778,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     }
                     crate::screens::card::session_event(s, &event);
                 }
-                RunUpdate::Delta(d) if d.channel == "text" => {
-                    let draft = &mut o.transcript.draft;
-                    let offset = d.offset as usize;
-                    if offset <= draft.len() && draft.is_char_boundary(offset) {
-                        draft.truncate(offset);
-                        draft.push_str(&d.text);
-                    }
-                }
+                RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut o.transcript.draft, d.offset, &d.text),
                 RunUpdate::Turn(turn) => o.turn.on_turn(turn),
                 RunUpdate::Done { .. } => {
                     o.streaming = None;

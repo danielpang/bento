@@ -6,7 +6,7 @@ set -eu
 
 # Stamped by package-cli.mjs so a release's installer always selects that release.
 RELEASE_VERSION=""
-REPO="${BENTO_GITHUB_REPO:-danielpang/bento}"
+REPO="${BENTO_GITHUB_REPO:-collective-sw/bento}"
 VERSION="${1:-${BENTO_VERSION:-$RELEASE_VERSION}}"
 
 err() { echo "error: $*" >&2; exit 1; }

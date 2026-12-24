@@ -14,8 +14,11 @@ pub const FIRST_CHECK_AFTER: f64 = 30.0;
 /// `package.sh`.
 #[cfg(test)]
 const CHECK_INTERVAL: u32 = 6 * 60 * 60;
-/// Where a release's files are downloaded from. An update from anywhere else is refused.
-pub const RELEASES: &str = "https://github.com/danielpang/bento/releases/download";
+/// Where a release's files are downloaded from.
+pub const RELEASES: &str = "https://github.com/collective-sw/bento/releases/download";
+/// Where they were before the repository moved. The feeds still name it, because
+/// installed apps up to 0.3.22 accept nothing else. An update from anywhere but these two is refused.
+const FORMER_RELEASES: &str = "https://github.com/danielpang/bento/releases/download";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
@@ -300,9 +303,9 @@ pub fn arch() -> &'static str {
     if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
 }
 
-/// The one address an update to `version` may come from: its zip on its own GitHub release.
-pub fn download_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.zip")
+/// The only addresses an update to `version` may come from: its zip on its own GitHub release.
+pub fn download_urls(version: &str, arch: &str) -> [String; 2] {
+    [RELEASES, FORMER_RELEASES].map(|r| format!("{r}/v{version}/Bento-{version}-{arch}.zip"))
 }
 
 /// The feed for an architecture, on the fixed `native-updates` release, which
@@ -313,8 +316,8 @@ pub fn feed_url(arch: &str) -> String {
 
 /// Linux: the AppImage on a release, the one file an AppImage updates itself from.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn appimage_url(version: &str, arch: &str) -> String {
-    format!("{RELEASES}/v{version}/Bento-{version}-{arch}.AppImage")
+pub fn appimage_urls(version: &str, arch: &str) -> [String; 2] {
+    [RELEASES, FORMER_RELEASES].map(|r| format!("{r}/v{version}/Bento-{version}-{arch}.AppImage"))
 }
 
 /// Linux: the feed for an architecture, beside the Mac ones and written the same way.
@@ -326,24 +329,24 @@ pub fn linux_feed_url(arch: &str) -> String {
 /// The page a release's downloads are on, for an install that cannot update itself.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn release_page(version: &str) -> String {
-    format!("https://github.com/danielpang/bento/releases/tag/v{version}")
+    format!("https://github.com/collective-sw/bento/releases/tag/v{version}")
 }
 
 /// Whether Sparkle may go ahead: a stable release newer than this one,
 /// downloaded from that release's own zip. The error is for the log.
 pub fn vet(version: &str, display: &str, url: &str, current: &str, arch: &str) -> Result<(), String> {
-    vet_download(version, display, url, current, &download_url(version, arch))
+    vet_download(version, display, url, current, &download_urls(version, arch))
 }
 
-/// [`vet`] for any platform's download: `expected` is the one address the update may come from.
-pub fn vet_download(version: &str, display: &str, url: &str, current: &str, expected: &str) -> Result<(), String> {
+/// [`vet`] for any platform's download: `expected` lists the only addresses the update may come from.
+pub fn vet_download(version: &str, display: &str, url: &str, current: &str, expected: &[String]) -> Result<(), String> {
     if stable(version).is_none() || version != display {
         return Err(format!("the feed offered {version} ({display}), which is not a stable release"));
     }
     if !newer(version, current) {
         return Err(format!("the feed offered {version}, which is not newer than {current}"));
     }
-    if url != expected {
+    if !expected.iter().any(|e| e == url) {
         return Err(format!("the feed's download for {version} is not on Bento's release: {url}"));
     }
     Ok(())
@@ -395,9 +398,12 @@ mod tests {
 
     #[test]
     fn downloads_come_from_bento_releases_only() {
-        let url = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip";
-        assert_eq!(download_url("1.3.0", "arm64"), url);
-        assert_eq!(vet("1.3.0", "1.3.0", url, "1.2.0", "arm64"), Ok(()));
+        let url = "https://github.com/collective-sw/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip";
+        let former = "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip";
+        assert_eq!(download_urls("1.3.0", "arm64"), [url, former]);
+        for good in [url, former] {
+            assert_eq!(vet("1.3.0", "1.3.0", good, "1.2.0", "arm64"), Ok(()));
+        }
         for bad in [
             "https://evil.example/Bento-1.3.0-arm64.zip",
             "http://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
@@ -405,18 +411,22 @@ mod tests {
             "https://github.com/danielpang/bento/releases/download/v1.2.9/Bento-1.3.0-arm64.zip",
             "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-x64.zip",
             "https://github.com/danielpang/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip?x=1",
+            "https://github.com/collective-sw/other/releases/download/v1.3.0/Bento-1.3.0-arm64.zip",
+            "https://github.com/collective-sw/bento/releases/download/v1.2.9/Bento-1.3.0-arm64.zip",
+            "https://github.com/collective-sw/bento/releases/download/v1.3.0/Bento-1.3.0-x64.zip",
+            "https://github.com/collective-sw/bento/releases/download/v1.3.0/Bento-1.3.0-arm64.zip?x=1",
         ] {
             assert!(vet("1.3.0", "1.3.0", bad, "1.2.0", "arm64").is_err(), "{bad}");
         }
-        assert!(vet("1.1.0", "1.1.0", &download_url("1.1.0", "arm64"), "1.2.0", "arm64").is_err());
-        assert!(vet("1.3.0-beta.1", "1.3.0-beta.1", &download_url("1.3.0-beta.1", "arm64"), "1.2.0", "arm64").is_err());
+        assert!(vet("1.1.0", "1.1.0", &download_urls("1.1.0", "arm64")[0], "1.2.0", "arm64").is_err());
+        assert!(vet("1.3.0-beta.1", "1.3.0-beta.1", &download_urls("1.3.0-beta.1", "arm64")[0], "1.2.0", "arm64").is_err());
         assert!(vet("1.3.0", "1.4.0", url, "1.2.0", "arm64").is_err());
     }
 
     #[test]
     fn packaging_decides_whether_a_build_updates() {
         let feed = feed_url("arm64");
-        assert_eq!(feed, "https://github.com/danielpang/bento/releases/download/native-updates/appcast-arm64.xml");
+        assert_eq!(feed, "https://github.com/collective-sw/bento/releases/download/native-updates/appcast-arm64.xml");
         assert_eq!(disabled_reason("1.2.3", Some(&feed), Some("key="), "arm64"), None);
         assert!(disabled_reason("1.2.3-4-gabc", Some(&feed), Some("key="), "arm64").is_some());
         assert!(disabled_reason("1.2.3", None, Some("key="), "arm64").is_some());

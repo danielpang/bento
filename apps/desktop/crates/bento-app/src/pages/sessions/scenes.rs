@@ -313,6 +313,24 @@ pub const SCENES: &[Scene] = &[
         s.sessions.compose = Some(Compose::new(Some(("claude-code", "claude-sonnet-5"))));
         s.attach.drop_over = Some(crate::attach::Target::Compose);
     }),
+    ("sessions/browser-menu", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        s.browsing.supported = true;
+        s.sessions.open.as_mut().unwrap().detail.as_mut().unwrap().feature.browser = Some(bento_client::BrowserChoice::Bento);
+        s.browser_menu = Some(crate::browser_use::Place::Session);
+    }),
+    ("sessions/browser-on", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        s.sessions.open.as_mut().unwrap().detail.as_mut().unwrap().feature.browser = Some(bento_client::BrowserChoice::Own);
+    }),
+    ("sessions/browser-not-connected", |s| {
+        base(s);
+        open(s, "succeeded", false);
+        s.sessions.open.as_mut().unwrap().detail.as_mut().unwrap().feature.browser = Some(bento_client::BrowserChoice::Own);
+        crate::pages::settings::apply(s, crate::pages::settings::Msg::Browser(crate::pages::settings::browser::Msg::Checked { cli: "codex".into(), setup: Ok(Default::default()) }));
+    }),
     ("sessions/list", base),
     ("sessions/finished", |s| {
         base(s);

@@ -76,7 +76,7 @@ public_key=${BENTO_SPARKLE_PUBLIC_KEY:-$(tr -d ' \n' < "$here/scripts/sparkle-pu
 updates=
 if printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' && [ -n "$public_key" ]; then
   updates="
-  <key>SUFeedURL</key><string>https://github.com/danielpang/bento/releases/download/native-updates/appcast-$arch.xml</string>
+  <key>SUFeedURL</key><string>https://github.com/collective-sw/bento/releases/download/native-updates/appcast-$arch.xml</string>
   <key>SUPublicEDKey</key><string>$public_key</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUScheduledCheckInterval</key><integer>21600</integer>
@@ -104,7 +104,12 @@ cat > "$out/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSPrincipalClass</key><string>NSApplication</string>$updates
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>$updates
 </dict>
 </plist>
 PLIST

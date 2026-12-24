@@ -122,9 +122,9 @@ function cloneMachine() {
     async destroy(handle: { externalId: string }) {
       destroyed.push(handle.externalId);
     },
-    async *exec(handle: { workdir: string }, argv: string[]): AsyncIterable<ExecChunk> {
+    async *exec(handle: { workdir: string }, argv: string[], options: { cwd?: string } = {}): AsyncIterable<ExecChunk> {
       try {
-        const { stdout, stderr } = await exec(argv[0]!, argv.slice(1), { cwd: handle.workdir, env: { ...process.env, ...IDENTITY } });
+        const { stdout, stderr } = await exec(argv[0]!, argv.slice(1), { cwd: options.cwd ?? handle.workdir, env: { ...process.env, ...IDENTITY } });
         if (stdout) yield { kind: "stdout", data: stdout };
         if (stderr) yield { kind: "stderr", data: stderr };
         yield { kind: "exit", exitCode: 0 };
@@ -316,4 +316,18 @@ test("an idle card whose branch has nothing past GitHub's base saves nothing and
   const [feature] = await db.select().from(features).where(eq(features.id, card.featureId));
   assert.equal(feature!.pushedHeads[card.branch], undefined);
   assert.deepEqual(machine.destroyed, ["box-idle-in-base"]);
+});
+
+test("files left on a follow-up branch are saved to it, not to the merged branch", async () => {
+  const card = await idleCard("idle-follow-up", CARD_SANDBOX_IDLE_MS + DAY);
+  const followUp = `${card.branch}-2`;
+  await db.update(features).set({ followUpBranch: followUp }).where(eq(features.id, card.featureId));
+  await git(card.checkout, ["checkout", "--quiet", "-b", followUp, "origin/main"]);
+  const machine = cloneMachine();
+
+  assert.equal(await reapIdleCardSandbox(machine.ctx, card.featureId, { push }), true);
+  assert.equal(await remoteHas(card.branch), false);
+  const [feature] = await db.select().from(features).where(eq(features.id, card.featureId));
+  assert.deepEqual([feature!.branchName, feature!.followUpBranch], [followUp, null]);
+  assert.equal(feature!.pushedHeads[followUp]?.[REPO_URL], await git(remotePath, ["rev-parse", `refs/heads/${followUp}`]));
 });

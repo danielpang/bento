@@ -206,7 +206,7 @@ pub fn readme(s: &mut State) {
     }
 }
 
-const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/danielpang/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
+const LONG_BRIEF: &str = "Build the first native Bento iOS companion app under apps/ios, targeting iOS 17 or newer. Scope: sign in to a reachable hosted Bento server, list projects, and open the project coordinator chat to read and send messages and see replies while the app is in the foreground. Handle existing beta access, loading, empty states, and errors. Reuse the JSON device flow with a system browser handoff, as in https://github.com/collective-sw/bento/pull/374. Include a checked in buildable Xcode project, setup instructions, and tests for key API decoding and streaming behavior. Run the app in an iOS simulator against a live dev server if available, and report exactly what was verified and any blockers. Open a pull request.";
 
 const LONG_PROMPT: &str = "Make workstreams generally available. Run the typecheck, the touched server tests alone (DATABASE_URL=postgres://postgres:postgres@localhost:5439/app), and build/test for apps/desktop. Run the desktop app against a local server with beta off to confirm if you can, and say exactly what you verified. Open a pull request.";
 
@@ -218,7 +218,7 @@ fn detailed_thread(s: &mut State) {
         card.description = LONG_BRIEF.into();
     }
     if let Some(b) = s.transcript.blocks.first_mut() {
-        b.entries.push(crate::model::Entry::System("Pushed the new commits to pull request #381: https://github.com/danielpang/bento/pull/381".into()));
+        b.entries.push(crate::model::Entry::System("Pushed the new commits to pull request #381: https://github.com/collective-sw/bento/pull/381".into()));
     }
 }
 
@@ -330,6 +330,20 @@ pub const SCENES: &[Scene] = &[
     ("project/thread", |s| {
         base(s, true);
         open_thread(s);
+    }),
+    ("project/thread-todos", |s| {
+        base(s, true);
+        open_thread(s);
+        let todo = |text: &str, done| bento_client::ThreadTodo { text: text.into(), done };
+        let items = vec![
+            todo("Trace how failed deliveries are handled", true),
+            todo("Add exponential backoff and a retry job", true),
+            todo("Test the retry limit", false),
+            todo("Open a pull request", false),
+        ];
+        if let Some(b) = s.transcript.blocks.first_mut() {
+            b.entries.insert(3, crate::model::Entry::ThreadTodos(items));
+        }
     }),
     ("project/thread-narrow", |s| {
         base(s, true);

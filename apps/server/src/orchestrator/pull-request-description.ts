@@ -5,7 +5,7 @@ import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sand
 import type { AppContext } from "../context.js";
 import { featurePullRequestTargets } from "../feature-prs.js";
 import { githubConnectionFor } from "../github.js";
-import { cardBranch } from "./branch-rotation.js";
+import { cardBranch, workBranch } from "./branch-rotation.js";
 import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
 
 type Feature = typeof features.$inferSelect;
@@ -32,7 +32,7 @@ export async function recordPullRequestDescription(
     .from(repositories)
     .where(eq(repositories.projectId, input.feature.projectId))
     .orderBy(repositories.position);
-  const branch = cardBranch(input.feature);
+  const branch = workBranch(input.feature);
   const ids: string[] = [];
   for (const { name } of names) {
     // Read back unchanged (a description sent with open_pull_request, then captured as the run ends) is not applied twice.
@@ -91,6 +91,8 @@ export async function recordPullRequestDescription(
 
 /** Writes pending descriptions to pull requests the card already has. A card without one keeps them for its publish. */
 export async function applyToOpenPullRequests(ctx: AppContext, feature: Feature, say?: (text: string) => Promise<void>) {
+  // The recorded pull requests merged, and the description is for the next one.
+  if (feature.followUpBranch) return;
   const publisher = await githubConnectionFor(ctx);
   if (!publisher) return;
   const targets = await featurePullRequestTargets(ctx.db, feature);

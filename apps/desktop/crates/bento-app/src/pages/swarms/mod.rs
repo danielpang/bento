@@ -245,6 +245,12 @@ pub fn close_swarm(s: &mut State) {
     load_list(s);
 }
 
+/// Selects from a press, which brings its drawer out from behind the browser.
+pub fn show(s: &mut State, sel: Selection) {
+    crate::browser::uncover(s);
+    select(s, Some(sel));
+}
+
 pub fn select(s: &mut State, sel: Option<Selection>) {
     if s.swarms.selected == sel {
         return;

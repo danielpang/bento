@@ -671,7 +671,28 @@
       "idx": 95,
       "version": "7",
       "when": 1795200000000,
-      "tag": "0095_board_lane",
+      "tag": "0095_run_thread_tools_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1795300000000,
+      "tag": "0096_feature_follow_up_branch",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1795400000000,
+      "tag": "0097_session_browser",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1795500000000,
+      "tag": "0098_board_lane",
       "breakpoints": true
     }
   ]

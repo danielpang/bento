@@ -7,6 +7,7 @@ mod background;
 mod config;
 mod connections;
 pub(crate) mod fixtures;
+pub mod browser;
 mod github;
 mod keyboard;
 mod linear;
@@ -38,13 +39,14 @@ pub enum Section {
     Mcp,
     Config,
     Providers,
+    Browser,
     Local,
     Appearance,
     Shortcuts,
     Account,
 }
 
-const SECTIONS: [(Section, &str, &str); 11] = [
+const SECTIONS: [(Section, &str, &str); 12] = [
     (Section::Agents, "agents", "Agents"),
     (Section::Projects, "projects", "Projects"),
     (Section::Github, "github", "GitHub"),
@@ -52,6 +54,7 @@ const SECTIONS: [(Section, &str, &str); 11] = [
     (Section::Mcp, "mcp", "MCP"),
     (Section::Config, "config", "Config"),
     (Section::Providers, "providers", "Providers"),
+    (Section::Browser, "browser", "Browser"),
     (Section::Local, "local", "Local Bento"),
     (Section::Appearance, "appearance", "Appearance"),
     (Section::Shortcuts, "shortcuts", "Keyboard shortcuts"),
@@ -141,6 +144,7 @@ pub struct PageState {
     pub agents: agents::Agents,
     pub projects: projects::Projects,
     pub local: local::Local,
+    pub browser: browser::Page,
     pub github: github::Page,
     pub linear: linear::Page,
     pub mcp: mcp::Page,
@@ -174,6 +178,7 @@ pub enum Msg {
     AccountActed(Result<(), String>),
     LoginStarted { provider: &'static str, result: Result<AccountLogin, String> },
     LoginEnded { id: String, result: Result<bool, String> },
+    Browser(browser::Msg),
     Github(github::Msg),
     Linear(linear::Msg),
     ProjectLinear(projects::linear::Msg),
@@ -279,6 +284,7 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::AccountActed(result) => connections::acted(s, result),
         Msg::LoginStarted { provider, result } => connections::started(s, provider, result),
         Msg::LoginEnded { id, result } => connections::ended(s, id, result),
+        Msg::Browser(m) => browser::apply(s, m),
         Msg::Github(m) => github::apply(s, m),
         Msg::Linear(m) => linear::apply(s, m),
         Msg::ProjectLinear(m) => projects::linear::apply(s, m),
@@ -295,6 +301,7 @@ pub fn enter(s: &mut State) {
     agents::enter(s);
     projects::enter(s);
     local::enter(s);
+    browser::enter(s);
     github::enter(s);
     linear::enter(s);
     mcp::enter(s);
@@ -371,8 +378,8 @@ pub fn leave(s: &mut State) {
 }
 
 /// The page is already showing when a restart brings a new server, so it loads again here.
-pub fn poll(s: &mut State, _t: f64, tx: &mut Tx) -> bool {
-    if mcp::poll(s, tx) {
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    if mcp::poll(s, tx) || browser::poll(s, now, tx) {
         return true;
     }
     if s.screen != Screen::Settings || s.conn.base_url().is_none() || s.conn.base_url() == s.settings.loaded_for.as_deref() {
@@ -538,6 +545,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
         Section::Mcp => mcp::view(s, t, k, layer),
         Section::Config => config::view(s, t, k, layer),
         Section::Providers => providers::view(s, t, k, layer),
+        Section::Browser => browser::view(s, t, k),
         Section::Local => local::view(s, t, k, layer),
         Section::Appearance => appearance(s, t, k),
         Section::Shortcuts => keyboard::view(t),
@@ -545,13 +553,12 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     };
     confirm(s, t, k, layer);
     let content = col().key("settings-content").w_full().max_w(680.0).px(28.0).py(22.0).gap(14.0).child(body);
-    row()
-        .key("settings")
-        .w_full()
-        .h_full()
-        .child(nav(s, t))
-        .child(el().w(1.0).h_full().fill(t.line))
-        .child(col().key("settings-scroll").grow(1.0).shrink().min_w(0.0).h_full().scroll(ScrollSpec::default()).child(content))
+    let mut out = row().key("settings").w_full().h_full();
+    // The browser is the third panel, so the section beside it takes the list's room.
+    if !s.browser.is_open() {
+        out = out.child(nav(s, t)).child(el().w(1.0).h_full().fill(t.line));
+    }
+    out.child(col().key("settings-scroll").grow(1.0).shrink().min_w(0.0).h_full().scroll(ScrollSpec::default()).child(content))
 }
 
 fn nav_icon(section: Section) -> &'static rune::Icon {
@@ -563,6 +570,7 @@ fn nav_icon(section: Section) -> &'static rune::Icon {
         Section::Mcp => &icons::PLUG,
         Section::Config => &icons::SLIDERS,
         Section::Providers => &icons::SWARMS,
+        Section::Browser => &icons::GLOBE,
         Section::Local => &icons::LAPTOP,
         Section::Appearance => &icons::PALETTE,
         Section::Shortcuts => &icons::KEYBOARD,
@@ -868,5 +876,5 @@ const SCENES: &[Scene] = &[
 ];
 
 pub fn scenes() -> impl Iterator<Item = Scene> {
-    [SCENES, github::SCENES, linear::SCENES, projects::linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES].into_iter().flatten().copied()
+    [SCENES, browser::SCENES, github::SCENES, linear::SCENES, projects::linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES].into_iter().flatten().copied()
 }

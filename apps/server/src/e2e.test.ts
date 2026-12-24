@@ -1142,6 +1142,34 @@ test("a live session hears messages mid-run without a second run", { timeout: 12
   assert.equal(turns >= 2, true, "the second message produced a second turn in the same run");
 });
 
+test("a message sent after the browser changed starts the agent again, with its session", { timeout: 120_000 }, async () => {
+  const { project } = await setupProject("Browser change");
+  const feature = await createFeature(project.id, "Browser card");
+  const profile = await fakeProfile("browser-fake");
+  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
+  const send = (method: string, path: string, body: object) =>
+    app.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  const first = await json<{ id: string }>(await send("POST", "/api/runs", { featureId: feature.id, agentProfileId: profile.id, prompt: "LIVE hello" }));
+  const deadline = Date.now() + 30_000;
+  while (!ctx.liveInputs.has(first.id) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  await json(await send("PUT", `/api/features/${feature.id}/browser`, { browser: "bento" }));
+  await json(await send("POST", `/api/features/${feature.id}/message`, { text: "open the page" }));
+
+  assert.equal(await waitForRun(first.id, 60_000), "succeeded");
+  const old = await (await app.request(`/api/runs/${first.id}/transcript`)).text();
+  assert.doesNotMatch(old, /open the page/, "the agent without a browser never heard it");
+  let runs: { id: string; cliSessionId: string | null }[] = [];
+  while (runs.length < 2 && Date.now() < deadline + 30_000) {
+    ({ runs } = await json<{ runs: typeof runs }>(await app.request(`/api/features/${feature.id}`)));
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const next = runs.find((r) => r.id !== first.id);
+  assert.ok(next, "a second run took the message");
+  assert.equal(await waitForRun(next.id, 60_000), "succeeded");
+  assert.match(await (await app.request(`/api/runs/${next.id}/transcript`)).text(), /you> open the page/);
+});
+
 test("a live session stays open after a turn so a later message needs no second run", { timeout: 120_000 }, async () => {
   const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
   ctx.env.BENTO_LIVE_IDLE_SEC = 20;

@@ -25,6 +25,8 @@ import { linearRoutes } from "./routes/linear.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { mcpGatewayRoutes } from "./routes/mcp-gateway.js";
 import { projectChatRoutes } from "./routes/project-chat.js";
+import { BrowserHost } from "./browser/host.js";
+import { browserHostRoutes, browserToolRoutes } from "./routes/browser.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
 import { modelProxyRoutes } from "./routes/model-proxy.js";
 import { accountRoutes } from "./routes/account.js";
@@ -71,6 +73,10 @@ export function createApp(ctx: AppContext) {
   app.route("/api/mcp-gateway", mcpGatewayRoutes(ctx));
   // The same grant token, for a project coordinator's thread commands.
   app.route("/api/project-tools", projectToolRoutes(ctx));
+  // And for agents using the desktop app's browser panel.
+  const browserHost = new BrowserHost();
+  app.route("/api/browser-tools", browserToolRoutes(ctx, browserHost));
+  app.route("/api/browser", browserHostRoutes(ctx, browserHost));
 
   // Same grant token. Outside actor and tenant middleware, with no database
   // connection held while a completion streams.

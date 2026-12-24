@@ -202,6 +202,8 @@ export async function finishMergedSessions(ctx: AppContext): Promise<void> {
 export async function finishMergedSession(ctx: AppContext, featureId: string, by?: string): Promise<void> {
   const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);
   if (!feature || feature.status === "done" || feature.status === "cancelled" || !isSessionCard(feature) || isCoordinatorCard(feature)) return;
+  // The person wrote again after the merge, so the conversation is theirs to end.
+  if (feature.followUpBranch) return;
   const live = await ctx.db
     .select({ state: featurePullRequests.state })
     .from(featurePullRequests)

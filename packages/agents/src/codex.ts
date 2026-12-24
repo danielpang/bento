@@ -1,5 +1,6 @@
 import { providerForProfile, type AgentDelta, type AgentEvent, type RunOutcome } from "@bento/core";
 import { lastResultEvent, providerBaseUrl, type AgentAdapter, type BuildCommandInput, type McpRemoteServer } from "./adapter.js";
+import { codexBrowserArgs } from "./browser.js";
 import { codexAppServerProtocol, parseAppServerDelta, parseAppServerEvent } from "./codex-app-server.js";
 import { readRpcLine } from "./live-wire.js";
 
@@ -118,6 +119,7 @@ export const codexAdapter: AgentAdapter = {
       const baseUrl = input.credentials?.OPENAI_BASE_URL;
       if (baseUrl) cmd.push("-c", `openai_base_url=${tomlString(baseUrl)}`);
     }
+    cmd.push(...codexBrowserArgs(input.browser));
     if (input.extraArgs?.length) cmd.push(...input.extraArgs);
     return cmd;
   },
@@ -158,6 +160,7 @@ export const codexAdapter: AgentAdapter = {
        * feature, so only where a person can answer.
        */
       if (input.askUser) cmd.push("--enable", "default_mode_request_user_input");
+      cmd.push(...codexBrowserArgs(input.browser));
       if (input.extraArgs?.length) cmd.push(...input.extraArgs);
       return cmd;
     },

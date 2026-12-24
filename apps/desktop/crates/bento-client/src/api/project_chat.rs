@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::sessions::StartedSession;
 use crate::client::{Client, encode};
 use crate::error::Result;
+use crate::types::BrowserChoice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -240,6 +241,9 @@ pub struct NewChat {
     /// The message opened with `/agent-<name>`: that agent takes it as a thread.
     #[serde(rename = "agentProfileId", skip_serializing_if = "Option::is_none")]
     pub agent_profile_id: Option<String>,
+    /// Lets its agents, threads included, use a browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserChoice>,
 }
 
 /// The body of `POST /api/projects/:id/chat/threads`: `/agent-<name>` in a chat.

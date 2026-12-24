@@ -7,6 +7,7 @@ interface PrRow {
   number: number;
   url: string;
   repoUrl: string;
+  state?: string;
 }
 
 /** A stub recording branchForRun's calls. There must never be a delete. */
@@ -54,7 +55,7 @@ function publisherSaying(merged: Record<number, boolean>): GitHubPublisher {
 
 const ONE_PR: PrRow[] = [{ number: 7, url: "https://github.com/acme/app/pull/7", repoUrl: "https://github.com/acme/app" }];
 
-test("a merged pull request sends the next run to a new branch", async () => {
+test("a merged pull request sends the next run to a follow-up branch, and the card stays put", async () => {
   const { db, wrote, deletedRows } = fakeDb(ONE_PR);
   const result = await branchForRun(db, publisherSaying({ 7: true }), {
     featureId: "card-1",
@@ -65,8 +66,21 @@ test("a merged pull request sends the next run to a new branch", async () => {
   assert.deepEqual(result.replaced, [
     { number: 7, url: "https://github.com/acme/app/pull/7", repoUrl: "https://github.com/acme/app" },
   ]);
-  assert.deepEqual(wrote, [{ branchName: "feature/checkout-flow-a1b2c3d4-2", prNumber: null }]);
+  assert.deepEqual(wrote, [{ followUpBranch: "feature/checkout-flow-a1b2c3d4-2" }]);
   assert.equal(deletedRows(), 0, "the card keeps the record of what it shipped");
+});
+
+test("a recorded merge is believed without asking GitHub", async () => {
+  const { db } = fakeDb([{ ...ONE_PR[0]!, state: "merged" }]);
+  const result = await branchForRun(db, undefined, { featureId: "card-1", branch: "feature/x-a1b2c3d4" });
+  assert.equal(result.branch, "feature/x-a1b2c3d4-2");
+});
+
+test("a follow-up branch already waiting is kept when GitHub cannot be read", async () => {
+  const { db } = fakeDb(ONE_PR);
+  const result = await branchForRun(db, publisherSaying({}), { featureId: "card-1", branch: "feature/x-a1b2c3d4", followUpBranch: "feature/x-a1b2c3d4-2" });
+  assert.equal(result.branch, "feature/x-a1b2c3d4-2");
+  assert.equal(result.replaced.length, 1);
 });
 
 test("an open pull request keeps the card on its branch", async () => {

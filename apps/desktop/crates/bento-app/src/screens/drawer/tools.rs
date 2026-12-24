@@ -156,6 +156,26 @@ fn truthy(v: &Value) -> bool {
 }
 
 /// One tool event as a call. `end` is the tool's end phase.
+/// A step in Bento's browser, which each agent's tool spells its own way:
+/// `mcp__bento_browser__open`, `bento_browser.open`, `bento_browser_open`.
+fn browser_step(name: &str, url: Option<&str>) -> Option<String> {
+    let (_, action) = name.split_once("bento_browser")?;
+    let words = match action.trim_start_matches(['_', '.']) {
+        "open" => return Some(format!("Open {}", url.unwrap_or("a page"))),
+        "read" => "Read the page",
+        "click" => "Click on the page",
+        "type" => "Type on the page",
+        "choose" => "Choose an option on the page",
+        "press" => "Press a key on the page",
+        "scroll" => "Scroll the page",
+        "back" => "Go back a page",
+        "wait_for" => "Wait for the page",
+        "screenshot" => "Look at the page",
+        _ => "Use the browser",
+    };
+    Some(words.to_owned())
+}
+
 pub fn activity(event_name: &str, end: bool, detail: Option<&Value>, raw: Option<&Value>) -> ToolCall {
     let raw = raw.unwrap_or(&NULL);
     let detail = detail.unwrap_or(&NULL);
@@ -202,7 +222,7 @@ pub fn activity(event_name: &str, end: bool, detail: Option<&Value>, raw: Option
     let path = string(&[arg("path"), arg("file_path"), arg("filePath"), arg("target_file"), arg("targetFile"), arg("targetDirectory"), arg("directory")]);
     let command = string(&[arg("command"), arg("cmd"), &item["command"]]);
     let pattern = string(&[arg("pattern"), arg("query"), arg("search_term"), arg("searchTerm"), arg("glob_pattern"), arg("globPattern"), arg("glob")]);
-    let url = string(&[arg("url")]);
+    let url = string(&[arg("url"), &raw["params"]["item"]["arguments"]["url"]]);
     let description = string(&[&cursor["description"], arg("description"), &state["title"]]);
     let name = string(&[&block["name"], &part["tool"]]).unwrap_or_else(|| event_name.to_owned());
     let friendly = spaced(name.strip_suffix("ToolCall").unwrap_or(&name));
@@ -263,6 +283,9 @@ pub fn activity(event_name: &str, end: bool, detail: Option<&Value>, raw: Option
     {
         summary = format!("Wait for task {task}");
     }
+    let browser = browser_step(&name, url.as_deref());
+    let name = if browser.is_some() { "Browser".to_owned() } else { name };
+    summary = browser.unwrap_or(summary);
     let input = if args.is_empty() { printable(input_value) } else { fields(args) };
     let mut parts: Vec<String> = Vec::new();
     if let Some(code) = exit_code {
@@ -325,6 +348,17 @@ mod tests {
         assert!(call.done && call.failed);
         assert_eq!(call.output, "<tool_use_error>File does not exist.</tool_use_error>");
         assert!(call.input.starts_with("Command:"));
+    }
+
+    #[test]
+    fn browser_steps_read_the_same_from_every_tool() {
+        let claude = json!({"message":{"content":[{"type":"tool_use","id":"b","name":"mcp__bento_browser__open","input":{"url":"http://localhost:3000"}}]}});
+        let codex = json!({"params":{"item":{"server":"bento_browser","tool":"open","arguments":{"url":"http://localhost:3000"}}}});
+        let opened = [activity("mcp__bento_browser__open", false, None, Some(&claude)), activity("bento_browser.open", false, None, Some(&codex))];
+        for call in &opened {
+            assert_eq!((call.name.as_str(), call.summary.as_str()), ("Browser", "Open http://localhost:3000"));
+        }
+        assert_eq!(activity("bento_browser_wait_for", false, None, None).summary, "Wait for the page");
     }
 
     #[test]

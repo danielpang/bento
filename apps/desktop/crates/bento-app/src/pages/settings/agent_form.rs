@@ -500,9 +500,7 @@ pub(crate) fn missing_tool_note(s: &State, cli: &str, key: &str, says: impl Fn(&
             Button::new("installation guide")
                 .variant(ButtonVariant::Ghost)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if let Err(e) = tx.open_url(&url) {
-                        s.toast(e.to_string());
-                    }
+                    crate::browser::open_link(s, tx, &url);
                 })
                 .build(k)
                 .key(format!("{key}-install-guide")),

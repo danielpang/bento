@@ -5,6 +5,8 @@ import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sand
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
 import { SandboxGone, requireSandbox } from "./sandbox-gone.js";
+import { workBranch } from "./branch-rotation.js";
+import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { featureBranchLease, pushBranches, recordFeaturePush } from "./publish.js";
 import { destroyAndConfirm } from "./reap-sandbox.js";
 import { driverForSandbox, SandboxDriverUnavailable } from "./sandbox-driver.js";
@@ -188,10 +190,9 @@ async function saveCardBranch(
   }
   if (clones.length === 0) return;
 
-  const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);
+  let [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);
   if (!feature) return;
   if (!feature.branchName) throw new CardBranchNotSaved(featureId, "the card has no branch name");
-  const branch = feature.branchName;
   const publisher = push.publisher ?? (await githubConnectionFor(ctx));
   if (!publisher) throw new CardBranchNotSaved(featureId, "the organization has no GitHub connection");
   const repoRows = await ctx.db
@@ -223,6 +224,9 @@ async function saveCardBranch(
     }
     const handle: SandboxHandle = { externalId: row.externalId, provider: driver.provider, workdir: row.workdir };
     for (const repo of repoRows) await commitLeftovers(featureId, driver, handle, repo.name);
+    const taken = await takeFollowUpBranch(ctx, ctx.db, { featureId, driver, handle, repositories: repoRows });
+    if (taken) feature = { ...feature, branchName: taken.branch, followUpBranch: null };
+    const branch = workBranch(feature);
 
     const outcome = await pushBranches(publisher, {
       branch,

@@ -237,9 +237,7 @@ fn done(sent: &FeedbackSent, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     };
     let filed = matches!(sent, FeedbackSent::Filed { .. });
     let open = move |s: &mut State, tx: &mut Tx| {
-        if let Err(e) = tx.open_url(&url) {
-            s.toast(format!("Could not open GitHub: {e}"));
-        }
+        crate::browser::open_link(s, tx, &url);
         if !filed {
             s.feedback = None;
         }
@@ -300,11 +298,11 @@ fn scene_idea(s: &mut State) {
 }
 
 fn scene_sent(s: &mut State) {
-    scene_form(s).sent = Some(FeedbackSent::Filed { number: 412, url: "https://github.com/danielpang/bento/issues/412".into() });
+    scene_form(s).sent = Some(FeedbackSent::Filed { number: 412, url: "https://github.com/collective-sw/bento/issues/412".into() });
 }
 
 fn scene_finish(s: &mut State) {
-    scene_form(s).sent = Some(FeedbackSent::Prefilled { url: "https://github.com/danielpang/bento/issues/new".into(), reason: "no_token".into() });
+    scene_form(s).sent = Some(FeedbackSent::Prefilled { url: "https://github.com/collective-sw/bento/issues/new".into(), reason: "no_token".into() });
 }
 
 #[cfg(test)]

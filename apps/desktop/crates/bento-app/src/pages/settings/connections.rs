@@ -232,12 +232,6 @@ fn disconnect(s: &mut State, provider: &'static str) {
     act(s, move |c| c.disconnect_agent_account(provider).map_err(data::err));
 }
 
-fn open(s: &mut State, tx: &mut Tx, url: &str) {
-    if let Err(e) = tx.open_url(url) {
-        s.toast(e.to_string());
-    }
-}
-
 pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let c = &s.settings.agents.connections;
     let mut p = panel("agents-subscriptions", t)
@@ -353,7 +347,7 @@ fn login(c: &Connections, l: &Login, t: &Tokens, k: &Kit) -> El {
                 .child(
                     Button::new(format!("Open {name} sign in"))
                         .variant(ButtonVariant::Neutral)
-                        .on_press(move |s: &mut State, tx: &mut Tx| open(s, tx, &url))
+                        .on_press(move |s: &mut State, tx: &mut Tx| crate::browser::open_outside(s, tx, &url))
                         .build(k)
                         .key("subscription-open"),
                 )

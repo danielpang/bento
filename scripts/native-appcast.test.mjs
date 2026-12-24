@@ -49,6 +49,10 @@ test("the feed offers one release from its own GitHub release", () => {
   assert.match(xml, /<sparkle:version>1.3.0<\/sparkle:version>/);
   assert.match(xml, /sparkle:edSignature="BwcH/);
   assert.deepEqual(offered(xml), { version: "1.3.0", arch: "arm64", platform: "mac" });
+  const moved = xml.replace(`url="https://github.com/danielpang/`, `url="https://github.com/collective-sw/`);
+  assert.notEqual(moved, xml);
+  assert.deepEqual(offered(moved), { version: "1.3.0", arch: "arm64", platform: "mac" });
+  assert.throws(() => offered(moved.replace("download/v1.3.0", "download/v1.2.0")), /own release/);
   assert.throws(() => offered(xml.replace("download/v1.3.0", "download/v1.2.0")), /own release/);
   assert.throws(() => offered(xml.replace(`url="https://github.com/danielpang`, `url="https://example.com/x`)), /own release/);
   assert.throws(() => offered(xml + xml.slice(xml.indexOf("<item>"))), /exactly one/);

@@ -191,6 +191,12 @@ export const features = pgTable(
   boardStageId: uuid("board_stage_id").references(() => stages.id, { onDelete: "set null" }),
   boardPosition: numeric("board_position").notNull().default("0"),
   branchName: text("branch_name"),
+  /**
+   * Checked out for a run that follows a merged pull request. It becomes
+   * branchName once something changes on it; until then the card stays on
+   * the merged branch.
+   */
+  followUpBranch: text("follow_up_branch"),
   /** The first repository's pull request, mirrored from feature_pull_requests. */
   prNumber: integer("pr_number"),
   /** The commit Bento last pushed, by branch then repository URL: the lease the next push holds. */
@@ -221,6 +227,8 @@ export const features = pgTable(
     .$type<{ eventId?: number; runId?: string; questionId?: string }>()
     .notNull()
     .default({}),
+  /** The browser its agents may use: Bento's own panel, the person's browser, or none. A thread takes its chat's choice when it starts. */
+  browser: text("browser", { enum: ["bento", "own"] }),
   /** Sessions lists the card only under Archived when set. */
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   ...timestamps,
@@ -507,6 +515,7 @@ export const agentRuns = pgTable(
   liveSession: boolean("live_session"),
   /** Whether this run's agent knew a thread's project commands, so the next run of its session is not told them again. */
   threadTools: boolean("thread_tools").notNull().default(false),
+  threadToolsVersion: integer("thread_tools_version").notNull().default(0),
   sandboxExecution: jsonb("sandbox_execution").$type<{
     provider: "docker" | "local-process";
     id: string;

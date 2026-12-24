@@ -7,6 +7,7 @@ import {
   type BuildCommandInput,
   type RecoveredMessage,
 } from "./adapter.js";
+import { opencodeBrowserConfig } from "./browser.js";
 import { opencodeAcpProtocol, parseAcpDelta } from "./opencode-acp.js";
 
 interface OpencodePart {
@@ -90,6 +91,7 @@ export const opencodeAdapter: AgentAdapter = {
    * over the config files. The key is referenced, not inlined.
    */
   env(input: BuildCommandInput): Record<string, string> {
+    const browser = opencodeBrowserConfig(input.browser);
     // Without saved Ollama credentials, ollama/ is the user's own opencode
     // provider.
     if (isOllamaModel(input.model) && hasOllamaCredentials(input.credentials ?? {})) {
@@ -100,6 +102,7 @@ export const opencodeAdapter: AgentAdapter = {
       if (input.credentials?.OLLAMA_API_KEY) options.apiKey = "{env:OLLAMA_API_KEY}";
       const config = {
         $schema: "https://opencode.ai/config.json",
+        ...browser,
         provider: {
           ollama: { npm: "@ai-sdk/openai-compatible", name: "Ollama", options, models: { [id]: { name: id } } },
         },
@@ -118,9 +121,13 @@ export const opencodeAdapter: AgentAdapter = {
       options("google").apiKey = "{env:GEMINI_API_KEY}";
     }
     for (const [id, baseURL] of Object.entries(opencodeBaseUrls(input.credentials ?? {}))) options(id).baseURL = baseURL;
-    if (Object.keys(provider).length === 0) return {};
+    if (Object.keys(provider).length === 0 && Object.keys(browser).length === 0) return {};
     return {
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ $schema: "https://opencode.ai/config.json", provider }),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        $schema: "https://opencode.ai/config.json",
+        ...browser,
+        ...(Object.keys(provider).length > 0 ? { provider } : {}),
+      }),
     };
   },
 

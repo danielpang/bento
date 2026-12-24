@@ -517,7 +517,7 @@ fn planner_card(s: &State, d: &SwarmDetail, t: &Tokens) -> El {
         .role("button")
         .label("Planner agent")
         .focusable(true).touch(t)
-        .on_press(|s: &mut State| super::select(s, Some(Selection::Planner)));
+        .on_press(|s: &mut State| super::show(s, Selection::Planner));
     if running {
         card = card.child(ring(metal::CHROME, 2.0, 1.0, 12.0));
     }
@@ -568,7 +568,7 @@ fn task_row(s: &State, d: &SwarmDetail, task: &SwarmTask, depth: usize, n: usize
         .role("button")
         .label(task.title.clone())
         .focusable(true).touch(t)
-        .on_press(move |s: &mut State| super::select(s, Some(Selection::Task(id.clone()))));
+        .on_press(move |s: &mut State| super::show(s, Selection::Task(id.clone())));
     if active {
         r = r.child(ring(metal::CHROME, 2.0, 1.0, 8.0));
     } else if attention {

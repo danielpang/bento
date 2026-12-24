@@ -514,7 +514,7 @@ has none. The
 bearer is the run's grant, so it dies with the run, and the route
 serves a grant whose run is on a coordinator card, for that card's
 project, and a session's own run for `open_pull_request` on its own
-card (and `tell_coordinator` when a chat started it). Every other
+card (and `tell_coordinator` and `update_todos` when a chat started it). Every other
 caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
@@ -546,9 +546,15 @@ which the Mac app draws as "From your threads"), counts toward
 `MAX_UNATTENDED_TURNS` like any wake, and past that ceiling is refused
 in words so the agent puts it in its end of turn report instead. A
 thread's commands (`threadTools`) are in the prompt that opens its
-session; a resumed session is told them again only when the run it
-resumes did not have them (`agent_runs.thread_tools`), not on every
-message.
+session. On resume they are repeated only if the preceding run had no
+commands or an older `agent_runs.thread_tools_version`. The legacy
+`thread_tools` flag predates `update_todos` and counts as version 1.
+
+Workstream threads use `update_todos` to record checklist snapshots in
+`run_events`. Desktop draws them only in the Workstream thread view.
+If the latest snapshot in a finished run predates the transcript tail,
+the conversation block carries it separately as `olderTodos`. Paging
+in its original event replaces the snapshot rather than duplicating it.
 
 The chat outlives its agent session. No harness reports its context
 size the same way, and several report none, so Bento estimates the
@@ -661,9 +667,29 @@ after each later commit. Do not add a push that nobody asked for.
 Both go through `publishFeatureBranches`, which asks GitHub about
 the branch's recorded pull request first (`mergedPullRequests`, the
 stored state when GitHub cannot be read) and refuses a merged one in
-words (`mergedPullRequestRefusal`). New work after a merge goes on the
-rotated branch the next run cuts (`branchForRun`). A new publish path
-for a card goes through `publishFeatureBranches` so it keeps the rule.
+words (`mergedPullRequestRefusal`). A new publish path for a card goes
+through `publishFeatureBranches` so it keeps the rule.
+
+New work after a merge goes on a follow-up branch, and the card takes it
+only once something changed. A question asked after the merge once moved
+the card to a new branch, dropped its pull request, and said so, for no
+change at all. So `branchForRun` checks the run out on the current base,
+on the next branch name, and records only `features.follow_up_branch`:
+the card keeps its branch and its merged pull request. `takeFollowUpBranch`
+(`orchestrator/follow-up-branch.ts`) moves the card, with one transcript
+line, when a checkout has a commit the base lacks or an edit to a tracked
+file. It runs at each turn's end, at the run's end, before a publish, and
+before the next run, so an interrupted run's work is found too. A
+checkout still on the merged branch never counts: a squash merge leaves
+that branch's commits outside the base. The idle reap takes the branch
+as well, after it commits leftovers, so the save goes to the follow-up
+branch. Until then a later run fast-forwards the empty branch to the
+base as it is then. A session with a follow-up branch waiting is not
+finished by the merge sweeps, because the person wrote after the merge.
+Code that asks where new work lands uses `workBranch`; code that asks
+what the card published uses `cardBranch`. The runner route takes the
+branch at once,
+because the server cannot look into a runner's checkout.
 
 ## `/agent-<name>` hands a conversation to a saved agent
 
@@ -1271,6 +1297,33 @@ it is made, `data::drain` enters each message's window, and a closed window's an
 unless the whole app waits on them (`Msg::app_wide`). Streams are held per window in `Conn`. What
 is the same in every window (the server, projects, settings, updates, onboarding, backdrop)
 stays on `State` itself. A periodic step for every window goes in `poll`'s `each_window`.
+
+## Agents reach a browser one conversation at a time, and Bento's own is drawn by the app
+
+`features.browser` says which browser a card's agents may use: null, `bento`
+or `own`. Its agent gets an MCP server for it only then
+(`orchestrator/browser-access.ts`), and only on the local process driver for
+`own`, because a sandbox cannot reach the person's browser.
+
+`bento` is the desktop app's browser panel. The server holds no browser: its
+tools (`browser/tools.ts`) ask the newest app connected to
+`GET /api/browser/requests` and wait for its answer (`browser/host.ts`), and
+the app works a tab of that conversation's own (`browser/agent.rs`). Page
+text is untrusted, and `read` says so to the agent. Only http and https
+addresses open, on both sides. A screenshot is left out of the transcript row
+(`withoutPictures`), because rows are read back whole.
+
+The panel takes the side pane's place, so a window never has more than three
+panels: Sessions gives up its list while a conversation and the browser are
+both open, and Settings its list of sections. A press that shows something in
+the side pane calls `browser::uncover` first, or nothing seems to happen. An
+agent's tools are fixed when it starts, so one whose browser setting changed
+hears no further message (`goesOn`): it ends with its turn and the message
+starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
+elsewhere `browsing.supported` is false, the globe is hidden and links open in
+the person's browser. A new link goes through `browser::open_link`; a sign in
+or an extension page goes through `open_outside`. Cookies are imported by the
+app when the person asks, and never through the server, so no agent can ask.
 
 ## Verify against something real before calling it done
 

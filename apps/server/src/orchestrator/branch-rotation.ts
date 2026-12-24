@@ -3,9 +3,10 @@ import { featurePullRequests, features, type Db } from "@bento/db";
 import { parseRepoUrl, type GitHubPublisher } from "@bento/github";
 
 /**
- * A card whose pull request was merged starts its next run on a new branch
- * from the current base. Merge state is read from GitHub, not a webhook,
- * because local deployments have no public URL.
+ * A card whose pull request was merged runs next on the current base, on a
+ * follow-up branch the card takes only once files change (follow-up-branch.ts).
+ * Merge state is read from GitHub, not a webhook, because local deployments
+ * have no public URL.
  */
 
 /** The branch a card works on: its stored name, or the one derivation from its id. */
@@ -13,33 +14,47 @@ export function cardBranch(feature: { id: string; branchName: string | null }): 
   return feature.branchName ?? `feature/${feature.id.slice(0, 8)}`;
 }
 
+/** The branch new work lands on: the follow-up branch while one waits for its first change. */
+export function workBranch(feature: { id: string; branchName: string | null; followUpBranch: string | null }): string {
+  return feature.followUpBranch ?? cardBranch(feature);
+}
+
 /** How long the merge reads get before the run goes on regardless. */
 const MERGED_READ_TIMEOUT_MS = 8000;
 
 export interface RunBranch {
   branch: string;
-  /** The merged pull requests the branch replaced. The run's transcript says so. */
+  /** The merged pull requests whose repositories restart from their base branch. */
   replaced: { number: number; url: string; repoUrl: string }[];
 }
 
+/** "Pull request #7 merged", or "Pull requests #7 and #9 merged". */
+export function mergedSentence(pulls: { number: number }[]): string {
+  const numbers = pulls.map((pr) => `#${pr.number}`);
+  return numbers.length === 1
+    ? `Pull request ${numbers[0]} merged`
+    : `Pull requests ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} merged`;
+}
+
 /**
- * The branch a card's next run works on, rotated when every pull request on
- * it was merged. Nothing rotates unless GitHub positively says merged.
+ * The branch a card's next run works on: a follow-up branch when every pull
+ * request on the card's own was merged. Nothing changes unless GitHub
+ * positively says merged. The card keeps its branch and pull request here.
  */
 export async function branchForRun(
   db: Db,
   publisher: GitHubPublisher | undefined,
-  args: { featureId: string; branch: string },
+  args: { featureId: string; branch: string; followUpBranch?: string | null },
   options: { timeoutMs?: number } = {},
 ): Promise<RunBranch> {
   const unchanged: RunBranch = { branch: args.branch, replaced: [] };
-  if (!publisher) return unchanged;
 
   const rows = await db
     .select({
       number: featurePullRequests.number,
       url: featurePullRequests.url,
       repoUrl: featurePullRequests.repoUrl,
+      state: featurePullRequests.state,
     })
     .from(featurePullRequests)
     .where(
@@ -54,20 +69,18 @@ export async function branchForRun(
   // rotated and not yet republished.
   if (rows.length === 0) return unchanged;
 
-  const merged = await withTimeout(
-    allMerged(publisher, rows),
-    options.timeoutMs ?? MERGED_READ_TIMEOUT_MS,
-  );
-  if (!merged) return unchanged;
+  // Merged is final, so a recorded merge, or a follow-up branch cut for one, needs no read.
+  const unread = args.followUpBranch ? [] : rows.filter((row) => row.state !== "merged");
+  if (unread.length > 0) {
+    if (!publisher) return unchanged;
+    const merged = await withTimeout(allMerged(publisher, unread), options.timeoutMs ?? MERGED_READ_TIMEOUT_MS);
+    if (!merged) return unchanged;
+  }
 
-  /**
-   * The card moves and its pull request rows stay as its record. pr_number is
-   * cleared, so the card has no current pull request until the next publish.
-   */
   const branch = nextBranchName(args.branch);
-  await db.update(features).set({ branchName: branch, prNumber: null }).where(eq(features.id, args.featureId));
+  await db.update(features).set({ followUpBranch: branch }).where(eq(features.id, args.featureId));
 
-  return { branch, replaced: rows };
+  return { branch, replaced: rows.map(({ number, url, repoUrl }) => ({ number, url, repoUrl })) };
 }
 
 /**

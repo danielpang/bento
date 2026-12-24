@@ -26,6 +26,8 @@ import {
   openLiveWire,
   writeFileCommand,
   type AgentAdapter,
+  BENTO_BROWSER_TOKEN_ENV,
+  type BrowserAccess,
   type BuildCommandInput,
   type LiveAsk,
   type LiveSession,
@@ -33,6 +35,7 @@ import {
   type McpFile,
   type CustomProviderSelection,
 } from "@bento/agents";
+import { browserForRun } from "./browser-access.js";
 import {
   agentProfiles,
   agentRuns,
@@ -88,6 +91,7 @@ import {
 import { publishableRepositories } from "./publishable.js";
 import { linkGitHubRemotes, refreshBaseBranches } from "./repo-remote.js";
 import { branchForRun, cardBranch } from "./branch-rotation.js";
+import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { recoverAncestryPublishFailures } from "./rebase-run.js";
 import { runRepositorySetup } from "./repo-setup.js";
 import { captureRunArtifacts, type CaptureArgs } from "./capture-artifacts.js";
@@ -369,30 +373,27 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   let readyPhases: SandboxReadyPhases = {};
   let sandboxOrigin: SandboxOrigin = "new";
   const publisher = await githubConnectionFor(ctx);
+  // Work a run cut off by a crash or a cancel left on the follow-up branch.
+  await settleFollowUpBranch(ctx, { driver, runId, subject, repoRows });
   /**
-   * A card whose pull request merged gets a new branch off the base. Work
-   * runs only: a judge or rebase is not new work, and a swarm's branches
-   * belong to the merge queue.
+   * A card whose pull request merged runs on the current base. Work runs
+   * only: a judge or rebase is not new work, and a swarm's branches belong
+   * to the merge queue.
    */
   const rotation =
     subject.kind === "pipeline" && subject.run.role === "stage"
-      ? await branchForRun(ctx.db, publisher, { featureId: subject.feature.id, branch: subject.branch })
+      ? await branchForRun(ctx.db, publisher, {
+          featureId: subject.feature.id,
+          branch: cardBranch(subject.feature),
+          followUpBranch: subject.feature.followUpBranch,
+        })
       : { branch: subject.branch, replaced: [] as Awaited<ReturnType<typeof branchForRun>>["replaced"] };
   const { branch, replaced } = rotation;
-  if (replaced.length > 0) {
-    const numbers = replaced.map((pr) => `#${pr.number}`);
-    const landed =
-      numbers.length === 1
-        ? `Pull request ${numbers[0]} merged`
-        : `Pull requests ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)} merged`;
-    await saySystem(
-      `${landed}, so this card continues on a new branch, ${branch}, started from the base branch. The next publish opens a new pull request.`,
-    );
-    // The new branch starts at origin/<base>. Host drivers share a checkout,
-    // so fetch it first.
-    if (driver.workspace === "host") {
-      await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
-    }
+  if (subject.kind === "pipeline" && replaced.length > 0) subject.feature = { ...subject.feature, followUpBranch: branch };
+  // The follow-up branch starts at origin/<base>. Host drivers share a
+  // checkout, so fetch it first.
+  if (replaced.length > 0 && driver.workspace === "host") {
+    await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
   }
   try {
     // Both boards provision through provisionWorkspace.
@@ -569,7 +570,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const coordinatorRun = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
   // A session opens and updates its own pull request with the same grant.
   const threadRun = subject.kind === "pipeline" && !coordinatorRun && run.role === "stage" && isSessionCard(subject.feature);
-  let toolsBase = coordinatorRun || threadRun ? resolveGatewayBase(ctx, driver) : null;
+  const browserWanted = subject.kind === "pipeline" && run.role === "stage" ? subject.feature.browser : null;
+  let toolsBase = coordinatorRun || threadRun || browserWanted === "bento" ? resolveGatewayBase(ctx, driver) : null;
   // A local server binds loopback, which not every Docker forwards to. The
   // proxy's readiness route is this server at the same address.
   if (toolsBase && ctx.env.BENTO_MODE === "local" && driver.provider !== "local-process") {
@@ -594,7 +596,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     }
   }
   const projectToolsEnv: Record<string, string> =
-    toolsBase && grantToken
+    (coordinatorRun || threadRun) && toolsBase && grantToken
       ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
       : {};
 
@@ -702,7 +704,20 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     await saySystem("Dependency setup needs attention. Starting the agent with the error details so it can diagnose and repair the environment.");
   }
 
-  const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadTools: knowsThreadTools } = await buildRunCommand(ctx, {
+  const browsing: Awaited<ReturnType<typeof browserForRun>> =
+    browserWanted
+      ? await browserForRun({
+          wanted: browserWanted,
+          panelUrl: toolsBase && grantToken ? `${toolsBase}/api/browser-tools/mcp` : null,
+          provider: driver.provider,
+          cli: profile.cli,
+          env: { ...adapter.env?.({ prompt: "", model: profile.model, cwd: "", credentials: runEnv }), ...runEnv, ...customProvider?.env },
+          loginEnv: authEnv,
+        })
+      : { loginEnv: authEnv };
+  if (browsing.refused && !(await saidEarlier(ctx, runId, run, browsing.refused))) await saySystem(browsing.refused);
+
+  const { argv, live, liveChannel, wire, workdir, toolEnv, files, threadToolsVersion } = await buildRunCommand(ctx, {
     driver,
     subject,
     adapter,
@@ -714,14 +729,16 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     projectTools: Object.keys(projectToolsEnv).length > 0,
     setupWarning: setupFailure,
     credentials: runEnv,
+    ...(browsing.browser ? { browser: browsing.browser } : {}),
     ...(customProvider?.selection ? { customProvider: customProvider.selection } : {}),
   });
 
   const execEnv = {
-    ...mergeAgentExecEnv(toolEnv, runEnv, authEnv, await gitIdentityEnv(ctx)),
-    ...(customProvider?.env ?? {}),
+    ...mergeAgentExecEnv(toolEnv, runEnv, browsing.loginEnv, await gitIdentityEnv(ctx)),
+    ...withToolConfig(customProvider?.env ?? {}, toolEnv),
     ...mcpEnv,
     ...projectToolsEnv,
+    ...(browsing.browser?.via === "bento" && grantToken ? { [BENTO_BROWSER_TOKEN_ENV]: grantToken } : {}),
   };
 
   // Tool settings files, written before every run because the sandbox
@@ -812,7 +829,10 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     const conversation = withTurnCapture(
       await liveConversationFor(ctx, subject, driver, Object.keys(projectToolsEnv).length > 0),
       runId,
-      () => captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows)),
+      async () => {
+        await settleFollowUpBranch(ctx, { driver, handle, runId, subject, repoRows });
+        await captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, driver, handle, repoRows));
+      },
     );
     const liveHold = attachLiveConversation({
       runId,
@@ -892,7 +912,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const [stillOurs] = await ctx.db
     .update(agentRuns)
     // live_session is recorded for a reattach (see liveSessionFor).
-    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null, threadTools: knowsThreadTools })
+    .set({ status: "running", agentStartedAt: new Date(), liveSession: live !== null, threadTools: threadToolsVersion > 0, threadToolsVersion })
     .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "starting")))
     .returning({ id: agentRuns.id });
   if (!stillOurs) {
@@ -1132,6 +1152,13 @@ export function runnerReportedError(
   return withProviderOutageAdvice(base, { cli, model });
 }
 
+/** A custom provider brings opencode's whole config in one variable, so what the adapter put there is merged in. */
+export function withToolConfig(providerEnv: Record<string, string>, toolEnv: Record<string, string>): Record<string, string> {
+  const name = "OPENCODE_CONFIG_CONTENT";
+  if (!providerEnv[name] || !toolEnv[name]) return providerEnv;
+  return { ...providerEnv, [name]: JSON.stringify({ ...JSON.parse(toolEnv[name]), ...JSON.parse(providerEnv[name]) }) };
+}
+
 export function mergeAgentExecEnv(
   toolEnv: Record<string, string>,
   agentEnv: Record<string, string>,
@@ -1180,6 +1207,7 @@ function interruptOrStop(ctx: AppContext, runId: string, session: LiveConversati
 async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Promise<void> {
   const { driver, runId, subject, repoRows, prepared, handle, branch, publisher, argv, result, emitBoard } = settlement;
   await settleTurnCaptures(runId);
+  await settleFollowUpBranch(ctx, { driver, handle, runId, subject, repoRows });
   const { profile } = subject;
   const runRole = subject.run.role;
   const saySystem = (text: string) =>
@@ -1556,6 +1584,17 @@ function execFailureReason(ctx: AppContext, err: unknown): string {
 /** A live hold ends a minute short of the run limit, leaving the CLI room to exit. */
 const HOLD_MARGIN_MS = 60_000;
 
+/** An agent's tools are fixed when it starts, so one whose browser setting changed hears nothing more. */
+function endedByBrowserChange(ctx: AppContext, feature: Pick<typeof features.$inferSelect, "id" | "browser">, conversation: LiveConversation): LiveConversation {
+  return {
+    ...conversation,
+    goesOn: async () => {
+      const [now] = await ctx.db.select({ browser: features.browser }).from(features).where(eq(features.id, feature.id)).limit(1);
+      return !now || now.browser === feature.browser;
+    },
+  };
+}
+
 /** Who a run on a live adapter is talking to, or null for a run nobody can message. */
 async function liveConversationFor(
   ctx: AppContext,
@@ -1565,14 +1604,14 @@ async function liveConversationFor(
   projectTools = true,
 ): Promise<LiveConversation | null> {
   if (subject.kind === "pipeline") {
-    const conversation = cardConversation(ctx, {
+    const conversation = endedByBrowserChange(ctx, subject.feature, cardConversation(ctx, {
       featureId: subject.feature.id,
       runId: subject.run.id,
       role: subject.run.role,
       gateType: subject.stage.gateType,
       session: isSessionCard(subject.feature),
       idleSec: liveIdleSeconds({ configured: ctx.env.BENTO_LIVE_IDLE_SEC, provider: driver.provider }),
-    });
+    }));
     const featureId = subject.feature.id;
     // A held thread's run does not end with its turn, so the turn's end and a
     // question are what its coordinator hears.
@@ -1661,6 +1700,37 @@ function artifactCapture(
   };
 }
 
+/** Moves the card onto its follow-up branch if this run changed something there, and says so. */
+async function settleFollowUpBranch(
+  ctx: AppContext,
+  run: {
+    driver: SandboxDriver;
+    handle?: SandboxHandle;
+    runId: string;
+    subject: RunSubject;
+    repoRows: { name: string; defaultBranch: string }[];
+  },
+): Promise<void> {
+  const { subject } = run;
+  if (subject.kind !== "pipeline") return;
+  if (!subject.feature.followUpBranch) return;
+  const { driver, handle, repoRows } = run;
+  try {
+    const taken = await takeFollowUpBranch(ctx, ctx.db, { featureId: subject.feature.id, driver, handle, repositories: repoRows });
+    // Read back, because the agent's own open_pull_request may have moved the card already.
+    const [now] = await ctx.db
+      .select({ branchName: features.branchName, followUpBranch: features.followUpBranch, prNumber: features.prNumber })
+      .from(features)
+      .where(eq(features.id, subject.feature.id));
+    if (now) subject.feature = { ...subject.feature, ...now };
+    if (taken) await appendRunEvent(ctx, run.runId, { type: "message", role: "system", text: taken.note });
+  } catch (err) {
+    // The branch still waits, so the next turn or run asks again.
+    console.warn(`could not move card ${subject.feature.id} onto its follow-up branch:`, err);
+    ctx.analytics?.captureException(err, null, null, { run_id: run.runId, source: "follow_up_branch" });
+  }
+}
+
 /** The capture each finished turn started, so the run's own capture waits for it. */
 const turnCaptures = new Map<string, Promise<void>>();
 
@@ -1699,6 +1769,7 @@ async function buildRunCommand(
     /** Absent on reattach, where the live process already carries its environment. */
     credentials?: Record<string, string>;
     customProvider?: CustomProviderSelection;
+    browser?: BrowserAccess;
     /** The prompt mentions splitting a card only when the tool for it is there. */
     cardTools?: boolean;
     /** Whether a coordinator's thread commands reach this server. */
@@ -1713,7 +1784,7 @@ async function buildRunCommand(
   toolEnv: Record<string, string>;
   files: McpFile[];
   /** The agent was handed a thread's project commands, now or earlier in its session. */
-  threadTools: boolean;
+  threadToolsVersion: number;
 }> {
   const { driver, subject, adapter, prepared, handle } = input;
   const { run, profile, repoRows } = subject;
@@ -1780,10 +1851,12 @@ async function buildRunCommand(
     inProject && subject.kind === "pipeline" && input.sendInitialPrompt && (coordinator || !resume)
       ? await projectContextFor(ctx, driver, handle, subject.feature.projectId, run.id, !coordinator)
       : "";
+  const workstreamThread = subject.kind === "pipeline" && Boolean(subject.feature.projectSessionId);
   const sessionTools =
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
-      ? threadTools(workspacePullRequestFile(handle.workdir), Boolean(subject.feature.projectSessionId))
+      ? threadTools(workspacePullRequestFile(handle.workdir), workstreamThread)
       : null;
+  const toolsVersion = sessionTools ? (workstreamThread ? WORKSTREAM_THREAD_TOOLS_VERSION : 1) : 0;
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
@@ -1792,9 +1865,10 @@ async function buildRunCommand(
         ? PUBLISHING_BY_COMMAND_REMINDER
         : PUBLISHING_REMINDER
       : "";
-  // A resumed session is told its commands once, unless the run it resumes already knew them.
   const toolsReminder =
-    sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && !(await sessionKnewThreadTools(ctx.db, run)) ? sessionTools : "";
+    sessionTools && resume && run.prompt && !basePrompt.includes(sessionTools) && (await sessionThreadToolsVersion(ctx.db, run)) < toolsVersion
+      ? sessionTools
+      : "";
   const prompt = [standing, context, basePrompt, !coordinator && resume && run.prompt ? repositoryInstructions(mounted).join("\n") : "", publishingReminder, toolsReminder, input.setupWarning ?
     `Repository dependency setup failed before this turn. Diagnose and repair it inside the sandbox, then continue the task. If it cannot be repaired, explain the blocker and the next step. Do not report checks as passing without running them.\n\n${input.setupWarning}` : ""].filter(Boolean).join("\n\n");
 
@@ -1808,6 +1882,7 @@ async function buildRunCommand(
     ...(combinedArgs.length ? { extraArgs: combinedArgs } : {}),
     ...(input.credentials ? { credentials: input.credentials } : {}),
     ...(input.customProvider ? { customProvider: input.customProvider } : {}),
+    ...(input.browser ? { browser: input.browser } : {}),
   };
   const live = liveSessionFor({ adapter, driver, subject, commandInput, attach: !input.sendInitialPrompt });
   /**
@@ -1832,20 +1907,22 @@ async function buildRunCommand(
     workdir,
     toolEnv: adapter.env?.(commandInput) ?? {},
     files: adapter.files?.(commandInput) ?? [],
-    threadTools: sessionTools !== null && input.sendInitialPrompt,
+    threadToolsVersion: input.sendInitialPrompt ? toolsVersion : 0,
   };
 }
 
-/** Whether the run whose CLI session this one resumes had a thread's commands. */
-async function sessionKnewThreadTools(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<boolean> {
-  if (!run.featureId || !run.cliSessionId) return false;
+// Version 1 predates the Workstream checklist command.
+const WORKSTREAM_THREAD_TOOLS_VERSION = 2;
+
+async function sessionThreadToolsVersion(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<number> {
+  if (!run.featureId || !run.cliSessionId) return 0;
   const [previous] = await db
-    .select({ threadTools: agentRuns.threadTools })
+    .select({ threadTools: agentRuns.threadTools, version: agentRuns.threadToolsVersion })
     .from(agentRuns)
     .where(and(eq(agentRuns.featureId, run.featureId), eq(agentRuns.cliSessionId, run.cliSessionId), ne(agentRuns.id, run.id)))
     .orderBy(desc(agentRuns.queuedAt))
     .limit(1);
-  return previous?.threadTools ?? false;
+  return previous?.threadTools ? previous.version || 1 : 0;
 }
 
 /**
@@ -3451,7 +3528,10 @@ async function resumeInterruptedRun(
     const conversation = withTurnCapture(
       await liveConversationFor(ctx, subject, driver),
       run.id,
-      () => captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows)),
+      async () => {
+        await settleFollowUpBranch(ctx, { driver, handle, runId: run.id, subject, repoRows });
+        await captureRunArtifacts(ctx, artifactCapture(ctx, run.id, subject, driver, handle, repoRows));
+      },
     );
     liveSession = attachLiveConversation({
       runId: run.id,

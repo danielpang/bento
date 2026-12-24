@@ -41,6 +41,8 @@ pub enum Msg {
     Media(crate::media::Msg),
     UsageSummary { until: i64, result: Result<bento_client::UsageSummary, String> },
     Backdrop(crate::backdrop::Msg),
+    BrowserUse(crate::browser_use::Msg),
+    Browser(crate::browser::Msg),
     Restarted(u64),
 }
 
@@ -56,6 +58,7 @@ impl Msg {
                 | Msg::Onboarding(_)
                 | Msg::Media(_)
                 | Msg::Backdrop(_)
+                | Msg::Browser(_)
                 | Msg::Restarted(_)
                 | Msg::UsageSummary { .. }
         )
@@ -77,6 +80,18 @@ impl From<crate::media::Msg> for Msg {
 impl From<crate::backdrop::Msg> for Msg {
     fn from(m: crate::backdrop::Msg) -> Msg {
         Msg::Backdrop(m)
+    }
+}
+
+impl From<crate::browser::Msg> for Msg {
+    fn from(m: crate::browser::Msg) -> Msg {
+        Msg::Browser(m)
+    }
+}
+
+impl From<crate::browser_use::Msg> for Msg {
+    fn from(m: crate::browser_use::Msg) -> Msg {
+        Msg::BrowserUse(m)
     }
 }
 
@@ -367,6 +382,7 @@ fn connected(s: &mut State, url: &str) {
         Ok(c) => {
             s.conn.client = Some(c);
             load_projects(s);
+            crate::browser::start(s);
             // The models every model picker lists; Settings, Agents reads the same list again.
             s.conn.spawn(|c| crate::pages::settings::Msg::Catalog(c.model_catalog().map_err(err)));
             // Each harness's own list belongs to the server that asked its
@@ -433,6 +449,8 @@ pub fn refetch_board(s: &mut State) {
 
 pub fn select_card(s: &mut State, id: &str) {
     s.selected = Some(id.to_owned());
+    // The card's drawer and the browser share one place.
+    s.browser.pane.set_open(false);
     if s.transcript.feature != id {
         s.transcript = Transcript { feature: id.to_owned(), loading: true, ..Transcript::default() };
         s.conn.here().run_stream = None;
@@ -521,7 +539,7 @@ pub fn drain(s: &mut State) -> bool {
     changed
 }
 
-fn apply(s: &mut State, m: Msg) {
+pub(crate) fn apply(s: &mut State, m: Msg) {
     match m {
         Msg::Sidecar(generation, _) if generation != s.conn.sidecar_gen => {}
         Msg::Sidecar(_, e) => match e {
@@ -646,7 +664,7 @@ fn apply(s: &mut State, m: Msg) {
             let t = &mut s.transcript;
             match update {
                 RunUpdate::Event { event, recorded_at, .. } => {
-                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. }) {
+                    if matches!(&event, AgentEvent::Message { role: MessageRole::Assistant, .. } | AgentEvent::Result { .. }) {
                         t.draft.clear();
                     }
                     if let Some(live) = t.live.as_mut() {
@@ -657,13 +675,7 @@ fn apply(s: &mut State, m: Msg) {
                         crate::screens::drawer::refresh(s);
                     }
                 }
-                RunUpdate::Delta(d) if d.channel == "text" => {
-                    let offset = d.offset as usize;
-                    if offset <= t.draft.len() && t.draft.is_char_boundary(offset) {
-                        t.draft.truncate(offset);
-                        t.draft.push_str(&d.text);
-                    }
-                }
+                RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut t.draft, d.offset, &d.text),
                 RunUpdate::Done { .. } => {
                     s.conn.here().run_stream = None;
                     load_detail(s);
@@ -676,7 +688,13 @@ fn apply(s: &mut State, m: Msg) {
                 _ => {}
             }
         }
-        Msg::Sent { feature, .. } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {}
+        Msg::Sent { feature, text, result } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {
+            // The composer is the desk's, not the card's: what one card took must not wait in it for the next.
+            if result.is_ok() && s.composer.text.trim() == text {
+                s.composer.clear();
+                crate::attach::clear(s, crate::attach::Target::Card);
+            }
+        }
         Msg::Sent { text, result, .. } => {
             s.transcript.sending = false;
             match result {
@@ -718,6 +736,8 @@ fn apply(s: &mut State, m: Msg) {
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
         Msg::UsageSummary { until, result } => crate::telemetry::summarized(until, result),
+        Msg::Browser(m) => crate::browser::apply(s, m),
+        Msg::BrowserUse(m) => crate::browser_use::apply(s, m),
         Msg::Backdrop(m) => crate::backdrop::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
