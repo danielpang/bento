@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub struct Shown {
     tabs: HashMap<u64, usize>,
     open: HashMap<u64, bool>,
+    sort: HashMap<u64, super::data::Sort>,
 }
 
 /// Past this the oldest choices are not worth the memory, and nothing says which are oldest.
@@ -33,6 +34,22 @@ impl Shown {
             self.open.clear();
         }
         self.open.insert(at, open);
+    }
+}
+
+impl Shown {
+    pub fn sort(&self, at: u64) -> Option<super::data::Sort> {
+        self.sort.get(&at).copied()
+    }
+
+    pub fn sort_by(&mut self, at: u64, sort: Option<super::data::Sort>) {
+        if self.sort.len() >= KEPT {
+            self.sort.clear();
+        }
+        match sort {
+            Some(sort) => self.sort.insert(at, sort),
+            None => self.sort.remove(&at),
+        };
     }
 }
 

@@ -91,6 +91,52 @@ pub const CODE_ANSWER: &str = r#"Every handler resolves its row through an acces
 </Steps>
 ```"#;
 
+pub const DATA_QUESTION: &str = "Which driver should the Mac app default to, and what does each cost?";
+
+pub const DATA_ANSWER: &str = r#"I measured both drivers on ten runs each. Local process is the better default.
+
+```view
+<Compare>
+  <Option title="Local process" recommended>
+    Starts in under a second and needs nothing installed. The agent runs as you.
+  </Option>
+  <Option title="Docker">
+    Isolated from your files, but needs Docker running and a first pull of the image.
+  </Option>
+</Compare>
+
+<Table sortable>
+| Driver | Boot | Memory | Isolated |
+| --- | ---: | ---: | --- |
+| Local process | 0.8 s | 120 MB | No |
+| Docker | 6.4 s | 410 MB | Yes |
+| Docker, cold image | 48 s | 410 MB | Yes |
+</Table>
+
+<Chart kind="bar" title="Seconds to the first agent line" unit="s">
+| Driver | Seconds |
+| --- | --- |
+| Local process | 0.8 |
+| Docker | 6.4 |
+| Docker, cold | 48 |
+</Chart>
+
+<Diagram title="Where a run's machine comes from">
+flowchart LR
+  Run --> Pick{Driver}
+  Pick --> Docker
+  Pick --> Local[Local process]
+</Diagram>
+
+<Timeline>
+  <Event when="Dec 12" title="Docker only">Every run needed a container.</Event>
+  <Event when="Dec 19" title="Local process added">For machines without Docker.</Event>
+  <Event when="Today">Measured both.</Event>
+</Timeline>
+
+<Image src="artifacts/boot-times.png" alt="The boot times as the benchmark printed them" />
+```"#;
+
 /// [`ANSWER`] cut off partway, as a draft has it.
 pub fn arriving() -> &'static str {
     let cut = ANSWER.find("<Key label=\"Keys\">Provider").unwrap_or(ANSWER.len());
@@ -118,7 +164,9 @@ mod tests {
         assert!(view.notes.is_empty(), "{:?}", view.notes);
         assert!(!view.open);
         assert!(bento_view::parse(block(&refused())).is_err());
-        let code = bento_view::parse(block(CODE_ANSWER)).unwrap();
-        assert!(code.notes.is_empty(), "{:?}", code.notes);
+        for answer in [CODE_ANSWER, DATA_ANSWER] {
+            let read = bento_view::parse(block(answer)).unwrap();
+            assert!(read.notes.is_empty(), "{:?}", read.notes);
+        }
     }
 }

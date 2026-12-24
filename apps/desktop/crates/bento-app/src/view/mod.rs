@@ -4,6 +4,7 @@
 //! so nothing an agent writes here runs.
 
 mod code;
+mod data;
 mod draw;
 mod parts;
 pub mod fixtures;
