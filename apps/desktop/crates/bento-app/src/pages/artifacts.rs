@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bento_client::{AgentRun, BoardEvent, BoardUpdate, Client, ProjectArtifactCard, RunArtifact, RunStatus};
 use rune::{Align, Cx, El, Image, ImageCache, Key, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, Markdown, TextInput};
+use rune_kit::{Button, ButtonVariant, IconButtonVariant, Kit, TextInput};
 
 use crate::icons;
 use crate::data;
@@ -728,8 +728,9 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
                 .child(el().aspect_fit(w as f32 / h as f32).max_w(w as f32).max_h(h as f32).radius(4.0).pixels_fit(img.pixels(), SurfaceFit::Fill)),
             _ => centered("artifact-loading", vec![note("Loading.", t)]),
         },
-        Load::Ready(Body::Text(text)) if a.kind == "markdown" => {
-            scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(Markdown::new(text.clone()).selectable(true).build(k).w_full()))
+        Load::Ready(Body::Text(text)) if matches!(a.kind.as_str(), "markdown" | "mermaid") => {
+            let text = if a.kind == "mermaid" { mermaid_block(text) } else { text.clone() };
+            scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(crate::theme::markdown(text).build(k).w_full()))
         }
         Load::Ready(Body::Text(text)) => {
             let cut = text.len() > TEXT_SHOWN;
@@ -741,6 +742,18 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
             col().key("artifact-body").w_full().grow(1.0).shrink().min_h(0.0).scroll_xy().child(c)
         }
     }
+}
+
+/// A `.mmd` file as the Markdown block that draws it. The fence outruns any backticks inside.
+fn mermaid_block(source: &str) -> String {
+    let mut run = 0;
+    let mut longest = 0;
+    for c in source.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}mermaid\n{}\n{fence}", source.trim_end())
 }
 
 fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {
@@ -880,6 +893,7 @@ fn fixture(s: &mut State) {
         fixture_artifact("a-mock", "run-webhooks-1", "Product investigation", "artifacts/retry-settings.html", "html", "text/html", 12_288),
         fixture_artifact("a-shot", "run-webhooks-2", "Implementation", "artifacts/delivery-log.png", "image", "image/png", 48_211),
         fixture_artifact("a-log", "run-webhooks-2", "Implementation", "artifacts/test-run.txt", "file", "text/plain", 702),
+        fixture_artifact("a-flow", "run-webhooks-2", "Implementation", "artifacts/retry-flow.mmd", "mermaid", "text/plain", 310),
         fixture_artifact("a-svg", "run-webhooks-2", "Implementation", "artifacts/flow.svg", "file", "application/octet-stream", 3310),
     ];
     let guide = vec![fixture_artifact("b-plan", "run-guide-1", "Product investigation", "docs/bento/product-investigation.md", "markdown", "text/markdown", 960)];
@@ -922,6 +936,11 @@ pub const SCENES: &[Scene] = &[
         let _ = img.wait();
         s.artifacts.body = Some(("a-shot".into(), Load::Ready(Body::Image(img))));
         s.artifacts.images = Some(cache);
+    }),
+    ("artifacts/mermaid", |s| {
+        fixture(s);
+        pick(s, "a-flow");
+        s.artifacts.body = Some(("a-flow".into(), Load::Ready(Body::Text(crate::fixtures::RETRY_FLOW.into()))));
     }),
     ("artifacts/text", |s| {
         fixture(s);
@@ -987,6 +1006,12 @@ mod tests {
         assert_eq!(size_label(702), "702 bytes");
         assert_eq!(size_label(48_211), "47.1 KB");
         assert_eq!(count_label(1), "1 artifact");
+    }
+
+    #[test]
+    fn a_mermaid_file_becomes_a_block_its_own_backticks_cannot_close() {
+        assert_eq!(mermaid_block("graph TD\n  A --> B\n"), "```mermaid\ngraph TD\n  A --> B\n```");
+        assert!(mermaid_block("graph TD\n  A[\"```\"]").starts_with("````mermaid\n"));
     }
 
     #[test]

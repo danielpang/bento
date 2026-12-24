@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { features, stages } from "@bento/db";
-import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER } from "./prompt.js";
+import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, REPLY_DIAGRAM_LINE } from "./prompt.js";
 import { SESSION_TITLE_MAX, isSessionCard, sessionTitle } from "./session-card.js";
 
 type Feature = typeof features.$inferSelect;
@@ -170,4 +170,9 @@ test("only a session still in the backlog is treated as one", () => {
   assert.equal(isSessionCard({ standalone: true, currentStageId: null }), true);
   assert.equal(isSessionCard({ standalone: true, currentStageId: "stage" }), false);
   assert.equal(isSessionCard({ standalone: false, currentStageId: null }), false);
+});
+
+test("every agent that answers a person is told a mermaid block draws", () => {
+  assert.ok(buildStagePrompt(feature, stage, [stage], []).includes(REPLY_DIAGRAM_LINE));
+  assert.ok(buildSessionPrompt([], undefined, undefined, false, null, pullRequest).includes(REPLY_DIAGRAM_LINE));
 });

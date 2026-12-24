@@ -1,8 +1,9 @@
 //! Bento's tokens, from `apps/web/src/styles.css`, the editor themes a person can pick instead, and the kit built on them.
 
 use rune::color::Color;
-use rune::{El, TextStyle, text};
-use rune_kit::{Kit, Markdown, PaletteSeed};
+use rune::{El, TextStyle, row, text};
+use rune_kit::markdown::{FenceContext, MarkdownRenderers};
+use rune_kit::{Kit, Markdown, PaletteSeed, mermaid};
 
 pub mod catalog;
 pub mod custom;
@@ -259,6 +260,32 @@ pub mod dialog {
     pub const WIDE: f32 = 760.0;
 }
 
+/// Markdown an agent or a person wrote. Every place that draws it starts here, so a block the
+/// app learns to draw (a diagram) is drawn in all of them.
+pub fn markdown(s: impl Into<String>) -> Markdown {
+    Markdown::new(s).selectable(true).renderers(renderers())
+}
+
+/// One set for the whole thread, so the kit's cache sees the same renderers every frame.
+fn renderers() -> MarkdownRenderers {
+    thread_local! {
+        static SET: MarkdownRenderers = MarkdownRenderers::new().with_diagram(diagram);
+    }
+    SET.with(Clone::clone)
+}
+
+/// A `mermaid` block. The kit lays a diagram out for its own widest size, whatever column it
+/// is in, so a narrower column (a drawer) scrolls it sideways instead of cutting it off.
+fn diagram(src: &str, cx: &FenceContext<'_>) -> Option<El> {
+    let card = mermaid::diagram(src, cx.style, mermaid::FenceState::new(cx.streaming, cx.open), None)?;
+    Some(row().w_full().scroll_x().child(card))
+}
+
+/// A draft still arriving, drawn as the finished message will be.
+pub fn draft(s: impl Into<String>, k: &Kit) -> El {
+    markdown(s).selectable(false).streaming(true).build(k).key("draft").w_full().opacity(0.75)
+}
+
 /// What a person or an agent wrote in a transcript, selectable with the mouse. It leaves its
 /// own selection group off, so the transcript around it (`selection_group(true)`) is one
 /// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
@@ -267,7 +294,7 @@ pub fn prose(s: impl Into<String>, k: &Kit) -> El {
     let s = s.into();
     // A link handler turns off the kit's cache, so only text that can hold a link pays for it.
     let linked = s.contains("://") || s.contains("www.");
-    let md = Markdown::new(s).selectable(true).wrap_anywhere(true);
+    let md = markdown(s).wrap_anywhere(true);
     let md = if linked { md.on_link_tx(|s: &mut crate::state::State, url: &str, tx: &mut rune::Tx| crate::browser::open_link(s, tx, url)) } else { md };
     md.build(k).selection_group(false)
 }

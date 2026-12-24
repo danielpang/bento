@@ -3,7 +3,7 @@
 
 use bento_client::{RunStatus, SwarmDetail, SwarmTask};
 use rune::{El, ScrollSpec, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Markdown, TextArea};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextArea};
 use serde_json::Value;
 
 use super::view::{act, agent_name, capitalise, chip, dot, icon_button, key, leaf_counts};
@@ -114,7 +114,7 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         });
     }
     if !out.draft.is_empty() {
-        c = c.child(Markdown::new(out.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
+        c = c.child(crate::theme::draft(out.draft.clone(), k));
     }
     if out.entries.is_empty() && out.draft.is_empty() && out.ended.is_none() && out.error.is_none() {
         c = c.child(label("Loading the conversation.", 12.0, 400.0, t.faint));
@@ -399,7 +399,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         c = c.child(heading("Description", t)).child(label(task.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).key("description"));
     }
     if let Some(report) = task.report.as_deref().filter(|r| !r.trim().is_empty()) {
-        c = c.child(heading("Report", t)).child(Markdown::new(report.to_owned()).selectable(true).build(k).key("report").w_full());
+        c = c.child(heading("Report", t)).child(crate::theme::markdown(report).build(k).key("report").w_full());
     }
     if task.is_leaf() {
         let landing_error = task.flag("landingError").and_then(Value::as_str);

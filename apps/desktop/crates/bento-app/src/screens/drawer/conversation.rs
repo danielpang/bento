@@ -2,7 +2,7 @@
 //! request, and a way back to the newest line.
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
-use rune_kit::{IconButtonVariant, Kit, Markdown};
+use rune_kit::{IconButtonVariant, Kit};
 
 use super::{RunPage, load_earlier, toggle, track_end, track_viewport};
 use crate::icons;
@@ -221,7 +221,7 @@ pub fn view(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
         let head = opened("block-live", live, &live.entries, &mut days, t);
         let mut b = entries(head, &live.entries, "live", true, thread, &mut days, s, t, k);
         if !tr.draft.is_empty() {
-            b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
+            b = b.child(crate::theme::draft(tr.draft.clone(), k));
         } else if !s.card.held() {
             b = b.child(working(&live.agent, &live.entries, t));
         }

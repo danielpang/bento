@@ -223,3 +223,6 @@ pub fn update_installing(s: &mut State) {
     s.updates.restart();
     s.toast("Copied the branch name.");
 }
+
+/// A Mermaid flow the diagram scenes draw.
+pub const RETRY_FLOW: &str = "flowchart TD\n  Send[Send the delivery] --> Answer{Receiver answers}\n  Answer -->|2xx| Done[Delivered]\n  Answer -->|4xx| Dropped[Left alone]\n  Answer -->|5xx or timeout| Wait[Wait with backoff]\n  Wait --> Left{Attempts left}\n  Left -->|yes| Send\n  Left -->|no| Failed[Marked failed]\n";
