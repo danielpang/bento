@@ -6,6 +6,7 @@ members = ["crates/bento-app", "crates/bento-client"]
 edition = "2024"
 version = "0.0.1"
 publish = false
+license = "MIT"
 
 # Rune is pre-release: one rev for Rune, rune-kit, rune-fx and every patch below.
 [workspace.dependencies]

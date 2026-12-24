@@ -2,7 +2,7 @@
   "name": "@bento/db",
   "version": "0.0.1",
   "private": true,
-  "license": "Elastic-2.0",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
