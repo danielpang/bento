@@ -80,6 +80,7 @@ dependencies = [
  "aes",
  "base64",
  "bento-client",
+ "bento-view",
  "block2",
  "cbc",
  "ed25519-dalek",

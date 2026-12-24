@@ -467,7 +467,7 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     if let Some(live) = &tr.live {
         let mut b = block(live, tr.blocks.len(), &o.feature, &mut days, s, t, k).key("block-live");
         if !tr.draft.is_empty() {
-            b = b.child(crate::theme::draft(tr.draft.clone(), k));
+            b = b.child(crate::view::draft(&tr.draft, s, t, k));
         }
         c = c.child(b);
     }

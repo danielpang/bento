@@ -197,6 +197,8 @@ pub struct Desk {
     pub toasts: Vec<Toast>,
     /// The message whose copy button shows its check, and until when (`screens::message`).
     pub copied: Option<(String, Option<f64>)>,
+    /// What is open or picked in the views on screen (`view`).
+    pub views: std::rc::Rc<crate::view::Shown>,
     next_toast: u64,
     /// Which example an empty composer shows (`suggestions.rs`).
     pub suggestion: usize,
@@ -240,6 +242,7 @@ impl Desk {
             busy: false,
             toasts: Vec::new(),
             copied: None,
+            views: Default::default(),
             next_toast: 0,
             suggestion: 0,
             sessions: Default::default(),

@@ -137,7 +137,7 @@ pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
             let key = format!("agent-{n}");
-            message::with_actions(col().key(key.clone()).w_full().child(prose(text.clone(), k).w_full()), false, text, *said, &key, s, t, k)
+            message::with_actions(col().key(key.clone()).w_full().child(crate::view::prose(text, s, t, k).w_full()), false, text, *said, &key, s, t, k)
         }
         Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap_anywhere().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),

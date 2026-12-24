@@ -221,7 +221,7 @@ pub fn view(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
         let head = opened("block-live", live, &live.entries, &mut days, t);
         let mut b = entries(head, &live.entries, "live", true, thread, &mut days, s, t, k);
         if !tr.draft.is_empty() {
-            b = b.child(crate::theme::draft(tr.draft.clone(), k));
+            b = b.child(crate::view::draft(&tr.draft, s, t, k));
         } else if !s.card.held() {
             b = b.child(working(&live.agent, &live.entries, t));
         }
