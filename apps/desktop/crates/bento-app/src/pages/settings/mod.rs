@@ -439,6 +439,7 @@ pub fn load_appearance(s: &mut State) {
     crate::app_icon::load(s);
     s.settings.rail_live = rail_live_file().exists();
     crate::agent_command::load_quiet(s);
+    crate::browser::load(s);
     s.settings.mode = match std::fs::read_to_string(appearance_file()).as_deref().map(str::trim) {
         Ok("dark") => Mode::Dark,
         Ok("light") => Mode::Light,
@@ -455,7 +456,7 @@ fn save_custom(s: &mut State) {
 }
 
 /// Writes `value` to `path`, or removes the file when there is nothing to keep.
-fn keep(s: &mut State, path: std::path::PathBuf, value: Option<&str>) {
+pub(crate) fn keep(s: &mut State, path: std::path::PathBuf, value: Option<&str>) {
     let result = match value {
         None => std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
         Some(v) => path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, v)),

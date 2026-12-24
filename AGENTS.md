@@ -1321,7 +1321,8 @@ agent's tools are fixed when it starts, so one whose browser setting changed
 hears no further message (`goesOn`): it ends with its turn and the message
 starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
 elsewhere `browsing.supported` is false, the globe is hidden and links open in
-the person's browser. A new link goes through `browser::open_link`; a sign in
+the person's browser. A new link goes through `browser::open_link`, which follows the person's
+choice in Settings, Browser (`Host::links_outside`); a sign in
 or an extension page goes through `open_outside`. Cookies are imported by the
 app when the person asks, and never through the server, so no agent can ask.
 

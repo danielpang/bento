@@ -160,6 +160,19 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_opening_the_panel_leaves_the_keyboard_where_it_was() {
+        let mut s = State::new();
+        let (_, build) = crate::pages::scenes().find(|(name, _)| *name == "project/started-one").unwrap();
+        build(&mut s);
+        let chat = s.chat.page.open.as_ref().unwrap().feature.clone();
+        tab(&mut s, &chat, true);
+        assert!(s.browser.is_open(), "beside the workstream being read");
+        assert!(!s.browser.address.focused);
+        s.browser.new_tab();
+        assert!(s.browser.address.focused, "the person's own new tab takes it");
+    }
+
+    #[test]
     fn later_work_shows_on_the_globe_again() {
         let mut s = State::new();
         tab(&mut s, "a", true);

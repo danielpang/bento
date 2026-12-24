@@ -155,7 +155,7 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   );
   assert.equal(settings.status, 200, await settings.clone().text());
 
-  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Please SPAWN_THREAD for the fake work" });
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Please SPAWN_THREAD for the fake work", browser: "bento" });
   assert.equal(started.status, 201, await started.clone().text());
   const first = (await started.json()) as { featureId: string; run: { id: string } };
   assert.equal(await runEnded(first.run.id), "succeeded");
@@ -182,6 +182,7 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   assert.equal(thread.coordinatorId, coordinator?.id);
   const firstSession = await sessionOf(ctx.db, first.featureId);
   assert.equal(thread.projectSessionId, firstSession?.id, "a thread belongs to the chat that started it");
+  assert.equal(thread.browser, "bento", "a thread gets the browser its chat was given");
   const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
   assert.ok(threadRun);
   assert.equal(await runEnded(threadRun.id), "succeeded");
