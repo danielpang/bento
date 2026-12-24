@@ -745,16 +745,9 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
     }
 }
 
-/// A `.mmd` file as the Markdown block that draws it. The fence outruns any backticks inside.
+/// A `.mmd` file as the Markdown block that draws it.
 fn mermaid_block(source: &str) -> String {
-    let mut run = 0;
-    let mut longest = 0;
-    for c in source.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let fence = "`".repeat(longest.max(2) + 1);
-    format!("{fence}mermaid\n{}\n{fence}", source.trim_end())
+    crate::theme::fenced("mermaid", source)
 }
 
 fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {

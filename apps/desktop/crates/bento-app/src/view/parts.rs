@@ -10,7 +10,7 @@ use crate::state::State;
 use crate::theme::{self, Tokens, Touch, label, mono};
 
 pub const GAP: f32 = 12.0;
-const RADIUS: f32 = 10.0;
+pub const RADIUS: f32 = 10.0;
 /// Under this a column is too narrow to read, so the row wraps.
 const COLUMN_MIN_W: f32 = 200.0;
 const CELL_MIN_W: f32 = 104.0;

@@ -5,6 +5,7 @@ use rune::{El, col};
 use rune_kit::Kit;
 
 use super::parts::{self, Tone};
+use super::code;
 use super::{Shown, hash};
 use crate::theme::{self, Tokens};
 
@@ -96,6 +97,20 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
         Tag::Keys => {
             let rows = e.items(Tag::Key).enumerate().map(|(i, key)| (said(key, "label").unwrap_or_default(), flow(key.children(), hash(&(at, i)), c)));
             with_strays(e, Tag::Key, parts::keys(rows.collect(), t), at, c)
+        }
+        Tag::Code => {
+            let file = said(e, "file");
+            let lang = said(e, "lang").or_else(|| file.as_deref().map(|f| code::lang_of(f).to_owned())).unwrap_or_default();
+            // A language is one word: anything else would end the fence's first line early.
+            let lang = if lang.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '_')) { lang } else { String::new() };
+            let name = title_of(e);
+            code::code((!name.is_empty()).then_some(name.as_str()), &lang, e.raw().unwrap_or_default(), t, c.k)
+        }
+        Tag::Diff => code::diff(said(e, "file").as_deref(), e.raw().unwrap_or_default(), t),
+        Tag::Tree => code::tree(said(e, "title").as_deref(), e.raw().unwrap_or_default(), t),
+        Tag::Steps => {
+            let steps = e.items(Tag::Step).enumerate().map(|(i, step)| (said(step, "title").unwrap_or_else(|| format!("Step {}", i + 1)), flow(step.children(), hash(&(at, i)), c)));
+            with_strays(e, Tag::Step, code::steps(steps.collect(), t), at, c)
         }
         _ => plain(e, at, c),
     }
