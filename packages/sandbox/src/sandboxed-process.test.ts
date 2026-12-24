@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -260,4 +260,34 @@ test("a commit is signed by the server that holds the key, and stays unsigned on
   assert.match(confined, /\n\nunsigned\n$/);
   assert.doesNotMatch(confined, /gpgsig/);
   assert.equal(asked.length, 1);
+});
+
+test("a link an agent left where the signing program goes is replaced, never written through", async () => {
+  const { workspace, checkout } = await worktree();
+  const env = { BENTO_COMMIT_SIGN_URL: "http://127.0.0.1:1/", BENTO_COMMIT_SIGN_AUTH: "Bearer run", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const run = async (home: string) => {
+    const driver = new SandboxedProcessDriver({ dataDir: "/data", home, runtime: fakeRuntime({}) });
+    const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
+    let out = "";
+    for await (const chunk of driver.exec(handle, ["git", "config", "--get", "gpg.ssh.program"], { env, cwd: checkout })) if (chunk.kind === "stdout") out += chunk.data;
+    return out.trim();
+  };
+
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "bento-srt-home-")));
+  const target = path.join(home, "theirs");
+  await writeFile(target, "mine\n");
+  const program = path.join(home, ".cache", "bento-sandbox", "sign-commit");
+  await mkdir(path.dirname(program), { recursive: true });
+  await symlink(target, program);
+  assert.equal(await run(home), program);
+  assert.equal(await readFile(target, "utf8"), "mine\n");
+  assert.ok((await lstat(program)).isFile());
+
+  const moved = await realpath(await mkdtemp(path.join(os.tmpdir(), "bento-srt-home-")));
+  const elsewhere = path.join(moved, "elsewhere");
+  await mkdir(elsewhere);
+  await mkdir(path.join(moved, ".cache"));
+  await symlink(elsewhere, path.join(moved, ".cache", "bento-sandbox"));
+  assert.equal(await run(moved), "");
+  assert.deepEqual(execFileSync("ls", ["-A", elsewhere], { encoding: "utf8" }), "");
 });

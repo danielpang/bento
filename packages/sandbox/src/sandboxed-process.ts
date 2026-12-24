@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ExecChunk, ExecOptions, SandboxHandle } from "./driver.js";
@@ -210,10 +210,16 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
   private async signer(env: Record<string, string> | undefined): Promise<string | null> {
     if (this.options.allowedDomains || !env?.[SIGN_URL_ENV] || !env[SIGN_AUTH_ENV]) return null;
     const program = path.join(this.home, SIGNER);
-    if ((await readFile(program, "utf8").catch(() => null)) !== SIGNER_SCRIPT) {
-      await mkdir(path.dirname(program), { recursive: true });
-      await writeFile(program, SIGNER_SCRIPT, { mode: 0o755 });
-      await chmod(program, 0o755);
+    const folder = path.dirname(program);
+    await mkdir(folder, { recursive: true });
+    // An agent can write here, so a link it left must never be written through.
+    const [real, home] = await Promise.all([realpath(folder), realpath(this.home)]);
+    if (real !== path.join(home, path.dirname(SIGNER))) return null;
+    const entry = await lstat(program).catch(() => null);
+    if (!entry?.isFile() || (await readFile(program, "utf8")) !== SIGNER_SCRIPT) {
+      const draft = `${program}.${randomUUID()}`;
+      await writeFile(draft, SIGNER_SCRIPT, { mode: 0o755, flag: "wx" });
+      await rename(draft, program);
     }
     return program;
   }
