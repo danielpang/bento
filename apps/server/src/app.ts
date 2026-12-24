@@ -16,6 +16,7 @@ import { secretRoutes } from "./routes/secrets.js";
 import { customProviderRoutes } from "./routes/custom-providers.js";
 import { usageRoutes } from "./routes/usage.js";
 import { settingsRoutes } from "./routes/settings.js";
+import { skillProposalRoutes } from "./routes/skill-proposals.js";
 import { skillRoutes } from "./routes/skills.js";
 import { stageRoutes } from "./routes/stages.js";
 import { swarmRoutes } from "./routes/swarms.js";
@@ -114,6 +115,7 @@ export function createApp(ctx: AppContext) {
     .route("/account", accountRoutes(ctx))
     .route("/settings", settingsRoutes(ctx))
     .route("/skills", skillRoutes(ctx))
+    .route("/features", skillProposalRoutes(ctx))
     .route("/usage", usageRoutes(ctx));
 
   app.route("/api", api);

@@ -676,6 +676,26 @@ export const runQuestions = pgTable(
   (t) => [uniqueIndex("run_questions_run_request_idx").on(t.runId, t.requestId), index("run_questions_status_idx").on(t.runId, t.status)],
 );
 
+/** A skill an agent suggested in a conversation, waiting for the person to save or dismiss it. */
+export const skillProposals = pgTable(
+  "skill_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    featureId: uuid("feature_id")
+      .notNull()
+      .references(() => features.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id").references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    instructions: text("instructions").notNull(),
+    /** The version of the skill this would replace. Null for a new skill. */
+    baseVersion: text("base_version"),
+    status: text("status", { enum: ["pending", "saved", "dismissed"] }).notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("skill_proposals_pending_idx").on(t.featureId, t.name).where(sql`${t.status} = 'pending'`)],
+);
+
 /**
  * Files an agent produced for people, captured when its run ends. Per run, so
  * earlier stages stay readable. Exactly one of `content` (text) and

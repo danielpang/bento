@@ -3,6 +3,7 @@ import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, unl
 import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, parseDocument, stringify } from "yaml";
+import { z } from "zod";
 
 /**
  * The person's own agent skills: folders holding a SKILL.md, in their home
@@ -15,6 +16,16 @@ import { isMap, parseDocument, stringify } from "yaml";
 export const SKILL_NAME_MAX = 64;
 export const SKILL_DESCRIPTION_MAX = 1024;
 export const SKILL_INSTRUCTIONS_MAX = 100_000;
+
+/** What a skill may be, whoever writes it: a person in the app or an agent suggesting one. */
+export const skillInput = z.object({
+  name: z.string().max(SKILL_NAME_MAX).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "use lowercase letters, numbers and single hyphens"),
+  description: z
+    .string()
+    .transform((value) => value.replace(/\s+/g, " ").trim())
+    .pipe(z.string().min(1, "say when an agent should use it").max(SKILL_DESCRIPTION_MAX)),
+  instructions: z.string().trim().min(1, "say what the agent should do").max(SKILL_INSTRUCTIONS_MAX),
+});
 
 export interface SkillSummary {
   name: string;

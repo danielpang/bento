@@ -31,6 +31,8 @@ To use one by name, type `/`, pick the skill, and finish the message. Otherwise 
 
 Bento saves a skill as `~/.agents/skills/<name>/SKILL.md`, which Codex, pi and opencode read, and links it from `~/.claude/skills/<name>` for Claude Code. The same skill therefore works in those tools outside Bento, and skills you already have in either folder are listed too. Removing one moves its folder to `removed-skills` in Bento's data folder.
 
+You can also ask an agent for one, for example "make a skill out of how we just did this". Its suggestion appears above the message box in that session or workstream. **Review** shows the whole text, which you can change before you save it. Nothing is written until you do. Suggesting a skill you already have proposes replacing its text.
+
 Agents in a Docker sandbox have a home folder of their own and do not see these skills.
 
 ## API keys
