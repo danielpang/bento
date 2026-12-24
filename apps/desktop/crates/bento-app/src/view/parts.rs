@@ -205,6 +205,23 @@ pub fn line(words: &str, t: &Tokens) -> El {
     label(words, 13.0, 450.0, t.dim).wrap_anywhere().selectable(true)
 }
 
+/// The row under a long block that shows the rest of it.
+pub fn show_all(total: usize, what: &str, at: u64, t: &Tokens) -> El {
+    let words = format!("Show all {total} {what}");
+    row()
+        .key("show-all")
+        .w_full()
+        .px(12.0)
+        .py(7.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+        .role("button")
+        .label(words.clone())
+        .focusable(true)
+        .touch(t)
+        .on_press(move |s: &mut State| Rc::make_mut(&mut s.views).set_open(at, true))
+        .child(label(words, 12.0, 500.0, t.dim))
+}
+
 /// The end of a view that is still being written.
 pub fn writing(t: &Tokens) -> El {
     crate::screens::parts::live_label("Writing…", 11.5, 500.0, t).key("writing")
