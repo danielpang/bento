@@ -1,5 +1,7 @@
 //! Reads one tag's own text: its name and attributes, before any is checked against the catalog.
 
+use crate::{MAX_ATTRS, MAX_VALUE_BYTES};
+
 /// What stands at a `<`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Scan<'a> {
@@ -116,6 +118,9 @@ pub(crate) fn tag(src: &str, at: usize) -> Scan<'_> {
             Some(b) if !(b.is_ascii_alphabetic() || b == b'_') => return Scan::Text,
             Some(_) => {}
         }
+        if attrs.len() == MAX_ATTRS {
+            return Scan::Text;
+        }
         let attr = c.take_while(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
         c.skip_space();
         if c.peek() != Some(b'=') {
@@ -134,37 +139,44 @@ pub(crate) fn tag(src: &str, at: usize) -> Scan<'_> {
     }
 }
 
-/// A value ends on the line it starts on, so a quote nobody closed cannot take the rest of the
-/// view with it.
+/// A value ends on the line it starts on and within [`MAX_VALUE_BYTES`], so a quote nobody
+/// closed cannot take the rest of the view with it, nor be read again from every `<` inside it.
 fn value<'a>(c: &mut Cursor<'a>) -> Result<Written, Scan<'a>> {
+    let from = c.at + 1;
+    let too_long = |c: &Cursor<'_>| c.at.saturating_sub(from) > MAX_VALUE_BYTES;
     match c.peek() {
         None => Err(Scan::Cut),
         Some(quote @ (b'"' | b'\'')) => {
             c.at += 1;
-            let inner = c.take_while(|b| b != quote && b != b'\n');
-            match c.peek() {
-                None => Err(Scan::Cut),
-                Some(b'\n') => Err(Scan::Text),
-                Some(_) => {
-                    c.at += 1;
-                    Ok(Written::Quoted(unescape(inner)))
+            loop {
+                match c.peek() {
+                    None => return Err(Scan::Cut),
+                    Some(b'\n') => return Err(Scan::Text),
+                    Some(_) if too_long(c) => return Err(Scan::Text),
+                    Some(b'\\') if c.src.as_bytes().get(c.at + 1) == Some(&quote) => c.at += 1,
+                    Some(b) if b == quote => break,
+                    Some(_) => {}
                 }
+                c.at += 1;
             }
+            let inner = &c.src[from..c.at];
+            c.at += 1;
+            Ok(Written::Quoted(unescape(inner, quote as char)))
         }
         Some(b'{') => {
-            let from = c.at + 1;
             let mut depth = 0usize;
             let mut quote = None;
             loop {
                 match (c.peek(), quote) {
                     (None, _) => return Err(Scan::Cut),
                     (Some(b'\n'), _) => return Err(Scan::Text),
+                    (Some(_), _) if too_long(c) => return Err(Scan::Text),
                     (Some(b), Some(q)) => {
                         if b == q {
                             quote = None;
                         }
                     }
-                    (Some(b @ (b'"' | b'\'')), None) => quote = Some(b),
+                    (Some(b @ (b'"' | b'\'' | b'`')), None) => quote = Some(b),
                     (Some(b'{'), None) => depth += 1,
                     (Some(b'}'), None) => {
                         depth -= 1;
@@ -183,7 +195,7 @@ fn value<'a>(c: &mut Cursor<'a>) -> Result<Written, Scan<'a>> {
             let bare = c.take_while(|b| {
                 b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'%')
             });
-            if bare.is_empty() {
+            if bare.is_empty() || bare.len() > MAX_VALUE_BYTES {
                 return Err(Scan::Text);
             }
             if c.peek().is_none() {
@@ -194,9 +206,14 @@ fn value<'a>(c: &mut Cursor<'a>) -> Result<Written, Scan<'a>> {
     }
 }
 
-fn unescape(s: &str) -> String {
+fn unescape(s: &str, quote: char) -> String {
+    let s = if s.contains('\\') {
+        s.replace(&format!("\\{quote}"), &quote.to_string())
+    } else {
+        s.to_string()
+    };
     if !s.contains('&') {
-        return s.to_string();
+        return s;
     }
     s.replace("&quot;", "\"")
         .replace("&apos;", "'")
@@ -250,6 +267,30 @@ mod tests {
     fn a_quoted_value_reads_its_entities() {
         let t = open(r#"<Card title="a &lt; b &amp;&amp; &quot;c&quot;">"#);
         assert_eq!(t.attrs[0].1, Written::Quoted(r#"a < b && "c""#.into()));
+    }
+
+    #[test]
+    fn a_quoted_value_may_hold_its_own_quote_after_a_backslash() {
+        let t = open(r#"<Card title="say \"hi\"" hint='it\'s'>"#);
+        assert_eq!(t.attrs[0].1, Written::Quoted(r#"say "hi""#.into()));
+        assert_eq!(t.attrs[1].1, Written::Quoted("it's".into()));
+    }
+
+    #[test]
+    fn a_value_or_a_list_of_attributes_past_its_limit_is_not_a_tag() {
+        let long = "x".repeat(MAX_VALUE_BYTES + 1);
+        assert_eq!(tag(&format!("<Card title=\"{long}\">"), 0), Scan::Text);
+        assert_eq!(tag(&format!("<Show when={{{long}}}>"), 0), Scan::Text);
+        assert!(matches!(
+            tag(&format!("<Card title=\"{}\">", &long[1..]), 0),
+            Scan::Open(_)
+        ));
+        let many = " a".repeat(MAX_ATTRS + 1);
+        assert_eq!(tag(&format!("<State{many}/>"), 0), Scan::Text);
+        assert!(matches!(
+            tag(&format!("<State{}/>", &many[2..]), 0),
+            Scan::Open(_)
+        ));
     }
 
     #[test]

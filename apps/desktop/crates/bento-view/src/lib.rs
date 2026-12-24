@@ -26,3 +26,11 @@ pub const MAX_NODES: usize = 2_000;
 pub const MAX_DEPTH: usize = 24;
 /// The most rows one table may hold.
 pub const MAX_ROWS: usize = 500;
+/// The most columns a table keeps. The rest of a wider one is left out.
+pub const MAX_COLUMNS: usize = 32;
+/// The most attributes one tag may carry, and the longest value of one, in bytes. Text past
+/// either is not a tag.
+pub const MAX_ATTRS: usize = 32;
+pub const MAX_VALUE_BYTES: usize = 1024;
+/// The longest label a `Choice`, `Badge` or `Open` shows, in characters.
+pub const MAX_LABEL_CHARS: usize = 200;
