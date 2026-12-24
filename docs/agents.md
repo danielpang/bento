@@ -29,7 +29,7 @@ A skill is a set of steps an agent follows when a task calls for it. Type `/` in
 
 To use one by name, type `/`, pick the skill, and finish the message. Otherwise the agent decides from the line that says when to use it.
 
-Bento saves a skill as `~/.agents/skills/<name>/SKILL.md`, which Codex, pi and opencode read, and links it from `~/.claude/skills/<name>` for Claude Code. The same skill therefore works in those tools outside Bento, and skills you already have in either folder are listed too. Removing one moves its folder to `removed-skills` in Bento's data folder.
+Bento saves a skill as `~/.agents/skills/<name>/SKILL.md`, which Codex, pi and opencode read, and links it from `~/.claude/skills/<name>` for Claude Code. The same skill therefore works in those tools outside Bento, and skills you already have in either folder are listed too. Removing one moves its folder to `removed-skills` in Bento's data folder. If the two folders hold different skills with the same name, Settings lists both and says which folder each is in, and removing one leaves the other.
 
 You can also ask an agent for one, for example "make a skill out of how we just did this". Its suggestion appears above the message box in that session or workstream. **Review** shows the whole text, which you can change before you save it. Nothing is written until you do. Suggesting a skill you already have proposes replacing its text.
 

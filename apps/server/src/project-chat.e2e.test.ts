@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { rm, mkdir, rename, access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -1020,4 +1020,19 @@ test("a skill an agent suggests is written only when the person saves it, as the
   assert.equal((await waiting(second.url)).length, 1, "a refused save keeps the suggestion");
   assert.equal((await post(`${second.url}/${change!.id}/dismiss`, {})).status, 200);
   assert.deepEqual(await waiting(second.url), []);
+
+  // A skill only Claude Code has is replaced where it is.
+  const claudeFile = path.join(home, ".claude/skills/release-notes/SKILL.md");
+  await rm(path.dirname(claudeFile));
+  await rename(path.dirname(file), path.dirname(claudeFile));
+  const third = await suggest("SUGGEST_SKILL again");
+  const [inClaude] = await waiting(third.url);
+  assert.equal((await post(`${third.url}/${inClaude!.id}/save`, { ...inClaude, instructions: "For Claude." })).status, 200);
+  assert.match(await readFile(claudeFile, "utf8"), /For Claude\.\n$/);
+  await assert.rejects(access(file));
+
+  // Two different skills of that name: a suggestion cannot say which it replaces.
+  await mkdir(path.dirname(file));
+  await writeFile(file, "---\nname: release-notes\ndescription: mine\n---\nMine.\n");
+  assert.deepEqual(await waiting((await suggest("SUGGEST_SKILL again")).url), []);
 });

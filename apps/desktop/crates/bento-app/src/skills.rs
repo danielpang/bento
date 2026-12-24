@@ -3,7 +3,7 @@
 //! composer, over whatever page is showing. A skill an agent suggested is
 //! reviewed in the same dialog, from its card in the conversation.
 
-use bento_client::{AgentEvent, MessageRole, NewSkill, Skill, SkillEdit, SkillList, SkillProposal, SkillSummary};
+use bento_client::{AgentEvent, MessageRole, NewSkill, Skill, SkillEdit, SkillList, SkillProposal, SkillRef, SkillSummary};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Field as FormField, Kit, TextArea, TextInput};
 
@@ -100,9 +100,9 @@ pub fn open_from(s: &mut State, field: Field) {
     s.skill = Some(blank(Some(Asked { field, typed })));
 }
 
-pub fn open_edit(s: &mut State, name: &str) {
-    let name = name.to_owned();
-    s.conn.spawn(move |c| data::Msg::Skill(Msg::Opened(c.skill(&name).map_err(data::err))));
+pub fn open_edit(s: &mut State, at: &SkillRef) {
+    let at = at.clone();
+    s.conn.spawn(move |c| data::Msg::Skill(Msg::Opened(c.skill(&at).map_err(data::err))));
 }
 
 fn editor(s: &mut State) -> &mut Editor {
@@ -165,9 +165,9 @@ fn submit(s: &mut State) {
     let sent = match &e.target {
         Target::New => s.conn.spawn(move |c| saved(c.create_skill(&written))),
         Target::Edit(skill) => {
-            let (name, version) = (skill.name.clone(), skill.version.clone());
+            let (at, version) = (skill.at(), skill.version.clone());
             let NewSkill { description, instructions, .. } = written;
-            s.conn.spawn(move |c| saved(c.update_skill(&name, &SkillEdit { description, instructions, version })))
+            s.conn.spawn(move |c| saved(c.update_skill(&at, &SkillEdit { description, instructions, version })))
         }
         Target::Suggested { feature, proposal } => {
             let (feature, id) = (feature.clone(), proposal.id.clone());
@@ -407,10 +407,10 @@ pub mod scenes {
     pub fn some(s: &mut State) {
         s.settings.skills = Load::Ready(SkillList {
             skills: serde_json::from_value(serde_json::json!([
-                {"name": "database-migration", "description": "Use when a change adds or alters a table. Writes the migration and checks it against a copy of the data.", "shared": true},
-                {"name": "incident-review", "description": "Use after an outage to write the timeline, the cause and the follow ups.", "shared": true},
-                {"name": "release-notes", "description": "Use when I ask for release notes or a changelog.", "shared": true},
-                {"name": "stacked-prs", "description": "Use when a plan has several milestones: one pull request each, stacked.", "shared": false},
+                {"name": "database-migration", "description": "Use when a change adds or alters a table. Writes the migration and checks it against a copy of the data.", "shared": true, "claude": true},
+                {"name": "incident-review", "description": "Use after an outage to write the timeline, the cause and the follow ups.", "shared": true, "claude": true},
+                {"name": "release-notes", "description": "Use when I ask for release notes or a changelog.", "shared": true, "claude": true},
+                {"name": "stacked-prs", "description": "Use when a plan has several milestones: one pull request each, stacked.", "shared": false, "claude": true},
             ]))
             .expect("fixture shape"),
             reach_agents: true,
@@ -498,6 +498,16 @@ pub mod scenes {
         ("skills/review", |s| reviewed(s, false)),
         ("skills/review-change", |s| reviewed(s, true)),
         ("settings/skills", page),
+        ("settings/skills-same-name", |s| {
+            page(s);
+            if let Load::Ready(l) = &mut s.settings.skills {
+                l.skills[2].claude = false;
+                let mut other = l.skills[2].clone();
+                (other.shared, other.claude) = (false, true);
+                other.description = "Use after a release to post the notes to the team.".into();
+                l.skills.insert(3, other);
+            }
+        }),
         ("settings/skills-empty", |s| {
             page(s);
             s.settings.skills = Load::Ready(SkillList { skills: Vec::new(), reach_agents: true });
@@ -510,6 +520,7 @@ pub mod scenes {
                 name: "release-notes".into(),
                 description: e.description.text.clone(),
                 instructions: e.instructions.text.clone(),
+                shared: true,
                 path: "~/.agents/skills/release-notes/SKILL.md".into(),
                 version: "1".into(),
             }));

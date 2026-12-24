@@ -32,7 +32,11 @@ export async function proposeSkill(db: Db, store: SkillStore, featureId: string,
     .from(skillProposals)
     .where(and(eq(skillProposals.featureId, featureId), eq(skillProposals.status, "pending"), ne(skillProposals.name, skill.name)));
   if (others!.n >= MAX_PENDING) return { refused: `${MAX_PENDING} suggested skills already wait for the person. Ask them to review those first.` };
-  const baseVersion = (await store.read(skill.name))?.version ?? null;
+  const existing = await store.named(skill.name);
+  if (existing.length > 1) {
+    return { refused: `The person has two different skills called ${skill.name}, one in ~/.agents/skills and one in ~/.claude/skills. Suggest it under another name.` };
+  }
+  const baseVersion = existing[0]?.version ?? null;
   const { name, description, instructions } = skill;
   const [row] = await db
     .insert(skillProposals)
@@ -58,13 +62,18 @@ export async function pendingSkills(db: Db, featureId: string): Promise<SkillPro
 const pending = (featureId: string, id: string) =>
   and(eq(skillProposals.id, id), eq(skillProposals.featureId, featureId), eq(skillProposals.status, "pending"));
 
+async function replace(store: SkillStore, name: string, text: SkillText, version: string): Promise<SkillResult<Skill>> {
+  const [skill, other] = await store.named(name);
+  if (!skill || other) return { error: "not found", status: 404 };
+  return store.update({ name, folder: skill.shared ? "agents" : "claude" }, { ...text, version });
+}
+
 /** Writes the text the person reviewed. A replacement keeps its name. */
 export async function saveProposedSkill(db: Db, store: SkillStore, featureId: string, id: string, reviewed: SkillText): Promise<SkillResult<Skill>> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(skillProposals).where(pending(featureId, id)).for("update");
     if (!row) return { error: "not found", status: 404 };
-    const saved =
-      row.baseVersion === null ? await store.create(reviewed) : await store.update(row.name, { ...reviewed, version: row.baseVersion });
+    const saved = row.baseVersion === null ? await store.create(reviewed) : await replace(store, row.name, reviewed, row.baseVersion);
     if ("error" in saved) {
       if (row.baseVersion === null || saved.status === 422) return saved;
       return { error: `${row.name} changed or was removed after this was suggested. Ask the agent to suggest it again.`, status: 409 };

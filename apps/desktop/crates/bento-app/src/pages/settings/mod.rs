@@ -99,7 +99,7 @@ pub enum Pending {
     RemoveProfile(String),
     RemoveStage(String),
     /// By name.
-    RemoveSkill(String),
+    RemoveSkill(bento_client::SkillRef),
     /// A custom theme, by id.
     RemoveTheme(String),
     Restart,
@@ -634,7 +634,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             Pending::RemoveSecret(id) => spawn(s, Reload::Secrets, Box::new(move |c| c.delete_secret(&id).map_err(data::err))),
             Pending::RemoveProfile(id) => spawn(s, Reload::Profiles, Box::new(move |c| c.delete_profile(&id).map(drop).map_err(data::err))),
             Pending::RemoveStage(id) => spawn(s, Reload::Pipeline, Box::new(move |c| c.delete_stage(&id).map_err(data::err))),
-            Pending::RemoveSkill(name) => spawn(s, Reload::Skills, Box::new(move |c| c.delete_skill(&name).map_err(data::err))),
+            Pending::RemoveSkill(at) => spawn(s, Reload::Skills, Box::new(move |c| c.delete_skill(&at).map_err(data::err))),
             Pending::RemoveTheme(id) => theme_editor::remove(s, &id),
             Pending::Restart => local::check_and_restart(s),
         }
