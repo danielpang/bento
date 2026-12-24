@@ -16,7 +16,7 @@ export interface SandboxRuntime {
 /** The slice of sandbox-runtime's config this driver writes. */
 export interface SandboxPolicy {
   /** No `allowedDomains` leaves the network open; the runtime reads this object unconditionally. */
-  network: { allowedDomains?: string[]; deniedDomains?: string[]; allowMachLookup?: string[] };
+  network: { allowedDomains?: string[]; deniedDomains?: string[]; allowMachLookup?: string[]; allowUnixSockets?: string[] };
   filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite: string[] };
   allowPty?: boolean;
 }
@@ -35,8 +35,6 @@ export interface SandboxedProcessOptions {
 /** Where the agent CLIs keep sessions and logins, and where package managers cache. */
 const HOME_WRITE_PATHS = [
   ".claude",
-  ".claude.json",
-  ".claude.json.lock",
   ".codex",
   ".pi",
   ".cursor",
@@ -44,11 +42,9 @@ const HOME_WRITE_PATHS = [
   ".fx",
   ".config/poolside",
   "Library/Application Support/poolside",
-  ".config/opencode",
   ".local/share/opencode",
   ".local/state/opencode",
   ".cache",
-  ".npm",
   ".bun/install/cache",
   ".local/share/pnpm/store",
   "Library/pnpm/store",
@@ -91,26 +87,54 @@ const HOME_DENY_READ = [
 /**
  * What each CLI runs or obeys the next time the person starts it outside a
  * sandbox: settings, hooks, plugins, extensions, commands, standing prompts.
- * Sessions, logins and logs beside them stay writable.
+ * Where `state` is given, anything already in the folder that it does not
+ * match is read only too, so a settings file this list has not heard of is
+ * not left open.
  */
-const HOME_DENY_WRITE = [
-  ...under(".claude", ["settings.json", "settings.local.json", "hooks", "commands", "agents", "skills", "plugins", "CLAUDE.md"]),
-  ...under(".codex", ["config.toml", "hooks.json", "prompts", "skills", "AGENTS.md"]),
-  ...under(".cursor", ["mcp.json", "hooks.json", "cli-config.json", "rules", "commands", "extensions"]),
-  ...under(".gemini", ["settings.json", "extensions", "commands", "GEMINI.md"]),
-  ...under(".pi/agent", ["settings.json", "extensions", "skills", "prompts", "AGENTS.md"]),
-  ...under(".config/opencode", [
-    "opencode.json",
-    "opencode.jsonc",
-    "config.json",
-    "AGENTS.md",
-    ...["plugin", "agent", "command", "tool", "skill", "mode"].flatMap((name) => [name, `${name}s`]),
-  ]),
+interface ToolHome {
+  folder: string;
+  /** The variable that moves the folder. */
+  variable?: string;
+  settings: readonly string[];
+  state?: RegExp;
+}
+
+const TOOL_HOMES: readonly ToolHome[] = [
+  {
+    folder: ".claude",
+    variable: "CLAUDE_CONFIG_DIR",
+    settings: [
+      "settings.json", "settings.local.json", ".claude.json", "CLAUDE.md", "keybindings.json", "remote-settings.json",
+      "hooks", "commands", "agents", "skills", "plugins", "rules", "output-styles", "workflows",
+      // Files here are read into the shell of every session, sandboxed or not.
+      "shell-snapshots", "session-env",
+    ],
+    state: /^(projects|sessions|todos|tasks|teams|file-history|paste-cache|plans|debug|cache|statsig|telemetry|uploads|backups|state|ide|logs|history\.jsonl.*|stats-cache\.json.*|\.credentials\.json.*|mcp-needs-auth-cache\.json|security_warnings_state.*|\.last-.*)$/,
+  },
+  {
+    folder: ".codex",
+    variable: "CODEX_HOME",
+    settings: ["config.toml", "hooks.json", "hooks", "prompts", "skills", "rules", "plugins", "agents", "packages", "automations", "AGENTS.md", "AGENTS.override.md", "shell_snapshots"],
+    state: /^(.*\.sqlite.*|.*\.lock|.*-locks|sessions|archived_sessions|session_index\.jsonl|history\.jsonl|auth\.json|models_cache\.json|version\.json|installation_id|logs?|cache|sqlite|\.?tmp|attachments|generated_images|turn-diff-snapshots|memories)$/,
+  },
+  {
+    folder: ".pi/agent",
+    variable: "PI_CODING_AGENT_DIR",
+    settings: ["settings.json", "models.json", "mcp.json", "keybindings.json", "extensions", "skills", "prompts", "themes", "tools", "bin", "npm", "git", "AGENTS.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md"],
+    state: /^(sessions|auth\.json.*|mcp-auth\.json|models-store\.json.*|.*\.lock|.*\.log)$/,
+  },
+  { folder: ".cursor", settings: ["mcp.json", "hooks.json", "cli-config.json", "argv.json", "hooks", "rules", "commands", "extensions", "agents", "skills", "skills-cursor", "plugins", "sandbox-policies"] },
+  { folder: ".gemini", settings: ["settings.json", "trustedFolders.json", ".env", "GEMINI.md", "AGENTS.md", "config", "extensions", "commands", "hooks", "skills", "agents", "policies"] },
+  { folder: ".fx", settings: ["settings.json", "mcp.json", "AGENTS.md", "skills", "hooks", "plugins", "commands", "agents"] },
+  { folder: ".config/poolside", settings: ["settings.yaml", "settings.yaml.backup", "skills", "hooks", "plugins"] },
+  // Programs a tool downloads once and then runs from its cache.
+  { folder: ".local/share/opencode", settings: ["bin", "plugin", "plugins"] },
+  { folder: ".cache", settings: ["codex-runtimes", "node", "puppeteer", "ms-playwright", "opencode/bin", "opencode/node_modules", "opencode/packages"] },
+  { folder: "Library/Caches", settings: ["ms-playwright"] },
 ];
 
-function under(folder: string, names: readonly string[]): string[] {
-  return names.map((name) => path.join(folder, name));
-}
+/** npx runs what it finds in npm's cache, so agents keep one apart from the person's. */
+const NPM_CACHE = ".cache/bento-sandbox/npm";
 
 /** Variables that move an agent's home, so the folder they name must be writable too. */
 const HOME_VARIABLES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "BENTO_PI_HOME", "OPENCODE_CONFIG_DIR"];
@@ -144,7 +168,10 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     const policy = await this.policyFor(handle.workdir, cwd, opts?.env);
     // `exec` so a cancel's signal reaches the sandbox, not a shell in front of it.
     const wrapped = await runtime.wrapWithSandbox(`exec ${argv.map(shellQuote).join(" ")}`, undefined, policy);
-    yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], { ...opts, env: withoutSigning({ ...process.env, ...opts?.env }) });
+    yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], {
+      ...opts,
+      env: withoutSigning({ ...process.env, npm_config_cache: path.join(this.home, NPM_CACHE), ...opts?.env }),
+    });
   }
 
   /** What one run may read and write. Exposed for tests and for saying it in a transcript. */
@@ -155,7 +182,7 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     const gitDirs = unique(checkouts.map((checkout) => checkout.common));
     const moved = HOME_VARIABLES.map((name) => env?.[name] ?? process.env[name])
       .filter((value): value is string => Boolean(value))
-      .map((value) => (value === "~" || value.startsWith("~/") ? path.join(this.home, value.slice(1)) : value));
+      .map((value) => this.expand(value));
     const runtimeDir = env?.XDG_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR;
     const agentSocket = env?.SSH_AUTH_SOCK ?? process.env.SSH_AUTH_SOCK;
     const sockets = [
@@ -186,13 +213,37 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
         denyWrite: unique([
           ...(await gitDenyWrite(checkouts)),
           ...sockets,
-          ...HOME_DENY_WRITE.map((entry) => path.join(this.home, entry)),
+          ...(await this.toolSettings(env)),
         ]),
       },
-      network: this.network(),
+      // /tmp/claude is the TMPDIR the runtime gives every command.
+      network: { ...this.network(), allowUnixSockets: [workdir, "/tmp/claude", tmp] },
       allowPty: true,
     };
     return policy;
+  }
+
+  /** Every tool's settings, in its usual folder and in the one its variable names. */
+  private async toolSettings(env: Record<string, string> | undefined): Promise<string[]> {
+    const denied: string[] = [path.join(this.home, ".claude.json")];
+    for (const tool of TOOL_HOMES) {
+      const moved = tool.variable ? (env?.[tool.variable] ?? process.env[tool.variable]) : undefined;
+      const folders = [path.join(this.home, tool.folder)];
+      // Bento makes a home under /tmp for a connected account and writes its settings there itself.
+      if (moved && !moved.startsWith("/tmp/bento-")) folders.push(this.expand(moved));
+      for (const folder of folders) {
+        denied.push(...tool.settings.map((name) => path.join(folder, name)));
+        const state = tool.state;
+        if (!state) continue;
+        const names = await readdir(folder).catch(() => [] as string[]);
+        denied.push(...names.filter((name) => !state.test(name)).map((name) => path.join(folder, name)));
+      }
+    }
+    return denied;
+  }
+
+  private expand(folder: string): string {
+    return folder === "~" || folder.startsWith("~/") ? path.join(this.home, folder.slice(1)) : folder;
   }
 
   private network(): SandboxPolicy["network"] {
@@ -216,6 +267,7 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     if (errors.length > 0) {
       throw new Error(`The agent sandbox cannot start: ${errors.join("; ")}. Install what is missing, or choose another sandbox in Settings.`);
     }
+    ignoreNestedRepositories();
     // Every run passes its own policy; this one only has to deny by default.
     await runtime.initialize({
       filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
@@ -224,6 +276,21 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     });
     return runtime;
   }
+}
+
+/**
+ * An agent can leave a repository inside its checkout, and git asking whether
+ * that one is modified runs a program its config names. Bento's own git runs
+ * outside the sandbox, so it does not look inside them.
+ */
+function ignoreNestedRepositories(): void {
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
+  for (let i = 0; i < count; i += 1) {
+    if (process.env[`GIT_CONFIG_KEY_${i}`] === "diff.ignoreSubmodules") return;
+  }
+  process.env.GIT_CONFIG_COUNT = String(count + 1);
+  process.env[`GIT_CONFIG_KEY_${count}`] = "diff.ignoreSubmodules";
+  process.env[`GIT_CONFIG_VALUE_${count}`] = "dirty";
 }
 
 /** The settings an operator gives this driver, read the same way by the server and the runner. */
@@ -253,9 +320,42 @@ function withoutSigning(env: NodeJS.ProcessEnv): Record<string, string> {
   };
 }
 
+/**
+ * An open network on macOS includes every Unix socket: Docker's, the key
+ * agent's, tmux's, each a way to have something outside run a command. A
+ * denied read does not stop a connect, and the runtime has no setting for
+ * this, so its profile gets the rule. Name lookup is a socket as well.
+ */
+export function withoutOutsideSockets(wrapped: string, folders: readonly string[]): string {
+  const open = "\n(allow network*)\n";
+  const quote = wrapped.match(/sandbox-exec -p (['"])/)?.[1];
+  const at = wrapped.indexOf(open);
+  if (!quote || at < 0) throw new Error("The agent sandbox changed its macOS profile, so Bento cannot close outside sockets.");
+  const own = unique(folders.flatMap((folder) => [folder, folder.replace(/^\/(tmp|var)\//, "/private/$1/")]));
+  // One filter each: a socket filter reads only the first path it is given.
+  const allowed = own.map((folder) => `(remote unix-socket (subpath ${JSON.stringify(folder)}))`).join(" ");
+  const rules =
+    "(deny network-outbound (remote unix-socket))\n" +
+    `(allow network-outbound ${allowed} (literal "/private/var/run/mDNSResponder"))\n`;
+  const quoted = quote === "'" ? rules.replaceAll("'", "'\\''") : rules.replace(/["\\$`]/g, "\\$&");
+  const end = at + open.length;
+  return wrapped.slice(0, end) + quoted + wrapped.slice(end);
+}
+
 async function loadRuntime(): Promise<SandboxRuntime> {
   const module = await import("@anthropic-ai/sandbox-runtime");
-  return module.SandboxManager as unknown as SandboxRuntime;
+  const runtime = module.SandboxManager as unknown as SandboxRuntime;
+  return {
+    initialize: (config) => runtime.initialize(config),
+    checkDependencies: () => runtime.checkDependencies(),
+    isSupportedPlatform: () => runtime.isSupportedPlatform(),
+    wrapWithSandbox: async (command, shell, policy) => {
+      const wrapped = await runtime.wrapWithSandbox(command, shell, policy);
+      // With a host list the runtime closes every socket itself.
+      const open = process.platform === "darwin" && !policy?.network?.allowedDomains;
+      return open ? withoutOutsideSockets(wrapped, policy?.network?.allowUnixSockets ?? []) : wrapped;
+    },
+  };
 }
 
 interface GitCheckout {
@@ -312,13 +412,18 @@ export async function commonGitDirs(folders: readonly string[]): Promise<string[
 async function gitDenyWrite(checkouts: readonly GitCheckout[]): Promise<string[]> {
   const denied: string[] = [];
   for (const common of unique(checkouts.map((checkout) => checkout.common))) {
-    denied.push(...gitSettings(common));
+    // A worktree has its own HEAD, index and submodules; these are the person's checkout's.
+    denied.push(...gitSettings(common), path.join(common, "HEAD"), path.join(common, "index"), path.join(common, "modules"));
+    const own = new Set(checkouts.map((checkout) => checkout.gitdir));
     for (const name of await folderNames(path.join(common, "worktrees"))) {
       const gitdir = path.join(common, "worktrees", name);
+      if (!own.has(gitdir)) {
+        denied.push(gitdir);
+        continue;
+      }
       denied.push(path.join(gitdir, "gitdir"), path.join(gitdir, "commondir"), path.join(gitdir, "config.worktree"));
       for (const module of await moduleDirs(path.join(gitdir, "modules"))) denied.push(...gitSettings(module));
     }
-    for (const module of await moduleDirs(path.join(common, "modules"))) denied.push(...gitSettings(module));
   }
   for (const checkout of checkouts) denied.push(checkout.marker);
   return denied;
