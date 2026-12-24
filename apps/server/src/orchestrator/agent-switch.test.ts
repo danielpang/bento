@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { briefAfterCommand } from "../routes/project-chat.js";
 import { keepsSession } from "./agent-switch.js";
 import { buildCoordinatorPrompt } from "./project-chat-prompt.js";
+import { REPLY_DIAGRAM_LINE } from "./prompt.js";
 
 test("a switch keeps the session on the same tool when that tool resumes onto another model", () => {
   const sonnet = { cli: "claude-code", model: "claude-sonnet-5" };
@@ -22,6 +23,7 @@ test("a coordinator knows a message opening with /agent-<name> already started i
   const base = { projectName: "P", repositories: [{ name: "app", mountPath: "/w/app" }], instructions: null, threadAgent: null, memory: null, summary: null, maxThreads: 10 };
   for (const toolsReachable of [true, false]) {
     assert.match(buildCoordinatorPrompt({ ...base, toolsReachable }), /opens with \/agent-<name>.*Bento starts it/);
+    assert.ok(buildCoordinatorPrompt({ ...base, toolsReachable }).includes(REPLY_DIAGRAM_LINE));
   }
   assert.equal(briefAfterCommand("/agent-product-manager  Look into churn\nthen report"), "Look into churn\nthen report");
   assert.equal(briefAfterCommand("/agent-pm"), "");

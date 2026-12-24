@@ -172,7 +172,7 @@ test("only a session still in the backlog is treated as one", () => {
   assert.equal(isSessionCard({ standalone: false, currentStageId: null }), false);
 });
 
-test("every agent that answers a person is told a mermaid block draws", () => {
+test("a stage and a session are told a mermaid block draws", () => {
   assert.ok(buildStagePrompt(feature, stage, [stage], []).includes(REPLY_DIAGRAM_LINE));
   assert.ok(buildSessionPrompt([], undefined, undefined, false, null, pullRequest).includes(REPLY_DIAGRAM_LINE));
 });
