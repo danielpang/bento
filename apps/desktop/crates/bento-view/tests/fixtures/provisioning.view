@@ -1,0 +1,38 @@
+A run gets its machine in three steps, and only the last one can fall back.
+
+<Diagram title="How a run gets its sandbox">
+  flowchart TD
+    Run --> Check[Check the project]
+    Check -->|no repositories| Stop[Run fails]
+    Check --> Pick[Pick the driver]
+    Pick --> Docker[Docker container]
+    Pick --> Local[Local process]
+</Diagram>
+
+<Steps>
+  <Step title="Check the project">
+    A project with no repositories fails the run before a machine is made.
+
+    <Code file="apps/server/src/orchestrator/sandbox-driver.ts" lines="41-48" lang="ts">
+      export function candidateDrivers(setting: string): Driver[] {
+        if (setting === "local-process") return [localProcess];
+        return [docker];
+      }
+    </Code>
+  </Step>
+  <Step title="Make the machine">
+    `provisionWorkspace` returns the driver that made it, so a later run keeps the same one.
+
+    <Callout tone="warning" title="One place provisions">
+      Do not add a second path. `Vec<Driver>` in the old loop is gone.
+    </Callout>
+  </Step>
+  <Step title="Start the agent">
+    The transcript says one short line per step.
+  </Step>
+</Steps>
+
+<Choices>
+  <Choice>Show the failure paths and who is blamed</Choice>
+  <Choice>What changes on the local process driver?</Choice>
+</Choices>

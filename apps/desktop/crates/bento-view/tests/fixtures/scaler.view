@@ -1,0 +1,13 @@
+<State runs={4} region="eu" detailed/>
+
+<Slider bind="runs" min={1} max={16} step={1} label="Agents at once"/>
+<Select bind="region" options="eu, us" label="Region"/>
+<Toggle bind="detailed" label="Show the working"/>
+
+With {runs} agents the swarm needs about {runs * 2} GB of memory.
+
+<Show when={detailed && runs > 8}>
+  <Callout tone="info">
+    Past eight agents the planner waits on the merge queue more than on workers.
+  </Callout>
+</Show>
