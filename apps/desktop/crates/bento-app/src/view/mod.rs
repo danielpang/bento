@@ -6,6 +6,7 @@
 mod act;
 mod actions;
 mod code;
+mod controls;
 mod data;
 mod draw;
 mod parts;
@@ -133,7 +134,7 @@ fn with_views(md: Markdown, text: &str, around: impl FnOnce() -> Around, draft: 
         let view = view.as_ref().as_ref().ok()?;
         let streaming = cx.streaming && cx.open;
         let at = block_place(message, cx.index, src);
-        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming };
+        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming, live: None };
         let drawn = draw::view(view, src, at, &ctx)?;
         Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(src, at, around.feature.clone(), &t, &k)) })
     })
@@ -145,7 +146,7 @@ pub fn large(src: &str, at: u64, feature: Option<&str>, s: &State, t: &Tokens, k
     let view = read(src, false);
     let view = view.as_ref().as_ref().ok()?;
     let around = Around::apart(std::iter::once(src), feature.map(str::to_owned), s);
-    draw::view(view, src, at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false })
+    draw::view(view, src, at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false, live: None })
 }
 
 const FENCE: &str = "view";

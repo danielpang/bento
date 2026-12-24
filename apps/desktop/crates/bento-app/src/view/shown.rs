@@ -1,5 +1,9 @@
 use std::collections::HashMap;
 
+use bento_view::expr::Val;
+use bento_view::state::Values;
+use rune::TextEdit;
+
 /// What a person opened or picked in the views of one window. Keyed by a part's place: its
 /// message, its block in the message, and its path in the block.
 #[derive(Clone, Default)]
@@ -9,6 +13,10 @@ pub struct Shown {
     sort: HashMap<u64, super::data::Sort>,
     /// The chart and point under the pointer.
     hover: Option<(u64, usize)>,
+    /// What a person set with a block's controls, by the block's place.
+    set: HashMap<u64, Vec<(String, Val)>>,
+    /// What a person typed over a table to narrow it.
+    filters: HashMap<u64, TextEdit>,
 }
 
 /// Past this the oldest choices are not worth the memory, and nothing says which are oldest.
@@ -63,6 +71,40 @@ impl Shown {
     }
 }
 
+impl Shown {
+    /// The values of the block at `block`: what it `declared`, with what a person set since.
+    pub fn values(&self, block: u64, mut declared: Values) -> Values {
+        for (name, value) in self.set.get(&block).into_iter().flatten() {
+            declared.set(name, value.clone());
+        }
+        declared
+    }
+
+    pub fn set_value(&mut self, block: u64, name: &str, value: Val) {
+        if self.set.len() >= KEPT && !self.set.contains_key(&block) {
+            self.set.clear();
+        }
+        let held = self.set.entry(block).or_default();
+        match held.iter().position(|(n, _)| n == name) {
+            Some(i) => held[i].1 = value,
+            // A view declares a bounded number of names, and only those reach here.
+            None if held.len() < bento_view::MAX_NODES => held.push((name.to_owned(), value)),
+            None => {}
+        }
+    }
+
+    pub fn filter(&self, at: u64) -> Option<&TextEdit> {
+        self.filters.get(&at)
+    }
+
+    pub fn filter_mut(&mut self, at: u64) -> &mut TextEdit {
+        if self.filters.len() >= KEPT && !self.filters.contains_key(&at) {
+            self.filters.clear();
+        }
+        self.filters.entry(at).or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +118,19 @@ mod tests {
         s.set_open(2, false);
         assert_eq!(s.tab(1), 2);
         assert!(!s.open(2, true));
+    }
+
+    #[test]
+    fn a_block_keeps_what_was_set_over_what_it_declared() {
+        let view = bento_view::parse("<State runs={10} cold={false} />").unwrap();
+        let declared = || bento_view::state::declared(&view);
+        let mut s = Shown::default();
+        assert_eq!(s.values(1, declared()).get("runs"), Some(&Val::Number(10.0)));
+        s.set_value(1, "runs", Val::Number(3.0));
+        s.set_value(1, "runs", Val::Number(4.0));
+        s.set_value(1, "stranger", Val::Number(9.0));
+        let values = s.values(1, declared());
+        assert_eq!((values.get("runs"), values.get("cold"), values.get("stranger")), (Some(&Val::Number(4.0)), Some(&Val::Flag(false)), None));
+        assert_eq!(s.values(2, declared()).get("runs"), Some(&Val::Number(10.0)));
     }
 }

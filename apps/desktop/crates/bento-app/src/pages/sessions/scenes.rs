@@ -285,6 +285,7 @@ pub const SCENES: &[Scene] = &[
     ("sessions/view-code", |s| session_answer(s, crate::view::fixtures::CODE_QUESTION, crate::view::fixtures::CODE_ANSWER)),
     ("sessions/view-data", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_ANSWER)),
     ("sessions/view-data-hard", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_HARD_ANSWER)),
+    ("sessions/view-state", |s| session_answer(s, crate::view::fixtures::STATE_QUESTION, crate::view::fixtures::STATE_ANSWER)),
     ("sessions/view-actions", |s| session_answer(s, crate::view::fixtures::ACT_QUESTION, crate::view::fixtures::ACT_ANSWER)),
     ("sessions/view-chosen", |s| {
         use crate::view::fixtures::{ACT_ANSWER, ACT_QUESTION};

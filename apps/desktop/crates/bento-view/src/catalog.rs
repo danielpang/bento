@@ -205,16 +205,10 @@ impl Tag {
     }
 
     /// Whether the app draws this tag as a part of its own yet. Until it does the tag's words
-    /// are shown plainly, agents are not taught it, and a check says so.
+    /// are shown plainly, agents are not taught it, and a check says so. Every tag is drawn
+    /// today; a new one starts out false here.
     pub fn has_part(self) -> bool {
-        !matches!(
-            self,
-            Tag::State
-                | Tag::Slider
-                | Tag::Toggle
-                | Tag::Select
-                | Tag::Show
-        )
+        true
     }
 
     pub fn spec(self) -> Spec {

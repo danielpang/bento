@@ -143,3 +143,29 @@ pnpm test -- --test-name-pattern "access"
 ```
 
 `Open` shows a file of the repository beside the conversation, at `line` if you give one. `Copy` shows text and copies it. Pressing a `Choice` sends its words to you as the person's next message, so end a reply with `Choices` only when you need a decision, with two to four short answers.
+
+## Things to change
+
+Use these when the answer depends on a number or a choice the person may want to try, such as a cost at different sizes. A plain answer does not need them.
+
+```view
+<State runs={40} cold={false} driver="Docker" />
+
+<Slider bind="runs" min={10} max={200} step={10} label="Runs a day" />
+<Select bind="driver" options="Docker, Local process" label="Driver" />
+<Toggle bind="cold" label="Pull the image first" />
+
+<Stat label="Waiting a day" value={round(runs * (cold ? 48 : 6.4) / 60, 1) + ' min'} />
+
+<Show when={driver == 'Docker' && cold}>
+  <Callout tone="warning">Pulling the image is most of the wait.</Callout>
+</Show>
+```
+
+`State` names each value and what it starts as: a number, `true` or `false`, or words in quotes. A `Slider` changes a number, a `Toggle` a `true` or `false`, a `Select` one of its `options`. Each names its value with `bind`.
+
+An attribute in braces is worked out from those values, again each time one changes: `value={runs * 6}`. It can use `+ - * / %`, comparisons, `&&`, `||`, `!`, `a ? b : c`, words in single quotes, and `round`, `floor`, `ceil`, `abs`, `min` and `max`. `round(x, 1)` keeps one decimal. `+` joins words to a number. Only attributes are worked out, never the text between tags, so put a number that changes in a `Stat`. `Show` draws what is inside it only while `when` is true.
+
+`<Table filter>` puts a field over the table that narrows it to the rows holding what is typed.
+
+On GitHub a view is shown as it starts, with no controls.

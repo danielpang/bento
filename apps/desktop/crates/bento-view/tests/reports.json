@@ -12,8 +12,8 @@
     "report": "This view draws, but not as written:\n- Line 2: A code fence inside a view ends the view early. Use <Code> for code.\n- Line 4: A code fence inside a view ends the view early. Use <Code> for code.\nFix these and check it again."
   },
   {
-    "view": "<Slider bind=\"n\" />",
-    "report": "This view draws, but not as written:\n- <Slider> is not drawn yet. Its words are shown without it.\nFix these and check it again."
+    "view": "<Stat label=\"Cost\" value={runs * 2} />",
+    "report": "This view draws, but not as written:\n- <Stat> value={runs * 2} reads `runs`, which no <State> declares. It is shown as written.\nFix these and check it again."
   },
   {
     "view": "<Chart>\n| A | Boot |\n| --- | --- |\n| x | 1.2 s |\n| y | 900 ms |\n</Chart>",
