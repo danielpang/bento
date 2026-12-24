@@ -3,6 +3,7 @@
 //! A view is text until `bento_view` has read it, and the reader knows a closed list of tags,
 //! so nothing an agent writes here runs.
 
+mod code;
 mod draw;
 mod parts;
 pub mod fixtures;

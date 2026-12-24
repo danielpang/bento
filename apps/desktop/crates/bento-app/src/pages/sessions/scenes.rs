@@ -162,10 +162,14 @@ fn session_diagram(s: &mut State) {
 
 /// A finished answer that holds a view.
 fn session_view(s: &mut State, answer: &str) {
+    session_answer(s, crate::view::fixtures::QUESTION, answer);
+}
+
+fn session_answer(s: &mut State, question: &str, answer: &str) {
     base(s);
     open(s, "succeeded", false);
     if let Some(b) = s.sessions.open.as_mut().and_then(|o| o.transcript.blocks.last_mut()) {
-        b.entries = vec![crate::model::Entry::User(crate::view::fixtures::QUESTION.into(), None), crate::model::Entry::Agent(answer.into(), None)];
+        b.entries = vec![crate::model::Entry::User(question.into(), None), crate::model::Entry::Agent(answer.into(), None)];
     }
 }
 
@@ -278,6 +282,7 @@ pub const SCENES: &[Scene] = &[
         views.pick_tab(place(ANSWER, 0, src, &[1]), 1);
         views.set_open(place(ANSWER, 0, src, &[4]), true);
     }),
+    ("sessions/view-code", |s| session_answer(s, crate::view::fixtures::CODE_QUESTION, crate::view::fixtures::CODE_ANSWER)),
     ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
     ("sessions/view-arriving", |s| {
         base(s);

@@ -53,6 +53,44 @@ pub const ANSWER: &str = r#"Every run gets its machine through `provisionWorkspa
 
 Ask if you want the reap rules next."#;
 
+pub const CODE_QUESTION: &str = "Where is a caller's reach decided, and what did the fix change?";
+
+pub const CODE_ANSWER: &str = r#"Every handler resolves its row through an access helper. The route that skipped it is fixed.
+
+```view
+<Steps>
+  <Step title="The helper decides">
+    A miss is a 404, so a probe cannot learn whether an id exists.
+
+    <Code file="apps/server/src/access.ts" lines="88-94">
+      export async function getAccessibleRun(ctx: Ctx, c: Context, id: string) {
+        const run = await ctx.db.query.agentRuns.findFirst({ where: eq(agentRuns.id, id) });
+        if (!run) return null;
+        return (await canAccessProject(ctx, c, run.projectId)) ? run : null;
+      }
+    </Code>
+  </Step>
+  <Step title="The route calls it">
+    <Diff file="apps/server/src/routes/runs.ts">
+      @@ -41,7 +41,7 @@ export const runs = new Hono()
+         .post("/:id/cancel", async (c) => {
+      -    const run = await db.query.agentRuns.findFirst({ where: eq(agentRuns.id, id) });
+      +    const run = await getAccessibleRun(ctx, c, c.req.param("id"));
+           if (!run) return c.json({ error: "not found" }, 404);
+    </Diff>
+  </Step>
+  <Step title="A test holds it">
+    <Tree title="What changed">
+      apps/server/src/
+        access.ts
+        routes/
+          runs.ts  # the fix
+          runs.test.ts  # a stranger's id is a 404
+    </Tree>
+  </Step>
+</Steps>
+```"#;
+
 /// [`ANSWER`] cut off partway, as a draft has it.
 pub fn arriving() -> &'static str {
     let cut = ANSWER.find("<Key label=\"Keys\">Provider").unwrap_or(ANSWER.len());
@@ -80,5 +118,7 @@ mod tests {
         assert!(view.notes.is_empty(), "{:?}", view.notes);
         assert!(!view.open);
         assert!(bento_view::parse(block(&refused())).is_err());
+        let code = bento_view::parse(block(CODE_ANSWER)).unwrap();
+        assert!(code.notes.is_empty(), "{:?}", code.notes);
     }
 }

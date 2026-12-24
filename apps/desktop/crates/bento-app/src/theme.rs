@@ -269,6 +269,18 @@ pub fn markdown(s: impl Into<String>) -> Markdown {
     Markdown::new(s).selectable(true).diagram_frame(|card, _| row().w_full().scroll_x().child(card)).diagram_frame_key("scroll")
 }
 
+/// `source` as a Markdown code block in `lang`. The fence outruns any backticks inside.
+pub fn fenced(lang: &str, source: &str) -> String {
+    let mut run = 0;
+    let mut longest = 0;
+    for c in source.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{lang}\n{}\n{fence}", source.trim_end())
+}
+
 /// What a person or an agent wrote in a transcript, selectable with the mouse. It leaves its
 /// own selection group off, so the transcript around it (`selection_group(true)`) is one
 /// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
