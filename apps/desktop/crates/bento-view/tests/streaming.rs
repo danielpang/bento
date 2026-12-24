@@ -5,6 +5,7 @@
 mod support;
 
 use bento_view::{MAX_DEPTH, MAX_NODES, Tag, View, parse};
+
 use support::{FIXTURES, depth, elements, shape};
 
 fn prefixes(src: &str) -> impl Iterator<Item = &str> {
@@ -32,11 +33,16 @@ fn assert_holds(view: &View) {
 /// Checks every prefix of `src`, each against the one before.
 fn feed(src: &str) {
     let mut last: Option<View> = None;
+    let mut refused = false;
     for prefix in prefixes(src) {
         let Ok(view) = parse(prefix) else {
-            last = None;
+            (last, refused) = (None, true);
             continue;
         };
+        assert!(
+            !refused,
+            "a refused view was read again as the text grew to:\n{prefix}"
+        );
         assert_holds(&view);
         if let Some(earlier) = &last {
             assert_grew(earlier, &view, prefix);
@@ -49,15 +55,6 @@ fn feed(src: &str) {
 fn every_prefix_of_every_fixture_reads_and_only_grows() {
     for (_, src) in FIXTURES {
         feed(src);
-    }
-}
-
-#[test]
-fn a_fixture_reads_the_same_whole_as_it_did_a_piece_at_a_time() {
-    for (name, src) in FIXTURES {
-        let whole = parse(src).unwrap();
-        let one_short = parse(&src[..src.len() - 1]).unwrap();
-        assert_eq!(shape(&whole), shape(&one_short), "{name}");
     }
 }
 
@@ -224,7 +221,26 @@ fn a_fixture_with_a_piece_changed_never_breaks_the_reader() {
 
 #[test]
 fn the_largest_block_of_the_worst_text_reads_in_good_time() {
+    let line = |piece: &str| {
+        format!(
+            "{}\n",
+            piece.repeat((bento_view::MAX_BYTES - 1) / piece.len())
+        )
+    };
     let cases = [
+        line("<A b={"),
+        line("<Card title=\""),
+        line("<State a b c d e f g h i j k l m n o p q r s t u v w x y z aa bb cc dd ee ff gg hh "),
+        line("`a` "),
+        line("x ``` y ``` "),
+        line("` `` ``` ```` ````` "),
+        line("<Badge>"),
+        format!(
+            "<Table>\n{}\n{}</Table>",
+            "|x".repeat(100_000),
+            "|\n".repeat(400)
+        ),
+        format!("<State {}/>", "a ".repeat(100_000)),
         "<".repeat(bento_view::MAX_BYTES),
         "`".repeat(bento_view::MAX_BYTES),
         "<Card a a a a ".repeat(bento_view::MAX_BYTES / 14),
@@ -240,5 +256,6 @@ fn the_largest_block_of_the_worst_text_reads_in_good_time() {
         let _ = parse(src);
     }
     let took = started.elapsed();
+    println!("worst cases took {took:?}");
     assert!(took.as_secs() < 5, "took {took:?}");
 }

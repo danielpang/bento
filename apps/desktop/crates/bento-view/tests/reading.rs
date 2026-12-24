@@ -378,14 +378,13 @@ fn raw_text_still_arriving_leaves_out_its_half_written_closing_tag() {
 }
 
 #[test]
-fn a_code_fence_or_span_hides_tags_and_an_unclosed_one_ends_by_itself() {
+fn a_code_fence_or_span_hides_its_tags() {
     let view = read("```tsx\n<Card>\n```\n<Badge>a</Badge>");
     assert_eq!(text(&view.nodes[0]), "```tsx\n<Card>\n```");
     assert!(matches!(&view.nodes[1], Node::Element(e) if e.tag == Tag::Badge));
 
-    let view = read("a `<Card> b\n<Badge>x</Badge>");
-    assert_eq!(text(&view.nodes[0]), "a `<Card> b");
-    assert!(matches!(&view.nodes[1], Node::Element(e) if e.tag == Tag::Badge));
+    let view = read("a `<Card> b");
+    assert_eq!(view.nodes, [Node::Text("a `<Card> b".into())]);
 
     let view = read("``a ` <Card>`` <Badge>x</Badge>");
     assert_eq!(text(&view.nodes[0]), "``a ` <Card>`` ");
@@ -432,11 +431,201 @@ fn every_problem_and_refusal_says_itself_without_a_dash() {
         ]
         .map(|r| r.to_string()),
     );
-    assert!(said.len() >= 11, "{said:?}");
+    assert!(said.len() >= 13, "{said:?}");
     for line in said {
         assert!(
             !line.contains('\u{2014}') && !line.contains('\u{2013}') && !line.contains(" - "),
             "{line}"
         );
     }
+}
+
+#[test]
+fn a_lone_backtick_hides_nothing_once_its_line_has_ended() {
+    let view = read(
+        "<Steps>\n<Step title=\"1\">The user` table</Step>\n<Step title=\"2\">Two</Step>\n</Steps>",
+    );
+    assert_eq!(only(&view).items(Tag::Step).count(), 2);
+    assert!(view.notes.is_empty());
+}
+
+#[test]
+fn a_fence_ends_at_its_backticks_and_may_open_right_after_a_tag() {
+    let view = read("<Card>\n```\ncode\n```</Card>\nafter");
+    assert_eq!(view.nodes.len(), 2);
+    assert_eq!(text(&view.nodes[1]), "after");
+
+    let view = read("<Card>```tsx\n<Badge>x</Badge>\n```</Card>\nafter\n<Badge>y</Badge>");
+    let Node::Element(card) = &view.nodes[0] else {
+        panic!()
+    };
+    assert_eq!(text(&card.children()[0]), "```tsx\n<Badge>x</Badge>\n```");
+    assert_eq!(view.nodes.len(), 3);
+}
+
+#[test]
+fn a_tag_after_a_word_is_a_tag_unless_it_reads_as_a_type() {
+    let view = read("状態<Badge tone=\"success\">完了</Badge>です");
+    assert_eq!(view.nodes.len(), 3);
+    let view = read("PR 12<Badge tone=\"info\">open</Badge>");
+    assert!(matches!(&view.nodes[1], Node::Element(e) if e.tag == Tag::Badge));
+    let view = read("an Option<Card> stays");
+    assert_eq!(view.nodes, [Node::Text("an Option<Card> stays".into())]);
+}
+
+#[test]
+fn a_placeholder_or_a_type_parameter_is_text() {
+    let src = "Set KEY=<TOKEN> and use <T as Trait>::Item over a type <T>.";
+    let view = read(src);
+    assert_eq!(view.nodes, [Node::Text(src.into())]);
+    assert!(view.notes.is_empty());
+}
+
+#[test]
+fn an_unknown_tag_around_a_block_leaves_no_indentation_behind() {
+    let view = read("Intro\n<Foo>\n    Body text\n</Foo>\nAfter");
+    let texts: Vec<_> = view.nodes.iter().map(text).collect();
+    assert_eq!(texts, ["Intro", "Body text", "After"]);
+}
+
+#[test]
+fn an_item_whose_closing_tag_was_forgotten_ends_at_the_next_one() {
+    let view = read(
+        "<Steps>\n<Step title=\"1\">One\n<Step title=\"2\">Two\n<Step title=\"3\">Three\n</Steps>",
+    );
+    let steps: Vec<_> = only(&view).items(Tag::Step).collect();
+    assert_eq!(steps.len(), 3);
+    assert_eq!(text(&steps[1].children()[0]), "Two");
+    assert_eq!(
+        problems(&view),
+        [
+            &Problem::NeverClosed(Tag::Step),
+            &Problem::NeverClosed(Tag::Step),
+            &Problem::NeverClosed(Tag::Step)
+        ]
+    );
+
+    let nested = read("<Tabs><Tab label=\"a\"><Tabs><Tab label=\"b\">In</Tab></Tabs></Tab></Tabs>");
+    assert!(nested.notes.is_empty());
+    assert_eq!(only(&nested).items(Tag::Tab).count(), 1);
+}
+
+#[test]
+fn a_label_whose_closing_tag_was_forgotten_ends_at_the_next_tag_or_blank_line() {
+    let view = read("<Choices>\n  <Choice>Yes\n  <Choice>No</Choice>\n</Choices>");
+    let labels: Vec<_> = only(&view)
+        .items(Tag::Choice)
+        .map(|c| c.raw().unwrap())
+        .collect();
+    assert_eq!(labels, ["Yes", "No"]);
+    assert_eq!(problems(&view), [&Problem::NeverClosed(Tag::Choice)]);
+
+    let view = read("Status <Badge>ready\n\nThe rest of the answer.");
+    assert_eq!(view.nodes.len(), 3);
+    assert_eq!(text(&view.nodes[2]), "The rest of the answer.");
+}
+
+#[test]
+fn a_label_is_one_line_of_visible_text() {
+    let view = read(
+        "<Choices><Choice>\n  Show the\n  failure paths\n</Choice><Choice>Yes\u{E0072}\u{200B}\u{202E}</Choice></Choices>",
+    );
+    let labels: Vec<_> = only(&view)
+        .items(Tag::Choice)
+        .map(|c| c.raw().unwrap())
+        .collect();
+    assert_eq!(labels, ["Show the failure paths", "Yes"]);
+    assert_eq!(problems(&view), [&Problem::LabelCleaned(Tag::Choice)]);
+
+    let long = read(&format!(
+        "<Choices><Choice>{}</Choice></Choices>",
+        "word ".repeat(200)
+    ));
+    assert!(
+        only(&long)
+            .items(Tag::Choice)
+            .next()
+            .unwrap()
+            .raw()
+            .unwrap()
+            .chars()
+            .count()
+            <= bento_view::MAX_LABEL_CHARS
+    );
+}
+
+#[test]
+fn raw_text_closes_at_a_closing_tag_with_a_space_in_it() {
+    let view = read("<Code>x</Code >\nafter");
+    assert_eq!(view.nodes.len(), 2);
+    assert!(!view.open);
+}
+
+#[test]
+fn raw_text_that_starts_on_its_tags_line_keeps_its_shape() {
+    assert_eq!(
+        only(&read("<Code>def f():\n    return 1</Code>")).raw(),
+        Some("def f():\n    return 1")
+    );
+    let view = read("<Card>\n  <Tree>src\n    a.rs\n    lib\n      b.rs</Tree>\n</Card>");
+    assert_eq!(
+        only(&view).items(Tag::Tree).next().unwrap().raw(),
+        Some("src\n  a.rs\n  lib\n    b.rs")
+    );
+    let view = read("<Card>- a\n  - b</Card>");
+    assert_eq!(text(&only(&view).children()[0]), "- a\n  - b");
+}
+
+#[test]
+fn values_written_the_way_jsx_writes_them_are_read() {
+    assert_eq!(
+        only(&read("<Slider bind={runs}/>")).text("bind"),
+        Some("runs")
+    );
+    assert_eq!(
+        only(&read("<Select bind=\"r\" options={[\"eu\", \"us\"]}/>")).text("options"),
+        Some("eu, us")
+    );
+    assert_eq!(
+        only(&read("<Details summary={`More`}></Details>")).text("summary"),
+        Some("More")
+    );
+    assert!(only(&read("<Details summary=\"x\" open={True}></Details>")).flag("open"));
+    assert!(only(&read("<Details summary=\"x\" open=\"True\"></Details>")).flag("open"));
+    assert_eq!(
+        only(&read("<Stat label=\"Cost\" value={12.50}/>")).text("value"),
+        Some("12.50")
+    );
+    assert_eq!(
+        only(&read("<Card title=\"say \\\"hi\\\"\">x</Card>")).text("title"),
+        Some("say \"hi\"")
+    );
+}
+
+#[test]
+fn state_reads_a_quoted_number_or_flag_as_what_it_says() {
+    let view = read("<State runs=\"4\" detailed=\"true\" zip=\"02134\" my-value=\"x\"/>");
+    let state = only(&view);
+    assert_eq!(state.number("runs"), Some(4.0));
+    assert!(state.flag("detailed"));
+    assert_eq!(state.text("zip"), Some("02134"));
+    assert_eq!(problems(&view), [&Problem::NotAName("my-value".into())]);
+}
+
+#[test]
+fn a_tag_that_stands_alone_may_be_closed_the_long_way() {
+    let view = read("<Stat label=\"Runs\" value=\"12\"></Stat><Image src=\"a.png\"></Image>");
+    assert_eq!(view.nodes.len(), 2);
+    assert!(view.notes.is_empty());
+}
+
+#[test]
+fn a_tag_that_holds_nothing_counts_toward_the_depth() {
+    let deep = "<Card>".repeat(bento_view::MAX_DEPTH);
+    assert_eq!(
+        parse(&format!("{deep}<Stat label=\"a\" value=\"1\"/>")),
+        Err(Refusal::TooDeep)
+    );
+    let under = "<Card>".repeat(bento_view::MAX_DEPTH - 1);
+    assert!(parse(&format!("{under}<Stat label=\"a\" value=\"1\"/>")).is_ok());
 }

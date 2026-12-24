@@ -45,6 +45,8 @@ pub enum Content {
     Flow,
     /// Text kept as written, up to the tag's own closing tag.
     Raw,
+    /// A short label: plain text a person reads on a control, and nothing they cannot see.
+    Label,
     /// A Markdown pipe table.
     Table,
     /// Nothing: the tag stands alone.
@@ -203,7 +205,7 @@ impl Tag {
     }
 
     pub fn spec(self) -> Spec {
-        use Content::{Empty, Flow, Raw};
+        use Content::{Empty, Flow, Label, Raw};
         use Kind::{Condition, Flag, Name, Number, OneOf, Text, Whole};
         /// A list of attributes that lives as long as the catalog.
         macro_rules! attrs {
@@ -258,7 +260,7 @@ impl Tag {
                     opt("tone", OneOf(TONES))
                 ],
             ),
-            Tag::Badge => spec(Raw, attrs![opt("tone", OneOf(TONES))]),
+            Tag::Badge => spec(Label, attrs![opt("tone", OneOf(TONES))]),
             Tag::Key => inside(Tag::Keys, Flow, attrs![req("label", Text)]),
             Tag::Option => inside(
                 Tag::Compare,
@@ -294,9 +296,9 @@ impl Tag {
             ),
             Tag::Show => spec(Flow, attrs![req("when", Condition)]),
             // No attribute holds what a choice sends: it sends the words on it.
-            Tag::Choice => inside(Tag::Choices, Raw, &[]),
+            Tag::Choice => inside(Tag::Choices, Label, &[]),
             Tag::Open => spec(
-                Raw,
+                Label,
                 attrs![req("file", Text), opt("line", Whole(1.0, 10_000_000.0))],
             ),
             Tag::Copy => spec(Raw, attrs![opt("label", Text)]),

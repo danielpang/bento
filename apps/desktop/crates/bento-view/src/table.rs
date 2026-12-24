@@ -23,9 +23,9 @@ impl Table {
     }
 }
 
-/// Reads the first table in `src`. Lines that are not rows of it are left out.
+/// Reads the first table in `src`: its rows run until a line that is not one.
 pub(crate) fn parse(src: &str) -> Result<Table, Refusal> {
-    let mut lines = src.lines().map(str::trim).filter(|l| l.contains('|'));
+    let mut lines = src.lines().map(str::trim).skip_while(|l| !l.contains('|'));
     let Some(header) = lines.next() else {
         return Ok(Table::default());
     };
@@ -36,12 +36,16 @@ pub(crate) fn parse(src: &str) -> Result<Table, Refusal> {
         align: vec![Align::Start; width],
         rows: Vec::new(),
     };
-    for (i, line) in lines.enumerate() {
+    for (i, line) in lines.take_while(|l| l.contains('|')).enumerate() {
         let mut row = cells(line);
         if i == 0 && is_rule(&row) {
             for (at, cell) in row.iter().take(width).enumerate() {
                 table.align[at] = alignment(cell);
             }
+            continue;
+        }
+        // A row with no cell yet is one still arriving.
+        if row.is_empty() {
             continue;
         }
         if table.rows.len() == crate::MAX_ROWS {
@@ -68,17 +72,24 @@ fn alignment(cell: &str) -> Align {
     }
 }
 
-/// Splits a row at its pipes. A pipe in a code span or after a backslash is part of its cell.
+/// Splits a row at its pipes, up to [`MAX_COLUMNS`](crate::MAX_COLUMNS) cells. A pipe in a
+/// code span or after a backslash is part of its cell.
 fn cells(line: &str) -> Vec<String> {
     let line = line.strip_prefix('|').unwrap_or(line);
+    let mut ticks_left = line.matches('`').count();
     let mut out = Vec::new();
     let mut cell = String::new();
     let mut in_code = false;
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
+        if out.len() == crate::MAX_COLUMNS {
+            return out;
+        }
         match ch {
             '`' => {
-                in_code = !in_code;
+                ticks_left -= 1;
+                // A backtick with none after it opens nothing.
+                in_code = !in_code && ticks_left > 0;
                 cell.push(ch);
             }
             '\\' if chars.peek() == Some(&'|') => {
@@ -130,6 +141,33 @@ mod tests {
     fn a_row_wider_than_the_header_is_cut_to_it() {
         let t = parse("| a |\n|---|\n| 1 | 2 | 3 |").unwrap();
         assert_eq!(t.rows, [vec!["1"]]);
+    }
+
+    #[test]
+    fn a_table_ends_at_the_first_line_that_is_not_a_row() {
+        let t = parse("Runs by driver:\n| a |\n|---|\n| 1 |\n\n| b |\n|---|\n| 2 |").unwrap();
+        assert_eq!(t.headers, ["a"]);
+        assert_eq!(t.rows, [vec!["1"]]);
+    }
+
+    #[test]
+    fn a_lone_backtick_does_not_hide_the_pipes_after_it() {
+        let t = parse("| a | b |\n|---|---|\n| it`s | 2 |").unwrap();
+        assert_eq!(t.rows, [vec!["it`s", "2"]]);
+    }
+
+    #[test]
+    fn a_row_still_arriving_is_not_an_empty_row() {
+        let t = parse("| a |\n|---|\n| 1 |\n|").unwrap();
+        assert_eq!(t.rows.len(), 1);
+    }
+
+    #[test]
+    fn a_table_keeps_no_more_columns_than_the_limit() {
+        let wide = "|x".repeat(100_000);
+        let t = parse(&format!("{wide}\n{}", "|\n".repeat(400))).unwrap();
+        assert_eq!(t.headers.len(), crate::MAX_COLUMNS);
+        assert!(t.rows.is_empty());
     }
 
     #[test]

@@ -135,6 +135,9 @@ pub enum Problem {
     },
     NothingToClose(Tag),
     NeverClosed(Tag),
+    /// A label held more than one short line of visible text.
+    LabelCleaned(Tag),
+    NotAName(String),
     /// The text ended in the middle of a tag.
     CutOff,
 }
@@ -171,6 +174,16 @@ impl fmt::Display for Problem {
             }
             Problem::NothingToClose(tag) => write!(f, "</{0}> closes no open <{0}>.", tag.name()),
             Problem::NeverClosed(tag) => write!(f, "<{0}> has no </{0}>.", tag.name()),
+            Problem::LabelCleaned(tag) => {
+                write!(
+                    f,
+                    "The label of <{}> was cut to one short line of visible text.",
+                    tag.name()
+                )
+            }
+            Problem::NotAName(name) => {
+                write!(f, "\"{name}\" cannot name a state value. It was left out.")
+            }
             Problem::CutOff => write!(f, "The text ends in the middle of a tag."),
         }
     }
