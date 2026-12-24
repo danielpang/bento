@@ -226,6 +226,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);
+    crate::skills::dialog(s, t, k, layer);
     new_project::dialog(s, t, k, layer);
     crate::media::lightbox(s, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an

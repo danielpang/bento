@@ -15,9 +15,10 @@ mod local;
 mod mcp;
 mod projects;
 mod providers;
+mod skills;
 mod theme_editor;
 
-use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
+use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret, SkillList};
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, SegmentedControl, Switch};
 
@@ -33,6 +34,7 @@ pub const TITLE: &str = "Settings";
 pub enum Section {
     #[default]
     Agents,
+    Skills,
     Projects,
     Github,
     Linear,
@@ -46,8 +48,9 @@ pub enum Section {
     Account,
 }
 
-const SECTIONS: [(Section, &str, &str); 12] = [
+const SECTIONS: [(Section, &str, &str); 13] = [
     (Section::Agents, "agents", "Agents"),
+    (Section::Skills, "skills", "Skills"),
     (Section::Projects, "projects", "Projects"),
     (Section::Github, "github", "GitHub"),
     (Section::Linear, "linear", "Linear"),
@@ -95,6 +98,8 @@ pub enum Pending {
     RemoveSecret(String),
     RemoveProfile(String),
     RemoveStage(String),
+    /// By name.
+    RemoveSkill(String),
     /// A custom theme, by id.
     RemoveTheme(String),
     Restart,
@@ -114,6 +119,7 @@ pub enum Reload {
     Profiles,
     Pipeline,
     Machine,
+    Skills,
 }
 
 #[derive(Default)]
@@ -142,6 +148,7 @@ pub struct PageState {
     /// Whether agents fall back to OpenCode Zen's free models, as the server last said.
     pub free_models: Option<bento_client::FreeModels>,
     pub agents: agents::Agents,
+    pub skills: Load<SkillList>,
     pub projects: projects::Projects,
     pub local: local::Local,
     pub browser: browser::Page,
@@ -156,6 +163,7 @@ pub enum Msg {
     Secrets(Result<Vec<SavedSecret>, String>),
     Profiles(Result<Vec<AgentProfile>, String>),
     Projects(Result<Vec<Project>, String>),
+    Skills(Result<SkillList, String>),
     Pipeline { project: String, result: Result<(Pipeline, Vec<Feature>), String> },
     Cards { project: String, result: Result<usize, String> },
     Health(Result<Health, String>),
@@ -195,6 +203,7 @@ pub fn apply(s: &mut State, m: Msg) {
             load_free_models(s);
         }
         Msg::Profiles(r) => s.settings.agents.profiles = r.into(),
+        Msg::Skills(r) => s.settings.skills = r.into(),
         Msg::Projects(r) => projects::listed(s, r),
         Msg::Pipeline { project, result } => {
             if s.settings.projects.open.as_deref() == Some(&project) {
@@ -229,6 +238,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     data::refetch_board(s);
                 }
                 Reload::Machine => connections::load_machine(s),
+                Reload::Skills => crate::skills::load(s),
             }
         }
         Msg::Renamed(result) => {
@@ -299,6 +309,7 @@ pub fn enter(s: &mut State) {
     s.settings.loaded_for = Some(base);
     s.settings.busy = false;
     agents::enter(s);
+    crate::skills::load(s);
     projects::enter(s);
     local::enter(s);
     browser::enter(s);
@@ -539,6 +550,7 @@ pub fn line(t: &Tokens) -> El {
 pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     let body = match s.settings.section {
         Section::Agents => agents::view(s, t, k, layer),
+        Section::Skills => skills::view(s, t, k),
         Section::Projects => projects::view(s, t, k, layer),
         Section::Github => github::view(s, t, k, layer),
         Section::Linear => linear::view(s, t, k, layer),
@@ -564,6 +576,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
 fn nav_icon(section: Section) -> &'static rune::Icon {
     match section {
         Section::Agents => &icons::AGENT,
+        Section::Skills => &icons::BOOK,
         Section::Projects => &icons::FOLDER,
         Section::Github => &icons::GIT,
         Section::Linear => &icons::TICKET,
@@ -621,6 +634,7 @@ fn confirm(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             Pending::RemoveSecret(id) => spawn(s, Reload::Secrets, Box::new(move |c| c.delete_secret(&id).map_err(data::err))),
             Pending::RemoveProfile(id) => spawn(s, Reload::Profiles, Box::new(move |c| c.delete_profile(&id).map(drop).map_err(data::err))),
             Pending::RemoveStage(id) => spawn(s, Reload::Pipeline, Box::new(move |c| c.delete_stage(&id).map_err(data::err))),
+            Pending::RemoveSkill(name) => spawn(s, Reload::Skills, Box::new(move |c| c.delete_skill(&name).map_err(data::err))),
             Pending::RemoveTheme(id) => theme_editor::remove(s, &id),
             Pending::Restart => local::check_and_restart(s),
         }

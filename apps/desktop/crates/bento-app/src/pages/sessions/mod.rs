@@ -679,6 +679,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     p.archived_count = Some(listed.archived_count);
                     if p.alone() && p.compose.is_none() {
                         p.compose = Some(Compose::new(None));
+                        crate::agent_command::load(s);
                     }
                 }
                 // A stale list beats an empty one; only a first load becomes an error.
