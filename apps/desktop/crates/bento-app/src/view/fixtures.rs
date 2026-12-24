@@ -137,6 +137,51 @@ flowchart LR
 <Image src="artifacts/boot-times.png" alt="The boot times as the benchmark printed them" />
 ```"#;
 
+/// Data that is awkward to draw: cards of uneven height, long cells, long bar names, small values.
+pub const DATA_HARD_ANSWER: &str = r#"Here is the fuller picture.
+
+```view
+<Compare>
+  <Option title="Keep both drivers">Nothing changes.</Option>
+  <Option title="Local process only" recommended>
+    Removes the Docker driver and everything that provisions for it. People who want isolation would need another way to get it, which is the main cost of this option and the reason it needs a decision.
+  </Option>
+  <Option title="Docker only">Slower to start.</Option>
+</Compare>
+
+<Table sortable>
+| Step | What it does | Time |
+| --- | --- | --- |
+| Provision | Checks the project first, then makes the machine and installs the CLI of the agent the run is about to spawn | 1.2 s |
+| Checkout | A worktree of the project's repository | 900 ms |
+| Spawn | `claude -p` reading its prompt from stdin | n/a |
+</Table>
+
+<Chart title="Cost per call" unit="$">
+| Package | Cost |
+| --- | --- |
+| apps/server/orchestrator | 0.0012 |
+| apps/server/routes | 0.0031 |
+| packages/sandbox/docker | 0.0008 |
+| packages/core/model-providers | 0.0042 |
+</Chart>
+
+<Chart kind="line" title="Runs and failures a day">
+| Day | Runs | Failures |
+| --- | --- | --- |
+| Mon | 1,200 | 12 |
+| Tue | 1,850 | n/a |
+| Wed | 2,400 | 31 |
+</Chart>
+
+<Chart title="Not a chart: mixed units">
+| Driver | Boot |
+| --- | --- |
+| Local | 900 ms |
+| Docker | 6.4 s |
+</Chart>
+```"#;
+
 /// [`ANSWER`] cut off partway, as a draft has it.
 pub fn arriving() -> &'static str {
     let cut = ANSWER.find("<Key label=\"Keys\">Provider").unwrap_or(ANSWER.len());
@@ -164,7 +209,7 @@ mod tests {
         assert!(view.notes.is_empty(), "{:?}", view.notes);
         assert!(!view.open);
         assert!(bento_view::parse(block(&refused())).is_err());
-        for answer in [CODE_ANSWER, DATA_ANSWER] {
+        for answer in [CODE_ANSWER, DATA_ANSWER, DATA_HARD_ANSWER] {
             let read = bento_view::parse(block(answer)).unwrap();
             assert!(read.notes.is_empty(), "{:?}", read.notes);
         }

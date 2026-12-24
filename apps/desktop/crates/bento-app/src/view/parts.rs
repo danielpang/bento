@@ -62,7 +62,7 @@ pub fn grid(columns: usize, cells: Vec<El>) -> El {
 /// Cells side by side at one width, which wrap once they would be narrower than `min_w`.
 fn wrapping(cells: Vec<El>, min_w: f32) -> El {
     cells.into_iter().enumerate().fold(row().w_full().gap(GAP).flex_wrap(), |r, (i, cell)| {
-        r.child(col().key(format!("cell-{i}")).w(min_w).min_w(min_w).grow(1.0).shrink().child(cell.grow(1.0)))
+        r.child(cell.key(format!("cell-{i}")).w(min_w).min_w(min_w).grow(1.0).shrink())
     })
 }
 

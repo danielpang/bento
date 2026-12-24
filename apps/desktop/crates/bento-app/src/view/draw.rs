@@ -114,13 +114,24 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
         Tag::Diagram if e.raw().is_some_and(|source| !source.trim().is_empty()) => data::diagram(said(e, "title").as_deref(), e.raw().unwrap_or_default(), e.open, t, c.k),
         Tag::Table if e.table().is_some_and(|table| !table.is_empty()) => {
             let all_at = hash(&(at, "all"));
-            let look = data::TableLook { sortable: e.flag("sortable"), sort: c.shown.sort(at), all: c.shown.open(all_at, false) };
+            let look = data::TableLook { sortable: e.flag("sortable"), sort: c.shown.sort(at), all: c.shown.open(all_at, false), unsettled: e.open };
             data::table(e.table().expect("checked above"), look, at, all_at, t, c.k)
         }
-        Tag::Chart => {
+        Tag::Chart if e.table().is_some_and(|table| !table.is_empty()) => {
+            let table = e.table().expect("checked above");
             let kind = if e.text("kind") == Some("line") { data::ChartKind::Line } else { data::ChartKind::Bar };
-            let drawn = e.table().filter(|_| !e.open).and_then(|table| data::chart(kind, said(e, "title").as_deref(), said(e, "unit").as_deref(), table, at, t, c.k));
-            drawn.unwrap_or_else(|| plain(e, at, c))
+            let (title, unit) = (said(e, "title"), said(e, "unit"));
+            let look = data::ChartLook { kind, title: title.as_deref(), unit: unit.as_deref(), hovered: c.shown.hover() };
+            // A table that does not chart, or is still arriving, is shown as the table it is.
+            data::chart(look, table, at, t, c.k).filter(|_| !e.open).unwrap_or_else(|| {
+                let all_at = hash(&(at, "all"));
+                let look = data::TableLook { sortable: false, sort: None, all: c.shown.open(all_at, false), unsettled: e.open };
+                let table = data::table(table, look, at, all_at, t, c.k);
+                match &title {
+                    Some(title) => rune::col().w_full().gap(8.0).child(parts::heading(title, t)).child(table),
+                    None => table,
+                }
+            })
         }
         Tag::Compare => {
             let options = e.items(Tag::Option).enumerate().map(|(i, option)| (said(option, "title").unwrap_or_else(|| format!("Option {}", i + 1)), option.flag("recommended"), flow(option.children(), hash(&(at, i)), c)));

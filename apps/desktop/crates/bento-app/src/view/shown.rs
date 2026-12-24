@@ -7,6 +7,8 @@ pub struct Shown {
     tabs: HashMap<u64, usize>,
     open: HashMap<u64, bool>,
     sort: HashMap<u64, super::data::Sort>,
+    /// The chart and point under the pointer.
+    hover: Option<(u64, usize)>,
 }
 
 /// Past this the oldest choices are not worth the memory, and nothing says which are oldest.
@@ -40,6 +42,14 @@ impl Shown {
 impl Shown {
     pub fn sort(&self, at: u64) -> Option<super::data::Sort> {
         self.sort.get(&at).copied()
+    }
+
+    pub fn hover(&self) -> Option<(u64, usize)> {
+        self.hover
+    }
+
+    pub fn set_hover(&mut self, hover: Option<(u64, usize)>) {
+        self.hover = hover;
     }
 
     pub fn sort_by(&mut self, at: u64, sort: Option<super::data::Sort>) {
