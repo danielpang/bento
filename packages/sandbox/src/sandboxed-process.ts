@@ -136,8 +136,11 @@ const TOOL_HOMES: readonly ToolHome[] = [
 /** npx runs what it finds in npm's cache, so agents keep one apart from the person's. */
 const NPM_CACHE = ".cache/bento-sandbox/npm";
 
-/** Variables that move an agent's home, so the folder they name must be writable too. */
-const HOME_VARIABLES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "BENTO_PI_HOME", "OPENCODE_CONFIG_DIR"];
+/**
+ * Variables that move an agent's home, so the folder they name must be
+ * writable too. Not OPENCODE_CONFIG_DIR: that folder holds only settings.
+ */
+const HOME_VARIABLES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "BENTO_PI_HOME"];
 
 /**
  * The local process driver inside the operating system's own sandbox
@@ -267,7 +270,6 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     if (errors.length > 0) {
       throw new Error(`The agent sandbox cannot start: ${errors.join("; ")}. Install what is missing, or choose another sandbox in Settings.`);
     }
-    ignoreNestedRepositories();
     // Every run passes its own policy; this one only has to deny by default.
     await runtime.initialize({
       filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
@@ -276,21 +278,6 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     });
     return runtime;
   }
-}
-
-/**
- * An agent can leave a repository inside its checkout, and git asking whether
- * that one is modified runs a program its config names. Bento's own git runs
- * outside the sandbox, so it does not look inside them.
- */
-function ignoreNestedRepositories(): void {
-  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0) || 0;
-  for (let i = 0; i < count; i += 1) {
-    if (process.env[`GIT_CONFIG_KEY_${i}`] === "diff.ignoreSubmodules") return;
-  }
-  process.env.GIT_CONFIG_COUNT = String(count + 1);
-  process.env[`GIT_CONFIG_KEY_${count}`] = "diff.ignoreSubmodules";
-  process.env[`GIT_CONFIG_VALUE_${count}`] = "dirty";
 }
 
 /** The settings an operator gives this driver, read the same way by the server and the runner. */

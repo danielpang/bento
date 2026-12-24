@@ -78,6 +78,26 @@ async function isDirectory(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * What a checkout has uncommitted, empty when nothing. Agents write these
+ * checkouts and this git runs outside their sandbox: looking for edits inside
+ * a nested repository runs programs that repository's config names, and only
+ * the flag stops it, because .gitmodules overrides the config. So a nested
+ * repository that is checked out counts as uncommitted without being read.
+ */
+export async function uncommittedChanges(checkout: string, ...args: string[]): Promise<string> {
+  const git = (...rest: string[]) => run("git", ["-C", checkout, ...rest], { maxBuffer: 32 * 1024 * 1024 });
+  const { stdout } = await git("status", "--porcelain=v1", "--ignore-submodules=dirty", ...args);
+  const { stdout: index } = await git("ls-files", "--stage", "-z");
+  const nested: string[] = [];
+  for (const entry of index.split("\0")) {
+    if (!entry.startsWith("160000 ")) continue;
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    if (await stat(path.join(checkout, name, ".git")).then(() => true, () => false)) nested.push(` ? ${name}`);
+  }
+  return [stdout.trim(), ...nested].filter(Boolean).join("\n");
+}
+
 export interface RepositorySpec {
   name: string;
   localPath: string;
@@ -345,8 +365,7 @@ export class WorktreeManager {
     // Unreachable from this process reads as absent. Removing the metadata
     // deletes no files.
     if (await isDirectory(stale)) {
-      const status = await run("git", ["-C", stale, "status", "--porcelain"]);
-      if (status.stdout.trim()) {
+      if (await uncommittedChanges(stale)) {
         throw new Error(
           `branch ${branch} is checked out at ${stale} with uncommitted changes. ` +
             `Commit or discard them, or remove that worktree, then run again.`,
