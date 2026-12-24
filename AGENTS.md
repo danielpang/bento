@@ -1331,7 +1331,9 @@ starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.r
 elsewhere `browsing.supported` is false, the globe is hidden and links open in
 the person's browser. A new link goes through `browser::open_link`, which follows the person's
 choice in Settings, Browser (`Host::links_outside`); a sign in
-or an extension page goes through `open_outside`. Cookies are imported by the
+or an extension page goes through `open_outside`. Rune's view swallows the
+responder commands WebKit offers around a key a page did not use, so a page sits in a
+`PageShell`, without which no ⌘ key (copy, paste) reaches the menus. Cookies are imported by the
 app when the person asks, and never through the server, so no agent can ask.
 
 ## Verify against something real before calling it done

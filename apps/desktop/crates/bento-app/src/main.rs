@@ -167,7 +167,7 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 fn window_view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
     // SAFETY: nothing has read from a desk yet in this view.
     unsafe { s.enter_for_view(state::window_id(cx.window_key())) };
-    screens::view(s, cx)
+    browser::link_menu(screens::view(s, cx))
 }
 
 /// Brings the window an input event is for to the front of the state, before any handler of
