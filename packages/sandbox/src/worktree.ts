@@ -307,15 +307,17 @@ export class WorktreeManager {
     const { stdout } = await run("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", "HEAD"]);
     const start = await startPointIn(worktreePath, startFromBranch);
 
+    // Quiet, because a checkout that lists local changes looks inside nested
+    // repositories, as uncommittedChanges explains.
     // -b only for a new branch. Resetting an existing one would move
     // somebody's work to the start point.
     if (await branchExists(worktreePath, branch)) {
-      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", branch]);
+      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", "--quiet", branch]);
       // Refused when the branch has commits or an edit in the way, and both stay as they are.
       if (start) await run("git", ["-C", worktreePath, "merge", "--ff-only", start]).catch(() => {});
       return;
     }
-    await run("git", ["-C", worktreePath, "checkout", "-b", branch, ...(start ? [start] : [])]);
+    await run("git", ["-C", worktreePath, "checkout", "--quiet", "-b", branch, ...(start ? [start] : [])]);
   }
 
   /**

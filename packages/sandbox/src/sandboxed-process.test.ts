@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { shellQuote } from "./shell.js";
-import { uncommittedChanges } from "./worktree.js";
+import { WorktreeManager, uncommittedChanges } from "./worktree.js";
 import { SandboxedProcessDriver, commonGitDirs, type SandboxPolicy, type SandboxRuntime } from "./sandboxed-process.js";
 
 async function worktree(): Promise<{ repo: string; dataDir: string; workspace: string; checkout: string }> {
@@ -153,8 +153,8 @@ test("on macOS a command reaches its own sockets and none outside", { skip: proc
   assert.equal(out, "EPERM open\n");
 });
 
-test("a repository planted in a checkout runs nothing when Bento asks for uncommitted changes", async () => {
-  const { checkout } = await worktree();
+test("a repository planted in a checkout runs nothing when Bento reads or moves the checkout", async () => {
+  const { repo, dataDir, checkout } = await worktree();
   const ran = path.join(path.dirname(checkout), "ran");
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.email=a@b.c", "-c", "user.name=t", ...args], { cwd, stdio: "pipe" });
@@ -167,6 +167,10 @@ test("a repository planted in a checkout runs nothing when Bento asks for uncomm
   git(checkout, "commit", "-q", "-m", "x");
   git(sub, "config", "core.fsmonitor", `touch '${ran}'; false`);
   assert.match(await uncommittedChanges(checkout), /sub/);
+  const manager = new WorktreeManager(dataDir);
+  const specs = [{ name: "repo", localPath: repo }];
+  await manager.ensureAll(specs, "card", "card-2", { branchChanged: true });
+  await manager.ensureAll(specs, "card", "card", { branchChanged: true });
   // Whether a bare `git status` runs the plant depends on the git version, so only the guarded read is asserted.
   await assert.rejects(realpath(ran));
 });
