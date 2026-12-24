@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { taskTrailer, type LandingPolicy } from "./branches.js";
-import type { RepositoryBundle } from "@bento/sandbox";
+import { checkoutGitEnv, type RepositoryBundle } from "@bento/sandbox";
 
 const exec = promisify(execFile);
 
@@ -55,7 +55,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await exec("git", ["-C", cwd, ...args], {
     maxBuffer: 32 * 1024 * 1024,
     env: {
-      ...process.env,
+      ...(await checkoutGitEnv(cwd)),
       // A landing makes commits, and git needs an identity. The worker's
       // authorship is preserved by the rebase.
       GIT_AUTHOR_NAME: "Bento",

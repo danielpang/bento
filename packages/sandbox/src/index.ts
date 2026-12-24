@@ -5,10 +5,10 @@ export { SandboxedProcessDriver, commonGitDirs, sandboxedProcessSettings, type S
 export {
   WorktreeManager,
   repositoryPathIn,
-  uncommittedChanges,
   type RepositorySpec,
   type PreparedRepository,
 } from "./worktree.js";
+export { checkoutGitEnv, uncommittedChanges } from "./checkout-git.js";
 export { createDockerClient, resolveDockerSocket } from "./docker-client.js";
 export {
   AGENT_BINARIES,

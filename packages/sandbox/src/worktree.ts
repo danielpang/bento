@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { checkoutGitEnv, uncommittedChanges } from "./checkout-git.js";
 
 const run = promisify(execFile);
 
@@ -76,26 +77,6 @@ async function isDirectory(p: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/**
- * What a checkout has uncommitted, empty when nothing. Agents write these
- * checkouts and this git runs outside their sandbox: looking for edits inside
- * a nested repository runs programs that repository's config names, and only
- * the flag stops it, because .gitmodules overrides the config. So a nested
- * repository that is checked out counts as uncommitted without being read.
- */
-export async function uncommittedChanges(checkout: string, ...args: string[]): Promise<string> {
-  const git = (...rest: string[]) => run("git", ["-C", checkout, ...rest], { maxBuffer: 32 * 1024 * 1024 });
-  const { stdout } = await git("status", "--porcelain=v1", "--ignore-submodules=dirty", ...args);
-  const { stdout: index } = await git("ls-files", "--stage", "-z");
-  const nested: string[] = [];
-  for (const entry of index.split("\0")) {
-    if (!entry.startsWith("160000 ")) continue;
-    const name = entry.slice(entry.indexOf("\t") + 1);
-    if (await stat(path.join(checkout, name, ".git")).then(() => true, () => false)) nested.push(` ? ${name}`);
-  }
-  return [stdout.trim(), ...nested].filter(Boolean).join("\n");
 }
 
 export interface RepositorySpec {
@@ -307,17 +288,16 @@ export class WorktreeManager {
     const { stdout } = await run("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", "HEAD"]);
     const start = await startPointIn(worktreePath, startFromBranch);
 
-    // Quiet, because a checkout that lists local changes looks inside nested
-    // repositories, as uncommittedChanges explains.
+    const env = await checkoutGitEnv(worktreePath);
     // -b only for a new branch. Resetting an existing one would move
     // somebody's work to the start point.
     if (await branchExists(worktreePath, branch)) {
-      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", "--quiet", branch]);
+      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", "--quiet", branch], { env });
       // Refused when the branch has commits or an edit in the way, and both stay as they are.
-      if (start) await run("git", ["-C", worktreePath, "merge", "--ff-only", start]).catch(() => {});
+      if (start) await run("git", ["-C", worktreePath, "merge", "--ff-only", start], { env }).catch(() => {});
       return;
     }
-    await run("git", ["-C", worktreePath, "checkout", "--quiet", "-b", branch, ...(start ? [start] : [])]);
+    await run("git", ["-C", worktreePath, "checkout", "--quiet", "-b", branch, ...(start ? [start] : [])], { env });
   }
 
   /**
@@ -327,8 +307,10 @@ export class WorktreeManager {
    * reads an unmounted volume as missing.
    */
   private async add(repoPath: string, args: string[]): Promise<void> {
+    // The branch may be an agent's, and git runs its hooks in the new checkout.
+    const env = await checkoutGitEnv(repoPath);
     try {
-      await run("git", ["-C", repoPath, "worktree", "add", ...args]);
+      await run("git", ["-C", repoPath, "worktree", "add", ...args], { env });
     } catch (err) {
       if (!isStaleRegistration(err)) throw err;
       const { stdout } = await run("git", ["-C", repoPath, "worktree", "list", "--porcelain"]);
@@ -339,7 +321,7 @@ export class WorktreeManager {
         }
       }
       await run("git", ["-C", repoPath, "worktree", "prune", "--expire=now"]);
-      await run("git", ["-C", repoPath, "worktree", "add", ...args]);
+      await run("git", ["-C", repoPath, "worktree", "add", ...args], { env });
     }
   }
 

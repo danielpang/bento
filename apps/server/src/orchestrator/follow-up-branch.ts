@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { and, asc, eq } from "drizzle-orm";
 import { featurePullRequests, features, type Db } from "@bento/db";
-import { collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
+import { checkoutGitEnv, collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { cardBranch, mergedSentence } from "./branch-rotation.js";
 
@@ -19,7 +19,7 @@ const CHECK_TIMEOUT_MS = 30_000;
 const HAS_WORK = [
   `git rev-parse --git-dir >/dev/null 2>&1 || exit 1`,
   `[ "$(git symbolic-ref --short -q HEAD)" != "$2" ] || exit 1`,
-  `[ -z "$(git status --porcelain --untracked-files=no)" ] || exit 0`,
+  `[ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ] || exit 0`,
   `base="origin/$1"`,
   `git rev-parse --verify --quiet "$base^{commit}" >/dev/null || base="$1"`,
   `[ "$(git rev-list --count "$base..HEAD")" -gt 0 ]`,
@@ -77,7 +77,8 @@ async function anyHasWork(ctx: AppContext, workspace: Workspace, mergedBranch: s
       const argv = ["-c", HAS_WORK, "sh", repo.defaultBranch, mergedBranch];
       try {
         if (workspace.driver.workspace === "host") {
-          await run("sh", argv, { cwd: ctx.worktrees.worktreePath(workspace.featureId, repo.name), timeout: CHECK_TIMEOUT_MS });
+          const cwd = ctx.worktrees.worktreePath(workspace.featureId, repo.name);
+          await run("sh", argv, { cwd, env: await checkoutGitEnv(cwd), timeout: CHECK_TIMEOUT_MS });
           return true;
         }
         if (!workspace.handle) return false;

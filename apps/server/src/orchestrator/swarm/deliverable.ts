@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { agentRuns, runArtifacts, swarmTasks, swarms, type Db } from "@bento/db";
 import { writeFileCommand } from "@bento/agents";
-import { collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
+import { checkoutGitEnv, collectExec, repositoryPathIn, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 
 const exec = promisify(execFile);
 
@@ -400,7 +400,7 @@ async function checkedSandbox(
 /** Commits the assembled document as Bento. False when nothing changed. */
 async function commitDocument(worktreePath: string, relative: string, title: string): Promise<boolean> {
   const env = {
-    ...process.env,
+    ...(await checkoutGitEnv(worktreePath)),
     GIT_AUTHOR_NAME: "Bento",
     GIT_AUTHOR_EMAIL: "bento@localhost",
     GIT_COMMITTER_NAME: "Bento",

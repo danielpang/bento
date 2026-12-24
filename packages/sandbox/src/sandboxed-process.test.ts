@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { shellQuote } from "./shell.js";
-import { WorktreeManager, uncommittedChanges } from "./worktree.js";
+import { uncommittedChanges } from "./checkout-git.js";
+import { WorktreeManager } from "./worktree.js";
 import { SandboxedProcessDriver, commonGitDirs, type SandboxPolicy, type SandboxRuntime } from "./sandboxed-process.js";
 
 async function worktree(): Promise<{ repo: string; dataDir: string; workspace: string; checkout: string }> {
@@ -182,4 +183,35 @@ test("opencode's moved settings folder is not writable", async () => {
   const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home: "/home/someone" });
   const policy = await driver.policyFor(workspace, workspace, { OPENCODE_CONFIG_DIR: "/home/someone/oc" });
   assert.ok(!policy.filesystem.allowWrite.includes("/home/someone/oc"));
+});
+
+test("hooks kept inside a checkout do not run when Bento uses git there, and hooks elsewhere do", async () => {
+  const { repo, dataDir, checkout } = await worktree();
+  const ran = path.join(path.dirname(repo), "ran");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.email=a@b.c", "-c", "user.name=t", ...args], { cwd: checkout, stdio: "pipe" });
+  const hooks = async (folder: string) => {
+    await mkdir(folder, { recursive: true });
+    for (const name of ["post-checkout", "post-merge", "post-index-change", "reference-transaction"]) {
+      await writeFile(path.join(folder, name), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+    }
+  };
+  await hooks(path.join(checkout, ".husky"));
+  git("add", ".husky");
+  git("commit", "-q", "-m", "hooks");
+  git("config", "core.hooksPath", ".husky");
+  const manager = new WorktreeManager(dataDir);
+  const specs = [{ name: "repo", localPath: repo }];
+  const move = async (key: string, branch: string) => {
+    await manager.ensureAll(specs, key, branch, { branchChanged: true });
+    await uncommittedChanges(path.join(manager.workspacePath(key), "repo"));
+  };
+  await move("card", "card-2");
+  await move("other", "card");
+  await assert.rejects(realpath(ran));
+
+  await hooks(path.join(path.dirname(repo), "hooks"));
+  git("config", "core.hooksPath", path.join(path.dirname(repo), "hooks"));
+  await move("card", "card-3");
+  await realpath(ran);
 });
