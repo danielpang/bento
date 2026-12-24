@@ -63,6 +63,7 @@ import {
   type FeaturePullRequestTarget,
 } from "../feature-prs.js";
 import { collectFeatureChanges } from "../feature-changes.js";
+import { readCardFile } from "../card-file.js";
 
 const createFeature = z.object({
   projectId: z.string().uuid(),
@@ -782,6 +783,18 @@ export function featureRoutes(ctx: AppContext) {
       if (!feature) return c.json({ error: "not found" }, 404);
       const repos = await collectFeatureChanges(ctx, feature.projectId, feature.branchName);
       return c.json({ branch: feature.branchName, repositories: repos });
+    })
+    /**
+     * One text file of the card's work, by the path an agent wrote for it
+     * (a view's Open). Answers JSON, so nothing an agent wrote is served as
+     * a page.
+     */
+    .get("/:id/file", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      const file = await readCardFile(ctx, feature, c.req.query("path") ?? "");
+      if (!file) return c.json({ error: "not found" }, 404);
+      return c.json(file);
     })
     /** Artifact metadata, newest first. Bodies: /api/artifacts/:id/content. */
     .get("/:id/artifacts", async (c) => {

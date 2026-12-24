@@ -9,6 +9,10 @@ pub struct Shown {
     sort: HashMap<u64, super::data::Sort>,
     /// The chart and point under the pointer.
     hover: Option<(u64, usize)>,
+    /// The choice pressed in each set of choices.
+    picked: HashMap<u64, usize>,
+    /// The set whose choice is on its way to the server.
+    sending: Option<u64>,
 }
 
 /// Past this the oldest choices are not worth the memory, and nothing says which are oldest.
@@ -24,6 +28,28 @@ impl Shown {
             self.tabs.clear();
         }
         self.tabs.insert(at, tab);
+    }
+
+    pub fn picked(&self, at: u64) -> Option<usize> {
+        self.picked.get(&at).copied()
+    }
+
+    /// Notes the message being sent: the choice it came from, or none.
+    pub fn sending(&mut self, pick: Option<(u64, usize)>) {
+        self.sending = pick.map(|(at, _)| at);
+        if let Some((at, choice)) = pick {
+            if self.picked.len() >= KEPT {
+                self.picked.clear();
+            }
+            self.picked.insert(at, choice);
+        }
+    }
+
+    /// Gives back the choice whose message was refused, so it can be pressed again.
+    pub fn unpick(&mut self) {
+        if let Some(at) = self.sending.take() {
+            self.picked.remove(&at);
+        }
     }
 
     /// Whether the part at `at` is open, `default` until someone pressed it.

@@ -18,6 +18,7 @@ mod media;
 mod metal;
 mod model;
 mod pages;
+mod reader;
 mod screens;
 mod shell_env;
 mod shortcuts;

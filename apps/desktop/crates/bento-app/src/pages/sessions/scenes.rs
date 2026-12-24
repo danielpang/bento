@@ -285,6 +285,29 @@ pub const SCENES: &[Scene] = &[
     ("sessions/view-code", |s| session_answer(s, crate::view::fixtures::CODE_QUESTION, crate::view::fixtures::CODE_ANSWER)),
     ("sessions/view-data", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_ANSWER)),
     ("sessions/view-data-hard", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_HARD_ANSWER)),
+    ("sessions/view-actions", |s| session_answer(s, crate::view::fixtures::ACT_QUESTION, crate::view::fixtures::ACT_ANSWER)),
+    ("sessions/view-chosen", |s| {
+        use crate::view::fixtures::{ACT_ANSWER, ACT_QUESTION, block};
+        session_answer(s, ACT_QUESTION, ACT_ANSWER);
+        std::rc::Rc::make_mut(&mut s.views).sending(Some((crate::view::place(ACT_ANSWER, 0, block(ACT_ANSWER), &[2]), 1)));
+        if let Some(tr) = s.sessions.open.as_mut().map(|o| &mut o.transcript) {
+            tr.sent.push("Make it a setting".into());
+        }
+    }),
+    ("sessions/view-file", |s| {
+        session_answer(s, crate::view::fixtures::ACT_QUESTION, crate::view::fixtures::ACT_ANSWER);
+        crate::reader::fixtures::file(s);
+    }),
+    ("sessions/view-file-missing", |s| {
+        session_answer(s, crate::view::fixtures::ACT_QUESTION, crate::view::fixtures::ACT_ANSWER);
+        crate::reader::fixtures::missing(s);
+    }),
+    ("sessions/view-large", |s| {
+        use crate::view::fixtures::{DATA_ANSWER, DATA_QUESTION, block};
+        session_answer(s, DATA_QUESTION, DATA_ANSWER);
+        let view = crate::reader::LargeView { src: block(DATA_ANSWER).into(), at: crate::view::place(DATA_ANSWER, 0, block(DATA_ANSWER), &[]), home: crate::view::Home::Session };
+        crate::reader::open_view(s, view);
+    }),
     ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
     ("sessions/view-arriving", |s| {
         base(s);

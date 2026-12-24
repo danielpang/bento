@@ -28,7 +28,10 @@ pub enum Msg {
     RunStream { run: String, update: RunUpdate },
     Acted { feature: String, result: Result<(), String> },
     Sent { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
+    /// A message a part of a view sent (`view::answer`), which the composer never held.
+    Answered { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     Sessions(sessions::Msg),
+    Reader(crate::reader::Msg),
     Project(crate::pages::project::Msg),
     Artifacts(artifacts::Msg),
     Swarms(swarms::Msg),
@@ -80,6 +83,12 @@ impl From<crate::media::Msg> for Msg {
 impl From<crate::backdrop::Msg> for Msg {
     fn from(m: crate::backdrop::Msg) -> Msg {
         Msg::Backdrop(m)
+    }
+}
+
+impl From<crate::reader::Msg> for Msg {
+    fn from(m: crate::reader::Msg) -> Msg {
+        Msg::Reader(m)
     }
 }
 
@@ -518,6 +527,21 @@ pub fn send_message(s: &mut State) {
     });
 }
 
+/// Sends `words` to the open card as the person's message, leaving the composer as it is.
+/// False when nothing was sent.
+pub fn answer(s: &mut State, words: String) -> bool {
+    let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return false };
+    if s.transcript.sending {
+        return false;
+    }
+    s.transcript.sending = true;
+    s.conn.bus.spawn(move || {
+        let result = c.message_feature(&feature, &words, &[], None).map_err(err);
+        Msg::Answered { feature, text: words, result }
+    });
+    true
+}
+
 /// A folder can back several projects, each with its own coordinator, so a second one from the
 /// same folder is told apart by a number.
 pub fn unique_project_name<'a>(folder: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
@@ -715,6 +739,24 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
                 Err(e) => s.toast(e),
             }
         }
+        Msg::Answered { feature, .. } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {}
+        Msg::Answered { text, result, .. } => {
+            s.transcript.sending = false;
+            match result {
+                Ok(sent) => {
+                    s.transcript.follow_after_send = true;
+                    if sent.live != Some(true) {
+                        s.transcript.sent.push(text);
+                    }
+                    load_detail(s);
+                    refetch_board(s);
+                }
+                Err(e) => {
+                    crate::view::refused(s);
+                    s.toast(e);
+                }
+            }
+        }
         Msg::Acted { feature, result } => {
             s.busy = false;
             match result {
@@ -735,6 +777,7 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
+        Msg::Reader(m) => crate::reader::apply(s, m),
         Msg::UsageSummary { until, result } => crate::telemetry::summarized(until, result),
         Msg::Browser(m) => crate::browser::apply(s, m),
         Msg::BrowserUse(m) => crate::browser_use::apply(s, m),
@@ -812,10 +855,44 @@ mod tests {
     fn sent(s: &mut State) -> Msg {
         loop {
             match s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the send came back").1 {
-                m @ Msg::Sent { .. } => return m,
+                m @ (Msg::Sent { .. } | Msg::Answered { .. }) => return m,
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn a_choice_is_sent_as_the_persons_message_and_leaves_what_they_were_typing() {
+        use crate::view::{Home, answer};
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(200, r#"{"queued":true}"#)).unwrap());
+        on_card(&mut s);
+        s.composer = rune::TextEdit::new("half a thought");
+        answer(&mut s, Home::Card, "Make it a setting".into(), Some((7, 1)));
+        assert_eq!(s.views.picked(7), Some(1));
+        answer(&mut s, Home::Card, "Keep it a constant".into(), Some((7, 0)));
+        assert_eq!(s.views.picked(7), Some(1), "a second press while the first is on its way does nothing");
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert_eq!(s.transcript.waiting(), ["Make it a setting"]);
+        assert_eq!(s.composer.text, "half a thought");
+        assert_eq!(s.views.picked(7), Some(1));
+    }
+
+    #[test]
+    fn a_choice_the_server_refused_can_be_pressed_again() {
+        use crate::view::{Home, answer};
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(409, r#"{"error":"This card is archived."}"#)).unwrap());
+        on_card(&mut s);
+        answer(&mut s, Home::Card, "Make it a setting".into(), Some((7, 1)));
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert_eq!(s.views.picked(7), None);
+        assert!(s.transcript.waiting().is_empty());
+        assert!(!s.transcript.sending);
+        answer(&mut s, Home::Elsewhere, "Make it a setting".into(), Some((7, 1)));
+        assert_eq!(s.views.picked(7), None, "nobody answers from a swarm's drawer");
     }
 
     #[test]

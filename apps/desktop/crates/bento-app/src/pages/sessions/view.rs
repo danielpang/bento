@@ -1,3 +1,4 @@
+use crate::view::Home;
 use bento_client::{FeatureStatus, ProjectSession, RunStatus};
 use rune::{Cx, El, Key, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
@@ -49,7 +50,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
     }
     let alone = p.alone();
     // The browser is the third panel, so the conversation beside it takes the list's room.
-    let narrow = s.narrow() || s.browser.is_open();
+    let narrow = s.narrow() || s.covered();
     let pane = match (&p.compose, &p.open) {
         (Some(c), _) => Some(composer(s, c, alone && p.archive.is_none(), "What should the agent do?", t, k, layer)),
         (None, Some(o)) => Some(session(s, o, t, k, layer)),
@@ -462,12 +463,12 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     let mut c = col().key("session-transcript").w_full().max_w(READING_W).gap(18.0).px(24.0).py(20.0).selection_group(true);
     let mut days = Days::new(tr.blocks.iter().chain(&tr.live).map(|b| &b.entries[..]));
     for (i, b) in tr.blocks.iter().enumerate() {
-        c = c.child(block(b, i, &o.feature, &mut days, s, t, k));
+        c = c.child(block(b, i, &o.feature, Home::Session, &mut days, s, t, k));
     }
     if let Some(live) = &tr.live {
-        let mut b = block(live, tr.blocks.len(), &o.feature, &mut days, s, t, k).key("block-live");
+        let mut b = block(live, tr.blocks.len(), &o.feature, Home::Session, &mut days, s, t, k).key("block-live");
         if !tr.draft.is_empty() {
-            b = b.child(crate::view::draft(&tr.draft, s, t, k));
+            b = b.child(crate::view::draft(&tr.draft, Home::Session, s, t, k));
         }
         c = c.child(b);
     }

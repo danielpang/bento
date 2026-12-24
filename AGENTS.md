@@ -1422,6 +1422,19 @@ it finishes. A new part that keeps state takes its place from `draw`,
 never from a key of its own. Markdown artifacts and thread reports do
 not draw views yet.
 
+A part that does something says where it is drawn. `view::prose` takes
+the conversation's `Home` (the open session, the side pane's card, or
+`Elsewhere` for a swarm's drawer), and a press resolves the card from
+it then, so a view in a drawer nobody answers from has nothing to
+press. A `Choice` sends its words as the person's own message through
+`view::answer`, which leaves the composer and its attachments alone and
+gives the choice back if the server refuses. `Open` shows a file in the
+reader (`reader.rs`), which takes the side pane's place before the
+browser does (`Desk::covered`) and reads through
+`GET /api/features/:id/file`: text only, inside the card's own
+repositories, a link out of them not followed, answered as JSON. Do not
+read a path an agent wrote from the app's own disk.
+
 Agents learn views from the server, and the app's reader is the only
 judge of one. A run on a card gets one paragraph (`replyShapeLine` in
 `apps/server/src/views/teach.ts`) and the reference, `docs/views.md`,

@@ -2,7 +2,7 @@ import { pinPersonalCredentials } from "./agent-accounts/credentials.js";
 import { after, before, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -430,6 +430,27 @@ test("a card's committed changes and artifacts can be read back", async () => {
   assert.match(repo.diff, /export const sites/, "the diff carries the change itself");
   assert.equal(repo.artifacts[0]?.path, "docs/bento/product-investigation.md");
   assert.match(repo.artifacts[0]?.content ?? "", /Ship it/, "the write-up is readable in full");
+
+  // A view's Open reads one file, by whichever path the agent wrote for it.
+  const file = (asked: string) => app.request(`/api/features/${feature.id}/file?path=${encodeURIComponent(asked)}`);
+  for (const asked of ["sites.ts", `${repo.name}/sites.ts`, `/workspace/${repo.name}/sites.ts`, "./sites.ts"]) {
+    const read = await json<{ repository: string; path: string; text: string; hostPath: string | null }>(await file(asked));
+    assert.deepEqual(read, { repository: repo.name, path: "sites.ts", text: "export const sites = [];\n", hostPath: null }, asked);
+  }
+  // The checkout wins over the branch while there is one, and a link out of it is not followed.
+  const checkout = ctx.worktrees.worktreePath(feature.id, repo.name);
+  await mkdir(checkout, { recursive: true });
+  await writeFile(path.join(checkout, "sites.ts"), "uncommitted\n");
+  await symlink("/etc/hostname", path.join(checkout, "outside.txt"));
+  await writeFile(path.join(checkout, "blob.bin"), Buffer.from([1, 0, 2]));
+  const inCheckout = await json<{ text: string; hostPath: string }>(await file("sites.ts"));
+  assert.equal(inCheckout.text, "uncommitted\n");
+  assert.equal(await readFile(inCheckout.hostPath, "utf8"), "uncommitted\n");
+  for (const asked of ["outside.txt", "blob.bin", "../sites.ts", "/etc/hostname", "docs", "missing.ts", ""]) {
+    assert.equal((await file(asked)).status, 404, asked);
+  }
+  assert.equal((await app.request("/api/features/00000000-0000-4000-8000-000000000000/file?path=sites.ts")).status, 404);
+  await rm(checkout, { recursive: true, force: true });
 });
 
 /** The diff base is the fork point, not the default branch's merge-base. */

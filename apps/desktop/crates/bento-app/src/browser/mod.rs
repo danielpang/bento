@@ -239,7 +239,9 @@ impl Browser {
 }
 
 pub fn toggle(s: &mut State) {
-    let open = !s.browser.is_open();
+    // The reader has the pane's place first, so the globe shows the browser from under it.
+    let open = !s.browser.is_open() || s.reader.is_open();
+    s.reader.close();
     s.browser.set_open(open);
     if open {
         import::offer(s);
@@ -248,8 +250,9 @@ pub fn toggle(s: &mut State) {
 
 /// Shows the side pane the browser covers. True when it was covered.
 pub fn uncover(s: &mut State) -> bool {
-    let covered = s.browser.is_open();
+    let covered = s.covered();
     s.browser.pane.set_open(false);
+    s.reader.close();
     covered
 }
 
@@ -257,6 +260,7 @@ pub fn uncover(s: &mut State) -> bool {
 pub fn open_link(s: &mut State, tx: &mut Tx, url: &str) {
     let url = if url.starts_with("www.") { format!("https://{url}") } else { url.to_owned() };
     if s.browsing.supported && is_web(&url) {
+        s.reader.close();
         s.browser.open(&url);
         import::offer(s);
     } else {

@@ -1,6 +1,7 @@
 //! The drawer's conversation: every run with its tool calls, earlier lines on
 //! request, and a way back to the newest line.
 
+use crate::view::Home;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::{IconButtonVariant, Kit};
 
@@ -145,7 +146,7 @@ fn entries(out: El, items: &[Entry], prefix: &str, running: bool, thread: bool, 
             Entry::ThreadTodos(items) if thread => out.child(checklist(items, format!("todos-{prefix}-{n}"), t)),
             Entry::ThreadTodos(_) => out,
             Entry::Tools(calls) => out.child(tools(calls, &format!("tools-{prefix}-{n}"), running, s, t, k)),
-            other => out.child(entry(other, &format!("{prefix}-{n}"), s, t, k)),
+            other => out.child(entry(other, &format!("{prefix}-{n}"), Home::Card, s, t, k)),
         }
     })
 }
@@ -221,7 +222,7 @@ pub fn view(s: &State, card: &str, thread: bool, t: &Tokens, k: &Kit) -> El {
         let head = opened("block-live", live, &live.entries, &mut days, t);
         let mut b = entries(head, &live.entries, "live", true, thread, &mut days, s, t, k);
         if !tr.draft.is_empty() {
-            b = b.child(crate::view::draft(&tr.draft, s, t, k));
+            b = b.child(crate::view::draft(&tr.draft, Home::Card, s, t, k));
         } else if !s.card.held() {
             b = b.child(working(&live.agent, &live.entries, t));
         }
