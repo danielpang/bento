@@ -29,10 +29,10 @@ fn compose_mut(s: &mut State) -> &mut Compose {
 }
 
 const SESSION_AGENTS: crate::agent_command::Field =
-    crate::agent_command::Field { edit: |s| &mut open_mut(s).composer, menu: |s| &mut open_mut(s).agents };
+    crate::agent_command::Field { shown: |s| super::showing(s).open.is_some(), edit: |s| &mut open_mut(s).composer, menu: |s| &mut open_mut(s).agents };
 
 const COMPOSE_AGENTS: crate::agent_command::Field =
-    crate::agent_command::Field { edit: |s| &mut compose_mut(s).prompt, menu: |s| &mut compose_mut(s).agents };
+    crate::agent_command::Field { shown: |s| super::showing(s).compose.is_some(), edit: |s| &mut compose_mut(s).prompt, menu: |s| &mut compose_mut(s).agents };
 
 fn centered(key: &str, body: El) -> El {
     col().key(key).w_full().h_full().center().gap(10.0).padding(24.0).child(body)

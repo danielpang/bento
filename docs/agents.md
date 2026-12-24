@@ -23,6 +23,16 @@ An agent is a harness, a model, and a skill. Tools differ in how you can talk to
 - Interrupt and questions apply to a session's runs (see [Talking to a working agent](#talking-to-a-working-agent)). A Codex profile with `codex exec` flags, or an opencode profile with extra arguments, runs the one-shot command: no steering, interrupt or questions, messages wait for the next run, and opencode reports no tokens.
 - Credentials for each tool are set under **Settings, Agents**.
 
+## Skills
+
+A skill is a set of steps an agent follows when a task calls for it. Type `/` in a session or a workstream and choose **New skill**, or open **Settings, Skills**, where you can also edit and remove them. Give it a name, a line that says when to use it, and the instructions. Agents find a new skill from their next session.
+
+To use one by name, type `/`, pick the skill, and finish the message. Otherwise the agent decides from the line that says when to use it.
+
+Bento saves a skill as `~/.agents/skills/<name>/SKILL.md`, which Codex, pi and opencode read, and links it from `~/.claude/skills/<name>` for Claude Code. The same skill therefore works in those tools outside Bento, and skills you already have in either folder are listed too. Removing one moves its folder to `removed-skills` in Bento's data folder. If the two folders hold different skills with the same name, Settings lists both and says which folder each is in, and removing one leaves the other.
+
+Agents in a Docker sandbox have a home folder of their own and do not see these skills.
+
 ## API keys
 
 Open **Settings, Agents**, find **Model provider keys**, pick the provider, paste the key, and save. Keys are encrypted on your machine. A key for a custom provider is saved with the provider under **Settings, Providers**.
