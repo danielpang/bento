@@ -159,6 +159,7 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
             let (src, alt) = (said(e, "src").unwrap_or_default(), said(e, "alt"));
             // A picture still arriving in a draft is a name: its file may not be written yet.
             match c.around.picture(src.trim()).filter(|_| !c.streaming) {
+                Some((file, seen)) if seen.missing() => crate::media::asking(data::image(&src, alt.as_deref(), t).key(format!("view-picture-{at}")), file),
                 Some((file, seen)) => data::picture(file, seen, alt.as_deref(), at, t),
                 None => data::image(&src, alt.as_deref(), t),
             }

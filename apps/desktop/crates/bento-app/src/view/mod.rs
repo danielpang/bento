@@ -33,13 +33,13 @@ use crate::theme::{self, Tokens};
 
 /// A finished message, in the conversation `home`.
 pub fn prose(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
-    with_views(theme::prose_markdown(text), text, || Around::of(text, home, s), false, s, t, k).build(k).selection_group(false)
+    with_views(theme::prose_markdown(text), text, || Around::of(text, home, false, s), false, s, t, k).build(k).selection_group(false)
 }
 
 /// A draft still arriving, drawn as the finished message will be.
 pub fn draft(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
     let md = theme::markdown(text).selectable(false).streaming(true);
-    with_views(md, text, || Around::of(text, home, s), true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
+    with_views(md, text, || Around::of(text, home, true, s), true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
 }
 
 /// Markdown that is read and not answered: a saved write-up, a report. Its views draw, and
@@ -71,17 +71,17 @@ struct Around {
 type Pictured = (bento_client::MediaFile, crate::media::Seen);
 
 impl Around {
-    fn of(text: &str, home: Home, s: &State) -> Around {
+    fn of(text: &str, home: Home, draft: bool, s: &State) -> Around {
         let feature = home.feature(s).map(str::to_owned);
         let views = bento_view::blocks(text).into_iter().map(|(_, src)| src);
-        let pictures = if text.contains("<Image") { pictures(views, feature.as_deref(), s) } else { Vec::new() };
+        let pictures = if text.contains("<Image") { pictures(views, feature.as_deref(), draft, s) } else { Vec::new() };
         Around { home, answers: home.answers(s), turn: home.turn(text, s), feature, copied: copied(s), pictures }
     }
 
     /// Beside the conversation, where a view is read and not answered: the conversation
     /// behind the reader can change while it stays open.
     fn apart<'a>(views: impl Iterator<Item = &'a str>, feature: Option<String>, s: &State) -> Around {
-        let pictures = pictures(views, feature.as_deref(), s);
+        let pictures = pictures(views, feature.as_deref(), false, s);
         Around { home: Home::Elsewhere, answers: false, turn: act::Turn::default(), feature, copied: copied(s), pictures }
     }
 
@@ -90,9 +90,9 @@ impl Around {
     }
 }
 
-/// The pictures the finished views `srcs` name in the work of the card `feature`, less any
-/// that cannot be shown.
-fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, s: &State) -> Vec<(String, Pictured)> {
+/// The pictures the views `srcs` name in the work of the card `feature`, less any not named
+/// as a picture. `draft` as the blocks are read when drawn, so each is read once.
+fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, draft: bool, s: &State) -> Vec<(String, Pictured)> {
     fn named(nodes: &[bento_view::Node], into: &mut Vec<String>) {
         for node in nodes {
             let bento_view::Node::Element(e) = node else { continue };
@@ -105,7 +105,7 @@ fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, s: &
     let Some(feature) = feature else { return Vec::new() };
     let mut names = Vec::new();
     for src in srcs {
-        if let Ok(view) = read(src, false).as_ref() {
+        if let Ok(view) = read(src, draft).as_ref() {
             named(&view.nodes, &mut names);
         }
     }
@@ -113,7 +113,7 @@ fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, s: &
     names.dedup();
     let seen = names.into_iter().filter_map(|src| {
         let file = crate::media::card_picture(feature, &src)?;
-        let seen = crate::media::seen(s, &file)?;
+        let seen = crate::media::seen(s, &file);
         Some((src, (file, seen)))
     });
     seen.collect()

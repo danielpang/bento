@@ -94,7 +94,14 @@ pub struct Media {
     pub zoomed: Option<MediaFile>,
     /// Files to hand to their app once their bytes arrive.
     opening: Vec<MediaFile>,
+    /// Card pictures on screen that are being fetched again.
+    refreshing: std::collections::HashSet<String>,
+    /// When each file last failed to arrive.
+    failed: HashMap<String, std::time::Instant>,
 }
+
+/// A file that failed is not asked for again sooner, however often its element mounts.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub enum Msg {
     Bytes { file: MediaFile, result: Result<Vec<u8>, bento_client::Error> },
@@ -104,6 +111,13 @@ pub enum Msg {
 
 pub fn apply(s: &mut State, m: Msg) {
     let Msg::Bytes { file, result } = m else { return };
+    // A picture already shown stays unless the file now holds something else.
+    if s.media.refreshing.remove(&file.id)
+        && let Some(Load::Ready(shown)) = s.media.files.get(&file.id)
+        && result.as_ref().map_or(true, |bytes| bytes[..] == shown.bytes[..])
+    {
+        return;
+    }
     let (bus, done) = (s.conn.bus.clone(), s.conn.bus.clone());
     let cache = s.media.cache.get_or_insert_with(|| Arc::new(ImageCache::new(Arc::new(move || bus.send(Msg::Decoded)))));
     let loaded = Load::from(result.map(|bytes| {
@@ -111,6 +125,10 @@ pub fn apply(s: &mut State, m: Msg) {
         let image = file.is_image().then(|| Picture::decode(cache, bytes.clone(), &file.mime, PREVIEW_PX, move || done.send(Msg::Decoded)));
         Loaded { bytes, image, full: OnceLock::new() }
     }));
+    match &loaded {
+        Load::Failed { .. } => s.media.failed.insert(file.id.clone(), std::time::Instant::now()),
+        _ => s.media.failed.remove(&file.id),
+    };
     if let Some(at) = s.media.opening.iter().position(|f| f.id == file.id) {
         s.media.opening.remove(at);
         match &loaded {
@@ -155,50 +173,79 @@ pub fn card_picture(feature: &str, src: &str) -> Option<MediaFile> {
 
 /// How far a picture has come, as a view's part can keep it while it is drawn.
 #[derive(Clone)]
-pub struct Seen(Option<Picture>);
+pub struct Seen(Came);
 
-/// How far `file` has come. None once it is known that it cannot be shown.
-pub fn seen(s: &State, file: &MediaFile) -> Option<Seen> {
-    match s.media.files.get(&file.id) {
-        Some(Load::Ready(Loaded { image: Some(image), .. })) if !image.failed() => Some(Seen(Some(image.clone()))),
-        Some(Load::Failed { .. } | Load::Ready(_)) => None,
-        _ => Some(Seen(None)),
+#[derive(Clone)]
+enum Came {
+    Waiting,
+    Drawn(Picture),
+    Missing,
+}
+
+impl Seen {
+    /// It could not be fetched or is not a picture.
+    pub fn missing(&self) -> bool {
+        matches!(self.0, Came::Missing)
     }
+}
+
+pub fn seen(s: &State, file: &MediaFile) -> Seen {
+    Seen(match s.media.files.get(&file.id) {
+        Some(Load::Ready(Loaded { image: Some(image), .. })) if !image.failed() => Came::Drawn(image.clone()),
+        Some(Load::Failed { .. } | Load::Ready(_)) => Came::Missing,
+        _ => Came::Waiting,
+    })
+}
+
+/// `el` asks for `file` whenever it comes on screen.
+pub fn asking(el: El, file: &MediaFile) -> El {
+    let wanted = file.clone();
+    el.on_mount(move |s: &mut State, tx: &mut Tx| {
+        s.enter_window(tx);
+        request(s, &wanted)
+    })
 }
 
 /// One picture in a conversation: a placeholder until it arrives, and a press shows it over
 /// the window.
 pub fn picture(file: &MediaFile, seen: &Seen, key: &str, alt: Option<&str>, t: &Tokens) -> El {
     let shown = match &seen.0 {
-        Some(image) => thumbnail(image, key, t),
-        None => placeholder(key, t),
+        Came::Drawn(image) => thumbnail(image, key, t),
+        Came::Waiting | Came::Missing => placeholder(key, t),
     };
-    let (zoomed, wanted) = (file.clone(), file.clone());
-    shown
+    let zoomed = file.clone();
+    asking(shown, file)
         .role("button")
         .label(alt.map_or_else(|| format!("Show {}", file.name()), |alt| format!("Show {}: {alt}", file.name())))
         .help(alt.unwrap_or(file.name()).to_owned())
         .focusable(true)
         .pressable(t)
         .on_press(move |s: &mut State| s.media.zoomed = Some(zoomed.clone()))
-        .on_mount(move |s: &mut State, tx: &mut Tx| {
-            s.enter_window(tx);
-            request(s, &wanted)
-        })
 }
 
-/// Fetches a file once. A failed fetch is asked again only when its element mounts again.
+/// Fetches a file. A saved artifact never changes, so it is fetched once. A card's picture is
+/// a file an agent can write again, so it is fetched again each time it comes on screen, and
+/// so is anything that failed.
 fn request(s: &mut State, file: &MediaFile) {
-    if matches!(s.media.files.get(&file.id), Some(Load::Loading | Load::Ready(_))) {
-        return;
-    }
+    let shown = match s.media.files.get(&file.id) {
+        Some(Load::Loading) => return,
+        Some(Load::Ready(_)) if CardPicture::of(&file.id).is_none() || s.media.refreshing.contains(&file.id) => return,
+        Some(Load::Ready(_)) => true,
+        Some(Load::Failed { .. }) if s.media.failed.get(&file.id).is_some_and(|at| at.elapsed() < RETRY_AFTER) => return,
+        _ => false,
+    };
     let f = file.clone();
     let id = f.id.clone();
     let fetch = move |c: Client| match CardPicture::of(&id) {
         Some(picture) => c.feature_image(picture.feature, picture.src),
         None => c.artifact_content(&id),
     };
-    if s.conn.spawn(move |c: Client| Msg::Bytes { result: fetch(c), file: f }) {
+    if !s.conn.spawn(move |c: Client| Msg::Bytes { result: fetch(c), file: f }) {
+        return;
+    }
+    if shown {
+        s.media.refreshing.insert(file.id.clone());
+    } else {
         s.media.files.insert(file.id.clone(), Load::Loading);
     }
 }

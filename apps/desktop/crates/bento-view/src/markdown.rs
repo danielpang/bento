@@ -1,34 +1,66 @@
 //! Views as plain Markdown, for where nothing draws them: a pull request's description.
 
-use crate::check::spans;
+use crate::check::{fence, spans};
 use crate::{Align, Element, Node, Table, Tag, parse};
 
 /// `text` with each view block written as the Markdown GitHub shows: a table stays a table, a
 /// diagram a Mermaid block, a callout an alert. A view that cannot be read, and one inside a
-/// list item or a quote, stays the code block it is.
+/// list item or a quote or never closed, stays the code block it is.
 pub fn as_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for span in spans(text) {
-        let Some(view) = Some(&span).filter(|s| s.bare).and_then(|s| parse(&text[s.text.clone()]).ok()) else {
+        let Some(view) = Some(&span).filter(|s| s.bare && s.closed).and_then(|s| parse(&text[s.text.clone()]).ok()) else {
             continue;
         };
         out.push_str(&text[at..span.block.start]);
+        at = span.block.end;
         let written = flow(&view.nodes);
-        if !written.is_empty() {
-            out.push_str(&written);
+        if written.is_empty() {
+            continue;
+        }
+        // A blank line on both sides, so that what was a block of its own stays one.
+        if !out.is_empty() && !out.ends_with("\n\n") {
             out.push('\n');
         }
-        at = span.block.end;
+        out.push_str(&written);
+        out.push('\n');
+        if text[at..].lines().next().is_some_and(|line| !line.trim().is_empty()) {
+            out.push('\n');
+        }
     }
     out.push_str(&text[at..]);
+    out
+}
+
+/// A view's own words, with a code block or a comment they left open closed, so that it
+/// cannot take in what follows the view.
+fn words(text: &str) -> String {
+    let mut open: Option<(char, usize)> = None;
+    for line in text.lines() {
+        let Some((mark, length, info)) = fence(line) else { continue };
+        match open {
+            None => open = Some((mark, length)),
+            Some((was, least)) if mark == was && length >= least && info.is_empty() => open = None,
+            Some(_) => {}
+        }
+    }
+    let mut out = text.trim().to_owned();
+    if let Some((mark, length)) = open {
+        out.push('\n');
+        out.extend(std::iter::repeat_n(mark, length));
+    } else if let Some(at) = out.rfind("<!--")
+        && !out[at..].contains("-->")
+    {
+        out.replace_range(at..at + 1, "&lt;");
+    }
     out
 }
 
 /// Blocks one after another, a blank line between.
 fn flow(nodes: &[Node]) -> String {
     let blocks = nodes.iter().map(|node| match node {
-        Node::Text(text) => text.trim().to_owned(),
+        Node::Text(text) => words(text),
         Node::Element(e) => element(e),
     });
     blocks.filter(|b| !b.is_empty()).collect::<Vec<_>>().join("\n\n")
@@ -56,6 +88,7 @@ fn bold(text: &str) -> String {
 
 /// Inline code, with as many backticks around it as it takes.
 fn code(text: &str) -> String {
+    let text = &text.replace('\n', " ");
     let ticks = "`".repeat(longest_run(text, '`') + 1);
     let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
     format!("{ticks}{pad}{text}{pad}{ticks}")
@@ -144,7 +177,11 @@ fn element(e: &Element) -> String {
             let body = flow(key.children());
             let label = said(key, "label").map(bold).unwrap_or_default();
             // A short value reads on its label's line.
-            item("-", &if body.contains('\n') { format!("{label}\n\n{body}") } else { format!("{label}: {body}") })
+            item("-", &match (label.is_empty(), body.contains('\n')) {
+                (true, _) => body,
+                (false, true) => format!("{label}\n\n{body}"),
+                (false, false) => format!("{label}: {body}"),
+            })
         }),
         Tag::Timeline => list(e, Tag::Event, |_, event| {
             let head = [said(event, "when").map(bold), said(event, "title").map(plain)].into_iter().flatten().collect::<Vec<_>>().join(" ");
@@ -167,11 +204,15 @@ fn element(e: &Element) -> String {
         }
         Tag::Stat => {
             let hint = said(e, "hint").map(|hint| format!(" ({})", plain(hint))).unwrap_or_default();
-            format!("{}: {}{hint}", bold(said(e, "label").unwrap_or_default()), plain(said(e, "value").unwrap_or_default()))
+            let value = plain(said(e, "value").unwrap_or_default());
+            match said(e, "label") {
+                Some(label) => format!("{}: {value}{hint}", bold(label)),
+                None => format!("{value}{hint}"),
+            }
         }
         Tag::Badge => Some(raw().trim()).filter(|label| !label.is_empty()).map(code).unwrap_or_default(),
         Tag::Open => {
-            let file = said(e, "file").unwrap_or_default();
+            let Some(file) = said(e, "file") else { return plain(raw().trim()) };
             let place = match e.number("line") {
                 Some(line) => code(&format!("{file}:{line}")),
                 None => code(file),
@@ -208,7 +249,7 @@ fn table(table: &Table) -> String {
     if table.is_empty() {
         return String::new();
     }
-    let row = |cells: &[String]| format!("| {} |", cells.iter().map(|c| c.replace('\n', " ")).collect::<Vec<_>>().join(" | "));
+    let row = |cells: &[String]| format!("| {} |", cells.iter().map(|c| c.replace('\n', " ").replace('|', "\\|")).collect::<Vec<_>>().join(" | "));
     let rule: Vec<String> = (0..table.headers.len())
         .map(|i| match table.align.get(i) {
             Some(Align::Center) => ":---:",
@@ -228,6 +269,28 @@ mod tests {
 
     fn view(src: &str) -> String {
         as_markdown(&format!("Before.\n\n```view\n{src}\n```\n\nAfter."))
+    }
+
+    #[test]
+    fn a_view_cannot_take_in_what_follows_it() {
+        let after = |src: &str| as_markdown(&format!("Lead\n````view\n{src}\n````\n## Testing\n"));
+        assert_eq!(after("<Card title=\"T\">\n```ts\nconst a = 1;\n</Card>"), "Lead\n\n**T**\n\n```ts\nconst a = 1;\n</Card>\n```\n\n## Testing\n");
+        assert!(after("<Card>\nwords <!-- hidden\n</Card>").contains("&lt;!-- hidden\n\n## Testing"));
+        assert!(after("<Table>\n| a | b |\n|---|---|\n| x \\| y | `p | q` |\n</Table>").contains("| x \\| y | `p \\| q` |\n\n## Testing"));
+    }
+
+    #[test]
+    fn a_view_never_closed_or_set_in_a_list_stays_a_code_block() {
+        let open = "Goal.\n\n```view\n<Table>\n| a |\n|---|\n| 1 |\n\n## The plan\n";
+        assert_eq!(as_markdown(open), open);
+        let listed = "- one\n  ```view\n  <Card>Body</Card>\n  ```\n- two\n";
+        assert_eq!(as_markdown(listed), listed);
+    }
+
+    #[test]
+    fn a_part_missing_what_names_it_leaves_no_empty_marks() {
+        assert_eq!(view("<Stat value=\"4\" />"), "Before.\n\n4\n\nAfter.");
+        assert_eq!(view("<Keys><Key>v</Key></Keys>"), "Before.\n\n- v\n\nAfter.");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::{Body, Element, Node, Tag, View, chart, parse};
 const MOST_SAID: usize = 20;
 
 /// A line that opens or closes a code fence: its mark, how long it is, and what follows.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
+pub(crate) fn fence(line: &str) -> Option<(char, usize, &str)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     let rest = line.trim_start_matches(' ');
     let mark = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
@@ -36,8 +36,10 @@ pub(crate) struct Span {
     pub text: std::ops::Range<usize>,
     /// The block with its fences, as whole lines.
     pub block: std::ops::Range<usize>,
-    /// Nothing stands before the fence: it is not inside a list item or a quote.
+    /// The fence starts its line: it is not inside a list item or a quote.
     pub bare: bool,
+    /// Its closing fence was met.
+    pub closed: bool,
 }
 
 /// The `view` blocks of a reply. A block cut off before its closing fence runs to the end, as
@@ -60,7 +62,8 @@ pub(crate) fn spans(text: &str) -> Vec<Span> {
                     line: number + 2,
                     text: at..text.len(),
                     block: here..text.len(),
-                    bare: fence(line.trim_end()).is_some(),
+                    bare: line.starts_with(['`', '~']),
+                    closed: false,
                 });
                 open = Some((mark, length, view));
             }
@@ -68,6 +71,7 @@ pub(crate) fn spans(text: &str) -> Vec<Span> {
                 if let Some(mut span) = view.take() {
                     span.text.end = span.text.start + text[span.text.start..here].trim_end_matches('\n').len();
                     span.block.end = at;
+                    span.closed = true;
                     found.push(span);
                 }
                 open = None;
