@@ -9,7 +9,7 @@ pub struct Shown {
 }
 
 /// Past this the oldest choices are not worth the memory, and nothing says which are oldest.
-const KEPT: usize = 512;
+const KEPT: usize = 4096;
 
 impl Shown {
     pub fn tab(&self, at: u64) -> usize {

@@ -13,7 +13,7 @@ pub const GAP: f32 = 12.0;
 const RADIUS: f32 = 10.0;
 /// Under this a column is too narrow to read, so the row wraps.
 const COLUMN_MIN_W: f32 = 200.0;
-const CELL_MIN_W: f32 = 120.0;
+const CELL_MIN_W: f32 = 104.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tone {
@@ -48,7 +48,12 @@ pub fn grid(columns: usize, cells: Vec<El>) -> El {
     let mut cells = cells.into_iter().peekable();
     let mut i = 0;
     while cells.peek().is_some() {
-        rows = rows.child(wrapping(cells.by_ref().take(columns).collect(), CELL_MIN_W).key(format!("row-{i}")));
+        let mut line: Vec<El> = cells.by_ref().take(columns).collect();
+        // A short last row keeps the width of the rows above it.
+        if i > 0 {
+            line.resize_with(columns, col);
+        }
+        rows = rows.child(wrapping(line, CELL_MIN_W).key(format!("row-{i}")));
         i += 1;
     }
     rows
@@ -56,8 +61,8 @@ pub fn grid(columns: usize, cells: Vec<El>) -> El {
 
 /// Cells side by side at one width, which wrap once they would be narrower than `min_w`.
 fn wrapping(cells: Vec<El>, min_w: f32) -> El {
-    cells.into_iter().enumerate().fold(row().w_full().gap(GAP).flex_wrap().items_start(), |r, (i, cell)| {
-        r.child(col().key(format!("cell-{i}")).w(min_w).min_w(min_w).grow(1.0).shrink().child(cell))
+    cells.into_iter().enumerate().fold(row().w_full().gap(GAP).flex_wrap(), |r, (i, cell)| {
+        r.child(col().key(format!("cell-{i}")).w(min_w).min_w(min_w).grow(1.0).shrink().child(cell.grow(1.0)))
     })
 }
 
@@ -74,7 +79,7 @@ fn surface(t: &Tokens) -> El {
 }
 
 pub fn heading(words: &str, t: &Tokens) -> El {
-    label(words, 13.0, 620.0, t.text).wrap().selectable(true)
+    label(words, 13.0, 620.0, t.text).wrap_anywhere().selectable(true)
 }
 
 pub fn card(title: Option<&str>, body: El, t: &Tokens) -> El {
@@ -86,7 +91,7 @@ pub fn card(title: Option<&str>, body: El, t: &Tokens) -> El {
 }
 
 pub fn tabs(labels: Vec<String>, picked: usize, body: Option<El>, at: u64, t: &Tokens) -> El {
-    let mut bar = row().w_full().gap(18.0).border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("tablist");
+    let mut bar = row().w_full().gaps(4.0, 18.0).flex_wrap().border_sides([0.0, 0.0, 1.0, 0.0], t.line).role("tablist").label("Tabs");
     for (i, name) in labels.into_iter().enumerate() {
         let on = i == picked;
         let cell = col()
@@ -95,6 +100,7 @@ pub fn tabs(labels: Vec<String>, picked: usize, body: Option<El>, at: u64, t: &T
             .gap(7.0)
             .role("tab")
             .label(name.clone())
+            .a11y_selected(on)
             .focusable(true)
             .on_press(move |s: &mut State| Rc::make_mut(&mut s.views).pick_tab(at, i))
             .child(label(name, 12.5, if on { 600.0 } else { 450.0 }, if on { t.text } else { t.dim }))
@@ -118,11 +124,12 @@ pub fn details(summary: &str, open: bool, body: Option<El>, at: u64, t: &Tokens)
         .center_y()
         .role("button")
         .label(summary.to_owned())
+        .expanded(open)
         .focusable(true)
         .touch(t)
         .on_press(move |s: &mut State| Rc::make_mut(&mut s.views).set_open(at, !open))
         .child(icons::chevron(open, 11.0, t.faint))
-        .child(label(summary, 13.0, 550.0, t.text).wrap().grow(1.0).shrink());
+        .child(label(summary, 13.0, 550.0, t.text).wrap_anywhere().grow(1.0).shrink());
     let all = col().w_full().gap(8.0).child(head);
     match body {
         Some(body) => all.child(col().key("body").w_full().pl(18.0).child(body)),
@@ -134,7 +141,7 @@ pub fn callout(tone: Tone, title: Option<&str>, body: El, t: &Tokens) -> El {
     let ink = tone.color(t);
     let words = col().grow(1.0).shrink().gap(6.0);
     let words = match title {
-        Some(title) => words.child(label(title, 13.0, 620.0, if tone == Tone::Neutral { t.text } else { ink }).wrap().selectable(true)),
+        Some(title) => words.child(label(title, 13.0, 620.0, if tone == Tone::Neutral { t.text } else { ink }).wrap_anywhere().selectable(true)),
         None => words,
     };
     row()
@@ -151,18 +158,18 @@ pub fn callout(tone: Tone, title: Option<&str>, body: El, t: &Tokens) -> El {
 pub fn stat(name: Option<&str>, value: &str, hint: Option<&str>, tone: Tone, t: &Tokens) -> El {
     let mut tile = surface(t).gap(4.0);
     if let Some(name) = name {
-        tile = tile.child(label(name, 11.5, 500.0, t.dim).wrap().selectable(true));
+        tile = tile.child(label(name, 11.5, 500.0, t.dim).wrap_anywhere().selectable(true));
     }
-    tile = tile.child(label(value, 24.0, 650.0, if tone == Tone::Neutral { t.text } else { tone.color(t) }).wrap().selectable(true));
+    tile = tile.child(label(value, 24.0, 650.0, if tone == Tone::Neutral { t.text } else { tone.color(t) }).wrap_anywhere().selectable(true));
     match hint {
-        Some(hint) => tile.child(label(hint, 11.5, 450.0, t.faint).wrap().selectable(true)),
+        Some(hint) => tile.child(label(hint, 11.5, 450.0, t.faint).wrap_anywhere().selectable(true)),
         None => tile,
     }
 }
 
 pub fn badge(words: &str, tone: Tone, t: &Tokens) -> El {
     let ink = tone.color(t);
-    row().px(8.0).py(2.5).radius(999.0).fill(ink.alpha(0.14)).child(label(words, 11.5, 600.0, ink).selectable(true))
+    row().px(8.0).py(2.5).radius(11.0).fill(ink.alpha(0.14)).shrink().child(label(words, 11.5, 600.0, ink).wrap_anywhere().selectable(true).shrink())
 }
 
 pub fn keys(rows: Vec<(String, El)>, t: &Tokens) -> El {
@@ -174,11 +181,11 @@ pub fn keys(rows: Vec<(String, El)>, t: &Tokens) -> El {
         let line = row()
             .key(format!("key-{i}"))
             .w_full()
-            .gaps(GAP, 4.0)
+            .gaps(4.0, GAP)
             .py(8.0)
             .flex_wrap()
             .items_start()
-            .child(label(name, 12.5, 500.0, t.dim).w(NAME_W).wrap().selectable(true))
+            .child(label(name, 12.5, 500.0, t.dim).w(NAME_W).wrap_anywhere().selectable(true))
             .child(col().w(VALUE_MIN_W).min_w(VALUE_MIN_W).grow(1.0).shrink().child(value));
         list.child(if i == last { line } else { line.border_sides([0.0, 0.0, 1.0, 0.0], t.line) })
     })
@@ -195,7 +202,7 @@ pub fn code(title: Option<&str>, text: &str, t: &Tokens) -> El {
 }
 
 pub fn line(words: &str, t: &Tokens) -> El {
-    label(words, 13.0, 450.0, t.dim).wrap().selectable(true)
+    label(words, 13.0, 450.0, t.dim).wrap_anywhere().selectable(true)
 }
 
 /// The end of a view that is still being written.

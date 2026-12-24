@@ -274,8 +274,9 @@ pub const SCENES: &[Scene] = &[
         use crate::view::{fixtures::ANSWER, place};
         session_view(s, ANSWER);
         let views = std::rc::Rc::make_mut(&mut s.views);
-        views.pick_tab(place(ANSWER, 0, &[1]), 1);
-        views.set_open(place(ANSWER, 0, &[4]), true);
+        let src = crate::view::fixtures::block(ANSWER);
+        views.pick_tab(place(ANSWER, 0, src, &[1]), 1);
+        views.set_open(place(ANSWER, 0, src, &[4]), true);
     }),
     ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
     ("sessions/view-arriving", |s| {

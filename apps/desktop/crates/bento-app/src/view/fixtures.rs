@@ -64,14 +64,15 @@ pub fn refused() -> String {
     format!("This one is too deep to draw.\n\n```view\n{}Deep{}\n```", "<Card>".repeat(40), "</Card>".repeat(40))
 }
 
+/// The first view block of `text`, as the renderer is handed it.
+pub fn block(text: &str) -> &str {
+    let from = text.find("```view\n").map_or(0, |at| at + 8);
+    &text[from..from + text[from..].find("```").unwrap_or(text.len() - from)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn block(text: &str) -> &str {
-        let from = text.find("```view\n").unwrap() + 8;
-        &text[from..from + text[from..].find("\n```").unwrap()]
-    }
 
     #[test]
     fn the_answer_reads_clean_and_the_deep_block_is_refused() {
