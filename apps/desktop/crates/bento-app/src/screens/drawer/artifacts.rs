@@ -83,7 +83,7 @@ fn reader(s: &State, r: &Review, a: &RunArtifact, t: &Tokens, k: &Kit) -> El {
         .min_h(0.0)
         .gap(8.0)
         .child(head)
-        .child(col().w_full().grow(1.0).shrink().min_h(0.0).border(1.0, t.line).radius(8.0).clip_rounded(8.0).child(preview(a, body, &made_by, client, t, k)))
+        .child(col().w_full().grow(1.0).shrink().min_h(0.0).border(1.0, t.line).radius(8.0).clip_rounded(8.0).child(preview(a, body, &made_by, s.selected.as_deref(), s, t, k)))
 }
 
 pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {

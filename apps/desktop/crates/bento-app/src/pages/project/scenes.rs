@@ -266,6 +266,13 @@ pub const SCENES: &[Scene] = &[
             b.entries = data::entries(&turn);
         }
     }),
+    ("project/report-view", |s| {
+        base(s, true);
+        let report = crate::screens::inspector::scenes::report(&format!("Thread \"Pick the default driver\" finished its turn:\n\n{}", crate::view::fixtures::DATA_ANSWER));
+        if let Some(b) = s.chat.page.open.as_mut().and_then(|o| o.transcript.blocks.first_mut()) {
+            b.entries = vec![crate::model::Entry::User("Which driver should be the default?".into(), None), crate::model::Entry::User(report, None)];
+        }
+    }),
     ("project/thread-media", |s| {
         base(s, true);
         open_thread(s);

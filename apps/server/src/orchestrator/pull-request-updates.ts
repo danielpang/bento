@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { pullRequestUpdates } from "@bento/db";
 import type { Db } from "@bento/db";
 import { fitPullRequestBody, parseRepoUrl, pullRequestMarker, type GitHubPublisher } from "@bento/github";
+import { viewsAsMarkdown } from "../views/check.js";
 
 export interface PullRequestUpdateTarget {
   /** The repository's name in the project. Null for a hand-linked pull request. */
@@ -69,7 +70,7 @@ export async function applyPendingPullRequestUpdates(
           await publisher.updatePullRequest({
             ...ref,
             ...(title !== undefined ? { title } : {}),
-            ...(body !== undefined ? { body } : {}),
+            ...(body !== undefined ? { body: viewsAsMarkdown(body) } : {}),
           });
           result.updated += 1;
         }
@@ -80,7 +81,7 @@ export async function applyPendingPullRequestUpdates(
         if (row.kind !== "comment") continue;
         const marker = pullRequestMarker(row.id);
         if (!(await publisher.pullRequestHasComment(ref, marker))) {
-          await publisher.createPullRequestComment(ref, fitPullRequestBody(row.body.trim(), `\n\n${marker}`));
+          await publisher.createPullRequestComment(ref, fitPullRequestBody(viewsAsMarkdown(row.body.trim()), `\n\n${marker}`));
           result.commented += 1;
         }
         result.appliedIds.push(row.id);

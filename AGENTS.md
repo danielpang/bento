@@ -1419,8 +1419,19 @@ message says before its first view block, the block's index and first
 line, and the path to the part. A draft has all of those as soon as the
 block starts, so a tab picked while a message streams stays picked when
 it finishes. A new part that keeps state takes its place from `draw`,
-never from a key of its own. Markdown artifacts and thread reports do
-not draw views yet.
+never from a key of its own.
+
+A view outside a conversation is drawn by `view::document` (a Markdown
+artifact, a thread's report to its coordinator): read, never answered,
+with no home to press from. An `Image` names a file in the card's
+repositories and is fetched through `GET /api/features/:id/image`
+(`media::card_picture`), which serves only a PNG, JPEG, GIF or WebP it
+recognises by its bytes, under the file route's checks; without a card
+it stays the file's name. GitHub draws no view, so every pull request
+body and comment Bento writes goes through `viewsAsMarkdown`
+(`bento-view`'s `as_markdown`, in the same WebAssembly build). An HTML
+artifact opens at `/api/artifacts/:id/preview`, the server's sandboxed
+page, in Bento's browser where there is one.
 
 A part that does something says where it is drawn. `view::prose` takes
 the conversation's `Home` (the open session, the side pane's card, or

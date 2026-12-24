@@ -155,7 +155,14 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
             let feature = c.around.feature.clone().filter(|_| !e.open);
             actions::open(e.text("file").unwrap_or_default().trim(), line, e.raw(), feature, t)
         }
-        Tag::Image => data::image(&said(e, "src").unwrap_or_default(), said(e, "alt").as_deref(), t),
+        Tag::Image => {
+            let (src, alt) = (said(e, "src").unwrap_or_default(), said(e, "alt"));
+            // A picture still arriving in a draft is a name: its file may not be written yet.
+            match c.around.picture(src.trim()).filter(|_| !c.streaming) {
+                Some((file, seen)) => data::picture(file, seen, alt.as_deref(), at, t),
+                None => data::image(&src, alt.as_deref(), t),
+            }
+        }
         _ => plain(e, at, c),
     }
 }
@@ -307,7 +314,7 @@ mod tests {
                 let read = bento_view::parse(part).unwrap();
                 for (streaming, answers) in [(true, true), (false, true), (false, false)] {
                     let turn = crate::view::act::Turn { answered: None, latest: true, quiet: true };
-                    let around = crate::view::Around { home: crate::view::Home::Session, answers, turn, feature: answers.then(|| "f".to_owned()), copied: None };
+                    let around = crate::view::Around { home: crate::view::Home::Session, answers, turn, feature: answers.then(|| "f".to_owned()), copied: None, pictures: Vec::new() };
                     view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming });
                 }
             }

@@ -247,7 +247,17 @@ fn picture_name(src: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(path).trim()
 }
 
-/// A picture an agent named. Its file is not read here, so it shows what it is called.
+/// A picture from the card's work, with what it shows said under it.
+pub fn picture(file: &bento_client::MediaFile, seen: &crate::media::Seen, alt: Option<&str>, at: u64, t: &Tokens) -> El {
+    let shown = crate::media::picture(file, seen, &format!("view-picture-{at}"), alt, t);
+    match alt {
+        Some(alt) => col().w_full().gap(6.0).items_start().child(shown).child(label(alt, 12.0, 450.0, t.dim).wrap_anywhere().selectable(true)),
+        None => col().w_full().items_start().child(shown),
+    }
+}
+
+/// A picture that cannot be drawn here: one with no card to read it from, not named as a
+/// picture, or not found. It shows what it is called.
 pub fn image(src: &str, alt: Option<&str>, t: &Tokens) -> El {
     let name = match picture_name(src) {
         "" => "Image",

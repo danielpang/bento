@@ -39,6 +39,9 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 
+/// The server serves no larger picture from a card's work (`CARD_IMAGE_MAX_BYTES`).
+const CARD_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
 impl Client {
     /// `base_url` is the server's origin, such as `http://127.0.0.1:4400`.
     pub fn new(base_url: &str) -> Result<Self> {
@@ -101,6 +104,22 @@ impl Client {
 
     pub(crate) fn decode<T: DeserializeOwned>(body: String) -> Result<T> {
         serde_json::from_str(&body).map_err(|e| Error::Decode { message: e.to_string(), body })
+    }
+
+    /// What `path` answers, as bytes. An answer past `most` bytes is refused and not kept.
+    pub(crate) fn bytes(&self, path: &str, most: u64) -> Result<Vec<u8>> {
+        use std::io::Read;
+        let res = match dispatch(self.request("GET", path).set("accept", "*/*"), None) {
+            Ok(res) => res,
+            Err(ureq::Error::Status(status, res)) => return Err(Error::from_response(status, res.into_string().unwrap_or_default())),
+            Err(ureq::Error::Transport(t)) => return Err(Error::Transport(t.to_string())),
+        };
+        let mut bytes = Vec::new();
+        res.into_reader().take(most + 1).read_to_end(&mut bytes).map_err(|e| Error::Transport(e.to_string()))?;
+        if bytes.len() as u64 > most {
+            return Err(Error::Decode { message: "The file is too large to show.".into(), body: String::new() });
+        }
+        Ok(bytes)
     }
 
     pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -196,6 +215,12 @@ impl Client {
     /// outside the card's repositories.
     pub fn feature_file(&self, feature_id: &str, path: &str) -> Result<CardFile> {
         self.get(&format!("/api/features/{}/file?path={}", encode(feature_id), encode(path)))
+    }
+
+    /// A picture in the card's work, by the path an agent wrote for it. 404 for anything that
+    /// is not a PNG, JPEG, GIF or WebP inside the card's repositories.
+    pub fn feature_image(&self, feature_id: &str, path: &str) -> Result<Vec<u8>> {
+        self.bytes(&format!("/api/features/{}/image?path={}", encode(feature_id), encode(path)), CARD_IMAGE_MAX_BYTES)
     }
 
     /// Says something to the card's agent: resumes an idle session, or is

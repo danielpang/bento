@@ -293,6 +293,12 @@ pub const SCENES: &[Scene] = &[
             tr.sent.push("Make it a setting".into());
         }
     }),
+    ("sessions/view-picture", |s| {
+        use crate::view::fixtures::{PICTURE_ANSWER, PICTURE_QUESTION, PICTURE_SRC};
+        session_answer(s, PICTURE_QUESTION, PICTURE_ANSWER);
+        let feature = s.sessions.open.as_ref().map(|o| o.feature.clone()).unwrap_or_default();
+        crate::media::scenes::card_image(s, &feature, PICTURE_SRC);
+    }),
     ("sessions/view-file", |s| {
         session_answer(s, crate::view::fixtures::ACT_QUESTION, crate::view::fixtures::ACT_ANSWER);
         crate::reader::fixtures::file(s);
