@@ -158,7 +158,7 @@ pub fn boot(s: &mut State) {
 }
 
 pub fn boot_failed(s: &mut State) {
-    s.phase = Phase::Failed("BENTO_SANDBOX_DRIVER must be \"local-process\" or \"docker\", not \"sprite\".".into());
+    s.phase = Phase::Failed("BENTO_SANDBOX_DRIVER must be \"local-process\", \"sandbox-runtime\" or \"docker\", not \"sprite\".".into());
 }
 
 pub fn empty(s: &mut State) {

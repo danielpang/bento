@@ -111,16 +111,83 @@ So when touching this: an adapter with `sessionRecovery` must give
 before it reads the stream, not after. The test is "a restart recovers
 what the agent said while no server was attached" in `e2e.test.ts`.
 
-## A sandbox is a Docker container or a process on this machine
+## A sandbox is a Docker container or a process on this machine, sandboxed or not
 
 `BENTO_SANDBOX_DRIVER` picks the driver for the whole server: `docker`
-(the default) or `local-process`. What a setting means lives in one
+(the default), `local-process` or `sandbox-runtime`. What a setting means lives in one
 place, `candidateDrivers` in
 `apps/server/src/orchestrator/sandbox-driver.ts`, and every run gets
 its machine through `provisionWorkspace`, which checks the project
 first (a project with no repositories fails the run before a machine
 is made) and returns the driver that made the machine. Do not add a
 second place that provisions.
+
+`sandbox-runtime` is the local process driver inside the operating
+system's sandbox (`SandboxedProcessDriver`, on
+`@anthropic-ai/sandbox-runtime`: Seatbelt on macOS, bubblewrap on
+Linux). Its provider is still `local-process`, on purpose: the agent is
+the person's own CLI with their own logins, so everything decided by
+that name (no model proxy, the person's own browser, the CLI asked for
+its models) holds, and only what the process can touch changes.
+`policyFor` is the one place that says what that is: writes to the
+run's worktree, the main repository's `.git` (a worktree commits
+there), the agent CLIs' own folders and the package caches; no reads
+of the credential stores in `HOME_DENY_READ`, of Bento's folders
+outside the worktree, or of a container engine's sockets. Four rules
+keep an agent from widening its own sandbox. The `.git` file in a
+worktree is the agent's to rewrite, so `gitCheckouts` counts one only
+when the repository names the checkout back, and denies writing it.
+Whatever git runs or obeys later is denied (`gitDenyWrite`: hooks,
+config, the repository's own `HEAD`, `index` and `modules`, other
+worktrees' folders, the files tying this worktree to its checkout).
+What a CLI runs the next time the person starts it unsandboxed is
+denied (`TOOL_HOMES`: settings, hooks, plugins, commands, and for a
+tool with a `state` pattern everything in its folder the pattern does
+not name, `~/.claude.json` included), which a new entry in
+`HOME_WRITE_PATHS` needs an answer for; so an agent cannot save a
+change to its own settings. And nothing outside is reachable by a Unix
+socket: on macOS an open network includes every socket and a denied
+read does not stop a connect, so `withoutOutsideSockets` adds the rule
+to the runtime's Seatbelt profile and throws when the profile's shape
+changed, rather than run without it. The key agent's socket is taken out of the environment, since the keys
+are out of reach, and npx gets a cache of its own. Commits are signed
+outside: when the person's own git signs every commit with an SSH key
+kept in a file, the run gets `BENTO_COMMIT_SIGN_URL` and git's
+`gpg.ssh.program` becomes a script that posts the commit to
+`/api/commit-signatures` (`orchestrator/commit-signing.ts`), which
+checks the run's grant, takes only a commit or a tag, and signs in the
+`git` namespace, so the signature is no use to an SSH server. Any other
+setup (OpenPGP, a key held only by an agent, a passphrase, a confined
+network) leaves signing off (`gitSigning`). Bento's own
+git runs outside the sandbox in checkouts agents wrote, where a nested
+repository's config can name a program: read uncommitted work through
+`uncommittedChanges` in `worktree.ts`, never a bare `git status`. An agent can still
+push with the person's own GitHub login when git reaches it (the macOS
+Keychain helper), which is the person's choice: do not close that without
+asking. Most
+package caches are still shared with the person's own tools, so the
+sandbox contains an agent and is not yet proof against a hostile one.
+
+On macOS the Keychain is closed to a sandboxed agent, so it never renews
+a Claude login: `ClaudeLoginKeeper` (`orchestrator/claude-login.ts`) has
+the person's own `claude` do it outside, before the run starts and every
+minute while it lives, one renewal at a time. Claude Code renews only in
+the last five minutes, and the process is left to end by itself, since
+killing it could lose the new refresh token. It runs in a folder of
+Bento's own that no agent can write. The run holds only the
+access token, and a new one reaches the live process through
+`LiveProtocol.setEnv`. `claudeLoginFiles` denies `.credentials.json` and
+the renewal lock, only while the Keychain holds the login, so nothing is
+saved as plain text. Do not open the Keychain to agents instead. A run
+on an API key, and any run on Linux (where the login is a file), is
+untouched.
+
+The network is open unless `BENTO_SANDBOX_ALLOWED_DOMAINS` names hosts,
+and a named list also cuts the agent off from Bento's own loopback
+server (the thread tools), which nothing adds to it yet. Boot calls
+the driver's `prepare`, so a machine without bubblewrap fails the
+start with that reason, not every run after it. The bundle copies the
+runtime's Linux seccomp helpers to `dist/bin/vendor`.
 
 An existing sandbox row keeps its driver. A failure that is the
 project's (git refused the checkout) is shown in git's words, because

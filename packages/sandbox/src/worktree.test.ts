@@ -499,3 +499,13 @@ test("a branch that lives only here is not asked of the remote", async () => {
   const { stdout: landed } = await run("git", ["-C", prepared!.worktreePath, "show", "HEAD:landed.txt"]);
   assert.equal(landed.trim(), "landed", "it started from the branch, with what had landed on it");
 });
+
+test("sessions started at the same moment in one repository all get a worktree", async () => {
+  const { repo } = await behindItsRemote();
+  const data = await scratchDir("bento-at-once-data-");
+  const specs = [{ name: "app", localPath: repo, defaultBranch: "main" }];
+  const keys = Array.from({ length: 12 }, (_, index) => `at-once-${index}`);
+  // A manager each: the server and its swarm code hold their own.
+  const started = await Promise.all(keys.map((key) => new WorktreeManager(data).ensureAll(specs, key, `feature/${key}`)));
+  assert.equal(started.length, keys.length);
+});

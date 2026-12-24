@@ -44,7 +44,9 @@ Environment variables only. All are optional.
 | Variable | Default | Meaning |
 |---|---|---|
 | `BENTO_DATA_DIR` | `~/.bento-native` | Everything local Bento keeps. Postgres lives in `<dir>/postgres`, its password in `<dir>/postgres-password`, and the key the server signs OAuth state with in `<dir>/state-signing-key` (mode 0600, passed as `BETTER_AUTH_SECRET`; it does not change the key stored credentials are encrypted with). |
-| `BENTO_SANDBOX_DRIVER` | `local-process` | `local-process` (no isolation, agents run as you in a git worktree) or `docker`. |
+| `BENTO_SANDBOX_DRIVER` | `local-process` | `local-process` (no isolation, agents run as you in a git worktree), `sandbox-runtime` (the same process inside the operating system's sandbox) or `docker`. |
+| `BENTO_SANDBOX_ALLOWED_DOMAINS` | none | `sandbox-runtime` only. Comma separated hosts agents may reach (`*.example.com` works). Unset leaves the network open. |
+| `BENTO_SANDBOX_WRITE_PATHS` | none | `sandbox-runtime` only. Extra folders agents may write, separated like `PATH`. |
 | `BENTO_DATABASE_URL` | none | A PostgreSQL URL to use instead of starting the embedded database. |
 | `BENTO_SIDECAR_PORT` | `0` | The HTTP port. `0` picks a free one; a taken port also falls back to a free one. The real port is in the `ready` line. |
 | `BENTO_POSTGRES_DIR` | `dist/postgres` beside the bundle, else the `@embedded-postgres/<platform>-<arch>` npm package | A folder holding Postgres's `bin`, `lib` and `share`. |

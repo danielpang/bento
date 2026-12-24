@@ -125,7 +125,7 @@ export async function landWorkerBranch(request: LandRequest): Promise<LandOutcom
     try {
       const [head, dirty] = await Promise.all([
         git(request.swarmWorktree, ["rev-parse", "HEAD"]),
-        git(request.swarmWorktree, ["status", "--porcelain"]),
+        git(request.swarmWorktree, ["status", "--porcelain", "--ignore-submodules=dirty"]),
       ]);
       if (head === base && !dirty) {
         await git(request.swarmWorktree, ["checkout", "--quiet", swarmBranch]);

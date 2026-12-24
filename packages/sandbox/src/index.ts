@@ -1,9 +1,11 @@
 export * from "./driver.js";
 export { DockerDriver, SANDBOX_STOPPED_MESSAGE } from "./docker.js";
 export { LocalProcessDriver } from "./local-process.js";
+export { SandboxedProcessDriver, commonGitDirs, sandboxedProcessSettings, type SandboxPolicy, type SandboxRuntime, type SandboxedProcessOptions } from "./sandboxed-process.js";
 export {
   WorktreeManager,
   repositoryPathIn,
+  uncommittedChanges,
   type RepositorySpec,
   type PreparedRepository,
 } from "./worktree.js";

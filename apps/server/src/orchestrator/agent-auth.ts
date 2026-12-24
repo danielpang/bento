@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { AgentAdapter } from "@bento/agents";
 import type { AppContext } from "../context.js";
 import { readSettings, shouldShareAgentAuth } from "../settings.js";
+import { readClaudeLogin } from "./claude-login.js";
 import { cursorLoginEnv } from "./cursor-auth.js";
 
 const run = promisify(execFile);
@@ -80,38 +81,9 @@ export async function localAgentAuthEnv(adapter: AgentAdapter): Promise<Record<s
   }
   if (adapter.cli !== "claude-code") return {};
 
-  const readCredentials = async (): Promise<string | null> => {
-    if (process.platform === "darwin") {
-      try {
-        const { stdout } = await run("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"]);
-        return stdout;
-      } catch {
-        return null;
-      }
-    }
-    // Linux keeps the same JSON in a file instead of a keychain.
-    try {
-      const { readFile } = await import("node:fs/promises");
-      return await readFile(path.join(homedir(), ".claude", ".credentials.json"), "utf8");
-    } catch {
-      return null;
-    }
-  };
-
-  const raw = await readCredentials();
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as {
-      claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown };
-    };
-    const token = parsed.claudeAiOauth?.accessToken;
-    const expiresAt = parsed.claudeAiOauth?.expiresAt;
-    if (typeof token !== "string" || token.length === 0) return {};
-    if (typeof expiresAt === "number" && expiresAt <= Date.now()) return {};
-    return { CLAUDE_CODE_OAUTH_TOKEN: token };
-  } catch {
-    return {};
-  }
+  const login = await readClaudeLogin();
+  if (!login || (login.expiresAt !== null && login.expiresAt <= Date.now())) return {};
+  return { CLAUDE_CODE_OAUTH_TOKEN: login.token };
 }
 
 /**

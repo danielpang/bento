@@ -54,6 +54,10 @@ await build({
 
 // packages/db resolves its migrations as <module dir>/../migrations.
 await fs.cp(path.join(repo, "packages/db/migrations"), path.join(dist, "migrations"), { recursive: true });
+// sandbox-runtime looks for its Linux seccomp helpers in vendor/ beside the bundle.
+const sandboxRuntime = createRequire(path.join(repo, "packages/sandbox/package.json")).resolve("@anthropic-ai/sandbox-runtime");
+const seccomp = path.join(path.dirname(sandboxRuntime), "..", "vendor", "seccomp");
+await fs.cp(seccomp, path.join(dist, "bin/vendor/seccomp"), { recursive: true });
 await fs.mkdir(path.join(dist, "sandbox"), { recursive: true });
 await fs.cp(path.join(repo, "infra/sandbox-image/Dockerfile"), path.join(dist, "sandbox/Dockerfile"));
 // The page a browser lands on after an MCP sign in, served as the server's web dir.

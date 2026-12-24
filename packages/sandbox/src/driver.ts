@@ -415,6 +415,8 @@ export interface SandboxDriver {
   readonly persistence?: SandboxPersistence;
   hibernate?(handle: SandboxHandle, options?: SandboxHibernateOptions): Promise<SandboxHibernateResult>;
   provider: SandboxHandle["provider"];
+  /** What confines a `local-process` agent. Absent when nothing does. */
+  readonly isolation?: "sandbox-runtime";
   /**
    * Host drivers mount a prepared worktree. Clone drivers clone from cloneUrl
    * or seedBundle.

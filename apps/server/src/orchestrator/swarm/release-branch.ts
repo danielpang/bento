@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import type { WorktreeManager } from "@bento/sandbox";
+import { uncommittedChanges, type WorktreeManager } from "@bento/sandbox";
 import { swarmWorkspaceKey } from "./sandbox.js";
 
 const run = promisify(execFile);
@@ -51,7 +51,7 @@ export async function releaseSwarmBranch(
     if (current !== branch) {
       throw new Error(`Bento's checkout for ${repo.name} is on ${current}, not ${branch}. The branch was not released.`);
     }
-    if (await git(worktree, "status", "--porcelain=v1", "--untracked-files=all")) {
+    if (await uncommittedChanges(worktree, "--untracked-files=all")) {
       throw new Error(`Bento's checkout for ${repo.name} has uncommitted files. Commit or remove them before releasing the branch.`);
     }
     await git(repo.localPath, "rev-parse", "--verify", `refs/heads/${branch}^{commit}`);
@@ -78,7 +78,7 @@ export async function releaseSwarmBranch(
 export async function hostCheckoutUnsaved(worktree: string, repoPath: string, repoName: string): Promise<string | null> {
   if (!(await stat(worktree).then((entry) => entry.isDirectory(), () => false))) return null;
   try {
-    if (await git(worktree, "status", "--porcelain=v1", "--untracked-files=all")) {
+    if (await uncommittedChanges(worktree, "--untracked-files=all")) {
       return `${repoName} has uncommitted files`;
     }
     const head = await git(worktree, "rev-parse", "--verify", "HEAD^{commit}");

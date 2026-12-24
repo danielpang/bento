@@ -33,7 +33,7 @@ Turbo passes only `DATABASE_URL` through to the test task. `pnpm lint` does noth
 
 ## Sandboxes
 
-`BENTO_SANDBOX_DRIVER=docker` (the default) runs each agent in a container built from `infra/sandbox-image`. `local-process` runs agents as processes on your machine with no isolation.
+`BENTO_SANDBOX_DRIVER=docker` (the default) runs each agent in a container built from `infra/sandbox-image`. `local-process` runs agents as processes on your machine with no isolation. `sandbox-runtime` runs them on the host too, inside the operating system's sandbox (Seatbelt on macOS, bubblewrap on Linux, where it needs the `bubblewrap` and `socat` packages): the agent can write only its worktree and cannot read your SSH keys or cloud credentials.
 
 A Docker sandbox reaches its model through the server's model proxy, so the container holds a run token instead of your provider key. Each run first checks, from inside its sandbox, that it can reach the proxy, and keeps the raw keys with a note in its transcript when it cannot. With Docker Desktop or OrbStack a sandbox reaches a server on `localhost` through `host.docker.internal`. On Linux, set `BENTO_MCP_GATEWAY_URL` to an address both the server listens on and the container can reach. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
 

@@ -78,6 +78,26 @@ async function isDirectory(p: string): Promise<boolean> {
   }
 }
 
+/**
+ * What a checkout has uncommitted, empty when nothing. Agents write these
+ * checkouts and this git runs outside their sandbox: looking for edits inside
+ * a nested repository runs programs that repository's config names, and only
+ * the flag stops it, because .gitmodules overrides the config. So a nested
+ * repository that is checked out counts as uncommitted without being read.
+ */
+export async function uncommittedChanges(checkout: string, ...args: string[]): Promise<string> {
+  const git = (...rest: string[]) => run("git", ["-C", checkout, ...rest], { maxBuffer: 32 * 1024 * 1024 });
+  const { stdout } = await git("status", "--porcelain=v1", "--ignore-submodules=dirty", ...args);
+  const { stdout: index } = await git("ls-files", "--stage", "-z");
+  const nested: string[] = [];
+  for (const entry of index.split("\0")) {
+    if (!entry.startsWith("160000 ")) continue;
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    if (await stat(path.join(checkout, name, ".git")).then(() => true, () => false)) nested.push(` ? ${name}`);
+  }
+  return [stdout.trim(), ...nested].filter(Boolean).join("\n");
+}
+
 export interface RepositorySpec {
   name: string;
   localPath: string;
@@ -107,6 +127,22 @@ export function repositoryPathIn(sandboxWorkdir: string, repoName: string): stri
  * with the workspace directory mounted into the sandbox. The key is a card's
  * feature id or a swarm's own key.
  */
+/**
+ * `git worktree add` writes the repository's config (a new branch's upstream)
+ * under a lock git does not wait for, so two at once in one repository fail.
+ */
+const queues = new Map<string, Promise<unknown>>();
+
+function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+  const next = (queues.get(repoPath) ?? Promise.resolve()).then(work, work);
+  const settled = next.catch(() => {});
+  queues.set(repoPath, settled);
+  void settled.then(() => {
+    if (queues.get(repoPath) === settled) queues.delete(repoPath);
+  });
+  return next;
+}
+
 export class WorktreeManager {
   constructor(private dataDir: string) {}
 
@@ -136,11 +172,13 @@ export class WorktreeManager {
     const prepared: PreparedRepository[] = [];
     for (const repo of repos) {
       const worktreePath = this.worktreePath(workspaceKey, repo.name);
-      const { staleBase } = await this.ensureOne(repo.localPath, worktreePath, branch, {
-        startFromBranch: repo.startFromBranch,
-        defaultBranch: repo.defaultBranch ?? "main",
-        moveExisting: options.branchChanged === true,
-      });
+      const { staleBase } = await oneAtATime(path.resolve(repo.localPath), () =>
+        this.ensureOne(repo.localPath, worktreePath, branch, {
+          startFromBranch: repo.startFromBranch,
+          defaultBranch: repo.defaultBranch ?? "main",
+          moveExisting: options.branchChanged === true,
+        }),
+      );
       prepared.push({ ...repo, worktreePath, ...(staleBase ? { staleBase } : {}) });
     }
     await this.pruneOrphans(workspace, new Set(repos.map((r) => r.name)));
@@ -287,15 +325,17 @@ export class WorktreeManager {
     const { stdout } = await run("git", ["-C", worktreePath, "rev-parse", "--abbrev-ref", "HEAD"]);
     const start = await startPointIn(worktreePath, startFromBranch);
 
+    // Quiet, because a checkout that lists local changes looks inside nested
+    // repositories, as uncommittedChanges explains.
     // -b only for a new branch. Resetting an existing one would move
     // somebody's work to the start point.
     if (await branchExists(worktreePath, branch)) {
-      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", branch]);
+      if (stdout.trim() !== branch) await run("git", ["-C", worktreePath, "checkout", "--quiet", branch]);
       // Refused when the branch has commits or an edit in the way, and both stay as they are.
       if (start) await run("git", ["-C", worktreePath, "merge", "--ff-only", start]).catch(() => {});
       return;
     }
-    await run("git", ["-C", worktreePath, "checkout", "-b", branch, ...(start ? [start] : [])]);
+    await run("git", ["-C", worktreePath, "checkout", "--quiet", "-b", branch, ...(start ? [start] : [])]);
   }
 
   /**
@@ -345,8 +385,7 @@ export class WorktreeManager {
     // Unreachable from this process reads as absent. Removing the metadata
     // deletes no files.
     if (await isDirectory(stale)) {
-      const status = await run("git", ["-C", stale, "status", "--porcelain"]);
-      if (status.stdout.trim()) {
+      if (await uncommittedChanges(stale)) {
         throw new Error(
           `branch ${branch} is checked out at ${stale} with uncommitted changes. ` +
             `Commit or discard them, or remove that worktree, then run again.`,

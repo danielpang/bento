@@ -14,13 +14,15 @@ import {
 import {
   DockerDriver,
   LocalProcessDriver,
+  SandboxedProcessDriver,
   WorktreeManager,
   repositoryPathIn,
+  sandboxedProcessSettings,
   type SandboxDriver,
   type SandboxHandle,
 } from "@bento/sandbox";
 import type { TokenStore } from "@bento/api-client";
-import { duplicateRepositoryLocation, localAgentAuthEnv, localAgentAuthMounts } from "@bento/server";
+import { cannotRenewClaudeLogin, claudeLogins, duplicateRepositoryLocation, localAgentAuthEnv, localAgentAuthMounts } from "@bento/server";
 
 const execFile = promisify(execFileCallback);
 
@@ -51,7 +53,7 @@ export interface RunnerOptions {
   baseUrl: string;
   tokens?: TokenStore | undefined;
   runnerId: string;
-  sandbox: "docker" | "local-process";
+  sandbox: "docker" | "local-process" | "sandbox-runtime";
   dataDir: string;
   sandboxImage?: string;
   shareAgentAuth?: boolean;
@@ -77,7 +79,12 @@ export class LocalRunner {
   private active = 0;
 
   constructor(private options: RunnerOptions) {
-    this.driver = options.sandbox === "docker" ? new DockerDriver() : new LocalProcessDriver();
+    this.driver =
+      options.sandbox === "docker"
+        ? new DockerDriver()
+        : options.sandbox === "sandbox-runtime"
+          ? new SandboxedProcessDriver({ dataDir: options.dataDir, ...sandboxedProcessSettings(process.env) })
+          : new LocalProcessDriver();
     this.worktrees = new WorktreeManager(options.dataDir);
   }
 
@@ -87,6 +94,11 @@ export class LocalRunner {
 
   get activeRuns(): number {
     return this.active;
+  }
+
+  /** Fails with the reason when this machine cannot run the chosen sandbox, before any work is claimed. */
+  async prepare(): Promise<void> {
+    if (this.driver instanceof SandboxedProcessDriver) await this.driver.prepare();
   }
 
   /** Polls for work until stopped. One run at a time keeps output readable. */
@@ -158,6 +170,9 @@ export class LocalRunner {
     }
     // A shared CLI login must never reach an Ollama endpoint.
     const onOllama = runsOnOllama(names, credentials);
+    if (this.options.shareAgentAuth && !claimed.customProvider && agent.cli === "claude-code" && !credentials.ANTHROPIC_API_KEY && cannotRenewClaudeLogin(this.driver)) {
+      await claudeLogins.fresh(this.options.dataDir);
+    }
     const authEnv = this.options.shareAgentAuth && !onOllama && !claimed.customProvider ? await localAgentAuthEnv(adapter) : {};
     const authMounts =
       this.options.shareAgentAuth && !onOllama && !claimed.customProvider && Object.keys(authEnv).length === 0 && this.driver.provider === "docker"

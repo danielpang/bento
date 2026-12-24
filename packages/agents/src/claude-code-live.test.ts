@@ -120,6 +120,13 @@ test("claude: messages sent mid turn are one more turn, which is due until the C
   assert.equal(w.working, false);
 });
 
+test("claude: a renewed login is handed over as one line and is not a message", () => {
+  const w = wire();
+  const lines = w.setEnv!({ CLAUDE_CODE_OAUTH_TOKEN: "new" });
+  assert.deepEqual(lines.map(json), [{ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: "new" } }]);
+  assert.equal(w.working, false);
+});
+
 test("claude: a question withdrawn by the CLI is reported by its request id", () => {
   const w = wire();
   assert.deepEqual(w.read(JSON.stringify({ type: "control_cancel_request", request_id: "req-1" })).withdrawn, ["req-1"]);
