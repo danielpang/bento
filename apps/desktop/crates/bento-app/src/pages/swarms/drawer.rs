@@ -114,7 +114,7 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         });
     }
     if !out.draft.is_empty() {
-        c = c.child(crate::theme::draft(out.draft.clone(), k));
+        c = c.child(crate::view::draft(&out.draft, s, t, k));
     }
     if out.entries.is_empty() && out.draft.is_empty() && out.ended.is_none() && out.error.is_none() {
         c = c.child(label("Loading the conversation.", 12.0, 400.0, t.faint));

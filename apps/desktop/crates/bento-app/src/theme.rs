@@ -27,6 +27,7 @@ pub fn to_hex(c: Color) -> u32 {
     (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
 }
 
+#[derive(Clone)]
 pub struct Tokens {
     pub bg: Color,
     pub panel: Color,
@@ -268,22 +269,21 @@ pub fn markdown(s: impl Into<String>) -> Markdown {
     Markdown::new(s).selectable(true).diagram_frame(|card, _| row().w_full().scroll_x().child(card)).diagram_frame_key("scroll")
 }
 
-/// A draft still arriving, drawn as the finished message will be.
-pub fn draft(s: impl Into<String>, k: &Kit) -> El {
-    markdown(s).selectable(false).streaming(true).build(k).key("draft").w_full().opacity(0.75)
-}
-
 /// What a person or an agent wrote in a transcript, selectable with the mouse. It leaves its
 /// own selection group off, so the transcript around it (`selection_group(true)`) is one
 /// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
 /// copies the whole conversation.
 pub fn prose(s: impl Into<String>, k: &Kit) -> El {
+    prose_markdown(s).build(k).selection_group(false)
+}
+
+/// [`prose`] before it is built, for a caller that adds to it.
+pub fn prose_markdown(s: impl Into<String>) -> Markdown {
     let s = s.into();
     // A link handler turns off the kit's cache, so only text that can hold a link pays for it.
     let linked = s.contains("://") || s.contains("www.");
     let md = markdown(s).wrap_anywhere(true);
-    let md = if linked { md.on_link_tx(|s: &mut crate::state::State, url: &str, tx: &mut rune::Tx| crate::browser::open_link(s, tx, url)) } else { md };
-    md.build(k).selection_group(false)
+    if linked { md.on_link_tx(|s: &mut crate::state::State, url: &str, tx: &mut rune::Tx| crate::browser::open_link(s, tx, url)) } else { md }
 }
 
 /// The web addresses in `text`, as byte ranges, with the punctuation a sentence puts after one left out.
