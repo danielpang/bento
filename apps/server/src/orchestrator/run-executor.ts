@@ -320,7 +320,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   const sharesLogin = !onOllama && !customProvider && !personalAccount && !hasPersonalKeys(run.personalCredentialIds);
   const keepsLoginFresh =
     sharesLogin && missing.length > 0 && profile.cli === "claude-code" && cannotRenewClaudeLogin(driver) && (await shouldShareAgentAuth(ctx));
-  if (keepsLoginFresh) await claudeLogins.fresh();
+  if (keepsLoginFresh) await claudeLogins.fresh(ctx.env.BENTO_DATA_DIR);
   const authEnv = sharesLogin ? await agentAuthEnv(ctx, adapter) : {};
   /**
    * With an env token the config mounts are dropped: they are read-only, and
@@ -930,7 +930,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   emitBoard("running");
   const stopFollowingLogin =
     keepsLoginFresh && wire?.setEnv && liveChannel
-      ? claudeLogins.follow(authEnv.CLAUDE_CODE_OAUTH_TOKEN, (token) => {
+      ? claudeLogins.follow(ctx.env.BENTO_DATA_DIR, authEnv.CLAUDE_CODE_OAUTH_TOKEN, (token) => {
           for (const line of wire.setEnv!({ CLAUDE_CODE_OAUTH_TOKEN: token })) liveChannel.write(line);
         })
       : null;

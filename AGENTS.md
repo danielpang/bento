@@ -163,7 +163,8 @@ a Claude login: `ClaudeLoginKeeper` (`orchestrator/claude-login.ts`) has
 the person's own `claude` do it outside, before the run starts and every
 minute while it lives, one renewal at a time. Claude Code renews only in
 the last five minutes, and the process is left to end by itself, since
-killing it could lose the new refresh token. The run holds only the
+killing it could lose the new refresh token. It runs in a folder of
+Bento's own that no agent can write. The run holds only the
 access token, and a new one reaches the live process through
 `LiveProtocol.setEnv`. `claudeLoginFiles` denies `.credentials.json` and
 the renewal lock, only while the Keychain holds the login, so nothing is

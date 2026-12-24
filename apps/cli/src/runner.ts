@@ -171,7 +171,7 @@ export class LocalRunner {
     // A shared CLI login must never reach an Ollama endpoint.
     const onOllama = runsOnOllama(names, credentials);
     if (this.options.shareAgentAuth && !claimed.customProvider && agent.cli === "claude-code" && !credentials.ANTHROPIC_API_KEY && cannotRenewClaudeLogin(this.driver)) {
-      await claudeLogins.fresh();
+      await claudeLogins.fresh(this.options.dataDir);
     }
     const authEnv = this.options.shareAgentAuth && !onOllama && !claimed.customProvider ? await localAgentAuthEnv(adapter) : {};
     const authMounts =
