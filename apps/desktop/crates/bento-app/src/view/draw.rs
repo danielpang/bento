@@ -1,6 +1,6 @@
 //! A read view as elements: which part each tag is, and where a part sits in the block.
 
-use bento_view::{Body, Element, Node, Table, Tag, View};
+use bento_view::{Body, Element, Node, Table, Tag, Value, View};
 use rune::{El, col};
 use rune_kit::Kit;
 
@@ -77,28 +77,50 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
     match e.tag {
         Tag::Columns => parts::columns(each(e.children(), at, c)),
         Tag::Grid => parts::grid(e.number("columns").map_or(2, |n| n as usize), each(e.children(), at, c)),
-        Tag::Card => parts::card(e.text("title"), flow(e.children(), at, c), t),
+        Tag::Card => parts::card(said(e, "title").as_deref(), flow(e.children(), at, c), t),
         Tag::Tabs => {
             let tabs: Vec<&Element> = e.items(Tag::Tab).collect();
             let picked = c.shown.tab(at).min(tabs.len().saturating_sub(1));
-            let labels = tabs.iter().map(|tab| tab.text("label").unwrap_or_default().to_owned()).collect();
+            let labels = tabs.iter().enumerate().map(|(i, tab)| said(tab, "label").unwrap_or_else(|| format!("Tab {}", i + 1))).collect();
             let body = tabs.get(picked).map(|tab| flow(tab.children(), hash(&(at, picked)), c));
-            parts::tabs(labels, picked, body, at, t)
+            with_strays(e, Tag::Tab, parts::tabs(labels, picked, body, at, t), at, c)
         }
         Tag::Details => {
             let open = c.shown.open(at, e.flag("open"));
             let body = open.then(|| flow(e.children(), at, c));
-            parts::details(e.text("summary").unwrap_or_default(), open, body, at, t)
+            parts::details(said(e, "summary").as_deref().unwrap_or("Details"), open, body, at, t)
         }
-        Tag::Callout => parts::callout(tone(e), e.text("title"), flow(e.children(), at, c), t),
-        Tag::Stat => parts::stat(e.text("label"), e.text("value").unwrap_or_default(), e.text("hint"), tone(e), t),
+        Tag::Callout => parts::callout(tone(e), said(e, "title").as_deref(), flow(e.children(), at, c), t),
+        Tag::Stat => parts::stat(said(e, "label").as_deref(), &said(e, "value").unwrap_or_default(), said(e, "hint").as_deref(), tone(e), t),
         Tag::Badge => parts::badge(e.raw().unwrap_or_default(), tone(e), t),
         Tag::Keys => {
-            let rows = e.items(Tag::Key).enumerate().map(|(i, key)| (key.text("label").unwrap_or_default().to_owned(), flow(key.children(), hash(&(at, i)), c)));
-            parts::keys(rows.collect(), t)
+            let rows = e.items(Tag::Key).enumerate().map(|(i, key)| (said(key, "label").unwrap_or_default(), flow(key.children(), hash(&(at, i)), c)));
+            with_strays(e, Tag::Key, parts::keys(rows.collect(), t), at, c)
         }
         _ => plain(e, at, c),
     }
+}
+
+/// An attribute as words. A value that is worked out (state, a later milestone) shows as it
+/// was written, so a part is never blank where the agent wrote something.
+fn said(e: &Element, name: &str) -> Option<String> {
+    Some(match e.value(name)? {
+        Value::Text(words) => words.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Flag(on) => on.to_string(),
+        Value::Expr(written) => format!("{{{written}}}"),
+    })
+}
+
+/// `part`, with whatever `e` holds that is not one of its `item`s under it.
+fn with_strays(e: &Element, item: Tag, part: El, at: u64, c: &Ctx) -> El {
+    let strays: Vec<(usize, &Node)> = e.children().iter().enumerate().filter(|(_, n)| !matches!(n, Node::Element(e) if e.tag == item)).collect();
+    if strays.is_empty() {
+        return part;
+    }
+    // Past any item's own place, which is `hash(at, index)`.
+    let under = hash(&(at, "strays"));
+    strays.into_iter().fold(col().w_full().gap(parts::GAP).child(part.key("part")), |all, (i, n)| all.child(node(n, i, under, c)))
 }
 
 fn each(nodes: &[Node], at: u64, c: &Ctx) -> Vec<El> {
@@ -118,11 +140,18 @@ fn tone(e: &Element) -> Tone {
 /// A tag with no part of its own yet: its words, so nothing an agent wrote goes missing.
 fn plain(e: &Element, at: u64, c: &Ctx) -> El {
     let t = c.t;
-    let title = ["title", "file", "summary", "label", "when"].iter().find_map(|name| e.text(name));
+    let title = title_of(e);
+    let title = (!title.is_empty()).then_some(title.as_str());
     match &e.body {
         Body::Raw(text) if e.tag.spec().content == bento_view::Content::Label => parts::line(text, t),
         Body::Raw(text) => parts::code(title, text, t),
-        Body::Table(table) => words_of(&pipe_table(table), c),
+        Body::Table(table) => {
+            let table = words_of(&pipe_table(table), c);
+            match title {
+                Some(title) => col().w_full().gap(6.0).child(parts::heading(title, t)).child(table),
+                None => table,
+            }
+        }
         Body::Flow(nodes) => {
             let body = flow(nodes, at, c);
             match title {
@@ -130,11 +159,26 @@ fn plain(e: &Element, at: u64, c: &Ctx) -> El {
                 None => body,
             }
         }
-        Body::Empty => match e.text("alt") {
-            Some(alt) => parts::line(alt, t),
+        Body::Empty => match title {
+            Some(title) => parts::line(title, t),
             None => col(),
         },
     }
+}
+
+/// Every attribute a person would read, in the order they would read it.
+fn title_of(e: &Element) -> String {
+    let mut words: Vec<String> = ["when", "title", "summary", "label", "alt"].iter().filter_map(|name| said(e, name)).collect();
+    if let Some(file) = said(e, "file") {
+        words.push(match said(e, "lines").or_else(|| said(e, "line")) {
+            Some(lines) => format!("{file}:{lines}"),
+            None => file,
+        });
+    }
+    if e.flag("recommended") {
+        words.push("Recommended".into());
+    }
+    words.join(" · ")
 }
 
 fn pipe_table(table: &Table) -> String {
@@ -199,6 +243,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn first(src: &str) -> Element {
+        match nodes(src).remove(0) {
+            Node::Element(e) => e,
+            Node::Text(words) => panic!("text: {words}"),
+        }
+    }
+
+    #[test]
+    fn a_tag_without_a_part_keeps_every_word_of_its_attributes() {
+        assert_eq!(title_of(&first("<Timeline><Event when=\"Mon\" title=\"Start\">x</Event></Timeline>").items(Tag::Event).next().unwrap().clone()), "Mon · Start");
+        assert_eq!(title_of(&first("<Code file=\"a.ts\" lines=\"1-2\">x</Code>")), "a.ts:1-2");
+        assert_eq!(title_of(&first("<Toggle bind={on} label=\"Dry run\" />")), "Dry run");
+        assert_eq!(title_of(&first("<Compare><Option title=\"A\" recommended>x</Option></Compare>").items(Tag::Option).next().unwrap().clone()), "A · Recommended");
+    }
+
+    #[test]
+    fn a_worked_out_value_shows_as_written() {
+        assert_eq!(said(&first("<Stat label=\"Runs\" value={runs} />"), "value").as_deref(), Some("{runs}"));
     }
 
     #[test]

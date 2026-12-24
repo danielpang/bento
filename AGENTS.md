@@ -1414,6 +1414,10 @@ without a sandbox. A tag with no part of its own yet draws its words
 Attaching a fence renderer turns off the kit's cache of the whole
 message, so `view::prose` and `view::draft` attach one only when the
 text has a `view` fence. What a person opened or picked lives in the
-window's desk (`Desk::views`), keyed by the part's place: the message's
-text, the block's index, and the path to the part. A new part that
-keeps state takes its place from `draw`, never from a key of its own.
+window's desk (`Desk::views`), keyed by the part's place: what the
+message says before its first view block, the block's index and first
+line, and the path to the part. A draft has all of those as soon as the
+block starts, so a tab picked while a message streams stays picked when
+it finishes. A new part that keeps state takes its place from `draw`,
+never from a key of its own. Markdown artifacts and thread reports do
+not draw views yet.
