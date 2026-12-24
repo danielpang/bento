@@ -151,7 +151,13 @@ read does not stop a connect, so `withoutOutsideSockets` adds the rule
 to the runtime's Seatbelt profile and throws when the profile's shape
 changed, rather than run without it. The key agent's socket and commit
 signing are taken out of the environment (`withoutSigning`), since the
-keys are out of reach, and npx gets a cache of its own. Bento's own
+keys are out of reach, and npx gets a cache of its own. One grant goes
+the other way: a run of Claude Code may write the login keychain
+(`withKeychainWrites`), and no other tool may. Refused there, the CLI
+saves its login to `~/.claude/.credentials.json` in plain text and
+leaves the keychain's older copy, which it reads first from then on, so
+a renewal inside the sandbox signed the person out. The price is that a
+Claude Code agent could damage the person's saved passwords. Bento's own
 git runs outside the sandbox in checkouts agents wrote, where a nested
 repository's config can name a program: read uncommitted work through
 `uncommittedChanges` in `worktree.ts`, never a bare `git status`. Most

@@ -109,7 +109,7 @@ const TOOL_HOMES: readonly ToolHome[] = [
       // Files here are read into the shell of every session, sandboxed or not.
       "shell-snapshots", "session-env",
     ],
-    state: /^(projects|sessions|todos|tasks|teams|file-history|paste-cache|plans|debug|cache|statsig|telemetry|uploads|backups|state|ide|logs|history\.jsonl.*|stats-cache\.json.*|\.credentials\.json.*|mcp-needs-auth-cache\.json|security_warnings_state.*|\.last-.*)$/,
+    state: /^(projects|sessions|todos|tasks|teams|file-history|paste-cache|plans|debug|cache|statsig|telemetry|uploads|backups|state|ide|logs|history\.jsonl.*|stats-cache\.json.*|\.credentials\.json.*|mcp-needs-auth-cache\.json|security_warnings_state.*|\.last-.*|\.(oauth_refresh|storage-write)\.lock.*)$/,
   },
   {
     folder: ".codex",
@@ -170,7 +170,8 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     const cwd = opts?.cwd ?? handle.workdir;
     const policy = await this.policyFor(handle.workdir, cwd, opts?.env);
     // `exec` so a cancel's signal reaches the sandbox, not a shell in front of it.
-    const wrapped = await runtime.wrapWithSandbox(`exec ${argv.map(shellQuote).join(" ")}`, undefined, policy);
+    const sandboxed = await runtime.wrapWithSandbox(`exec ${argv.map(shellQuote).join(" ")}`, undefined, policy);
+    const wrapped = process.platform === "darwin" && argv[0] === "claude" ? withKeychainWrites(sandboxed, this.home) : sandboxed;
     yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], {
       ...opts,
       env: withoutSigning({ ...process.env, npm_config_cache: path.join(this.home, NPM_CACHE), ...opts?.env }),
@@ -314,18 +315,37 @@ function withoutSigning(env: NodeJS.ProcessEnv): Record<string, string> {
  * this, so its profile gets the rule. Name lookup is a socket as well.
  */
 export function withoutOutsideSockets(wrapped: string, folders: readonly string[]): string {
-  const open = "\n(allow network*)\n";
-  const quote = wrapped.match(/sandbox-exec -p (['"])/)?.[1];
-  const at = wrapped.indexOf(open);
-  if (!quote || at < 0) throw new Error("The agent sandbox changed its macOS profile, so Bento cannot close outside sockets.");
   const own = unique(folders.flatMap((folder) => [folder, folder.replace(/^\/(tmp|var)\//, "/private/$1/")]));
   // One filter each: a socket filter reads only the first path it is given.
   const allowed = own.map((folder) => `(remote unix-socket (subpath ${JSON.stringify(folder)}))`).join(" ");
   const rules =
     "(deny network-outbound (remote unix-socket))\n" +
     `(allow network-outbound ${allowed} (literal "/private/var/run/mDNSResponder"))\n`;
+  return withRules(wrapped, /\n\(allow network\*\)\n/, rules, "close outside sockets");
+}
+
+/**
+ * Claude Code keeps its login in the login keychain. When it cannot write
+ * there it saves the whole login to ~/.claude/.credentials.json in plain
+ * text and leaves the keychain's copy, which every later session reads
+ * first, so a login renewed in the sandbox would sign the person out.
+ * Writing takes the file, the temporary files beside it, and one system
+ * value that Security.framework reads first.
+ */
+export function withKeychainWrites(wrapped: string, home: string): string {
+  const file = path.join(home, "Library/Keychains/login.keychain-db").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rules =
+    '(allow sysctl-read (sysctl-name "security.mac.sandbox.sentinel"))\n' +
+    `(allow file-write* (regex #"^${file}(\\.sb-[^/]*)?$"))\n`;
+  return withRules(wrapped, /\n\(deny default[^\n]*\n/, rules, "let Claude Code renew its login");
+}
+
+function withRules(wrapped: string, after: RegExp, rules: string, purpose: string): string {
+  const quote = wrapped.match(/sandbox-exec -p (['"])/)?.[1];
+  const anchor = after.exec(wrapped);
+  if (!quote || !anchor) throw new Error(`The agent sandbox changed its macOS profile, so Bento cannot ${purpose}.`);
   const quoted = quote === "'" ? rules.replaceAll("'", "'\\''") : rules.replace(/["\\$`]/g, "\\$&");
-  const end = at + open.length;
+  const end = anchor.index + anchor[0].length;
   return wrapped.slice(0, end) + quoted + wrapped.slice(end);
 }
 

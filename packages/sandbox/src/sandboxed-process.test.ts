@@ -153,6 +153,35 @@ test("on macOS a command reaches its own sockets and none outside", { skip: proc
   assert.equal(out, "EPERM open\n");
 });
 
+test("on macOS Claude Code may write the login keychain, and nothing else may", { skip: process.platform !== "darwin" }, async () => {
+  const { repo, dataDir, workspace } = await worktree();
+  // The temporary folder is writable to every run, so this home is not in it.
+  const home = await realpath(await mkdtemp(path.join(process.cwd(), ".keychain (test) ")));
+  const keychains = path.join(home, "Library", "Keychains");
+  await mkdir(keychains, { recursive: true });
+  const script = `#!/bin/sh
+    for name in login.keychain-db login.keychain-db.sb-1a-2b other.keychain-db login.keychain-db.sb-x/y; do
+      if echo x 2>/dev/null > "${keychains}/$name"; then echo wrote; else echo refused; fi
+    done 2>/dev/null`;
+  for (const name of ["claude", "codex"]) await writeFile(path.join(home, name), script, { mode: 0o755 });
+  const driver = new SandboxedProcessDriver({ dataDir, home });
+  const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
+  const said = async (name: string) => {
+    let out = "";
+    const env = { PATH: `${home}:${process.env.PATH}` };
+    for await (const chunk of driver.exec(handle, [name], { env })) if (chunk.kind === "stdout") out += chunk.data;
+    return out.trim().split("\n");
+  };
+  try {
+    assert.deepEqual(await said("codex"), ["refused", "refused", "refused", "refused"]);
+    assert.deepEqual(await said("claude"), ["wrote", "wrote", "refused", "refused"]);
+  } finally {
+    await (await import("@anthropic-ai/sandbox-runtime")).SandboxManager.reset();
+    await rm(home, { recursive: true, force: true });
+    await rm(path.dirname(repo), { recursive: true, force: true });
+  }
+});
+
 test("a repository planted in a checkout runs nothing when Bento reads or moves the checkout", async () => {
   const { repo, dataDir, checkout } = await worktree();
   const ran = path.join(path.dirname(checkout), "ran");
