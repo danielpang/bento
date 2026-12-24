@@ -131,9 +131,22 @@ that name (no model proxy, the person's own browser, the CLI asked for
 its models) holds, and only what the process can touch changes.
 `policyFor` is the one place that says what that is: writes to the
 run's worktree, the main repository's `.git` (a worktree commits
-there) with its `hooks` and `config` denied, the agent CLIs' own
-folders and the package caches; no reads of the credential stores in
-`HOME_DENY_READ` or of Bento's data folder outside the worktree. The
+there), the agent CLIs' own folders and the package caches; no reads
+of the credential stores in `HOME_DENY_READ`, of Bento's folders
+outside the worktree, or of a container engine's sockets. Three rules
+keep an agent from widening its own sandbox. The `.git` file in a
+worktree is the agent's to rewrite, so `gitCheckouts` counts one only
+when the repository names the checkout back, and denies writing it.
+Whatever git runs or obeys later is denied (`gitDenyWrite`: hooks,
+config, the files tying a worktree to its checkout, a submodule's
+too). And what a CLI runs the next time the person starts it
+unsandboxed is denied (`HOME_DENY_WRITE`: settings, hooks, plugins,
+commands), which a new entry in `HOME_WRITE_PATHS` needs an answer
+for. `~/.claude.json` stays writable because Claude Code rewrites it
+constantly, and caches are shared with the person's own tools: the
+sandbox contains an agent, and is not yet proof against a hostile one.
+The key agent's socket and commit signing are taken out of the
+environment (`withoutSigning`), since the keys are out of reach. The
 network is open unless `BENTO_SANDBOX_ALLOWED_DOMAINS` names hosts,
 and a named list also cuts the agent off from Bento's own loopback
 server (the thread tools), which nothing adds to it yet. Boot calls
