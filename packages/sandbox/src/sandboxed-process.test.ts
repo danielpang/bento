@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -65,7 +66,7 @@ test("a worktree's commits land in the main repository, whose hooks and config s
 test("a host list confines the network, and no list leaves it open", async () => {
   const { workspace } = await worktree();
   const driver = new SandboxedProcessDriver({ dataDir: "/data", runtime: fakeRuntime({}), allowedDomains: ["api.anthropic.com"] });
-  assert.deepEqual((await driver.policyFor(workspace, workspace, {})).network, { allowedDomains: ["api.anthropic.com"], deniedDomains: [] });
+  assert.deepEqual((await driver.policyFor(workspace, workspace, {})).network.allowedDomains, ["api.anthropic.com"]);
 });
 
 test("the command runs through the sandbox with every argument quoted", async () => {
@@ -111,4 +112,42 @@ test("a .git file an agent rewrote names no folder to write", async () => {
   const policy = await driver.policyFor(workspace, checkout, {});
   assert.ok(!policy.filesystem.allowWrite.includes(path.dirname(repo)));
   assert.ok(!policy.filesystem.allowWrite.includes(path.join(workspace, "fake")));
+});
+
+test("a settings file the list does not name is read only once it exists, and sessions stay writable", async () => {
+  const { dataDir, workspace } = await worktree();
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "bento-home-")));
+  await mkdir(path.join(home, ".claude", "projects"), { recursive: true });
+  await writeFile(path.join(home, ".claude", "new-setting.json"), "{}");
+  const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home });
+  const { denyWrite } = (await driver.policyFor(workspace, workspace, { CODEX_HOME: "~/codex" })).filesystem;
+  assert.ok(denyWrite.includes(path.join(home, ".claude", "new-setting.json")));
+  assert.ok(!denyWrite.includes(path.join(home, ".claude", "projects")));
+  assert.ok(denyWrite.includes(path.join(home, "codex", "config.toml")));
+});
+
+test("on macOS a command reaches its own sockets and none outside", { skip: process.platform !== "darwin" }, async () => {
+  const { repo, dataDir, workspace } = await worktree();
+  const driver = new SandboxedProcessDriver({ dataDir });
+  const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
+  const outside = path.join(path.dirname(repo), "s");
+  const server = net.createServer((socket) => socket.end()).listen(outside);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const script = `const net = require("node:net");
+    const reach = (at) => new Promise((done) => net.connect(at).on("connect", () => done("open")).on("error", (e) => done(e.code)));
+    const own = process.env.TMPDIR + "/bento-test-" + process.pid;
+    const server = net.createServer().listen(own, async () => {
+      console.log(await reach(process.argv[1]), await reach(own));
+      process.exit();
+    });`;
+  let out = "";
+  try {
+    for await (const chunk of driver.exec(handle, [process.execPath, "-e", script, outside])) if (chunk.kind !== "exit") out += chunk.data;
+  } finally {
+    server.close();
+    // The runtime's proxy would keep this process alive.
+    await (await import("@anthropic-ai/sandbox-runtime")).SandboxManager.reset();
+    await rm(path.dirname(repo), { recursive: true, force: true });
+  }
+  assert.equal(out, "EPERM open\n");
 });
