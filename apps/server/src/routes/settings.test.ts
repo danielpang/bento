@@ -34,11 +34,6 @@ test("login status requires usable execution credentials, not an existing config
   }
 });
 
-test("shared-server settings never report the operator's local logins", async () => {
-  const response = await settingsRoutes({ env: { BENTO_MODE: "multi" } } as AppContext).request("/");
-  assert.deepEqual(await response.json(), { mode: "multi", shareAgentAuth: false, logins: [] });
-});
-
 test("machine settings report effective login sharing, including launch overrides", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "bento-sharing-route-"));
   try {
@@ -115,14 +110,6 @@ test("CLI sharing enables the next run and settings can disable it across a rest
     assert.deepEqual(await readSettings(restarted), original, "unrelated settings survive");
     await applyInitialAgentAuthSharing(restarted, true);
     assert.equal(await shouldShareAgentAuth(restarted), true, "passing the flag again enables sharing again");
-    const multi = { env: { ...restarted.env, BENTO_MODE: "multi" } } as AppContext;
-    await applyInitialAgentAuthSharing(multi, false);
-    assert.equal(await shouldShareAgentAuth(multi), false);
-    assert.equal(
-      (await readSettings(restarted)).shareAgentAuth,
-      true,
-      "multi mode must not change machine settings",
-    );
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

@@ -7,7 +7,7 @@ import { asPipelineRun } from "./pipeline-run.js";
 import { driverForProvision } from "./sandbox-driver.js";
 import { CARD_BUSY, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun } from "./queue.js";
-import { latestConversationRun, resolveFollowUpRun } from "./stage-agent.js";
+import { latestConversationRun } from "./conversation-run.js";
 import { refreshBaseBranches } from "./repo-remote.js";
 import { releaseHeldRuns } from "./held-run.js";
 import { isAncestryPublishFailure, publishFeatureBranches, type PublishedPullRequest, type PublishableRepository } from "./publish.js";
@@ -66,7 +66,7 @@ export async function startFeatureFollowUpRun(
     return { ok: false, status: 400, error: "no agent has run on this card yet; start one first" };
   }
 
-  const resumeFrom = await resolveFollowUpRun(db, feature, asPipelineRun(conversation ?? latest));
+  const resumeFrom = asPipelineRun(conversation ?? latest);
   if (resumeFrom.executor !== "server") {
     return {
       ok: false,
@@ -112,10 +112,8 @@ export async function startFeatureFollowUpRun(
       role,
       startedBy,
     },
-    ctx.entitlements,
     ctx.analytics,
     defer,
-    ctx.env.BENTO_MODE,
   );
   if (run === "busy") return { ok: false, status: 409, error: CARD_BUSY, code: "CARD_BUSY" };
   if (run === "gone") return { ok: false, status: 404, error: "not found" };

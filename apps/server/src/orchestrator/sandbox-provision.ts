@@ -1,5 +1,3 @@
-import { SANDBOX_CAPACITY_MESSAGE } from "@bento/core";
-import { allAttemptsAtCapacity, isCapacityAttempt } from "./sandbox-capacity.js";
 import { usingSandboxDriver } from "./sandbox-usage.js";
 import { sandboxOperation } from "./sandbox-operations.js";
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
@@ -7,14 +5,9 @@ import { repositories, sandboxes } from "@bento/db";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
-  ModalProvisionLeak,
-  canHibernate,
   ProvisionFailure,
   findProvisionFailure,
-  persistedSandboxProvider,
   provisionBlame,
-  sandboxErrorKind,
-  spriteName,
   type PreparedRepository,
   type ProvisionBlame,
   type ProvisionPhase,
@@ -30,7 +23,6 @@ import {
   errorClassName,
   reportSandboxProvisioned,
   reportSandboxProvisionFailed,
-  reportSandboxCapacity,
   reportToolchainInstallFailed,
   sandboxOrigin,
   type SandboxOrigin,
@@ -58,11 +50,8 @@ export interface ProvisionWorkspaceInput {
   repoRows: (typeof repositories.$inferSelect)[];
   /** Read-only mounts of the user's own agent logins, in local mode. */
   authMounts: { hostPath: string; containerPath: string; readOnly?: boolean }[];
-  restrictNetwork: boolean;
   /** The agent CLI this run spawns. Omitted means the whole set. */
   agentBinaries?: readonly AgentBinary[];
-  /** The agent CLIs to bake into a machine image. Only Modal reads it. */
-  imageAgentBinaries?: readonly AgentBinary[];
   /** Where the caller promised its agents work. Only a swarm sets it. */
   workerIsolation?: WorkerIsolation;
   /** Which rows this machine belongs to. */
@@ -84,8 +73,6 @@ export interface ProvisionWorkspaceInput {
    * branch was never pushed, so it travels as a bundle.
    */
   startFromBundles?: Map<string, { branch: string; data: Buffer }>;
-  /** Hosts a restricted Modal sandbox may open. Other drivers ignore it. */
-  allowedHosts?: string[];
   say: (text: string, options?: { step?: boolean }) => Promise<void>;
   driver: SandboxDriver;
   /**
@@ -168,7 +155,7 @@ export async function provisionWorkspace(
    * no attempts and the phase "preflight", named by the provider the run
    * would have asked first.
    */
-  const firstAsked = (input.restrictNetwork ? candidates.find((d) => d.supportsRestrictedNetwork) : undefined) ?? driver;
+  const firstAsked = driver;
   const refusedBeforeAsking = (err: unknown, blame?: "project" | "policy"): void =>
     reportSandboxProvisionFailed(ctx.analytics, {
       ...eventBase,
@@ -176,7 +163,6 @@ export async function provisionWorkspace(
       provider: firstAsked.provider,
       phase: "preflight",
       blame,
-      errorKind: sandboxErrorKind(err),
       errorName: errorClassName(err),
       attempts: 0,
     });
@@ -190,7 +176,7 @@ export async function provisionWorkspace(
     }
   };
 
-  const publisher = await preflight(() => githubConnectionFor(ctx, input.organizationId));
+  const publisher = await preflight(() => githubConnectionFor(ctx));
 
   /** Two repositories on one checkout would fight over the same .git. */
   const duplicateRepos = duplicateRepositoryLocation(repoRows);
@@ -276,27 +262,7 @@ export async function provisionWorkspace(
     await preflight(() => verifyCloneUrls(repoRows.filter((r) => r.repoUrl && !seedBundles.has(r.id))), "project");
   }
 
-  /**
-   * A locked organization gets a sandbox with no route out, or none: a driver
-   * that cannot honor the lock is not asked. A card that already has a
-   * machine keeps it and its network, and the transcript says so.
-   */
-  const lockable = candidates.filter((d) => d.supportsRestrictedNetwork);
-  const keepsOpenNetwork = input.restrictNetwork && lockable.length === 0 && input.selection === "existing";
-  const restrictNetwork = input.restrictNetwork && !keepsOpenNetwork;
-  const usable = restrictNetwork ? lockable : candidates;
-  if (usable.length === 0) {
-    const refused = new Error(
-      "This organization requires agents to run without network access, and this deployment has no restricted network configured. Set BENTO_SANDBOX_RESTRICTED_NETWORK, or turn the setting off under Team.",
-    );
-    refusedBeforeAsking(refused, "policy");
-    throw new ProvisionRefused(refused);
-  }
-  if (keepsOpenNetwork) {
-    await input.say(
-      "This card's sandbox was made before the team locked its network, so it keeps the network it started with. New cards run locked down.",
-    ).catch(() => {});
-  }
+  const usable = candidates;
 
   timings.prepareMs = performance.now() - preparing;
 
@@ -306,11 +272,6 @@ export async function provisionWorkspace(
     delete timings.installMs;
     delete timings.checkoutMs;
     delete timings.toolsInstalled;
-    // Reading the hibernated row is this server's work before the provider is
-    // asked, so it counts as prepare.
-    const restoring = performance.now();
-    const restore = canHibernate(candidate) ? await hibernatedRestore(ctx, input.owner) : undefined;
-    timings.prepareMs += performance.now() - restoring;
     let completedHandle: SandboxHandle | undefined;
     try {
       return await sandboxOperation(ctx, { projectId: input.projectId, workspaceKey, provider: candidate.provider, action: "provision" }, async (recordHandle) => {
@@ -319,10 +280,6 @@ export async function provisionWorkspace(
           projectId: input.projectId,
           workspaceKey,
           ...(input.organizationId ? { organizationId: input.organizationId } : {}),
-          ...(restore?.imageRef ? { imageRef: restore.imageRef } : {}),
-          ...(restore?.missingSnapshot ? { missingSnapshot: true } : {}),
-          ...(restrictNetwork ? { network: "restricted" as const } : {}),
-          ...(input.allowedHosts ? { allowedHosts: input.allowedHosts } : {}),
           hostWorkspacePath: ctx.worktrees.workspacePath(workspaceKey),
           repositories: repoRows.map((r) => ({
             name: r.name,
@@ -333,7 +290,6 @@ export async function provisionWorkspace(
             startBundle: input.startFromBundles?.get(r.name),
           })),
           ...(input.agentBinaries ? { agentBinaries: input.agentBinaries } : {}),
-          ...(input.imageAgentBinaries ? { imageAgentBinaries: input.imageAgentBinaries } : {}),
           onPhase: ({ phase, ms, installed }) => {
             if (phase === "acquire") timings.acquireMs = ms;
             else if (phase === "install") timings.installMs = ms;
@@ -391,7 +347,6 @@ export async function provisionWorkspace(
        */
       const blame = provisionBlame(err);
       const movingOn = next !== undefined && blame !== "project";
-      await cleanupFailedAttempt(ctx, candidate, err, input.owner, workspaceKey, movingOn);
       const reason = provisionFailureCause(err);
       const tagged = findProvisionFailure(err);
       const failure = {
@@ -408,7 +363,6 @@ export async function provisionWorkspace(
         provider: candidate.provider,
         phase: failure.phase,
         blame: failure.blame,
-        errorKind: isCapacityAttempt(failure) ? "capacity" : sandboxErrorKind(reason),
         errorName: errorClassName(reason),
       };
       reportSandboxProvisionFailed(ctx.analytics, {
@@ -417,14 +371,7 @@ export async function provisionWorkspace(
         attempts,
         ...(movingOn && next ? { nextProvider: next.provider } : {}),
       });
-      if (isCapacityAttempt(failure)) {
-        reportSandboxCapacity(ctx.analytics, { ...failedEvent, kind: "provider", attempts, providers: [candidate.provider] });
-      }
       if (!movingOn) {
-        const failures = [...earlierFailures, failure];
-        if (allAttemptsAtCapacity(failures)) {
-          reportSandboxCapacity(ctx.analytics, { ...failedEvent, kind: "exhausted", attempts, providers: failures.map((item) => item.provider) });
-        }
         reportSandboxProvisionFailed(ctx.analytics, { ...failedEvent, kind: "final", attempts });
         throw new SandboxProvisionError(blame ?? "provider", [...earlierFailures, failure], err);
       }
@@ -438,7 +385,6 @@ export async function provisionWorkspace(
         source: "sandbox_provision_fallback",
         provider: candidate.provider,
         next_provider: next.provider,
-        error_kind: failedEvent.errorKind,
         ...(tagged ? { phase: tagged.phase, blame: tagged.blame } : {}),
         ...provisionFailureContext(err),
         project_id: input.projectId,
@@ -465,7 +411,7 @@ export async function provisionWorkspace(
       .values({
         projectId: input.projectId,
         ...input.owner,
-        provider: persistedSandboxProvider(handle.provider),
+        provider: "docker" as const,
         externalId: handle.externalId,
         status: "busy",
         workdir: handle.workdir,
@@ -479,7 +425,7 @@ export async function provisionWorkspace(
         set: sandboxProvisionConflict({
           ...(handle.createdSandbox !== undefined ? { createdSandbox: handle.createdSandbox } : {}),
           ...input.owner,
-          provider: persistedSandboxProvider(handle.provider),
+          provider: "docker" as const,
           workdir: handle.workdir,
           ...(driverUsed.sandboxSize ? { size: driverUsed.sandboxSize } : {}),
           ...(handle.recordedImageRef !== undefined ? { recordedImageRef: handle.recordedImageRef } : {}),
@@ -509,7 +455,6 @@ export async function provisionWorkspace(
       ...eventBase,
       kind: "final",
       provider: handle.provider,
-      errorKind: sandboxErrorKind(err),
       errorName: errorClassName(err),
       attempts,
     });
@@ -533,7 +478,7 @@ export async function provisionWorkspace(
 /** The failure a provision actually hit, unwrapped from a driver's leak error. */
 export function provisionFailureCause(err: unknown): unknown {
   if (err instanceof SandboxProvisionError || err instanceof ProvisionRefused) return provisionFailureCause(err.cause);
-  if (err instanceof ModalProvisionLeak || err instanceof ProvisionFailure) {
+  if (err instanceof ProvisionFailure) {
     return err.cause === undefined ? err : provisionFailureCause(err.cause);
   }
   return err;
@@ -601,7 +546,7 @@ export class SandboxProvisionError extends Error {
   constructor(blame: ProvisionBlame, failures: ProvisionAttemptFailure[], cause: unknown) {
     const last = failures.at(-1)?.reason ?? cause;
     super(
-      blame === "project" ? (last instanceof Error ? last.message : String(last)) : allAttemptsAtCapacity(failures) ? SANDBOX_CAPACITY_MESSAGE : SANDBOX_UNAVAILABLE_MESSAGE,
+      blame === "project" ? (last instanceof Error ? last.message : String(last)) : SANDBOX_UNAVAILABLE_MESSAGE,
       { cause },
     );
     this.name = "SandboxProvisionError";
@@ -647,43 +592,6 @@ export async function verifyCloneUrls(repoRows: { name: string; repoUrl: string 
 }
 
 /**
- * Cleans up after a driver that threw out of provision. A Modal machine
- * reported through ModalProvisionLeak is destroyed. A sprite is destroyed by
- * its workspace name only when the loop moves on to another driver, without
- * awaiting. One that was the last driver is kept for the next run.
- */
-async function cleanupFailedAttempt(
-  ctx: AppContext,
-  driver: SandboxDriver,
-  err: unknown,
-  owner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null },
-  workspaceKey: string,
-  movingOn: boolean,
-): Promise<void> {
-  if (driver.provider === "sprite") {
-    if (!movingOn) return;
-    const name = spriteName(workspaceKey);
-    void driver.destroy({ externalId: name, provider: "sprite", workdir: "/workspace" }).catch((destroyErr) => {
-      console.warn(`could not destroy sprite ${name} after a failed provision:`, destroyErr);
-    });
-    return;
-  }
-  if (!(err instanceof ModalProvisionLeak)) return;
-  await ctx.db
-    .update(sandboxes)
-    .set({ status: "destroyed" })
-    .where(and(ownerWhere(owner), eq(sandboxes.status, "hibernated")))
-    .catch(() => {});
-  await driver
-    .destroy({
-      externalId: err.externalId,
-      provider: "modal",
-      workdir: "/workspace",
-    })
-    .catch(() => {});
-}
-
-/**
  * Conflict update for a sandbox row whose machine was just provisioned. A
  * destroyed row takes the new provider. `recordedImageRef` null drops a
  * hibernation image this start did not use.
@@ -693,7 +601,7 @@ export function sandboxProvisionConflict(input: {
   featureId?: string;
   swarmId?: string;
   swarmTaskId?: string | null;
-  provider: "docker" | "sprite" | "modal";
+  provider: "docker";
   workdir: string;
   size?: string;
   recordedImageRef?: string | null;
@@ -726,23 +634,6 @@ async function ownerHasMachine(
     .where(and(ownerWhere(owner), ne(sandboxes.status, "destroyed")))
     .limit(1);
   return row !== undefined;
-}
-
-/**
- * What a hibernated machine of this workspace can be restored from. A busy
- * row is live and not restored.
- */
-async function hibernatedRestore(
-  ctx: AppContext,
-  owner: { featureId: string } | { swarmId: string; swarmTaskId?: string | null },
-): Promise<{ imageRef?: string; missingSnapshot: boolean }> {
-  const where = and(ownerWhere(owner), eq(sandboxes.status, "hibernated"));
-  const [row] = await ctx.db.select({ imageRef: sandboxes.imageRef }).from(sandboxes).where(where).limit(1);
-  if (!row) return { missingSnapshot: false };
-  if (row.imageRef) return { imageRef: row.imageRef, missingSnapshot: false };
-  // Hibernated with no image id left. The next start must say it is a fresh
-  // clone, not restore an older image.
-  return { missingSnapshot: true };
 }
 
 export async function projectRepositories(ctx: AppContext, projectId: string) {

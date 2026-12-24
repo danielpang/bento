@@ -15,7 +15,6 @@ mod local;
 mod mcp;
 mod projects;
 mod providers;
-mod requirements;
 mod theme_editor;
 
 use bento_client::{AccountLogin, AgentAccount, AgentProfile, AgentTool, CatalogProvider, Feature, Health, MachineSettings, Pipeline, Project, SavedSecret};
@@ -151,7 +150,6 @@ pub struct PageState {
     pub mcp: mcp::Page,
     pub config: config::Page,
     pub providers: providers::Page,
-    pub requirements: requirements::Page,
 }
 
 pub enum Msg {
@@ -878,5 +876,5 @@ const SCENES: &[Scene] = &[
 ];
 
 pub fn scenes() -> impl Iterator<Item = Scene> {
-    [SCENES, browser::SCENES, github::SCENES, linear::SCENES, projects::linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES, requirements::SCENES].into_iter().flatten().copied()
+    [SCENES, browser::SCENES, github::SCENES, linear::SCENES, projects::linear::SCENES, mcp::SCENES, config::SCENES, providers::SCENES].into_iter().flatten().copied()
 }

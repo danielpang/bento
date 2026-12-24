@@ -50,20 +50,6 @@ test("local mode derives a usable key from any data directory", async () => {
   }
 });
 
-test("agent logins are never shared in multi mode", async () => {
-  const { agentAuthMounts } = await import("./orchestrator/agent-auth.js");
-  const { getAdapter } = await import("@bento/agents");
-  const adapter = getAdapter("claude-code");
-
-  // Even asked for explicitly, an operator's login must not reach a tenant's
-  // sandbox.
-  const multi = { env: { BENTO_MODE: "multi", BENTO_SHARE_AGENT_AUTH: true } } as never;
-  assert.deepEqual(await agentAuthMounts(multi, adapter), []);
-
-  const localOff = { env: { BENTO_MODE: "local", BENTO_SHARE_AGENT_AUTH: false } } as never;
-  assert.deepEqual(await agentAuthMounts(localOff, adapter), []);
-});
-
 /** Sharing is a stored setting, so the next run honours it without a relaunch. */
 test("sharing agent logins is a stored setting the next run honours", async () => {
   const { agentAuthMounts } = await import("./orchestrator/agent-auth.js");
@@ -88,19 +74,9 @@ test("sharing agent logins is a stored setting the next run honours", async () =
     // An explicit environment variable still wins.
     const pinnedOff = { env: { ...local.env, BENTO_SHARE_AGENT_AUTH: false } } as never;
     assert.equal(await shouldShareAgentAuth(pinnedOff), false);
-
-    const multi = { env: { ...local.env, BENTO_MODE: "multi" } } as never;
-    assert.equal(await shouldShareAgentAuth(multi), false);
-    assert.deepEqual(await agentAuthMounts(multi, adapter), []);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
-});
-
-test("git identity is not taken from the host in multi mode", async () => {
-  const { gitIdentityEnv } = await import("./orchestrator/agent-auth.js");
-  const multi = { env: { BENTO_MODE: "multi" } } as never;
-  assert.deepEqual(await gitIdentityEnv(multi), {});
 });
 
 /** `.env.example` ships empty optional keys, which must read as absent. */

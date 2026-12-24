@@ -68,7 +68,7 @@ An agent is a harness, a model, and a **skill**. The skill is its standing instr
 
 |                                            |                                                                           |
 | ------------------------------------------ | ------------------------------------------------------------------------- |
-| [Bento Quick Overview](./docs/concepts.md) | Sessions, sandboxes, worktrees, spend, tenancy                               |
+| [Bento Quick Overview](./docs/concepts.md) | Sessions, sandboxes, worktrees, spend                                     |
 | [Coding agents](./docs/agents.md)          | What each tool can do, how each authenticates, talking to a working agent |
 | [Security](./docs/security.md)             | Proxy tokens, the MCP gateway, git access, network access                 |
 | [Pull requests](./docs/pull-requests.md)   | Publishing, what stays out of the diff, connecting GitHub                 |
@@ -85,7 +85,7 @@ With a sandbox, an agent can run any command it generates and the sandbox contai
 - Never expose the host Docker socket, host SSH keys, or host git config to a sandbox.
 - Prefer proxied API keys or personal account connections over mounting subscription credential files. A prompt-injected agent can read anything the sandbox can.
 
-What a sandbox holds and can reach, model keys, MCP credentials and the network lock included: [Security](./docs/security.md).
+What a sandbox holds and can reach, model keys and MCP credentials included: [Security](./docs/security.md).
 
 ## Report an issue
 

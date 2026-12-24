@@ -93,13 +93,6 @@ fn create_project_seeds_a_pipeline_with_agents() {
     assert!(!pipeline.stages.is_empty());
     let positions: Vec<i64> = pipeline.stages.iter().map(|s| s.position).collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "lanes in order: {positions:?}");
-
-    let profiles = client.profiles().expect("profiles");
-    for stage in &pipeline.stages {
-        if let Some(agent) = &stage.default_agent_profile_id {
-            assert!(profiles.iter().any(|p| &p.id == agent), "stage {:?} names an agent the profiles list has", stage.name);
-        }
-    }
 }
 
 #[test]
@@ -136,19 +129,17 @@ fn card_lifecycle_on_the_board() {
     assert!(!board.runs.contains_key(&card.id), "a new card has no run");
 
     let first = board.pipeline.stages[0].id.clone();
-    let moved = client.move_feature(&card.id, Some(&first)).expect("move into the first stage");
-    assert_eq!(moved.current_stage_id.as_deref(), Some(first.as_str()));
-    assert!(matches!(moved.status, FeatureStatus::Active | FeatureStatus::Gated), "{:?}", moved.status);
-    cancel_active_runs(&client, &card.id);
+    let filed = client.set_lane(&card.id, Some(&first)).expect("file under the first lane");
+    assert_eq!(filed.board_stage_id.as_deref(), Some(first.as_str()));
+    // A lane is a label: the card enters no stage and nothing starts.
+    assert_eq!((filed.current_stage_id.as_deref(), filed.status), (None, FeatureStatus::Backlog));
 
     let board = client.board(&project.id).unwrap();
-    assert!(board.in_stage(&first).any(|f| f.id == card.id));
+    assert!(board.in_lane(&first).any(|f| f.id == card.id));
+    assert!(!board.runs.contains_key(&card.id), "filing a card starts no run");
 
-    let back = client.move_feature(&card.id, None).expect("move to the backlog");
-    assert_eq!(back.current_stage_id, None);
-    // A card moved back to the backlog keeps status "active": the lane is
-    // decided by the missing stage.
-    assert!(!back.status.is_finished(), "{:?}", back.status);
+    let back = client.set_lane(&card.id, None).expect("back to the backlog");
+    assert_eq!(back.board_stage_id, None);
     assert!(client.board(&project.id).unwrap().backlog().any(|f| f.id == card.id));
 
     let finished = client.finish_feature(&card.id).expect("finish");
@@ -166,7 +157,7 @@ fn refusals_carry_the_servers_sentence() {
 
     let project = new_project(&client);
     let card = client.create_feature(&NewFeature::new(&project.id, "Bad move")).unwrap();
-    let err = client.move_feature(&card.id, Some("not-a-uuid")).unwrap_err();
+    let err = client.set_lane(&card.id, Some("not-a-uuid")).unwrap_err();
     let Error::Api { status, message, .. } = &err else { panic!("{err:?}") };
     assert_eq!((*status, message.as_str()), (400, "stageId: Invalid uuid"));
 }
@@ -182,8 +173,8 @@ fn board_stream_sees_a_card_created_while_subscribed() {
     std::thread::sleep(Duration::from_millis(500));
 
     let card = client.create_feature(&NewFeature::new(&project.id, "Streamed card")).unwrap();
-    // A create emits no board event; the move that follows does.
-    client.move_feature(&card.id, Some(&stages[0].id)).unwrap();
+    // A create emits no board event; filing the card under a lane does.
+    client.set_lane(&card.id, Some(&stages[0].id)).unwrap();
 
     let seen = recv_until(&rx, Duration::from_secs(15), |u| {
         matches!(u, BoardUpdate::Event(BoardEvent::FeatureUpdated { feature_id, .. }) if *feature_id == card.id)
@@ -232,14 +223,12 @@ fn board_stream_for_an_unknown_project_ends_with_not_found() {
 fn a_run_streams_to_its_end_and_lands_in_the_conversation() {
     let Some(client) = client() else { return };
     let project = new_project(&client);
-    let pipeline = client.pipeline(&project.id).unwrap();
-    let stage = pipeline.stages.iter().find(|s| s.default_agent_profile_id.is_some()).expect("a stage with an agent");
+    let stage = client.pipeline(&project.id).unwrap().stages.into_iter().next().expect("a lane");
     let card = client.create_feature(&NewFeature::new(&project.id, "Run card")).unwrap();
-    client.move_feature(&card.id, Some(&stage.id)).unwrap();
+    let agent = client.profiles().expect("profiles").into_iter().next().expect("an agent").id;
+    let run = client.start_run(&StartRun { feature_id: card.id.clone(), agent_profile_id: agent, stage_id: Some(stage.id), prompt: None }).expect("start a run");
 
-    // Entering the stage started its agent. However it goes, the stream must
-    // replay its lines in order and end with `done`.
-    let run = client.get_feature(&card.id).unwrap().runs.into_iter().next().expect("moving into the stage started a run");
+    // However the run goes, the stream must replay its lines in order and end with `done`.
     let (_handle, rx) = client.run_channel(&run.id, 0).unwrap();
     std::thread::sleep(Duration::from_secs(2));
     if client.get_run(&run.id).unwrap().status.is_active() {
@@ -322,16 +311,11 @@ fn a_live_run_streams_typing_and_can_be_cancelled() {
     let project = new_project(&client);
     let stage = client.pipeline(&project.id).unwrap().stages[0].clone();
     let card = client.create_feature(&NewFeature::new(&project.id, "Fake run card")).unwrap();
-    client.move_feature(&card.id, Some(&stage.id)).unwrap();
-    // The stage's own agent starts on entry; let it finish or stop it.
-    cancel_active_runs(&client, &card.id);
-    wait_idle(&client, &card.id);
-
     let run = client
         .start_run(&StartRun {
             feature_id: card.id.clone(),
             agent_profile_id: fake.id.clone(),
-            stage_id: None,
+            stage_id: Some(stage.id.clone()),
             prompt: Some("SLOW".into()),
         })
         .expect("start a run");

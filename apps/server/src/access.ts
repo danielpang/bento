@@ -3,7 +3,6 @@ import {
   agentRuns,
   customModelProviders,
   features,
-  member,
   pipelines,
   projects,
   runArtifacts,
@@ -13,83 +12,34 @@ import {
 } from "@bento/db";
 import type { Context } from "hono";
 import type { AppContext } from "./context.js";
-import { actor, activeOrg } from "./middleware/actor.js";
+import { actor } from "./middleware/actor.js";
 import { isPipelineRun } from "./orchestrator/pipeline-run.js";
 import { tenantDb as db } from "./middleware/tenant.js";
 
-/**
- * Which projects the caller may see. Local mode: ownership. Multi mode: every
- * member of the project's organization, and projects with a null
- * organizationId stay visible to their creator.
- */
-export async function visibleProjectFilter(ctx: AppContext, c: Context): Promise<SQL | undefined> {
-  const userId = actor(c);
-  if (ctx.env.BENTO_MODE !== "multi") return eq(projects.ownerId, userId);
-
-  const memberships = await db(c, ctx)
-    .select({ organizationId: member.organizationId })
-    .from(member)
-    .where(eq(member.userId, userId));
-  const orgIds = memberships.map((m) => m.organizationId);
-
-  const ownOnly = and(eq(projects.ownerId, userId), isNull(projects.organizationId));
-  if (orgIds.length === 0) return ownOnly;
-  return or(ownOnly, inArray(projects.organizationId, orgIds));
+/** Which projects the caller may see: the ones they own. */
+export async function visibleProjectFilter(_ctx: AppContext, c: Context): Promise<SQL | undefined> {
+  return eq(projects.ownerId, actor(c));
 }
 
-/**
- * Re-resolves the session's active organization against current membership.
- * Sessions can outlive a removal, so activeOrg alone is not an authorization
- * check.
- */
-export async function getActiveOrganizationMembership(ctx: AppContext, c: Context) {
-  if (ctx.env.BENTO_MODE !== "multi") return null;
-  const organizationId = activeOrg(c);
-  if (!organizationId) return null;
 
-  const [membership] = await db(c, ctx)
-    .select({ organizationId: member.organizationId, role: member.role })
-    .from(member)
-    .where(and(eq(member.userId, actor(c)), eq(member.organizationId, organizationId)));
-  return membership ?? null;
-}
-
-/** Re-check live membership before acting on a custom provider id. */
 export async function getAccessibleCustomProvider(ctx: AppContext, c: Context, id: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
   const [provider] = await db(c, ctx).select().from(customModelProviders)
     .where(and(eq(customModelProviders.id, id), isNull(customModelProviders.deletedAt)));
   if (!provider) return null;
-  if (ctx.env.BENTO_MODE !== "multi") return provider.ownerId === actor(c) ? provider : null;
-  const membership = await getActiveOrganizationMembership(ctx, c);
-  return membership?.organizationId === provider.organizationId ? provider : null;
+  return provider.ownerId === actor(c) ? provider : null;
 }
 
 /** Throws-free check that the caller may act on one project. */
 export async function canAccessProject(ctx: AppContext, c: Context, projectId: string): Promise<boolean> {
   const [project] = await db(c, ctx).select().from(projects).where(eq(projects.id, projectId));
-  if (!project) return false;
-  const userId = actor(c);
-  if (ctx.env.BENTO_MODE !== "multi") return project.ownerId === userId;
-  if (!project.organizationId) return project.ownerId === userId;
-
-  const [membership] = await db(c, ctx)
-    .select()
-    .from(member)
-    .where(and(eq(member.userId, userId), eq(member.organizationId, project.organizationId)));
-  return Boolean(membership);
-}
-
-/** The org a new project should belong to, or null in local mode. */
-export function newProjectOrg(ctx: AppContext, c: Context): string | null {
-  return ctx.env.BENTO_MODE === "multi" ? activeOrg(c) : null;
+  return project?.ownerId === actor(c);
 }
 
 /**
  * Entity-level access: each returns the row only when the caller may act on
  * its project, else null, which routes answer as 404 so a probe learns
- * nothing. These routes are as powerful as the orchestrator: a stage's
- * gateCriteria can carry a command the server runs in the project's sandbox.
+ * nothing.
  */
 export async function getAccessibleFeature(ctx: AppContext, c: Context, featureId: string) {
   const [feature] = await db(c, ctx).select().from(features).where(eq(features.id, featureId));

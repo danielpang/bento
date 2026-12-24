@@ -12,7 +12,6 @@ import {
   swarms,
   type Db,
 } from "@bento/db";
-import type { Entitlements } from "../context.js";
 import { SWARM_FULL, startRunIfIdle } from "./start-run.js";
 
 /**
@@ -91,7 +90,6 @@ function start(
     swarmTaskId?: string | null;
     agentProfileId?: string;
   },
-  entitlements?: Entitlements,
 ) {
   return startRunIfIdle(
     db,
@@ -103,7 +101,6 @@ function start(
       agentProfileId: values.agentProfileId ?? LOCAL_PROFILE,
       prompt: "",
     },
-    entitlements,
   );
 }
 
@@ -273,52 +270,6 @@ test("a judge is refused per leaf, and separately for the swarm as a whole", asy
     "a judge of the whole swarm is not a judge of that leaf",
   );
   assert.equal(await start({ swarmId: swarm.id, role: "judge" }), "busy");
-});
-
-test("the plan is asked about the team whose swarm it is, and busy is asked first", async () => {
-  const swarm = await makeSwarm({ projectId: TEAM_PROJECT, organizationId: "org-a" });
-  const asked: string[] = [];
-  const refusing = {
-    canAddMember: async () => null,
-    canActivateFeature: async () => null,
-    canStartRun: async (organizationId: string) => {
-      asked.push(organizationId);
-      return { reason: "This team has used its agent hours for the month." };
-    },
-  } as unknown as Entitlements;
-
-  const answer = await start({ swarmId: swarm.id, role: "planner", agentProfileId: TEAM_PROFILE }, refusing);
-  // The refusal names the ceiling: agent hours come back on their own, a
-  // dollar budget waits for a person.
-  assert.deepEqual(answer, {
-    outOfCompute: "This team has used its agent hours for the month.",
-    cap: "plan",
-  });
-  assert.deepEqual(asked, ["org-a"], "the organization comes off the locked swarm row");
-  const rows = await db.select().from(agentRuns).where(eq(agentRuns.swarmId, swarm.id));
-  assert.equal(rows.length, 0, "a refused start inserts nothing");
-
-  // Busy is the more specific answer.
-  const allowing = {
-    canAddMember: async () => null,
-    canActivateFeature: async () => null,
-    canStartRun: async () => null,
-  } as unknown as Entitlements;
-  assert.ok(isRun(await start({ swarmId: swarm.id, role: "planner", agentProfileId: TEAM_PROFILE }, allowing)));
-  asked.length = 0;
-  assert.equal(await start({ swarmId: swarm.id, role: "planner", agentProfileId: TEAM_PROFILE }, refusing), "busy");
-  assert.deepEqual(asked, [], "nobody's plan was asked about a swarm that is already busy");
-});
-
-test("a swarm outside any organization has no plan to ask", async () => {
-  // Local mode, and a personal project in multi mode: nothing to charge.
-  const swarm = await makeSwarm();
-  const refusing = {
-    canAddMember: async () => null,
-    canActivateFeature: async () => null,
-    canStartRun: async () => ({ reason: "no" }),
-  } as unknown as Entitlements;
-  assert.ok(isRun(await start({ swarmId: swarm.id, role: "planner" }, refusing)));
 });
 
 /** The dollar budget is the one cap a local install has. */

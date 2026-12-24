@@ -4,9 +4,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { mcpCredentials, mcpServers, member, user } from "@bento/db";
 import type { AppContext } from "../context.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { tenantDb as db } from "../middleware/tenant.js";
-import { allowMcpHosts } from "../orchestrator/sandbox-network.js";
 import { maskSecret } from "../secrets.js";
 import { pingMcpServer } from "../mcp/client.js";
 import { safeFetchPolicy } from "../mcp/safe-fetch.js";
@@ -282,10 +281,6 @@ export function mcpRoutes(ctx: AppContext) {
           scopes: body.scopes ?? null,
         })
         .returning();
-      // A locked team's list shows every team endpoint it turns on.
-      if (!body.personal && access.organizationId) {
-        await allowMcpHosts(db(c, ctx), access.organizationId, [body.url]);
-      }
       return c.json({ id: row!.id }, 201);
     } catch {
       return c.json({ error: "a server with this slug already exists" }, 409);
@@ -354,13 +349,6 @@ export function mcpRoutes(ctx: AppContext) {
     }
 
     await db(c, ctx).update(mcpServers).set(update).where(eq(mcpServers.id, server.id));
-    // Turning a team server on, or repointing it, puts its endpoint on a
-    // locked team's list. Turning it off leaves the entry for a person to
-    // remove.
-    const enabledNow = body.enabled ?? server.enabled;
-    if (!server.userId && server.organizationId && enabledNow && (body.enabled === true || body.url !== undefined)) {
-      await allowMcpHosts(db(c, ctx), server.organizationId, [body.url ?? server.url]);
-    }
     return c.json({ ok: true, reconnectRequired: wipe });
   });
 
@@ -606,20 +594,9 @@ export function mcpRoutes(ctx: AppContext) {
       return outcome(c, "invalid");
     }
     if (state.userId !== actor(c)) return outcome(c, "invalid");
-    if ((activeOrg(c) ?? null) !== state.organizationId) return outcome(c, "organization");
+    if (state.organizationId) return outcome(c, "organization");
 
     // Live membership re-check, minutes after connect began.
-    if (state.organizationId) {
-      const [row] = await db(c, ctx)
-        .select({ role: member.role })
-        .from(member)
-        .where(and(eq(member.organizationId, state.organizationId), eq(member.userId, actor(c))))
-        .limit(1);
-      if (!row) return outcome(c, "denied");
-      if (state.scope === "org" && row.role !== "owner" && row.role !== "admin") return outcome(c, "denied");
-    } else if (ctx.env.BENTO_MODE === "multi") {
-      return outcome(c, "denied");
-    }
 
     const server = await serverFor(ctx, c, state.organizationId, state.serverId);
     if (!server || server.authType !== "oauth" || !server.tokenEndpoint || !server.clientId) {
@@ -817,16 +794,5 @@ async function requireAccess(
   ctx: AppContext,
   c: Parameters<typeof actor>[0],
 ): Promise<{ ok: true; organizationId: string | null; canManage: boolean } | { ok: false }> {
-  const organizationId = activeOrg(c);
-  if (organizationId) {
-    const [row] = await db(c, ctx)
-      .select({ role: member.role })
-      .from(member)
-      .where(and(eq(member.organizationId, organizationId), eq(member.userId, actor(c))))
-      .limit(1);
-    if (!row) return { ok: false };
-    return { ok: true, organizationId, canManage: row.role === "owner" || row.role === "admin" };
-  }
-  if (ctx.env.BENTO_MODE === "multi") return { ok: false };
   return { ok: true, organizationId: null, canManage: true };
 }

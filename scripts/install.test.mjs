@@ -33,13 +33,13 @@ before(async () => {
   } else {
     const fixture = path.join(temporary, `bento-${tag}`);
     await mkdir(path.join(fixture, "dist"), { recursive: true });
-    await writeFile(path.join(fixture, "package.json"), JSON.stringify({ name: "@bento/tui", type: "module", version: releaseVersion(tag) }));
+    await writeFile(path.join(fixture, "package.json"), JSON.stringify({ name: "@bento/cli", type: "module", version: releaseVersion(tag) }));
     await writeFile(path.join(fixture, "dist/cli.js"), `import {readFileSync} from 'node:fs';
 if (process.argv[2] === 'update') {
   try { await (await import('./update.js')).runUpdate(); }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 } else console.log(process.argv[2] === '--version' ? 'v' + JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version : 'Bento usage');\n`);
-    const updater = ts.transpileModule(await readFile(path.join(root, "apps/tui/src/update.ts"), "utf8"), {
+    const updater = ts.transpileModule(await readFile(path.join(root, "apps/cli/src/update.ts"), "utf8"), {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     await writeFile(path.join(fixture, "dist/update.js"), updater);
@@ -258,12 +258,11 @@ test("bento update refuses source and unmanaged installations before any downloa
   } finally { await writeFile(marker, metadata); }
 });
 
-test("real release includes native rendering, embedded server and migrations without workspace links", {
+test("real release includes the embedded server and migrations without workspace links", {
   skip: !process.env.BENTO_TEST_ARCHIVE,
 }, async () => {
   assert.match(await readFile(path.join(env.BENTO_INSTALL_DIR, "sandbox/Dockerfile"), "utf8"), /^FROM /m);
   const { stdout } = await execFile(process.execPath, ["--input-type=module", "-e", `
-    import sharp from 'sharp';
     import { createRequire } from 'node:module';
     import { readFile } from 'node:fs/promises';
     import path from 'node:path';
@@ -271,8 +270,7 @@ test("real release includes native rendering, embedded server and migrations wit
     const require = createRequire(import.meta.resolve('@bento/server'));
     const journal = path.join(path.dirname(require.resolve('@bento/db')), '../migrations/meta/_journal.json');
     if (!JSON.parse(await readFile(journal, 'utf8')).entries.length) throw Error('Missing migrations');
-    const png = await sharp({ create: { width: 2, height: 2, channels: 4, background: '#00aaff' } }).png().toBuffer();
-    if (!png.length || typeof startServer !== 'function') throw Error('Broken runtime');
+    if (typeof startServer !== 'function') throw Error('Broken runtime');
     console.log('Packaged runtime works');
   `], { cwd: env.BENTO_INSTALL_DIR });
   assert.match(stdout, /Packaged runtime works/);

@@ -19,11 +19,11 @@ const answerBody = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(false), error: z.string().max(2000) }),
 ]);
 
-/** The desktop app's end of its browser panel. Local mode only: the app and the server share a person. */
+/** The desktop app's end of its browser panel. Loopback only: the app and the server share a machine. */
 export function browserHostRoutes(ctx: AppContext, host: BrowserHost) {
   const routes = new Hono();
   routes.use("*", async (c, next) => {
-    if (ctx.env.BENTO_MODE === "multi" || !isLoopbackHost(c.req.url)) return c.json({ error: "not found" }, 404);
+    if (!isLoopbackHost(c.req.url)) return c.json({ error: "not found" }, 404);
     await next();
   });
 

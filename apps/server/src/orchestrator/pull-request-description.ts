@@ -93,7 +93,7 @@ export async function recordPullRequestDescription(
 export async function applyToOpenPullRequests(ctx: AppContext, feature: Feature, say?: (text: string) => Promise<void>) {
   // The recorded pull requests merged, and the description is for the next one.
   if (feature.followUpBranch) return;
-  const publisher = await githubConnectionFor(ctx, feature.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   if (!publisher) return;
   const targets = await featurePullRequestTargets(ctx.db, feature);
   if (targets.length === 0) return;

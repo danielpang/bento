@@ -80,17 +80,14 @@ pub fn sidebar(s: &State, t: &Tokens, k: &Kit) -> El {
         sb = sb.child(section("Running now", t));
     }
     for (lane, card) in running {
-        // A session's card works in the backlog without a stage, and the row says so.
-        let place = if card.stageless { crate::screens::parts::NO_STAGE.to_owned() } else { lane.name.clone() };
-        let detail = if card.agent.is_empty() { place } else { format!("{place} · {}", card.agent) };
-        sb = sb.child(live(card, &detail, metal::CHROME, 1.0, s, t));
+        sb = sb.child(live(card, &lane.name, metal::CHROME, 1.0, s, t));
     }
     if !waiting.is_empty() {
         sb = sb.child(section("Needs you", t));
     }
-    for (lane, card) in waiting {
-        let detail = if s.card.asks(card) { "Waiting for your answer".to_owned() } else { lane.rule.clone() };
-        sb = sb.child(live(card, &detail, metal::GOLD, 0.0, s, t));
+    for (_, card) in waiting {
+        let detail = if s.card.asks(card) { "Waiting for your answer" } else { "Waiting for input" };
+        sb = sb.child(live(card, detail, metal::GOLD, 0.0, s, t));
     }
     let settings = SidebarRow::new("Settings")
         .icon(&icons::SETTINGS)
@@ -118,7 +115,7 @@ fn open_live(s: &mut State, id: &str, session: bool) {
 }
 
 fn live_selected(s: &State, card: &Card) -> bool {
-    if card.stageless {
+    if card.session {
         s.screen == Screen::Sessions && s.sessions.open.as_ref().is_some_and(|o| o.feature == card.id)
     } else {
         s.screen == Screen::Board && s.selected.as_deref() == Some(&card.id)
@@ -157,7 +154,7 @@ pub fn rail(s: &State, t: &Tokens, k: &Kit) -> El {
     let orbs = running.iter().map(|(_, c)| (*c, metal::CHROME, 1.0)).chain(waiting.iter().map(|(_, c)| (*c, metal::GOLD, 0.0)));
     for (card, material, flow) in orbs {
         let id = card.id.clone();
-        let session = card.stageless;
+        let session = card.session;
         let selected = live_selected(s, card);
         let mut o = row()
             .key(format!("rail-live-{}", card.id))
@@ -203,7 +200,7 @@ fn rail_item(glyph: &'static Icon, name: &str, selected: bool, t: &Tokens, go: i
 
 fn live(card: &Card, detail: &str, material: u32, flow: f32, s: &State, t: &Tokens) -> El {
     let id = card.id.clone();
-    let session = card.stageless;
+    let session = card.session;
     let mut r = row()
         .key(format!("live-{}", card.id))
         .w_full()

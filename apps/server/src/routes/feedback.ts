@@ -61,7 +61,7 @@ export function feedbackRoutes(ctx: AppContext) {
       url: prefilledIssueUrl(feedback),
       reason,
     });
-    const token = ctx.env.BENTO_MODE === "multi" ? undefined : await savedGitHubToken(ctx, null);
+    const token = await savedGitHubToken(ctx);
     if (!token) return c.json(fallback("no_token"));
 
     let response: Response;

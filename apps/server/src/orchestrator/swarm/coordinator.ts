@@ -45,7 +45,6 @@ import {
 import { observedAverageRunCost, budgetIsLow, enforcedSpend, money, spendOf } from "./ledger.js";
 import { ensureSwarmWatchdog, hasWatchedSwarms, stopSwarmWatchdog, WATCHED_SWARMS } from "./watchdog.js";
 import { captureSwarmSpend, type SwarmSpendOutcome } from "./spend.js";
-import { queueSwarmSlackNotify } from "../slack-notify.js";
 import { ownershipOf, RUN_LEASE_MS } from "../run-ownership.js";
 import { isUsageLimitError, MAX_USAGE_LIMIT_WAITS, usageLimitResetsAt } from "../usage-limit.js";
 
@@ -255,7 +254,7 @@ export async function tickSwarm(
   ctx: AppContext,
   swarmId: string,
   deps: SwarmTickDeps = {
-    startRun: (tx, values) => startRunIfIdle(tx as unknown as Db, values, ctx.entitlements, ctx.analytics),
+    startRun: (tx, values) => startRunIfIdle(tx as unknown as Db, values, ctx.analytics),
     /**
      * Present so step four knows this deployment performs landings; empty
      * because the job must not be sent inside the transaction.
@@ -263,7 +262,7 @@ export async function tickSwarm(
     startLanding: async () => {},
     liveInputs: ctx.liveInputs,
     instanceId: ownershipOf(ctx).instanceId,
-    checkCompute: (tx, id) => swarmComputeRefusal(tx as unknown as Db, id, ctx.entitlements),
+    checkCompute: (tx, id) => swarmComputeRefusal(tx as unknown as Db, id),
   },
 ): Promise<SwarmTickResult | null> {
   const events: BoardEvent[] = [];
@@ -352,7 +351,6 @@ export async function tickSwarm(
      */
     if (result.becameDone) {
       await enqueueSwarmPush(ctx, { kind: "swarm", swarmId });
-      await queueSwarmSlackNotify(ctx, { type: "swarm_completed", swarmId });
     }
     /* Reported once, on the transition. */
     if (result.becameFinal) await captureSwarmSpend(ctx, swarmId, result.becameFinal);

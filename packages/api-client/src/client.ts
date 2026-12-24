@@ -66,7 +66,7 @@ export interface TokenStore {
 
 export interface ClientOptions {
   baseUrl: string;
-  /** Bearer token source for non-browser clients (TUI, Mac app). */
+  /** Bearer token source for non-browser clients (CLI, Mac app). */
   tokens?: TokenStore;
   fetch?: typeof fetch;
   /** Fires once per new console build (`x-bento-build`) seen on a response. */
@@ -584,24 +584,6 @@ export class BentoClient {
     const body = await res.text();
     if (!res.ok) throw new ApiError(res.status, body || res.statusText);
     return body;
-  }
-
-  exportPipeline(projectId: string) {
-    return this.requestText(`/api/projects/${projectId}/pipeline/export`);
-  }
-
-  /** Applies one. Stages are matched by slug, so a live board keeps its cards. */
-  importPipeline(projectId: string, yaml: string) {
-    return this.request<{
-      stages: number;
-      agents: number;
-      removedStages: string[];
-      skippedRepositories: string[];
-    }>(`/api/projects/${projectId}/pipeline/import`, {
-      method: "POST",
-      headers: { "content-type": "application/yaml" },
-      body: yaml,
-    });
   }
 
   exportAgents() {

@@ -687,6 +687,13 @@
       "when": 1795400000000,
       "tag": "0097_session_browser",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1795500000000,
+      "tag": "0098_board_lane",
+      "breakpoints": true
     }
   ]
 }

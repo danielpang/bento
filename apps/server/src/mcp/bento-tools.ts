@@ -299,7 +299,7 @@ async function applyNow(
   rowIds: string[],
   branch: string,
 ): Promise<string> {
-  const publisher = await githubConnectionFor(ctx, feature.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   // Only the card's own branch has pull requests; a follow-up branch gets its first at its publish.
   const targets = publisher && branch === cardBranch(feature) ? await featurePullRequestTargets(ctx.db, feature) : [];
   const applied =

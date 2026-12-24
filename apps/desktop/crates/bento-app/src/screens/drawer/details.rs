@@ -1,29 +1,15 @@
-//! The drawer's Details tab: the branch, requirements, cost, runs and
+//! The drawer's Details tab: the branch, cost, runs and
 //! history, in the console's words.
 
-use bento_client::{AgentRun, FeatureEvent, FeatureStatus, GateCheck, RunStatus};
+use bento_client::{AgentRun, FeatureEvent, RunStatus};
 use rune::{El, ScrollSpec, col, el, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit};
 
-use super::{Review, recheck};
-use crate::model::{LaneKind, REVIEW_RULE};
+use super::Review;
+use crate::model::LaneKind;
 use crate::pages::artifacts::{Load, created_label};
 use crate::pages::sessions::{ago, now_unix, run_words, token_count};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono};
-
-/// Names for requirement types, as the console's `CRITERION_NAMES`.
-fn criterion_name(kind: &str) -> &'static str {
-    match kind {
-        "manual" => "A person approves",
-        "run_succeeded" => "The agent finished",
-        "agent_judge" => "An agent verifies the work is complete",
-        "command" => "A command succeeds",
-        "checks_pass" => "GitHub checks pass",
-        "pr_comments_resolved" => "No unresolved review comments",
-        _ => "A requirement this version does not recognize",
-    }
-}
 
 /// Who or what moved the card, as `historyTriggerLabel` says it.
 fn trigger_label(e: &FeatureEvent) -> String {
@@ -110,62 +96,6 @@ fn faint(text: impl Into<String>, t: &Tokens) -> El {
     label(text, 12.5, 400.0, t.faint).wrap()
 }
 
-fn check(c: &GateCheck, t: &Tokens) -> El {
-    let color = match c.status.as_str() {
-        "passed" => t.succeeded,
-        "failed" => t.failed,
-        _ => t.gated,
-    };
-    let name = criterion_name(&c.criterion.kind);
-    let detail = c.detail.as_ref().and_then(|d| d.message.clone()).unwrap_or_else(|| "Not evaluated yet".into());
-    let mut text = col().grow(1.0).shrink().gap(2.0).child(label(name, 12.5, 500.0, t.text).wrap());
-    if detail != name {
-        text = text.child(label(detail, 12.0, 400.0, t.dim).wrap().selectable(true));
-    }
-    row()
-        .key(format!("check-{}", c.id))
-        .w_full()
-        .gap(10.0)
-        .items_start()
-        .child(label("●", 12.0, 700.0, color).w(12.0))
-        .child(text)
-}
-
-fn requirements(s: &State, r: &Review, t: &Tokens, k: &Kit) -> Option<El> {
-    let f = &r.detail.as_ref()?.feature;
-    let stage = f.current_stage_id.as_deref()?;
-    if matches!(f.status, FeatureStatus::Done | FeatureStatus::Cancelled) {
-        return None;
-    }
-    let manual = s.lanes.iter().find(|l| l.kind == LaneKind::Stage(stage.to_owned())).is_some_and(|l| l.rule == REVIEW_RULE);
-    let mut c = section("requirements", "Requirements", t);
-    match &r.gate {
-        Load::Loading => {}
-        Load::Failed { message, .. } => c = c.child(super::changes::failed(message, t)),
-        Load::Ready(g) if !g.checks.is_empty() => {
-            for x in &g.checks {
-                c = c.child(check(x, t));
-            }
-        }
-        Load::Ready(_) if manual => {
-            c = c.child(faint("You decide on this card: Approve moves it on, Reject sends it back. There are no automatic requirements.", t));
-        }
-        Load::Ready(_) => {
-            c = c.child(faint("Nothing has been evaluated yet. The requirements are checked when a run finishes, or when you press Re-check requirements.", t));
-        }
-    }
-    if !manual {
-        let again = Button::new("Re-check requirements")
-            .variant(ButtonVariant::Neutral)
-            .disabled(r.rechecking || s.busy)
-            .on_press(recheck)
-            .build(k)
-            .key("recheck");
-        c = c.child(row().child(again));
-    }
-    Some(c)
-}
-
 fn dot(color: rune::color::Color) -> El {
     el().size(7.0, 7.0).radius(3.5).fill(color)
 }
@@ -198,16 +128,13 @@ fn run_row(r: &Review, run: &AgentRun, now: i64, t: &Tokens) -> El {
     c
 }
 
-pub fn tab(s: &State, card: &str, t: &Tokens, k: &Kit) -> El {
+pub fn tab(s: &State, card: &str, t: &Tokens) -> El {
     let frame = |c: El| col().key("drawer-details").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(c);
     let Some(r) = s.review.of(card) else { return frame(faint("Loading the conversation.", t)) };
     let mut c = col().w_full().gap(20.0).pr(4.0).pb(12.0);
     let detail = r.detail.as_ref();
     if let Some(branch) = detail.and_then(|d| d.feature.branch_name.clone()) {
         c = c.child(section("branch", "Branch", t).child(mono(branch, 12.0, t.text).wrap().selectable(true)));
-    }
-    if let Some(req) = requirements(s, r, t, k) {
-        c = c.child(req);
     }
     let runs = detail.map_or(&[][..], |d| &d.runs[..]);
     let cost = spend(runs).unwrap_or_else(|| "Not reported".into());
@@ -272,7 +199,6 @@ mod tests {
         assert_eq!(describe(&event("status_changed", None, None, "system"), &stages), "Now ready for review");
         assert_eq!(trigger_label(&event("stage_moved", None, None, "manual")), "by dana@example.com");
         assert_eq!(trigger_label(&event("stage_moved", None, None, "gate_auto_back")), "returned by a gate");
-        assert_eq!(criterion_name("command"), "A command succeeds");
     }
 
     #[test]

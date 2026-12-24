@@ -49,10 +49,7 @@ export async function personalEndpointRedirected(
 }
 
 export async function isCurrentMember(ctx: AppContext, userId: string, organizationId: string | null) {
-  if (ctx.env.BENTO_MODE !== "multi") return userId === ctx.userId;
-  if (!organizationId) return true;
-  const [row] = await ctx.db.select({ id: member.id }).from(member).where(and(eq(member.userId, userId), eq(member.organizationId, organizationId))).limit(1);
-  return Boolean(row);
+  return userId === ctx.userId;
 }
 export async function accountForRun(ctx: AppContext, userId: string | null, organizationId: string | null, cli: string, model: string) {
   // No project-owner or organization fallback for unattended work.

@@ -5,7 +5,7 @@ import type { SandboxDriver, SandboxHandle } from "@bento/sandbox";
 import { captureJobErrors } from "../../analytics.js";
 import type { AppContext } from "../../context.js";
 import { githubConnectionFor } from "../../github.js";
-import { SandboxGone, wakeSwarmSandbox } from "../hibernate-sandbox.js";
+import { SandboxGone, requireSandbox } from "../sandbox-gone.js";
 import { fetchRemoteBranchBundle, hostBranchSource, pushBranches, recordPushedHead, type PublishableRepository } from "../publish.js";
 import { QUEUE_POLL_SECONDS } from "../queue.js";
 import { driverForSandbox, SandboxDriverUnavailable } from "../sandbox-driver.js";
@@ -100,7 +100,7 @@ export async function pushTaskBranch(
   if (flags.landedHeads && Object.keys(flags.landedHeads).length > 0) return;
   const [swarm] = await ctx.db.select().from(swarms).where(eq(swarms.id, task.swarmId)).limit(1);
   if (!swarm) return;
-  const publisher = options.publisher ?? (await githubConnectionFor(ctx, swarm.organizationId));
+  const publisher = options.publisher ?? (await githubConnectionFor(ctx));
   if (!publisher) {
     if (options.required) throw new SwarmBranchNotSaved(task.id, "the organization has no GitHub connection", "swarm task");
     return;
@@ -109,7 +109,7 @@ export async function pushTaskBranch(
   const [row] = (await ctx.db.select().from(sandboxes).where(eq(sandboxes.swarmTaskId, task.id)))
     .filter((candidate) => candidate.status !== "destroyed");
   const source = await branchSource(ctx, row, swarmTaskWorkspaceKey(swarm.id, task.id), () =>
-    wakeSwarmSandbox(ctx, row!, swarm, task.agentProfileId ?? swarm.workerProfileId),
+    requireSandbox(row!),
   );
   // The machine is gone: its branch was pushed before, or the task is
   // starting over.
@@ -204,7 +204,7 @@ export async function pushSwarmBranch(
 ): Promise<void> {
   const [swarm] = await ctx.db.select().from(swarms).where(eq(swarms.id, swarmId)).limit(1);
   if (!swarm) return;
-  const publisher = options.publisher ?? (await githubConnectionFor(ctx, swarm.organizationId));
+  const publisher = options.publisher ?? (await githubConnectionFor(ctx));
   if (!publisher) {
     if (options.required) throw new SwarmBranchNotSaved(swarm.id, "the organization has no GitHub connection");
     return;
@@ -215,7 +215,7 @@ export async function pushSwarmBranch(
       )
     : [];
   const source = await branchSource(ctx, row, swarmWorkspaceKey(swarm.id), () =>
-    wakeSwarmSandbox(ctx, row!, swarm, swarm.plannerProfileId),
+    requireSandbox(row!),
   );
   if (!source) {
     if (options.required) throw new SwarmBranchNotSaved(swarm.id, "its machine cannot export the branch");
@@ -296,7 +296,7 @@ export async function remoteBranchBundles(
 ): Promise<Map<string, { branch: string; data: Buffer; headSha: string; baseSha: string; inBase: boolean }>> {
   const bundles = new Map<string, { branch: string; data: Buffer; headSha: string; baseSha: string; inBase: boolean }>();
   if (!input.pushedHeads || Object.keys(input.pushedHeads).length === 0) return bundles;
-  const publisher = options.publisher ?? (await githubConnectionFor(ctx, input.organizationId));
+  const publisher = options.publisher ?? (await githubConnectionFor(ctx));
   if (!publisher) return bundles;
   for (const repo of input.repoRows) {
     if (!repo.repoUrl || !input.pushedHeads[repo.repoUrl]) continue;

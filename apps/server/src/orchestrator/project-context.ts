@@ -15,12 +15,6 @@ import type { AppContext } from "../context.js";
 export const PROJECT_GOAL_MAX = 4000;
 export const PROJECT_LINKS_MAX = 20;
 export const PROJECT_FILES_MAX = 20;
-/** A hosted server's limit on one file. A local server has none: the bytes stay on the person's own disk. */
-export const HOSTED_PROJECT_FILE_MAX_BYTES = 5 * 1024 * 1024;
-
-export function projectFileMaxBytes(env: Pick<AppContext["env"], "BENTO_MODE">): number | null {
-  return env.BENTO_MODE === "multi" ? HOSTED_PROJECT_FILE_MAX_BYTES : null;
-}
 
 /** Two minutes, plus a second for every megabyte. */
 function copyTimeoutMs(bytes: number): number {

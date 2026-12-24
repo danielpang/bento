@@ -33,15 +33,12 @@ const STREAM: &str = "card-run";
 const ASKING: &str = "The agent is asking";
 
 pub enum Dialog {
-    Reject(Box<TextEdit>),
     Delete,
     Rollback,
-    Move,
 }
 
-/// The New card chat's choice of starting an agent at once, kept between cards.
+/// The New card chat's choice of agent, kept between cards.
 pub struct StartNow {
-    pub on: bool,
     pub cli: &'static str,
     pub model: TextEdit,
     pub harness_open: bool,
@@ -51,7 +48,7 @@ pub struct StartNow {
 impl Default for StartNow {
     fn default() -> Self {
         let cli = crate::pages::sessions::HARNESSES[0].0;
-        StartNow { on: false, cli, model: TextEdit::new(crate::pages::sessions::starting_model(cli, None)), harness_open: false, models: Default::default() }
+        StartNow { cli, model: TextEdit::new(crate::pages::sessions::starting_model(cli, None)), harness_open: false, models: Default::default() }
     }
 }
 
@@ -79,6 +76,8 @@ pub struct CardState {
     pub notes: Vec<(String, bool)>,
     pub dialog: Option<Dialog>,
     pub more: bool,
+    /// The lane picker in the actions bar is open.
+    pub lane_open: bool,
     /// The card whose whole description shows; any other shows its first lines.
     pub description_open: Option<String>,
     /// Cards known to have a question waiting on a person.

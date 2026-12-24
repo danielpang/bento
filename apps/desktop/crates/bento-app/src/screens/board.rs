@@ -4,8 +4,8 @@ use rune::{El, col, row, spacer};
 
 use crate::data;
 use crate::metal::{self, ring};
-use crate::model::{Card, Lane, LaneKind, Status};
-use crate::screens::parts::{key, no_stage_chip, pill, status_color};
+use crate::model::{Card, Lane, Status};
+use crate::screens::parts::{key, pill, status_color};
 use crate::state::State;
 use crate::theme::{Tokens, label, mono, Touch};
 
@@ -46,17 +46,13 @@ fn lane(l: &Lane, s: &State, t: &Tokens) -> El {
         .child(label(l.name.clone(), 13.0, 600.0, t.text).truncate().shrink())
         .child(mono(l.cards.len().to_string(), 11.0, t.faint));
     let mut lane = col().key(format!("lane-{}", l.key())).w(LANE_W).gap(10.0).child(head);
-    if matches!(l.kind, LaneKind::Stage(_)) {
-        let rule = col().key("rule").gap(2.0).child(label(l.rule.clone(), 11.5, 400.0, t.faint)).child(label(l.agent.clone(), 11.5, 400.0, t.dim));
-        lane = lane.child(rule);
-    }
     for c in &l.cards {
-        lane = lane.child(card(c, l, s, t));
+        lane = lane.child(card(c, s, t));
     }
     lane
 }
 
-fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
+fn card(c: &Card, s: &State, t: &Tokens) -> El {
     let id = c.id.clone();
     let selected = s.selected.as_deref() == Some(&c.id);
     // Running and gated cards say so with metal, a failed one with its pill.
@@ -93,25 +89,16 @@ fn card(c: &Card, l: &Lane, s: &State, t: &Tokens) -> El {
     let pill_status = if asks { Status::Gated } else { c.status };
     let word = if c.held && !asks { crate::screens::inspector::HELD } else { pill_word(c.status, c.run_status.is_some(), asks) };
     foot = foot.child(pill(word, status_color(pill_status, t), t));
-    // A session's agent works with its card in the backlog; the chip says that is on purpose.
-    if c.stageless {
-        foot = foot.child(no_stage_chip(t));
-    }
-    // The lane header already names its agent; a card repeats it only when it differs.
-    if !c.agent.is_empty() && c.agent != l.agent {
-        foot = foot.child(label(c.agent.clone(), 11.5, 400.0, t.faint).truncate().shrink());
-    }
     if let Some((number, url)) = &c.pr {
         foot = foot.child(spacer()).child(pr_chip(*number, url.clone(), t));
     }
-    if c.status == Status::Gated || asks {
+    if asks {
         let id = c.id.clone();
-        let name = if asks { "Answer" } else { "Review" };
-        let review = key(name, metal::KEY_GOLD, t, Some(move |s: &mut State, _: &mut rune::Tx| data::select_card(s, &id)));
+        let answer = key("Answer", metal::KEY_GOLD, t, Some(move |s: &mut State, _: &mut rune::Tx| data::select_card(s, &id)));
         if c.pr.is_none() {
             foot = foot.child(spacer());
         }
-        foot = foot.child(review.key("review"));
+        foot = foot.child(answer.key("review"));
     }
     card.child(foot)
 }
@@ -137,11 +124,11 @@ pub fn spoken(c: &Card, asks: bool) -> String {
         Status::Idle => "not started",
         Status::Running if c.held => "waiting for a message",
         Status::Running => "running",
-        Status::Gated => "ready for review",
+        Status::Gated => "waiting for input",
         Status::Failed => "failed",
         Status::Succeeded => "finished",
     };
-    if c.stageless { format!("{}, {state}, no stage", c.title) } else { format!("{}, {state}", c.title) }
+    format!("{}, {state}", c.title)
 }
 
 fn pr_chip(number: u64, url: Option<String>, t: &Tokens) -> El {

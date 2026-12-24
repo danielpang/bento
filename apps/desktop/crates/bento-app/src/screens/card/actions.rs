@@ -1,19 +1,16 @@
-//! The drawer's actions bar and the dialogs behind Reject, Delete, Undo and Move.
+//! The drawer's actions bar and the dialogs behind Delete and Undo.
 
 use bento_client::{CardRunRow, Client, RunStatus};
-use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, Field, IconButtonVariant, Kit, TextArea};
+use rune::{El, Tx, row};
+use rune_kit::{Button, ButtonVariant, Dialog as KitDialog, IconButtonVariant, Kit, Select};
 
 use super::stop::{StopDoes, stop_help};
 use super::{Dialog, Msg, pulls};
 use crate::data::{self, Action, err};
 use crate::icons;
-use crate::metal;
-use crate::model::{Card, Lane, LaneKind, Status};
+use crate::model::{Card, Lane, LaneKind};
 use crate::screens::menu;
-use crate::screens::parts::key;
 use crate::state::State;
-use crate::theme::{Tokens, label};
 
 fn button(name: impl Into<String>, k: &Kit, busy: bool, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     Button::new(name).variant(ButtonVariant::Neutral).disabled(busy).on_press(f).build(k)
@@ -40,77 +37,50 @@ fn act(s: &mut State, work: impl FnOnce(&Client) -> bento_client::Result<()> + S
 }
 
 
-/// The most text buttons the bar holds before the rest move into the menu.
-/// Fewer in a narrow window.
-fn bar_room(s: &State) -> usize {
-    if s.narrow() { 2 } else { 3 }
+const LANE_SELECT: &str = "card-lane";
+
+/// Files the card under the lane with this name. A label only: nothing starts.
+fn file_under(s: &mut State, name: &str) {
+    s.card.lane_open = false;
+    let Some(dest) = s.lanes.iter().find(|l| l.name == name).map(|l| l.kind.clone()) else { return };
+    let Some(id) = s.card.feature.clone() else { return };
+    act(s, move |c| match dest {
+        LaneKind::Backlog => c.set_lane(&id, None).map(drop),
+        LaneKind::Stage(stage) => c.set_lane(&id, Some(&stage)).map(drop),
+        LaneKind::Completed => c.finish_feature(&id).map(drop),
+    });
 }
 
-pub fn actions(s: &State, c: &Card, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn actions(s: &State, c: &Card, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.busy;
-    let mut buttons: Vec<El> = Vec::new();
-    let Some(index) = s.lanes.iter().position(|l| l.cards.iter().any(|x| x.id == c.id)) else { return row().key("actions").w_full() };
-    let lane = &s.lanes[index];
-    let no_repos = s.card.no_repositories();
-    match &lane.kind {
-        LaneKind::Backlog => {
-            let mut b = Button::new("Start pipeline").variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press(action(&c.id, Action::Advance));
-            if no_repos {
-                b = b.help(pulls::REPOSITORY_SETUP_MESSAGE);
-            }
-            buttons.push(b.build(k).key("advance"));
-        }
-        LaneKind::Completed => buttons.push(button("Reopen", k, busy, action(&c.id, Action::Back)).key("reopen")),
-        LaneKind::Stage(_) => {
-            if c.status == Status::Gated {
-                let approve = (!busy).then(|| action(&c.id, Action::Approve));
-                buttons.push(key("Approve", metal::KEY_GOLD, t, approve).key("approve"));
-                buttons.push(button("Reject", k, busy, open(|| Dialog::Reject(Box::new(TextEdit::new(""))))).key("reject"));
-            } else if let Some(next) = s.lanes.get(index + 1).filter(|l| matches!(l.kind, LaneKind::Stage(_))) {
-                buttons.push(button(format!("Move to {}", next.name), k, busy, action(&c.id, Action::Advance)).key("advance"));
-            }
-        }
+    let Some(lane) = s.lane_of(&c.id) else { return row().key("actions").w_full() };
+    let mut group = row().key("action-buttons").gap(8.0).flex_wrap().center_y().grow(1.0).shrink().min_w(0.0);
+    if lane.kind == LaneKind::Completed {
+        group = group.child(button("Reopen", k, busy, action(&c.id, Action::Reopen)).key("reopen"));
+    } else {
+        let names: Vec<&str> = s.lanes.iter().map(|l| l.name.as_str()).collect();
+        let picker = Select::new(LANE_SELECT, &names)
+            .label("Lane")
+            .current(Some(lane.name.as_str()))
+            .open(s.card.lane_open)
+            .width(170.0)
+            .disabled(busy)
+            .on_toggle(|s: &mut State| s.card.lane_open = !s.card.lane_open)
+            .on_close(|s: &mut State| s.card.lane_open = false)
+            .on_choose(|s: &mut State, v: &str, _: &mut Tx| file_under(s, v))
+            .build(k, layer);
+        group = group.child(picker);
     }
-    // Create PR and Run, each as a button and as a menu row. Run keeps its
-    // place longest.
-    let mut extra: Vec<(El, menu::Action)> = Vec::new();
     if s.card.feature.as_deref() == Some(&c.id)
         && let Some(pr) = pulls::create_pr_action(s, k)
     {
-        let refusal = s.card.publish_refusal();
-        let item = menu::Action::new("create-pr", "Create PR", |s: &mut State, _: &mut Tx| pulls::publish(s)).disabled(busy || refusal.is_some()).note(refusal);
-        extra.push((pr, item));
+        group = group.child(pr);
     }
-    let active = c.run_status.is_some_and(RunStatus::is_active);
-    if !active
-        && let (LaneKind::Stage(_), Some(profile)) = (&lane.kind, lane.agent_profile_id.clone())
-    {
-        let mut run = Button::new(format!("Run {}", lane.agent)).variant(ButtonVariant::Neutral).disabled(busy || no_repos).on_press(action(&c.id, Action::Run { profile: profile.clone() }));
-        if no_repos {
-            run = run.help(pulls::REPOSITORY_SETUP_MESSAGE);
-        }
-        let item = menu::Action::new("run", format!("Run {}", lane.agent), action(&c.id, Action::Run { profile }))
-            .disabled(busy || no_repos)
-            .note(no_repos.then_some(pulls::REPOSITORY_SETUP_MESSAGE));
-        extra.push((run.build(k).key("run"), item));
-    }
-    let room = bar_room(s).saturating_sub(buttons.len());
-    let overflow = extra.len().saturating_sub(room);
-    let mut moved = Vec::new();
-    for (n, (el, item)) in extra.into_iter().enumerate() {
-        if n < overflow { moved.push(item) } else { buttons.push(el) }
-    }
-    let group = buttons.into_iter().fold(row().key("action-buttons").gap(8.0).flex_wrap().center_y().grow(1.0).shrink().min_w(0.0), |g, b| g.child(b));
     let mut icon_row = row().key("action-icons").gap(4.0).center_y();
-    if active {
+    if c.run_status.is_some_and(RunStatus::is_active) {
         icon_row = icon_row.child(stop_button(s, k));
     }
-    if let LaneKind::Stage(_) = lane.kind {
-        icon_row = icon_row.child(icons::button(&icons::BACK, "Send back a stage").variant(IconButtonVariant::Ghost).disabled(busy).on_press(action(&c.id, Action::Back)).build(k).key("back"));
-    }
-    let mut items = moved;
-    items.extend(more_actions(s, c, lane));
-    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, items, k, layer);
+    let menu = menu::more("card-more", s.card.more, |s, open| s.card.more = open, more_actions(s, c, lane), k, layer);
     row().key("actions").w_full().gap(8.0).items_start().child(group).child(icon_row.child(menu))
 }
 
@@ -126,22 +96,11 @@ fn stop_button(s: &State, k: &Kit) -> El {
         .key("stop")
 }
 
-/// The menu: manual moves, undoing the last run, and deleting the card last.
+/// The menu: undoing the last run, and deleting the card last.
 fn more_actions(s: &State, c: &Card, lane: &Lane) -> Vec<menu::Action> {
     let busy = s.busy;
     let finished = lane.kind == LaneKind::Completed;
     let mut more = Vec::new();
-    if !finished {
-        let id = c.id.clone();
-        more.push(
-            menu::Action::new("finish", "Mark completed", move |s: &mut State, _: &mut Tx| {
-                let id = id.clone();
-                act(s, move |c| c.finish_feature(&id).map(drop));
-            })
-            .disabled(busy),
-        );
-        more.push(menu::Action::new("move", "Move to…", open(|| Dialog::Move)).disabled(busy));
-    }
     if !finished && s.card.latest_run().is_some_and(|r| r.checkpoint_id.is_some()) {
         more.push(menu::Action::new("rollback", "Undo this run", open(|| Dialog::Rollback)).disabled(busy));
     }
@@ -213,7 +172,7 @@ fn buttons(k: &Kit, busy: bool, confirm: El) -> El {
         .child(confirm)
 }
 
-pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
+pub fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let (Some(d), Some(feature)) = (&s.card.dialog, &s.card.detail) else { return };
     if !super::shows_drawer(s) || s.selected.as_deref() != Some(&feature.feature.id) {
         return;
@@ -221,28 +180,6 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let busy = s.busy;
     let dialog = |key: &str, title: String| KitDialog::new(key.to_owned(), title).width(crate::theme::dialog::CONFIRM).fit().open(true).close_disabled(busy).on_close(close);
     match d {
-        Dialog::Reject(reason) => {
-            let submit = |s: &mut State, _: &mut Tx| reject(s);
-            let field = Field::new()
-                .label("Reason (optional)")
-                .control(
-                    TextArea::new(reason)
-                        .label("Reason (optional)")
-                        .placeholder("The API shape does not match the design")
-                        .width(None)
-                        .rows(3)
-                        .on_edit(reason_mut)
-                        .on_submit(submit)
-                        .build(k)
-                        .key("reject-reason"),
-                )
-                .build(k);
-            let confirm = crate::screens::parts::primary("Reject", t, !(busy), submit).key("reject-confirm");
-            dialog("reject-dialog", "Reject this card".into())
-                .child(col().w_full().px(16.0).child(field))
-                .child(buttons(k, busy, confirm))
-                .build(k, layer);
-        }
         Dialog::Delete => {
             let prs: Vec<u64> = feature.pull_requests.iter().map(|p| p.number).collect();
             let mut text = delete_consequences(feature.feature.branch_name.as_deref(), &feature.runs, &prs);
@@ -285,59 +222,7 @@ pub fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
                 .child(buttons(k, busy, confirm))
                 .build(k, layer);
         }
-        Dialog::Move => {
-            let here = s.lane_of(&feature.feature.id).map(|l| l.key());
-            let mut list = col().w_full().px(16.0).gap(6.0);
-            for lane in &s.lanes {
-                let dest = lane.kind.clone();
-                let current = here.as_deref() == Some(lane.key().as_str());
-                let name = if current { format!("{} (here now)", lane.name) } else { lane.name.clone() };
-                let mut b = Button::new(name)
-                    .variant(ButtonVariant::Outline)
-                    .disabled(busy || current)
-                    .on_press(move |s: &mut State| move_to(s, dest.clone()));
-                if let LaneKind::Stage(_) = lane.kind {
-                    b = b.help(format!("{} · {}", lane.rule, lane.agent));
-                }
-                list = list.child(b.build(k).w_full().key(format!("move-{}", lane.key())));
-            }
-            // Moving is how a run starts by hand, so the dialog says so before anyone picks.
-            let note = label("Entering a stage with an assigned agent starts that agent.", 12.0, 400.0, t.faint).wrap();
-            dialog("move-dialog", "Move this card".into())
-                .child(list.child(note))
-                .child(row().w_full().padding(16.0).justify_end().child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(close).build(k).key("dialog-cancel")))
-                .build(k, layer);
-        }
     }
-}
-
-fn reason_mut(s: &mut State) -> &mut TextEdit {
-    let s: &mut crate::state::Desk = s;
-    match &mut s.card.dialog {
-        Some(Dialog::Reject(r)) => r,
-        _ => &mut s.card.scratch,
-    }
-}
-
-fn reject(s: &mut State) {
-    let Some(Dialog::Reject(reason)) = &s.card.dialog else { return };
-    let reason = reason.text.trim().to_owned();
-    let Some(id) = s.card.feature.clone() else { return };
-    if reason.is_empty() {
-        s.card.dialog = None;
-        data::act(s, &id, Action::Reject);
-    } else {
-        act(s, move |c| c.reject_feature(&id, Some(&reason)).map(drop));
-    }
-}
-
-fn move_to(s: &mut State, dest: LaneKind) {
-    let Some(id) = s.card.feature.clone() else { return };
-    act(s, move |c| match dest {
-        LaneKind::Backlog => c.move_feature(&id, None).map(drop),
-        LaneKind::Stage(stage) => c.move_feature(&id, Some(&stage)).map(drop),
-        LaneKind::Completed => c.finish_feature(&id).map(drop),
-    });
 }
 
 #[cfg(test)]

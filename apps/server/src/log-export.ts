@@ -44,13 +44,10 @@ export function startLogExport(env: Env): LogExport | null {
     resource: resourceFromAttributes({
       "service.name": env.OTEL_SERVICE_NAME,
       "bento.mode": env.BENTO_MODE,
-      // The same name and values the events carry, so one filter works across
-      // metrics, errors and logs.
-      environment: env.BENTO_ENVIRONMENT,
     }),
     processors: [
       new BatchLogRecordProcessor({
-        // Explicit url and headers from env, because the embedded TUI passes
+        // Explicit url and headers from env, because the embedded CLI passes
         // overrides that never reach process.env. The exporter reads timeout,
         // compression and TLS from the process environment itself.
         exporter: new OTLPLogExporter({

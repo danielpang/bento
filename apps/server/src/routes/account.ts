@@ -5,10 +5,10 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 import { agentAccounts, agentProfiles, pipelines, projects, repositories, secrets, stages, user, userSecrets } from "@bento/db";
-import { getActiveOrganizationMembership, visibleProjectFilter } from "../access.js";
+import { visibleProjectFilter } from "../access.js";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
-import { actor, activeOrg } from "../middleware/actor.js";
+import { actor } from "../middleware/actor.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import {
   captureOnboardingCompleted,
@@ -23,13 +23,8 @@ const patchOnboarding = z.object({
   outcome: z.enum(["completed", "skipped"]).optional(),
   source: z.enum(["intro", "walkthrough", "settings"]).optional(),
 });
-const patchMascots = z.object({ show: z.boolean() });
-const patchBeta = z.object({ enabled: z.boolean() });
 
-/**
- * The signed-in person's preferences. Keyed by the acting user alone, so a
- * request reaches only its own row and no access helper is needed.
- */
+/** The person's preferences, keyed by the acting user alone. */
 export function accountRoutes(ctx: AppContext) {
   return new Hono()
     .get("/onboarding", async (c) => {
@@ -48,7 +43,7 @@ export function accountRoutes(ctx: AppContext) {
           .returning({ id: user.id });
         if (updated) {
           const userId = actor(c);
-          const organizationId = activeOrg(c);
+          const organizationId = null;
           deferAfterCommit(c, async () => {
             captureOnboardingCompleted(ctx.analytics, { userId, organizationId, source: "already_set_up" });
           });
@@ -68,7 +63,7 @@ export function accountRoutes(ctx: AppContext) {
         .returning({ walkthrough: user.onboardingWalkthrough });
       if (!row) return c.json({ error: "not found" }, 404);
       const userId = actor(c);
-      const organizationId = activeOrg(c);
+      const organizationId = null;
       const decision = onboardingDecision(walkthrough, outcome);
       deferAfterCommit(c, async () => {
         if (decision === "reenabled") {
@@ -84,43 +79,12 @@ export function accountRoutes(ctx: AppContext) {
         }
       });
       return c.json({ walkthrough: row.walkthrough });
-    })
-    .get("/mascots", async (c) => {
-      const [row] = await db(c, ctx)
-        .select({ show: user.boardMascots })
-        .from(user)
-        .where(eq(user.id, actor(c)))
-        .limit(1);
-      return c.json({ show: row?.show ?? false });
-    })
-    /** Off when they are dismissed on the board; on again from Settings, Account. */
-    .patch("/mascots", zValidator("json", patchMascots), async (c) => {
-      const { show } = c.req.valid("json");
-      const [row] = await db(c, ctx)
-        .update(user)
-        .set({ boardMascots: show, updatedAt: new Date() })
-        .where(eq(user.id, actor(c)))
-        .returning({ show: user.boardMascots });
-      if (!row) return c.json({ error: "not found" }, 404);
-      return c.json({ show: row.show });
-    })
-    /** The person's hosted beta switch, which counts only in a team that allows beta. */
-    .patch("/beta", zValidator("json", patchBeta), async (c) => {
-      if (ctx.env.BENTO_MODE !== "multi") return c.json({ error: "not found" }, 404);
-      const { enabled } = c.req.valid("json");
-      const [row] = await db(c, ctx)
-        .update(user)
-        .set({ betaFeatures: enabled, updatedAt: new Date() })
-        .where(eq(user.id, actor(c)))
-        .returning({ enabled: user.betaFeatures });
-      if (!row) return c.json({ error: "not found" }, 404);
-      return c.json({ enabled: row.enabled });
     });
 }
 
 /**
  * Whether the person already has what the walkthrough sets up: a project with
- * a repository whose every stage has an agent, an agent of their own, a
+ * a repository, an agent of their own, a
  * model provider key or connected subscription, and GitHub able to publish.
  */
 async function alreadySetUp(ctx: AppContext, c: Context): Promise<boolean> {
@@ -132,7 +96,6 @@ async function alreadySetUp(ctx: AppContext, c: Context): Promise<boolean> {
     .limit(1);
   if (!profile) return false;
 
-  const projectStages = sql`${stages} JOIN ${pipelines} ON ${pipelines.id} = ${stages.pipelineId} WHERE ${pipelines.projectId} = ${projects.id}`;
   const [project] = await tx
     .select({ id: projects.id })
     .from(projects)
@@ -140,15 +103,11 @@ async function alreadySetUp(ctx: AppContext, c: Context): Promise<boolean> {
       and(
         await visibleProjectFilter(ctx, c),
         sql`EXISTS (SELECT 1 FROM ${repositories} WHERE ${repositories.projectId} = ${projects.id})`,
-        sql`EXISTS (SELECT 1 FROM ${projectStages})`,
-        sql`NOT EXISTS (SELECT 1 FROM ${projectStages} AND ${stages.defaultAgentProfileId} IS NULL)`,
       ),
     )
     .limit(1);
   if (!project) return false;
 
-  const membership = await getActiveOrganizationMembership(ctx, c);
-  const organizationId = membership?.organizationId ?? null;
   const [subscription] = await tx
     .select({ id: agentAccounts.id })
     .from(agentAccounts)
@@ -161,25 +120,18 @@ async function alreadySetUp(ctx: AppContext, c: Context): Promise<boolean> {
         .from(userSecrets)
         .where(and(eq(userSecrets.userId, actor(c)), inArray(userSecrets.name, [...PROVIDER_API_KEYS])))
         .limit(1);
-  // Matches the keys the console lists: a multi mode account outside a team has no shared ones.
-  const sharedVisible = ctx.env.BENTO_MODE !== "multi" || organizationId;
   const [sharedKey] =
-    subscription || personalKey || !sharedVisible
+    subscription || personalKey
       ? []
       : await tx
           .select({ id: secrets.id })
           .from(secrets)
-          .where(
-            and(
-              organizationId ? eq(secrets.organizationId, organizationId) : isNull(secrets.organizationId),
-              inArray(secrets.name, [...PROVIDER_API_KEYS]),
-            ),
-          )
+          .where(and(isNull(secrets.organizationId), inArray(secrets.name, [...PROVIDER_API_KEYS])))
           .limit(1);
   if (!subscription && !personalKey && !sharedKey) return false;
 
   try {
-    return Boolean(await githubConnectionFor(ctx, organizationId, tx));
+    return Boolean(await githubConnectionFor(ctx));
   } catch {
     return false;
   }

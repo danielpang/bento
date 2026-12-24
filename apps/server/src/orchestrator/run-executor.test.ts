@@ -31,7 +31,7 @@ test("a hosted run without a key points at Agents, Model provider keys", () => {
   );
 });
 
-test("a local run without a key still points at bento setup", () => {
+test("a local run without a key points at Settings", () => {
   assert.match(
     missingRequiredEnvMessage({
       missing: ["ANTHROPIC_API_KEY"],
@@ -42,7 +42,7 @@ test("a local run without a key still points at bento setup", () => {
       sharing: false,
       canShareLogin: false,
     }),
-    /bento setup/,
+    /Save it in Settings/,
   );
 });
 

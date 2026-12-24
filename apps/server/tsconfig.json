@@ -3,7 +3,7 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    // Declarations are emitted so the TUI can embed the server. This
+    // Declarations are emitted so the CLI can embed the server. This
     // works because auth.ts exports an explicit Auth interface rather
     // than one inferred from betterAuth() (see TS2742 note there).
     "declaration": true

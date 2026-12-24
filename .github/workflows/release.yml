@@ -78,9 +78,9 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: node scripts/release-version.mjs "$TAG"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build typecheck --filter=@bento/tui...
+      - run: pnpm exec turbo run build typecheck --filter=@bento/cli...
       - run: pnpm db:migrate
-      - run: pnpm exec turbo run test --filter=@bento/tui...
+      - run: pnpm exec turbo run test --filter=@bento/cli...
       - run: node --test scripts/install.test.mjs
 
   cli:
@@ -110,7 +110,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build --filter=@bento/tui...
+      - run: pnpm exec turbo run build --filter=@bento/cli...
       - name: Package native dependencies and stamp the version
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
@@ -209,7 +209,7 @@ jobs:
             echo 'Requires Node.js 22.19 or newer. The installer selects macOS or glibc Linux, x64 or arm64, and verifies SHA-256 checksums.'
             echo 'No pnpm or source checkout is required. Run the installer again to update.'
             echo
-            echo "See [the CLI guide](https://github.com/$REPO/blob/$TAG/docs/tui.md) for local Docker setup and hosted connections."
+            echo "See [the CLI guide](https://github.com/$REPO/blob/$TAG/docs/cli.md) for running a server or a runner on your own machine."
             echo
             echo 'The macOS app uses the same release version. Download the arm64 DMG for Apple Silicon or the x64 DMG for Intel, then drag Bento to Applications.'
             echo 'The app bundles its runtime, so it does not need a separate Node.js installation. It is signed and notarized, and updates itself from stable releases.'

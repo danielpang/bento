@@ -1,10 +1,11 @@
 import { zValidator } from "@hono/zod-validator";
-import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AgentCli, AgentDelta, TurnState } from "@bento/core";
 import { agentProfiles, agentRuns, features, projects, runEvents, runQuestions, sandboxes, stages } from "@bento/db";
+import { defaultFeatureBranch } from "../orchestrator/feature-lifecycle.js";
 import type { AppContext } from "../context.js";
 import { recordedRunEvent } from "../events.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
@@ -14,14 +15,11 @@ import { nudgeRun, requestRunAbort, requestRunInterrupt } from "../orchestrator/
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { answersFor, openQuestions, storeAnswer } from "../orchestrator/questions.js";
 import { getAdapter } from "@bento/agents";
-import { modalNetworkForProject } from "../orchestrator/sandbox-network.js";
-import { markSandboxAwake } from "../orchestrator/hibernate-sandbox.js";
 import { CARD_BUSY, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import type { SandboxDriver } from "@bento/sandbox";
 import { driverForSandbox, SandboxDriverUnavailable } from "../orchestrator/sandbox-driver.js";
 import { canAccessProject, getAccessibleFeature, getAccessibleRun, getAccessibleRunOutput } from "../access.js";
-import { requireSwarms } from "../orchestrator/swarm/gate.js";
 import { runsForCaller } from "../feature-flags.js";
 
 const createRun = z.object({
@@ -41,8 +39,13 @@ export function runRoutes(ctx: AppContext) {
       const body = c.req.valid("json");
       const feature = await getAccessibleFeature(ctx, c, body.featureId);
       if (!feature) return c.json({ error: "feature not found" }, 404);
-      const stageId = body.stageId ?? feature.currentStageId;
-      if (!stageId) return c.json({ error: "feature has no current stage; advance it first" }, 400);
+      // A pipeline run names a lane. A card filed under none borrows the first, as a session does.
+      const stageId =
+        body.stageId ??
+        feature.currentStageId ??
+        feature.boardStageId ??
+        (await db(c, ctx).select({ id: stages.id }).from(stages).where(eq(stages.pipelineId, feature.pipelineId)).orderBy(asc(stages.position)).limit(1))[0]?.id;
+      if (!stageId) return c.json({ error: "This project's board has no lane, so no agent can start. Add one in Settings." }, 400);
       // A done card keeps the stage it finished in, so the stage check alone
       // is not enough.
       if (feature.status === "done" || feature.status === "cancelled") {
@@ -61,6 +64,14 @@ export function runRoutes(ctx: AppContext) {
       const [project] = await db(c, ctx).select().from(projects).where(eq(projects.id, feature.projectId));
       const executor = project?.executor ?? "server";
 
+      // Publishing reads the card's branch, so its first run names it.
+      if (!feature.branchName) {
+        await db(c, ctx)
+          .update(features)
+          .set({ branchName: defaultFeatureBranch(feature) })
+          .where(and(eq(features.id, feature.id), isNull(features.branchName)));
+      }
+
       // A held agent is released, so a run started by hand never answers
       // "busy" for an agent that is only waiting.
       await releaseHeldRuns(ctx, feature.id);
@@ -73,7 +84,7 @@ export function runRoutes(ctx: AppContext) {
         cliSessionId: body.resumeSessionId ?? null,
         executor,
         startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
+      }, ctx.analytics, (task) => deferAfterCommit(c, async () => task()));
       if (run === "busy") return c.json({ error: CARD_BUSY }, 409);
       if (run === "gone") return c.json({ error: "feature not found" }, 404);
       if ("outOfCompute" in run) return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
@@ -116,7 +127,7 @@ export function runRoutes(ctx: AppContext) {
         // The person resuming owns the hours, not whoever started the
         // original run.
         startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
+      }, ctx.analytics, (task) => deferAfterCommit(c, async () => task()));
       if (run === "busy") return c.json({ error: CARD_BUSY }, 409);
       if (run === "gone") return c.json({ error: "not found" }, 404);
       if ("outOfCompute" in run) return c.json({ error: run.outOfCompute, code: "PLAN_LIMIT" }, 402);
@@ -252,42 +263,14 @@ export function runRoutes(ctx: AppContext) {
       }
 
       try {
-        const network = driver.provider === "modal"
-          ? await (async () => {
-              const [profile] = await db(c, ctx)
-                .select({ cli: agentProfiles.cli, model: agentProfiles.model })
-                .from(agentProfiles)
-                .where(eq(agentProfiles.id, run.agentProfileId))
-                .limit(1);
-              if (!profile || !feature) {
-                throw new Error("no sandbox to roll back");
-              }
-              return modalNetworkForProject(
-                ctx,
-                feature.projectId,
-                feature.organizationId,
-                profile.cli,
-                profile.model,
-                run.startedBy,
-                run.personalCredentialIds,
-              );
-            })()
-          : {};
         await driver.restore(
           {
             externalId,
             provider: driver.provider,
             workdir: sandbox?.workdir ?? "/workspace",
-            ...network,
           },
           run.checkpointId,
         );
-        // Rollback boots a stopped Modal machine while its row still says
-        // hibernated, which no job would touch. Ready plus a new hibernation
-        // job keeps it from running until the 24 hour cap.
-        if (driver.provider === "modal" && sandbox) {
-          await markSandboxAwake(db(c, ctx), ctx, sandbox.id);
-        }
       } catch (err) {
         ctx.analytics?.captureException(err, actor(c), run.organizationId, {
           run_id: run.id,
@@ -296,17 +279,14 @@ export function runRoutes(ctx: AppContext) {
         return c.json({ error: `the sandbox could not be restored (${String(err)}). The run's work may be partly in place, so check the card's changes before retrying` }, 502);
       }
 
-      // The filesystem went back, so the gate decision made from it is stale.
-      await ctx.boss.send("gate.evaluate", { featureId: run.featureId });
       return c.json({ ok: true, restoredTo: run.checkpointId });
     })
-    /** Plain-text transcript for the TUI. Line 1 is "cursor|<lastSeq>|<runStatus>". */
+    /** Plain-text transcript for the CLI. Line 1 is "cursor|<lastSeq>|<runStatus>". */
     .get("/:id/transcript", async (c) => {
       const runId = c.req.param("id");
       const since = Number(c.req.query("since") ?? 0);
       const found = await getAccessibleRunOutput(ctx, c, runId);
       if (!found) return c.text("cursor|0|not_found", 404);
-      if (found.swarm && await requireSwarms(ctx, c, found.swarm.organizationId)) return c.text("cursor|0|not_found", 404);
       const run = found.run;
 
       const rows = await db(c, ctx)
@@ -359,7 +339,7 @@ export function runRoutes(ctx: AppContext) {
     .get("/:id/events/before", async (c) => {
       const runId = c.req.param("id");
       const found = await getAccessibleRunOutput(ctx, c, runId);
-      if (!found || (found.swarm && await requireSwarms(ctx, c, found.swarm.organizationId))) return c.json({ error: "not found" }, 404);
+      if (!found) return c.json({ error: "not found" }, 404);
       const before = Number(c.req.query("seq"));
       if (!Number.isInteger(before) || before < 1) return c.json({ error: "seq must be a positive integer" }, 400);
       const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 200) || 200, 1), 500);
@@ -393,7 +373,7 @@ export function runRoutes(ctx: AppContext) {
         Number.isFinite(lastEventId) ? lastEventId : 0,
       );
       const found = await getAccessibleRunOutput(ctx, c, runId);
-      if (!found || (found.swarm && await requireSwarms(ctx, c, found.swarm.organizationId))) return c.json({ error: "not found" }, 404);
+      if (!found) return c.json({ error: "not found" }, 404);
 
       return streamSSE(c, async (stream) => {
         let lastSeq = since;

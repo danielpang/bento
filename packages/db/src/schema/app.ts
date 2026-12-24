@@ -187,6 +187,8 @@ export const features = pgTable(
     .notNull()
     .default("backlog"),
   currentStageId: uuid("current_stage_id").references(() => stages.id),
+  /** The lane a person filed the card under on a manual board. Starts nothing. */
+  boardStageId: uuid("board_stage_id").references(() => stages.id, { onDelete: "set null" }),
   boardPosition: numeric("board_position").notNull().default("0"),
   branchName: text("branch_name"),
   /**
@@ -409,7 +411,7 @@ export const sandboxes = pgTable("sandboxes", {
    */
   swarmId: uuid("swarm_id").references((): AnyPgColumn => swarms.id, { onDelete: "set null" }),
   swarmTaskId: uuid("swarm_task_id").references((): AnyPgColumn => swarmTasks.id, { onDelete: "set null" }),
-  provider: text("provider", { enum: ["docker", "sprite", "modal"] }).notNull(),
+  provider: text("provider", { enum: ["docker"] }).notNull(),
   externalId: text("external_id").notNull(),
   status: text("status", {
     enum: ["provisioning", "ready", "busy", "hibernated", "destroyed"],
@@ -515,7 +517,7 @@ export const agentRuns = pgTable(
   threadTools: boolean("thread_tools").notNull().default(false),
   threadToolsVersion: integer("thread_tools_version").notNull().default(0),
   sandboxExecution: jsonb("sandbox_execution").$type<{
-    provider: "docker" | "sprite" | "modal" | "local-process";
+    provider: "docker" | "local-process";
     id: string;
     sandboxId: string;
     generation: number;
@@ -1666,7 +1668,7 @@ export const sandboxOperations = pgTable("sandbox_operations", {
   provider: text("provider").notNull(),
   action: text("action", { enum: ["provision", "hibernate", "wake", "destroy"] }).notNull(),
   state: text("state", { enum: ["executing", "succeeded", "unknown"] }).notNull().default("executing"),
-  handle: jsonb("handle").$type<{ externalId: string; provider: "docker" | "sprite" | "modal" | "local-process"; workdir: string; imageRef?: string }>(),
+  handle: jsonb("handle").$type<{ externalId: string; provider: "docker" | "local-process"; workdir: string; imageRef?: string }>(),
   heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }).notNull().defaultNow(),
   errorClass: text("error_class"),
   ...timestamps,

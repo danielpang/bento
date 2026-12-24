@@ -1,0 +1,31 @@
+{
+  "name": "@bento/cli",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "bento": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --import tsx \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@bento/agents": "workspace:*",
+    "@bento/api-client": "workspace:*",
+    "@bento/core": "workspace:*",
+    "@bento/sandbox": "workspace:*",
+    "@bento/server": "workspace:*",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,516 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { unwrapError } from "@bento/api-client";
+import { checkAgentPairing, planFileIsBinary, planFileMime } from "@bento/core";
+import { LocalRunner } from "./runner.js";
+import { startEmbedded } from "./embedded.js";
+import { FileTokenStore } from "./credentials.js";
+import type { CliOptions } from "./cli-options.js";
+import { prepareRepositoryPath, repositoryPathOwnerForMode } from "./repository-path.js";
+
+type HeadlessEvent =
+  | "ready"
+  | "connected"
+  | "sandbox"
+  | "stopping"
+  | "status"
+  | "error";
+
+function emit(event: HeadlessEvent, detail = ""): void {
+  const spoken: Record<HeadlessEvent, string> = {
+    ready: `Ready. The API is at ${detail}`,
+    connected: `Connected to ${detail}. Claiming runs.`,
+    sandbox: `Agents run in ${detail}.`,
+    stopping: "Stopping. Waiting for the sandboxes to close.",
+    status: detail,
+    error: detail,
+  };
+  if (event === "error") console.error(spoken[event]);
+  else console.log(spoken[event]);
+}
+
+/** Runs the whole stack, serving the API over HTTP. */
+export async function runServe(options: CliOptions): Promise<void> {
+  try {
+    const handle = await startEmbedded(options, (message) => emit("status", message));
+    emit("ready", handle.url);
+    emit("sandbox", handle.sandbox);
+
+    const shutdown = async () => {
+      emit("stopping");
+      await handle.stop().catch(() => {});
+      process.exit(0);
+    };
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
+
+    // Hold the process open; the server owns its own handles.
+    await new Promise(() => {});
+  } catch (err) {
+    emit("error", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+/** Runs only the claim loop. Nothing is served locally. */
+export async function runRunner(options: CliOptions): Promise<void> {
+  if (!options.server) {
+    emit("error", "runner needs --server <url>");
+    process.exit(2);
+  }
+
+  const runner = new LocalRunner({
+    baseUrl: options.server,
+    tokens: new FileTokenStore(options.server),
+    runnerId: options.runnerId,
+    sandbox: options.sandbox,
+    dataDir: options.dataDir,
+    ...(options.shareAgentAuth !== undefined ? { shareAgentAuth: options.shareAgentAuth } : {}),
+    onStatus: (message) => emit("status", message),
+  });
+
+  emit("connected", options.server);
+  emit("sandbox", options.sandbox);
+
+  const shutdown = () => {
+    emit("stopping");
+    runner.stop();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+
+  await runner.start();
+}
+
+/** Lists, adds and removes a project's repositories, for scripts and CI. */
+export async function runRepos(options: CliOptions): Promise<void> {
+  const { BentoClient } = await import("@bento/api-client");
+
+  // Local mode has no server until one runs, so this starts the embedded
+  // stack and stops it after.
+  let embedded: { url: string; stop(): Promise<void> } | undefined;
+  let baseUrl = options.server;
+  if (!baseUrl) {
+    embedded = await startEmbedded(options, bootProgress(options));
+    baseUrl = embedded.url;
+  }
+
+  try {
+    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
+    const projects = await client.listProjects();
+    if (projects.length === 0) {
+      console.error("no projects yet. Create one in the Bento app first.");
+      process.exitCode = 1;
+      return;
+    }
+
+    const wanted = options.project;
+    const project = wanted
+      ? projects.find((p) => p.id === wanted || p.name === wanted)
+      : projects.length === 1
+        ? projects[0]
+        : undefined;
+    if (!project) {
+      console.error(
+        wanted
+          ? `no project called "${wanted}". Known: ${projects.map((p) => p.name).join(", ")}`
+          : `several projects, so name one with --project: ${projects.map((p) => p.name).join(", ")}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const [action, argument] = options.positionals;
+    switch (action) {
+      case undefined:
+      case "list": {
+        const repos = await client.listRepositories(project.id);
+        // Tab separated, so cut(1) works on commands with spaces. The base
+        // branch is last so existing columns keep their places.
+        for (const repo of repos) {
+          console.log(
+            [repo.name, repo.localPath, repo.setupCommand ?? "", repo.testCommand ?? "", repo.defaultBranch].join("\t"),
+          );
+        }
+        return;
+      }
+      case "add": {
+        if (!argument) {
+          const location = options.mode === "client" ? "server path" : "path";
+          throw new Error(`repos add needs a ${location}: bento repos add /path/to/checkout`);
+        }
+        const localPath = prepareRepositoryPath(argument, repositoryPathOwnerForMode(options.mode));
+        const added = await client.addRepository(project.id, {
+          localPath,
+          ...(options.setupCommand !== undefined ? { setupCommand: options.setupCommand } : {}),
+          ...(options.testCommand !== undefined ? { testCommand: options.testCommand } : {}),
+          // Blank is the same as absent: the server asks the checkout.
+          ...(options.baseBranch ? { defaultBranch: options.baseBranch } : {}),
+        });
+        console.log(`${added.name}\t${added.localPath}\t${added.defaultBranch}`);
+        return;
+      }
+      case "set": {
+        if (
+          options.setupCommand === undefined &&
+          options.testCommand === undefined &&
+          options.baseBranch === undefined
+        ) {
+          throw new Error("repos set needs --setup, --test, or --base-branch: there is nothing else to change");
+        }
+        const repos = await client.listRepositories(project.id);
+        const target = repos.find((r) => r.name === argument || r.id === argument);
+        if (!target) throw new Error(`no repository called "${argument}" in ${project.name}`);
+        const updated = await client.updateRepository(project.id, target.id, {
+          ...(options.setupCommand !== undefined ? { setupCommand: options.setupCommand } : {}),
+          ...(options.testCommand !== undefined ? { testCommand: options.testCommand } : {}),
+          // Sent even when blank, which asks the checkout for its default
+          // again.
+          ...(options.baseBranch !== undefined ? { defaultBranch: options.baseBranch } : {}),
+        });
+        console.log(
+          [updated.name, updated.setupCommand ?? "", updated.testCommand ?? "", updated.defaultBranch].join("\t"),
+        );
+        return;
+      }
+      case "remove": {
+        const repos = await client.listRepositories(project.id);
+        const target = repos.find((r) => r.name === argument || r.id === argument);
+        if (!target) throw new Error(`no repository called "${argument}" in ${project.name}`);
+        await client.removeRepository(project.id, target.id);
+        console.log(`removed ${target.name}`);
+        return;
+      }
+      default:
+        throw new Error(`unknown repos action "${action}". Use list, add, set, or remove.`);
+    }
+  } catch (err) {
+    console.error(readableError(err));
+    process.exitCode = 1;
+  } finally {
+    await embedded?.stop().catch(() => {});
+  }
+}
+
+/** Spend per card, as the agent CLI printed it. A dash means nothing reported. */
+export async function runSpend(options: CliOptions): Promise<void> {
+  const { BentoClient } = await import("@bento/api-client");
+  const { spendCoverageNote } = await import("@bento/core");
+
+  let embedded: { url: string; stop(): Promise<void> } | undefined;
+  let baseUrl = options.server;
+  if (!baseUrl) {
+    embedded = await startEmbedded(options, bootProgress(options));
+    baseUrl = embedded.url;
+  }
+
+  try {
+    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
+    const project = await resolveProject(client, options);
+    if (!project) return;
+    const usage = await client.getUsage(project.id);
+    if (usage.totalRuns === 0) {
+      console.log("No agent runs yet.");
+    } else {
+      const measured = usage.totalRuns - usage.runsWithoutCost;
+      console.log(
+        usage.runsWithoutCost > 0
+          ? `$${usage.totalUsd.toFixed(2)}+ across ${measured} of ${usage.totalRuns} runs.`
+          : `$${usage.totalUsd.toFixed(2)} across ${usage.totalRuns} run${usage.totalRuns === 1 ? "" : "s"}.`,
+      );
+    }
+    console.error(spendCoverageNote());
+    for (const row of usage.byFeature) {
+      const cost =
+        row.runs === 0 ? "No runs" : row.costUsd === null ? "Not reported" : `$${row.costUsd.toFixed(2)}${row.runsWithoutCost > 0 ? "+" : ""}`;
+      console.log(`${row.title}\t${cost}\t${row.runs}`);
+    }
+  } catch (err) {
+    console.error(readableError(err));
+    process.exitCode = 1;
+  } finally {
+    await embedded?.stop().catch(() => {});
+  }
+}
+
+/** Conversations in a project, newest activity first. Judge runs are left out. */
+export async function runSessions(options: CliOptions): Promise<void> {
+  const { BentoClient } = await import("@bento/api-client");
+
+  let embedded: { url: string; stop(): Promise<void> } | undefined;
+  let baseUrl = options.server;
+  if (!baseUrl) {
+    embedded = await startEmbedded(options, bootProgress(options));
+    baseUrl = embedded.url;
+  }
+
+  try {
+    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
+    const project = await resolveProject(client, options);
+    if (!project) return;
+    const [{ sessions }, profiles] = await Promise.all([client.listSessions(project.id), client.listProfiles()]);
+    if (sessions.length === 0) {
+      console.log("No sessions yet. Start one in the Bento app.");
+      return;
+    }
+    const nameById = new Map(profiles.map((p) => [p.id, p.name]));
+    for (const session of sessions) {
+      const agent = session.latestRun.agentProfileId
+        ? (nameById.get(session.latestRun.agentProfileId) ?? "-")
+        : "-";
+      const cost = session.totalCostUsd === null ? "-" : `$${session.totalCostUsd.toFixed(2)}`;
+      console.log(
+        `${session.title}\t${session.latestRun.status}\t${agent}\t${session.runCount}\t${cost}`,
+      );
+    }
+  } catch (err) {
+    console.error(readableError(err));
+    process.exitCode = 1;
+  } finally {
+    await embedded?.stop().catch(() => {});
+  }
+}
+
+/** Manages MCP servers. OAuth connect needs the Bento app. */
+export async function runMcp(options: CliOptions): Promise<void> {
+  const { BentoClient } = await import("@bento/api-client");
+
+  let embedded: { url: string; stop(): Promise<void> } | undefined;
+  let baseUrl = options.server;
+  if (!baseUrl) {
+    embedded = await startEmbedded(options, bootProgress(options));
+    baseUrl = embedded.url;
+  }
+
+  try {
+    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
+    const [action, subject] = options.positionals;
+    switch (action) {
+      case undefined:
+      case "list": {
+        const status = await client.mcpStatus();
+        for (const server of status.servers) {
+          const connected = server.orgCredential?.connected || server.userCredential?.connected || server.authType === "none";
+          console.log(
+            `${server.name}\t${server.slug}\t${server.authType}\t${server.enabled ? "on" : "off"}\t${connected ? "connected" : "not connected"}`,
+          );
+        }
+        return;
+      }
+      case "add": {
+        if (!subject) throw new Error("mcp add needs a name: bento mcp add Docs --url https://example.test/mcp");
+        if (!options.url) throw new Error("mcp add needs --url <url>");
+        const slug = slugifyName(subject);
+        const created = await client.createMcpServer({
+          name: subject,
+          slug,
+          url: options.url,
+          authType: options.mcpKey ? "api_key" : "none",
+        });
+        if (options.mcpKey) {
+          await client.setMcpApiKey(created.id, options.mcpKey);
+        }
+        console.log(`${subject}\t${slug}\t${options.url}`);
+        return;
+      }
+      case "remove": {
+        if (!subject) throw new Error("mcp remove needs a name: bento mcp remove Docs");
+        const status = await client.mcpStatus();
+        const found = status.servers.find((s) => s.id === subject || s.name === subject || s.slug === subject);
+        if (!found) {
+          throw new Error(
+            `no MCP server called "${subject}". Known: ${status.servers.map((s) => s.name).join(", ") || "none"}`,
+          );
+        }
+        await client.deleteMcpServer(found.id);
+        console.log(`removed\t${found.name}`);
+        return;
+      }
+      default:
+        throw new Error(`unknown mcp action "${action}". Use list, add, or remove.`);
+    }
+  } catch (err) {
+    console.error(readableError(err));
+    process.exitCode = 1;
+  } finally {
+    await embedded?.stop().catch(() => {});
+  }
+}
+
+function slugifyName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return slug || "server";
+}
+
+/** The only project, or the one named. Otherwise sets a non-zero exit. */
+async function resolveProject(
+  client: { listProjects: () => Promise<{ id: string; name: string }[]> },
+  options: CliOptions,
+): Promise<{ id: string; name: string } | null> {
+  const projects = await client.listProjects();
+  if (projects.length === 0) {
+    console.error("no projects yet. Create one in the Bento app first.");
+    process.exitCode = 1;
+    return null;
+  }
+  const wanted = options.project;
+  const project = wanted
+    ? projects.find((p) => p.id === wanted || p.name === wanted)
+    : projects.length === 1
+      ? projects[0]
+      : undefined;
+  if (!project) {
+    console.error(
+      wanted
+        ? `no project called "${wanted}". Known: ${projects.map((p) => p.name).join(", ")}`
+        : `several projects, so name one with --project: ${projects.map((p) => p.name).join(", ")}`,
+    );
+    process.exitCode = 1;
+    return null;
+  }
+  return project;
+}
+
+/**
+ * Startup lines are progress on stderr, so they are prefixed. Only --quiet
+ * drops them.
+ */
+function bootProgress(options: CliOptions): (message: string) => void {
+  if (options.quiet) return () => {};
+  return (message: string) => console.error(`bento: ${message}`);
+}
+
+/** Shows the sentence inside the API's `{"error":"..."}` envelope. */
+function readableError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  // An error from elsewhere can also carry a response body, so unwrap it the
+  // same way.
+  return unwrapError(message);
+}
+
+/** The skill as one field: a dash, or its opening words. */
+function skillColumn(skill: string | null | undefined): string {
+  if (!skill) return "-";
+  const oneLine = skill.replaceAll(/\s+/g, " ").trim();
+  return oneLine.length > 48 ? `${oneLine.slice(0, 47)}...` : oneLine;
+}
+
+/**
+ * Manages coding agents, also as a YAML file matched by name. Edit keeps the
+ * agent's id, which stages point at; delete and add would orphan them.
+ */
+export async function runAgents(options: CliOptions): Promise<void> {
+  const { BentoClient } = await import("@bento/api-client");
+
+  let embedded: { url: string; stop(): Promise<void> } | undefined;
+  let baseUrl = options.server;
+  if (!baseUrl) {
+    embedded = await startEmbedded(options, bootProgress(options));
+    baseUrl = embedded.url;
+  }
+
+  try {
+    const client = new BentoClient({ baseUrl, tokens: new FileTokenStore(baseUrl) });
+    const [action, subject] = options.positionals;
+
+    const find = async (nameOrId: string) => {
+      const profiles = await client.listProfiles();
+      const found = profiles.find((p) => p.id === nameOrId || p.name === nameOrId);
+      if (!found) {
+        throw new Error(
+          `no agent called "${nameOrId}". Known: ${profiles.map((p) => p.name).join(", ") || "none"}`,
+        );
+      }
+      return found;
+    };
+
+    switch (action) {
+      case undefined:
+      case "list": {
+        // The skill tells two agents on the same tool and model apart. A dash
+        // keeps the columns stable for cut.
+        for (const p of await client.listProfiles()) {
+          console.log(`${p.name}\t${p.cli}\t${p.model}\t${skillColumn(p.skill)}`);
+        }
+        return;
+      }
+      case "add": {
+        if (!subject) throw new Error("agents add needs a name: bento agents add Reviewer --tool claude-code");
+        if (!options.tool || !options.model) {
+          const missing = [!options.tool && "--tool", !options.model && "--model"].filter(Boolean).join(" and ");
+          throw new Error(`agents add needs ${missing}: bento agents add Reviewer --tool claude-code --model claude-sonnet-5`);
+        }
+        // The same pairing check the console makes: a tool that cannot reach
+        // a model would otherwise fail only once a run starts.
+        const pairing = checkAgentPairing(options.tool, options.model);
+        if (pairing.status === "impossible") throw new Error(pairing.detail);
+        const made = await client.createProfile({
+          name: subject,
+          cli: options.tool,
+          model: options.model,
+          ...(options.skill ? { skill: options.skill } : {}),
+        });
+        console.log(`${made.name}\t${made.cli}\t${made.model}\t${skillColumn(made.skill)}`);
+        return;
+      }
+      case "edit": {
+        if (!subject) throw new Error("agents edit needs a name: bento agents edit Reviewer --model claude-opus-5");
+        const changes = {
+          ...(options.agentName ? { name: options.agentName } : {}),
+          ...(options.tool ? { cli: options.tool } : {}),
+          ...(options.model ? { model: options.model } : {}),
+          // An empty --skill clears it; absent leaves it alone.
+          ...(options.skill !== undefined ? { skill: options.skill || null } : {}),
+        };
+        if (Object.keys(changes).length === 0) {
+          throw new Error("nothing to change. Pass --name, --tool or --model.");
+        }
+        const target = await find(subject);
+        // Checked against the merged result, so changing only the model is
+        // judged against the agent's existing tool.
+        const pairing = checkAgentPairing(changes.cli ?? target.cli, changes.model ?? target.model);
+        if (pairing.status === "impossible") throw new Error(pairing.detail);
+        const updated = await client.updateProfile(target.id, changes);
+        console.log(`${updated.name}\t${updated.cli}\t${updated.model}\t${skillColumn(updated.skill)}`);
+        return;
+      }
+      case "remove": {
+        if (!subject) throw new Error("agents remove needs a name");
+        const target = await find(subject);
+        await client.deleteProfile(target.id);
+        console.log(`removed ${target.name}`);
+        return;
+      }
+      case "export": {
+        const { writeFile } = await import("node:fs/promises");
+        const yaml = await client.exportAgents();
+        if (subject) {
+          await writeFile(subject, yaml, "utf8");
+          console.error(`bento: wrote ${subject}`);
+        } else {
+          process.stdout.write(yaml);
+        }
+        return;
+      }
+      case "import": {
+        const { readFile } = await import("node:fs/promises");
+        if (!subject) throw new Error("agents import needs a file: bento agents import agents.yaml");
+        const result = await client.importAgents(await readFile(subject, "utf8"));
+        console.log(`${result.agents} agents`);
+        return;
+      }
+      default:
+        throw new Error(`unknown agents action "${action}". Use list, add, edit, remove, export, or import.`);
+    }
+  } catch (err) {
+    console.error(readableError(err));
+    process.exitCode = 1;
+  } finally {
+    await embedded?.stop().catch(() => {});
+  }
+}

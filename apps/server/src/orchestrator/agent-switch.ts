@@ -1,7 +1,7 @@
 import { resumesOnModel } from "@bento/core";
 import { agentProfiles, type Db } from "@bento/db";
 import { and, eq } from "drizzle-orm";
-import type { FollowUpWorkRun } from "./follow-up-source.js";
+import type { FollowUpWorkRun } from "./conversation-run.js";
 
 type Profile = typeof agentProfiles.$inferSelect;
 

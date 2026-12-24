@@ -14,12 +14,12 @@ import { customProviderRunEnv } from "../orchestrator/custom-provider.js";
 import { appendRunEvent, isUniqueViolation } from "../orchestrator/transcript.js";
 import { captureRunFinished, deliverQueuedMessage, runnerReportedError } from "../orchestrator/run-executor.js";
 import { runOutputPreview } from "../orchestrator/run-executor.js";
-import { queueRunFinishedSlack } from "../orchestrator/slack-notify.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
 import { reportSandboxReady, sandboxOrigin } from "../orchestrator/sandbox-metrics.js";
 import { asPipelineRun, isPipelineRun } from "../orchestrator/pipeline-run.js";
 import { branchForRun, cardBranch, mergedSentence } from "../orchestrator/branch-rotation.js";
 import { githubConnectionFor } from "../github.js";
+import { reapIfFinished } from "../orchestrator/feature-lifecycle.js";
 
 const claimInput = z.object({
   /** Identifies the machine claiming work, for display and debugging. */
@@ -167,7 +167,7 @@ export function runnerRoutes(ctx: AppContext) {
         candidate.run.role === "stage"
           ? await branchForRun(
               db(c, ctx),
-              await githubConnectionFor(ctx, candidate.feature.organizationId, db(c, ctx)),
+              await githubConnectionFor(ctx),
               {
                 featureId: candidate.feature.id,
                 branch: cardBranch(candidate.feature),
@@ -386,7 +386,6 @@ export function runnerRoutes(ctx: AppContext) {
         .returning({ id: agentRuns.id });
       if (!closed) return c.json({ ok: true });
       await deliverQueuedMessage(ctx, runId);
-      await queueRunFinishedSlack(ctx, runId);
 
       // Runner runs end here, not in finishRun, so the same event is emitted.
       // Only the capture: onRunFinished meters the deployment's compute, not
@@ -402,7 +401,7 @@ export function runnerRoutes(ctx: AppContext) {
           runId,
           status: body.ok ? "succeeded" : "failed",
         });
-        await ctx.boss.send("gate.evaluate", { featureId: feature.id });
+        await reapIfFinished(ctx, feature.id);
       }
       return c.json({ ok: true });
     });

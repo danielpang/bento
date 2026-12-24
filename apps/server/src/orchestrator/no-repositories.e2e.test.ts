@@ -20,10 +20,8 @@ import { eq } from "drizzle-orm";
 import { createApp } from "../app.js";
 import type { AppContext } from "../context.js";
 import { loadEnv } from "../env.js";
-import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { startFeatureFollowUpRun } from "./rebase-run.js";
 import { executeRun } from "./run-executor.js";
-import { startAssignedStageAgent } from "./stage-agent.js";
 import { NO_REPOSITORIES } from "./start-run.js";
 import { tickSwarm } from "./swarm/coordinator.js";
 
@@ -119,13 +117,6 @@ test("a project with no repositories refuses a new run and cancels one already q
   assert.deepEqual(await refused.json(), { error: NO_REPOSITORIES });
   assert.equal((await db.select({ id: agentRuns.id }).from(agentRuns)).length, 0);
 
-  await startAssignedStageAgent(
-    ctx,
-    { id: FEATURE, projectId: PROJECT },
-    { id: STAGE, defaultAgentProfileId: PROFILE },
-  );
-  assert.equal((await db.select({ id: agentRuns.id }).from(agentRuns)).length, 0);
-
   const [run] = await db
     .insert(agentRuns)
     .values({
@@ -155,13 +146,13 @@ test("a project with no repositories refuses a new run and cancels one already q
     ["cancelled"],
   );
   // A second delivery of the same job must not settle again.
-  assert.deepEqual(jobs, [{ name: "gate.evaluate", data: { featureId: FEATURE } }]);
+  assert.deepEqual(jobs, []);
 
   // A duplicate job, as a retry or boot requeue would deliver.
   await executeRun(ctx, run!.id);
   const again = await db.select().from(runEvents).where(eq(runEvents.runId, run!.id));
   assert.equal(again.length, 0);
-  assert.deepEqual(jobs, [{ name: "gate.evaluate", data: { featureId: FEATURE } }]);
+  assert.deepEqual(jobs, []);
 
   const message = await app.request(`/api/features/${FEATURE}/message`, {
     method: "POST",
@@ -263,20 +254,6 @@ test("a project with no repositories refuses a new run and cancels one already q
     .from(agentRuns)
     .where(eq(agentRuns.role, "planner"));
   assert.equal(planners.length, 1);
-
-  await db
-    .update(stages)
-    .set({ gateType: "auto", gateCriteria: [{ type: "agent_judge", agentProfileId: PROFILE }] })
-    .where(eq(stages.id, STAGE));
-  const runsBeforeJudge = await db.select({ id: agentRuns.id }).from(agentRuns);
-  await evaluateFeatureGate(ctx, FEATURE);
-  const runsAfterJudge = await db.select({ id: agentRuns.id }).from(agentRuns);
-  assert.equal(runsAfterJudge.length, runsBeforeJudge.length);
-  const [judgment] = await db.select().from(gateChecks).where(eq(gateChecks.featureId, FEATURE));
-  assert.equal(judgment?.status, "pending");
-  assert.equal((judgment?.detail as { message?: string } | null)?.message, NO_REPOSITORIES);
-
-  assert.deepEqual(jobs, [{ name: "gate.evaluate", data: { featureId: FEATURE } }]);
 
   await db.insert(repositories).values({
     projectId: PROJECT,

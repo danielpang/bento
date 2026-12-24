@@ -3,7 +3,6 @@ import type { runArtifacts } from "@bento/db";
 import type { AppContext } from "../context.js";
 import { getAccessibleArtifact, getAccessibleSwarmArtifact } from "../access.js";
 import { artifactPreviewPage, ARTIFACT_PREVIEW_POLICY } from "../artifact-preview.js";
-import { requireSwarms } from "../orchestrator/swarm/gate.js";
 
 /**
  * Serves one run artifact. Authorization is the run_artifacts row, through
@@ -33,8 +32,7 @@ async function resolveArtifact(
   if (card) return card;
   const swarm = await getAccessibleSwarmArtifact(ctx, c, id);
   if (!swarm) return null;
-  // The same gate every swarm route asks, about the swarm's own team.
-  return (await requireSwarms(ctx, c, swarm.swarm.organizationId)) ? null : swarm.artifact;
+  return swarm.artifact;
 }
 
 export function artifactRoutes(ctx: AppContext) {

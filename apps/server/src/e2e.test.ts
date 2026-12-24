@@ -15,8 +15,6 @@ import {
   featureEvents,
   featurePullRequests,
   features,
-  gateChecks,
-  githubInstallations,
   agentRuns,
   organization,
   pipelines,
@@ -59,13 +57,7 @@ import {
 import { reapSandbox } from "./orchestrator/reap-sandbox.js";
 import { archiveIdleSessions } from "./orchestrator/session-auto-archive.js";
 import { appendRunEvent, saidEarlier } from "./orchestrator/transcript.js";
-import {
-  JUDGE_PROMPT_PREFIX,
-  advanceFeature,
-  evaluateFeatureGate,
-  finishFeature,
-  moveFeatureTo,
-} from "./orchestrator/gate-evaluator.js";
+import { defaultFeatureBranch, finishFeature } from "./orchestrator/feature-lifecycle.js";
 import { CARD_BUSY_DELETE, startRunIfIdle } from "./orchestrator/start-run.js";
 import { enqueueRun } from "./orchestrator/queue.js";
 import { resolveAgentEnv } from "./orchestrator/agent-env.js";
@@ -150,7 +142,45 @@ before(async () => {
   };
   await registerJobs(ctx);
   app = createApp(ctx);
+  const request = app.request.bind(app);
+  app.request = ((input: string, init?: RequestInit) => {
+    const entered = typeof input === "string" && init?.method === "POST" ? /^\/api\/features\/([^/]+)\/advance$/.exec(input) : null;
+    return entered ? enterNextStage(entered[1]!) : request(input, init);
+  }) as typeof app.request;
 });
+
+/** The agent a test put on a stage. Nothing in the server reads it. */
+const stageAgents = new Map<string, string>();
+
+/**
+ * Test setup only: files a card under its pipeline's next stage, and starts
+ * the agent a test named for that stage through the runs route.
+ */
+async function enterNextStage(featureId: string): Promise<Response> {
+  const [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId));
+  if (!feature) return Response.json({ error: "not found" }, { status: 404 });
+  const lanes = await ctx.db.select().from(stages).where(eq(stages.pipelineId, feature.pipelineId)).orderBy(stages.position);
+  const at = lanes.findIndex((lane) => lane.id === feature.currentStageId);
+  const next = lanes[at + 1];
+  if (!next) {
+    await finishFeature(ctx, featureId, ctx.userId!);
+  } else {
+    await ctx.db
+      .update(features)
+      .set({ currentStageId: next.id, status: "active", branchName: feature.branchName ?? defaultFeatureBranch(feature) })
+      .where(eq(features.id, featureId));
+    const agent = stageAgents.get(next.id);
+    if (agent) {
+      await app.request("/api/runs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ featureId, agentProfileId: agent, stageId: next.id }),
+      });
+    }
+  }
+  const [after] = await ctx.db.select().from(features).where(eq(features.id, featureId));
+  return Response.json(after);
+}
 
 after(async () => {
   await ctx.boss.stop({ close: true, timeout: 1000 });
@@ -268,6 +298,8 @@ async function unassignStages(projectId: string): Promise<void> {
 }
 
 async function patchStage(stageId: string, patch: Record<string, unknown>) {
+  if (typeof patch.defaultAgentProfileId === "string") stageAgents.set(stageId, patch.defaultAgentProfileId);
+  else if (patch.defaultAgentProfileId === null) stageAgents.delete(stageId);
   return json<{ id: string }>(
     await app.request(`/api/stages/${stageId}`, {
       method: "PATCH",
@@ -360,7 +392,7 @@ test("a run without credentials says so in the transcript", { timeout: 90_000 },
   }
   assert.equal(failed?.status, "failed");
   assert.match(failed?.error ?? "", /No ANTHROPIC_API_KEY is configured/);
-  assert.match(failed?.error ?? "", /bento setup/, "the message points at a door local mode actually has");
+  assert.match(failed?.error ?? "", /Save it in Settings/, "the message points at a door local mode actually has");
 
   const { runs } = await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`));
   const transcript = await (await app.request(`/api/runs/${runs[0]!.id}/transcript`)).text();
@@ -850,66 +882,6 @@ test("a card's sandbox wait is measured from queueing, new first and reused afte
   assert.equal(secondEvents[0]!.properties?.selection, "existing");
 });
 
-test("a run that auto moved from a sprite to Modal records Modal as its provider", { timeout: 90_000 }, async () => {
-  const { project } = await setupProject("Auto fallback provider");
-  const feature = await createFeature(project.id, "Fallback card");
-  const profile = await fakeProfile("fallback-fake");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-  /* Fly cannot make a sprite, and "Modal" is the local driver under another name. */
-  const local = new LocalProcessDriver();
-  const sprite = {
-    provider: "sprite" as const,
-    workspace: "host" as const,
-    async provision(): Promise<never> {
-      throw new Error("sprites API returned 503");
-    },
-    exec(): AsyncIterable<never> {
-      throw new Error("a sprite that was never made runs nothing");
-    },
-    async destroy() {},
-  } as unknown as SandboxDriver;
-  const modal = Object.create(local) as SandboxDriver;
-  Object.defineProperty(modal, "provider", { value: "modal" });
-  modal.provision = async (spec) => ({ ...(await local.provision(spec)), provider: "modal" });
-  const drivers: AppContext["drivers"] = {
-    default: sprite,
-    get: (provider) => (provider === "sprite" ? sprite : provider === "modal" ? modal : undefined),
-    selectable: () => ["sprite", "modal"],
-  };
-  const failedBefore = analytics.events.length;
-  const previousDrivers = ctx.drivers;
-  ctx.drivers = drivers;
-  try {
-    const started = await json<{ id: string }>(
-      await app.request("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id, prompt: "hello" }),
-      }),
-    );
-    assert.equal(await waitForRun(started.id), "succeeded");
-
-    const [row] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, started.id));
-    assert.equal(row?.sandboxProvider, "modal", "the provider that made the machine, not the first one asked");
-
-    const events = analytics.events.slice(failedBefore);
-    const failed = events.filter((e) => e.event === SANDBOX_PROVISION_FAILED_EVENT);
-    assert.equal(failed.length, 1, "one failed attempt, and no final: the run got a machine");
-    assert.equal(failed[0]?.properties?.kind, "attempt");
-    assert.equal(failed[0]?.properties?.provider, "sprite");
-    assert.equal(failed[0]?.properties?.next_provider, "modal");
-    assert.equal(failed[0]?.properties?.run_id, started.id);
-    assert.equal(failed[0]?.properties?.run_type, "pipeline");
-    const provisioned = events.filter((e) => e.event === SANDBOX_PROVISIONED_EVENT);
-    assert.equal(provisioned[0]?.properties?.provider, "modal");
-    assert.equal(provisioned[0]?.properties?.fell_back_from, "sprite");
-    assert.equal(provisioned[0]?.properties?.run_id, started.id);
-  } finally {
-    ctx.drivers = previousDrivers;
-  }
-});
-
 /** A standing note, like a tool with no MCP support, is not repeated by every follow-up. */
 test("a system note an earlier run of the card said is not said again", { timeout: 90_000 }, async () => {
   const { project } = await setupProject("Said once");
@@ -939,110 +911,6 @@ test("a system note an earlier run of the card said is not said again", { timeou
   assert.equal(await saidEarlier(ctx, first.id, card(feature.id), note), false, "a run's own line is not an earlier one");
   assert.equal(await saidEarlier(ctx, elsewhere.id, card(other.id), note), false, "another card has not heard it");
   assert.equal(await saidEarlier(ctx, second.id, card(feature.id), "Something else."), false);
-});
-
-/** The pipeline's set still travels, as the set to bake into a Modal image. */
-test("a run asks its sandbox for its own agent, and names the pipeline's only for the image", { timeout: 90_000 }, async () => {
-  const { project, stages: projectStages } = await setupProject("Stage agent only");
-  const feature = await createFeature(project.id, "One installer");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const profileFor = async (name: string, cli: string) =>
-    json<{ id: string }>(
-      await app.request("/api/profiles", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, cli, model: cli === "fake" ? "fake-1" : "default" }),
-      }),
-    );
-  const fake = await fakeProfile("stage-only-fake");
-  const claude = await profileFor("stage-only-claude", "claude-code");
-  const codex = await profileFor("stage-only-codex", "codex");
-  // Later stages, so nothing starts while the card sits in its first.
-  const later = projectStages.slice(-2);
-  await patchStage(later[0]!.id, { defaultAgentProfileId: claude.id });
-  await patchStage(later[1]!.id, { defaultAgentProfileId: codex.id });
-
-  const local = new LocalProcessDriver();
-  const asked: { agentBinaries?: readonly string[]; imageAgentBinaries?: readonly string[] }[] = [];
-  const recording = Object.create(local) as SandboxDriver;
-  recording.provision = async (spec) => {
-    asked.push({
-      ...(spec.agentBinaries ? { agentBinaries: spec.agentBinaries } : {}),
-      ...(spec.imageAgentBinaries ? { imageAgentBinaries: spec.imageAgentBinaries } : {}),
-    });
-    return { ...(await local.provision(spec)), provider: "modal" as const };
-  };
-  // "Modal" is the local driver. The image set exists only when Modal may be
-  // used.
-  Object.defineProperty(recording, "provider", { value: "modal" });
-  const before = analytics.events.length;
-  const previousDrivers = ctx.drivers;
-  ctx.drivers = {
-    default: recording,
-    get: (provider) => (provider === "modal" ? recording : undefined),
-    selectable: () => ["modal"],
-  };
-  try {
-    const start = async (agentProfileId: string) =>
-      json<{ id: string }>(
-        await app.request("/api/runs", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ featureId: feature.id, agentProfileId, prompt: "hello" }),
-        }),
-      );
-    const first = await start(fake.id);
-    assert.equal(await waitForRun(first.id), "succeeded");
-    assert.deepEqual(asked[0], { agentBinaries: [], imageAgentBinaries: ["claude", "codex"] });
-
-    const ready = analytics.events
-      .slice(before)
-      .find((e) => e.event === SANDBOX_READY_EVENT && e.properties?.run_id === first.id);
-    assert.ok(ready, "the run's wait was not reported");
-    assert.equal(typeof ready.properties?.prepare_ms, "number", "the wait is not broken down");
-    assert.equal(typeof ready.properties?.setup_ms, "number");
-
-    const recorded = await ctx.db
-      .select({ payload: runEvents.payload })
-      .from(runEvents)
-      .where(eq(runEvents.runId, first.id))
-      .orderBy(runEvents.seq);
-    const steps = recorded
-      .map((row) => row.payload as { type: string; text?: string; progress?: boolean })
-      .filter((event) => event.type === "message" && event.progress === true);
-    assert.deepEqual(steps.map((event) => event.text), ["Starting agent.", "Agent started."]);
-
-    // This machine has no Codex, but the provision still named that one CLI.
-    const second = await start(codex.id);
-    await waitForRun(second.id);
-    assert.deepEqual(asked[1], { agentBinaries: ["codex"], imageAgentBinaries: ["claude", "codex"] });
-  } finally {
-    ctx.drivers = previousDrivers;
-  }
-
-  const elsewhere = await createFeature(project.id, "No image to bake");
-  await app.request(`/api/features/${elsewhere.id}/advance`, { method: "POST" });
-  const plain = new LocalProcessDriver();
-  const plainAsked: unknown[] = [];
-  const provisionPlain = plain.provision.bind(plain);
-  plain.provision = async (spec) => {
-    plainAsked.push({ agentBinaries: spec.agentBinaries, imageAgentBinaries: spec.imageAgentBinaries });
-    return provisionPlain(spec);
-  };
-  ctx.drivers = singleDriver(plain);
-  try {
-    const run = await json<{ id: string }>(
-      await app.request("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ featureId: elsewhere.id, agentProfileId: fake.id, prompt: "hello" }),
-      }),
-    );
-    assert.equal(await waitForRun(run.id), "succeeded");
-    assert.deepEqual(plainAsked, [{ agentBinaries: [], imageAgentBinaries: undefined }]);
-  } finally {
-    ctx.drivers = previousDrivers;
-  }
 });
 
 test("a run whose sandbox never came up records no provider, and says so once in analytics", { timeout: 90_000 }, async () => {
@@ -1157,7 +1025,7 @@ test("a project can be renamed, and removing it takes its board", async () => {
   const { project } = await setupProject("Working title");
   const feature = await createFeature(project.id, "Card that goes with it");
 
-  const renamed = await json<{ name: string; autoStartPipeline: boolean }>(
+  const renamed = await json<{ name: string }>(
     await app.request(`/api/projects/${project.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -1165,7 +1033,6 @@ test("a project can be renamed, and removing it takes its board", async () => {
     }),
   );
   assert.equal(renamed.name, "Payments revamp", "the stored name is trimmed");
-  assert.equal(renamed.autoStartPipeline, false, "a new project waits for a person by default");
 
   const blank = await app.request(`/api/projects/${project.id}`, {
     method: "PATCH",
@@ -1173,16 +1040,6 @@ test("a project can be renamed, and removing it takes its board", async () => {
     body: JSON.stringify({ name: "   " }),
   });
   assert.equal(blank.status, 400, "a name of only spaces is not a name");
-
-  const toggled = await json<{ name: string; autoStartPipeline: boolean }>(
-    await app.request(`/api/projects/${project.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ autoStartPipeline: true }),
-    }),
-  );
-  assert.equal(toggled.autoStartPipeline, true);
-  assert.equal(toggled.name, "Payments revamp", "a settings write leaves the name alone");
 
   const removed = await json<{ deletedCards: number }>(
     await app.request(`/api/projects/${project.id}`, { method: "DELETE" }),
@@ -1217,7 +1074,7 @@ test("stages can be added, and removed only when empty", async () => {
   await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
   const refused = await app.request(`/api/stages/${initial[0]!.id}`, { method: "DELETE" });
   assert.equal(refused.status, 409);
-  assert.match(((await refused.json()) as { error: string }).error, /move them first/);
+  assert.match(((await refused.json()) as { error: string }).error, /Move them first/);
 
   const removed = await app.request(`/api/stages/${created.id}`, { method: "DELETE" });
   assert.equal(removed.status, 200);
@@ -2471,105 +2328,6 @@ test("two messages racing into the parking slot both survive", { timeout: 60_000
   await waitForRun(running!.id);
 });
 
-test("a follow-up resumes the work agent's session, not the judge's", { timeout: 60_000 }, async () => {
-  const { project, stages: projectStages } = await setupProject("Judge hijack");
-  const feature = await createFeature(project.id, "Judged card");
-  const worker = await fakeProfile("judged-worker");
-  const judge = await fakeProfile("judged-judge");
-  const stage = projectStages[0]!;
-
-  const plant = async (values: {
-    profileId: string;
-    prompt: string;
-    role?: "stage" | "judge";
-    cliSessionId: string;
-    queuedAt: Date;
-  }) => {
-    const [run] = await ctx.db
-      .insert(agentRuns)
-      .values({
-        type: "pipeline",
-        featureId: feature.id,
-        stageId: stage.id,
-        agentProfileId: values.profileId,
-        prompt: values.prompt,
-        role: values.role ?? "stage",
-        status: "succeeded",
-        executor: "server",
-        cliSessionId: values.cliSessionId,
-        queuedAt: values.queuedAt,
-      })
-      .returning();
-    return run!;
-  };
-  await plant({
-    profileId: worker.id,
-    prompt: "build the thing",
-    cliSessionId: "work-sess",
-    queuedAt: new Date(Date.now() - 60_000),
-  });
-  await plant({
-    profileId: judge.id,
-    prompt: `${JUDGE_PROMPT_PREFIX} for the stage "Build". Decide whether it is complete.`,
-    role: "judge",
-    cliSessionId: "judge-sess",
-    queuedAt: new Date(),
-  });
-
-  const reply = await json<{ queued: boolean; run?: { id: string } }>(
-    await app.request(`/api/features/${feature.id}/message`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "also handle the empty case" }),
-    }),
-  );
-  assert.ok(reply.run, "an idle card answers a message with a new run");
-  const [resumed] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, reply.run!.id));
-  assert.equal(resumed?.agentProfileId, worker.id, "the worker answers, not the judge");
-  assert.equal(resumed?.cliSessionId, "work-sess", "inside the work conversation, not the judging one");
-  await waitForRun(reply.run!.id);
-});
-
-/** After a send-back the last work run is the agent of the stage the card left. */
-test("a follow-up after a send-back talks to the current stage's agent", { timeout: 60_000 }, async () => {
-  const { project, stages: projectStages } = await setupProject("Send-back follow-up");
-  const feature = await createFeature(project.id, "Sent back card");
-  const implementer = await fakeProfile("followup-impl");
-  const qa = await fakeProfile("followup-qa");
-  const impl = projectStages[0]!;
-  const quality = projectStages[2]!;
-
-  await patchStage(impl.id, { defaultAgentProfileId: implementer.id });
-  await ctx.db
-    .update(features)
-    .set({ currentStageId: impl.id, status: "active", updatedAt: new Date() })
-    .where(eq(features.id, feature.id));
-  await ctx.db.insert(agentRuns).values({
-    type: "pipeline",
-    featureId: feature.id,
-    stageId: quality.id,
-    agentProfileId: qa.id,
-    prompt: "verify the work",
-    status: "succeeded",
-    executor: "server",
-    cliSessionId: "qa-sess",
-  });
-
-  const reply = await json<{ queued: boolean; run?: { id: string } }>(
-    await app.request(`/api/features/${feature.id}/message`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "fix the empty case" }),
-    }),
-  );
-  assert.ok(reply.run, "an idle card answers a message with a new run");
-  const [resumed] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, reply.run!.id));
-  assert.equal(resumed?.agentProfileId, implementer.id, "the Implementation agent answers, not QA");
-  assert.equal(resumed?.stageId, impl.id);
-  assert.equal(resumed?.cliSessionId, null, "a different agent starts a fresh session");
-  await waitForRun(reply.run!.id);
-});
-
 test("a message the agent never confirmed is redelivered to the next run", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Unread redelivery");
   const feature = await createFeature(project.id, "Unread card");
@@ -2968,235 +2726,29 @@ test("a redirected endpoint with only a token is missing the key", async () => {
   );
 });
 
-/** Forward acts like advance, backward like send-back. Neither records an approval. */
-test("a card can be moved to any stage, and the move keeps its direction's meaning", { timeout: 120_000 }, async () => {
-  const { project, stages: projectStages } = await setupProject("Dragging");
-  const feature = await createFeature(project.id, "Drag me");
-  const profile = await fakeProfile("dragging-fake");
-  const move = (stageId: string | null) =>
-    app.request(`/api/features/${feature.id}/move`, {
+test("filing a card under a board lane is a label, and starts nothing", async () => {
+  const { project, stages: projectStages } = await setupProject("Manual board");
+  const other = await setupProject("Another board");
+  const feature = await createFeature(project.id, "Track me");
+  const lane = (stageId: string | null) =>
+    app.request(`/api/features/${feature.id}/lane`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ stageId }),
     });
 
-  const third = projectStages[2]!;
-  await patchStage(third.id, { defaultAgentProfileId: profile.id });
-  const jumped = await json<{ currentStageId: string; status: string }>(await move(third.id));
-  assert.equal(jumped.currentStageId, third.id);
-  assert.equal(jumped.status, "active");
-
-  const ranAfter = await (async () => {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      const { runs } = await json<{ runs: { status: string; stageId: string }[] }>(
-        await app.request(`/api/features/${feature.id}`),
-      );
-      const run = runs.find((r) => r.stageId === third.id);
-      if (run && ["succeeded", "failed"].includes(run.status)) return run;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    return null;
-  })();
-  assert.equal(ranAfter?.status, "succeeded", "a forward move starts the stage's agent");
-
-  const history = await json<{ kind: string; trigger: string }[]>(
-    await app.request(`/api/features/${feature.id}/history`),
+  const filed = await json<{ status: string; currentStageId: string | null; boardStageId: string | null }>(
+    await lane(projectStages[1]!.id),
   );
-  assert.ok(
-    history.some((e) => e.kind === "stage_moved" && e.trigger === "manual"),
-    "the move is in the history",
-  );
+  assert.equal(filed.boardStageId, projectStages[1]!.id);
+  assert.equal(filed.currentStageId, null, "the card never enters the stage");
+  assert.equal(filed.status, "backlog");
+  const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
+  assert.equal(runs.length, 0, "no agent starts because a card changed lanes");
 
-  // Backward: the left stage's verdicts are gone and the destination does not
-  // start.
-  const first = projectStages[0]!;
-  await patchStage(first.id, { defaultAgentProfileId: profile.id });
-  const idsBeforeBack = (
-    await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`))
-  ).runs.map((r) => r.id);
-  const back = await json<{ currentStageId: string }>(await move(first.id));
-  assert.equal(back.currentStageId, first.id);
-  const gate = await json<{ checks: unknown[] }>(await app.request(`/api/features/${feature.id}/gate`));
-  assert.equal(gate.checks.length, 0, "a backward move leaves no stale verdicts behind");
-  await new Promise((r) => setTimeout(r, 1500));
-  const afterBack = await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`));
-  assert.deepEqual(
-    afterBack.runs.map((r) => r.id),
-    idsBeforeBack,
-    "a backward move does not start the destination agent",
-  );
-
-  const toBacklog = await json<{ currentStageId: string | null }>(await move(null));
-  assert.equal(toBacklog.currentStageId, null);
-  const foreign = await move("00000000-0000-0000-0000-000000000000");
-  assert.equal(foreign.status, 400, "a stage outside this pipeline is refused");
-});
-
-/** The destination waits for the person to say why the card came back. */
-test("sending a card back stops the current agent and starts nothing", { timeout: 60_000 }, async () => {
-  const { project, stages } = await setupProject("Send-back stop");
-  const reviewer = await fakeProfile("sendback-stop-review");
-  const qa = await fakeProfile("sendback-stop-qa");
-  const review = stages[1]!;
-  const quality = stages[2]!;
-  await patchStage(review.id, { defaultAgentProfileId: reviewer.id });
-  await patchStage(quality.id, { defaultAgentProfileId: qa.id });
-
-  for (const status of ["queued", "running"] as const) {
-    const feature = await createFeature(project.id, `Rework me ${status}`);
-    await ctx.db
-      .update(features)
-      .set({ currentStageId: quality.id, status: "active", updatedAt: new Date() })
-      .where(eq(features.id, feature.id));
-    const [live] = await ctx.db
-      .insert(agentRuns)
-      .values({
-        type: "pipeline",
-        featureId: feature.id,
-        stageId: quality.id,
-        agentProfileId: qa.id,
-        prompt: "verify the work",
-        status,
-        executor: "runner",
-      })
-      .returning({ id: agentRuns.id });
-
-    assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
-    const detail = await json<{
-      currentStageId: string;
-      runs: { id: string; status: string; stageId: string; agentProfileId: string }[];
-    }>(await app.request(`/api/features/${feature.id}`));
-    assert.equal(detail.currentStageId, review.id);
-    const stopped = detail.runs.find((r) => r.id === live!.id);
-    assert.equal(stopped?.status, "cancelled", `a ${status} agent on the previous stage is stopped`);
-    assert.equal(detail.runs.length, 1, "send-back starts no destination run of its own");
-  }
-});
-
-test("sending a card back onto an automatic stage does not bounce it forward", { timeout: 30_000 }, async () => {
-  const { project, stages } = await setupProject("Send-back bounce");
-  const reviewer = await fakeProfile("sendback-bounce-review");
-  const qa = await fakeProfile("sendback-bounce-qa");
-  const review = stages[1]!;
-  const quality = stages[2]!;
-  await patchStage(review.id, {
-    defaultAgentProfileId: reviewer.id,
-    gateType: "auto",
-    gateCriteria: [],
-  });
-  await patchStage(quality.id, { defaultAgentProfileId: qa.id });
-
-  const feature = await createFeature(project.id, "Bounce me");
-  await ctx.db
-    .update(features)
-    .set({ currentStageId: quality.id, status: "active", updatedAt: new Date() })
-    .where(eq(features.id, feature.id));
-  await ctx.db.insert(agentRuns).values([
-    {
-      type: "pipeline",
-      featureId: feature.id,
-      stageId: review.id,
-      agentProfileId: reviewer.id,
-      prompt: "earlier review",
-      status: "succeeded",
-      executor: "runner",
-    },
-    {
-      type: "pipeline",
-      featureId: feature.id,
-      stageId: quality.id,
-      agentProfileId: qa.id,
-      prompt: "verify the work",
-      status: "succeeded",
-      executor: "runner",
-    },
-  ]);
-
-  assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
-  const idsAtSendBack = (
-    await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`))
-  ).runs.map((r) => r.id);
-  const deadline = Date.now() + 4_000;
-  while (Date.now() < deadline) {
-    const detail = await json<{ currentStageId: string; runs: { id: string }[] }>(
-      await app.request(`/api/features/${feature.id}`),
-    );
-    assert.equal(detail.currentStageId, review.id, "an automatic destination must not walk the card forward again");
-    assert.deepEqual(
-      detail.runs.map((r) => r.id).sort(),
-      idsAtSendBack.slice().sort(),
-      "send-back must not start a run that would then pass the gate",
-    );
-    await new Promise((r) => setTimeout(r, 250));
-  }
-});
-
-test("parked messages survive send-back and reach the new agent", { timeout: 60_000 }, async () => {
-  const { project, stages } = await setupProject("Send-back parked");
-  const reviewer = await fakeProfile("sendback-parked-review");
-  const qa = await fakeProfile("sendback-parked-qa");
-  const review = stages[1]!;
-  const quality = stages[2]!;
-  await patchStage(review.id, { defaultAgentProfileId: reviewer.id });
-  await patchStage(quality.id, { defaultAgentProfileId: qa.id });
-
-  const feature = await createFeature(project.id, "Parked after send-back");
-  await ctx.db
-    .update(features)
-    .set({ currentStageId: quality.id, status: "active", updatedAt: new Date() })
-    .where(eq(features.id, feature.id));
-  const [live] = await ctx.db
-    .insert(agentRuns)
-    .values({
-      type: "pipeline",
-      featureId: feature.id,
-      stageId: quality.id,
-      agentProfileId: qa.id,
-      prompt: "verify the work",
-      status: "running",
-      executor: "runner",
-      cliSessionId: "qa-sess",
-    })
-    .returning({ id: agentRuns.id });
-  await ctx.db.insert(featureMessages).values({
-    featureId: feature.id,
-    text: "the tests fail on empty input",
-  });
-
-  assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
-
-  const parked = await ctx.db.select().from(featureMessages).where(eq(featureMessages.featureId, feature.id));
-  assert.equal(parked.length, 1);
-  assert.equal(parked[0]?.status, "queued", "send-back leaves the parked message for the next conversation");
-
-  // The stopped run's terminal path must not start the destination agent.
-  await deliverQueuedMessage(ctx, live!.id);
-  const afterDeliver = await json<{
-    currentStageId: string;
-    runs: { id: string; status: string; agentProfileId: string; stageId: string }[];
-  }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(afterDeliver.runs.find((r) => r.id === live!.id)?.status, "cancelled");
-  assert.equal(afterDeliver.runs.length, 1, "ending the previous run does not start the destination agent");
-  assert.equal(afterDeliver.currentStageId, review.id);
-
-  const reply = await json<{ queued: boolean; run?: { id: string; prompt: string } }>(
-    await app.request(`/api/features/${feature.id}/message`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "add a null check like the review asked" }),
-    }),
-  );
-  assert.ok(reply.run, "the person's next message starts the destination conversation");
-  const [started] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, reply.run!.id));
-  assert.equal(started?.agentProfileId, reviewer.id, "the Code review agent answers, not QA");
-  assert.equal(started?.stageId, review.id);
-  assert.equal(started?.cliSessionId, null, "a different agent starts a fresh session");
-  assert.match(started?.prompt ?? "", /the tests fail on empty input/);
-  assert.match(started?.prompt ?? "", /add a null check like the review asked/);
-  // Runner-executed to read the prompt. Cancelled so later tests do not claim
-  // it.
-  await markCancelled(ctx, started!.id);
+  assert.equal((await lane(other.stages[0]!.id)).status, 400, "a lane of another board is refused");
+  const cleared = await json<{ boardStageId: string | null }>(await lane(null));
+  assert.equal(cleared.boardStageId, null);
 });
 
 test("a done card refuses new work and can be reopened", { timeout: 90_000 }, async () => {
@@ -3214,16 +2766,8 @@ test("a done card refuses new work and can be reopened", { timeout: 90_000 }, as
   const lastStage = projectStages[projectStages.length - 1]!;
   assert.equal(done.currentStageId, lastStage.id, "a done card keeps the stage it finished in");
 
-  for (const path of ["advance", "approve", "reject", "finish"]) {
-    const res = await app.request(`/api/features/${feature.id}/${path}`, { method: "POST" });
-    assert.equal(res.status, 409, `${path} must refuse a done card`);
-  }
-  const dragged = await app.request(`/api/features/${feature.id}/move`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ stageId: projectStages[0]!.id }),
-  });
-  assert.equal(dragged.status, 409, "move must refuse a done card too");
+  const again0 = await app.request(`/api/features/${feature.id}/finish`, { method: "POST" });
+  assert.equal(again0.status, 409, "finish must refuse a done card");
   const started = await app.request("/api/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -3241,365 +2785,12 @@ test("a done card refuses new work and can be reopened", { timeout: 90_000 }, as
   const runs = await json<{ runs: unknown[] }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(runs.runs.length, 0, "no run starts just because a card was reopened");
 
-  const again = await app.request(`/api/features/${feature.id}/approve`, { method: "POST" });
-  assert.equal(again.status, 200, "the reopened stage can be approved");
+  const again = await app.request(`/api/features/${feature.id}/finish`, { method: "POST" });
+  assert.equal(again.status, 200, "the reopened card can be finished again");
   const finished = await json<{ status: string }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(finished.status, "done");
 });
 
-test("a card can be marked done from any stage, and reopens into the one it left", { timeout: 90_000 }, async () => {
-  const { project, stages: projectStages } = await setupProject("Early finish");
-  const feature = await createFeature(project.id, "Finish early");
-  const profile = await fakeProfile("early-finish-fake");
-  const second = projectStages[1]!;
-
-  await app.request(`/api/features/${feature.id}/move`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ stageId: second.id }),
-  });
-  const done = await json<{ status: string; currentStageId: string | null }>(
-    await app.request(`/api/features/${feature.id}/finish`, { method: "POST" }),
-  );
-  assert.equal(done.status, "done");
-  assert.equal(done.currentStageId, second.id, "the card keeps the stage it was finished from");
-
-  // The gate evaluation on arrival must leave a finished card alone.
-  await new Promise((r) => setTimeout(r, 1500));
-  const settled = await json<{ status: string }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(settled.status, "done", "the stage's gate must not un-finish the card behind you");
-  const history = await json<
-    { kind: string; trigger: string; fromStageId: string | null; toStageId: string | null; toStatus: string | null }[]
-  >(await app.request(`/api/features/${feature.id}/history`));
-  const left = history.filter((e) => e.kind === "stage_moved" && e.toStageId === null);
-  assert.equal(left.length, 1, "finishing records the move off the stage once");
-  assert.equal(left[0]?.fromStageId, second.id);
-  assert.equal(left[0]?.trigger, "manual");
-  assert.ok(
-    history.some((e) => e.kind === "status_changed" && e.toStatus === "done" && e.trigger === "manual"),
-    "and the status change, so the history does not read as a trip to the backlog",
-  );
-  const started = await app.request("/api/runs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-  });
-  assert.equal(started.status, 409, "an agent must not start on a card marked done early");
-  const twice = await app.request(`/api/features/${feature.id}/finish`, { method: "POST" });
-  assert.equal(twice.status, 409, "finishing it again is refused rather than logged twice");
-
-  const reopened = await json<{ status: string; currentStageId: string | null }>(
-    await app.request(`/api/features/${feature.id}/back`, { method: "POST" }),
-  );
-  assert.equal(reopened.status, "active");
-  assert.equal(reopened.currentStageId, second.id, "not the last stage, and not the one before it");
-
-  const never = await createFeature(project.id, "Never started");
-  const skipped = await json<{ status: string; currentStageId: string | null }>(
-    await app.request(`/api/features/${never.id}/finish`, { method: "POST" }),
-  );
-  assert.equal(skipped.status, "done");
-  assert.equal(skipped.currentStageId, null);
-  const backToBacklog = await json<{ status: string; currentStageId: string | null }>(
-    await app.request(`/api/features/${never.id}/back`, { method: "POST" }),
-  );
-  assert.equal(backToBacklog.status, "active");
-  assert.equal(backToBacklog.currentStageId, null, "a card finished from the backlog reopens there");
-});
-
-test("full feature lifecycle with fake agent", { timeout: 90_000 }, async () => {
-  const project = await json<{ id: string }>(
-    await app.request("/api/projects", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Fixture", localPath: repoDir }),
-    }),
-  );
-  await unassignStages(project.id);
-  const pipeline = await json<{ stages: { id: string; name: string; position: number }[] }>(
-    await app.request(`/api/projects/${project.id}/pipeline`),
-  );
-  assert.equal(pipeline.stages.length, 3);
-
-  const feature = await json<{ id: string }>(
-    await app.request("/api/features", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ projectId: project.id, title: "Test feature", description: "Do a thing." }),
-    }),
-  );
-  const advanced = await json<{ currentStageId: string; status: string }>(
-    await app.request(`/api/features/${feature.id}/advance`, { method: "POST" }),
-  );
-  assert.equal(advanced.status, "active");
-  assert.equal(advanced.currentStageId, pipeline.stages[0]!.id);
-
-  const profile = await json<{ id: string }>(
-    await app.request("/api/profiles", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Fake", cli: "fake", model: "fake-1" }),
-    }),
-  );
-  const created = await json<{ id: string; status: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-  assert.equal(created.status, "queued");
-
-  let finished: { status: string; cliSessionId: string | null; costUsd: string | null } | null = null;
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    const current = await json<{ status: string; cliSessionId: string | null; costUsd: string | null }>(
-      await app.request(`/api/runs/${created.id}`),
-    );
-    if (["succeeded", "failed", "cancelled"].includes(current.status)) {
-      finished = current;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  assert.ok(finished, "run did not finish in time");
-  assert.equal(finished.status, "succeeded");
-  assert.equal(finished.cliSessionId, "fake-session-1");
-
-  const transcriptRes = await app.request(`/api/runs/${created.id}/transcript`);
-  const transcript = await transcriptRes.text();
-  const lines = transcript.split("\n");
-  assert.match(lines[0]!, /^cursor\|\d+\|succeeded$/);
-  assert.ok(lines.some((l) => l.includes("Working on it.")), `transcript missing message: ${transcript}`);
-  assert.ok(lines.some((l) => l.startsWith("[done")), `transcript missing done marker: ${transcript}`);
-
-  const lastSeq = Number(lines[0]!.split("|")[1]);
-  const incremental = await (await app.request(`/api/runs/${created.id}/transcript?since=${lastSeq}`)).text();
-  assert.equal(incremental.split("\n").length, 1);
-
-  const repos = await json<{ name: string }[]>(await app.request(`/api/projects/${project.id}/repositories`));
-  const worktree = ctx.worktrees.worktreePath(feature.id, repos[0]!.name);
-  const log = await run("git", ["-C", worktree, "log", "--oneline"]);
-  assert.match(log.stdout, /fake agent commit/);
-
-  // The evaluate job is queued, so wait for "gated" instead of racing it.
-  await waitForFeatureStatus(feature.id, ["gated"]);
-
-  const board = await (await app.request(`/api/projects/${project.id}/board/plain`)).text();
-  // Cost and output are dashes when empty. A succeeded run shows no output.
-  assert.match(
-    board,
-    new RegExp(
-      `feature\\|${feature.id}\\|${advanced.currentStageId}\\|gated\\|succeeded\\|${created.id}\\|[^|]*\\|-\\|Test feature`,
-    ),
-    board,
-  );
-
-  const next = await json<{ currentStageId: string }>(
-    await app.request(`/api/features/${feature.id}/advance`, { method: "POST" }),
-  );
-  assert.equal(next.currentStageId, pipeline.stages[1]!.id);
-
-  const failing = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        featureId: feature.id,
-        agentProfileId: profile.id,
-        prompt: "please FAIL this run",
-      }),
-    }),
-  );
-  let failStatus = "";
-  const failDeadline = Date.now() + 60_000;
-  while (Date.now() < failDeadline) {
-    const current = await json<{ status: string }>(await app.request(`/api/runs/${failing.id}`));
-    if (["succeeded", "failed", "cancelled"].includes(current.status)) {
-      failStatus = current.status;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  assert.equal(failStatus, "failed");
-});
-
-test("command gate auto-advances the card when it passes", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("Command gate");
-  const feature = await createFeature(project.id, "Auto advance me");
-  const profile = await fakeProfile("gate-fake-pass");
-
-  await patchStage(stages[0]!.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "test -f .bento-fake-output", timeoutSec: 30 }],
-  });
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const run = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-  assert.equal(await waitForRun(run.id), "succeeded");
-
-  const settled = await waitForStage(feature.id, stages[1]!.id);
-  assert.equal(settled.status, "active");
-
-  assert.equal(await waitForLastTransition(feature.id, "gate_auto"), "gate_auto");
-});
-
-test("failing command gate holds the card and recheck can clear it", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("Failing gate");
-  const feature = await createFeature(project.id, "Hold me");
-  const profile = await fakeProfile("gate-fake-hold");
-
-  await patchStage(stages[0]!.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "test -f never-created-by-anyone", timeoutSec: 30 }],
-  });
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const run = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-  await waitForRun(run.id);
-
-  const held = await waitForFeatureStatus(feature.id, ["gated"]);
-  assert.equal(held.currentStageId, stages[0]!.id, "card must not advance past a failing gate");
-
-  const gate = await json<{ checks: { status: string; detail: { message: string } }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-  assert.equal(gate.checks[0]?.status, "failed");
-  assert.match(gate.checks[0]?.detail.message ?? "", /exited 1/);
-
-  await patchStage(stages[0]!.id, { gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }] });
-  await app.request(`/api/features/${feature.id}/recheck`, { method: "POST" });
-  const cleared = await waitForStage(feature.id, stages[1]!.id);
-  assert.equal(cleared.status, "active");
-});
-
-/** A stage still carrying the older `manual` criterion is read as manual. */
-test("a manual stage decides on the person alone, whatever else is listed", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("Mixed gate");
-  const feature = await createFeature(project.id, "Mixed criteria");
-
-  await patchStage(stages[0]!.id, {
-    gateType: "manual",
-    gateCriteria: [{ type: "command", cmd: "false", timeoutSec: 30 }],
-  });
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForStage(feature.id, stages[0]!.id);
-
-  const approved = await json<{ feature: { currentStageId: string } }>(
-    await app.request(`/api/features/${feature.id}/approve`, { method: "POST" }),
-  );
-  assert.equal(
-    approved.feature.currentStageId,
-    stages[1]!.id,
-    "approving a manual stage advances it, regardless of what its criteria say",
-  );
-
-  // Legacy: an automatic stage with a manual criterion waits for a person.
-  await patchStage(stages[1]!.id, { gateType: "auto", gateCriteria: [{ type: "manual" }] });
-  await new Promise((r) => setTimeout(r, 2_000));
-  const held = await json<{ currentStageId: string }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(held.currentStageId, stages[1]!.id, "a manual criterion still means a person decides");
-});
-
-
-/**
- * Chaining runs two queued jobs (gate.evaluate, run.execute), so allow a
- * longer window.
- */
-test("each stage can run a different agent, and advancing chains the next run", { timeout: 180_000 }, async () => {
-  const { project, stages } = await setupProject("Per stage agents");
-  const feature = await createFeature(project.id, "Chained stages");
-  const designer = await fakeProfile("stage-designer");
-  const implementer = await fakeProfile("stage-implementer");
-
-  await patchStage(stages[0]!.id, {
-    defaultAgentProfileId: designer.id,
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }],
-  });
-  await patchStage(stages[1]!.id, { defaultAgentProfileId: implementer.id });
-
-  // Entering stage 1 queues the designer. A manual start would be refused as
-  // busy.
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const firstRun = await runByProfile(feature.id, designer.id);
-  await waitForRun(firstRun.id);
-  await waitForStage(feature.id, stages[1]!.id, 120_000);
-
-  const chained = await runByProfile(feature.id, implementer.id);
-  assert.equal(chained.stageId, stages[1]!.id);
-});
-
-/** The run is marked as continuing, so the console draws no new header. */
-test("a stage on the same agent continues the card's session", { timeout: 180_000 }, async () => {
-  const { project, stages } = await setupProject("Carried session");
-  const feature = await createFeature(project.id, "Carried card");
-  const agent = await fakeProfile("carried-agent");
-
-  await patchStage(stages[0]!.id, {
-    defaultAgentProfileId: agent.id,
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }],
-  });
-  await patchStage(stages[1]!.id, { defaultAgentProfileId: agent.id });
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForStage(feature.id, stages[1]!.id, 120_000);
-
-  const deadline = Date.now() + 45_000;
-  let second: typeof agentRuns.$inferSelect | undefined;
-  while (Date.now() < deadline && !second) {
-    [second] = await ctx.db
-      .select()
-      .from(agentRuns)
-      .where(and(eq(agentRuns.featureId, feature.id), eq(agentRuns.stageId, stages[1]!.id)));
-    if (!second) await new Promise((r) => setTimeout(r, 250));
-  }
-  assert.ok(second, "the second stage's agent started");
-  assert.equal(second.cliSessionId, "fake-session-1", "it resumes the session the first stage left");
-  assert.equal(await waitForRun(second.id), "succeeded");
-
-  const reply = await json<{ run?: { id: string; cliSessionId: string | null } }>(
-    await app.request(`/api/features/${feature.id}/message`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "also cover the empty case" }),
-    }),
-  );
-  assert.ok(reply.run, "an idle card answers a message with a run");
-  assert.equal(reply.run.cliSessionId, "fake-session-1");
-  assert.equal(await waitForRun(reply.run.id), "succeeded");
-
-  const detail = await json<{ runs: { id: string; continues?: boolean }[] }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(detail.runs.find((r) => r.id === reply.run!.id)?.continues, true);
-  assert.equal(detail.runs.find((r) => r.id === second!.id)?.continues, false, "a stage's own run keeps its header");
-
-  const conversation = await json<{ blocks: { runId: string; continues?: boolean; events: { type: string; progress?: boolean }[] }[] }>(
-    await app.request(`/api/features/${feature.id}/conversation`),
-  );
-  const block = conversation.blocks.find((b) => b.runId === reply.run!.id);
-  assert.equal(block?.continues, true);
-  assert.equal(
-    block?.events.some((e) => e.progress),
-    false,
-    "a run that carries on shows no boot lines once it has finished",
-  );
-  const stageBlock = conversation.blocks.find((b) => b.runId === second!.id);
-  assert.equal(stageBlock?.events.some((e) => e.progress), true, "a stage's own run still shows how it started");
-});
 
 /** A session does not borrow the first stage's gate. */
 test("a session holds its agent open between messages, whatever the first stage's gate", { timeout: 120_000 }, async () => {
@@ -3628,38 +2819,6 @@ test("a session holds its agent open between messages, whatever the first stage'
     assert.equal(await waitForRun(session.run.id, 90_000), "succeeded");
     const { runs } = await json<{ runs: unknown[] }>(await app.request(`/api/features/${session.featureId}`));
     assert.equal(runs.length, 1, "the follow-up needed no second run");
-  } finally {
-    ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
-  }
-});
-
-test("approving a stage lets go of the agent it was holding open", { timeout: 120_000 }, async () => {
-  const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
-  ctx.env.BENTO_LIVE_IDLE_SEC = 600;
-  try {
-    const { project, stages } = await setupProject("Held then approved");
-    const feature = await createFeature(project.id, "Approved while held");
-    const first = await fakeProfile("held-first");
-    const next = await fakeProfile("held-next");
-    await patchStage(stages[0]!.id, { gateType: "manual" });
-    await patchStage(stages[1]!.id, { defaultAgentProfileId: next.id });
-    await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-    const held = await json<{ id: string }>(
-      await app.request("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ featureId: feature.id, agentProfileId: first.id, prompt: "LIVE hello" }),
-      }),
-    );
-    await waitForTurn(held.id);
-
-    const approved = await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-    assert.equal(approved.status, 200, await approved.clone().text());
-    assert.equal(await waitForRun(held.id, 30_000), "succeeded", "the held agent ended as finished, long before its window");
-    const chained = await runByProfile(feature.id, next.id);
-    assert.equal(chained.stageId, stages[1]!.id, "the next stage's agent started");
-    await waitForRun(chained.id);
   } finally {
     ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
   }
@@ -3720,55 +2879,6 @@ test("a finished run can be resumed in the same CLI session", { timeout: 90_000 
   const { runs } = await json<{ runs: { id: string }[] }>(await app.request(`/api/features/${feature.id}`));
   assert.equal(runs.length, 2);
   assert.equal(runs[0]!.id, resumed.id, "the latest run leads the list");
-});
-
-/** A typed model and the API skip the picker, so the pairing is checked when stored. */
-test("an agent can be edited, and its stages follow it", { timeout: 60_000 }, async () => {
-  const created = await json<{ id: string; name: string; model: string; extraArgs: string[] }>(
-    await app.request("/api/profiles", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Before", cli: "claude-code", model: "claude-opus-5", extraArgs: ["--verbose"] }),
-    }),
-  );
-  const { project, stages: projectStages } = await setupProject("Editing");
-  const stage = projectStages[0]!;
-  await patchStage(stage.id, { defaultAgentProfileId: created.id });
-
-  const patch = (body: unknown, id = created.id) =>
-    app.request(`/api/profiles/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-  // A rename must not reset other fields, such as extraArgs to its default.
-  const renamed = await json<{ name: string; model: string; extraArgs: string[] }>(await patch({ name: "After" }));
-  assert.equal(renamed.name, "After");
-  assert.equal(renamed.model, "claude-opus-5", "a rename must not move the model");
-  assert.deepEqual(renamed.extraArgs, ["--verbose"], "a rename must not clear the flags");
-
-  // The pairing is checked against the merged row, not the body alone.
-  const impossible = await patch({ model: "gpt-5-pro" });
-  assert.equal(impossible.status, 400, "Claude Code still cannot run an OpenAI model");
-  const stillThere = await json<{ model: string }>(await app.request(`/api/profiles`)).then((rows) =>
-    (rows as unknown as { id: string; model: string }[]).find((p) => p.id === created.id),
-  );
-  assert.equal(stillThere?.model, "claude-opus-5", "a refused edit must not be applied");
-
-  const moved = await json<{ cli: string; model: string }>(
-    await patch({ cli: "opencode", model: "openai/gpt-5-pro" }),
-  );
-  assert.equal(moved.cli, "opencode");
-  assert.equal(moved.model, "openai/gpt-5-pro");
-
-  const pipeline = await json<{ stages: { id: string; defaultAgentProfileId: string | null }[] }>(
-    await app.request(`/api/projects/${project.id}/pipeline`),
-  );
-  assert.equal(pipeline.stages.find((s) => s.id === stage.id)?.defaultAgentProfileId, created.id);
-
-  assert.equal((await patch({ name: "x" }, "00000000-0000-0000-0000-000000000000")).status, 404);
-  assert.equal((await patch({})).status, 400, "an empty patch is a mistake, not a no-op");
 });
 
 /** Unordered, an update moves the row to the end of the heap and of the list. */
@@ -3867,117 +2977,20 @@ test("an impossible pairing of coding agent and model is refused", async () => {
   assert.equal(unknown.status, 201, "an unprovable pairing must not be refused");
 });
 
-test("a card crosses an automatic pipeline with no human input", { timeout: 180_000 }, async () => {
-  const { project, stages } = await setupProject("autopilot");
-  const profile = await fakeProfile("autopilot agent");
-  for (const stage of stages) {
-    await patchStage(stage.id, { gateType: "auto", gateCriteria: [], defaultAgentProfileId: profile.id });
-  }
-
-  const feature = await createFeature(project.id, "walks by itself");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-  await waitForFeatureStatus(feature.id, ["done"], 150_000);
-
-  const events = await json<{ kind: string; trigger: string }[]>(
-    await app.request(`/api/features/${feature.id}/history`),
-  );
-  const automatic = events.filter((e) => e.kind === "stage_moved" && e.trigger === "gate_auto");
-  assert.ok(
-    automatic.length >= stages.length - 1,
-    `expected the card to advance itself through the stages, saw ${automatic.length} automatic moves`,
-  );
-});
-
-test("a manual stage waits for a person, then approve advances and reject goes back", { timeout: 120_000 }, async () => {
-  const { project, stages } = await setupProject("manual gate");
-  const first = stages[0]!;
-  const second = stages[1]!;
-  await patchStage(first.id, { gateType: "manual", gateCriteria: [] });
-  await patchStage(second.id, { gateType: "manual", gateCriteria: [] });
-
-  const feature = await createFeature(project.id, "needs a person");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForStage(feature.id, first.id);
-
-  await new Promise((r) => setTimeout(r, 3_000));
-  let now = await json<{ currentStageId: string }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(now.currentStageId, first.id, "a manual stage must not advance by itself");
-
-  // It must read as "gated", which is what the board colours on.
-  const waiting = await waitForFeatureStatus(feature.id, ["gated"], 30_000);
-  assert.equal(waiting.currentStageId, first.id);
-  const gate = await json<{ checks: { detail: { message?: string } }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-  assert.match(gate.checks.map((c) => c.detail?.message ?? "").join(" "), /Waiting for your approval/);
-
-  const approved = await app.request(`/api/features/${feature.id}/approve`, { method: "POST" });
-  assert.equal(approved.status, 200);
-  await waitForStage(feature.id, second.id);
-
-  const rejected = await app.request(`/api/features/${feature.id}/reject?reason=not+yet`, { method: "POST" });
-  assert.equal(rejected.status, 200);
-  await waitForStage(feature.id, first.id);
-
-  now = await json<{ currentStageId: string }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(now.currentStageId, first.id, "rejecting sends the card back a stage");
-});
-
-/** Nothing would evaluate the card again, so the hold must say why. */
-test("an automatic stage with no agent holds the card and says why", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("no agent");
-  const first = stages[0]!;
-  await patchStage(first.id, { gateType: "auto", gateCriteria: [], defaultAgentProfileId: null });
-
-  const feature = await createFeature(project.id, "nothing to run");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForFeatureStatus(feature.id, ["gated"], 60_000);
-
-  const gate = await json<{ checks: { detail: { message?: string } }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-  assert.match(
-    gate.checks.map((c) => c.detail?.message ?? "").join(" "),
-    /No agent is assigned/,
-    "the card must say why it stopped",
-  );
-});
-
-/** Two facts: the agent's work is done, and nobody has decided yet. */
-test("a finished manual stage says the agent completed and that approval is pending", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("says both");
-  const profile = await fakeProfile("says-both-agent");
-  await patchStage(stages[0]!.id, { gateType: "manual", gateCriteria: [], defaultAgentProfileId: profile.id });
-
-  const feature = await createFeature(project.id, "done but undecided");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForFeatureStatus(feature.id, ["gated"], 60_000);
-
-  const gate = await json<{ checks: { criterion: { type: string }; status: string; detail: { message?: string } }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-
-  const run = gate.checks.find((c) => c.criterion.type === "run_succeeded");
-  assert.ok(run, "the card should say what happened to the agent");
-  assert.equal(run.status, "passed", "the agent finished, so this must not read as unsatisfied");
-  assert.match(run.detail?.message ?? "", /completed/);
-
-  const approval = gate.checks.find((c) => c.criterion.type === "manual");
-  assert.ok(approval, "and that a person still has to decide");
-  assert.equal(approval.status, "pending");
-  assert.match(approval.detail?.message ?? "", /Waiting for your approval/);
-});
-
 /** Codex, Cursor and opencode print no cost, so the total must say what is unmeasured. */
 test("usage says how much of the spend it could not measure", { timeout: 120_000 }, async () => {
   const { project, stages } = await setupProject("spend");
   const profile = await fakeProfile("spend agent");
-  await patchStage(stages[0]!.id, { gateType: "manual", gateCriteria: [], defaultAgentProfileId: profile.id });
 
   const feature = await createFeature(project.id, "costs something");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForFeatureStatus(feature.id, ["gated"], 60_000);
+  const ran = await json<{ id: string }>(
+    await app.request("/api/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
+    }),
+  );
+  assert.equal(await waitForRun(ran.id, 60_000), "succeeded");
 
   const idle = await createFeature(project.id, "never ran");
   const usage = await json<{
@@ -4032,7 +3045,7 @@ test("usage ignores judge runs and in-flight runs", async () => {
       featureId: feature.id,
       stageId: stage.id,
       agentProfileId: judge.id,
-      prompt: `${JUDGE_PROMPT_PREFIX} for the stage "Build".`,
+      prompt: "Judge the work.",
       role: "judge",
       status: "succeeded",
       executor: "server",
@@ -4293,16 +3306,6 @@ test("analytics figures cover one window, and the bars sum to the tiles", async 
   assert.equal(half.status, 400, "one date is not a window");
 });
 
-test("webhooks are rejected without a valid signature", async () => {
-  const res = await app.request("/api/webhooks/github", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-github-event": "pull_request" },
-    body: JSON.stringify({ action: "opened" }),
-  });
-  // No webhook secret is configured, so an unsigned payload is refused.
-  assert.equal(res.status, 503);
-});
-
 test("a project can span several repositories", { timeout: 90_000 }, async () => {
   const secondRepo = await mkdtemp(path.join(tmpdir(), "bento-fixture-two-"));
   await run("git", ["-C", secondRepo, "init", "-b", "main"]);
@@ -4408,140 +3411,13 @@ test("a repository cannot claim the artifacts directory", { timeout: 60_000 }, a
   assert.deepEqual(names, ["artifacts-2"]);
 });
 
-test("publication transcript events arrive before a successful run is done", { timeout: 90_000 }, async () => {
-  const source = await fixtureRepo("publication-order");
-
-  let allowPublication!: () => void;
-  const publicationAllowed = new Promise<void>((resolve) => {
-    allowPublication = resolve;
-  });
-  let reportPublicationStarted!: () => void;
-  const publicationStarted = new Promise<void>((resolve) => {
-    reportPublicationStarted = resolve;
-  });
-  const publisher = {
-    async pushToken() {
-      reportPublicationStarted();
-      await publicationAllowed;
-      throw new Error("test publication failure");
-    },
-    async ensurePullRequest() {
-      assert.fail("a failed push must not try to open a pull request");
-    },
-  };
-  const previousGitHubApp = ctx.githubApp;
-
-  let unsubscribeEvents = () => {};
-  let unsubscribeDone = () => {};
-  try {
-    const project = await json<{ id: string }>(
-      await app.request("/api/projects", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: "Publication order",
-          repositories: [
-            {
-              name: "publication-order",
-              localPath: source,
-              repoUrl: "https://github.com/acme/publication-order",
-              defaultBranch: "main",
-            },
-          ],
-        }),
-      }),
-    );
-    await unassignStages(project.id);
-    await ctx.db.insert(organization).values({
-      id: "publication-order-org",
-      name: "Publication Order",
-      slug: "publication-order",
-    });
-    await ctx.db
-      .update(projects)
-      .set({ organizationId: "publication-order-org" })
-      .where(eq(projects.id, project.id));
-    const projectPipelines = await ctx.db
-      .select({ id: pipelines.id })
-      .from(pipelines)
-      .where(eq(pipelines.projectId, project.id));
-    await ctx.db
-      .update(pipelines)
-      .set({ organizationId: "publication-order-org" })
-      .where(eq(pipelines.projectId, project.id));
-    for (const pipeline of projectPipelines) {
-      await ctx.db
-        .update(stages)
-        .set({ organizationId: "publication-order-org", createPr: true })
-        .where(eq(stages.pipelineId, pipeline.id));
-    }
-    await ctx.db.insert(githubInstallations).values({
-      organizationId: "publication-order-org",
-      installationId: "publication-order-installation",
-      accountLogin: "acme",
-      accountType: "Organization",
-      installedBy: ctx.userId,
-    });
-    ctx.githubApp = {
-      forInstallation() {
-        return publisher;
-      },
-    } as unknown as NonNullable<AppContext["githubApp"]>;
-    const feature = await createFeature(project.id, "Publish before done");
-    const profile = await fakeProfile("publication-order-agent");
-    await ctx.db
-      .update(agentProfiles)
-      .set({ organizationId: "publication-order-org" })
-      .where(eq(agentProfiles.id, profile.id));
-    await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-    const started = await json<{ id: string }>(
-      await app.request("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-      }),
-    );
-
-    const observed: string[] = [];
-    unsubscribeEvents = ctx.bus.onRunEvent(started.id, ({ event }) => {
-      if (event.type === "message" && event.role === "system" && event.text.startsWith("Could not publish")) {
-        observed.push("publication");
-      }
-    });
-    const done = new Promise<string>((resolve) => {
-      unsubscribeDone = ctx.bus.onRunDone(started.id, (status) => {
-        observed.push("done");
-        resolve(status);
-      });
-    });
-
-    await publicationStarted;
-    const whilePublishing = await json<{ status: string }>(await app.request(`/api/runs/${started.id}`));
-    assert.equal(whilePublishing.status, "running", "the run must not become terminal before publication notes");
-
-    allowPublication();
-    assert.equal(await done, "succeeded");
-    assert.deepEqual(observed, ["publication", "done"]);
-
-    const transcript = await (await app.request(`/api/runs/${started.id}/transcript`)).text();
-    assert.match(transcript, /Could not publish publication-order/);
-    assert.match(transcript.split("\n")[0]!, /^cursor\|\d+\|succeeded$/);
-  } finally {
-    unsubscribeEvents();
-    unsubscribeDone();
-    if (previousGitHubApp) ctx.githubApp = previousGitHubApp;
-    else delete ctx.githubApp;
-    allowPublication();
-  }
-});
-
 /**
  * The server re-reads merge state and marks the run "rebase" so its finish
  * republishes.
  */
 test("resolve-conflicts starts the work agent on a conflicted pull request", { timeout: 60_000 }, async () => {
   const source = await fixtureRepo("resolve-conflicts");
-  const previousGitHubApp = ctx.githubApp;
+  const previousGitHub = ctx.github;
   let mergeAnswer: "clean" | "conflicted" | "unknown" = "conflicted";
   const asked: { owner: string; repo: string; prNumber: number }[] = [];
   const github = {
@@ -4569,43 +3445,10 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
       }),
     );
     await unassignStages(project.id);
-    // githubConnectionFor needs an organization with an installation.
-    await ctx.db.insert(organization).values({
-      id: "resolve-conflicts-org",
-      name: "Resolve Conflicts",
-      slug: "resolve-conflicts",
-    });
-    await ctx.db.update(projects).set({ organizationId: "resolve-conflicts-org" }).where(eq(projects.id, project.id));
-    const projectPipelines = await ctx.db
-      .select({ id: pipelines.id })
-      .from(pipelines)
-      .where(eq(pipelines.projectId, project.id));
-    await ctx.db
-      .update(pipelines)
-      .set({ organizationId: "resolve-conflicts-org" })
-      .where(eq(pipelines.projectId, project.id));
-    for (const p of projectPipelines) {
-      await ctx.db.update(stages).set({ organizationId: "resolve-conflicts-org" }).where(eq(stages.pipelineId, p.id));
-    }
-    await ctx.db.insert(githubInstallations).values({
-      organizationId: "resolve-conflicts-org",
-      installationId: "resolve-conflicts-installation",
-      accountLogin: "acme",
-      accountType: "Organization",
-      installedBy: ctx.userId,
-    });
-    ctx.githubApp = {
-      forInstallation() {
-        return github;
-      },
-    } as unknown as NonNullable<AppContext["githubApp"]>;
+    ctx.github = github as unknown as NonNullable<AppContext["github"]>;
 
     const feature = await createFeature(project.id, "Conflicted card");
     const worker = await fakeProfile("resolve-conflicts-agent");
-    await ctx.db
-      .update(agentProfiles)
-      .set({ organizationId: "resolve-conflicts-org" })
-      .where(eq(agentProfiles.id, worker.id));
 
     const early = await app.request(`/api/features/${feature.id}/resolve-conflicts`, { method: "POST" });
     assert.equal(early.status, 409);
@@ -4689,101 +3532,9 @@ test("resolve-conflicts starts the work agent on a conflicted pull request", { t
     assert.equal(linked[0]?.number, 41);
     assert.equal(linked[0]?.state, "conflicted");
   } finally {
-    if (previousGitHubApp) ctx.githubApp = previousGitHubApp;
-    else delete ctx.githubApp;
+    if (previousGitHub) ctx.github = previousGitHub;
+    else delete ctx.github;
   }
-});
-
-/** The push is real, against a bare repository on disk. Only the GitHub API is faked. */
-test("a stage set to create a pull request says when no GitHub connection exists", { timeout: 90_000 }, async () => {
-  const { project, stages: initial } = await setupProject("PR mode");
-  const first = initial[0]!;
-
-  const updated = await json<{ createPr: boolean }>(
-    await app.request(`/api/stages/${first.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ createPr: true }),
-    }),
-  );
-  assert.equal(updated.createPr, true, "the setting survives the round trip");
-
-  const feature = await createFeature(project.id, "Wants a pull request");
-  const profile = await fakeProfile("pr-mode-agent");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const started = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-  assert.equal(await waitForRun(started.id), "succeeded");
-
-  const transcript = await (await app.request(`/api/runs/${started.id}/transcript`)).text();
-  assert.match(
-    transcript,
-    /no GitHub connection is configured/,
-    "the transcript names the missing connection",
-  );
-  assert.match(transcript, /Settings, GitHub/, "and says where to fix it");
-
-  await patchStage(first.id, { createPr: false });
-  const second = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-  assert.equal(await waitForRun(second.id), "succeeded");
-  const quiet = await (await app.request(`/api/runs/${second.id}/transcript`)).text();
-  assert.ok(!/pull request/.test(quiet), "an unset stage publishes nothing and says nothing");
-});
-
-/** The fake judge answers INCOMPLETE when its prompt carries JUDGE_INCOMPLETE. */
-test("a judge agent rules on the work before an automatic stage advances", { timeout: 180_000 }, async () => {
-  const { project, stages: initial } = await setupProject("Judged pipeline");
-  const first = initial[0]!;
-  const second = initial[1]!;
-  const worker = await fakeProfile("judged-worker");
-  const approver = await fakeProfile("judge-approves");
-  const rejecter = await json<{ id: string }>(
-    await app.request("/api/profiles", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "judge-rejects", cli: "fake", model: "fake-1", skill: "JUDGE_INCOMPLETE" }),
-    }),
-  );
-
-  await patchStage(first.id, {
-    gateType: "auto",
-    defaultAgentProfileId: worker.id,
-    gateCriteria: [{ type: "agent_judge", agentProfileId: rejecter.id }],
-  });
-  // The worker's finish starts the judge, and INCOMPLETE holds the card.
-  const feature = await createFeature(project.id, "Judge me");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-  // The card gates as soon as the judge starts, so wait for the ruling.
-  type Gate = { checks: { criterion: { type: string }; status: string; detail: { message?: string } }[] };
-  let ruling: Gate["checks"][number] | undefined;
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    const gate = await json<Gate>(await app.request(`/api/features/${feature.id}/gate`));
-    ruling = gate.checks.find((check) => check.criterion.type === "agent_judge");
-    if (ruling && ruling.status !== "pending") break;
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  assert.equal(ruling?.status, "failed");
-  assert.match(ruling?.detail.message ?? "", /incomplete/i);
-  assert.match(ruling?.detail.message ?? "", /fake judge says no/i, "the judge's own reason reaches the card");
-
-  await patchStage(first.id, {
-    gateCriteria: [{ type: "agent_judge", agentProfileId: approver.id }],
-  });
-  await app.request(`/api/features/${feature.id}/recheck`, { method: "POST" });
-  await waitForStage(feature.id, second.id);
 });
 
 /**
@@ -4802,103 +3553,6 @@ test("publishing on demand says what it needs before it can push", { timeout: 60
   const noGithub = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
   assert.equal(noGithub.status, 409);
   assert.match(((await noGithub.json()) as { error: string }).error, /Settings, GitHub/);
-});
-
-/** A sprite's checkouts are exported through the driver, as a finished run's are. */
-test("publishing on demand exports the card's sandbox when the driver keeps no host worktrees", { timeout: 60_000 }, async () => {
-  const checkout = await fixtureRepo("sandbox-publish");
-  await run("git", ["-C", checkout, "remote", "add", "origin", "https://github.com/acme/sandbox-publish.git"]);
-  const project = await json<{ id: string }>(
-    await app.request("/api/projects", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Sandbox publish", localPath: checkout }),
-    }),
-  );
-  await unassignStages(project.id);
-  const [repo] = await json<{ name: string }[]>(await app.request(`/api/projects/${project.id}/repositories`));
-
-  // An App installation, which githubConnectionFor answers before any token.
-  await ctx.db.insert(organization).values({
-    id: "sandbox-publish-org",
-    name: "Sandbox Publish",
-    slug: "sandbox-publish",
-  });
-  await ctx.db.update(projects).set({ organizationId: "sandbox-publish-org" }).where(eq(projects.id, project.id));
-  await ctx.db.insert(githubInstallations).values({
-    organizationId: "sandbox-publish-org",
-    installationId: "sandbox-publish-installation",
-    accountLogin: "acme",
-    accountType: "Organization",
-    installedBy: ctx.userId,
-  });
-  const feature = await createFeature(project.id, "Publish from the sandbox");
-  const [stored] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(stored?.organizationId, "sandbox-publish-org", "the card inherits the project's organization");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-  const exported: string[] = [];
-  let exportError: Error | null = null;
-  const fakeDriver = {
-    provider: "sprite",
-    async provision(): Promise<never> {
-      throw new Error("this test provisions nothing");
-    },
-    exec(): AsyncIterable<never> {
-      throw new Error("this test execs nothing");
-    },
-    async destroy() {},
-    async exportRepository(handle: SandboxHandle, name: string, base: string) {
-      if (exportError) throw exportError;
-      exported.push(`${handle.externalId}:${handle.workdir}:${name}->${base}`);
-      return null;
-    },
-  };
-  const previousDrivers = ctx.drivers;
-  const previousGitHubApp = ctx.githubApp;
-  ctx.drivers = singleDriver(fakeDriver as unknown as SandboxDriver);
-  ctx.githubApp = {
-    forInstallation(installationId: string) {
-      assert.equal(installationId, "sandbox-publish-installation");
-      return {
-        async pushToken() {
-          return "unused: nothing was committed, so nothing is pushed";
-        },
-        async ensurePullRequest() {
-          assert.fail("nothing to publish means no pull request is opened");
-        },
-      };
-    },
-  } as unknown as NonNullable<AppContext["githubApp"]>;
-  try {
-    const noSandbox = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
-    assert.equal(noSandbox.status, 409);
-    assert.match(((await noSandbox.json()) as { error: string }).error, /no sandbox yet/);
-
-    await ctx.db.insert(sandboxes).values({
-      projectId: project.id,
-      featureId: feature.id,
-      provider: "sprite",
-      externalId: "sprite-publish-test",
-      status: "hibernated",
-      workdir: "/workspace",
-    });
-    const res = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
-    assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { published: [], failures: [], rebaseRun: null });
-    assert.deepEqual(exported, [`sprite-publish-test:/workspace:${repo!.name}->main`]);
-
-    exportError = new Error("the sandbox is gone");
-    const dead = await app.request(`/api/features/${feature.id}/publish`, { method: "POST" });
-    assert.equal(dead.status, 200);
-    const body = (await dead.json()) as { published: unknown[]; failures: { name: string; reason: string }[] };
-    assert.deepEqual(body.published, []);
-    assert.equal(body.failures[0]?.name, repo!.name);
-    assert.match(body.failures[0]?.reason ?? "", /the sandbox is gone/);
-  } finally {
-    ctx.drivers = previousDrivers;
-    ctx.githubApp = previousGitHubApp;
-  }
 });
 
 test("deleting an agent takes its runs with it", { timeout: 90_000 }, async () => {
@@ -4925,13 +3579,7 @@ test("deleting an agent takes its runs with it", { timeout: 90_000 }, async () =
   const events = await ctx.db.select().from(runEvents).where(eq(runEvents.runId, run.id));
   assert.equal(events.length, 0, "and so did its transcript");
 
-  const pipeline = await json<{ stages: { id: string; defaultAgentProfileId: string | null }[] }>(
-    await app.request(`/api/projects/${project.id}/pipeline`),
-  );
-  assert.equal(pipeline.stages[0]?.defaultAgentProfileId, null);
-
-  const history = await json<unknown[]>(await app.request(`/api/features/${feature.id}/history`));
-  assert.ok(history.length > 0, "the card keeps its own history");
+  assert.equal((await app.request(`/api/features/${feature.id}`)).status, 200, "the card stays");
 });
 
 test("a card created by mistake can be deleted, and a repeat answers 404", async () => {
@@ -5343,107 +3991,6 @@ test("stages can be reordered, and a partial order is refused", { timeout: 60_00
   assert.deepEqual(unchanged.stages.map((s) => s.id), moved);
 });
 
-/** Export and import carry a pipeline to another project. */
-test("a pipeline exports to YAML and imports into another project", { timeout: 90_000 }, async () => {
-  const source = await setupProject("Exporter");
-  const agent = await fakeProfile("Pipeline Reviewer");
-  await patchStage(source.stages.find((s) => s.slug === "code-review")!.id, {
-    defaultAgentProfileId: agent.id,
-    gateType: "auto",
-    gateCriteria: [{ type: "checks_pass" }],
-    createPr: false,
-  });
-  const [repo] = await json<{ id: string }[]>(
-    await app.request(`/api/projects/${source.project.id}/repositories`),
-  );
-  await app.request(`/api/projects/${source.project.id}/repositories/${repo!.id}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ setupCommand: "npm ci", testCommand: "npm test" }),
-  });
-  const exported = await app.request(`/api/projects/${source.project.id}/pipeline/export`);
-  assert.equal(exported.status, 200);
-  const yaml = await exported.text();
-  assert.match(yaml, /slug: code-review/);
-  assert.match(yaml, /agent: Pipeline Reviewer/);
-  assert.match(yaml, /setup: npm ci/);
-
-  const target = await setupProject("Importer");
-  const applied = await app.request(`/api/projects/${target.project.id}/pipeline/import`, {
-    method: "POST",
-    headers: { "content-type": "application/yaml" },
-    body: yaml,
-  });
-  assert.equal(applied.status, 200);
-  const result = (await applied.json()) as { stages: number; agents: number; skippedRepositories: string[] };
-  assert.equal(result.stages, source.stages.length);
-  assert.equal(result.agents, 1);
-  assert.deepEqual(result.skippedRepositories, []);
-
-  const pipeline = await json<{ stages: { slug: string; gateType: string; createPr: boolean; defaultAgentProfileId: string | null }[] }>(
-    await app.request(`/api/projects/${target.project.id}/pipeline`),
-  );
-  const review = pipeline.stages.find((s) => s.slug === "code-review");
-  assert.equal(review?.gateType, "auto");
-  assert.equal(review?.createPr, false, "a stage turned off stays off through export and import");
-  assert.ok(review?.defaultAgentProfileId, "the agent named in the file is assigned here too");
-
-  const targetRepos = await json<{ setupCommand: string | null; testCommand: string | null }[]>(
-    await app.request(`/api/projects/${target.project.id}/repositories`),
-  );
-  assert.equal(targetRepos[0]?.setupCommand, "npm ci");
-  assert.equal(targetRepos[0]?.testCommand, "npm test");
-});
-
-/** The column default is on, but an omitted createPr must change nothing. */
-test("re-importing a file without createPr keeps each stage's choice", { timeout: 90_000 }, async () => {
-  const { project, stages: seeded } = await setupProject("Keeps PR choice");
-  const plan = seeded.find((s) => s.slug === "engineering-requirements")!;
-  await patchStage(plan.id, { createPr: false });
-
-  const file = [
-    "version: 1",
-    "pipeline:",
-    "  stages:",
-    ...seeded.map((s) => `    - name: ${s.name}\n      slug: ${s.slug}`),
-    "    - name: Release notes",
-    "      slug: release-notes",
-  ].join("\n");
-  const applied = await app.request(`/api/projects/${project.id}/pipeline/import`, {
-    method: "POST",
-    headers: { "content-type": "application/yaml" },
-    body: file,
-  });
-  assert.equal(applied.status, 200);
-
-  const after = await json<{ stages: { slug: string; createPr: boolean }[] }>(
-    await app.request(`/api/projects/${project.id}/pipeline`),
-  );
-  const flags = Object.fromEntries(after.stages.map((s) => [s.slug, s.createPr]));
-  assert.equal(flags["engineering-requirements"], false, "the stage turned off stays off");
-  assert.equal(flags["implementation"], true, "a matched stage that was on stays on");
-  assert.equal(flags["release-notes"], true, "a stage new to the project gets the default");
-});
-
-test("an import that would delete an occupied stage is refused", { timeout: 90_000 }, async () => {
-  const { project, stages: seeded } = await setupProject("Occupied");
-  const feature = await createFeature(project.id, "Sitting in a stage");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-
-  const refused = await app.request(`/api/projects/${project.id}/pipeline/import`, {
-    method: "POST",
-    headers: { "content-type": "application/yaml" },
-    body: "version: 1\npipeline:\n  stages:\n    - name: Only\n      slug: only-stage\n",
-  });
-  assert.equal(refused.status, 409);
-  const body = (await refused.json()) as { error: string };
-  assert.match(body.error, new RegExp(seeded[0]!.name));
-  assert.match(body.error, /1 card is sitting in it/);
-
-  const after = await json<{ stages: { id: string }[] }>(await app.request(`/api/projects/${project.id}/pipeline`));
-  assert.equal(after.stages.length, seeded.length);
-});
-
 test("agents export to YAML and import updates by name", { timeout: 90_000 }, async () => {
   const created = await json<{ id: string }>(
     await app.request("/api/profiles", {
@@ -5507,46 +4054,6 @@ agents:
   assert.equal(refused.status, 400);
   const listed = await json<{ name: string }[]>(await app.request("/api/profiles"));
   assert.ok(!listed.some((p) => p.name === "Impossible Pair"));
-});
-
-test("a new project comes with an agent on every stage", { timeout: 60_000 }, async () => {
-  const project = await json<{ id: string }>(
-    await app.request("/api/projects", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Seeded", localPath: repoDir }),
-    }),
-  );
-  const pipeline = await json<{ stages: { name: string; slug: string; createPr: boolean; defaultAgentProfileId: string | null }[] }>(
-    await app.request(`/api/projects/${project.id}/pipeline`),
-  );
-  assert.equal(pipeline.stages.length, 3);
-  for (const stage of pipeline.stages) {
-    assert.ok(stage.defaultAgentProfileId, `${stage.name} should arrive with an agent`);
-  }
-
-  for (const stage of pipeline.stages) {
-    assert.equal(stage.createPr, true, `${stage.slug} should open a pull request by default`);
-  }
-
-  const before = await json<{ id: string; name: string }[]>(await app.request("/api/profiles"));
-  for (const name of ["Product Manager", "Product Designer", "QA Engineer"]) {
-    assert.ok(before.some((profile) => profile.name === name), `${name} should be seeded`);
-  }
-
-  const second = await json<{ id: string }>(
-    await app.request("/api/projects", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "Seeded again", localPath: repoDir }),
-    }),
-  );
-  const after = await json<{ id: string }[]>(await app.request("/api/profiles"));
-  assert.equal(after.length, before.length, "the second project reused the agents already there");
-  const secondPipeline = await json<{ stages: { defaultAgentProfileId: string | null }[] }>(
-    await app.request(`/api/projects/${second.id}/pipeline`),
-  );
-  assert.ok(secondPipeline.stages[0]?.defaultAgentProfileId);
 });
 
 /** A sandbox has no language runtime. The setup command installs it, once. */
@@ -6588,11 +5095,6 @@ test("a runner executes work the server holds for it", { timeout: 90_000 }, asyn
   );
   assert.equal(finished.status, "succeeded");
   assert.equal(finished.cliSessionId, "runner-session-1");
-
-  const approved = await json<{ feature: { currentStageId: string } }>(
-    await app.request(`/api/features/${feature.id}/approve`, { method: "POST" }),
-  );
-  assert.equal(approved.feature.currentStageId, stages[1]!.id);
 });
 
 test("a claimed OpenCode run receives its custom provider configuration and key", async () => {
@@ -6630,50 +5132,6 @@ test("a claimed OpenCode run receives its custom provider configuration and key"
   assert.equal(config.provider?.["runner-models"]?.npm, "@ai-sdk/openai-compatible");
   await app.request(`/api/runner/runs/${created.id}/complete`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ runnerId: "custom-runner", ok: false, error: "test complete" }),
-  });
-});
-
-/** The server resolves the role, so a runner that ignores roles gets the right prompt. */
-test("a judge run claimed by a runner is handed no stage prompt", { timeout: 90_000 }, async () => {
-  const { project } = await setupProject("Judge on a runner");
-  await ctx.db.execute(sql`update projects set executor = 'runner' where id = ${project.id}`);
-
-  const feature = await createFeature(project.id, "Judged feature");
-  const profile = await fakeProfile("judge-runner-fake");
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  const created = await json<{ id: string }>(
-    await app.request("/api/runs", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id }),
-    }),
-  );
-
-  await ctx.db.execute(
-    sql`update agent_runs set role = 'judge', prompt = 'Decide whether this stage passed.' where id = ${created.id}`,
-  );
-
-  const claim = (await (
-    await app.request("/api/runner/claim", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ runnerId: "judge-laptop" }),
-    })
-  ).json()) as {
-    run: { id: string; role: string; prompt: string } | null;
-    stagePrompt?: string;
-    compactedConversation?: string;
-  };
-  assert.equal(claim.run?.id, created.id);
-  assert.equal(claim.run?.role, "judge", "the role still travels for a runner that reads it");
-  assert.equal(claim.run?.prompt, "Decide whether this stage passed.");
-  assert.equal(claim.stagePrompt, "", "and the stage's instructions do not travel at all");
-  assert.equal(claim.compactedConversation, "", "nor does a history a judge would never read");
-
-  await app.request(`/api/runner/runs/${created.id}/complete`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ runnerId: "judge-laptop", ok: true, exitCode: 0 }),
   });
 });
 
@@ -6810,107 +5268,7 @@ test("a running agent can be cancelled", { timeout: 90_000 }, async () => {
   assert.equal(after.currentStageId, stages[0]!.id, "cancelling must not advance the card");
 });
 
-/** The approval belongs to the rejected attempt, not the card. */
-test("a card can move back a stage, and its stale approval is discarded", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("Reworkable");
-  const feature = await createFeature(project.id, "Needs rework");
-  await patchStage(stages[0]!.id, { gateType: "manual", gateCriteria: [] });
-  await patchStage(stages[1]!.id, { gateType: "manual", gateCriteria: [] });
 
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForStage(feature.id, stages[0]!.id);
-
-  await app.request(`/api/features/${feature.id}/approve`, { method: "POST" });
-  await waitForStage(feature.id, stages[1]!.id);
-  const approved = await json<{ checks: { criterion: { type: string }; status: string }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-  assert.ok(
-    !approved.checks.some((c) => c.status === "passed"),
-    "the new stage starts undecided, not carrying the last one's approval",
-  );
-
-  assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
-  assert.equal((await app.request(`/api/features/${feature.id}/back`, { method: "POST" })).status, 200);
-  const inBacklog = await json<{ currentStageId: string | null }>(await app.request(`/api/features/${feature.id}`));
-  assert.equal(inBacklog.currentStageId, null, "the first stage goes back to the backlog");
-
-  const tooFar = await app.request(`/api/features/${feature.id}/back`, { method: "POST" });
-  assert.equal(tooFar.status, 409, "a card in the backlog cannot go back further");
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await waitForStage(feature.id, stages[0]!.id);
-  const afterRework = await json<{ checks: { criterion: { type: string }; status: string }[] }>(
-    await app.request(`/api/features/${feature.id}/gate`),
-  );
-  assert.ok(
-    !afterRework.checks.some((c) => c.criterion.type === "manual" && c.status === "passed"),
-    "an approval given before rework must not survive the trip back",
-  );
-});
-
-
-
-/** Stage moves and status changes share one ordered log. */
-test("a feature's history records moves and status changes", { timeout: 90_000 }, async () => {
-  const { project, stages } = await setupProject("Audited");
-  const feature = await createFeature(project.id, "Track me");
-
-  // The mode is set explicitly because stages default to manual.
-  await patchStage(stages[0]!.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "false", timeoutSec: 30 }],
-  });
-
-  await app.request(`/api/features/${feature.id}/advance`, { method: "POST" });
-  await app.request(`/api/features/${feature.id}/recheck`, { method: "POST" });
-  await app.request(`/api/features/${feature.id}/back`, { method: "POST" });
-
-  const history = await json<
-    {
-      kind: string;
-      fromStageId: string | null;
-      toStageId: string | null;
-      toStatus: string | null;
-      trigger: string;
-      actorName: string | null;
-      actorEmail: string | null;
-      detail: { failedCriteria?: string[] } | null;
-    }[]
-  >(await app.request(`/api/features/${feature.id}/history`));
-
-  const moves = history.filter((e) => e.kind === "stage_moved");
-  assert.equal(moves.length, 2, "entering the first stage and going back are both moves");
-
-  assert.equal(moves[0]!.fromStageId, null);
-  assert.equal(moves[0]!.toStageId, stages[0]!.id);
-  assert.equal(moves[0]!.trigger, "manual");
-  assert.equal(moves[0]!.actorName, "Local User", "a named account is shown as their name");
-  assert.equal(moves[0]!.actorEmail, "local@bento.dev");
-
-  // Back to the backlog: no destination stage. The trigger gives the
-  // direction.
-  assert.equal(moves[1]!.fromStageId, stages[0]!.id);
-  assert.equal(moves[1]!.toStageId, null, "returning to the backlog has no destination stage");
-  assert.equal(moves[1]!.trigger, "manual_back");
-
-  const held = history.find((e) => e.kind === "status_changed" && e.toStatus === "gated");
-  assert.ok(held, "being held at a gate must appear in the history");
-  assert.deepEqual(held.detail?.failedCriteria, ["command"], "the history should say which criterion held it");
-  assert.equal(held.actorName, null, "a gate is not a person");
-
-  const transitions = await app.request(`/api/features/${feature.id}/transitions`);
-  assert.equal(transitions.status, 200);
-});
-
-/** Local and self-hosted installs load no cloud module. */
-test("no billing surface exists on a local install", async () => {
-  const plan = await app.request("/api/billing/plan");
-  assert.equal(plan.status, 404);
-  const checkout = await app.request("/api/billing/checkout", { method: "POST" });
-  assert.equal(checkout.status, 404);
-  assert.equal(ctx.entitlements, undefined, "no plan limits outside a cloud deployment");
-});
 
 
 test("a finished card's sandbox is destroyed, and only once it is really gone", async () => {
@@ -7002,54 +5360,6 @@ test("a sandbox with a run still working it is not reaped, and is not forgotten 
 });
 
 
-/** A stub stands in for the billing module. */
-test("a finished run is announced once, and the card it belongs to is named at the door", async () => {
-  const { project, stages } = await setupProject("Metering");
-  const feature = await createFeature(project.id, "Card that costs");
-  const profile = await fakeProfile("metering-agent");
-
-  const finished: string[] = [];
-  const asked: { organizationId: string; featureId?: string }[] = [];
-  ctx.entitlements = {
-    async canAddMember() {
-      return null;
-    },
-    async canActivateFeature() {
-      return null;
-    },
-    async canStartRun(organizationId, featureId) {
-      asked.push({ organizationId, ...(featureId ? { featureId } : {}) });
-      return null;
-    },
-    async onRunFinished(runId) {
-      finished.push(runId);
-    },
-  };
-  try {
-    const run = await json<{ id: string }>(
-      await app.request("/api/runs", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id, stageId: stages[0]!.id }),
-      }),
-    );
-
-    assert.equal(asked.length, 0, "no organization, no plan to check");
-
-    await markCancelled(ctx, run.id);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(finished, [run.id], "the run that ended is the run announced");
-
-    // The terminal write is a compare-and-set, so a second cancel is silent.
-    finished.length = 0;
-    await markCancelled(ctx, run.id);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.deepEqual(finished, [], "an already cancelled run is not announced again");
-  } finally {
-    delete ctx.entitlements;
-  }
-});
-
 test("a run records who asked for it", async () => {
   const { project, stages } = await setupProject("Attribution");
   const feature = await createFeature(project.id, "Whose hours");
@@ -7065,79 +5375,6 @@ test("a run records who asked for it", async () => {
   assert.equal(row?.startedBy, ctx.userId, "the person who clicked owns the hours");
 });
 
-/** The guard is on the automatic door only. */
-test("the evaluator stops handing a card to a stage it has already retried", async () => {
-  const { project, stages: pipelineStages } = await setupProject("Looping");
-  const feature = await createFeature(project.id, "Card going round");
-  const profile = await fakeProfile("looping-agent");
-  const stage = pipelineStages[0]!;
-
-  for (let i = 0; i < 3; i++) {
-    await ctx.db.insert(agentRuns).values({
-      type: "pipeline",
-      featureId: feature.id,
-      stageId: stage.id,
-      agentProfileId: profile.id,
-      prompt: "",
-      status: "succeeded",
-      startedAt: new Date(),
-      endedAt: new Date(),
-    });
-  }
-  await ctx.db
-    .update(stages)
-    .set({ defaultAgentProfileId: profile.id })
-    .where(eq(stages.id, stage.id));
-
-  const before = await runCount(feature.id);
-  await moveFeatureTo(ctx, feature.id, stage.id, ctx.userId);
-  const after = await runCount(feature.id);
-  assert.equal(after, before, "a stage that has been round three times is not started again by itself");
-
-  /** Runs carrying started_by must not count toward the guard. */
-  const human = await createFeature(project.id, "Card someone talks to");
-  for (let i = 0; i < 3; i++) {
-    await ctx.db.insert(agentRuns).values({
-      type: "pipeline",
-      featureId: human.id,
-      stageId: stage.id,
-      agentProfileId: profile.id,
-      prompt: "a chat message",
-      status: "succeeded",
-      startedBy: ctx.userId,
-      startedAt: new Date(),
-      endedAt: new Date(),
-    });
-  }
-  const humanBefore = await runCount(human.id);
-  await moveFeatureTo(ctx, human.id, stage.id, ctx.userId);
-  const humanAfter = await runCount(human.id);
-  assert.equal(humanAfter, humanBefore + 1, "three human runs do not count as a loop");
-
-  const byHand = await app.request(`/api/runs`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ featureId: feature.id, agentProfileId: profile.id, stageId: stage.id }),
-  });
-  assert.equal(byHand.status, 201, "a person can always start it themselves");
-});
-
-test("a move that cannot be recorded does not happen", async () => {
-  const { project } = await setupProject("Atomic advance");
-  const feature = await createFeature(project.id, "Stay put");
-
-  /** A stranger's actor_user_id fails the history insert, so the move rolls back too. */
-  await assert.rejects(() => advanceFeature(ctx, feature.id, "manual", "no-such-user", null));
-
-  const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(row?.currentStageId, null, "the card must still be in the backlog");
-  const history = await ctx.db
-    .select({ id: featureEvents.id })
-    .from(featureEvents)
-    .where(eq(featureEvents.featureId, feature.id));
-  assert.deepEqual(history, [], "a move that did not happen writes no history");
-});
-
 /** Skips advanceFeature, whose queued gate job would race these tests. */
 async function placeOnStage(featureId: string, stageId: string) {
   await ctx.db
@@ -7145,228 +5382,6 @@ async function placeOnStage(featureId: string, stageId: string) {
     .set({ status: "active", currentStageId: stageId, updatedAt: new Date() })
     .where(eq(features.id, featureId));
 }
-
-test("a failed gate holds the card, writes the reason, and records history", async () => {
-  const { project, stages } = await setupProject("Failed gate hold");
-  const feature = await createFeature(project.id, "Hold me");
-  const stage = stages[0]!;
-  const profile = await fakeProfile("failed-gate-hold");
-  await patchStage(stage.id, { gateType: "auto", gateCriteria: [{ type: "run_succeeded" }] });
-  await placeOnStage(feature.id, stage.id);
-  await ctx.db.insert(agentRuns).values({
-    type: "pipeline",
-    featureId: feature.id,
-    stageId: stage.id,
-    agentProfileId: profile.id,
-    prompt: "work",
-    status: "failed",
-    executor: "server",
-    error: "the agent failed",
-  });
-
-  await evaluateFeatureGate(ctx, feature.id);
-
-  const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(row?.status, "gated");
-  assert.equal(row?.currentStageId, stage.id, "the card stays on the stage that failed");
-
-  const checks = await ctx.db
-    .select({ status: gateChecks.status, criterion: gateChecks.criterion })
-    .from(gateChecks)
-    .where(and(eq(gateChecks.featureId, feature.id), eq(gateChecks.stageId, stage.id)));
-  assert.equal(checks.length, 1);
-  assert.equal(checks[0]?.status, "failed");
-  assert.equal((checks[0]?.criterion as { type?: string } | null)?.type, "run_succeeded");
-
-  const history = await ctx.db
-    .select()
-    .from(featureEvents)
-    .where(eq(featureEvents.featureId, feature.id));
-  const held = history.find((e) => e.kind === "status_changed" && e.toStatus === "gated");
-  assert.ok(held, "the hold must appear in the history");
-  assert.deepEqual((held.detail as { failedCriteria?: string[] } | null)?.failedCriteria, ["run_succeeded"]);
-});
-
-/** The command runs on the row's driver, which may not be configured. */
-test("a command gate records a failure when the sandbox driver is not configured", async () => {
-  const { project, stages } = await setupProject("Unconfigured command gate");
-  const feature = await createFeature(project.id, "Sprite gate");
-  const stage = stages[0]!;
-  await patchStage(stage.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "true", timeoutSec: 30 }],
-  });
-  await placeOnStage(feature.id, stage.id);
-  await ctx.db.insert(sandboxes).values({
-    projectId: project.id,
-    featureId: feature.id,
-    provider: "sprite",
-    externalId: `gate-sprite-${feature.id}`,
-    status: "ready",
-    workdir: "/workspace",
-  });
-
-  await evaluateFeatureGate(ctx, feature.id);
-
-  const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(row?.status, "gated", "the card is held instead of staying active");
-  assert.equal(row?.currentStageId, stage.id, "the command was not run on another machine");
-  const checks = await ctx.db
-    .select({ status: gateChecks.status, criterion: gateChecks.criterion, detail: gateChecks.detail })
-    .from(gateChecks)
-    .where(and(eq(gateChecks.featureId, feature.id), eq(gateChecks.stageId, stage.id)));
-  assert.equal(checks.length, 1);
-  assert.equal(checks[0]?.status, "failed");
-  assert.equal((checks[0]?.criterion as { type?: string } | null)?.type, "command");
-  assert.match(
-    (checks[0]?.detail as { message?: string } | null)?.message ?? "",
-    /no sprite driver configured on this server/,
-  );
-});
-
-test("a late failed gate does not drag a finished card back to gated", async () => {
-  const { project, stages } = await setupProject("Late gate vs done");
-  const feature = await createFeature(project.id, "Already finished");
-  const stage = stages[0]!;
-  const profile = await fakeProfile("late-gate-done");
-  /** Sleeps in evaluateGate so finishFeature commits between its read and write. */
-  await patchStage(stage.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "sleep 2; exit 1", timeoutSec: 30 }],
-  });
-  await placeOnStage(feature.id, stage.id);
-  await ctx.db.insert(sandboxes).values({
-    projectId: project.id,
-    featureId: feature.id,
-    provider: "docker",
-    externalId: "late-gate-done",
-    status: "ready",
-    workdir: path.dirname(repoDir),
-  });
-  await ctx.db.insert(agentRuns).values({
-    type: "pipeline",
-    featureId: feature.id,
-    stageId: stage.id,
-    agentProfileId: profile.id,
-    prompt: "work",
-    status: "succeeded",
-    executor: "server",
-  });
-
-  const evaluation = evaluateFeatureGate(ctx, feature.id);
-  await new Promise((r) => setTimeout(r, 400));
-  await finishFeature(ctx, feature.id, ctx.userId);
-  await evaluation;
-
-  const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(row?.status, "done", "a late gate must not drag a finished card back to gated");
-  const held = await ctx.db
-    .select({ id: featureEvents.id })
-    .from(featureEvents)
-    .where(and(eq(featureEvents.featureId, feature.id), eq(featureEvents.toStatus, "gated")));
-  assert.deepEqual(held, [], "a hold that did not happen writes no history");
-});
-
-test("a late failed gate does not hold a card that has already left the stage", async () => {
-  const { project, stages } = await setupProject("Late gate vs move");
-  const feature = await createFeature(project.id, "Already moved");
-  const stage = stages[0]!;
-  const next = stages[1]!;
-  const profile = await fakeProfile("late-gate-move");
-  await patchStage(stage.id, {
-    gateType: "auto",
-    gateCriteria: [{ type: "command", cmd: "sleep 2; exit 1", timeoutSec: 30 }],
-  });
-  await placeOnStage(feature.id, stage.id);
-  await ctx.db.insert(sandboxes).values({
-    projectId: project.id,
-    featureId: feature.id,
-    provider: "docker",
-    externalId: "late-gate-move",
-    status: "ready",
-    workdir: path.dirname(repoDir),
-  });
-  await ctx.db.insert(agentRuns).values({
-    type: "pipeline",
-    featureId: feature.id,
-    stageId: stage.id,
-    agentProfileId: profile.id,
-    prompt: "work",
-    status: "succeeded",
-    executor: "server",
-  });
-
-  const evaluation = evaluateFeatureGate(ctx, feature.id);
-  await new Promise((r) => setTimeout(r, 400));
-  /** Written directly so the destination stage starts no evaluation of its own. */
-  await ctx.db
-    .update(features)
-    .set({ status: "active", currentStageId: next.id, updatedAt: new Date() })
-    .where(eq(features.id, feature.id));
-  await evaluation;
-
-  const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-  assert.equal(row?.currentStageId, next.id, "the card stays on the stage it was moved to");
-  assert.equal(row?.status, "active", "a failure about the previous stage must not gate it");
-  const held = await ctx.db
-    .select({ id: featureEvents.id })
-    .from(featureEvents)
-    .where(and(eq(featureEvents.featureId, feature.id), eq(featureEvents.toStatus, "gated")));
-  assert.deepEqual(held, [], "a hold that did not happen writes no history");
-});
-
-test("a hold that cannot be recorded does not happen", async () => {
-  const { project, stages } = await setupProject("Atomic hold");
-  const feature = await createFeature(project.id, "Stay active");
-  const stage = stages[0]!;
-  const profile = await fakeProfile("atomic-hold");
-  await patchStage(stage.id, { gateType: "auto", gateCriteria: [{ type: "run_succeeded" }] });
-  await placeOnStage(feature.id, stage.id);
-  await ctx.db.insert(agentRuns).values({
-    type: "pipeline",
-    featureId: feature.id,
-    stageId: stage.id,
-    agentProfileId: profile.id,
-    prompt: "work",
-    status: "failed",
-    executor: "server",
-    error: "the agent failed",
-  });
-
-  /** The history insert fails, and the checks share its transaction. */
-  await ctx.db.execute(sql`
-    create or replace function bento_test_reject_feature_events() returns trigger as $$
-    begin
-      raise exception 'test: history insert rejected';
-    end;
-    $$ language plpgsql
-  `);
-  await ctx.db.execute(sql`
-    create trigger bento_test_reject_feature_events
-    before insert on feature_events
-    for each row execute function bento_test_reject_feature_events()
-  `);
-  try {
-    await assert.rejects(() => evaluateFeatureGate(ctx, feature.id));
-
-    const [row] = await ctx.db.select().from(features).where(eq(features.id, feature.id));
-    assert.equal(row?.status, "active", "the card must still be active");
-    assert.equal(row?.currentStageId, stage.id);
-    const checks = await ctx.db
-      .select({ id: gateChecks.id })
-      .from(gateChecks)
-      .where(eq(gateChecks.featureId, feature.id));
-    assert.deepEqual(checks, [], "a hold that did not happen writes no checks");
-    const history = await ctx.db
-      .select({ id: featureEvents.id })
-      .from(featureEvents)
-      .where(eq(featureEvents.featureId, feature.id));
-    assert.deepEqual(history, [], "a hold that did not happen writes no history");
-  } finally {
-    await ctx.db.execute(sql`drop trigger if exists bento_test_reject_feature_events on feature_events`);
-    await ctx.db.execute(sql`drop function if exists bento_test_reject_feature_events()`);
-  }
-});
 
 async function runCount(featureId: string): Promise<number> {
   const rows = await ctx.db.select({ id: agentRuns.id }).from(agentRuns).where(eq(agentRuns.featureId, featureId));

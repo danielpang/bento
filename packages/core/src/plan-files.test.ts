@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { formatBytes, planFileExtension, planFileIsBinary, planFileMime, planMediaOf } from "./plan-files.js";
 
-/** One table for the console, the TUI and the server: an SVG is text, not an image. */
+/** One table for the console, the CLI and the server: an SVG is text, not an image. */
 test("a plan file's type comes from a known declared type, else its name, else plain text", () => {
   assert.equal(planFileMime("plan.pdf"), "application/pdf");
   assert.equal(planFileMime("deck", "application/pdf"), "application/pdf", "a browser that knows a PDF is believed");

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use bento_client::{AdvanceRule, AgentEvent, AgentProfile, Board, CardRun, Feature, FeatureStatus, MessageRole, RunStatus, ToolPhase};
+use bento_client::{AgentEvent, Board, CardRun, Feature, FeatureStatus, MessageRole, RunStatus, ToolPhase};
 
 pub use crate::screens::drawer::tools::{self, ToolCall};
 
@@ -41,13 +41,12 @@ pub struct Card {
     pub description: String,
     /// The agent's latest line, or a short note.
     pub note: String,
-    pub agent: String,
     pub status: Status,
     pub run_id: Option<String>,
     pub run_status: Option<RunStatus>,
     pub pr: Option<(u64, Option<String>)>,
-    /// A session's card: its agent works while the card waits in the backlog, in no stage.
-    pub stageless: bool,
+    /// A chat session's card, which opens in Sessions.
+    pub session: bool,
     /// Its agent finished a turn and is held open for the next message.
     pub held: bool,
 }
@@ -56,11 +55,6 @@ pub struct Card {
 pub struct Lane {
     pub kind: LaneKind,
     pub name: String,
-    /// "Review before advancing" or "Advances automatically"; empty for Backlog and Completed.
-    pub rule: String,
-    /// The assigned agent's name, "No agent", or empty for Backlog and Completed.
-    pub agent: String,
-    pub agent_profile_id: Option<String>,
     pub cards: Vec<Card>,
 }
 
@@ -74,19 +68,11 @@ impl Lane {
     }
 }
 
-pub const REVIEW_RULE: &str = "Review before advancing";
-pub const AUTO_RULE: &str = "Advances automatically";
-pub const NO_AGENT: &str = "No agent";
-
-/// A card's status: an active run wins, then a gate, then how the last run
-/// ended.
+/// A card's status: an active run wins, then how the last run ended.
 pub fn status(feature: FeatureStatus, run: Option<&CardRun>) -> Status {
     let run = run.map(|r| r.status);
     if run.is_some_and(RunStatus::is_active) {
         return Status::Running;
-    }
-    if feature == FeatureStatus::Gated {
-        return Status::Gated;
     }
     match run {
         Some(RunStatus::Failed) => Status::Failed,
@@ -96,22 +82,16 @@ pub fn status(feature: FeatureStatus, run: Option<&CardRun>) -> Status {
     }
 }
 
-/// Whether a card is a session never moved into a stage, as the console's
-/// `isSessionCard`. Its runs name the first stage only because every run must
-/// name one.
-pub fn stageless(f: &Feature) -> bool {
-    f.standalone && f.current_stage_id.is_none() && !f.status.is_finished()
-}
-
 fn board_order(a: &Feature, b: &Feature) -> std::cmp::Ordering {
     // board_position is a decimal string; lexical order is not numeric order.
     let pos = |f: &Feature| f.board_position.as_deref().and_then(|p| p.parse::<f64>().ok()).unwrap_or(f64::MAX);
     pos(a).total_cmp(&pos(b)).then_with(|| a.created_at.cmp(&b.created_at))
 }
 
-pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
-    let names: HashMap<&str, &str> = profiles.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
-    let card = |f: &Feature, lane_agent: &str| {
+/// Backlog, one lane per stage of the board, then Completed. A lane is only a label a person
+/// files a card under.
+pub fn lanes(board: &Board) -> Vec<Lane> {
+    let card = |f: &Feature| {
         let run = board.runs.get(&f.id);
         let status = status(f.status, run);
         Card {
@@ -119,12 +99,11 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
             title: f.title.clone(),
             description: f.description.clone(),
             note: run.and_then(|r| r.output.clone()).unwrap_or_default(),
-            agent: if status == Status::Running { lane_agent.to_owned() } else { String::new() },
             status,
             run_id: run.and_then(|r| r.run_id.clone()),
             run_status: run.map(|r| r.status),
             pr: f.pr_number.map(|n| (n, f.pr_url.clone())),
-            stageless: stageless(f),
+            session: f.standalone && f.current_stage_id.is_none(),
             held: status == Status::Running && run.is_some_and(|r| r.waiting),
         }
     };
@@ -133,35 +112,12 @@ pub fn lanes(board: &Board, profiles: &[AgentProfile]) -> Vec<Lane> {
         v.sort_by(|a, b| board_order(a, b));
         v
     }
-    let mut out = vec![Lane {
-        kind: LaneKind::Backlog,
-        name: "Backlog".into(),
-        rule: String::new(),
-        agent: String::new(),
-        agent_profile_id: None,
-        cards: sorted(board.backlog()).into_iter().map(|f| card(f, "")).collect(),
-    }];
+    let lane = |kind: LaneKind, name: &str, cards: Vec<&Feature>| Lane { kind, name: name.to_owned(), cards: cards.into_iter().map(card).collect() };
+    let mut out = vec![lane(LaneKind::Backlog, "Backlog", sorted(board.backlog()))];
     for stage in &board.pipeline.stages {
-        let agent_id = stage.default_agent_profile_id.clone();
-        let agent = agent_id.as_deref().and_then(|id| names.get(id).copied());
-        let manual = stage.advance_rule() == AdvanceRule::Manual;
-        out.push(Lane {
-            kind: LaneKind::Stage(stage.id.clone()),
-            name: stage.name.clone(),
-            rule: if manual { REVIEW_RULE } else { AUTO_RULE }.into(),
-            agent: agent.unwrap_or(NO_AGENT).into(),
-            agent_profile_id: agent.and(agent_id),
-            cards: sorted(board.in_stage(&stage.id)).into_iter().map(|f| card(f, agent.unwrap_or(""))).collect(),
-        });
+        out.push(lane(LaneKind::Stage(stage.id.clone()), &stage.name, sorted(board.in_lane(&stage.id))));
     }
-    out.push(Lane {
-        kind: LaneKind::Completed,
-        name: "Completed".into(),
-        rule: String::new(),
-        agent: String::new(),
-        agent_profile_id: None,
-        cards: sorted(board.completed()).into_iter().map(|f| card(f, "")).collect(),
-    });
+    out.push(lane(LaneKind::Completed, "Completed", sorted(board.completed())));
     out
 }
 
@@ -332,11 +288,11 @@ mod tests {
     }
 
     fn feature(id: &str, status: &str, stage: Option<&str>, pos: &str) -> Feature {
-        serde_json::from_value(serde_json::json!({"id": id, "projectId": "p", "title": id, "status": status, "currentStageId": stage, "boardPosition": pos})).unwrap()
+        serde_json::from_value(serde_json::json!({"id": id, "projectId": "p", "title": id, "status": status, "boardStageId": stage, "boardPosition": pos})).unwrap()
     }
 
-    fn stage(id: &str, gate: &str, agent: Option<&str>) -> Stage {
-        serde_json::from_value(serde_json::json!({"id": id, "pipelineId": "pl", "position": 0, "name": id, "gateType": gate, "defaultAgentProfileId": agent})).unwrap()
+    fn stage(id: &str) -> Stage {
+        serde_json::from_value(serde_json::json!({"id": id, "pipelineId": "pl", "position": 0, "name": id, "gateType": "manual"})).unwrap()
     }
 
     fn run(status: RunStatus, output: Option<&str>) -> CardRun {
@@ -364,10 +320,10 @@ mod tests {
     }
 
     #[test]
-    fn status_prefers_an_active_run_then_the_gate() {
+    fn status_prefers_an_active_run_then_how_the_last_ended() {
         assert_eq!(status(FeatureStatus::Gated, Some(&run(RunStatus::Running, None))), Status::Running);
         assert_eq!(status(FeatureStatus::Active, Some(&run(RunStatus::Queued, None))), Status::Running);
-        assert_eq!(status(FeatureStatus::Gated, Some(&run(RunStatus::Failed, None))), Status::Gated);
+        assert_eq!(status(FeatureStatus::Gated, Some(&run(RunStatus::Failed, None))), Status::Failed);
         assert_eq!(status(FeatureStatus::Active, Some(&run(RunStatus::Failed, None))), Status::Failed);
         assert_eq!(status(FeatureStatus::Active, Some(&run(RunStatus::Succeeded, None))), Status::Succeeded);
         assert_eq!(status(FeatureStatus::Done, None), Status::Succeeded);
@@ -376,49 +332,29 @@ mod tests {
     }
 
     #[test]
-    fn only_a_session_waiting_in_the_backlog_is_stageless() {
-        let with = |standalone: bool, status: &str, stage: Option<&str>| -> Feature {
-            serde_json::from_value(serde_json::json!({"id": "f", "projectId": "p", "title": "f", "status": status, "currentStageId": stage, "standalone": standalone})).unwrap()
-        };
-        assert!(stageless(&with(true, "active", None)));
-        assert!(stageless(&with(true, "backlog", None)));
-        // Moved into a stage, it is in the pipeline like any card.
-        assert!(!stageless(&with(true, "active", Some("s1"))));
-        // A finished session sits in Completed, which says where it is.
-        assert!(!stageless(&with(true, "done", None)));
-        // An ordinary backlog card is waiting for the pipeline, not working outside it.
-        assert!(!stageless(&with(false, "backlog", None)));
-    }
-
-    #[test]
-    fn lanes_follow_the_pipeline_between_backlog_and_completed() {
+    fn lanes_are_the_boards_stages_between_backlog_and_completed() {
         let board = Board {
-            pipeline: Pipeline { id: "pl".into(), name: "Default".into(), stages: vec![stage("s1", "manual", Some("a1")), stage("s2", "auto", None), stage("s3", "auto", Some("gone"))] },
+            pipeline: Pipeline { id: "pl".into(), name: "Default".into(), stages: vec![stage("s1"), stage("s2")] },
             features: vec![
                 feature("b2", "backlog", None, "10"),
-                feature("b1", "backlog", None, "9"),
+                feature("b1", "active", None, "9"),
                 feature("w", "active", Some("s1"), "0"),
                 feature("g", "gated", Some("s1"), "1"),
+                feature("gone", "active", Some("removed"), "11"),
                 feature("d", "done", Some("s2"), "0"),
             ],
             runs: HashMap::from([("w".to_owned(), run(RunStatus::Running, Some("Editing a.ts")))]),
         };
-        let profiles: Vec<AgentProfile> = serde_json::from_value(serde_json::json!([{"id": "a1", "name": "Engineer", "cli": "fake", "model": "m"}])).unwrap();
-        let lanes = lanes(&board, &profiles);
+        let lanes = lanes(&board);
         let names: Vec<&str> = lanes.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["Backlog", "s1", "s2", "s3", "Completed"]);
-        assert_eq!(lanes[0].cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b1", "b2"]);
-        assert_eq!((lanes[1].rule.as_str(), lanes[1].agent.as_str()), (REVIEW_RULE, "Engineer"));
-        assert_eq!(lanes[1].agent_profile_id.as_deref(), Some("a1"));
-        assert_eq!((lanes[2].rule.as_str(), lanes[2].agent.as_str()), (AUTO_RULE, NO_AGENT));
-        // A profile that no longer exists reads as no agent, and cannot be started.
-        assert_eq!((lanes[3].agent.as_str(), lanes[3].agent_profile_id.as_deref()), (NO_AGENT, None));
+        assert_eq!(names, ["Backlog", "s1", "s2", "Completed"]);
+        // A card filed under a lane that was removed is back in the backlog.
+        assert_eq!(lanes[0].cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b1", "b2", "gone"]);
         let w = &lanes[1].cards[0];
-        assert_eq!((w.status, w.note.as_str(), w.agent.as_str()), (Status::Running, "Editing a.ts", "Engineer"));
-        assert_eq!(lanes[1].cards[1].status, Status::Gated);
-        assert!(lanes[1].cards[1].agent.is_empty());
-        assert_eq!(lanes[4].cards[0].status, Status::Succeeded);
-        assert_eq!(lanes[0].rule, "");
+        assert_eq!((w.status, w.note.as_str()), (Status::Running, "Editing a.ts"));
+        assert_eq!(lanes[1].cards[1].status, Status::Idle);
+        assert!(lanes[2].cards.is_empty(), "a done card is in Completed, whatever lane it was filed under");
+        assert_eq!(lanes[3].cards[0].status, Status::Succeeded);
     }
 
     #[test]

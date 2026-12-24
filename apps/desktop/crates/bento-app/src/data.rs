@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bento_client::{
-    AgentEvent, AgentProfile, Board, BoardEvent, BoardUpdate, Client, Conversation, Feature, FeatureDetail, MessageRole, NewFeature,
-    Project, RunStatus, RunUpdate, StartRun, StreamHandle,
+    AgentEvent, Board, BoardEvent, BoardUpdate, Client, Conversation, FeatureDetail, MessageRole,
+    Project, RunStatus, RunUpdate, StreamHandle,
 };
 use rune::Waker;
 
@@ -22,11 +22,10 @@ pub enum Msg {
     Sidecar(u64, sidecar::Event),
     Projects(Result<Vec<Project>, String>),
     ProjectCreated(Result<Project, String>),
-    Board { project: String, result: Result<(Board, Vec<AgentProfile>), String> },
+    Board { project: String, result: Result<Board, String> },
     BoardStream { project: String, update: BoardUpdate },
     Detail { feature: String, read: u64, result: Result<(FeatureDetail, Conversation), String> },
     RunStream { run: String, update: RunUpdate },
-    Created(Result<Feature, String>),
     Acted { feature: String, result: Result<(), String> },
     Sent { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     Sessions(sessions::Msg),
@@ -443,7 +442,7 @@ pub fn refetch_board(s: &mut State) {
     s.conn.here().board_loading = true;
     s.conn.here().board_dirty = false;
     s.conn.bus.spawn(move || {
-        let result = c.board(&project).and_then(|b| Ok((b, c.profiles()?))).map_err(err);
+        let result = c.board(&project).map_err(err);
         Msg::Board { project, result }
     });
 }
@@ -486,11 +485,7 @@ fn follow_run(s: &mut State, run_id: &str, agent: String, continues: bool) {
 
 #[derive(Clone, Debug)]
 pub enum Action {
-    Advance,
-    Back,
-    Approve,
-    Reject,
-    Run { profile: String },
+    Reopen,
     Stop { run: String },
 }
 
@@ -501,13 +496,7 @@ pub fn act(s: &mut State, feature: &str, action: Action) {
     s.conn.bus.spawn(move || {
         let f = &feature;
         let result = match action {
-            Action::Advance => c.advance_feature(f).map(drop),
-            Action::Back => c.move_feature_back(f).map(drop),
-            Action::Approve => c.approve_feature(f).map(drop),
-            Action::Reject => c.reject_feature(f, None).map(drop),
-            Action::Run { profile } => {
-                c.start_run(&StartRun { feature_id: f.clone(), agent_profile_id: profile, stage_id: None, prompt: None }).map(drop)
-            }
+            Action::Reopen => c.reopen_feature(f).map(drop),
             Action::Stop { run } => c.cancel_run(&run).map(drop),
         };
         Msg::Acted { feature, result: result.map_err(err) }
@@ -526,28 +515,6 @@ pub fn send_message(s: &mut State) {
     s.conn.bus.spawn(move || {
         let result = c.message_feature(&feature, &text, &files, None).map_err(err);
         Msg::Sent { feature, text, result }
-    });
-}
-
-pub fn create_card(s: &mut State) {
-    let (Some(c), Some(project)) = (s.conn.client.clone(), s.project.clone()) else { return };
-    let Some(form) = s.new_card.as_mut() else { return };
-    let (title, description) = form.parts();
-    if title.is_empty() || form.busy {
-        return;
-    }
-    form.busy = true;
-    form.error = None;
-    s.conn.bus.spawn(move || {
-        let mut input = NewFeature::new(project, title);
-        if !description.is_empty() {
-            input = input.description(description);
-        }
-        let result = c.create_feature(&input).map_err(err);
-        if result.is_ok() {
-            crate::telemetry::capture("card_created", serde_json::json!({ "started": false }));
-        }
-        Msg::Created(result)
     });
 }
 
@@ -630,8 +597,8 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
         Msg::Board { result, .. } => {
             s.conn.here().board_loading = false;
             match result {
-                Ok((board, profiles)) => {
-                    s.lanes = model::lanes(&board, &profiles);
+                Ok(board) => {
+                    s.lanes = model::lanes(&board);
                     s.loaded = true;
                     // A run that started on the open card is followed as soon as the board says so.
                     let selected = s.selected.clone().and_then(|id| s.card(&id).cloned());
@@ -681,7 +648,7 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
             let newest = active_run(&detail, &conversation);
             match newest {
                 Some(run) => {
-                    let agent = s.lanes.iter().find(|l| l.agent_profile_id.as_deref() == Some(&run.agent_profile_id)).map(|l| l.agent.clone()).unwrap_or_default();
+                    let agent = s.card.profile(&run.agent_profile_id).map(|p| p.name.clone()).unwrap_or_default();
                     let (id, continues) = (run.id.clone(), run.continues);
                     follow_run(s, &id, agent, continues);
                 }
@@ -721,20 +688,6 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
                 _ => {}
             }
         }
-        Msg::Created(result) => match result {
-            Ok(f) => {
-                s.new_card = None;
-                // A create emits no board event, so the board is fetched here.
-                refetch_board(s);
-                select_card(s, &f.id);
-            }
-            Err(e) => {
-                if let Some(form) = s.new_card.as_mut() {
-                    form.busy = false;
-                    form.error = Some(e);
-                }
-            }
-        },
         Msg::Sent { feature, text, result } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {
             // The composer is the desk's, not the card's: what one card took must not wait in it for the next.
             if result.is_ok() && s.composer.text.trim() == text {

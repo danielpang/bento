@@ -1,9 +1,9 @@
-//! The New card chat: one message makes the card, and its first line names
-//! it. The card goes to the backlog, or an agent starts on it now.
+//! The New card chat: one message makes the card and starts an agent on it,
+//! and its first line names it.
 
 use bento_client::{NewSession, StartedSession};
 use rune::{El, KeyEvent, TextEdit, Tx, col, el, row, spacer};
-use rune_kit::{Kit, SegmentedControl, Select, TextArea};
+use rune_kit::{Kit, Select, TextArea};
 
 use crate::data::{self, err};
 use crate::icons;
@@ -26,7 +26,7 @@ fn message_mut(s: &mut State) -> &mut TextEdit {
 fn ready(s: &State) -> bool {
     let Some(form) = &s.new_card else { return false };
     let now = &s.card.start_now;
-    !form.busy && !form.parts().0.is_empty() && (!now.on || (!now.model.text.trim().is_empty() && !agent_form::tool_missing(s, now.cli)))
+    !form.busy && !form.parts().0.is_empty() && !now.model.text.trim().is_empty() && !agent_form::tool_missing(s, now.cli)
 }
 
 /// Opens the new card chat, and asks which agent CLIs are installed so a
@@ -44,10 +44,6 @@ pub fn close(s: &mut State) {
 
 fn submit(s: &mut State) {
     if !ready(s) {
-        return;
-    }
-    if !s.card.start_now.on {
-        data::create_card(s);
         return;
     }
     let Some(project) = s.project.clone() else { return };
@@ -141,14 +137,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_key(escape)
         .build(k)
         .key("new-card-message");
-    let mode = SegmentedControl::new(&["Add to backlog", "Start agent"], Some(usize::from(now.on)))
-        .label("When the card is added")
-        .fit()
-        .on_pick(|s: &mut State, i: usize, _: &mut Tx| start_now(s).on = i == 1)
-        .build(k)
-        .key("new-card-start-now");
-    let mut controls = row().w_full().gap(8.0).center_y().flex_wrap().child(mode);
-    if now.on {
+    let controls = {
         let labels: Vec<&str> = HARNESSES.iter().map(|h| h.1).collect();
         let harness = Select::new("new-card-harness", &labels)
             .label("Harness")
@@ -173,11 +162,10 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
             k,
             layer,
         );
-        controls = controls.child(harness).child(model);
-    }
-    let missing = if now.on { agent_form::missing_tool_note(s, now.cli, "new-card", crate::pages::sessions::not_installed, t, k) } else { None };
-    let send = if now.on { "Start agent" } else { "Add card" };
-    controls = controls.child(spacer()).child(icons::send(send, t, ready(s).then_some(go)).key("new-card-add"));
+        row().w_full().gap(8.0).center_y().flex_wrap().child(harness).child(model)
+    };
+    let missing = agent_form::missing_tool_note(s, now.cli, "new-card", crate::pages::sessions::not_installed, t, k);
+    let controls = controls.child(spacer()).child(icons::send("Start agent", t, ready(s).then_some(go)).key("new-card-add"));
     let mut composer = composer("new-card-composer", t).child(message);
     if let Some(note) = missing {
         composer = composer.child(note);
@@ -187,7 +175,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(e) = &form.error {
         column = column.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("new-card-error"));
     }
-    column = column.child(row().w_full().justify_end().child(crate::screens::parts::send_hint(form.busy.then_some("Adding the card…"), t)));
+    column = column.child(row().w_full().justify_end().child(crate::screens::parts::send_hint(form.busy.then_some("Starting the agent…"), t)));
     screen("new-card", column)
 }
 

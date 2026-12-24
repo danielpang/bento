@@ -59,7 +59,6 @@ import {
   isExecTimeout,
   LineChannel,
   repositoryPathIn,
-  sandboxErrorKind,
   toolchainBinaries,
   type ExecChunk,
   type PreparedRepository,
@@ -105,7 +104,6 @@ import {
 import { reportSandboxReady, runOwnerProperties, type SandboxOrigin, type SandboxReadyPhases } from "./sandbox-metrics.js";
 export { sandboxProvisionConflict } from "./sandbox-provision.js";
 import { allCandidates, driversForRun, driverForSandbox, SandboxDriverUnavailable, type ProvisionDrivers } from "./sandbox-driver.js";
-import { evaluateFeatureGate } from "./gate-evaluator.js";
 import { buildResolverPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_BY_COMMAND_REMINDER, PUBLISHING_REMINDER, repositoryInstructions } from "./prompt.js";
 import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
@@ -129,7 +127,7 @@ import { applyRunCharge, chargeForRun } from "./swarm/ledger.js";
 import { accountForRun, personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
 import { proxyPersonalAccount } from "../agent-accounts/run.js";
 import { resolveAgentEnv } from "./agent-env.js";
-import { drivesRuns, runSlots } from "../env.js";
+import { runSlots } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
@@ -147,16 +145,13 @@ import {
 } from "../mcp/grants.js";
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
 import { pullRequestTemplateFor, shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
-import { captureRunQueueDepth } from "./queue-snapshot.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
 import { registerSandboxOperationReconciliation } from "./sandbox-operations.js";
 import { recordSandboxExecution, executionMatchesSandbox } from "./sandbox-execution.js";
 import { pruneSandboxUsage } from "./sandbox-usage.js";
-import { HIBERNATE_SANDBOX_QUEUE, MODAL_SWEEP_QUEUE, SandboxGone, scheduleSandboxHibernation, hibernateSandbox, sweepOrphanModalSandboxes, wakeSwarmSandbox } from "./hibernate-sandbox.js";
-import { modalNetworkForProject, organizationRestrictsNetwork } from "./sandbox-network.js";
+import { SandboxGone, requireSandbox } from "./sandbox-gone.js";
 import { stopLeftoverAgent } from "./leftover-agent.js";
-import { pipelineAgentBinaries } from "./pipeline-agents.js";
 import { appendRunEvent, saidEarlier } from "./transcript.js";
 import {
   adoptRun,
@@ -181,10 +176,8 @@ import { withdrawQuestions } from "./questions.js";
 import { swarmLiveConversation } from "./swarm/live.js";
 import { registerLinearJobs } from "./linear-sync.js";
 import { registerModelCatalogJobs } from "./model-catalog.js";
-import { queueRunFinishedSlack } from "./slack-notify.js";
-import { registerSlackJobs } from "./slack-sync.js";
 import { REAP_SANDBOX_QUEUE, reapFinishedSandboxes, reapFinishedSwarmSandboxes, runSandboxReapJob } from "./reap-sandbox.js";
-import { latestConversationRun, resolveFollowUpRun } from "./stage-agent.js";
+import { latestConversationRun } from "./conversation-run.js";
 import { asPipelineRun, isPipelineRun, type PipelineRun } from "./pipeline-run.js";
 import { describeRunSubject, type PipelineSubject, type RunSubject } from "./run-subject.js";
 import { enqueueSwarmTick, SWARM_TICK_QUEUE, tickAllLiveSwarms, tickSwarm } from "./swarm/coordinator.js";
@@ -232,7 +225,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     emitBoard("cancelled");
     ctx.bus.emitRunDone(runId, "cancelled");
     // Not billed: the agent never started.
-    await announceRunFinished(ctx, runId, "cancelled", false);
+    await announceRunFinished(ctx, runId, "cancelled");
     // Settlement tells the card or the tree this run is over.
     await subject.settle(ctx);
     return;
@@ -379,7 +372,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   let provisionMs = 0;
   let readyPhases: SandboxReadyPhases = {};
   let sandboxOrigin: SandboxOrigin = "new";
-  const publisher = await githubConnectionFor(ctx, subject.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   // Work a run cut off by a crash or a cancel left on the follow-up branch.
   await settleFollowUpBranch(ctx, { driver, runId, subject, repoRows });
   /**
@@ -402,14 +395,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   if (replaced.length > 0 && driver.workspace === "host") {
     await refreshBaseBranches(repoRows.map((r) => ({ localPath: r.localPath, defaultBranch: r.defaultBranch })));
   }
-  const restrictNetwork = await organizationRestrictsNetwork(ctx, subject.organizationId);
   try {
-    // The allowlist is built whenever Modal may make this machine, including
-    // as the fallback behind a sprite.
-    const modalNetwork =
-      restrictNetwork && allCandidates(chosenDrivers).some((d) => d.provider === "modal")
-        ? await modalNetworkForProject(ctx, project.id, subject.organizationId, profile.cli, profile.model, run.startedBy, run.personalCredentialIds)
-        : {};
     // Both boards provision through provisionWorkspace.
     const provisionInput: Parameters<typeof provisionWorkspace>[1] = {
       driver,
@@ -423,29 +409,13 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       branch,
       repoRows,
       authMounts,
-      restrictNetwork,
       owner: subject.sandboxOwner,
       restartedRepoUrls: replaced.map((pr) => pr.repoUrl),
-      ...(modalNetwork.allowedHosts ? { allowedHosts: modalNetwork.allowedHosts } : {}),
       /**
        * Install only the CLI this run spawns. Safe because every run
        * provisions for its own agent first.
        */
       agentBinaries: toolchainBinaries([profile.cli]),
-      /**
-       * Modal's image is built once per set of CLIs, so the wider set costs
-       * nothing and covers a locked network that cannot install later. A
-       * swarm asks for all agents. Computed only when Modal may make the
-       * machine.
-       */
-      ...(allCandidates(chosenDrivers).some((candidate) => candidate.provider === "modal")
-        ? {
-            imageAgentBinaries:
-              subject.kind === "pipeline"
-                ? await pipelineAgentBinaries(ctx.db, { pipelineId: subject.feature.pipelineId, runCli: profile.cli })
-                : AGENT_BINARIES,
-          }
-        : {}),
       /** A leaf's branch starts from the swarm's branch, where earlier leaves landed. */
       ...(subject.kind === "swarm" && subject.task && subject.swarm.branchName
         ? { startFromBranch: subject.swarm.branchName }
@@ -537,7 +507,6 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       run_id: runId,
       ...runOwnerProperties(subject.sandboxOwner),
       source: "sandbox_provision",
-      error_kind: sandboxErrorKind(reported),
       ...(err instanceof SandboxProvisionError ? { blame: err.blame, attempts } : {}),
       ...provisionFailureContext(err),
     });
@@ -640,7 +609,6 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     driver,
     adapter,
     handle,
-    restrictNetwork,
     mountedConfigPaths: authMounts.map((m) => m.containerPath),
     // Bento's own tools, the same list for both boards so one rule handles a
     // name clash with a team server.
@@ -661,7 +629,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     // The message has to name a fix that exists in this mode and for this
     // tool.
     const canShareLogin = !onOllama && Boolean(adapter.configPaths?.length);
-    const sharing = canShareLogin && ctx.env.BENTO_MODE !== "multi" && (await shouldShareAgentAuth(ctx));
+    const sharing = canShareLogin && (await shouldShareAgentAuth(ctx));
     const toolName = modelGuidanceFor(profile.cli)?.label ?? profile.cli;
     await finishRun(
       ctx,
@@ -672,7 +640,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
           missing,
           toolName,
           cli: profile.cli,
-          mode: ctx.env.BENTO_MODE === "multi" ? "multi" : "local",
+          mode: "local",
           onOllama,
           sharing,
           canShareLogin,
@@ -1089,10 +1057,10 @@ export function missingRequiredEnvMessage(opts: {
     : opts.mode === "multi"
       ? "Add it under Agents, Model provider keys. Then re-run the agent."
       : opts.sharing
-        ? `Login sharing is on, but this machine has no ${opts.cli} login to share. Sign in with the tool in a terminal, or save an API key with bento setup. Then run again.`
+        ? `Login sharing is on, but this machine has no ${opts.cli} login to share. Sign in with the tool in a terminal, or save an API key in Settings. Then run again.`
         : opts.canShareLogin
-          ? "Save it with bento setup in a terminal, or open Settings, then Share agent logins, and turn on sharing. Then run again."
-          : "Save it with bento setup in a terminal, then run again.";
+          ? "Save it in Settings, or open Settings, then Share agent logins, and turn on sharing. Then run again."
+          : "Save it in Settings, then run again.";
   return `No ${opts.missing.join(", ")} is configured, so ${opts.toolName} cannot start. ${where}`;
 }
 
@@ -1298,7 +1266,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           startedBy: runRow.startedBy,
           personalAccountId: runRow.personalAccountId,
           personalCredentialIds: runRow.personalCredentialIds,
-        }, ctx.entitlements, ctx.analytics, undefined, ctx.env.BENTO_MODE);
+        }, ctx.analytics);
         if (next !== "busy" && next !== "gone" && !("outOfCompute" in next)) {
           ctx.bus.emitBoardEvent({
             type: "run_updated",
@@ -1402,17 +1370,15 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
     return;
   }
 
-  // Artifacts are captured while the sandbox is still there, and before the
-  // gate evaluates.
+  // Artifacts are captured while the sandbox is still there.
   await captureRunArtifacts(ctx, artifactCapture(ctx, runId, subject, settlement.driver, handle, repoRows));
 
   /** Only a card publishes. A swarm's work reaches its branch through the merge queue. */
   if (subject.kind === "pipeline") {
     const { feature, stage } = subject;
-    // The server pushes only when the stage asks for a pull request, and
-    // before the gate so checks_pass has one to read. A rebase run always
-    // publishes. A backlog session publishes only when its person or its agent asks.
-    const mustPublish = runRole === "rebase" || (stage.createPr && !isSessionCard(feature));
+    // Only a rebase publishes by itself; any other run publishes when its
+    // person or its agent asks.
+    const mustPublish = runRole === "rebase";
     const describedPullRequest =
       runRole === "stage" &&
       (await captureRunPullRequestDescription(ctx, { driver: settlement.driver, handle, feature, runId }));
@@ -1436,8 +1402,8 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       publishNotes.push(wording.noConnection);
     }
     if (mustPublish && publisher) {
-      const includeStageNotes = await shouldIncludeStageNotes(ctx, feature.organizationId);
-      const template = await pullRequestTemplateFor(ctx, feature.organizationId);
+      const includeStageNotes = await shouldIncludeStageNotes(ctx);
+      const template = await pullRequestTemplateFor(ctx);
       const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
         featureId: feature.id,
@@ -2150,7 +2116,7 @@ async function buildSubjectPrompt(
 ): Promise<string> {
   const pullRequest =
     subject.kind === "pipeline"
-      ? { template: await pullRequestTemplateFor(ctx, subject.feature.organizationId), file: workspacePullRequestFile(handle.workdir) }
+      ? { template: await pullRequestTemplateFor(ctx), file: workspacePullRequestFile(handle.workdir) }
       : undefined;
   if (subject.kind === "pipeline" && pullRequest && isSessionCard(subject.feature)) {
     return buildSessionPrompt(
@@ -2311,7 +2277,7 @@ async function startBranchState(
     .orderBy(asc(repositories.position));
 
   const commits = await branchCommits(repoRows[0]?.localPath ?? null, branch);
-  const pullRequests = await reviewForBranch(ctx, subject.organizationId, branch, repoRows).catch(() => []);
+  const pullRequests = await reviewForBranch(ctx, branch, repoRows).catch(() => []);
   if (commits.length === 0 && pullRequests.length === 0) {
     // The planner still has to know its tasks do not start from the default
     // branch.
@@ -2367,7 +2333,7 @@ async function swarmBranchBundles(
   const [row] = await ctx.db.select().from(sandboxes).where(eq(sandboxes.id, swarm.sandboxId)).limit(1);
   if (row && row.status !== "destroyed") {
     try {
-      await wakeSwarmSandbox(ctx, row, swarm, swarm.plannerProfileId);
+      await requireSandbox(row);
       return await exportSwarmBranch(
         driverForSandbox(ctx.drivers, row, ctx),
         { externalId: row.externalId, provider: row.provider, workdir: row.workdir },
@@ -2456,7 +2422,7 @@ async function swarmRestoreBundles(
      */
     if (!(await swarmHasLandedWork(ctx, swarm.id))) return {};
     try {
-      await wakeSwarmSandbox(ctx, row, swarm, swarm.plannerProfileId);
+      await requireSandbox(row);
       return {};
     } catch (err) {
       if (!(err instanceof SandboxGone)) {
@@ -2681,7 +2647,7 @@ async function finishRun(
   // Behind the compare and set, so it fires once. A failure here never fails
   // the close.
   await revokeRunGrant(ctx, runId);
-  await announceRunFinished(ctx, runId, status, billable);
+  await announceRunFinished(ctx, runId, status);
 
   /**
    * The reason goes into the transcript, the one thing every client shows,
@@ -2727,9 +2693,6 @@ async function finishRun(
   if (closed.swarmId) await requeueUndeliveredNodeMessages(ctx.db, runId);
   await deliverQueuedMessage(ctx, runId);
   if (closed.featureId) await threadChanged(ctx, closed.featureId);
-
-  // A stop posts nothing, like a cancel.
-  if (!stopped) await queueRunFinishedSlack(ctx, runId);
 }
 
 /**
@@ -2766,12 +2729,9 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
     return;
   }
 
-  /**
-   * A judge is not the conversation: the follow-up continues the newest
-   * non-judge run's agent and session, unless the card has moved stages.
-   */
+  // A judge is not the conversation: the follow-up continues the newest non-judge run.
   const conversation = run.role === "judge" ? await latestConversationRun(ctx.db, run.featureId) : run;
-  const source = await coordinatorFollowUp(ctx.db, feature, await resolveFollowUpRun(ctx.db, feature, conversation ?? run), ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
+  const source = await coordinatorFollowUp(ctx.db, feature, conversation ?? run, ctx.env.BENTO_COORDINATOR_ROLLOVER_TOKENS);
 
   // The continuation acts as the newest message's author, so a per-user MCP
   // server serves the sender's own connection.
@@ -2787,7 +2747,7 @@ export async function deliverQueuedMessage(ctx: AppContext, runId: string): Prom
     cliSessionId: source.cliSessionId,
     executor: source.executor,
     startedBy: author ?? priorStarter,
-  }, ctx.entitlements, ctx.analytics, undefined, ctx.env.BENTO_MODE);
+  }, ctx.analytics);
   if (next === "busy") {
     await requeueMessages(ctx.db, ids);
     return;
@@ -2953,22 +2913,8 @@ async function announceRunFinished(
   ctx: AppContext,
   runId: string,
   status: "succeeded" | "failed" | "cancelled",
-  billable = true,
 ): Promise<void> {
-  const announce = ctx.entitlements?.onRunFinished;
-  if (announce && billable) {
-    void announce(runId).catch((err: unknown) => {
-      console.warn(`could not record what run ${runId} cost:`, err);
-      ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "billing_on_run_finished" });
-    });
-  }
   await captureRunFinished(ctx, runId, status);
-  try {
-    await scheduleSandboxHibernation(ctx, runId);
-  } catch (err) {
-    console.warn(`could not schedule hibernation for run ${runId}:`, err);
-    ctx.analytics?.captureException(err, null, null, { run_id: runId, source: "sandbox_hibernate" });
-  }
 }
 
 export async function markCancelled(ctx: AppContext, runId: string): Promise<void> {
@@ -3054,14 +3000,6 @@ export async function recoverInterruptedRuns(ctx: AppContext): Promise<void> {
 export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: number; closed: number }> {
   if (ctx.draining) return { resumed: 0, closed: 0 };
   const orphans = await orphanedRuns(ctx);
-  // A web process drives no runs but can win the shared reap job, so it
-  // announces each orphan as released and a worker adopts.
-  if (!drivesRuns(ctx.env)) {
-    for (const orphan of orphans) ctx.bus.emitRunControl({ runId: orphan.id, action: "released" });
-    if (orphans.length > 0) console.warn(`announced ${orphans.length} orphaned run(s) for a worker to adopt`);
-    return { resumed: 0, closed: 0 };
-  }
-
   let closed = 0;
   let resuming = 0;
   for (const orphan of orphans) {
@@ -3200,7 +3138,7 @@ async function failRunAsInterrupted(
 
   // Behind the compare-and-set: only the path that closed the run announces
   // it.
-  await announceRunFinished(ctx, run.id, "failed", billable);
+  await announceRunFinished(ctx, run.id, "failed");
 
   await appendRunEvent(ctx, run.id, {
     type: "message",
@@ -3228,7 +3166,6 @@ async function failRunAsInterrupted(
   if (subject.kind === "pipeline") {
     await requeueUndelivered(ctx.db, run.id);
     await deliverQueuedMessage(ctx, run.id);
-    await queueRunFinishedSlack(ctx, run.id);
   } else {
     await requeueUndeliveredNodeMessages(ctx.db, run.id);
   }
@@ -3466,7 +3403,7 @@ async function resumeInterruptedRun(
 
   const emitBoard = (status: string) => subject.emitBoard(status);
   const branch = subject.branch;
-  const publisher = await githubConnectionFor(ctx, subject.organizationId);
+  const publisher = await githubConnectionFor(ctx);
   const adapter = getAdapter(profile.cli);
 
   const handle: SandboxHandle = {
@@ -3768,6 +3705,10 @@ function announceTurn(ctx: AppContext, runId: string, state: TurnState): void {
     .catch(() => {});
 }
 
+/** Sweeps that need no event: stranded messages and expired grants. */
+const NIGHTLY_SWEEP_QUEUE = "sandbox.nightly-sweep";
+const HOUSEKEEPING_QUEUE = "housekeeping.sweep";
+
 export async function registerJobs(ctx: AppContext): Promise<void> {
   /**
    * Requests to whichever process drives a run arrive here from the bus. See
@@ -3790,7 +3731,6 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   );
 
   await ctx.boss.createQueue("run.execute");
-  await ctx.boss.createQueue("gate.evaluate");
   await ctx.boss.createQueue("runner.reap");
   await registerSandboxOperationReconciliation(ctx);
   await ctx.boss.createQueue(REAP_SANDBOX_QUEUE);
@@ -3804,8 +3744,7 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   // "short" keyed by what is pushed.
   await ctx.boss.createQueue(SWARM_PUSH_QUEUE, { name: SWARM_PUSH_QUEUE, policy: "short" });
   await ctx.boss.createQueue(SWARM_START_OVER_QUEUE, { name: SWARM_START_OVER_QUEUE, policy: "short" });
-  await ctx.boss.createQueue(HIBERNATE_SANDBOX_QUEUE);
-  await ctx.boss.createQueue(MODAL_SWEEP_QUEUE);
+  await ctx.boss.createQueue(NIGHTLY_SWEEP_QUEUE);
 
   await recoverInterruptedRuns(ctx);
   /**
@@ -3848,18 +3787,11 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
     // or a leaf worker's.
     for (const job of jobs) await runSandboxReapJob(ctx, job.data);
   }));
-  await ctx.boss.work<{ sandboxId: string; generation?: number }>(
-    HIBERNATE_SANDBOX_QUEUE,
-    { batchSize: 1, pollingIntervalSeconds: QUEUE_POLL_SECONDS },
-    captureJobErrors(ctx.analytics, HIBERNATE_SANDBOX_QUEUE, async (jobs) => {
-      for (const job of jobs) await hibernateSandbox(ctx, job.data.sandboxId, job.data.generation);
-    }),
-  );
-  await ctx.boss.schedule(MODAL_SWEEP_QUEUE, "0 9 * * *");
+  await ctx.boss.schedule(NIGHTLY_SWEEP_QUEUE, "0 9 * * *");
   await ctx.boss.work(
-    MODAL_SWEEP_QUEUE,
+    NIGHTLY_SWEEP_QUEUE,
     { pollingIntervalSeconds: QUEUE_POLL_SECONDS },
-    captureJobErrors(ctx.analytics, MODAL_SWEEP_QUEUE, async () => {
+    captureJobErrors(ctx.analytics, NIGHTLY_SWEEP_QUEUE, async () => {
       /*
        * Nightly as well as at boot. Each step runs on its own, so one failing
        * does not skip the rest.
@@ -3868,14 +3800,13 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
         ["swarm_reap", () => reapFinishedSwarmSandboxes(ctx)],
         ["session_auto_archive", () => archiveIdleSessions(ctx)],
         ["card_idle_reap", () => reapIdleCardSandboxes(ctx)],
-        ["modal_sweep", () => sweepOrphanModalSandboxes(ctx)],
       ];
       for (const [source, step] of steps) {
         try {
           await step();
         } catch (err) {
           console.warn(`the nightly ${source} step did not finish:`, err);
-          ctx.analytics?.captureException(err, null, null, { queue: MODAL_SWEEP_QUEUE, source });
+          ctx.analytics?.captureException(err, null, null, { queue: NIGHTLY_SWEEP_QUEUE, source });
         }
       }
     }),
@@ -3983,79 +3914,36 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
    * (ensureSwarmTickWorker).
    */
 
-  // Interactive pace: this is what moves a card once its run ends.
-  await ctx.boss.work<{ featureId: string }>("gate.evaluate", { batchSize: 5, pollingIntervalSeconds: INTERACTIVE_POLL_SECONDS }, async (jobs) => {
-    await Promise.all(
-      jobs.map(async (job) => {
-        try {
-          await evaluateFeatureGate(ctx, job.data.featureId);
-        } catch (err) {
-          console.error(`gate.evaluate ${job.data.featureId} failed:`, err);
-          ctx.analytics?.captureException(err, null, null, { queue: "gate.evaluate", feature_id: job.data.featureId });
-          throw err;
-        }
-      }),
-    );
-  });
+  // Queues of the removed pipeline automation, so an upgraded database stops filling them.
+  for (const retired of ["gate.sweep", "gate.evaluate", "sandbox.hibernate", "sandbox.modal-sweep"]) {
+    await ctx.boss.unschedule(retired).catch(() => {});
+    await ctx.boss.deleteQueue(retired).catch(() => {});
+  }
 
-  // Safety net for gates whose inputs change without a webhook.
-  await ctx.boss.createQueue("gate.sweep");
-  await ctx.boss.schedule("gate.sweep", "*/5 * * * *");
-  await ctx.boss.work("gate.sweep", captureJobErrors(ctx.analytics, "gate.sweep", async () => {
-    /**
-     * Only cards whose gate can change with no event: a command, GitHub
-     * checks or review threads, a judge.
-     */
-    const gated = await ctx.db
-      .select({ id: features.id })
-      .from(features)
-      .innerJoin(stages, eq(stages.id, features.currentStageId))
-      .where(
-        and(
-          eq(features.status, "gated"),
-          sql`exists (
-            select 1 from jsonb_array_elements(${stages.gateCriteria}) as c
-            where c ->> 'type' in ('command', 'checks_pass', 'pr_comments_resolved', 'agent_judge')
-          )`,
-        ),
-      );
-    for (const row of gated) {
-      await ctx.boss.send("gate.evaluate", { featureId: row.id });
-    }
+  await ctx.boss.createQueue(HOUSEKEEPING_QUEUE);
+  await ctx.boss.schedule(HOUSEKEEPING_QUEUE, "*/5 * * * *");
+  await ctx.boss.work(HOUSEKEEPING_QUEUE, captureJobErrors(ctx.analytics, HOUSEKEEPING_QUEUE, async () => {
     /**
      * Also here: a message parked for lack of compute has no run whose finish
      * would deliver it.
      */
     await sweepStrandedMessages(ctx).catch((err: unknown) => {
       console.warn("the stranded message sweep did not finish:", err);
-      ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
+      ctx.analytics?.captureException(err, null, null, { queue: HOUSEKEEPING_QUEUE });
     });
     // Reclaims rows only; the terminal paths already revoked them.
     await sweepExpiredGrants(ctx).catch((err: unknown) => {
       console.warn("the expired MCP grant sweep did not finish:", err);
-      ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
+      ctx.analytics?.captureException(err, null, null, { queue: HOUSEKEEPING_QUEUE });
     });
     // /register takes no session, so this sweep is what bounds that table.
     await sweepExpiredOAuth(ctx).catch((err: unknown) => {
       console.warn("the expired MCP OAuth sweep did not finish:", err);
-      ctx.analytics?.captureException(err, null, null, { queue: "gate.sweep" });
+      ctx.analytics?.captureException(err, null, null, { queue: HOUSEKEEPING_QUEUE });
     });
   }));
 
-  /** A gauge of runs waiting for a worker, skipped when analytics is off. */
-  if (ctx.analytics) {
-    await ctx.boss.createQueue("run.queue-snapshot");
-    await ctx.boss.schedule("run.queue-snapshot", "*/5 * * * *");
-    await ctx.boss.work(
-      "run.queue-snapshot",
-      captureJobErrors(ctx.analytics, "run.queue-snapshot", async () => {
-        await captureRunQueueDepth(ctx);
-      }),
-    );
-  }
-
   await registerLinearJobs(ctx);
-  await registerSlackJobs(ctx);
   await registerModelCatalogJobs(ctx);
 }
 

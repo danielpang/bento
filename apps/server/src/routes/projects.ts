@@ -22,28 +22,24 @@ import {
   stages,
   swarms,
 } from "@bento/db";
-import { parsePipelineFile, pipelineFile, writePipelineFile } from "../pipeline-file.js";
 import { upsertAgentsFromFile } from "../upsert-agents.js";
 import type { AppContext } from "../context.js";
 import { deferAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { actor } from "../middleware/actor.js";
-import { activeOrg } from "../middleware/actor.js";
 import {
   canAccessProject,
-  getActiveOrganizationMembership,
   visibleProjectFilter,
 } from "../access.js";
 import { captureProjectCreated, captureRepositoryAdded } from "../onboarding-analytics.js";
 import { candidateDrivers, driverForProject } from "../orchestrator/sandbox-driver.js";
 import { seedAgentFor } from "../free-models.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
-import { githubForOrganization } from "../github.js";
 import { branchExists, detectDefaultBranch, gitCommonDir, githubRemoteOf, linkGitHubRemotes } from "../orchestrator/repo-remote.js";
 import { NEW_REPOSITORY_BRANCH, createProjectRepository } from "../orchestrator/project-workspace.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 import { NOT_COORDINATOR, bareProfileFor } from "../orchestrator/project-chat.js";
-import { defaultFeatureBranch } from "../orchestrator/gate-evaluator.js";
+import { defaultFeatureBranch } from "../orchestrator/feature-lifecycle.js";
 import { sessionTitle } from "../orchestrator/session-card.js";
 import { UNKNOWN_AGENT, ownedProfile } from "../orchestrator/agent-switch.js";
 import { duplicateRepositoryLocation, sameRepositoryLocation } from "../repository-identity.js";
@@ -238,70 +234,31 @@ type ResolvedRepository = Omit<RepositoryInput, "localPath" | "githubRepoId" | "
 
 type RepositoryResolution = { ok: true; repo: ResolvedRepository } | { ok: false; error: string };
 
-const UNAVAILABLE = "repository is not available to this organization";
+const UNAVAILABLE = "Choose a folder on this machine that holds a git checkout.";
 const NEW_REPOSITORY_UNAVAILABLE = "Only Bento on your own machine can start a project with a new repository. Choose a repository instead.";
 
 async function resolveRepositoryInput(
-  ctx: AppContext,
-  c: Context,
   input: RepositoryInput,
-  organizationId: string | null,
   driver: { workspace: "host" | "clone" },
 ): Promise<RepositoryResolution> {
-  if (!input.githubRepoId) {
-    // A clone driver has no host filesystem to mount a path onto. The caller
-    // passes the project's driver, or the deployment default.
-    if (driver.workspace === "clone") return { ok: false, error: UNAVAILABLE };
-    // A hosted installation token must never be selected from a URL the
-    // caller supplied. Runner/local paths carry no server credential.
-    if (ctx.env.BENTO_MODE === "multi" && input.repoUrl) return { ok: false, error: UNAVAILABLE };
-    if (!input.localPath) return { ok: false, error: UNAVAILABLE };
-
-    let localPath = input.localPath;
-    if (ctx.env.BENTO_MODE === "local") {
-      const resolved = await resolveLocalCheckout(input.localPath);
-      if ("error" in resolved) return { ok: false, error: resolved.error };
-      localPath = resolved.path;
-    }
-
-    // The checkout usually knows its GitHub remote. Local mode only: a hosted
-    // installation token must not follow a caller supplied path.
-    const repoUrl =
-      input.repoUrl ??
-      (ctx.env.BENTO_MODE === "multi" ? null : await githubRemoteOf(localPath));
-    const branch = await resolveBaseBranch(ctx, localPath, input.defaultBranch);
-    if ("error" in branch) return { ok: false, error: branch.error };
-    return { ok: true, repo: { ...input, localPath, githubRepoId: null, repoUrl, defaultBranch: branch.branch } };
-  }
-
-  const github = await githubForOrganization(ctx, organizationId);
-  if (!github) return { ok: false, error: UNAVAILABLE };
-  const allowed = await github.listRepositories();
-  const selected = allowed.find((repo) => String(repo.id) === input.githubRepoId);
-  if (!selected) return { ok: false, error: UNAVAILABLE };
-  return {
-    ok: true,
-    repo: {
-      ...input,
-      name: input.name ?? selected.name,
-      localPath: selected.fullName,
-      repoUrl: selected.url,
-      githubRepoId: String(selected.id),
-      // A team whose work lands on a release or develop branch overrides
-      // GitHub's default here.
-      defaultBranch: input.defaultBranch ?? selected.defaultBranch,
-    },
-  };
+  // A clone driver has no host filesystem to mount a path onto.
+  if (input.githubRepoId || driver.workspace === "clone" || !input.localPath) return { ok: false, error: UNAVAILABLE };
+  const resolved = await resolveLocalCheckout(input.localPath);
+  if ("error" in resolved) return { ok: false, error: resolved.error };
+  const localPath = resolved.path;
+  // The checkout usually knows its GitHub remote.
+  const repoUrl = input.repoUrl ?? (await githubRemoteOf(localPath));
+  const branch = await resolveBaseBranch(localPath, input.defaultBranch);
+  if ("error" in branch) return { ok: false, error: branch.error };
+  return { ok: true, repo: { ...input, localPath, githubRepoId: null, repoUrl, defaultBranch: branch.branch } };
 }
 
 /**
  * Two paths in one git repository, such as two folders of a monorepo or two
  * worktrees. A card has one branch per repository and git checks a branch out
- * once, so the second checkout would remove the first. Local mode only, since
- * elsewhere the paths are on the runner.
+ * once, so the second checkout would remove the first.
  */
-async function sharedGitRepository<T extends { localPath: string }>(ctx: AppContext, repos: readonly T[]): Promise<[T, T] | null> {
-  if (ctx.env.BENTO_MODE !== "local") return null;
+async function sharedGitRepository<T extends { localPath: string }>(repos: readonly T[]): Promise<[T, T] | null> {
   const dirs = await Promise.all(repos.map((repo) => gitCommonDir(repo.localPath)));
   const seen = new Map<string, T>();
   for (const [i, repo] of repos.entries()) {
@@ -316,43 +273,17 @@ async function sharedGitRepository<T extends { localPath: string }>(ctx: AppCont
 
 /**
  * The base branch for a checkout by path: the one named, checked against the
- * checkout, or its default. Outside local mode the checkout is on the runner,
- * so the name is taken as given and blank means `main`.
+ * checkout, or its default.
  */
 async function resolveBaseBranch(
-  ctx: AppContext,
   localPath: string,
   requested: string | undefined,
 ): Promise<{ branch: string } | { error: string }> {
-  if (ctx.env.BENTO_MODE !== "local") return { branch: requested ?? "main" };
   if (!requested) return { branch: (await detectDefaultBranch(localPath)) ?? "main" };
   if (await branchExists(localPath, requested)) return { branch: requested };
   return {
     error: `${localPath} has no branch named ${requested}. Check the name, fetch it if it only exists on the remote, or leave the base branch blank to use the repository's default.`,
   };
-}
-
-/**
- * The base branch after an edit. Blank asks GitHub or, in local mode, the
- * checkout. Elsewhere blank keeps what is stored, since `main` could be
- * wrong.
- */
-async function editedBaseBranch(
-  ctx: AppContext,
-  existing: { localPath: string; githubRepoId: string | null; organizationId: string | null; defaultBranch: string },
-  requested: string | undefined,
-): Promise<{ branch: string } | { error: string }> {
-  if (existing.githubRepoId) {
-    if (requested) return { branch: requested };
-    const github = await githubForOrganization(ctx, existing.organizationId);
-    const repo = (await github?.listRepositories())?.find((r) => String(r.id) === existing.githubRepoId);
-    if (!repo) {
-      return { error: "Could not read this repository's default branch from GitHub. Type the branch name instead." };
-    }
-    return { branch: repo.defaultBranch };
-  }
-  if (ctx.env.BENTO_MODE !== "local" && !requested) return { branch: existing.defaultBranch };
-  return resolveBaseBranch(ctx, existing.localPath, requested);
 }
 
 /** Case-folded, id as tie break. Unordered, an update moves the row last. */
@@ -370,10 +301,6 @@ export function projectRoutes(ctx: AppContext) {
     })
     .post("/", zValidator("json", createProject), async (c) => {
       const body = c.req.valid("json");
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && activeOrg(c) && !membership) {
-        return c.json({ error: "organization not found" }, 404);
-      }
       const requestedInputs =
         body.repositories && body.repositories.length > 0
           ? body.repositories
@@ -396,7 +323,7 @@ export function projectRoutes(ctx: AppContext) {
           return c.json({ error: "choose a repository or ask for a new one, not both" }, 400);
         }
         // A clone driver has nowhere to put a folder on this machine.
-        if (ctx.env.BENTO_MODE !== "local" || newProjectDriver.workspace === "clone") {
+        if (newProjectDriver.workspace === "clone") {
           return c.json({ error: NEW_REPOSITORY_UNAVAILABLE }, 400);
         }
         try {
@@ -411,20 +338,17 @@ export function projectRoutes(ctx: AppContext) {
           return c.json({ error: "Bento could not create a folder for this project. Check that git is installed." }, 500);
         }
       }
-      const resolve = (requested: RepositoryInput) =>
-        resolveRepositoryInput(ctx, c, requested, membership?.organizationId ?? null, newProjectDriver);
+      const resolve = (requested: RepositoryInput) => resolveRepositoryInput(requested, newProjectDriver);
       const repoInputs: ResolvedRepository[] = [];
       // Each local checkout asks its remote for the default branch, so they ask at once.
-      const together = ctx.env.BENTO_MODE === "local" ? await Promise.all(requestedInputs.map(resolve)) : null;
-      for (const [i, requested] of requestedInputs.entries()) {
-        const resolved = together?.[i] ?? (await resolve(requested));
+      for (const resolved of await Promise.all(requestedInputs.map(resolve))) {
         if (!resolved.ok) return c.json({ error: resolved.error }, 400);
         repoInputs.push(resolved.repo);
       }
       if (duplicateRepositoryLocation(repoInputs)) {
         return c.json({ error: "the same repository was selected more than once" }, 400);
       }
-      const shared = await sharedGitRepository(ctx, repoInputs);
+      const shared = await sharedGitRepository(repoInputs);
       if (shared) {
         return c.json({ error: `${shared[0].localPath} and ${shared[1].localPath} are in the same git repository. Add it once.` }, 400);
       }
@@ -437,7 +361,7 @@ export function projectRoutes(ctx: AppContext) {
         .insert(projects)
         .values({
           ownerId: actor(c),
-          organizationId: membership?.organizationId ?? null,
+          organizationId: null,
           name: body.name,
           // Mirrors the first repository for single repo callers and the
           // GitHub gate criteria.
@@ -465,11 +389,11 @@ export function projectRoutes(ctx: AppContext) {
         );
       }
 
-      // With the owner, so the pipeline arrives with an agent on every stage.
+      // With the owner, so the project arrives with default agents.
       await seedDefaultPipeline(db(c, ctx), project.id, {
         ownerId: actor(c),
-        organizationId: membership?.organizationId ?? null,
-        agent: await seedAgentFor(ctx, db(c, ctx), actor(c), membership?.organizationId ?? null),
+        organizationId: null,
+        agent: await seedAgentFor(ctx, db(c, ctx), actor(c), null),
       });
       const createdBy = actor(c);
       deferAfterCommit(c, async () => {
@@ -489,18 +413,13 @@ export function projectRoutes(ctx: AppContext) {
         .from(repositories)
         .where(eq(repositories.projectId, c.req.param("id")))
         .orderBy(asc(repositories.position));
-      // Create PR stays disabled until the stored row has a remote, so a
-      // local project's is linked here, including an origin added later.
-      if (ctx.env.BENTO_MODE === "multi") return c.json(rows);
+      // Create PR stays disabled until the stored row has a remote, so it is
+      // linked here, including an origin added later.
       return c.json(await linkGitHubRemotes(db(c, ctx), rows));
     })
     .post("/:id/repositories", zValidator("json", repositoryInput), async (c) => {
       const projectId = c.req.param("id");
       if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && activeOrg(c) && !membership) {
-        return c.json({ error: "not found" }, 404);
-      }
       const requested = c.req.valid("json");
       const [project] = await db(c, ctx)
         .select({ sandboxProvider: projects.sandboxProvider, ownerId: projects.ownerId })
@@ -510,13 +429,7 @@ export function projectRoutes(ctx: AppContext) {
       const driver = project
         ? await driverForProject(ctx, project, actor(c))
         : ctx.drivers.default;
-      const resolved = await resolveRepositoryInput(
-        ctx,
-        c,
-        requested,
-        membership?.organizationId ?? null,
-        driver,
-      );
+      const resolved = await resolveRepositoryInput(requested, driver);
       if (!resolved.ok) return c.json({ error: resolved.error }, 400);
       const body = resolved.repo;
 
@@ -534,7 +447,7 @@ export function projectRoutes(ctx: AppContext) {
         const alreadyConnected = existing.find((row) => sameRepositoryLocation(row, body));
         if (alreadyConnected) return { kind: "duplicate" as const, name: alreadyConnected.name };
         for (const row of existing) {
-          if (await sharedGitRepository(ctx, [row, body])) return { kind: "shared" as const, name: row.name };
+          if (await sharedGitRepository([row, body])) return { kind: "shared" as const, name: row.name };
         }
 
         const wanted = body.name ?? repoNameFromPath(body.localPath);
@@ -573,7 +486,7 @@ export function projectRoutes(ctx: AppContext) {
       deferAfterCommit(c, async () => {
         captureRepositoryAdded(ctx.analytics, {
           userId: addedBy,
-          organizationId: membership?.organizationId ?? null,
+          organizationId: null,
           projectId,
           repositoryCount: 1,
           source: "project_settings",
@@ -596,7 +509,7 @@ export function projectRoutes(ctx: AppContext) {
         if ("defaultBranch" in body) {
           const [existing] = await db(c, ctx).select().from(repositories).where(where);
           if (!existing) return c.json({ error: "not found" }, 404);
-          const branch = await editedBaseBranch(ctx, existing, body.defaultBranch);
+          const branch = await resolveBaseBranch(existing.localPath, body.defaultBranch);
           if ("error" in branch) return c.json({ error: branch.error }, 400);
           defaultBranch = branch.branch;
         }
@@ -794,7 +707,7 @@ export function projectRoutes(ctx: AppContext) {
         cliSessionId: null,
         executor,
         startedBy: actor(c),
-      }, ctx.entitlements, ctx.analytics, (task) => deferAfterCommit(c, async () => task()), ctx.env.BENTO_MODE);
+      }, ctx.analytics, (task) => deferAfterCommit(c, async () => task()));
       if (run === "busy" || run === "gone" || "outOfCompute" in run) {
         // A card nobody can talk to is not a session, so it is deleted.
         await tx.delete(features).where(eq(features.id, feature.id));
@@ -915,7 +828,6 @@ export function projectRoutes(ctx: AppContext) {
         "json",
         z.object({
           name: projectName.optional(),
-          autoStartPipeline: z.boolean().optional(),
           sessionAutoArchiveDays: z.number().int().min(0).max(3650).optional(),
         }),
       ),
@@ -928,7 +840,6 @@ export function projectRoutes(ctx: AppContext) {
 
         const patch: Partial<typeof projects.$inferInsert> = { updatedAt: new Date() };
         if (body.name !== undefined) patch.name = body.name;
-        if (body.autoStartPipeline !== undefined) patch.autoStartPipeline = body.autoStartPipeline;
         if (body.sessionAutoArchiveDays !== undefined) patch.sessionAutoArchiveDays = body.sessionAutoArchiveDays;
         const [updated] = await db(c, ctx)
           .update(projects)
@@ -1231,164 +1142,6 @@ export function projectRoutes(ctx: AppContext) {
         .where(eq(stages.pipelineId, pipeline.id))
         .orderBy(stages.position);
       return c.json({ ...pipeline, stages: stageRows });
-    })
-    .get("/:id/pipeline/export", async (c) => {
-      const projectId = c.req.param("id");
-      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const [pipeline] = await db(c, ctx).select().from(pipelines).where(eq(pipelines.projectId, projectId));
-      if (!pipeline) return c.json({ error: "not found" }, 404);
-
-      const [stageRows, repoRows] = await Promise.all([
-        db(c, ctx).select().from(stages).where(eq(stages.pipelineId, pipeline.id)).orderBy(asc(stages.position)),
-        db(c, ctx).select().from(repositories).where(eq(repositories.projectId, projectId)).orderBy(asc(repositories.position)),
-      ]);
-      const usedIds = [...new Set(stageRows.map((s) => s.defaultAgentProfileId).filter((id): id is string => !!id))];
-      const agentRows = usedIds.length
-        ? await db(c, ctx).select().from(agentProfiles).where(inArray(agentProfiles.id, usedIds))
-        : [];
-      const nameById = new Map(agentRows.map((agent) => [agent.id, agent.name]));
-
-      const file = {
-        version: 1 as const,
-        pipeline: {
-          name: pipeline.name,
-          stages: stageRows.map((stage) => ({
-            name: stage.name,
-            slug: stage.slug,
-            description: stage.description ?? "",
-            gate: stage.gateType,
-            requirements: Array.isArray(stage.gateCriteria) ? stage.gateCriteria : [],
-            createPr: stage.createPr,
-            agent: stage.defaultAgentProfileId ? (nameById.get(stage.defaultAgentProfileId) ?? null) : null,
-          })),
-        },
-        agents: agentRows.map((agent) => ({
-          name: agent.name,
-          tool: agent.cli,
-          model: agent.model,
-          skill: agent.skill ?? null,
-          extraArgs: agent.extraArgs ?? [],
-        })),
-        repositories: repoRows
-          .filter((repo) => repo.setupCommand || repo.testCommand)
-          .map((repo) => ({ name: repo.name, setup: repo.setupCommand, test: repo.testCommand })),
-      };
-      const parsed = pipelineFile.safeParse(file);
-      if (!parsed.success) {
-        // Stored rows this format cannot express: the format is behind the
-        // schema.
-        return c.json({ error: "this pipeline cannot be exported yet; please report it" }, 500);
-      }
-      return c.text(writePipelineFile(parsed.data), 200, {
-        "content-type": "application/yaml; charset=utf-8",
-        "content-disposition": `attachment; filename="${slugForFile(pipeline.name)}-pipeline.yaml"`,
-      });
-    })
-    /**
-     * Applies a pipeline file. Stages are matched by slug and updated in
-     * place. A stage left out is removed only when empty; otherwise the
-     * import refuses.
-     */
-    .post("/:id/pipeline/import", async (c) => {
-      const projectId = c.req.param("id");
-      if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && activeOrg(c) && !membership) {
-        return c.json({ error: "not found" }, 404);
-      }
-
-      const parsed = parsePipelineFile(await c.req.text());
-      if ("error" in parsed) return c.json({ error: parsed.error }, 400);
-      const file = parsed.data;
-
-      const [pipeline] = await db(c, ctx).select().from(pipelines).where(eq(pipelines.projectId, projectId));
-      if (!pipeline) return c.json({ error: "not found" }, 404);
-
-      // Agents first, because a stage cannot point at one that does not
-      // exist. Matched by name, so a second import edits.
-      const applied = await upsertAgentsFromFile(db(c, ctx), file.agents, {
-        ownerId: actor(c),
-        organizationId: membership?.organizationId ?? null,
-      });
-      if ("error" in applied) return c.json({ error: applied.error }, 400);
-      const agentIdByName = applied.idsByName;
-
-      const existingStages = await db(c, ctx)
-        .select()
-        .from(stages)
-        .where(eq(stages.pipelineId, pipeline.id))
-        .orderBy(asc(stages.position));
-      const bySlug = new Map(existingStages.map((stage) => [stage.slug, stage]));
-      const wanted = new Set(file.pipeline.stages.map((stage) => stage.slug));
-
-      // Refused before anything is written.
-      const doomed = existingStages.filter((stage) => !wanted.has(stage.slug));
-      for (const stage of doomed) {
-        const [{ held } = { held: 0 }] = await db(c, ctx)
-          .select({ held: count(features.id) })
-          .from(features)
-          .where(eq(features.currentStageId, stage.id));
-        if (Number(held) > 0) {
-          return c.json(
-            {
-              error: `this file has no "${stage.name}" stage, and ${held} card${
-                Number(held) === 1 ? " is" : "s are"
-              } sitting in it. Move them first, or add that stage to the file.`,
-            },
-            409,
-          );
-        }
-      }
-
-      for (const [position, entry] of file.pipeline.stages.entries()) {
-        const values = {
-          name: entry.name,
-          description: entry.description,
-          gateType: entry.gate,
-          gateCriteria: entry.requirements as unknown[],
-          // Only when the file says: see pipelineFile's createPr.
-          ...(entry.createPr !== undefined ? { createPr: entry.createPr } : {}),
-          position,
-          defaultAgentProfileId: entry.agent ? (agentIdByName.get(entry.agent) ?? null) : null,
-        };
-        const existing = bySlug.get(entry.slug);
-        if (existing) {
-          await db(c, ctx).update(stages).set(values).where(eq(stages.id, existing.id));
-        } else {
-          await db(c, ctx).insert(stages).values({ ...values, pipelineId: pipeline.id, slug: entry.slug });
-        }
-      }
-      for (const stage of doomed) {
-        await db(c, ctx).delete(stages).where(eq(stages.id, stage.id));
-      }
-      if (file.pipeline.name !== pipeline.name) {
-        await db(c, ctx).update(pipelines).set({ name: file.pipeline.name }).where(eq(pipelines.id, pipeline.id));
-      }
-
-      // Repository commands, where a checkout of that name exists here.
-      const repoRows = await db(c, ctx).select().from(repositories).where(eq(repositories.projectId, projectId));
-      const skippedRepositories: string[] = [];
-      for (const entry of file.repositories) {
-        const target = repoRows.find((repo) => repo.name === entry.name);
-        if (!target) {
-          skippedRepositories.push(entry.name);
-          continue;
-        }
-        await db(c, ctx)
-          .update(repositories)
-          .set({ setupCommand: entry.setup ?? null, testCommand: entry.test ?? null })
-          .where(eq(repositories.id, target.id));
-      }
-
-
-      return c.json({
-        stages: file.pipeline.stages.length,
-        agents: file.agents.length,
-        removedStages: doomed.map((stage) => stage.name),
-        // Named rather than swallowed: the file can carry commands for
-        // checkouts this project lacks.
-        skippedRepositories,
-      });
     });
 }
 

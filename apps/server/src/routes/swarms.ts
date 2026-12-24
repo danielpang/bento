@@ -28,14 +28,13 @@ import {
 import {
   canAccessProject,
   getAccessibleSwarm,
-  getActiveOrganizationMembership,
   visibleProjectFilter,
 } from "../access.js";
 import type { AppContext } from "../context.js";
 import type { BoardEvent } from "../events.js";
 import { runsForCaller } from "../feature-flags.js";
 import { actor } from "../middleware/actor.js";
-import { deferAfterCommit, deferOnRollback, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
+import { deferAfterCommit, respondAfterCommit, tenantDb as db } from "../middleware/tenant.js";
 import { queueSwarmSandboxReap, reapSwarmSandbox } from "../orchestrator/reap-sandbox.js";
 import { enqueueTaskStartOver } from "../orchestrator/swarm/start-over.js";
 import { publishFinishedSwarm, type SwarmPublishResult } from "../orchestrator/swarm/complete.js";
@@ -45,7 +44,7 @@ import { requestRunAbort } from "../orchestrator/run-ownership.js";
 import { liveDeliveryOf, nudgeAndAwaitSent } from "../orchestrator/remote-live.js";
 import { enqueueSwarmTick } from "../orchestrator/swarm/coordinator.js";
 import { MAX_PLAN_DEPTH, MAX_SWARM_GOAL_CHARS, MAX_SWARM_WORKERS } from "@bento/core";
-import { requireSwarmCompute, requireSwarms, swarmRepositoriesWithoutRemote } from "../orchestrator/swarm/gate.js";
+import { requireSwarmCompute, swarmRepositoriesWithoutRemote } from "../orchestrator/swarm/gate.js";
 import { swarmBranchName } from "../orchestrator/swarm/sandbox.js";
 import { branchCheckoutPath, releaseSwarmBranch } from "../orchestrator/swarm/release-branch.js";
 import { isSafeBranchName, workerBranchName } from "../orchestrator/swarm/branches.js";
@@ -79,7 +78,6 @@ import { reopenRefusal, reopenSwarm, swarmHasActiveRun } from "../orchestrator/s
 import { captureSwarmSpend } from "../orchestrator/swarm/spend.js";
 import { budgetRefusal } from "../orchestrator/swarm/ledger.js";
 import { recordSwarmAnswer } from "../orchestrator/swarm/messages.js";
-import { queueSwarmSlackNotify } from "../orchestrator/slack-notify.js";
 import { ACTIVE_RUN_STATUSES, NO_REPOSITORIES, projectHasRepositories, SWARM_FULL, startRunIfIdle } from "../orchestrator/start-run.js";
 import { enqueueRun } from "../orchestrator/queue.js";
 
@@ -342,20 +340,14 @@ async function repairEmptyPlanDependencies(
   }
 }
 
-/**
- * Default workers: two locally (they share the person's machine), four
- * hosted. MAX_SWARM_WORKERS is the limit.
- */
-export function defaultMaxWorkers(ctx: AppContext): number {
-  return ctx.env.BENTO_MODE === "multi" ? 4 : 2;
+/** Default workers, who share the person's machine. MAX_SWARM_WORKERS is the limit. */
+export function defaultMaxWorkers(): number {
+  return 2;
 }
 
-/**
- * Worktrees where the driver has a host checkout, else a machine per agent.
- * Reads the driver too: a local install can run on sprites.
- */
-export function defaultWorkerIsolation(mode: "local" | "multi", workspace: "host" | "clone"): "sandbox" | "worktree" {
-  return mode === "multi" || workspace === "clone" ? "sandbox" : "worktree";
+/** Worktrees where the driver has a host checkout, else a machine per agent. */
+export function defaultWorkerIsolation(workspace: "host" | "clone"): "sandbox" | "worktree" {
+  return workspace === "clone" ? "sandbox" : "worktree";
 }
 
 async function swarmCloneWorkspace(
@@ -404,8 +396,6 @@ export function swarmRoutes(ctx: AppContext) {
   return new Hono()
     /** This project's swarms, newest first, without their trees. */
     .get("/", async (c) => {
-      const refusal = await requireSwarms(ctx, c);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const projectId = c.req.query("projectId");
       if (projectId) {
         if (!(await canAccessProject(ctx, c, projectId))) return c.json({ error: "not found" }, 404);
@@ -438,7 +428,7 @@ export function swarmRoutes(ctx: AppContext) {
       }
       // The gate is asked about the project's team, not the caller's open
       // tab.
-      const refusal = await requireSwarmCompute(ctx, c, project.organizationId);
+      const refusal = await requireSwarmCompute(ctx);
       if (refusal) return c.json(refusal.body, refusal.status);
 
       if (project.executor === "runner") {
@@ -458,16 +448,6 @@ export function swarmRoutes(ctx: AppContext) {
         }, 409);
       }
 
-      /* Asked before anything is written. startRunIfIdle asks again. */
-      if (ctx.entitlements?.canStartRun && project.organizationId) {
-        const overLimit = await ctx.entitlements.canStartRun(project.organizationId);
-        if (overLimit) return c.json({ error: overLimit.reason, code: "PLAN_LIMIT" }, 402);
-      }
-
-      const membership = await getActiveOrganizationMembership(ctx, c);
-      if (ctx.env.BENTO_MODE === "multi" && project.organizationId && !membership) {
-        return c.json({ error: "not found" }, 404);
-      }
       for (const profileId of [body.plannerProfileId, body.workerProfileId, body.judgeProfileId]) {
         if (profileId && !(await canUseProfile(ctx, c, project.organizationId, profileId))) {
           return c.json({ error: "agent not found" }, 404);
@@ -479,7 +459,7 @@ export function swarmRoutes(ctx: AppContext) {
           ? null
           : await ensureSwarmAgents(db(c, ctx), {
               ownerId: actor(c),
-              organizationId: ctx.env.BENTO_MODE === "multi" ? project.organizationId : null,
+              organizationId: null,
               agent: await seedAgentFor(ctx, db(c, ctx), actor(c), project.organizationId),
             });
       const plannerProfileId = body.plannerProfileId ?? defaults?.planner ?? null;
@@ -518,10 +498,7 @@ export function swarmRoutes(ctx: AppContext) {
           plannerProfileId,
           workerProfileId,
           /* Recorded now, so the shape cannot change under the swarm. */
-          workerIsolation: defaultWorkerIsolation(
-            ctx.env.BENTO_MODE === "multi" ? "multi" : "local",
-            (await driverForProject(ctx, project, actor(c))).workspace,
-          ),
+          workerIsolation: defaultWorkerIsolation((await driverForProject(ctx, project, actor(c))).workspace),
           judgeProfileId: body.judgeProfileId ?? null,
           completionCommand: body.completionCommand ?? null,
           maxPlanDepth: body.maxPlanDepth ?? 1,
@@ -533,7 +510,7 @@ export function swarmRoutes(ctx: AppContext) {
           deliverable: body.deliverable,
           startBranch: body.startBranch ?? null,
           planMode: body.planMode,
-          maxWorkers: body.maxWorkers ?? defaultMaxWorkers(ctx),
+          maxWorkers: body.maxWorkers ?? defaultMaxWorkers(),
           budgetUsd,
           timeLimitMin: body.timeLimitMin ?? null,
           startedBy: actor(c),
@@ -545,12 +522,6 @@ export function swarmRoutes(ctx: AppContext) {
        * rollback. A throw here is a bug, not a 400.
        */
       const shelved = await insertPlanSources(db(c, ctx), ctx.artifacts, { id: swarm.id, organizationId: swarm.organizationId }, planSources);
-      if (shelved.length > 0 && ctx.artifacts) {
-        const store = ctx.artifacts;
-        deferOnRollback(c, async () => {
-          await store.remove(shelved);
-        });
-      }
 
       const run = await startRunIfIdle(
         db(c, ctx),
@@ -565,7 +536,6 @@ export function swarmRoutes(ctx: AppContext) {
           executor: "server",
           startedBy: actor(c),
         },
-        ctx.entitlements,
         ctx.analytics,
         (task) => deferAfterCommit(c, async () => task()),
       );
@@ -580,15 +550,12 @@ export function swarmRoutes(ctx: AppContext) {
           await enqueueRun(ctx, started.id);
         });
       }
-      deferAfterCommit(c, () => queueSwarmSlackNotify(ctx, { type: "swarm_created", swarmId: swarm.id, userId: actor(c) }));
       return c.json({ ...swarm, plannerRunId: started?.id ?? null }, 201);
     })
     /** One swarm with its plan. The tree travels flat, each node naming its parent. */
     .get("/:id", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
 
       const tasks = await db(c, ctx)
         .select()
@@ -736,8 +703,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/landings", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const parsed = z
         .object({
           q: z.string().trim().max(200).optional(),
@@ -770,8 +735,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/branch/release", async (c) => {
       const accessible = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!accessible) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, accessible.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       if (await swarmCloneWorkspace(ctx, c, accessible)) {
         return c.json({ error: "This deployment does not keep a local swarm worktree." }, 409);
       }
@@ -823,9 +786,7 @@ export function swarmRoutes(ctx: AppContext) {
       // A new ceiling, agent or setting can put agents back to work, so only
       // a rename or an archive skips the waitlist check.
       const startsWork = Object.keys(body).some((key) => key !== "title" && key !== "archived");
-      const refusal = startsWork
-        ? await requireSwarmCompute(ctx, c, swarm.organizationId)
-        : await requireSwarms(ctx, c, swarm.organizationId);
+      const refusal = startsWork ? await requireSwarmCompute(ctx) : null;
       if (refusal) return c.json(refusal.body, refusal.status);
       for (const profileId of [body.plannerProfileId, body.workerProfileId, body.judgeProfileId]) {
         if (profileId && !(await canUseProfile(ctx, c, swarm.organizationId, profileId))) {
@@ -877,8 +838,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/pause", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       if (swarm.status === "done" || swarm.status === "cancelled") {
         return c.json({ error: `This swarm is ${swarm.status}, so there is nothing to pause.` }, 409);
       }
@@ -898,8 +857,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/cancel", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       if (swarm.status === "done") {
         return c.json({ error: "This swarm is done, so there is nothing to stop." }, 409);
       }
@@ -956,8 +913,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/publish", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const body = await c.req.json().catch(() => ({}));
       const parsed = z.object({ mode: z.enum(["combined", "stacked"]) }).safeParse(body);
       if (!parsed.success) return c.json({ error: "Choose combined or stacked pull requests." }, 400);
@@ -1021,7 +976,7 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/planner/retry", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+      const refusal = await requireSwarmCompute(ctx);
       if (refusal) return c.json(refusal.body, refusal.status);
       if (swarm.status !== "planning") {
         return c.json({ error: "Only a swarm waiting for its first plan can retry the planner." }, 409);
@@ -1057,7 +1012,6 @@ export function swarmRoutes(ctx: AppContext) {
           executor: "server",
           startedBy: actor(c),
         },
-        ctx.entitlements,
         ctx.analytics,
         (task) => deferAfterCommit(c, async () => task()),
       );
@@ -1075,8 +1029,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/planner/stop", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
 
       const [run] = await db(c, ctx)
         .select({ id: agentRuns.id })
@@ -1096,8 +1048,6 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/tasks/:taskId/stop", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const [task] = await db(c, ctx)
         .select({ id: swarmTasks.id })
         .from(swarmTasks)
@@ -1131,7 +1081,7 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/start", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+      const refusal = await requireSwarmCompute(ctx);
       if (refusal) return c.json(refusal.body, refusal.status);
 
       /* A ceiling is lifted by raising it (PATCH or reopen), not by starting. */
@@ -1255,7 +1205,7 @@ export function swarmRoutes(ctx: AppContext) {
       async (c) => {
         const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
         if (!swarm) return c.json({ error: "not found" }, 404);
-        const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+        const refusal = await requireSwarmCompute(ctx);
         if (refusal) return c.json(refusal.body, refusal.status);
         const body = c.req.valid("json");
 
@@ -1319,8 +1269,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/plan-sources/:sourceId/content", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const sourceId = c.req.param("sourceId");
       if (!/^[0-9a-f-]{36}$/i.test(sourceId)) return c.json({ error: "not found" }, 404);
       const [source] = await db(c, ctx)
@@ -1360,8 +1308,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/artifacts", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
 
       const rows = await db(c, ctx)
         .select({
@@ -1385,8 +1331,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/messages", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const rows = await db(c, ctx)
         .select()
         .from(swarmMessages)
@@ -1406,7 +1350,7 @@ export function swarmRoutes(ctx: AppContext) {
       async (c) => {
         const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
         if (!swarm) return c.json({ error: "not found" }, 404);
-        const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+        const refusal = await requireSwarmCompute(ctx);
         if (refusal) return c.json(refusal.body, refusal.status);
         const body = c.req.valid("json");
 
@@ -1499,7 +1443,7 @@ export function swarmRoutes(ctx: AppContext) {
       async (c) => {
         const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
         if (!swarm) return c.json({ error: "not found" }, 404);
-        const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+        const refusal = await requireSwarmCompute(ctx);
         if (refusal) return c.json(refusal.body, refusal.status);
         const body = c.req.valid("json");
 
@@ -1563,8 +1507,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/tasks/:taskId", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
 
       // Scoped to this swarm, so a task id from another team's swarm reads as
       // not there.
@@ -1621,7 +1563,7 @@ export function swarmRoutes(ctx: AppContext) {
     .post("/:id/tasks/:taskId/done", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarmCompute(ctx, c, swarm.organizationId);
+      const refusal = await requireSwarmCompute(ctx);
       if (refusal) return c.json(refusal.body, refusal.status);
 
       // Scoped to this swarm, so a task id from another team's swarm reads as
@@ -1911,8 +1853,6 @@ export function swarmRoutes(ctx: AppContext) {
     .delete("/:id", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
 
       const [active] = await db(c, ctx)
         .select({ id: agentRuns.id })
@@ -1978,8 +1918,6 @@ export function swarmRoutes(ctx: AppContext) {
     .get("/:id/events", async (c) => {
       const swarm = await getAccessibleSwarm(ctx, c, c.req.param("id"));
       if (!swarm) return c.json({ error: "not found" }, 404);
-      const refusal = await requireSwarms(ctx, c, swarm.organizationId);
-      if (refusal) return c.json(refusal.body, refusal.status);
       const swarmId = swarm.id;
       const projectId = swarm.projectId;
 
@@ -2043,9 +1981,7 @@ async function accessibleTask(
   const taskId = c.req.param("taskId") ?? "";
   const swarm = await getAccessibleSwarm(ctx, c, swarmId);
   if (!swarm) return { refusal: c.json({ error: "not found" }, 404) };
-  const gate = compute
-    ? await requireSwarmCompute(ctx, c, swarm.organizationId)
-    : await requireSwarms(ctx, c, swarm.organizationId);
+  const gate = compute ? await requireSwarmCompute(ctx) : null;
   if (gate) return { refusal: c.json(gate.body, gate.status) };
 
   const [task] = await db(c, ctx)

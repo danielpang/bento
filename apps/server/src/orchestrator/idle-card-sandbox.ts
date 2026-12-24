@@ -4,7 +4,7 @@ import { parseRepoUrl, type GitHubPublisher } from "@bento/github";
 import { collectExec, type SandboxDriver, type SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
-import { SandboxGone, wakeSwarmSandbox } from "./hibernate-sandbox.js";
+import { SandboxGone, requireSandbox } from "./sandbox-gone.js";
 import { workBranch } from "./branch-rotation.js";
 import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { featureBranchLease, pushBranches, recordFeaturePush } from "./publish.js";
@@ -193,7 +193,7 @@ async function saveCardBranch(
   let [feature] = await ctx.db.select().from(features).where(eq(features.id, featureId)).limit(1);
   if (!feature) return;
   if (!feature.branchName) throw new CardBranchNotSaved(featureId, "the card has no branch name");
-  const publisher = push.publisher ?? (await githubConnectionFor(ctx, feature.organizationId));
+  const publisher = push.publisher ?? (await githubConnectionFor(ctx));
   if (!publisher) throw new CardBranchNotSaved(featureId, "the organization has no GitHub connection");
   const repoRows = await ctx.db
     .select()
@@ -216,7 +216,7 @@ async function saveCardBranch(
   for (const { row, driver } of clones) {
     if (!driver.exportRepository) throw new CardBranchNotSaved(featureId, `${driver.provider} cannot export a branch`);
     try {
-      await wakeSwarmSandbox(ctx, row, { projectId: feature.projectId, organizationId: feature.organizationId }, lastRun?.agentProfileId ?? null);
+      await requireSandbox(row);
     } catch (err) {
       // Gone already, and the row now says so.
       if (err instanceof SandboxGone) continue;

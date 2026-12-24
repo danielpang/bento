@@ -38,16 +38,13 @@ export async function resolveAgentEnv(
   ])];
   if (wanted.length === 0) return { env, missing: [], ollama: false };
 
-  if (ctx.env.BENTO_MODE !== "multi") {
-    for (const name of wanted) {
-      const value = process.env[name];
-      if (value && !Object.hasOwn(personalCredentialIds, name)) env[name] = value;
-    }
+  for (const name of wanted) {
+    const value = process.env[name];
+    if (value && !Object.hasOwn(personalCredentialIds, name)) env[name] = value;
   }
 
   const rows = await credentialRows(ctx, organizationId, wanted, actingUserId, personalCredentialIds);
   for (const row of rows) {
-    if (ctx.env.BENTO_MODE === "multi" && row.name === "CLAUDE_CODE_OAUTH_TOKEN") continue;
     try {
       env[row.name] = ctx.secretBox.decrypt(row.ciphertext);
     } catch (error) {

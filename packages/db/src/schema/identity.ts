@@ -85,7 +85,7 @@ export const verification = identity.table(
 );
 
 /**
- * RFC 8628 device codes for the TUI login. userId is nullable: unclaimed rows
+ * RFC 8628 device codes for the CLI login. userId is nullable: unclaimed rows
  * are found by `userId is null`. pollingInterval is in milliseconds.
  */
 export const deviceCode = identity.table(

@@ -9,7 +9,7 @@ import { and, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL, typ
 import { agentRuns, features, repositories, sandboxes, swarmLandings, swarmPullRequests, swarmTasks, swarms } from "@bento/db";
 import type { SandboxDriver } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
-import { LANDING_ACTIVITY_MAX_MS, sweepOrphanModalSandboxes } from "./hibernate-sandbox.js";
+import { LANDING_ACTIVITY_MAX_MS } from "./sandbox-gone.js";
 import { driverForSandbox, SandboxDriverUnavailable } from "./sandbox-driver.js";
 import { ACTIVE_RUN_STATUSES } from "./start-run.js";
 import { swarmTaskWorkspaceKey } from "./swarm/sandbox.js";
@@ -935,6 +935,4 @@ export async function reapFinishedSandboxes(ctx: AppContext): Promise<void> {
     }
   }
 
-  // Modal machines with no live row are not in the query above.
-  await sweepOrphanModalSandboxes(ctx);
 }

@@ -1,12 +1,12 @@
-//! Projects: the list with rename and remove, and one project's pipeline stages and Linear settings.
+//! Projects: the list with rename and remove, and one project's board lanes and Linear settings.
 
 pub(super) mod linear;
 
-use bento_client::{AgentProfile, Feature, GateCriterion, GateType, Pipeline, Project, RequirementsPatch, Stage, StagePatch, requirements_payload};
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
-use rune_kit::{IconButtonVariant, Button, ButtonVariant, Checkbox, Dialog, Field, Kit, RadioGroup, RadioItem, Select, TextInput};
+use bento_client::{Feature, Pipeline, Project, Stage, StagePatch};
+use rune::{El, TextEdit, Tx, col, row};
+use rune_kit::{Button, ButtonVariant, Dialog, Field, IconButtonVariant, Kit, TextInput};
 
-use super::{Confirm, Load, Msg, Pending, heading, line, note, panel, requirements, state_line, title_row, toggle_select};
+use super::{Confirm, Load, Msg, Pending, heading, line, note, panel, state_line, title_row};
 use crate::icons;
 use crate::data;
 use crate::state::{ProjectRow, State};
@@ -28,15 +28,12 @@ pub struct Remove {
     pub typed: TextEdit,
 }
 
+/// A board lane being named. The server keeps lanes as the pipeline's stages.
 pub struct StageDraft {
-    /// None for a new stage.
+    /// None for a new lane.
     pub id: Option<String>,
     pub title: String,
     pub name: TextEdit,
-    pub agent: Option<String>,
-    pub gate: GateType,
-    pub create_pr: bool,
-    pub criteria: Vec<GateCriterion>,
 }
 
 #[derive(Default)]
@@ -177,56 +174,20 @@ pub fn archive_saved(s: &mut State, result: Result<Project, String>) {
 }
 
 fn save_stage(s: &mut State) {
-    let (pipeline, stored) = match &s.settings.projects.pipeline {
-        Load::Ready((p, _)) => (p, &p.stages),
-        _ => return,
-    };
+    let Load::Ready((pipeline, _)) = &s.settings.projects.pipeline else { return };
     let Some(d) = &s.settings.projects.stage else { return };
     let name = d.name.text.trim().to_owned();
     if name.is_empty() || s.settings.busy {
         return;
     }
-    let pipeline = pipeline.id.clone();
-    let before = d.id.as_ref().and_then(|id| stored.iter().find(|st| &st.id == id)).map_or(&[][..], |st| &st.gate_criteria[..]);
-    // Sent only when changed, so an edit elsewhere in the dialog never rewrites them.
-    let criteria = (d.criteria != before).then(|| d.criteria.clone());
-    let mut patch = RequirementsPatch {
-        stage: StagePatch {
-            name: Some(name.clone()),
-            default_agent_profile_id: Some(d.agent.clone()),
-            gate_type: Some(d.gate),
-            create_pr: Some(d.create_pr),
-        },
-        gate_criteria: None,
-    };
-    let id = d.id.clone();
-    s.settings.busy = true;
-    s.conn.spawn(move |c| {
-        let result = (|| {
-            if let Some(draft) = &criteria {
-                let stored = match &id {
-                    Some(id) if draft.contains(&GateCriterion::Unknown) => c.stage_requirements(id)?,
-                    _ => Vec::new(),
-                };
-                patch.gate_criteria = Some(requirements_payload(draft, &stored)?);
-            }
-            match id {
-                Some(id) => c.update_stage_requirements(&id, &patch),
-                None => c.create_stage(&pipeline, &name).and_then(|created| {
-                    patch.stage.name = None;
-                    c.update_stage_requirements(&created.id, &patch)
-                }),
-            }
-        })();
+    let (pipeline, id) = (pipeline.id.clone(), d.id.clone());
+    s.settings.busy = s.conn.spawn(move |c| {
+        let result = match id {
+            Some(id) => c.update_stage(&id, &StagePatch { name: Some(name), ..Default::default() }),
+            None => c.create_stage(&pipeline, &name),
+        };
         Msg::StageSaved(result.map(drop).map_err(data::err))
     });
-}
-
-fn profiles(s: &State) -> &[AgentProfile] {
-    match &s.settings.agents.profiles {
-        Load::Ready(p) => p,
-        _ => &[],
-    }
 }
 
 pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -316,23 +277,23 @@ fn detail(s: &State, project: &Project, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         head = head.child(mono(path.clone(), 11.5, t.faint).wrap().selectable(true));
     }
     let can_add = matches!(s.settings.projects.pipeline, Load::Ready(_)) && !busy;
-    let add = icons::button(&icons::PLUS, "Add stage")
+    let add = icons::button(&icons::PLUS, "Add lane")
         .variant(IconButtonVariant::Neutral)
         .disabled(!can_add)
         .on_press(|s: &mut State, _: &mut Tx| {
             let mut name = TextEdit::new("");
             name.focused = true;
-            requirements::reset(s);
-            s.settings.projects.stage =
-                Some(StageDraft { id: None, title: "New stage".into(), name, agent: None, gate: GateType::Manual, create_pr: true, criteria: Vec::new() });
+            s.settings.projects.stage = Some(StageDraft { id: None, title: "New lane".into(), name });
         })
         .build(k)
         .key("stage-add");
-    let mut pipe = panel("project-pipeline", t).child(title_row("Pipeline", Some(add), t));
+    let mut pipe = panel("project-pipeline", t)
+        .child(title_row("Board lanes", Some(add), t))
+        .child(note("The columns between Backlog and Completed on this project's board. A lane is a label: moving a card starts nothing.", t));
     match &s.settings.projects.pipeline {
-        Load::Loading => pipe = pipe.child(state_line("Loading the pipeline.", t)),
+        Load::Loading => pipe = pipe.child(state_line("Loading the lanes.", t)),
         Load::Failed(e) => pipe = pipe.child(label(e.clone(), 12.5, 450.0, t.failed).wrap().selectable(true)),
-        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No stages yet.", t)),
+        Load::Ready((pipeline, _)) if pipeline.stages.is_empty() => pipe = pipe.child(note("No lanes yet. The board has Backlog and Completed.", t)),
         Load::Ready((pipeline, features)) => {
             let mut rows = col().key("stages").w_full();
             for (i, stage) in pipeline.stages.iter().enumerate() {
@@ -370,62 +331,40 @@ fn session_archive(s: &State, project: &Project, t: &Tokens, k: &Kit) -> El {
         .child(crate::screens::parts::primary("Save", t, dirty && !busy, save_archive_days).key("session-archive-save"))
 }
 
-/// A stage's second line: "<agent> · <gate>[ · N requirements][ · Opens a PR automatically]".
-pub fn stage_line(agent: Option<&str>, manual: bool, requirements: usize, create_pr: bool) -> String {
-    let mut parts = vec![agent.unwrap_or("No agent assigned").to_owned(), if manual { "Manual approval" } else { "Advances automatically" }.to_owned()];
-    if !manual && requirements > 0 {
-        parts.push(format!("{requirements} requirement{}", if requirements == 1 { "" } else { "s" }));
-    }
-    if create_pr {
-        parts.push("Opens a PR automatically".into());
-    }
-    parts.join(" · ")
-}
-
 fn stage_row(s: &State, stage: &Stage, features: &[Feature], t: &Tokens, k: &Kit) -> El {
     let busy = s.settings.busy;
-    let profiles = profiles(s);
-    let assigned = stage.default_agent_profile_id.as_ref().and_then(|id| profiles.iter().find(|p| &p.id == id));
-    let manual = stage.gate_type == GateType::Manual;
-    let meta = stage_line(assigned.map(|p| p.name.as_str()), manual, stage.gate_criteria.len(), stage.create_pr);
-    let edit_stage = stage.clone();
+    let (eid, ename) = (stage.id.clone(), stage.name.clone());
     let edit = move |s: &mut State, _: &mut Tx| {
-        let st = &edit_stage;
-        requirements::reset(s);
-        s.settings.projects.stage = Some(StageDraft {
-            id: Some(st.id.clone()),
-            title: format!("Edit {}", st.name),
-            name: TextEdit::new(&st.name),
-            agent: st.default_agent_profile_id.clone(),
-            gate: if st.gate_type == GateType::Auto { GateType::Auto } else { GateType::Manual },
-            create_pr: st.create_pr,
-            criteria: st.gate_criteria.clone(),
-        });
+        let mut name = TextEdit::new(&ename);
+        name.focused = true;
+        s.settings.projects.stage = Some(StageDraft { id: Some(eid.clone()), title: format!("Rename {ename}"), name });
     };
-    let occupants = features.iter().filter(|f| f.current_stage_id.as_deref() == Some(&stage.id)).count();
+    let filed = features.iter().filter(|f| f.board_stage_id.as_deref() == Some(&stage.id) && !f.status.is_finished()).count();
     let (id, name) = (stage.id.clone(), stage.name.clone());
     let remove = move |s: &mut State, _: &mut Tx| {
-        let description = if occupants > 0 {
-            format!(
-                "{occupants} card{} in this stage. Move {} to another stage first; removal will be refused until the stage is empty.",
-                if occupants == 1 { " is" } else { "s are" },
-                if occupants == 1 { "it" } else { "them" }
-            )
-        } else {
-            "The lane disappears from the board. Cards that passed through it keep their history.".into()
-        };
-        s.settings.confirm = Some(Confirm { title: format!("Remove {name}?"), description, label: "Remove stage", danger: true, action: Pending::RemoveStage(id.clone()) });
+        s.settings.confirm = Some(Confirm { title: format!("Remove {name}?"), description: removal(filed), label: "Remove lane", danger: true, action: Pending::RemoveStage(id.clone()) });
     };
+    let count = if filed == 1 { "1 card".to_owned() } else { format!("{filed} cards") };
     row()
         .key(format!("stage-{}", stage.id))
         .w_full()
         .hover_group()
-        .py(8.0)
+        .py(6.0)
         .gap(10.0)
         .center_y()
-        .child(col().grow(1.0).shrink().gap(3.0).child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate()).child(label(meta, 12.0, 400.0, t.faint).wrap()))
-        .child(icons::button(&icons::EDIT, &format!("Edit {}", stage.name)).disabled(busy).on_press(edit).build(k).key(format!("stage-edit-{}", stage.id)).group_opacity(0.45, 1.0))
+        .child(label(stage.name.clone(), 13.0, 500.0, t.text).truncate().grow(1.0).shrink())
+        .child(label(count, 12.0, 400.0, t.faint))
+        .child(icons::button(&icons::EDIT, &format!("Rename {}", stage.name)).disabled(busy).on_press(edit).build(k).key(format!("stage-edit-{}", stage.id)).group_opacity(0.45, 1.0))
         .child(icons::button(&icons::REMOVE, &format!("Remove {}", stage.name)).disabled(busy).on_press(remove).build(k).key(format!("stage-remove-{}", stage.id)).group_opacity(0.45, 1.0))
+}
+
+/// What removing a lane does to the cards filed under it.
+pub fn removal(filed: usize) -> String {
+    match filed {
+        0 => "The lane disappears from the board.".into(),
+        1 => "The lane disappears from the board, and its 1 card goes back to the backlog.".into(),
+        n => format!("The lane disappears from the board, and its {n} cards go back to the backlog."),
+    }
 }
 
 fn buttons(cancel: El, primary: El) -> El {
@@ -451,7 +390,7 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
             .build(k);
         let ready = !busy && !r.edit.text.trim().is_empty();
         Dialog::new("rename-project", format!("Rename {}", r.name))
-            .description("Only the name changes. Repositories, cards, and the pipeline stay exactly as they are.")
+            .description("Only the name changes. Repositories, cards, and the board stay exactly as they are.")
             .width(crate::theme::dialog::CONFIRM)
             .fit()
             .open(true)
@@ -503,12 +442,13 @@ fn dialogs(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
 fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let busy = s.settings.busy;
     let submit = |s: &mut State, _: &mut Tx| save_stage(s);
+    let close = |s: &mut State| s.settings.projects.stage = None;
     let name = Field::new()
         .label("Name")
         .control(
             TextInput::new(&d.name)
                 .label("Name")
-                .placeholder("Security review")
+                .placeholder("In review")
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.settings.projects.stage.as_mut().expect("the dialog is open").name)
                 .on_submit(submit)
@@ -516,85 +456,17 @@ fn stage_dialog(s: &State, d: &StageDraft, t: &Tokens, k: &Kit, layer: &mut Vec<
                 .key("stage-name"),
         )
         .build(k);
-    const NONE: &str = "No agent (start runs by hand)";
-    let choices: Vec<(String, Option<String>)> =
-        std::iter::once((NONE.to_owned(), None)).chain(profiles(s).iter().map(|p| (format!("{} ({})", p.name, p.cli), Some(p.id.clone())))).collect();
-    let labels: Vec<&str> = choices.iter().map(|(l, _)| l.as_str()).collect();
-    let current = choices.iter().find(|(_, id)| *id == d.agent).map_or(NONE, |(l, _)| l.as_str());
-    let agent = Select::new("stage-agent", &labels)
-        .current(Some(current))
-        .label("Agent")
-        .appearance(rune_kit::SelectAppearance::Field)
-        .fill()
-        .open(s.settings.open_select == Some("stage-agent"))
-        .on_toggle(|s: &mut State| toggle_select(s, "stage-agent"))
-        .on_close(|s: &mut State| s.settings.open_select = None)
-        .on_choose(move |s: &mut State, v: &str, _: &mut Tx| {
-            s.settings.open_select = None;
-            if let (Some(d), Some((_, id))) = (s.settings.projects.stage.as_mut(), choices.iter().find(|(l, _)| l == v)) {
-                d.agent = id.clone();
-            }
-        })
-        .build(k, layer);
-    let agent = Field::new().label("Agent").control(agent).build(k);
-    let gate = |g: GateType| move |s: &mut State| {
-        if let Some(d) = s.settings.projects.stage.as_mut() {
-            d.gate = g;
-        }
-    };
-    let advance = RadioGroup::new()
-        .label("Advancement")
-        .item(RadioItem::new("Manual approval", d.gate == GateType::Manual).description("You review the result and decide what happens next.").on_select(gate(GateType::Manual)))
-        .item(
-            RadioItem::new("Automatic advancement", d.gate == GateType::Auto)
-                .description("The card moves forward once every requirement passes.")
-                .on_select(gate(GateType::Auto)),
-        )
-        .build(k)
-        .key("stage-advance");
-    let mut body = col()
-        .key("stage-editor-body")
-        .w_full()
-        .shrink()
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .px(16.0)
-        .gap(14.0)
-        .child(name)
-        .child(agent)
-        .child(advance);
-    if d.gate == GateType::Auto {
-        body = body.child(requirements::view(s, d, t, k, layer));
-    }
-    body = body.child(
-        Checkbox::new(d.create_pr)
-            .label("Open a pull request automatically")
-            .description("When the agent finishes, push the card's branch and open a pull request, or update the one already open. Create PR on the card works either way.")
-            .on_toggle(|s: &mut State| {
-                if let Some(d) = s.settings.projects.stage.as_mut() {
-                    d.create_pr ^= true;
-                }
-            })
-            .build(k)
-            .key("stage-pr"),
-    );
     let ready = !busy && !d.name.text.trim().is_empty();
     let editing = d.id.is_some();
-    Dialog::new("stage-editor", d.title.clone())
-        .description(if editing {
-            "Cards already in the stage keep going."
-        } else {
-            "The stage joins the end of the pipeline, waiting for your approval until you say otherwise."
-        })
-        .width(crate::theme::dialog::FORM)
-        .fit()
-        .open(true)
-        .close_disabled(busy)
-        .on_close(|s: &mut State| s.settings.projects.stage = None)
-        .child(body)
+    let mut dialog = Dialog::new("stage-editor", d.title.clone()).width(crate::theme::dialog::CONFIRM).fit().open(true).close_disabled(busy).on_close(close);
+    if !editing {
+        dialog = dialog.description("The lane joins the board before Completed.");
+    }
+    dialog
+        .child(col().w_full().px(16.0).child(name))
         .child(buttons(
-            Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(|s: &mut State| s.settings.projects.stage = None).build(k).key("stage-cancel"),
-            crate::screens::parts::primary(if editing { "Save changes" } else { "Add stage" }, t, ready, submit).key("stage-save"),
+            Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(busy).on_press(close).build(k).key("stage-cancel"),
+            crate::screens::parts::primary(if editing { "Rename" } else { "Add lane" }, t, ready, submit).key("stage-save"),
         ))
         .build(k, layer);
 }
@@ -604,12 +476,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stage_line_says_agent_gate_requirements_and_pr() {
-        assert_eq!(stage_line(Some("Product Manager"), true, 0, false), "Product Manager · Manual approval");
-        assert_eq!(stage_line(Some("Software Engineer"), false, 2, true), "Software Engineer · Advances automatically · 2 requirements · Opens a PR automatically");
-        assert_eq!(stage_line(None, false, 1, false), "No agent assigned · Advances automatically · 1 requirement");
-        // A manual gate's requirements are not used, so they are not counted.
-        assert_eq!(stage_line(Some("Reviewer"), true, 3, true), "Reviewer · Manual approval · Opens a PR automatically");
+    fn removing_a_lane_says_where_its_cards_go() {
+        assert_eq!(removal(0), "The lane disappears from the board.");
+        assert_eq!(removal(1), "The lane disappears from the board, and its 1 card goes back to the backlog.");
+        assert_eq!(removal(4), "The lane disappears from the board, and its 4 cards go back to the backlog.");
     }
 
     #[test]

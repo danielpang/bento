@@ -116,11 +116,9 @@ export async function localAgentAuthEnv(adapter: AgentAdapter): Promise<Record<s
 
 /**
  * The user's git identity for agent commits: Settings, GitHub first, then the
- * host's global git config. Never in multi mode; empty leaves the image's
- * placeholder.
+ * host's global git config. Empty leaves the image's placeholder.
  */
 export async function gitIdentityEnv(ctx: AppContext): Promise<Record<string, string>> {
-  if (ctx.env.BENTO_MODE === "multi") return {};
   const read = async (key: string): Promise<string | null> => {
     try {
       const { stdout } = await run("git", ["config", "--global", "--get", key]);

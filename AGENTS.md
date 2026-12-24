@@ -3,10 +3,30 @@
 Conventions that are not obvious from the code, and the reasons behind
 them. Read this before adding an endpoint.
 
+## The server is local only
+
+`apps/server` serves one person on a machine they own: the desktop app
+starts it through its sidecar, and `bento serve` runs the same server
+with no interface. `BENTO_MODE` is always "local". There is no sign in,
+no organization, no billing, no web console, and no remote sandbox
+provider: a sandbox is a Docker container or a process on this machine.
+
+Some shapes from the hosted product are still in the code with nothing
+behind them: `organizationId` parameters and columns (always null), the
+tables of the hosted schema, the provisioning loop's list of fallback
+drivers, and the branches for a "clone" driver (one that keeps the
+checkout inside the machine, as a remote provider did) in the swarm
+orchestrator. Do not build on them. When you touch one, prefer removing
+it to keeping it working.
+
+A card's board lane (`features.board_stage_id`) is a label a person
+sets. Nothing moves a card, starts an agent, or judges work because of
+a lane.
+
 ## Every new endpoint needs a route check
 
 Any handler that acts on a project, feature, run, or stage must resolve
-the entity through an access helper and treat "not yours" as 404:
+the entity through an access helper and treat a miss as 404:
 
 ```ts
 .post("/:id/something", async (c) => {
@@ -28,35 +48,10 @@ The helpers live in `apps/server/src/access.ts`:
 
 404 rather than 403, so a probe cannot learn whether an id exists.
 
-**This has been skipped before, with real consequences.** `features.ts`,
-`runs.ts`, and `stages.ts` once shipped with no checks at all: any
-signed-in user could read another organization's transcripts, approve
-their cards, and set a stage's `gateCriteria` to a shell command the
-server would then execute inside that organization's sandbox. The
-scoping task was marked done at the time because the only test covered
-*listing*.
-
-So: add your route to the matrix test in `auth.e2e.test.ts`
-("every entity route refuses a foreign tenant"). A route absent from
-that list is a route nobody is checking.
-
-## Three layers protect tenant data, and each catches something different
-
-1. **Route checks** re-read the `member` table per request, so removing
-   someone from an organization takes effect immediately.
-2. **Row-level security** confines every query to the caller's
-   organization, so a forgotten WHERE clause returns nothing rather than
-   another tenant's rows. It reads the session's active organization,
-   which lags membership changes, so it does not replace layer 1.
-3. **Insert triggers** derive `organization_id` from the parent row, so
-   no insert can forget to tag its tenant.
-
-Do not remove one because another exists. They fail differently.
-
-RLS is skipped entirely for superusers and any role with `BYPASSRLS`.
-Requests switch to `bento_user`, which has neither. If you find yourself
-adding a query that "mysteriously sees everything", check which role it
-is running as before concluding the policies are wrong.
+The server has one user, so a helper refuses only an id that does not
+exist. Call it anyway: it is the one place a caller's reach is decided,
+and a handler that reads its row by hand is a route nobody will check
+when a server on another machine takes callers that are not its owner.
 
 ## Artifacts are agent output, and must never run as the console
 
@@ -76,13 +71,6 @@ into `run_artifacts` rows; binary bytes go to the artifact store
    SVG as downloads. Loosening any of these hands an injected agent
    the user's session.
 
-A new tenant table inherits none of the isolation machinery: the
-migration must state ENABLE and FORCE ROW LEVEL SECURITY, the policy,
-and the `bento_inherit_org` trigger itself, and the table belongs in
-`rls.test.ts`'s TENANT_TABLES. `organization_policies` shipped without
-any of that and is protected only by hand-scoped queries; do not add
-another one like it.
-
 ## Streams must not hold a database connection
 
 SSE endpoints stream for the length of an agent run. They query the
@@ -97,13 +85,10 @@ was already in hand.
 
 ## A reattached run fills its gap from the CLI's record, and never repeats itself
 
-A deploy detaches the server from an agent that keeps working in its
-sprite. `recoverInterruptedRuns` reattaches on boot, but attaching
+A restart detaches the server from an agent that keeps working in its
+container. `recoverInterruptedRuns` reattaches on boot, but attaching
 alone recovers nothing the agent said in between: the draining process
-drops events once `ctx.draining` is set, and the Sprites SDK discards
-the session's history while the attach handshake completes. Users saw
-a transcript with a hole where the deploy was, and a card that jumped
-from mid-task to "done".
+drops events once `ctx.draining` is set.
 
 The pattern is the one Claude Code, Codex, opencode, and OpenHands all
 use: the agent's own append-only session record is the source of
@@ -126,293 +111,65 @@ So when touching this: an adapter with `sessionRecovery` must give
 before it reads the stream, not after. The test is "a restart recovers
 what the agent said while no server was attached" in `e2e.test.ts`.
 
-## Every project is on "auto", and only "auto" ever falls back
+## A sandbox is a Docker container or a process on this machine
 
-`projects.sandbox_provider` is `auto` on every row: a Fly sprite
-first, then a Modal sandbox when the sprite cannot be provisioned,
-among whichever of those two the process has credentials for. It
-engages only on a deployment whose default driver is itself one of
-those remote providers; a docker or local-process deployment that
-merely holds a Fly token keeps its configured driver, so a local
-developer never gets a paid machine by surprise. Nothing in the
-product sets the column to anything else: the settings card and the
-API that once let a beta tester pin a project are gone, and migration
-0046 moved every pinned row to `auto`. The column and its other
-values (null for the deployment default, a provider name to pin) are
-kept for an operator to set by hand in an emergency, without a
-deploy. What a setting means lives in one place, `candidateDrivers` in
-`apps/server/src/orchestrator/sandbox-driver.ts`, which answers
-`{ driver, fallbacks, selection }`; the executor, project creation,
-and the Team route that decides whether a network lock can be honored
-all read it, so do not re-derive it.
-`provisionWorkspace` checks the project first (every clone URL
-without a seed bundle is asked for its HEAD from the server, so a
-URL that does not resolve fails the run before a machine is made),
-then asks the drivers in that order and returns the one that made
-the machine, and the executor uses that driver from then on. Only
-the provider's own failure moves on to the next driver: the sprite
-driver tags every failure with its phase and its blame
-(`ProvisionFailure`), and a checkout that git refused is the
-project's, which Modal would refuse the same way, so it ends the run
-and keeps the sprite for the retry. An existing sandbox row keeps its
-driver with no fallback, so a hibernated Modal machine resumes on
-Modal. A swarm worker with no machine of its own follows the swarm's
-provider first and, on "auto", carries the providers after it, so a
-worker whose sprite Fly cannot make is made on Modal under a sprite
-swarm rather than failed; the landing reads each machine's own row
-and moves self contained bundles through the server, so the two
-providers land onto each other. The swarm's own machine never falls
-back, because it holds the swarm's branch and that branch exists
-nowhere else. A team with the network lock on is a Modal team: a
-sprite cannot restrict egress, so `provisionWorkspace` never asks it
-for a locked run and goes straight to Modal, and the Team route
-offers the lock whenever Modal is there to take those runs. A locked
-team names the sites its agents may still reach
-(`organization_policies.allowed_hosts`: host names or `*.domain`, never
-a wildcard over a domain ending like `*.com`; `parseAllowedHosts` in
-`@bento/core` is the one rule, for the console and the route), and
-`modalNetworkForProject` adds that list, and nothing else, to what Bento
-allows itself; the route also refuses a wildcard over any public suffix,
-private ones like `github.io` included (`tldts`, server side only, to
-keep it out of the console's bundle). Turning the lock on, and adding
-or enabling a team MCP server while it is on, puts that server's host
-on the list (`allowMcpHosts`), where the console says so and a person
-can remove it for good. Personal servers are never added: any member
-may add one, and the lock is an admin's to widen. A locked Modal run
-attaches MCP servers through the gateway as usual; a locked network
-that is not Modal's still attaches none. The lock
-applies to new cards: a card that already has a machine keeps it,
-and a machine that cannot lock keeps the network it was made with,
-which the card's transcript says. A team without the lock keeps the
-ordinary auto order. A pinned row is honored for every organization,
-beta or not: a pin ignored for some of them would be no use in the
-emergency it exists for. When the loop walks away from a driver that
-failed, it destroys what that driver may have left running, because
-the row will name the other provider and nothing would ever find it:
-a sprite by its workspace name (`spriteName`), whatever the failure
-and without waiting for the destroy, and a Modal machine the driver
-reports through `ModalProvisionLeak`. A sprite that was the last
-driver tried is kept for the next run to reuse by name. The
-transcript never names a provider: a fallback reads "Failed to
-provision sandbox, retrying.", and when every provider failed the run
-record says only "Sandbox failed to provision, we're investigating
-the issue. Please try again later." (`SANDBOX_UNAVAILABLE_MESSAGE`,
-which the infra failure rules match). The providers, phases and
-reasons go to the log and to error tracking on
-`SandboxProvisionError`. A failure that is the project's (git
-refused the checkout) is shown in git's words, because that is what
-the person has to fix. Every swarm run that has a task, the final check's
-judge included, gets a machine of its own, so two runs never
-provision one sprite at once.
+`BENTO_SANDBOX_DRIVER` picks the driver for the whole server: `docker`
+(the default) or `local-process`. What a setting means lives in one
+place, `candidateDrivers` in
+`apps/server/src/orchestrator/sandbox-driver.ts`, and every run gets
+its machine through `provisionWorkspace`, which checks the project
+first (a project with no repositories fails the run before a machine
+is made) and returns the driver that made the machine. Do not add a
+second place that provisions.
 
-Every provision emits `sandbox provisioned` to PostHog with the
-`provider` that answered, the `selection` that chose it, and
-`fell_back_from` when Fly did not; a sprite failure that Modal covered
-also goes to error tracking as `sandbox_provision_fallback`. Every
-provider that fails emits `sandbox provision failed` (`kind`
-"attempt", with `next_provider` when "auto" moved on), and a provision
-that ends without a machine emits one more (`kind` "final"),
-including one refused before any provider was asked (`phase`
-"preflight", `attempts` 0: an unreachable clone URL, or a network lock
-nothing can honor); it carries the error's kind and class, never its
-text. A CLI the toolchain script could not install does not fail
-the provision; each goes to error tracking as a
-`ToolchainInstallError` (`agent_toolchain_install`) with the script's
-stderr. All of these, and `sandbox ready`, name the run (`run_id`,
-`role`, `run_type`), which `provisionWorkspace` takes as `run`, and
-the run itself records the provider that answered in
-`agent_runs.sandbox_provider`, because the sandboxes row is rewritten
-when a machine is made again. The console shows that provider to beta
-testers only, and the routes that return whole run rows drop it for
-everyone else (`runsForCaller`). A new
-place that provisions must go through `provisionWorkspace` so it is
-counted. The executor then emits `sandbox ready` once the agent has
-come up in the machine (its first event for a streamed CLI, its spawn
-for a text-mode one): `duration_ms` runs from the run being queued to
-that moment, which for a stage with an assigned agent is the card's
-move into the stage, since the move and the run's insert are one
-transaction; a run started by hand, a judge, or a rebase is timed
-from its own queueing, and `role` tells them apart. `queue_wait_ms`
-and `provision_ms` are the slices the queue and the driver took, and
-`sandbox_origin` is what the machine was: `new` (the card had none),
-`reused` (a running machine reopened, every stage after the first),
-or `restored` (the card had a machine that was not running, so one
-was made again: a hibernated Modal snapshot, or a sprite that
-disappeared). The driver's `createdSandbox` decides, with the owner's
-own sandbox row (not the driver selection, which a swarm worker
-borrows from the planner) saying whether it had a machine before, so
-a worker's first machine and a Modal restore count as the cold
-starts they are. Keep every term on one clock: the queue wait is the
-database's arithmetic on its own stamps, the rest a monotonic
-interval, and nothing subtracts a database timestamp from this
-host's. A run on a runner executor reports the same event from the
-runner route, with what the runner said about its sandbox. The whole
-path, from a run asking for a machine to an agent starting in one,
-is drawn in `docs/images/auto-sandbox-flow.png`.
+An existing sandbox row keeps its driver. A failure that is the
+project's (git refused the checkout) is shown in git's words, because
+that is what the person has to fix; any other provisioning failure
+reads "Sandbox failed to provision, we're investigating the issue.
+Please try again later." (`SANDBOX_UNAVAILABLE_MESSAGE`, which the
+infra failure rules match). Every swarm run that has a task, the final
+check's judge included, gets a machine of its own.
 
-## A run waits for its own agent, and every clone driver installs one that is missing
+## A boot says one short line per step, and the app shows one status
 
-A sprite installs agent CLIs on the way in, so every CLI a provision
-names is an installer between a card moving into a stage and its agent
-working. The executor names one: the CLI of the agent the run is about
-to spawn (`agentBinaries: toolchainBinaries([profile.cli])`), for a
-card and for a swarm alike. It once named the whole pipeline's set (and
-all ten for a swarm), which made a card's first stage wait for the
-agents of stages it had not reached.
-
-That is only safe because a missing CLI is installed by the run that
-needs it, on both clone drivers. A later stage on another agent, a
-stage whose agent was changed after the card got its machine, a judge,
-and an agent a person picks by hand all provision before they run and
-name their own CLI. The sprite checks first
-(`toolchainCheckScript`, the top of the toolchain script and none of
-its installers) and runs the full script only when the check names
-work. Modal used to bake its CLIs into the image and never look again,
-so a machine built for one agent died at spawn with "not found" when
-asked to run another; `prepareAgentTools` now runs the same check in
-the exec that makes the workspace and installs in place. Do not add a
-path that starts an agent in a machine without provisioning it for
-that agent first.
-
-Modal keeps a wider set too, as `imageAgentBinaries`: its image is
-built once per set and cached, so the wider set costs a new machine
-nothing, and a machine with the network lock on cannot reach an
-installer later. Such a machine is never asked to install; it runs
-what its image has. A card names its pipeline's agents
-(`pipelineAgentBinaries`). A swarm names all of them, because its
-planner, resolvers and workers can each run a different agent in one
-machine; a swarm that passed no image set got an image holding the
-first run's agent alone. The executor works the set out only when
-Modal may make the machine, since nothing else reads it. Modal's check
-can never fail a provision: one that throws or times out is read as a
-machine that said nothing.
-
-Two more things keep the sprite's wait short, and both have a rule.
-The check is the only toolchain round trip on a machine that already
-has the agent (every stage after the first that used it), so keep the
-warm path at one exec: anything the full script does before its
-installers, the check does too. And on a cold machine the install and
-the checkout run side by side, but only when the check found git
-and every other base package already there (otherwise the script runs
-a package manager, certificates included, under the clone), both are
-awaited before the provision returns or
-throws, and the install's failure wins when both fail, because it is
-always the provider's and a broken checkout would fail on the next
-provider the same way. The check and the install open differently on
-purpose: the driver finds a provisioning script still running by the
-first 80 characters of its body.
+A provision names the CLI of the agent the run is about to spawn
+(`agentBinaries: toolchainBinaries([profile.cli])`). Do not add a path
+that starts an agent in a machine without provisioning it for that
+agent first.
 
 What a boot writes to the transcript is one short line per step that
 did something: "Starting sandbox.", "Installing tools.", "Preparing
 repositories.", "Starting agent.", "Agent started.". No machine name,
-no provider, no list of tools, no timings (those are in `sandbox
-ready`), and nothing for a step that had nothing to do. A step that
-went wrong still says so in full.
+no list of tools, no timings, and nothing for a step that had nothing
+to do. A step that went wrong still says so in full.
 
 Those lines are marked as steps (`progress: true` on the message
 event; the drivers pass `{ step: true }` to `onProgress`, the executor
-to `saySystem`), and a console never shows them as lines. It shows
-one status line in plain words ("Starting…" while the machine comes
-up, "Working…" once the agent is spawned, "Thinking…" once it said its
+to `saySystem`), and the app never shows them as lines. It shows one
+status line in plain words ("Starting…" while the machine comes up,
+"Working…" once the agent is spawned, "Thinking…" once it said its
 first thing: `stepLabel`), only while a step is the latest thing a run
-that is still going said. Once anything else follows, or the run
-ends, the steps are gone. `foldProgress` in `@bento/core` is that rule
-for the web console and the TUI, and `push_event` in the Mac app's
-`model.rs` keeps it as `Entry::Step`. Every step is still a row in
-`run_events`, in order, because a restart and the stall reaper read
-what the last one was; do not make the server update a row in place.
-A new routine boot line gets the mark; a line someone should keep
-reading does not.
+that is still going said. Once anything else follows, or the run ends,
+the steps are gone. `foldProgress` in `@bento/core` is that rule, and
+`push_event` in the desktop app's `model.rs` keeps it as `Entry::Step`.
+Every step is still a row in `run_events`, in order, because a restart
+and the stall reaper read what the last one was; do not make the server
+update a row in place. A new routine boot line gets the mark; a line
+someone should keep reading does not.
 
 A standing note that holds for every run of a card (a tool with no
-remote MCP support, a locked network leaving MCP servers off) is said
-once per conversation: `prepareRunMcp`'s notes go through
-`saidEarlier` in `orchestrator/transcript.ts`, which looks for the
-same line in an earlier run of the card, the swarm task, or the swarm
-planner.
+remote MCP support) is said once per conversation: `prepareRunMcp`'s
+notes go through `saidEarlier` in `orchestrator/transcript.ts`, which
+looks for the same line in an earlier run of the card, the swarm task,
+or the swarm planner.
 
-`sandbox ready` says where the wait went: `prepare_ms` (this server
-before a provider is asked, mostly the seed bundles it reads from
-GitHub), `acquire_ms`, `install_ms`, `checkout_ms` (the driver's
-phases, reported through `ProvisionSpec.onPhase`; the last two overlap
-on a cold sprite), `snapshot_ms`, `setup_ms`, and `tools_installed`
-(whether an installer ran). The PostHog dashboard "Sandbox startup
-latency" reads them. A new slow step between the claim and the agent
-gets its own property rather than disappearing into "the rest".
+## A failed run records whose fault it was
 
-## A sprite command that does not fit the exec URL is staged, not retried
-
-The Sprites SDK puts every argv entry and every environment variable
-on the exec WebSocket upgrade URL, and Fly's edge refuses that URL
-past roughly 64KB with a 414 that undici reports as the same
-"non-101 status code" a 503 gets. A swarm planner whose prompt quoted
-50KB of plan text (67KB once form-encoded) was retried through the
-whole handshake ladder and failed twice, billed, with nothing in error
-tracking. `planExecLaunch` in `packages/sandbox/src/sprite.ts` now
-measures the URL the way the SDK builds it and, past
-`EXEC_URL_MAX_BYTES`, writes a launcher to the sprite that exports the
-environment and execs the command, so the URL carries only `sh
-<launcher>`. The sprite lists a session by the process that is
-running, not by the argv it was given (the real-sprite test saw a
-staged command listed as what the launcher had exec'd into), so a
-staged session is looked for by the launcher's line and by the
-command's first word, the rule an unstaged run already lives by. And
-it names a command spawned straight from the exec URL by its
-executable's resolved path (`sleep 12` is listed as `/usr/bin/sleep
-12`), so `sessionCommandMatches` compares the first word by basename;
-before that, a reattach to an unstaged live run could never find its
-session. Do not trim
-prompts in the executor to stay under it: Modal and Docker take argv
-out of band, and the sprite driver is the one place that knows what
-fits. The launcher carries the organization's keys, so it removes
-itself as its first act: no process on this side is guaranteed to be
-around when the command ends. The executor tells a sandbox that never
-started the agent apart from an agent that failed by what the driver
-says on the exit itself (`neverStarted`, "refused" or "gone", which
-`runAgent` hands back), never by the stream's words, which the agent
-can print: it goes to error tracking as `sandbox_exec`, the run record
-opens with `SANDBOX_REFUSED_AGENT_PREFIX` or
-`SANDBOX_GONE_AGENT_PREFIX`, and the infra failure rules match those
-openings. A refused upgrade whose session listing shows the command
-did start is a running process, and goes to the reattach ladder, never
-to "never started". A rejection out of `runAgent` is captured as
-`agent_exec` when the driver's stream threw (`SandboxExecError`) and
-`run_recording` when this server's handling of an event did
-(`RunRecordingError`, from `recordingRun` around `onEvent`), because
-the two are different incidents.
-The real-sprite e2e test runs a command past the line and checks that
-the sprite lists its session by a line the driver looks for.
-
-A provisioning script's socket can close without an exit frame too.
-The SDK starts every exec's exit code at -1 and emits that from
-`handleClose` when the socket ends before the exit byte, so "exit
-code -1" is never the script: production saw it a minute into a
-checkout, blamed on the project, billed, and never retried. The
-driver now reads a missing or negative code as a dropped connection:
-every fresh script asks the sprite to keep the process for
-`EXEC_DISCONNECT_GRACE`, the retry walks the handshake ladder and
-joins the script when the session listing still shows it, starts it
-again when the listing says it is gone (every provisioning script is
-written to be run twice), and waits without starting a second copy
-when the listing itself fails. A drop that outlasts the ladder is
-the provider's failure in every phase, `control_plane` in error
-tracking, and reaches the run record as the generic unavailable
-sentence. A script that did exit quotes the last line of its stderr
-in the message, and `provisionFailureContext` puts the output on the
-captured exception, because captureException reads only the message
-and a git fatal was filed as "exit code 128" with the reason in the
-server log alone.
-
-## A run is billed unless Bento or its sandbox failed it
-
-Agent hours are charged for every run except one that Bento or the
-sandbox failed. A failure of the agent, its harness, the model
-provider, GitHub, or the project's own settings is the work's and is
-billed, and so is the run limit. `agent_runs.billable` records the
-answer, and the hours sum, the team hours route, a swarm's agent
-time, and the billing hook (`onRunFinished`) all read that column. A
-swarm's agent time also leaves out a run that ended before its agent
-started (failed or cancelled with no `agent_started_at`).
+`agent_runs.billable` says whether a run counts as the work's: every
+run does, except one that Bento or the sandbox failed. A swarm's agent
+time and the hours sums read that column. A swarm's agent time also
+leaves out a run that ended before its agent started (failed or
+cancelled with no `agent_started_at`).
 
 The answer comes from the failure, never from the words it left. The
 code that catches a failure knows what threw, and hands `finishRun`
@@ -420,55 +177,23 @@ code that catches a failure knows what threw, and hands `finishRun`
 `apps/server/src/orchestrator/run-fault.ts`: `"bento"` when this
 server failed (a restart under the run, a `RunRecordingError`, a
 driver it could not choose, anything its own code threw while
-provisioning), `"sandbox"` when the machine did (a provider that could
+provisioning), `"sandbox"` when the machine did (a driver that could
 not make it, a `SandboxExecError`, an exit the driver marked
 `neverStarted`, a machine that stopped, or a CLI it lost: exit 127 from
 a process that produced no event at all, because an agent that worked
-and then exited 127 did run). A failure with no fault is billed, so a
-path nobody classified charges rather than waives. Do not decide
-billing by matching the run record's sentence: it is written for the
-person, and its tail is often the agent's own output.
-
-Provisioning carries its blame on the error. Both clone drivers make
-a checkout from the same steps (`checkoutSteps` in
-`packages/sandbox/src/checkout-steps.ts`), run one at a time so a
-failure is judged by the step that failed: the branch fallback's
-"error: pathspec" on a new branch once sat in front of every later
-failure and read as git refusing the project. A step that reads the
-remote or cuts the branch is the project's only when it exited and git
-itself said why about a remote it could reach (`checkoutScriptBlame`);
-a step on files Bento put in the machine (a seed or start bundle) is
-never the project's. `checkoutStepFailure` tags the failure
-(`ProvisionFailure`), and `spriteBlame` applies the same rule to
-anything else in the sprite's checkout. `provisionFault` turns the
-provider loop's verdict into a fault. A refusal before any provider
-was asked (`ProvisionRefused`: an unreachable clone URL, GitHub
-refusing the seed bundle, a network lock this deployment cannot
-honor) is billed like the project's; anything else thrown on the way
-to a provider is Bento's.
+and then exited 127 did run). A failure with no fault counts as the
+work's. Do not decide by matching the run record's sentence: it is
+written for the person, and its tail is often the agent's own output.
 
 The infra failure rules (`infra-failures.ts`) are a different
 question: whether a swarm run deserves another try without the planner
 hearing about it. A new row there changes what is restarted, never
-what is charged.
+what is counted.
 
-## A swarm worker starts from the ref its bundle has, and a machine that was never made is not a worker that stopped
+## A machine that was never made is not a worker that stopped
 
-A worker on a clone driver is cut from the swarm's branch, which has
-never been pushed: it travels as a bundle that `exportRepository`
-builds with `git bundle create HEAD ^base`, and the only ref in that
-bundle is `HEAD`. The checkout once fetched `refs/heads/<swarm
-branch>` from it, which git refuses with exit 128, so every worker of
-a swarm died at the checkout while the unit test and the sprite e2e,
-which both built a range bundle (`base..branch`, which carries the
-branch ref and no `HEAD`), agreed the command was fine.
-`fetchStartBundleCommand` in `packages/sandbox/src/start-bundle.ts`
-lists the bundle's heads and fetches whichever of the two it has;
-both drivers use it, and `start-bundle.test.ts` runs the production
-shape through real git. Do not hardcode either ref again.
-
-A run that failed before its agent started (no provider could make
-its machine, the exec socket dropped, the sandbox was gone) is the
+A run that failed before its agent started (its machine could not be
+made, the exec stream dropped, the sandbox was gone) is the
 sandbox's failure and not the work's, and the infra failure rules
 in `apps/server/src/infra-failures.ts` are the one list of those
 failures. The coordinator reads that list: a leaf or plan node whose
@@ -504,7 +229,7 @@ own machine and cannot make it again, and a swarm out of budget or time
 keeps landing what its workers finished. Archiving
 or deleting it reaps it too, and so does the sweep (at boot and nightly)
 once it has sat untouched for `FAILED_SWARM_MACHINE_GRACE_MS`, a week,
-because a sprite bills its storage for as long as it exists.
+because a machine holds disk for as long as it exists.
 
 A swarm's reap takes its leaves' machines after its own
 (`reapSwarmWorkerSandboxes`), because only a landed leaf gave its
@@ -516,38 +241,15 @@ after its last run, whichever is later. A swarm that just finished
 keeps its own machine for the same window, measured on that machine's
 last use and its planner runs. Stopping, archiving, and releasing the
 branch still take the machines then. Each finished leaf goes through
-the leaf's reap, which on a clone driver pushes
-the leaf's branch first (`saveSwarmTaskBranch`, skipped for a leaf that
-landed, whose work is on the swarm's branch, and for a machine no worker
-or resolver started an agent in) and defers, captured as
-`swarm_branch_unsaved`, when it cannot. It destroys the rows as they
-are after that push, because exporting from a hibernated machine wakes
-it, which bumps its generation and records a new image. The branch
+the leaf's reap. The branch
 release route reaps only the swarm's own machine under its lock
 (`leaves: false`) and queues the rest. A swarm released only because it was published keeps
 the machine of a leaf that is not landed, done or cancelled, since a
-plain retry continues there (`swarmTaskMachineReleasable`). On a host
-driver (Docker, local) the machine is only a container; the leaf's
+plain retry continues there (`swarmTaskMachineReleasable`). The machine is only a container; the leaf's
 checkout is a worktree of the project's repository, and it is removed
 only when `hostCheckoutUnsaved` finds no uncommitted file and a local
 branch reaching its HEAD. Otherwise the checkout stays for a person;
 only "Retry task" (start over) removes it regardless.
-
-A hibernated machine is still the branch. The merge queue and a new
-worker both read branches out of other machines, and either can find
-that machine hibernated (a planner slower than the warm window, a
-landing retried an hour later). They wake it through
-`wakeSwarmSandbox`, which boots it from its snapshot with the network
-its own runs get, records the image it booted from, and puts it back
-on the hibernation schedule; a landing in flight counts as activity,
-so its checks are never stopped under it, and a machine that could
-not be started sends the landing back to the queue rather than
-failing it.
-Exec'ing into the row as if it were running failed as "is not
-running", which the landing read as a moved branch until it ran out of
-attempts. A hibernation job also waits out the warm window from the
-row's `lastUsedAt`, because a job armed again while a run was going can
-fire seconds after that run ends.
 
 A swarm task has one agent at a time, whatever its role. `insertSwarmRun`
 refuses any run naming a task that already has a queued, starting, or
@@ -564,7 +266,7 @@ unbilled, rather than putting a second agent on the branch.
 Retrying a failed leaf has two meanings. "Retry task" (the retry route
 with `fresh: true`) starts it over: the agent stops, the task is marked
 `startingOver`, and a job on `swarm.task-start-over` takes its machine
-down through `discardSwarmTaskWork` (on a host driver it also deletes the
+down through `discardSwarmTaskWork` (which also deletes the
 branch from the checkout) before the coordinator, which skips a task
 so marked, puts a new agent on it cut from the swarm's branch. Done in
 the request, a slow provider timed the request out after the agent was
@@ -587,45 +289,24 @@ row, found the failed one, and queued nothing, so a leaf whose landing
 failed and whose retry the planner then accepted sat "working" with
 nothing to land it and a merge queue retry that refused it.
 
-## An idle card gives its machine back after five days, and its branch goes to GitHub first
+## An idle card gives its container back after five days
 
 A done or cancelled card's machine is reaped as it finishes, but a card
-left on the board kept its sprite or Modal snapshot for as long as it
-stayed there. `reapIdleCardSandboxes` (`orchestrator/idle-card-sandbox.ts`,
-at boot and in the nightly sweep) releases the machine of a card with
-nothing on it for `CARD_SANDBOX_IDLE_MS` (five days): no active run, no
-run queued or ended since, the card unchanged since, and no machine used
-since. On a clone driver the machine is often the only copy of the
-card's branch, because a card pushes only when it publishes, so the
-reap wakes the machine if it hibernated, commits whatever the agent left
-uncommitted (`IDLE_WORK_COMMIT_MESSAGE`, hooks skipped), and pushes the
-branch with the stage notes kept (`pushBranches` with
-`includeStageNotes`) under the same lease a publish holds
-(`featureBranchLease`, recorded by `recordFeaturePush`). A card it cannot
-save keeps its machine, captured as `card_idle_branch_unsaved`. The
+left on the board kept its container for as long as it stayed there.
+`reapIdleCardSandboxes` (`orchestrator/idle-card-sandbox.ts`, at boot
+and in the nightly sweep) releases the machine of a card with nothing on
+it for `CARD_SANDBOX_IDLE_MS` (five days): no active run, no run queued
+or ended since, the card unchanged since, and no machine used since.
+Only the container goes; the worktree stays on disk untouched. The
 destroy happens under the card's row lock, the one `startRunIfIdle`
-takes, after reading the card and its rows again, because the save can
-take minutes and wakes the machine into a new generation. On a host
-driver only the container goes; the worktree stays on disk untouched.
-
-The next run on such a card has no machine, so `cardRestoreBundles` in
-the executor reads the branch Bento pushed (`features.pushed_heads`)
-back from GitHub and hands it to provisioning as the start bundle. A
-hosted machine is seeded with the base branch only and holds no GitHub
-credential, so without that bundle it would cut the branch again from
-the base and the card's work would be on GitHub but not in front of its
-agent. The same restore covers a published card whose machine was lost.
-A later publish replaces the pushed branch with the notes taken out,
-since its lease is the commit this push recorded.
+takes, after reading the card and its rows again.
 
 ## A swarm's machine is reaped only once the swarm is over, and never rebuilt without its work
 
 Swarm 7a33f51d lost three landed tasks this way: a worker failure
 briefly made the swarm "failed", a reap of its machine was queued, the
 swarm was retried, and the reap ran a second after the planner's turn
-ended and destroyed the live sprite. The next planner run found the row
-destroyed, Fly refused the new sprite, `auto` fell back to Modal, and the
-swarm went on from a fresh clone without saying so.
+ended and destroyed the live machine.
 
 So `reapSwarmSandbox` locks the swarm row and destroys only when the
 swarm is gone, done or cancelled (`swarmReleasesMachine`), or, in an
@@ -640,18 +321,9 @@ unbilled, captured as `swarm_branch_lost`, and not restarted by the
 coordinator, because another start would find the same nothing. A
 worker is refused the same way rather than cut from the base branch.
 
-A row that says live is not proof. Before a planner trusts it (once
-there is landed work), before a landing exports from it, and before a
-worker reads the swarm's branch, `wakeSwarmSandbox` asks the provider:
-a Modal box that stopped is booted from its exit snapshot or image, and
-one with no snapshot left (`SandboxImageLost`) has its row marked
-destroyed and throws `SandboxGone`; a sprite whose `exists` says no is
-treated the same, while a lookup that errors is not. Every reader that
-uses a ready machine stamps `lastUsedAt` as it reads, and hibernation's
-`finish` aborts inside the warm window, so a machine is never stopped
-under a reader. A Modal row "busy" with nothing active goes back to
-ready rather than re-arming forever. Every destroy passes the row's
-`imageRef`, or the hibernation image outlives the machine and bills.
+A reader that needs a swarm's machine and finds its row destroyed stops
+with `SandboxGone` (`requireSandbox` in `orchestrator/sandbox-gone.ts`)
+rather than working in a machine that is not there.
 
 ## Every live swarm is reconciled every minute, and nothing waits on an event that will not come
 
@@ -707,33 +379,9 @@ machine is made again on it (`swarmRestoreBundles`), a worker whose
 swarm machine is gone starts from it, and a landing whose worker machine
 is gone lands the worker's pushed branch.
 
-The queue is not the guarantee; the reap is. A push job can lose the
-race with the reap the finishing tick queues beside it, fail every
-retry, or skip a team whose GitHub connection was removed, and any of
-those once left the machine as the only copy when it was destroyed.
-So `reapSwarmSandbox` first pushes the swarm's branch from the machine
-itself (`saveSwarmBranch`) and destroys it only once GitHub holds it; a
-push it cannot make is a `SandboxReapDeferred`, captured as
-`swarm_branch_unsaved`, and the machine stays until one succeeds. That
-is why a hosted swarm (a clone driver) refuses to start without a
-GitHub connection and a GitHub remote on every repository
-(`SWARM_GITHUB_REQUIRED`): its work would have nowhere to go, and its
-machine would bill forever. A host driver's checkout outlives its
-machine and needs neither. The reap checks the remote before it pushes. When the tip already
-contains the machine's commit, including as the parent of the notes
-commit a previous push added, GitHub holds the work and nothing is
-pushed. Pushing another notes commit is a different sha for the same
-work, which is what the lease rejects as `stale info`. A commit the
-remote does not have yet is still pushed, with `--force-with-lease`
-on the tip just listed. That tip can move before the update is sent,
-because `swarm.push` is often in flight as the reap runs (GitHub's
-create says `reference already exists` for the same race). The push
-lists again. The machine's commit now on the branch means the save is
-done. A tip already contained in that commit, and descended from the
-recorded lease when one is recorded, is pushed over. Any other tip is
-left untouched, the way a lease mismatch is, and the machine stays. Every push stamps `branch_pushed_at`, so a
-publish from GitHub's copy after a provider lost the machine says the
-pull request is missing the landings since (`behind`).
+A swarm's checkout is a worktree on this machine and outlives its
+container, so a swarm needs neither a GitHub connection nor a remote.
+Every push stamps `branch_pushed_at`.
 
 Nothing opens a pull request when a swarm finishes. A person chooses on
 the swarm's header, through `POST /api/swarms/:id/publish`: `combined`
@@ -768,96 +416,58 @@ can read it. `fitPullRequestBody` cuts any body to the limit.
 
 ## A card is one conversation: its session follows it, and a held agent is let go, never waited out
 
-Every message on a card used to read as a restarted CLI. Bento already
-kept a live agent's stdin open after a turn, but for ninety seconds,
-on a manual stage only; past that a message was a new run (queue,
-sandbox, boot lines, `--resume`), and a stage change dropped the
-session id, so the next stage's agent knew nothing the last one had
-read. A session card borrowed the first stage's gate and so never
-held at all on a pipeline whose first stage is automatic. Paseo and
-T3 Code, which people compared it to, speak the same protocols and
-differ only in how long they keep the process (an hour, and two
-minutes with a pin).
+Every message on a card once read as a restarted CLI: a new run, a new
+sandbox boot, `--resume`. Four rules keep it one conversation.
 
-Four rules came out of that.
+The session follows the card. A follow-up continues the card's newest
+conversation run (`latestConversationRun` in
+`orchestrator/conversation-run.ts`): same agent, same CLI session,
+when the tool keeps sessions and the machine that holds the session
+file is not destroyed. A different agent starts fresh on purpose,
+except through `/agent-<name>`, below.
 
-The session follows the card. `sessionToCarry` in
-`orchestrator/stage-agent.ts` hands a stage's run the session of the
-card's last conversation run when the agent is the same profile, the
-tool keeps sessions, the executor is the server's, and the machine
-that holds the session file is not destroyed. Both doors use it: the
-stage's own start (`startAssignedStageAgent`) and a follow-up after a
-stage change (`followUpSource`). A different agent starts fresh on
-purpose: a reviewer on its own profile was given the stage to look
-with its own eyes. A resumed session that came from another stage
-gets the stage's prompt before the person's words (`carried` in
-`agentRunPrompt`, from `sessionCameFromElsewhere`), because the
-session knows the card and not the stage.
-
-The hold is as long as the machine is cheap. `liveIdleSeconds` in
-`@bento/core` answers thirty minutes for the local process and Docker
-drivers and ninety seconds for a hosted sandbox, which is awake and
-billed (a run's hours are its start to its end) for as long as it is
-held. `BENTO_LIVE_IDLE_SEC`, when set, is the answer everywhere. A
-session card holds whatever its pipeline says (`session` in
-`shouldHoldLiveSession`).
+The hold is thirty minutes. `liveIdleSeconds` in `@bento/core` answers
+it for both drivers; `BENTO_LIVE_IDLE_SEC`, when set, is the answer
+instead (`shouldHoldLiveSession`).
 
 A held agent is released, not waited for and not stopped. For as long
 as it is held the card has an active run, and one card has one agent,
 so every door that needs the card asks `releaseHeldRuns`
-(`orchestrator/held-run.ts`) first: a stage's agent starting, a run or
-resume started by hand, a rebase, a delete. It publishes a
-`run_control` "release", and the holder closes the session only if it
-is `waiting()`, so the run ends succeeded with its cost, artifacts and
-branch settled and its session kept for the next run. An agent in the
-middle of a turn is "working" and nothing is asked of it. A move into
-a stage with no agent releases too, or the next message would go to
-the stage the card left. A send-back still aborts
-(`stopRunsOutsideStage`): a run that ended as succeeded there would
-queue the evaluation that bounces the card forward again. A new door
-that starts work on a card calls `releaseHeldRuns` before
-`startRunIfIdle`, or it answers "busy" for half an hour.
+(`orchestrator/held-run.ts`) first: a run or resume started by hand, a
+rebase, a delete. It publishes a `run_control` "release", and the
+holder closes the session only if it is `waiting()`, so the run ends
+succeeded with its cost, artifacts and branch settled and its session
+kept for the next run. An agent in the middle of a turn is "working"
+and nothing is asked of it. A new door that starts work on a card
+calls `releaseHeldRuns` before `startRunIfIdle`, or it answers "busy"
+for half an hour.
 
 A resumed follow-up reads as the next message. `continuedRunIds` in
-`@bento/core` marks a stage run that answers a person in the session
-of the run before it, the card routes send it as `continues` on runs
-and conversation blocks, and the consoles draw such a run without its
-header and without its boot steps (`withoutBootSteps`; the steps stay
-in `run_events`, and stay on screen while the run is still coming up,
-because they are then the only sign of life). A stage's own start is
-never marked: that header is the stage changing.
+`@bento/core` marks a run that answers a person in the session of the
+run before it, the card routes send it as `continues` on runs and
+conversation blocks, and the app draws such a run without its header
+and without its boot steps (`withoutBootSteps`; the steps stay in
+`run_events`, and stay on screen while the run is still coming up,
+because they are then the only sign of life).
 
-Not done here: an automatic stage still ends its run when its turn
-ends, because the gate (`run_succeeded`, the judge), the publish and
-the charge all hang off the run's end. Splitting the turn from the run
-for those is its own change.
-
-A swarm's planner follows the same two rules, in its own terms. Every
-wake used to start it cold: a new CLI session, the opening prompt
-again, the tree listed back, and none of what it had read the turn
-before; only the three minute hold kept its thread, and a worker takes
-far longer than that. Now `insertSwarmRun` gives every planner run the
-session of the planner run before it (`plannerSessionToCarry` in
+A swarm's planner follows the same rules, in its own terms.
+`insertSwarmRun` gives every planner run the session of the planner run
+before it (`plannerSessionToCarry` in
 `orchestrator/swarm/planner-session.ts`), whichever door starts it, so
 a wake is the wake message alone in a conversation the planner still
 has. Only the same agent, and only a tool whose session record can be
-read back (`sessionRecovery`: Claude Code and opencode today), because
-the session is a file in the swarm's machine, a machine made again
-from GitHub does not have it, and a swarm has no automatic retry for a
-failed planner the way a card has for a lost session. So the executor
-looks for the file before the CLI is asked to resume it
-(`plannerSessionStillThere`), and a run whose session is gone has it
-cleared and goes in fresh with the opening prompt, as every planner
-run once did. The hold follows the machine too (`plannerHoldSeconds`:
-half an hour on the local drivers, three minutes hosted,
-`BENTO_SWARM_PLANNER_HOLD_SEC` overriding both), still only while a
-leaf is assigned or being worked. And the planner's drawer, which
-already drew its runs as one transcript, leaves the boot steps out of
-every run after the first.
+read back (`sessionRecovery`: Claude Code and opencode today). The
+executor looks for the session file before the CLI is asked to resume
+it (`plannerSessionStillThere`), and a run whose session is gone has it
+cleared and goes in fresh with the opening prompt. The hold is
+`plannerHoldSeconds` (half an hour, `BENTO_SWARM_PLANNER_HOLD_SEC`
+overriding), only while a leaf is assigned or being worked. And the
+planner's drawer, which draws its runs as one transcript, leaves the
+boot steps out of every run after the first.
 
 ## A project's coordinator is a card of its own kind, and its tools are shell commands
 
-Projects mode gives every signed in user long conversations in a project
+Projects mode gives long conversations in a project
 (chats, which the Mac app calls workstreams) with coordinator agents that
 hand work to threads. Nothing about it is a new
 kind of run. Each chat's coordinator is a session card with
@@ -974,7 +584,7 @@ never inside one, so an agent cannot commit them. The coordinator gets
 the block on every message, a thread when its session starts. A copy
 that fails says so in the transcript and the run goes on without the
 files. A link is fetched by the agent itself, so a page behind a sign
-in does not load, and a locked team's allowed hosts apply.
+in does not load.
 
 The project remembers across sessions. `project_coordinators.memory`
 is notes the coordinator writes with `remember`, `read_memory` and
@@ -1013,9 +623,7 @@ total is a floor when a tool printed no cost). `POST
 first method the repository allows and, for a session with no agent
 working that was not cancelled, finishes the card, since Bento does not
 otherwise close a card whose pull request merged. A pull request closed
-unmerged does not hold the finish back. Bento's GitHub credential does
-the merge, so GitHub's own rights do not apply: in multi mode only the
-project's owner or a team owner or admin may ask (`mayMerge`).
+unmerged does not hold the finish back.
 
 A thread opens its own pull request, and the project lists them. Bento
 still does the push (`publishCard` in `orchestrator/publish-card.ts`,
@@ -1050,13 +658,13 @@ request for the same commits. Bento once pushed a card's new commits to
 session's merge released its agent, the run's end pushed, and GitHub,
 with nothing open on the branch, was given a new pull request.
 
-That automatic push is gone. A card's branch reaches GitHub three ways:
-a stage with `createPr` when its run succeeds, a person's Create PR, and
+That automatic push is gone. A card's branch reaches GitHub two ways:
+a person's Create PR, and
 the agent's own `open_pull_request`, which every session's run is given
 (`threadTools`), in a workstream or not, and which the agent runs again
 after each later commit. Do not add a push that nobody asked for.
 
-All three go through `publishFeatureBranches`, which asks GitHub about
+Both go through `publishFeatureBranches`, which asks GitHub about
 the branch's recorded pull request first (`mergedPullRequests`, the
 stored state when GitHub cannot be read) and refuses a merged one in
 words (`mergedPullRequestRefusal`). A new publish path for a card goes
@@ -1102,8 +710,7 @@ person as the asker). A new workstream's first message may open with the
 command too: `chat/start` takes `agentProfileId`, starts the thread on the rest
 of the message after its transaction commits, and only then the coordinator's
 turn on the message as typed, so the coordinator is never told of a thread that
-does not exist; a refused thread removes the new chat and answers 409. An agent of another team is refused
-like an unknown one.
+does not exist; a refused thread removes the new chat and answers 409.
 
 ## A swarm's planner and workers hold a live session, and stdin is what ends a run
 
@@ -1123,9 +730,8 @@ The planner stays open between turns while its swarm is running and a
 leaf is assigned or being worked (`shouldHoldPlannerSession`, re-asked
 after every turn, `plannerHoldSeconds` per wait, and never
 past the run limit less a minute). A held planner keeps the swarm's
-machine awake and billing, which is why the hold is short on a hosted
-machine (three minutes), ends by itself once there is nobody to wait for,
-and why a swarm paused on a question closes its planner. The
+machine awake, which is why the hold ends by itself once there is
+nobody to wait for, and why a swarm paused on a question closes its planner. The
 coordinator's `deliverPlannerWake` hands the folded wake to a held
 planner (`deps.liveInputs`, only while `waiting()`, so a planner mid
 turn is told everything at once when it finishes) and reports it as
@@ -1162,8 +768,7 @@ and back to queued when the run ends without one
 back by the coordinator instead, which reads how the run ended to decide
 whether they wake another planner.
 
-Both are on for every swarm run. Who may run swarms at all is decided
-before any run starts, so the live session is not gated again here.
+Both are on for every swarm run.
 
 ## A live session is a line per message or a protocol, and a reattach never decides again
 
@@ -1284,8 +889,7 @@ stall the agent until the run limit.
 ## A run belongs to one process, by lease, and requests to it travel over the bus
 
 A run's agent stream, abort handle and stdin live in exactly one
-server process. Fly starts a second machine on web traffic, and that
-machine used to reattach on boot to every server run that said
+server process. A second process on the same database used to reattach on boot to every server run that said
 "running", including the ones the first machine was still driving:
 two loops on one agent, two writers on one transcript. And every door
 that reaches into a run (the cancel routes, a message into a live
@@ -1293,8 +897,7 @@ session, the stalled reaper) looked only in its own memory, so a Stop
 that landed on the other machine changed the row and reached no agent.
 
 `orchestrator/run-ownership.ts` is the rule. Each process mints an id
-at boot (`instanceId`): deliberately not the Fly machine id, which
-comes back after a suspend with a dead claim attached. The queue claim
+at boot (`instanceId`). The queue claim
 in `executeRun` writes `agent_runs.owner_id` in the same compare and
 set, and the process renews `owner_heartbeat_at` for every run it
 holds every `RUN_HEARTBEAT_MS`, in one statement, only while it holds
@@ -1334,27 +937,14 @@ publish. The wire carries ids, never message text: the row is the
 message, and the holder claims it through its live session's `pump`.
 The two-server test is `run-ownership.e2e.test.ts`.
 
-Production is two Fly apps on one image (`infra/fly/fly.toml` and
-`infra/fly/fly.worker.toml`):
-the web app with `BENTO_ROLE = "web"`, which registers no run workers
-and never adopts a run (the shared `runner.reap` job can still land on
-it, so its pass announces each orphan it finds as `released` and a
-worker adopts), and the worker app with `BENTO_ROLE = "worker"`, which
-has no HTTP service and so is never suspended. The
-role is explicit on purpose: a slot count of zero once meant "web",
-and a process whose role was inferred from a number could be
-misconfigured into either half without anyone noticing. Read the role
-through `drivesRuns` and the slot count through `runSlots` in
-`env.ts`, never `BENTO_MAX_CONCURRENT_RUNS` directly, because a web
-process has no slots whatever that variable says, and setting it on
-one is refused at boot. `enqueueRun` publishes a
-`queued` control so the worker's pollers wake for a run the web app
-queued. `BENTO_DIRECT_DATABASE_URL` carries the LISTEN connection and
-the migration lock when `DATABASE_URL` is a transaction mode pooler.
-The card conversation route returns each run's last
+Read the slot count through `runSlots` in `env.ts`, never
+`BENTO_MAX_CONCURRENT_RUNS` directly. `enqueueRun` publishes a `queued`
+control so another process's pollers wake for a run this one queued.
+`BENTO_DIRECT_DATABASE_URL` carries the LISTEN connection and the
+migration lock when `DATABASE_URL` is a transaction mode pooler. The
+card conversation route returns each run's last
 `CONVERSATION_EVENTS_PER_RUN` events and the runs route pages the rest
-(`/events/before`); the gate sweep evaluates only cards whose criteria
-can change without an event.
+(`/events/before`).
 
 The swarm coordinator follows the same rule. A tick that finds news
 for a planner held open between turns on another live process (the
@@ -1368,21 +958,18 @@ its news waits for the run to end or be adopted, as before.
 
 ## Starting a run goes through startRunIfIdle, never a bare insert
 
-One card, one agent. Every door that starts a run (the runs route,
-resume, and both auto-start paths in the gate evaluator)
-calls `startRunIfIdle` in `apps/server/src/orchestrator/start-run.ts`,
+One card, one agent. Every door that starts a run (the runs route
+and resume) calls `startRunIfIdle` in `apps/server/src/orchestrator/start-run.ts`,
 which locks the feature row and refuses when a run is already queued,
 starting, or running. A bare `insert(agentRuns)` reopens the bug where
 a double click put two agents on the same branch. Routes answer "busy"
-with 409 and `CARD_BUSY`; the auto-start paths skip quietly, because
-the active run's finish queues the evaluation that looks at the new
-stage.
+with 409 and `CARD_BUSY`.
 
 The run then goes to the queue through `enqueueRun` in
 `apps/server/src/orchestrator/queue.ts`, not a bare
 `boss.send("run.execute")`. The `run.execute` workers poll every
 thirty seconds, because one worker per slot polling every two seconds
-kept the hosted database busy enough to never scale down; `enqueueRun`
+kept the database busy around the clock; `enqueueRun`
 wakes them, so a run queued in-process still starts at once. A bare
 send works, and waits for the next poll.
 
@@ -1457,8 +1044,7 @@ The Docker driver's `attach` required a session key, and the leftover
 agent check (`stopLeftoverAgent`) asks by command alone, so every
 swarm run in a reused Docker machine was refused as "an agent from an
 earlier run is still running". Docker now answers a keyless attach
-from its durable runners that are still alive (`LIVE_DURABLE_FINDER`),
-the way Sprite and Modal find a session by its command. And node
+from its durable runners that are still alive (`LIVE_DURABLE_FINDER`). And node
 messages taken into a run that never reached its agent, failed on its
 sandbox, or hit a limit were lost; `requeueUndeliveredNodeMessages`
 gives them back.
@@ -1487,28 +1073,13 @@ still holds it. A lookup that errors closes nothing. A new driver
 should implement `running` for the same reason. Either way the run
 record opens with `SANDBOX_STOPPED_AGENT_PREFIX`, which is on the
 infra failure list, and is closed as the sandbox's fault: the machine
-failed, not the agent, so the person is not charged and a swarm's coordinator starts the run again the way it does
+failed, not the agent, so the run is not counted as the work's and a swarm's coordinator starts the run again the way it does
 after any sandbox failure.
-
-## Modal stdin closes through the stream, never closeStdin()
-
-Every Modal run in production hung at its first sandbox file write
-(`writeSandboxFiles`, which feeds `node -e` through stdin), so no Modal
-run had ever started an agent. modal 0.10.1's `closeStdin()` sends EOF
-at offset 0, which the server drops once bytes were written, and the
-SDK swallows the error, so `bento-exec stdin` held the FIFO open
-forever. `endStdin` in `packages/sandbox/src/modal-client.ts` closes
-the stdin stream itself, which sends EOF at the offset the writes
-reached, and keeps `closeStdin()` only as the fallback for a stream
-that cannot close. The feeder's exit is also waited on for at most
-`MODAL_STDIN_DRAIN_MS`, because exec's `finally` waits on it, and an
-unbounded wait there is what kept even the command timeout from
-ending the run.
 
 ## A harness's models come from its own CLI, once a day
 
 The catalog trails releases, and a model a CLI already serves could not
-be picked. So, as T3 Code and Paseo do, a local server on the local
+be picked. So, as T3 Code and Paseo do, a server on the local
 process driver asks the CLI (`apps/server/src/agent-models.ts`,
 `GET /api/catalog/models/:cli`), because only there is the CLI it asks
 the one a run gets:
@@ -1518,7 +1089,7 @@ Each answer replaces the catalog's list for the providers the CLI named;
 the ones Bento routes a tool to (OpenRouter, Ollama, Gateway) keep the
 catalog's. Cursor, pool, dsh, Antigravity, Muse and fx have no listing
 we could verify and are the catalog alone, as is every tool under
-Docker (the image's CLI, not the host's) or on a hosted server. A list
+Docker (the image's CLI, not the host's). A list
 is kept a day per process and merged into the catalog as it is served;
 a failed ask keeps the last good list and asks again after ten minutes. A new
 lister must be checked against the real CLI first, as these were.
@@ -1533,12 +1104,11 @@ before a sandbox starts. The pickers do not offer it at all.
 pg-boss has no push, so every idle worker costs a query per poll. The
 default interval is ten seconds (`QUEUE_POLL_SECONDS`) and the run
 workers use thirty. Before that, the server issued about seventeen
-transactions a second on an empty queue, and Neon billed the compute
-as busy around the clock. Give a new queue the faster
+transactions a second on an empty queue. Give a new queue the faster
 `INTERACTIVE_POLL_SECONDS` (two seconds) only when a person is
 waiting on its jobs and one worker covers it. Today that is
-`gate.evaluate`, `slack.inbound`, `slack.notify`, `linear.inbound`,
-`linear.create-issue`, and `linear.outbound`.
+`linear.inbound`, `linear.create-issue`, `linear.outbound`, and the
+swarm coordinator's tick queue.
 
 ## Postgres connections come from createPool, and outlive a suspend
 
@@ -1548,23 +1118,17 @@ string. A bare `new pg.Pool(...)` has none of what that factory adds:
 keepalive, short idle and lifetime limits, a query timeout, and a check
 that retires idle clients after the process was frozen.
 
-The last one is there because a Fly machine on `auto_stop_machines =
-"suspend"` (the development app, and any production machine past the
-warm one) resumes with every pooled socket still established locally
-and long dropped by Neon. The kernel does not know, the idle timer did
-not run, and a query written to that socket hangs until TCP gives up,
-about fifteen minutes, then fails with `read ETIMEDOUT`. pg-boss
-swallows that on worker fetches and reports it from Timekeeper cron,
-which is the shape it took in PostHog. A pool with a warm connection
-at the moment of suspend is the precondition, so the queue pool, which
-polls until the instant the machine sleeps, is the one that hits it.
+The last one is there because a machine that sleeps (a laptop with its
+lid closed, a suspended VM) resumes with every pooled socket still
+established locally and long dropped by the database. The kernel does
+not know, the idle timer did not run, and a query written to that
+socket hangs until TCP gives up, about fifteen minutes, then fails with
+`read ETIMEDOUT`. The queue pool, which polls until the instant the
+machine sleeps, is the one that hits it.
 
-The freeze check reads the wall clock, and Fly can leave that clock at
-the moment of the suspend for seconds after resume, so a poll in that
-window still draws a dead socket. That was the "Query read timeout"
-from `Boss.onSupervise` on the development app; worker fetches hit it
-too, silently, because pg-boss swallows fetch errors. So a query that
-times out retires the pool's other idle clients, and
+The freeze check reads the wall clock, which can lag for seconds after
+a resume, so a poll in that window still draws a dead socket. So a
+query that times out retires the pool's other idle clients, and
 `pgBossDatabase` gives the statements pg-boss runs on a timer (fetch,
 the version row leases, the clock read) a ten second timeout and one
 retry (`pg-boss-poll.ts`). Retry only a statement that is harmless to
@@ -1573,68 +1137,41 @@ run twice.
 A dedicated `pg.Client` (the LISTEN connection in `pg-bus.ts`) is
 outside this and has to handle its own reconnect.
 
-The billing module gets its own pool (`createCloudPool`), not the app
-pool. `canUseSwarms` reads `organization_plans` from inside the
-request's tenant transaction, which already holds one app-pool client.
-A second checkout from that same pool deadlocks it: the web process
-has 16 clients, a burst of swarm and run reads holds them all while
-each waits for another, and ten seconds later the plan query, the
-next request's transaction, and session lookup (`Failed to get
-session`) time out together. The lookup stays on its own pool, as the
-pool role, because the request transaction has already `SET ROLE` to
-`bento_user` and `organization_plans` is not a tenant table of this
-server. Do not point the module back at `ctx.db`.
+## A subscription connection's tokens never enter a sandbox
 
-## Personal subscription connections are never organization credentials
-
-`agent_accounts` and `agent_account_logins` use user RLS (`bento.user_id`),
-not organization RLS or the organization inheritance trigger. Their secrets
-never enter a sandbox. Explicit stage runs pin `personal_account_id` when
-queued, and the model proxy checks that id and `started_by` on every request,
-with current membership and no credential cache. Refresh takes a row lock so
-replicas cannot rotate the same token twice. Reconnect replaces the row id,
-which must not revive old grants. The native-looking tokens Pi receives contain
-only the opaque Bento run token and a placeholder account id, never a vendor
-credential. The proxy unwraps these before normal grant authentication.
+`agent_accounts` and `agent_account_logins` hold a person's Claude,
+ChatGPT or OpenCode Go connection. Their secrets never enter a sandbox.
+A run pins `personal_account_id` when queued, and the model proxy checks
+that id and `started_by` on every request, with no credential cache.
+Refresh takes a row lock so two processes cannot rotate the same token
+twice. Reconnect replaces the row id, which must not revive old grants.
+The native-looking tokens Pi receives contain only the opaque Bento run
+token and a placeholder account id, never a vendor credential. The proxy
+unwraps these before normal grant authentication.
 
 Queueing and execution use `personalEndpointRedirected` for the same
-provider-specific endpoint decision, including process environment overrides
-only in local mode. Automatic lost-session retries preserve `started_by` and
-the original `personal_account_id`, including null; they must never select a
-new connection or silently change to API-key billing.
+provider-specific endpoint decision, including process environment
+overrides. Automatic lost-session retries preserve `started_by` and the
+original `personal_account_id`, including null; they must never select
+a new connection or silently change to API-key billing.
 
-A colleague cannot steer or mutate an active personal run's card. Queue claims
-for live runs filter by the starter; new follow-up runs claim one sender at a
-time. Background work must never borrow a project owner's subscription.
+## Saved keys are pinned to the run that uses them
 
-## API keys are personal by default; sharing is explicit
+A model key saved in Settings is a `user_secrets` row; `secrets` holds
+the GitHub token and keys saved before that table existed. A run pins
+`personal_credential_ids` at queue time, with null entries for absent
+endpoint/key partners so a key never goes to an endpoint saved
+elsewhere. Custom-provider bindings also pin the endpoint. Retries keep
+these bindings. `credentialRows` is shared by execution and the model
+proxy. Deleting and recreating a key must not revive an old grant.
 
-`user_secrets` uses user RLS. `secrets` retains existing shared keys and the
-GitHub integration token. New model keys (including custom-provider keys)
-default to the authenticated user. Only live owners and admins can save or
-remove organization keys. A personal write never converts, overwrites, or
-exposes a teammate's key. The console's sharing toggle selects the scope for
-the next save; it does not migrate existing keys.
+`resolveAgentEnv` reads the saved keys first and the process
+environment when there is none, because the server's one user owns
+both.
 
-Explicit server stage runs pin `personal_credential_ids` at queue time, with
-null entries for absent endpoint/key partners so a personal key cannot go to a
-shared endpoint. Custom-provider bindings also pin the endpoint. Retries keep
-these bindings. Other team work and remote runners keep their existing paths.
-`credentialRows` is shared by execution and the model proxy. Personal grants
-skip credential caching and recheck the starter's current membership; deleting
-and recreating a key must not revive an old grant or fall back to a shared key.
-Personal runs cannot accept another member's steering or queued messages.
+## Provider keys reach a Docker sandbox only as run tokens
 
-`resolveAgentEnv` reads the initiating user's pinned keys before the
-organization's explicitly shared keys.
-Do not fall back to `process.env` in multi mode: an agent can read
-anything its sandbox can, so one prompt injection would exfiltrate the
-operator's key. Local mode uses the process environment because there is
-one trusted user and no tenant boundary.
-
-## Provider keys reach a hosted sandbox only as run tokens
-
-In multi mode (and in local mode on Docker, below) a provider key an
+On Docker a provider key an
 adapter can send through the model proxy never enters the sandbox. `proxyModelCredentials`
 (`orchestrator/model-proxy-env.ts`) replaces each one, under its own
 name, with the run's grant token (the MCP gateway's `bmg_` grant, one
@@ -1642,8 +1179,8 @@ row and one token per run, its `model_credentials` naming the secrets
 the proxy may read), and points the provider's base URL variable at
 `/api/model-proxy/<provider>`. The route (`routes/model-proxy.ts`)
 checks the token, decrypts the run's selected key, and sends the
-request on with that key in place of the token, to the base URL the
-organization saved or the provider's own host. Nothing in the request
+request on with that key in place of the token, to the base URL
+saved for it or the provider's own host. Nothing in the request
 names the host. Why: resolveAgentEnv used to put the decrypted keys in
 the sandbox, and an agent can read anything its sandbox can, so one
 prompt injection walked off with keys that outlive every run. A token
@@ -1661,19 +1198,12 @@ opens each turn with a WebSocket upgrade and falls back to HTTP only on
 a 426, which is why the route answers upgrades that way.
 
 One provider table, `MODEL_PROVIDERS` in `packages/core`
-(`model-providers.ts`), serves the proxy, the Modal allowlist and the
-adapters: opencode and pi keep only their own CLI's provider ids,
-keyed by the shared entry, whose base URL variable they read. On a
-locked Modal run the sandbox reaches the proxy, like the MCP gateway,
-at Bento's own host, which is always on the allowlist, so a proxied
-key's provider host leaves the list; a site the team allowed itself
-stays, even when it is that host. Each entry lists the inference
+(`model-providers.ts`), serves the proxy and the adapters: opencode and pi keep only their own CLI's provider ids,
+keyed by the shared entry, whose base URL variable they read. Each entry lists the inference
 endpoints the proxy will call with the key (`endpoints`: completions,
 token counting, model listings), matched on the path the CLI sent after
 `/api/model-proxy/<provider>`; anything else (files, fine tuning,
-admin) is the same 404 as every refusal, and is reported to error
-tracking as `model_proxy_endpoint` with the provider, method and path,
-so a CLI that starts calling a new endpoint shows up there. A new path
+admin) is the same 404 as every refusal. A new path
 a CLI needs goes into that list, after the real CLI was seen sending
 it.
 
@@ -1697,149 +1227,61 @@ a rotated key takes effect at once.
 MCP joins the proxy's grant (`prepareRunMcp` takes the token) rather
 than minting a second one, because a second mint replaces the token the
 sandbox's environment holds; a reattach extends the grant for either
-use. A saved base URL is a tenant-chosen address, so the proxy fetches
-it through `safeFetch` like an MCP server, and `planModelProxy` checks
-it against the same rule before the grant is minted: a key whose saved
-base URL is plain http or private is not proxied at all, reaches the
-sandbox with that base URL as before the proxy, and the transcript
-says why in one sentence.
+use.
 
-Local mode proxies too, unless `BENTO_MODEL_PROXY` is "false" (the
-Mac launcher's "Model proxy" box). Read
-it only through `modelProxyEnabled` in `env.ts`, which answers true in
-multi mode whatever the variable says; `loadEnv` refuses "false" there
-at boot rather than ignoring it, because a setting that silently does
-not take effect is how a deployment ends up misconfigured. Three local
+The proxy is on unless `BENTO_MODEL_PROXY` is "false" (the
+launcher's "Model proxy" box). Read
+it only through `modelProxyEnabled` in `env.ts`. Three
 rules, all in `planModelProxy` and `proxyModelCredentials`:
 
 - The local process driver is never proxied: its agent is the user, on
   the host, and reads the environment and files the key came from.
-- A local run asks its sandbox to reach the proxy's readiness route
+- A run asks its sandbox to reach the proxy's readiness route
   (`GET /api/model-proxy`, `probeModelProxy`: one curl or wget, three
   seconds) before any key is swapped, once per run, and keeps its raw
   keys with one transcript sentence (`MODEL_PROXY_UNREACHABLE_NOTE`)
   when it cannot. A local server binds 127.0.0.1, which Docker Desktop
   and OrbStack forward `host.docker.internal` to and Linux Docker does
   not, and the proxy must never be what leaves a local run without its
-  model. Do not widen the bind address to make the probe pass. Multi
-  mode is not probed and never falls back.
+  model. Do not widen the bind address to make the probe pass.
 - A saved base URL that names this machine (`namesThisMachine`:
   loopback, `host.docker.internal`) is not proxied, because it is a
   different machine inside the sandbox than it is to the server. Any
-  other local base URL, plain http and private included, is proxied:
-  `safeFetch`'s refusals protect tenants, and in local mode it allows
-  them already.
+  other base URL, plain http and private included, is proxied.
 
-The proxy reads a key from the process environment in exactly one
-case: the server is in local mode and the grant has no organization
-(`localEnvironmentFor` in `routes/model-proxy.ts`), with resolveAgentEnv's
-precedence (a stored secret with no organization wins, the environment
-stands in when there is none or it cannot be decrypted). A multi mode
-server never reads `process.env` for any grant, with or without an
-organization: those are the operator's keys, and "Agent credentials
-belong to the organization" holds for the proxy as for the sandbox. A
-grant with no organization reads only rows with no organization, and an
-organization's grant only its own.
+The proxy reads a key the way `resolveAgentEnv` does
+(`localEnvironmentFor` in `routes/model-proxy.ts`): a stored secret
+wins, and the process environment stands in when there is none or it
+cannot be decrypted.
 
-Billing follows whose failure it was. When the proxy itself fails (a
+Fault follows whose failure it was. When the proxy itself fails (a
 lookup, a decryption, an exception in its own code) it stamps
 `mcp_run_grants.proxy_failed_at`, and `finishRun` reads that stamp to
 close a failed run as Bento's fault, never the agent's error text. The
 next request the provider answers (any status) clears the stamp, so one
-early failure the agent retried past does not waive the bill for a
+early failure the agent retried past is not blamed on Bento for a
 failure of its own. A provider the proxy cannot reach, or that does not
 answer in time, is the provider's failure: a retryable 502
-(`x-should-retry`), no stamp, and billed like any provider outage.
+(`x-should-retry`), no stamp, and counted like any provider outage.
 Login tokens, Cursor, custom providers and Ollama keep their own paths.
 
 ## Only large features go behind beta features
 
 A large feature, one on the scale of Bento Swarm, goes behind beta
-features while it is unfinished.
-Everything else ships to every signed-in user: a new capability for an
-existing agent, a new control on an existing screen, an endpoint that
-serves one. Do not gate a change because it is new. When it is unclear
-whether a feature is large enough, ask rather than gate it by default.
+features while it is unfinished. Everything else ships to everyone: a
+new capability for an existing agent, a new control on an existing
+screen, an endpoint that serves one. Do not gate a change because it is
+new. When it is unclear whether a feature is large enough, ask rather
+than gate it by default.
 
-What turns beta on depends on the mode, and nothing else turns it on;
-no PostHog flag turns on beta. `hasBetaFeatures` in `feature-flags.ts` is the
-one place that decides:
-
-- Local Bento reads its startup flag, `BENTO_BETA_FEATURES`, which the
-  desktop app sets from the launcher's "Try beta and experimental
-  features" box. Nothing in the database counts, so it changes only by
-  restarting local Bento, which the launcher does when Start is pressed
-  with the box changed while it runs.
-- A hosted server needs two things: the team allows it
-  (`identity.organization.beta_features_allowed`, an owner or admin's
-  setting in Settings, Team) and the person turned it on
-  (`identity.user.beta_features`, Settings, Account). Both are off
-  until someone turns them on. The team asked about is the one the
-  work belongs to: the open team for a page, the project's team for a
-  run, the connection's team for an MCP call. Work in no team is never
-  beta.
-
-When a feature is gated:
-
-- Server: `hasBetaFeatures(ctx, userId, organizationId)`. A beta
-  endpoint that someone without beta must not learn about answers 404
-  via `getBetaTester` (which asks about the open team), the same
-  convention as the access helpers.
-- Console: wrap the UI in `<BetaOnly>` from `apps/web/src/beta.tsx`.
-  `useBetaTesters()` is the boolean for lighter checks.
-- Orchestrator: a run has no session, and not always a person. The
-  console and the API start one as somebody; the gate evaluator and the
-  schedules start one as nobody. `isBetaRun` asks about the acting
-  member when there is one and the project's owner when there is not,
-  in the project's team, so a team's auto-started stages behave like
-  the runs it starts by hand. A capability given to an agent belongs behind the same switch
-  as the console that shows what the agent did with it, until both are
-  ready. The card tools on the MCP gateway (`create_card`,
-  `set_pull_request`, `add_pull_request_comment`) are rolled out to
-  every run; only the board's group view of split cards is still
-  beta. The sandbox provider is not a product setting at all: every
-  project is on `auto`, beta or not, and nothing in the console or the
-  API changes it.
-
-Do not mint a flag for "show this to testers". This switch is that.
-The one exception is hosted Swarms, below: a flag that decides who
-runs on Bento's sandboxes, which is about cost, not about testing.
-
-## Swarms are shown to everyone, and hosted Bento waitlists them
-
-The Swarms tab is shown to everyone, and beta features never decide
-who runs swarms. Local Bento always opens it, because its swarms run in
-the person's own Docker. On a hosted server two things come first, in
-this order: the team's plan has to include swarms (Pro and above, from
-the billing module; 402 `PLAN_LIMIT`, and the tab says to subscribe),
-and then the person's email has to be on the `hosted-swarms` PostHog
-flag (403 `SWARM_WAITLIST`, and the tab offers the waitlist). The
-console gates the page on both. The server asks the plan on every swarm
-route (`requireSwarms`) but the flag only on the routes that start
-agents (`requireSwarmCompute`: create, start, reopen, a message, a
-retry, a split, a reassign, done, a planner retry, and any change to
-a swarm's budget, limits, agents or settings, since a raised ceiling
-resumes a paused swarm), because those are
-what spend sandbox time; reading, stopping, archiving and deleting
-never wait on PostHog, and a person taken off the flag can still stop
-what they started. `swarmAccessFor` in `apps/server/src/swarm-access.ts`
-is the one rule; a server with no PostHog key is somebody's own install
-and is open. PostHog gets three seconds, and a flag it could not answer
-is "unavailable" (503 `SWARM_ACCESS_UNAVAILABLE`, and the tab offers
-Try again), never allowed and never the waitlist; the console reads a
-failed `/api/flags` the same way. The answer is cached per person for a
-minute (ten seconds when it failed), and `warmSwarmAccess` asks before
-the tenant transaction opens for every write under `/api/swarms` and
-keeps it on the request, so the round trip never holds a pooled
-connection.
-
-Join waitlist mails `waitlist@usebento.ai` (`POST /api/swarm-waitlist`)
-with the person's email and GitHub username, once per person, claimed
-in `user.swarm_waitlist_requested_at` before the mail goes. The landing
-page links to the console with `?waitlist=swarms`: it is kept in local
-storage, and sign in carries it in the callback address too, so a
-verification link opened in another browser still brings it, and the
-board joins once it knows the person is waitlisted.
+Beta is the startup flag `BENTO_BETA_FEATURES`, which the desktop app
+sets from the launcher's "Try beta and experimental features" box.
+Nothing in the database counts, so it changes only by restarting
+Bento, which the launcher does when Start is pressed with the box
+changed while it runs. `hasBetaFeatures(ctx)` in `feature-flags.ts` is
+the one place that decides. A beta endpoint answers 404 through
+`getBetaTester` when beta is off, the same convention as the access
+helpers.
 
 ## Every desktop window has its own desk, and a handler enters its window first
 
@@ -1888,10 +1330,6 @@ app when the person asks, and never through the server, so no agent can ask.
 Type checks and green tests have repeatedly agreed with each other while
 the feature did not work:
 
-- RLS passed every structural check while isolating nothing, because the
-  connecting role was a superuser.
-- The device flow's endpoints take JSON, not the form encoding RFC 8628
-  specifies.
 - `window.fetch` stored unbound threw on every browser request.
 - Local mode would not boot, because a derived key came out below the
   minimum length and no test exercised startup.
@@ -1900,16 +1338,8 @@ the feature did not work:
   that agent died at spawn. Every test agreed, because they all ran
   against stubs, and a stub is never unreachable.
 
-The sandbox toolchain now has a test that provisions a real Fly Sprite
-and installs the real CLIs: `packages/sandbox/src/sprite.e2e.test.ts`,
-run by `.github/workflows/sandbox-e2e.yml` on any change to
-`agent-toolchain.ts` or the driver. It is deliberately outside `pnpm test`, because it
-costs a machine and several minutes. Bumping `TOOLCHAIN_VERSION` makes
-every warm sprite reinstall at once, which is when an installer is most
-likely to be throttled, so wait for that workflow before merging a bump.
-
-For anything user-facing, run it: drive the web app in a browser, run
-the TUI against a live server, read the rows back out of Postgres.
+For anything user-facing, run it: run
+the desktop app against a live server, read the rows back out of Postgres.
 
 ## Copy
 
@@ -1930,8 +1360,8 @@ comments that no longer meet this bar.
 
 ## Cursor Cloud specific instructions
 
-The development workflow is the "from source, with hot reload" path in
-[docs/web-app.md](./docs/web-app.md). The update script runs `pnpm
+The development workflow is in
+[docs/development.md](./docs/development.md). The update script runs `pnpm
 install` on startup, so only the notes below are non-obvious.
 
 Postgres is installed on the VM (a Postgres 16 cluster listening on port
@@ -1948,11 +1378,7 @@ The role is `postgres`/`postgres` and the database is `app`. Schema
 migrations are already applied to that database; run `pnpm db:migrate`
 after pulling new migration files.
 
-Run the app with `pnpm dev` (turbo). The API serves on 4400, the web
-console on 4401 (open 4401), and the TUI in a third pane. The TUI pane
-fails with a Docker error because its embedded mode runs Postgres and
-sandboxes in Docker, which is not installed here. That failure is
-expected and does not affect the server or the console.
+Run the server with `pnpm dev` (turbo). The API serves on 4400.
 
 Docker is not installed, so `BENTO_SANDBOX_DRIVER` stays at its `docker`
 default and starting an agent run cannot complete (a run needs a sandbox
@@ -1962,11 +1388,8 @@ to it, so exporting `BENTO_SANDBOX_DRIVER` before `pnpm dev` has no
 effect. Everything that does not spawn an agent (projects, cards, stages,
 the board, SSE updates) works without Docker or credentials.
 
-Creating a project through the console in local mode requires a
-repository path that points at a git checkout on disk. The dialog's
-Create button stays disabled until both the name and a path are filled,
-which is by design, not a hang. Use an on-disk repo path such as
-`/workspace`.
+Creating a project requires a repository path that points at a git
+checkout on disk, such as `/workspace`.
 
 Tests need `DATABASE_URL` because turbo passes only that variable through
 to the `test` task:

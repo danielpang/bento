@@ -1367,54 +1367,8 @@ test("a swarm is created with its run settings, and they can be changed after", 
 });
 
 test("a swarm's workers go where the driver can put them", () => {
-  // Clone covers Sprite and Modal: neither has a host filesystem, so a
-  // local deployment still isolates workers inside sandboxes.
-  assert.equal(defaultWorkerIsolation("local", "host"), "worktree");
-  assert.equal(defaultWorkerIsolation("local", "clone"), "sandbox", "a clone sandbox holds its own checkout, so worktrees would be refused");
-  assert.equal(defaultWorkerIsolation("multi", "host"), "sandbox");
-  assert.equal(defaultWorkerIsolation("multi", "clone"), "sandbox");
-});
-
-/** The plan is asked before the swarm row is written. */
-test("a team over its plan is told before a swarm is written, not after", async () => {
-  await ctx.pool.query(
-    `insert into identity.organization (id,name,slug) values ('org-a','A','org-a') on conflict do nothing`,
-  );
-  const [team] = await db
-    .insert(projects)
-    .values({ ownerId: ctx.userId!, organizationId: "org-a", name: "Team", defaultBranch: "main" })
-    .returning();
-  await db.insert(repositories).values({
-    projectId: team!.id,
-    name: "app",
-    localPath: repoDir,
-    defaultBranch: "main",
-    position: 0,
-  });
-  const asked: string[] = [];
-  ctx.entitlements = {
-    canAddMember: async () => null,
-    canActivateFeature: async () => null,
-    canStartRun: async (organizationId: string) => {
-      asked.push(organizationId);
-      return { reason: "This team has used its agent hours for the month." };
-    },
-  } as unknown as Entitlements;
-  try {
-    const res = await post("/api/swarms", { projectId: team!.id, title: "Over the line", goal: "go" });
-    assert.equal(res.status, 402);
-    const body = (await res.json()) as { error: string; code: string };
-    assert.equal(body.code, "PLAN_LIMIT");
-    assert.match(body.error, /agent hours/);
-    assert.deepEqual(asked, ["org-a"], "the organization is the project's");
-
-    const rows = await db.select().from(swarms).where(eq(swarms.projectId, team!.id));
-    assert.deepEqual(rows, [], "and nothing was persisted for a swarm that was refused");
-    assert.deepEqual(await db.select().from(agentRuns), [], "no planner either");
-  } finally {
-    delete ctx.entitlements;
-    await db.delete(projects).where(eq(projects.id, team!.id));
-  }
+  assert.equal(defaultWorkerIsolation("host"), "worktree");
+  assert.equal(defaultWorkerIsolation("clone"), "sandbox", "a clone sandbox holds its own checkout, so worktrees would be refused");
 });
 
 test("stopping a swarm hands its own machine to the reaper", async () => {

@@ -1,6 +1,6 @@
 /**
  * A plan file's type, from its name or declared type: one table for the
- * console, the TUI and the server. An SVG is text here: a browser must never
+ * console, the CLI and the server. An SVG is text here: a browser must never
  * draw it inline.
  */
 

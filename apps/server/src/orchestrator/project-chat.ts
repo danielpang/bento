@@ -19,7 +19,7 @@ import type { AppContext } from "../context.js";
 import { missingAgentTool, missingToolMessage } from "../tool-availability.js";
 import { stashRunInputs, type MessageAttachment } from "../message-attachments.js";
 import { keepsSession } from "./agent-switch.js";
-import { defaultFeatureBranch } from "./gate-evaluator.js";
+import { defaultFeatureBranch } from "./feature-lifecycle.js";
 import { enqueueRun } from "./queue.js";
 import { deliverQueuedMessage } from "./run-executor.js";
 import { nudgeRun } from "./run-ownership.js";
@@ -361,10 +361,8 @@ export async function startThread(
           executor,
           startedBy,
         },
-        ctx.entitlements,
         ctx.analytics,
         (task) => afterCommit.push(task),
-        ctx.env.BENTO_MODE,
       );
       if (run === "busy" || run === "gone") throw new ThreadRefused("the thread could not be started; try once more");
       if ("outOfCompute" in run) throw new ThreadRefused(run.outOfCompute);
