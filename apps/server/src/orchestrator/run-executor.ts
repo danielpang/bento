@@ -109,8 +109,9 @@ import { isSessionCard } from "./session-card.js";
 import { COORDINATOR_CARRY_CHARS, COORDINATOR_SUMMARY_AT, DEFAULT_MAX_THREADS, coordinatorFollowUp, coordinatorOf, coordinatorSessionFill, sessionOf, coordinatorSessionStarted, summaryOwed, threadProfileId, isCoordinatorCard, listThreads, tellAllCoordinators, tellCoordinator, threadChanged } from "./project-chat.js";
 import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
+import { viewsForRun, type ViewsForRun } from "../views/teach.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, threadTools } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, CHECK_VIEW_COMMAND, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, threadTools } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -127,7 +128,7 @@ import { applyRunCharge, chargeForRun } from "./swarm/ledger.js";
 import { accountForRun, personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
 import { proxyPersonalAccount } from "../agent-accounts/run.js";
 import { resolveAgentEnv } from "./agent-env.js";
-import { runSlots } from "../env.js";
+import { runSlots, viewsEnabled } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
@@ -1812,9 +1813,13 @@ async function buildRunCommand(
   const coordinator = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
   // A reattach has no say here: its process already holds the commands.
   const projectTools = input.projectTools ?? resolveGatewayBase(ctx, driver) !== null;
+  // A conversation a person reads in the app. A swarm's agents report to a planner instead.
+  const holdsCommands = coordinator ? projectTools : input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature);
+  const views =
+    subject.kind === "pipeline" && viewsEnabled(ctx.env) ? await viewsForRun(driver, handle, holdsCommands ? CHECK_VIEW_COMMAND : null) : null;
   const rolePrompt = coordinator
-    ? await coordinatorPrompt(ctx, subject, mounted, projectTools, Boolean(run.prompt) && !run.cliSessionId)
-    : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources, input.projectTools === true);
+    ? await coordinatorPrompt(ctx, subject, mounted, projectTools, Boolean(run.prompt) && !run.cliSessionId, views)
+    : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources, input.projectTools === true, views);
   const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
   // Judge and rebase prompts ignore a compacted history.
   const compacted =
@@ -2026,6 +2031,7 @@ async function coordinatorPrompt(
   toolsReachable: boolean,
   /** A session that follows another one in this chat. */
   replaces: boolean,
+  views: ViewsForRun | null,
 ): Promise<string> {
   const coordinator = await coordinatorOf(ctx.db, subject.project.id);
   const session = await sessionOf(ctx.db, subject.feature.id);
@@ -2041,6 +2047,7 @@ async function coordinatorPrompt(
     summary: replaces && session && !summaryOwed(session) ? session.summary : null,
     maxThreads: coordinator?.maxThreads ?? DEFAULT_MAX_THREADS,
     toolsReachable,
+    views,
   });
 }
 
@@ -2113,6 +2120,7 @@ async function buildSubjectPrompt(
   planSources: PlanSource[] = [],
   /** The run holds the project's commands, which for a session is the one that opens its pull request. */
   projectTools = false,
+  views: ViewsForRun | null = null,
 ): Promise<string> {
   const pullRequest =
     subject.kind === "pipeline"
@@ -2126,6 +2134,7 @@ async function buildSubjectPrompt(
       cardTools,
       projectTools ? threadTools(pullRequest.file, Boolean(subject.feature.projectSessionId)) : null,
       pullRequest,
+      views,
     );
   }
   if (subject.kind === "pipeline") {
@@ -2143,6 +2152,7 @@ async function buildSubjectPrompt(
       `${handle.workdir}/${WORKSPACE_ARTIFACT_DIR}`,
       cardTools,
       pullRequest,
+      views,
     );
   }
   const agent = { name: subject.profile.name, skill: subject.profile.skill };

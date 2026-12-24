@@ -1421,3 +1421,18 @@ block starts, so a tab picked while a message streams stays picked when
 it finishes. A new part that keeps state takes its place from `draw`,
 never from a key of its own. Markdown artifacts and thread reports do
 not draw views yet.
+
+Agents learn views from the server, and the app's reader is the only
+judge of one. A run on a card gets one paragraph (`replyShapeLine` in
+`apps/server/src/views/teach.ts`) and the reference, `docs/views.md`,
+written beside its checkouts in `.bento-views`. A run that holds the
+project's commands also gets `check_view`, which answers from
+`bento-view` itself, built to WebAssembly: a second reader in
+TypeScript would drift from the one that draws. So after changing
+`docs/views.md` or `crates/bento-view`, run
+`apps/desktop/scripts/views-for-server.sh` and commit what it writes;
+the reference lists only tags the app draws as parts of their own, and
+tests on both sides hold it to the reader. `BENTO_VIEWS=false` drops
+the paragraph, which is the whole switch (`viewsEnabled`). The app
+counts how each finished view turned out (`view_shown`), and
+`docs/views-eval.md` is how to measure an agent against the 90% bar.

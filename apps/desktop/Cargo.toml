@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/bento-app", "crates/bento-client", "crates/bento-view"]
+members = ["crates/bento-app", "crates/bento-client", "crates/bento-view", "crates/bento-view-wasm"]
 
 [workspace.package]
 edition = "2024"

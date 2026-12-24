@@ -18,6 +18,7 @@ export interface SidecarConfig {
   sandboxDockerfileDir?: string;
   betaFeatures?: boolean;
   modelProxy?: boolean;
+  views?: boolean;
 }
 
 /**
@@ -46,6 +47,7 @@ export function readConfig(env: NodeJS.ProcessEnv, bundleDir: string): SidecarCo
     sandboxDockerfileDir: env.BENTO_SANDBOX_DOCKERFILE_DIR || besideBundle("sandbox"),
     betaFeatures: flag(env, "BENTO_BETA_FEATURES"),
     modelProxy: flag(env, "BENTO_MODEL_PROXY"),
+    views: flag(env, "BENTO_VIEWS"),
   };
   return {
     dataDir: path.resolve(expandHome(env.BENTO_DATA_DIR || path.join(os.homedir(), ".bento-native"))),

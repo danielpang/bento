@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { checkView } from "../views/check.js";
 import { Hono, type Context } from "hono";
 import { threadTodoItems } from "@bento/core";
 import { agentRuns, features, projectCoordinators, projectSessions, runEvents } from "@bento/db";
@@ -140,6 +141,8 @@ export function projectToolRoutes(ctx: AppContext) {
     const { coordinator, run, session } = who;
     const tool = c.req.param("tool");
 
+    if (tool === "check_view") return say(checkView(typeof form.view === "string" ? form.view : ""));
+
     if (tool === "update_todos") {
       if (session || !who.feature.projectSessionId) return notFound(c);
       const raw = arg("items");
@@ -156,7 +159,7 @@ export function projectToolRoutes(ctx: AppContext) {
     if (!session) {
       if (tool === "tell_coordinator" && who.feature.projectSessionId) return say(await threadUpdate(ctx, who.feature, arg("text"), run.startedBy));
       if (tool !== "open_pull_request") {
-        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, tell_coordinator and update_todos." : "Unknown command. The command is open_pull_request.");
+        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, tell_coordinator, update_todos and check_view." : "Unknown command. The commands are open_pull_request and check_view.");
       }
       const description = arg("description");
       if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
@@ -320,7 +323,7 @@ export function projectToolRoutes(ctx: AppContext) {
       }
       default:
         return say(
-          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, open_pull_request, list_pull_requests, remember, read_memory, write_memory and write_summary.",
+          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, open_pull_request, list_pull_requests, remember, read_memory, write_memory, write_summary and check_view.",
         );
     }
   });
