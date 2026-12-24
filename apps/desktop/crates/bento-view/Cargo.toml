@@ -1,0 +1,8 @@
+[package]
+name = "bento-view"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+# No dependencies: this crate reads text an agent wrote, and is built for the server too.
+[dependencies]

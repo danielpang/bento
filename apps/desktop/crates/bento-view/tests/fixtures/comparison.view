@@ -1,0 +1,49 @@
+<Columns>
+  <Stat label="Runs this week" value="1,696" hint="up 12%" tone="success"/>
+  <Stat label="Failed on the sandbox" value={41}/>
+  <Stat label="Median boot" value="3.4 s"/>
+</Columns>
+
+<Tabs>
+  <Tab label="By driver">
+    <Chart kind="bar" title="Runs by driver" unit="runs">
+      | Driver | Runs |
+      |:--|--:|
+      | docker | 1204 |
+      | local-process | 492 |
+    </Chart>
+  </Tab>
+  <Tab label="Every failure">
+    <Table sortable filter>
+      | Run | Fault | Why |
+      |---|---|---|
+      | `a41f` | sandbox | exit 127 before the first event |
+      | `c09b` | bento | restart under the run |
+    </Table>
+  </Tab>
+</Tabs>
+
+<Compare>
+  <Option title="Keep Docker as the default" recommended>
+    - Agents cannot read the host's keys
+    - Slower first boot
+  </Option>
+  <Option title="Default to the local process">
+    - Starts at once
+    - The agent is the user on the host
+  </Option>
+</Compare>
+
+<Details summary="Where these numbers come from">
+  <Keys>
+    <Key label="Table">`agent_runs`</Key>
+    <Key label="Column">`billable`</Key>
+  </Keys>
+
+  <Tree>
+    apps/server/src
+      orchestrator
+        run-fault.ts
+      infra-failures.ts
+  </Tree>
+</Details>
