@@ -161,7 +161,10 @@ setup (OpenPGP, a key held only by an agent, a passphrase, a confined
 network) leaves signing off (`gitSigning`). Bento's own
 git runs outside the sandbox in checkouts agents wrote, where a nested
 repository's config can name a program: read uncommitted work through
-`uncommittedChanges` in `worktree.ts`, never a bare `git status`. Most
+`uncommittedChanges` in `worktree.ts`, never a bare `git status`. An agent can still
+push with the person's own GitHub login when git reaches it (the macOS
+Keychain helper), which is the person's choice: do not close that without
+asking. Most
 package caches are still shared with the person's own tools, so the
 sandbox contains an agent and is not yet proof against a hostile one.
 
