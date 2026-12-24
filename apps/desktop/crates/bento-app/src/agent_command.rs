@@ -200,6 +200,8 @@ fn choices(profiles: &[AgentProfile], skills: &[SkillSummary], text: &str) -> Ve
     let mut out: Vec<Choice> = typing(text).map(|q| matches(profiles, q)).unwrap_or_default().into_iter().map(|p| Choice::Agent(p.name.clone())).collect();
     // A skill only a person may start is left to the tool's own command.
     out.extend(skills.iter().filter(|x| !x.manual_only && x.name.to_lowercase().starts_with(&typed)).map(|x| Choice::Skill(x.name.clone())));
+    // Said by name, so two skills that share one are one choice. The list is sorted.
+    out.dedup();
     if typed.is_empty() {
         out.insert(0, Choice::NewSkill);
     } else if ["new-skill", "skill", "create-skill"].iter().any(|w| w.starts_with(&typed)) {
@@ -469,7 +471,7 @@ mod tests {
 
     #[test]
     fn the_menu_offers_skills_beside_agents_and_leaves_other_commands_alone() {
-        let skills: Vec<SkillSummary> = serde_json::from_value(serde_json::json!([{"name": "release-notes"}, {"name": "by-hand", "manualOnly": true}])).unwrap();
+        let skills: Vec<SkillSummary> = serde_json::from_value(serde_json::json!([{"name": "release-notes"}, {"name": "release-notes"}, {"name": "by-hand", "manualOnly": true}])).unwrap();
         let of = |text| choices(&agents(), &skills, text);
         assert_eq!(of("/").first(), Some(&Choice::NewSkill));
         assert_eq!(of("/").len(), 5);

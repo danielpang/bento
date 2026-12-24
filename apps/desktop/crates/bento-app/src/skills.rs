@@ -2,7 +2,7 @@
 //! One dialog writes them, opened from Settings, Skills or from `/` in a
 //! composer, over whatever page is showing.
 
-use bento_client::{NewSkill, Skill, SkillEdit, SkillList, SkillSummary};
+use bento_client::{NewSkill, Skill, SkillEdit, SkillList, SkillRef, SkillSummary};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Field as FormField, Kit, TextArea, TextInput};
 
@@ -87,9 +87,9 @@ pub fn open_from(s: &mut State, field: Field) {
     s.skill = Some(blank(Some(Asked { field, typed })));
 }
 
-pub fn open_edit(s: &mut State, name: &str) {
-    let name = name.to_owned();
-    s.conn.spawn(move |c| data::Msg::Skill(Msg::Opened(c.skill(&name).map_err(data::err))));
+pub fn open_edit(s: &mut State, at: &SkillRef) {
+    let at = at.clone();
+    s.conn.spawn(move |c| data::Msg::Skill(Msg::Opened(c.skill(&at).map_err(data::err))));
 }
 
 fn editor(s: &mut State) -> &mut Editor {
@@ -125,11 +125,11 @@ fn submit(s: &mut State) {
     e.busy = true;
     e.error = None;
     let (description, instructions) = (e.description.text.trim().to_owned(), e.instructions.text.trim().to_owned());
-    let edited = e.editing.as_ref().map(|x| (x.name.clone(), x.version.clone()));
+    let edited = e.editing.as_ref().map(|x| (x.at(), x.version.clone()));
     let name = folder(&e.name.text);
     let sent = s.conn.spawn(move |c| {
         let result = match edited {
-            Some((name, version)) => c.update_skill(&name, &SkillEdit { description, instructions, version }),
+            Some((at, version)) => c.update_skill(&at, &SkillEdit { description, instructions, version }),
             None => c.create_skill(&NewSkill { name, description, instructions }),
         };
         data::Msg::Skill(Msg::Saved(result.map_err(data::err)))
@@ -274,10 +274,10 @@ pub mod scenes {
     pub fn some(s: &mut State) {
         s.settings.skills = Load::Ready(SkillList {
             skills: serde_json::from_value(serde_json::json!([
-                {"name": "database-migration", "description": "Use when a change adds or alters a table. Writes the migration and checks it against a copy of the data.", "shared": true},
-                {"name": "incident-review", "description": "Use after an outage to write the timeline, the cause and the follow ups.", "shared": true},
-                {"name": "release-notes", "description": "Use when I ask for release notes or a changelog.", "shared": true},
-                {"name": "stacked-prs", "description": "Use when a plan has several milestones: one pull request each, stacked.", "shared": false},
+                {"name": "database-migration", "description": "Use when a change adds or alters a table. Writes the migration and checks it against a copy of the data.", "shared": true, "claude": true},
+                {"name": "incident-review", "description": "Use after an outage to write the timeline, the cause and the follow ups.", "shared": true, "claude": true},
+                {"name": "release-notes", "description": "Use when I ask for release notes or a changelog.", "shared": true, "claude": true},
+                {"name": "stacked-prs", "description": "Use when a plan has several milestones: one pull request each, stacked.", "shared": false, "claude": true},
             ]))
             .expect("fixture shape"),
             reach_agents: true,
@@ -338,6 +338,16 @@ pub mod scenes {
             }
         }),
         ("settings/skills", page),
+        ("settings/skills-same-name", |s| {
+            page(s);
+            if let Load::Ready(l) = &mut s.settings.skills {
+                l.skills[2].claude = false;
+                let mut other = l.skills[2].clone();
+                (other.shared, other.claude) = (false, true);
+                other.description = "Use after a release to post the notes to the team.".into();
+                l.skills.insert(3, other);
+            }
+        }),
         ("settings/skills-empty", |s| {
             page(s);
             s.settings.skills = Load::Ready(SkillList { skills: Vec::new(), reach_agents: true });
@@ -350,6 +360,7 @@ pub mod scenes {
                 name: "release-notes".into(),
                 description: e.description.text.clone(),
                 instructions: e.instructions.text.clone(),
+                shared: true,
                 path: "~/.agents/skills/release-notes/SKILL.md".into(),
                 version: "1".into(),
             }));

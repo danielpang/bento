@@ -3,6 +3,7 @@ import { cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, unl
 import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, parseDocument, stringify } from "yaml";
+import { z } from "zod";
 
 /**
  * The person's own agent skills: folders holding a SKILL.md, in their home
@@ -15,6 +16,16 @@ import { isMap, parseDocument, stringify } from "yaml";
 export const SKILL_NAME_MAX = 64;
 export const SKILL_DESCRIPTION_MAX = 1024;
 export const SKILL_INSTRUCTIONS_MAX = 100_000;
+
+/** Which of the two skill folders: ~/.agents/skills or ~/.claude/skills. */
+export const skillFolder = z.enum(["agents", "claude"]);
+export type SkillFolder = z.infer<typeof skillFolder>;
+
+/** A name alone is not enough: the two folders can hold different skills under one name. */
+export interface SkillRef {
+  name: string;
+  folder: SkillFolder;
+}
 
 export interface SkillSummary {
   name: string;
@@ -39,10 +50,10 @@ export type SkillResult<T> = { data: T } | { error: string; status: 404 | 409 | 
 
 export interface SkillStore {
   list(): Promise<SkillSummary[]>;
-  read(name: string): Promise<Skill | null>;
+  read(ref: SkillRef): Promise<Skill | null>;
   create(input: { name: string; description: string; instructions: string }): Promise<SkillResult<Skill>>;
-  update(name: string, input: { description: string; instructions: string; version: string }): Promise<SkillResult<Skill>>;
-  remove(name: string): Promise<boolean>;
+  update(ref: SkillRef, input: { description: string; instructions: string; version: string }): Promise<SkillResult<Skill>>;
+  remove(ref: SkillRef): Promise<boolean>;
 }
 
 const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n?---[ \t]*(?:\r?\n|$)/;
@@ -117,6 +128,15 @@ async function writeWhole(file: string, text: string): Promise<void> {
   }
 }
 
+interface Found {
+  name: string;
+  file: string;
+  /** The file itself, links followed. */
+  real: string;
+  text: string;
+  folders: SkillFolder[];
+}
+
 export function skillStore(options: { dataDir: string; home?: string }): SkillStore {
   const home = options.home ?? homedir();
   const shared = path.join(home, ".agents", "skills");
@@ -127,32 +147,42 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
     return ((await orNull(readdir(root))) ?? []).filter((name) => !name.startsWith("."));
   }
 
-  async function load(name: string): Promise<{ file: string; text: string; shared: boolean; claude: boolean } | null> {
-    const [inShared, inClaude] = await Promise.all(
-      [shared, claude].map(async (root) => {
-        if (!(await names(root)).includes(name)) return null;
-        const file = path.join(root, name, "SKILL.md");
-        const text = await orNull(readFile(file, "utf8"));
-        return text === null ? null : { file, text };
-      }),
-    );
-    const found = inShared ?? inClaude;
-    return found ? { ...found, shared: Boolean(inShared), claude: Boolean(inClaude) } : null;
+  const roots: Record<SkillFolder, string> = { agents: shared, claude };
+
+  /** The skills under a name: one when both folders reach the same file, two when each has its own. */
+  async function find(name: string): Promise<Found[]> {
+    const found: Found[] = [];
+    for (const folder of skillFolder.options) {
+      if (!(await names(roots[folder])).includes(name)) continue;
+      const file = path.join(roots[folder], name, "SKILL.md");
+      const text = await orNull(readFile(file, "utf8"));
+      if (text === null) continue;
+      const real = await realpath(file);
+      const same = found.find((skill) => skill.real === real);
+      if (same) same.folders.push(folder);
+      else found.push({ name, file, real, text, folders: [folder] });
+    }
+    return found;
   }
 
-  async function read(name: string): Promise<Skill | null> {
-    const found = await load(name);
-    if (!found) return null;
-    const { header, body } = split(found.text);
+  const load = async ({ name, folder }: SkillRef) => (await find(name)).find((skill) => skill.folders.includes(folder)) ?? null;
+
+  function skillOf({ name, file, text, folders }: Found): Skill {
+    const { header, body } = split(text);
     return {
       name,
       ...readHeader(header),
-      shared: found.shared,
-      claude: found.claude,
+      shared: folders.includes("agents"),
+      claude: folders.includes("claude"),
       instructions: body.trim(),
-      path: `~/${path.relative(home, found.file)}`,
-      version: versionOf(found.text),
+      path: `~/${path.relative(home, file)}`,
+      version: versionOf(text),
     };
+  }
+
+  async function read(ref: SkillRef): Promise<Skill | null> {
+    const found = await load(ref);
+    return found && skillOf(found);
   }
 
   return {
@@ -161,9 +191,10 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
     async list() {
       const all = [...new Set([...(await names(shared)), ...(await names(claude))])].sort();
       // One unreadable skill must not hide the rest.
-      const skills = await Promise.all(all.map((name) => read(name).catch(() => null)));
+      const skills = await Promise.all(all.map((name) => find(name).catch(() => [])));
       return skills
-        .filter((skill) => skill !== null)
+        .flat()
+        .map(skillOf)
         .map(({ name, description, shared, claude, manualOnly }) => ({ name, description, shared, claude, manualOnly }));
     },
 
@@ -188,11 +219,11 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
         await rm(dir, { recursive: true, force: true });
         throw err;
       }
-      return { data: (await read(name))! };
+      return { data: (await read({ name, folder: "agents" }))! };
     },
 
-    async update(name, { description, instructions, version }) {
-      const found = await load(name);
+    async update(ref, { description, instructions, version }) {
+      const found = await load(ref);
       if (!found) return { error: "not found", status: 404 };
       if (versionOf(found.text) !== version) {
         return { error: "This skill changed on disk since you opened it. Close it and open it again to see the new text.", status: 409 };
@@ -201,17 +232,18 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
       if (text === null) {
         return { error: `The header of ~/${path.relative(home, found.file)} is not valid YAML. Fix it in the file, then edit it here.`, status: 422 };
       }
-      await writeWhole(await realpath(found.file), text);
-      return { data: (await read(name))! };
+      await writeWhole(found.real, text);
+      return { data: (await read(ref))! };
     },
 
     /** A folder is moved aside, never deleted: it can hold scripts Bento did not write. */
-    async remove(name) {
-      if (!(await load(name))) return false;
+    async remove(ref) {
+      const found = await load(ref);
+      if (!found) return false;
       // Links first, so none is left pointing at a folder that moved.
       const entries = await Promise.all(
-        [shared, claude].map(async (root) => {
-          const entry = path.join(root, name);
+        found.folders.map(async (folder) => {
+          const entry = path.join(roots[folder], ref.name);
           return { entry, stat: await orNull(lstat(entry)) };
         }),
       );
@@ -219,7 +251,7 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
       for (const { entry, stat } of entries) if (stat?.isSymbolicLink()) await orNull(unlink(entry));
       for (const { entry, stat } of sameFolder ? entries.slice(0, 1) : entries) {
         if (!stat?.isDirectory()) continue;
-        const kept = path.join(options.dataDir, "removed-skills", `${name}-${randomUUID().slice(0, 8)}`);
+        const kept = path.join(options.dataDir, "removed-skills", `${ref.name}-${randomUUID().slice(0, 8)}`);
         await mkdir(path.dirname(kept), { recursive: true });
         try {
           await rename(entry, kept);

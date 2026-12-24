@@ -14,9 +14,38 @@ pub struct SkillSummary {
     /// In ~/.agents/skills. Otherwise only in ~/.claude/skills, where Codex and pi do not look.
     #[serde(default)]
     pub shared: bool,
+    /// In ~/.claude/skills. Otherwise only in ~/.agents/skills, where Claude Code does not look.
+    #[serde(default)]
+    pub claude: bool,
     /// An agent may not start it by itself.
     #[serde(default)]
     pub manual_only: bool,
+}
+
+/// Which skill a request is about. The two folders can hold different skills under one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRef {
+    pub name: String,
+    /// In ~/.agents/skills, rather than ~/.claude/skills.
+    pub shared: bool,
+}
+
+impl SkillRef {
+    fn path(&self) -> String {
+        format!("/api/skills/{}?folder={}", encode(&self.name), if self.shared { "agents" } else { "claude" })
+    }
+}
+
+impl Skill {
+    pub fn at(&self) -> SkillRef {
+        SkillRef { name: self.name.clone(), shared: self.shared }
+    }
+}
+
+impl SkillSummary {
+    pub fn at(&self) -> SkillRef {
+        SkillRef { name: self.name.clone(), shared: self.shared }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -32,6 +61,8 @@ pub struct Skill {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub shared: bool,
     pub instructions: String,
     pub path: String,
     /// What was read; a save names it so it does not undo an edit made meanwhile.
@@ -57,8 +88,8 @@ impl Client {
         self.get("/api/skills")
     }
 
-    pub fn skill(&self, name: &str) -> Result<Skill> {
-        self.get(&format!("/api/skills/{}", encode(name)))
+    pub fn skill(&self, at: &SkillRef) -> Result<Skill> {
+        self.get(&at.path())
     }
 
     /// 409 when a skill has the name already.
@@ -67,11 +98,11 @@ impl Client {
     }
 
     /// 409 when the file changed since `version` was read.
-    pub fn update_skill(&self, name: &str, input: &SkillEdit) -> Result<Skill> {
-        self.call("PUT", &format!("/api/skills/{}", encode(name)), Some(Self::json(input)?))
+    pub fn update_skill(&self, at: &SkillRef, input: &SkillEdit) -> Result<Skill> {
+        self.call("PUT", &at.path(), Some(Self::json(input)?))
     }
 
-    pub fn delete_skill(&self, name: &str) -> Result<()> {
-        self.call::<serde_json::Value>("DELETE", &format!("/api/skills/{}", encode(name)), None).map(drop)
+    pub fn delete_skill(&self, at: &SkillRef) -> Result<()> {
+        self.call::<serde_json::Value>("DELETE", &at.path(), None).map(drop)
     }
 }

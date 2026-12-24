@@ -44,22 +44,31 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
 }
 
 fn line(skill: &SkillSummary, busy: bool, t: &Tokens, k: &Kit) -> El {
-    let (edited, removed) = (skill.name.clone(), skill.name.clone());
+    let (edited, removed) = (skill.at(), skill.at());
+    // Two skills can share a name, one in each folder.
+    let id = format!("{}-{}", if skill.shared { "agents" } else { "claude" }, skill.name);
+    let only = match (skill.shared, skill.claude) {
+        (true, true) => None,
+        (true, false) => Some(("~/.agents", "Kept in ~/.agents/skills, where Claude Code does not look")),
+        (false, _) => Some(("~/.claude", "Kept in ~/.claude/skills, where Codex and pi do not look")),
+    };
+    let who = only.map_or("Your agents".to_owned(), |(home, _)| format!("Agents that read {home}/skills"));
+    let question = only.map_or_else(|| format!("Remove {}?", skill.name), |(home, _)| format!("Remove {} from {home}?", skill.name));
     let remove = move |s: &mut State, _: &mut Tx| {
         s.settings.confirm = Some(Confirm {
-            title: format!("Remove {removed}?"),
-            description: "Your agents stop finding it, in Bento and in the terminal. Bento keeps a copy in the removed-skills folder of its data.".into(),
+            title: question.clone(),
+            description: format!("{who} stop finding it, in Bento and in the terminal. Bento keeps a copy in the removed-skills folder of its data."),
             label: "Remove skill",
             danger: true,
             action: Pending::RemoveSkill(removed.clone()),
         })
     };
     let mut title = row().w_full().gap(8.0).center_y().child(label(skill.name.clone(), 13.0, 500.0, t.text).truncate().shrink());
-    if !skill.shared {
-        title = title.child(mono("~/.claude only", 11.0, t.faint).help("Kept in ~/.claude/skills, where Codex and pi do not look"));
+    if let Some((home, help)) = only {
+        title = title.child(mono(format!("{home} only"), 11.0, t.faint).help(help));
     }
     row()
-        .key(format!("skill-{}", skill.name))
+        .key(format!("skill-{id}"))
         .w_full()
         .py(4.0)
         .hover_group()
@@ -71,7 +80,7 @@ fn line(skill: &SkillSummary, busy: bool, t: &Tokens, k: &Kit) -> El {
                 .disabled(busy)
                 .on_press(move |s: &mut State| skills::open_edit(s, &edited))
                 .build(k)
-                .key(format!("skill-edit-{}", skill.name))
+                .key(format!("skill-edit-{id}"))
                 .group_opacity(0.45, 1.0),
         )
         .child(
@@ -79,7 +88,7 @@ fn line(skill: &SkillSummary, busy: bool, t: &Tokens, k: &Kit) -> El {
                 .disabled(busy)
                 .on_press(remove)
                 .build(k)
-                .key(format!("skill-remove-{}", skill.name))
+                .key(format!("skill-remove-{id}"))
                 .group_opacity(0.45, 1.0),
         )
 }
