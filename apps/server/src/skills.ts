@@ -17,6 +17,16 @@ export const SKILL_NAME_MAX = 64;
 export const SKILL_DESCRIPTION_MAX = 1024;
 export const SKILL_INSTRUCTIONS_MAX = 100_000;
 
+/** What a skill may be, whoever writes it: a person in the app or an agent suggesting one. */
+export const skillInput = z.object({
+  name: z.string().max(SKILL_NAME_MAX).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "use lowercase letters, numbers and single hyphens"),
+  description: z
+    .string()
+    .transform((value) => value.replace(/\s+/g, " ").trim())
+    .pipe(z.string().min(1, "say when an agent should use it").max(SKILL_DESCRIPTION_MAX)),
+  instructions: z.string().trim().min(1, "say what the agent should do").max(SKILL_INSTRUCTIONS_MAX),
+});
+
 /** Which of the two skill folders: ~/.agents/skills or ~/.claude/skills. */
 export const skillFolder = z.enum(["agents", "claude"]);
 export type SkillFolder = z.infer<typeof skillFolder>;
@@ -51,6 +61,8 @@ export type SkillResult<T> = { data: T } | { error: string; status: 404 | 409 | 
 export interface SkillStore {
   list(): Promise<SkillSummary[]>;
   read(ref: SkillRef): Promise<Skill | null>;
+  /** Every skill under a name: two when each folder has its own. */
+  named(name: string): Promise<Skill[]>;
   create(input: { name: string; description: string; instructions: string }): Promise<SkillResult<Skill>>;
   update(ref: SkillRef, input: { description: string; instructions: string; version: string }): Promise<SkillResult<Skill>>;
   remove(ref: SkillRef): Promise<boolean>;
@@ -187,6 +199,7 @@ export function skillStore(options: { dataDir: string; home?: string }): SkillSt
 
   return {
     read,
+    named: async (name) => (await find(name)).map(skillOf),
 
     async list() {
       const all = [...new Set([...(await names(shared)), ...(await names(claude))])].sort();

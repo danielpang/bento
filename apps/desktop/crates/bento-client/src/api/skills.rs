@@ -83,7 +83,33 @@ pub struct SkillEdit {
     pub version: String,
 }
 
+/// A skill an agent suggested in a conversation. Nothing is written until it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SkillProposal {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    /// Saving replaces a skill the person already has, which keeps its name.
+    #[serde(default)]
+    pub replaces: bool,
+}
+
 impl Client {
+    pub fn skill_proposals(&self, feature: &str) -> Result<Vec<SkillProposal>> {
+        self.get(&format!("/api/features/{}/skill-proposals", encode(feature)))
+    }
+
+    /// Saves `reviewed`, the text the person saw and may have changed.
+    pub fn save_skill_proposal(&self, feature: &str, id: &str, reviewed: &NewSkill) -> Result<Skill> {
+        self.post(&format!("/api/features/{}/skill-proposals/{}/save", encode(feature), encode(id)), Some(reviewed))
+    }
+
+    pub fn dismiss_skill_proposal(&self, feature: &str, id: &str) -> Result<()> {
+        let path = format!("/api/features/{}/skill-proposals/{}/dismiss", encode(feature), encode(id));
+        self.post::<serde_json::Value>(&path, Some(&serde_json::json!({}))).map(drop)
+    }
+
     pub fn skills(&self) -> Result<SkillList> {
         self.get("/api/skills")
     }

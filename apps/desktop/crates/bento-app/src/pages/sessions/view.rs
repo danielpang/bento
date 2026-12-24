@@ -452,6 +452,9 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
+        if let Some(q) = crate::skills::suggestions(o, &agent, t, k) {
+            pane = pane.child(col().w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
+        }
         pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer));
     }
     pane

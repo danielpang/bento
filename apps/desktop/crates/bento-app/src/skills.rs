@@ -1,19 +1,24 @@
 //! The person's own skills: SKILL.md files their agents load by themselves.
 //! One dialog writes them, opened from Settings, Skills or from `/` in a
-//! composer, over whatever page is showing.
+//! composer, over whatever page is showing. A skill an agent suggested is
+//! reviewed in the same dialog, from its card in the conversation.
 
-use bento_client::{NewSkill, Skill, SkillEdit, SkillList, SkillRef, SkillSummary};
+use bento_client::{AgentEvent, MessageRole, NewSkill, Skill, SkillEdit, SkillList, SkillProposal, SkillRef, SkillSummary};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Field as FormField, Kit, TextArea, TextInput};
 
 use crate::agent_command::Field;
 use crate::data;
+use crate::icons;
+use crate::metal::{self, ring};
 use crate::pages::Scene;
 use crate::pages::settings::{self, Load};
-use crate::screens::parts::primary;
+use crate::screens::parts::{key, primary};
 use crate::state::State;
 use crate::theme::{Tokens, label};
 
+/// How the server's transcript line for a suggestion opens.
+const SUGGESTED_LINE: &str = "Suggested a skill: ";
 const NAME_MAX: usize = 64;
 /// The tools whose skill folders the server writes to, checked against each CLI.
 const TOOLS: [(&str, &str); 4] = [("claude-code", "Claude Code"), ("codex", "Codex"), ("opencode", "opencode"), ("pi", "pi")];
@@ -21,6 +26,8 @@ const TOOLS: [(&str, &str); 4] = [("claude-code", "Claude Code"), ("codex", "Cod
 pub enum Msg {
     Opened(Result<Skill, String>),
     Saved(Result<Skill, String>),
+    Suggested { feature: String, result: Result<Vec<SkillProposal>, String> },
+    Dismissed { feature: String, id: String, result: Result<(), String> },
 }
 
 /// The composer a new skill was asked for in, and the text it held.
@@ -29,9 +36,15 @@ struct Asked {
     typed: String,
 }
 
+enum Target {
+    New,
+    Edit(Skill),
+    /// An agent's suggestion, in the conversation `feature`.
+    Suggested { feature: String, proposal: SkillProposal },
+}
+
 pub struct Editor {
-    /// The skill being changed; none makes a new one.
-    editing: Option<Skill>,
+    target: Target,
     name: TextEdit,
     description: TextEdit,
     instructions: TextEdit,
@@ -74,7 +87,7 @@ pub fn listed(s: &State) -> &[SkillSummary] {
 fn blank(asked: Option<Asked>) -> Editor {
     let mut name = TextEdit::new("");
     name.focused = true;
-    Editor { editing: None, name, description: TextEdit::new(""), instructions: TextEdit::new(""), asked, busy: false, error: None }
+    Editor { target: Target::New, name, description: TextEdit::new(""), instructions: TextEdit::new(""), asked, busy: false, error: None }
 }
 
 pub fn open_new(s: &mut State) {
@@ -104,14 +117,33 @@ fn close(s: &mut State) {
 
 impl Editor {
     fn of(skill: Skill) -> Editor {
+        let (name, description, instructions) = (skill.name.clone(), skill.description.clone(), skill.instructions.clone());
+        Editor::holding(Target::Edit(skill), &name, &description, &instructions)
+    }
+
+    fn reviewing(feature: String, proposal: SkillProposal) -> Editor {
+        let (name, description, instructions) = (proposal.name.clone(), proposal.description.clone(), proposal.instructions.clone());
+        Editor::holding(Target::Suggested { feature, proposal }, &name, &description, &instructions)
+    }
+
+    fn holding(target: Target, name: &str, description: &str, instructions: &str) -> Editor {
         Editor {
-            name: TextEdit::new(&skill.name),
-            description: TextEdit::new(&skill.description),
-            instructions: TextEdit::new(&skill.instructions),
-            editing: Some(skill),
+            target,
+            name: TextEdit::new(name),
+            description: TextEdit::new(description),
+            instructions: TextEdit::new(instructions),
             asked: None,
             busy: false,
             error: None,
+        }
+    }
+
+    /// A skill that exists keeps its name: its folder is what agents know it by.
+    fn names_it(&self) -> bool {
+        match &self.target {
+            Target::New => true,
+            Target::Edit(_) => false,
+            Target::Suggested { proposal, .. } => !proposal.replaces,
         }
     }
 
@@ -120,20 +152,28 @@ impl Editor {
     }
 }
 
+fn saved(result: bento_client::Result<Skill>) -> data::Msg {
+    data::Msg::Skill(Msg::Saved(result.map_err(data::err)))
+}
+
 fn submit(s: &mut State) {
     let Some(e) = s.skill.as_mut().filter(|e| e.ready()) else { return };
     e.busy = true;
     e.error = None;
     let (description, instructions) = (e.description.text.trim().to_owned(), e.instructions.text.trim().to_owned());
-    let edited = e.editing.as_ref().map(|x| (x.at(), x.version.clone()));
-    let name = folder(&e.name.text);
-    let sent = s.conn.spawn(move |c| {
-        let result = match edited {
-            Some((at, version)) => c.update_skill(&at, &SkillEdit { description, instructions, version }),
-            None => c.create_skill(&NewSkill { name, description, instructions }),
-        };
-        data::Msg::Skill(Msg::Saved(result.map_err(data::err)))
-    });
+    let written = NewSkill { name: folder(&e.name.text), description, instructions };
+    let sent = match &e.target {
+        Target::New => s.conn.spawn(move |c| saved(c.create_skill(&written))),
+        Target::Edit(skill) => {
+            let (at, version) = (skill.at(), skill.version.clone());
+            let NewSkill { description, instructions, .. } = written;
+            s.conn.spawn(move |c| saved(c.update_skill(&at, &SkillEdit { description, instructions, version })))
+        }
+        Target::Suggested { feature, proposal } => {
+            let (feature, id) = (feature.clone(), proposal.id.clone());
+            s.conn.spawn(move |c| saved(c.save_skill_proposal(&feature, &id, &written)))
+        }
+    };
     if !sent {
         let e = editor(s);
         e.busy = false;
@@ -147,8 +187,15 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Opened(Err(e)) => s.toast(e),
         Msg::Saved(Ok(skill)) => {
             let Some(e) = s.skill.take() else { return };
-            s.toast(if e.editing.is_some() { "Skill saved." } else { "Skill created. Agents have it from their next session." });
+            s.toast(match &e.target {
+                Target::New => "Skill created. Agents have it from their next session.",
+                Target::Edit(_) => "Skill saved.",
+                Target::Suggested { .. } => "Skill saved. Agents have it from their next session.",
+            });
             load(s);
+            if let Target::Suggested { feature, proposal } = &e.target {
+                forget(s, feature, &proposal.id);
+            }
             if let Some(a) = e.asked
                 && (a.field.shown)(s)
                 && (a.field.edit)(s).text == a.typed
@@ -162,7 +209,87 @@ pub fn apply(s: &mut State, m: Msg) {
                 e.error = Some(error);
             }
         }
+        // A failed read leaves the cards as they were; the next event asks again.
+        Msg::Suggested { feature, result } => {
+            if let (Some(o), Ok(list)) = (conversation(s, &feature), result) {
+                o.suggested = list;
+            }
+        }
+        Msg::Dismissed { feature, id, result: Ok(()) } => forget(s, &feature, &id),
+        Msg::Dismissed { result: Err(e), .. } => s.toast(e),
     }
+}
+
+fn conversation<'a>(s: &'a mut State, feature: &str) -> Option<&'a mut crate::pages::sessions::Open> {
+    crate::pages::sessions::page!(s).open.as_mut().filter(|o| o.feature == feature)
+}
+
+fn forget(s: &mut State, feature: &str, id: &str) {
+    if let Some(o) = conversation(s, feature) {
+        o.suggested.retain(|p| p.id != id);
+    }
+}
+
+pub fn load_suggested(s: &mut State, feature: &str) {
+    let feature = feature.to_owned();
+    s.conn.spawn(move |c| data::Msg::Skill(Msg::Suggested { result: c.skill_proposals(&feature).map_err(data::err), feature }));
+}
+
+/// The server marks a suggestion with a system line in the transcript.
+pub fn on_event(s: &mut State, feature: &str, e: &AgentEvent) {
+    if matches!(e, AgentEvent::Message { role: MessageRole::System, text, .. } if text.starts_with(SUGGESTED_LINE)) {
+        load_suggested(s, feature);
+    }
+}
+
+fn review(s: &mut State, feature: &str, id: &str) {
+    let Some(proposal) = conversation(s, feature).and_then(|o| o.suggested.iter().find(|p| p.id == id).cloned()) else { return };
+    s.skill = Some(Editor::reviewing(feature.to_owned(), proposal));
+}
+
+fn dismiss(s: &mut State, feature: &str, id: &str) {
+    let (feature, id) = (feature.to_owned(), id.to_owned());
+    s.conn.spawn(move |c| data::Msg::Skill(Msg::Dismissed { result: c.dismiss_skill_proposal(&feature, &id).map_err(data::err), feature, id }));
+}
+
+/// Over the composer: the skills this conversation's agent suggested, each waiting for a review.
+pub fn suggestions(o: &crate::pages::sessions::Open, agent: &str, t: &Tokens, k: &Kit) -> Option<El> {
+    if o.suggested.is_empty() {
+        return None;
+    }
+    Some(o.suggested.iter().enumerate().fold(col().key("skill-suggestions").w_full().gap(10.0), |c, (n, p)| c.child(suggestion(&o.feature, p, n, agent, t, k))))
+}
+
+fn suggestion(feature: &str, p: &SkillProposal, n: usize, agent: &str, t: &Tokens, k: &Kit) -> El {
+    let title = if p.replaces { format!("{agent} suggests a change to {}", p.name) } else { format!("{agent} suggests a skill: {}", p.name) };
+    let (feature, id) = (feature.to_owned(), p.id.clone());
+    let open = {
+        let (feature, id) = (feature.clone(), id.clone());
+        move |s: &mut State, _: &mut Tx| review(s, &feature, &id)
+    };
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(3.0)
+        .child(label(title.clone(), 13.0, 600.0, t.text).wrap())
+        .child(label(p.description.clone(), 12.0, 400.0, t.dim).wrap().max_lines(2));
+    row()
+        .key(format!("skill-suggestion-{n}"))
+        .w_full()
+        .padding(12.0)
+        .gap(10.0)
+        .center_y()
+        .radius(10.0)
+        .fill(t.panel)
+        .border(1.0, t.line)
+        .role("group")
+        .label(title)
+        .child(ring(metal::GOLD, 2.0, 0.0, 10.0))
+        .child(rune::icon(&icons::BOOK, 16.0).color(t.dim))
+        .child(words)
+        .child(icons::button(&icons::CLOSE, "Dismiss").on_press(move |s: &mut State| dismiss(s, &feature, &id)).build(k).key(format!("skill-dismiss-{n}")))
+        .child(key("Review", metal::KEY_GOLD, t, Some(open)).key(format!("skill-review-{n}")))
 }
 
 fn unreachable(s: &State) -> bool {
@@ -192,7 +319,7 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     let go = |s: &mut State, _: &mut Tx| submit(s);
     let small = |text: String| label(text, 12.0, 400.0, t.faint).wrap();
     let mut body = col().w_full().px(16.0).gap(14.0);
-    if e.editing.is_none() {
+    if e.names_it() {
         let name = FormField::new()
             .label("Name")
             .control(
@@ -243,10 +370,11 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
     if let Some(error) = &e.error {
         body = body.child(label(error.clone(), 12.5, 450.0, t.failed).wrap().selectable(true).key("skill-error"));
     }
-    let save = match (&e.editing, e.busy) {
-        (_, true) => "Saving…",
-        (Some(_), _) => "Save changes",
-        (None, _) => "Create skill",
+    let save = match &e.target {
+        _ if e.busy => "Saving…",
+        Target::New => "Create skill",
+        Target::Edit(_) => "Save changes",
+        Target::Suggested { .. } => "Save skill",
     };
     let buttons = row()
         .w_full()
@@ -257,10 +385,15 @@ pub fn dialog(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
         .child(spacer())
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).disabled(e.busy).on_press(close).build(k).key("skill-cancel"))
         .child(primary(save, t, e.ready(), go).key("skill-save"));
-    let mut dialog = match &e.editing {
-        Some(skill) => Dialog::new("skill-editor", format!("Edit {}", skill.name)).description(skill.path.clone()),
-        None => Dialog::new("skill-editor", "New skill").description("Steps your agents follow when a task calls for them."),
+    let (title, about) = match &e.target {
+        Target::New => ("New skill".into(), "Steps your agents follow when a task calls for them.".into()),
+        Target::Edit(skill) => (format!("Edit {}", skill.name), skill.path.clone()),
+        Target::Suggested { proposal, .. } if proposal.replaces => {
+            (format!("Review the change to {}", proposal.name), "An agent wrote this. Saving it replaces the whole skill.".into())
+        }
+        Target::Suggested { .. } => ("Review the suggested skill".into(), "An agent wrote this. Your agents follow it once you save it.".into()),
     };
+    let mut dialog = Dialog::new("skill-editor", title).description(about);
     dialog = dialog.width(crate::theme::dialog::FORM).fit().open(true).close_disabled(e.busy).on_close(close);
     dialog
         .child(col().key("skill-editor-body").w_full().shrink().min_h(0.0).scroll(ScrollSpec::default()).child(body))
@@ -313,6 +446,29 @@ pub mod scenes {
         open_new(s);
     }
 
+    fn suggested(s: &mut State, replaces: bool) {
+        session(s);
+        let mut e = blank(None);
+        filled(&mut e);
+        let proposal = SkillProposal {
+            id: "p1".into(),
+            name: folder(&e.name.text),
+            description: e.description.text.clone(),
+            instructions: e.instructions.text.clone(),
+            replaces,
+        };
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.composer = TextEdit::new("");
+            o.suggested = vec![proposal];
+        }
+    }
+
+    fn reviewed(s: &mut State, replaces: bool) {
+        suggested(s, replaces);
+        let feature = s.sessions.open.as_ref().expect("the scene opens one").feature.clone();
+        review(s, &feature, "p1");
+    }
+
     fn page(s: &mut State) {
         settings::fixtures::skills(s);
         some(s);
@@ -337,6 +493,10 @@ pub mod scenes {
                 l.reach_agents = false;
             }
         }),
+        ("skills/suggested", |s| suggested(s, false)),
+        ("skills/suggested-change", |s| suggested(s, true)),
+        ("skills/review", |s| reviewed(s, false)),
+        ("skills/review-change", |s| reviewed(s, true)),
         ("settings/skills", page),
         ("settings/skills-same-name", |s| {
             page(s);
