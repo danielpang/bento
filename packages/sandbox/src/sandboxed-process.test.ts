@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -47,7 +47,15 @@ test("a worktree's commits land in the main repository, whose hooks and config s
   assert.ok(policy.filesystem.allowWrite.includes(path.join(repo, ".git")));
   assert.ok(policy.filesystem.allowWrite.includes("/home/someone/elsewhere"));
   assert.ok(!policy.filesystem.allowWrite.includes(repo));
-  assert.deepEqual(policy.filesystem.denyWrite, [path.join(repo, ".git", "hooks"), path.join(repo, ".git", "config")]);
+  for (const name of ["hooks", "config", "config.worktree"]) {
+    assert.ok(policy.filesystem.denyWrite.includes(path.join(repo, ".git", name)), name);
+  }
+  assert.ok(policy.filesystem.denyWrite.includes(path.join(checkout, ".git")));
+  assert.ok(policy.filesystem.denyWrite.some((entry) => /\.git\/worktrees\/[^/]+\/gitdir$/.test(entry)));
+  assert.ok(policy.filesystem.denyWrite.includes("/home/someone/.claude/settings.json"));
+  assert.ok(policy.filesystem.denyWrite.includes("/home/someone/.codex/config.toml"));
+  assert.ok(policy.filesystem.denyRead.includes("/home/someone/.bento"));
+  assert.ok(policy.filesystem.denyRead.includes("/var/run/docker.sock"));
   assert.ok(policy.filesystem.denyRead.includes("/home/someone/.ssh"));
   assert.ok(policy.filesystem.denyRead.includes(dataDir));
   assert.ok(policy.filesystem.allowRead?.includes(workspace));
@@ -84,4 +92,23 @@ test("commits are not signed, because the signing keys are unreadable, and confi
   let out = "";
   for await (const chunk of driver.exec(handle, ["sh", "-c", "git config user.name; git config commit.gpgsign"], { env })) if (chunk.kind === "stdout") out += chunk.data;
   assert.equal(out, "kept\nfalse\n");
+});
+
+test("a .git file an agent rewrote names no folder to write", async () => {
+  const { repo, dataDir, workspace, checkout } = await worktree();
+  const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home: "/home/someone" });
+
+  await writeFile(path.join(checkout, ".git"), `gitdir: ${path.dirname(repo)}\n`);
+  assert.deepEqual(await commonGitDirs([workspace]), []);
+
+  // A look-alike the agent built where it may write, pointing its common folder elsewhere.
+  const fake = path.join(workspace, "fake", "worktrees", "x");
+  await mkdir(fake, { recursive: true });
+  await writeFile(path.join(fake, "gitdir"), `${path.join(checkout, ".git")}\n`);
+  await writeFile(path.join(fake, "commondir"), `${path.dirname(repo)}\n`);
+  await writeFile(path.join(checkout, ".git"), `gitdir: ${fake}\n`);
+  assert.deepEqual(await commonGitDirs([workspace]), []);
+  const policy = await driver.policyFor(workspace, checkout, {});
+  assert.ok(!policy.filesystem.allowWrite.includes(path.dirname(repo)));
+  assert.ok(!policy.filesystem.allowWrite.includes(path.join(workspace, "fake")));
 });
