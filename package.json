@@ -2,7 +2,7 @@
   "name": "bento",
   "private": true,
   "version": "0.0.1",
-  "license": "Elastic-2.0",
+  "license": "MIT",
   "packageManager": "pnpm@9.15.4",
   "engines": {
     "node": ">=22"

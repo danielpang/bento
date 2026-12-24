@@ -29,6 +29,7 @@ mod linux_tray;
 mod linux_updates;
 #[cfg(not(target_os = "linux"))]
 mod sparkle;
+mod skills;
 mod state;
 mod suggestions;
 mod telemetry;
@@ -527,6 +528,7 @@ fn main() {
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())
             .chain(screens::feedback::SCENES.iter().copied())
+            .chain(skills::scenes::SCENES.iter().copied())
             .chain(screens::new_project::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),

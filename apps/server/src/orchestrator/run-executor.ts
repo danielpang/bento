@@ -1862,7 +1862,7 @@ async function buildRunCommand(
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
       ? threadTools(workspacePullRequestFile(handle.workdir), workstreamThread)
       : null;
-  const toolsVersion = sessionTools ? (workstreamThread ? WORKSTREAM_THREAD_TOOLS_VERSION : 1) : 0;
+  const toolsVersion = sessionTools ? THREAD_TOOLS_VERSION : 0;
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
@@ -1917,8 +1917,8 @@ async function buildRunCommand(
   };
 }
 
-// Version 1 predates the Workstream checklist command.
-const WORKSTREAM_THREAD_TOOLS_VERSION = 2;
+// Raise it with each new command, so a session that predates one is told. 2 added the checklist, 3 save_skill.
+const THREAD_TOOLS_VERSION = 3;
 
 async function sessionThreadToolsVersion(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<number> {
   if (!run.featureId || !run.cliSessionId) return 0;
