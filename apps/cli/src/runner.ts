@@ -22,7 +22,7 @@ import {
   type SandboxHandle,
 } from "@bento/sandbox";
 import type { TokenStore } from "@bento/api-client";
-import { duplicateRepositoryLocation, localAgentAuthEnv, localAgentAuthMounts } from "@bento/server";
+import { cannotRenewClaudeLogin, claudeLogins, duplicateRepositoryLocation, localAgentAuthEnv, localAgentAuthMounts } from "@bento/server";
 
 const execFile = promisify(execFileCallback);
 
@@ -170,6 +170,9 @@ export class LocalRunner {
     }
     // A shared CLI login must never reach an Ollama endpoint.
     const onOllama = runsOnOllama(names, credentials);
+    if (this.options.shareAgentAuth && !claimed.customProvider && agent.cli === "claude-code" && !credentials.ANTHROPIC_API_KEY && cannotRenewClaudeLogin(this.driver)) {
+      await claudeLogins.fresh();
+    }
     const authEnv = this.options.shareAgentAuth && !onOllama && !claimed.customProvider ? await localAgentAuthEnv(adapter) : {};
     const authMounts =
       this.options.shareAgentAuth && !onOllama && !claimed.customProvider && Object.keys(authEnv).length === 0 && this.driver.provider === "docker"

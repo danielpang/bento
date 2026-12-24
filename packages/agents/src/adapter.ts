@@ -92,6 +92,8 @@ export interface LiveProtocol {
   interrupt?(): string[] | null;
   answer?(ask: LiveAsk, answers: Record<string, string>): string[];
   decline?(ask: LiveAsk, reason: string): string[];
+  /** Replaces variables in the running process, which reads them on its next request. */
+  setEnv?(variables: Record<string, string>): string[];
 }
 
 export interface AskQuestion {

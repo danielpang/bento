@@ -130,6 +130,7 @@ import { resolveAgentEnv } from "./agent-env.js";
 import { runSlots } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
+import { cannotRenewClaudeLogin, claudeLogins } from "./claude-login.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
 import { probeModelProxy, proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
@@ -317,6 +318,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
   const agentEnv = customProvider || personalAccount ? {} : resolvedEnv;
   const sharesLogin = !onOllama && !customProvider && !personalAccount && !hasPersonalKeys(run.personalCredentialIds);
+  const keepsLoginFresh =
+    sharesLogin && missing.length > 0 && profile.cli === "claude-code" && cannotRenewClaudeLogin(driver) && (await shouldShareAgentAuth(ctx));
+  if (keepsLoginFresh) await claudeLogins.fresh();
   const authEnv = sharesLogin ? await agentAuthEnv(ctx, adapter) : {};
   /**
    * With an env token the config mounts are dropped: they are read-only, and
@@ -924,6 +928,12 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
   emitBoard("running");
+  const stopFollowingLogin =
+    keepsLoginFresh && wire?.setEnv && liveChannel
+      ? claudeLogins.follow(authEnv.CLAUDE_CODE_OAUTH_TOKEN, (token) => {
+          for (const line of wire.setEnv!({ CLAUDE_CODE_OAUTH_TOKEN: token })) liveChannel.write(line);
+        })
+      : null;
   try {
     result = await runAgent({
       adapter,
@@ -991,6 +1001,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     emitBoard("failed");
     await subject.settle(ctx);
     return;
+  } finally {
+    stopFollowingLogin?.();
   }
   ctx.running.delete(runId);
   ctx.liveInputs.delete(runId);

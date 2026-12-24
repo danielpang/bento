@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -30,6 +32,8 @@ export interface SandboxedProcessOptions {
   extraWritePaths?: readonly string[];
   runtime?: SandboxRuntime;
   home?: string;
+  /** Whether the login Keychain has an item of this name. Never on Linux. */
+  keychainHas?: (service: string) => Promise<boolean>;
 }
 
 /** Where the agent CLIs keep sessions and logins, and where package managers cache. */
@@ -133,6 +137,16 @@ const TOOL_HOMES: readonly ToolHome[] = [
   { folder: "Library/Caches", settings: ["ms-playwright"] },
 ];
 
+const CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials";
+
+/** Reads no secret. Only `security`'s own "not found" counts as absent. */
+async function keychainHas(service: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  return new Promise((resolve) => {
+    execFile("security", ["find-generic-password", "-s", service], (error) => resolve(error?.code !== 44));
+  });
+}
+
 /** npx runs what it finds in npm's cache, so agents keep one apart from the person's. */
 const NPM_CACHE = ".cache/bento-sandbox/npm";
 
@@ -217,6 +231,7 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
           ...(await gitDenyWrite(checkouts)),
           ...sockets,
           ...(await this.toolSettings(env)),
+          ...(await this.claudeLoginFiles(env)),
         ]),
       },
       // /tmp/claude is the TMPDIR the runtime gives every command.
@@ -243,6 +258,26 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
       }
     }
     return denied;
+  }
+
+  /**
+   * The Keychain is closed in here, so where it holds Claude Code's login a
+   * save would fall back to a plain text file, and a renewal could replace a
+   * refresh token and then lose it. Without the lock file it renews nothing;
+   * the server renews outside.
+   */
+  private async claudeLoginFiles(env: Record<string, string> | undefined): Promise<string[]> {
+    const moved = env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR;
+    const homes = [{ folder: path.join(this.home, ".claude"), service: CLAUDE_KEYCHAIN_SERVICE }];
+    if (moved && !moved.startsWith("/tmp/bento-")) {
+      const suffix = createHash("sha256").update(moved.normalize("NFC")).digest("hex").slice(0, 8);
+      homes.push({ folder: this.expand(moved), service: `${CLAUDE_KEYCHAIN_SERVICE}-${suffix}` });
+    }
+    const has = this.options.keychainHas ?? keychainHas;
+    const held = await Promise.all(homes.map(({ service }) => has(service)));
+    return homes
+      .filter((_, index) => held[index])
+      .flatMap(({ folder }) => [".credentials.json", ".credentials.json*", ".oauth_refresh.lock"].map((name) => path.join(folder, name)));
   }
 
   private expand(folder: string): string {

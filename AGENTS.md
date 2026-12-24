@@ -157,8 +157,21 @@ repository's config can name a program: read uncommitted work through
 `uncommittedChanges` in `worktree.ts`, never a bare `git status`. Most
 package caches are still shared with the person's own tools, so the
 sandbox contains an agent and is not yet proof against a hostile one.
-The
-network is open unless `BENTO_SANDBOX_ALLOWED_DOMAINS` names hosts,
+
+On macOS the Keychain is closed to a sandboxed agent, so it never renews
+a Claude login: `ClaudeLoginKeeper` (`orchestrator/claude-login.ts`) has
+the person's own `claude` do it outside, before the run starts and every
+minute while it lives, one renewal at a time. Claude Code renews only in
+the last five minutes, and the process is left to end by itself, since
+killing it could lose the new refresh token. The run holds only the
+access token, and a new one reaches the live process through
+`LiveProtocol.setEnv`. `claudeLoginFiles` denies `.credentials.json` and
+the renewal lock, only while the Keychain holds the login, so nothing is
+saved as plain text. Do not open the Keychain to agents instead. A run
+on an API key, and any run on Linux (where the login is a file), is
+untouched.
+
+The network is open unless `BENTO_SANDBOX_ALLOWED_DOMAINS` names hosts,
 and a named list also cuts the agent off from Bento's own loopback
 server (the thread tools), which nothing adds to it yet. Boot calls
 the driver's `prepare`, so a machine without bubblewrap fails the

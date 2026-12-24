@@ -575,6 +575,11 @@ class ToolchainSandbox {
     this.stub("git", "exit 0");
     this.stub("apt-get", "exit 0");
     this.stub("sleep", "exit 0");
+    // The script is for x86_64 Linux here, whatever machine runs the test.
+    this.stub("uname", 'if [ "$1" = -m ]; then echo x86_64; else exec /usr/bin/uname "$@"; fi');
+    // macOS ships no xz. A real one is left alone, because GNU tar runs it.
+    if (!["/usr/bin/xz", "/bin/xz"].some((file) => existsSync(file))) this.stub("xz", "exit 0");
+    if (!["/usr/bin/sha256sum", "/bin/sha256sum"].some((file) => existsSync(file))) this.stub("sha256sum", 'exec /usr/bin/shasum -a 256 "$@"');
 
     // A real release tarball, so the tar and the move are exercised.
     const fixtures = path.join(root, "fixtures");

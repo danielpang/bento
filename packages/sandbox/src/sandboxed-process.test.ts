@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -62,6 +63,19 @@ test("a worktree's commits land in the main repository, whose hooks and config s
   assert.ok(policy.filesystem.denyRead.includes(dataDir));
   assert.ok(policy.filesystem.allowRead?.includes(workspace));
   assert.equal(policy.network.allowedDomains, undefined);
+});
+
+test("where the Keychain holds Claude Code's login, its plain text file and its renewal lock are closed", async () => {
+  const { dataDir, workspace } = await worktree();
+  const held = async (services: string[], env: Record<string, string>) => {
+    const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home: "/home/someone", keychainHas: async (service) => services.includes(service) });
+    return (await driver.policyFor(workspace, workspace, env)).filesystem.denyWrite.filter((entry) => /credentials|oauth_refresh/.test(entry));
+  };
+  const closed = (folder: string) => [".credentials.json", ".credentials.json*", ".oauth_refresh.lock"].map((name) => path.join(folder, name));
+  assert.deepEqual(await held([], {}), []);
+  assert.deepEqual(await held(["Claude Code-credentials"], {}), closed("/home/someone/.claude"));
+  const suffix = createHash("sha256").update("/moved").digest("hex").slice(0, 8);
+  assert.deepEqual(await held([`Claude Code-credentials-${suffix}`], { CLAUDE_CONFIG_DIR: "/moved" }), closed("/moved"));
 });
 
 test("a host list confines the network, and no list leaves it open", async () => {
