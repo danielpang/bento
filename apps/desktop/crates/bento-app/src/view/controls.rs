@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use bento_view::expr::{Val, shown};
+use bento_view::state;
 use rune::{El, row};
 use rune_kit::{Kit, SegmentedControl, Slider, Switch};
 
@@ -39,7 +40,10 @@ pub fn slider(to: Bound, words: &str, value: f64, (min, max): (f64, f64), step: 
     let value = value.clamp(min, max);
     let set = to.setter();
     // The slider works in single precision, so what it reports is put back on a step.
-    let snapped = move |v: f32| (min + ((f64::from(v) - min) / step).round() * step).clamp(min, max);
+    let snapped = move |v: f32| {
+        let on_step = min + ((f64::from(v) - min) / step).round() * step;
+        ((on_step * 1e6).round() / 1e6).clamp(min, max)
+    };
     let control = Slider::new(format!("view-slider-{}", to.at), value as f32)
         .range(min as f32..=max as f32)
         .step(step as f32)
@@ -63,16 +67,16 @@ pub fn toggle(to: Bound, words: &str, on: bool, t: &Tokens, k: &Kit) -> El {
     named(words, t).child(control)
 }
 
-pub fn select(to: Bound, words: &str, options: &[&str], picked: &str, t: &Tokens, k: &Kit) -> El {
+pub fn select(to: Bound, words: &str, options: &[&str], picked: &Val, t: &Tokens, k: &Kit) -> El {
     let set = to.setter();
     let all: Vec<String> = options.iter().map(|option| (*option).to_owned()).collect();
-    let control = SegmentedControl::new(options, options.iter().position(|option| *option == picked))
+    let control = SegmentedControl::new(options, options.iter().position(|option| state::choice(option) == *picked))
         .key(format!("view-select-{}", to.at))
         .label(words.to_owned())
         .fit()
         .on_pick(move |s: &mut State, i, _: &mut rune::Tx| {
             if let Some(option) = all.get(i) {
-                set(s, Val::Text(option.clone()));
+                set(s, state::choice(option));
             }
         })
         .build(k);

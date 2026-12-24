@@ -668,14 +668,17 @@ fn literal(written: Written) -> Option<Value> {
 fn declared(written: Written) -> Option<Value> {
     match literal(written)? {
         Value::Expr(_) => None,
-        Value::Text(s) => Some(
-            match (finite(&s).filter(|n| format_number(*n) == s), flag(&s)) {
-                (Some(n), _) => Value::Number(n),
-                (None, Some(flag)) => Value::Flag(flag),
-                (None, None) => Value::Text(s),
-            },
-        ),
+        Value::Text(s) => Some(typed(s)),
         value => Some(value),
+    }
+}
+
+/// Words as the value they spell: a number, yes or no, or the words.
+pub(crate) fn typed(s: String) -> Value {
+    match (finite(&s).filter(|n| format_number(*n) == s), flag(&s)) {
+        (Some(n), _) => Value::Number(n),
+        (None, Some(flag)) => Value::Flag(flag),
+        (None, None) => Value::Text(s),
     }
 }
 
@@ -699,8 +702,8 @@ fn check(kind: Kind, written: Written) -> Option<Value> {
             let word = s.trim().to_ascii_lowercase();
             words.contains(&word.as_str()).then_some(Value::Text(word))
         }
-        (Kind::OneOf(_), _) => None,
         (_, v @ Value::Expr(_)) => Some(v),
+        (Kind::OneOf(_), _) => None,
         (Kind::Text, v @ Value::Text(_)) => Some(v),
         (Kind::Text, Value::Number(n)) => Some(Value::Text(format_number(n))),
         (Kind::Text, Value::Flag(_)) => None,

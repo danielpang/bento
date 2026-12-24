@@ -110,7 +110,7 @@ pub fn table(table: &Table, look: TableLook, at: u64, all_at: u64, t: &Tokens, k
         }
     }
     let mut block = col().w_full().radius(RADIUS).fill(t.panel).border(1.0, t.line).child(if fits { grid } else { row().w_full().scroll_x().child(grid) });
-    if total == 0 {
+    if total == 0 && !needle.is_empty() {
         block = block.child(row().w_full().px(12.0).py(9.0).child(label("No rows match.", 12.5, 450.0, t.dim)));
     }
     let block = if shown == total {

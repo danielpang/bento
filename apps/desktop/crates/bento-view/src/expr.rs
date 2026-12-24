@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use crate::MAX_VALUE_BYTES;
+
 /// How deep an expression may nest.
 const MAX_DEPTH: usize = 32;
 
@@ -27,6 +29,8 @@ impl Val {
 /// A number as a person reads it: no noise from how it is stored.
 pub fn shown(n: f64) -> String {
     let rounded = (n * 1e6).round() / 1e6;
+    // Past what six decimals can be taken of, and a zero that kept a sign.
+    let rounded = if !rounded.is_finite() { n } else if rounded == 0.0 { 0.0 } else { rounded };
     if rounded.fract() == 0.0 && rounded.abs() < 1e15 {
         format!("{rounded:.0}")
     } else {
@@ -140,6 +144,24 @@ impl Expr {
         names
     }
 
+    /// The words written in it, which are the only words it can answer with besides a
+    /// value's own.
+    pub fn texts(&self) -> Vec<&str> {
+        fn walk<'a>(node: &'a Node, into: &mut Vec<&'a str>) {
+            match node {
+                Node::Value(Val::Text(words)) => into.push(words),
+                Node::Value(_) | Node::Name(_) => {}
+                Node::Not(a) | Node::Negate(a) => walk(a, into),
+                Node::Pair(_, a, b) => [a, b].into_iter().for_each(|n| walk(n, into)),
+                Node::Either(a, b, c) => [a, b, c].into_iter().for_each(|n| walk(n, into)),
+                Node::Call(_, args) => args.iter().for_each(|arg| walk(arg, into)),
+            }
+        }
+        let mut texts = Vec::new();
+        walk(&self.0, &mut texts);
+        texts
+    }
+
     /// What it works out to with `value` answering for each name. None when a name is
     /// unknown, a value is of the wrong kind, or the answer is not a number anyone can read.
     pub fn eval(&self, value: &dyn Fn(&str) -> Option<Val>) -> Option<Val> {
@@ -200,7 +222,10 @@ fn pair(op: Op, a: Val, b: Val) -> Option<Val> {
         (Op::Ne, a, b) => Some(Val::Flag(a != b)),
         (Op::Add, Val::Number(a), Val::Number(b)) => finite(a + b),
         // Words joined to anything are words.
-        (Op::Add, a @ Val::Text(_), b) | (Op::Add, a, b @ Val::Text(_)) => Some(Val::Text(format!("{a}{b}"))),
+        (Op::Add, a @ Val::Text(_), b) | (Op::Add, a, b @ Val::Text(_)) => {
+            let joined = format!("{a}{b}");
+            (joined.len() <= MAX_VALUE_BYTES).then_some(Val::Text(joined))
+        }
         (op, Val::Number(a), Val::Number(b)) => match op {
             Op::Lt => Some(Val::Flag(a < b)),
             Op::Le => Some(Val::Flag(a <= b)),
@@ -261,10 +286,11 @@ impl<'a> Reader<'a> {
 
     /// The operators of one level, loosest first. A longer spelling comes before a shorter
     /// one it starts with.
-    const LEVELS: [&'static [(&'static str, Op)]; 5] = [
+    const LEVELS: [&'static [(&'static str, Op)]; 6] = [
         &[("||", Op::Or)],
         &[("&&", Op::And)],
-        &[("===", Op::Eq), ("!==", Op::Ne), ("==", Op::Eq), ("!=", Op::Ne), ("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)],
+        &[("===", Op::Eq), ("!==", Op::Ne), ("==", Op::Eq), ("!=", Op::Ne)],
+        &[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)],
         &[("+", Op::Add), ("-", Op::Sub)],
         &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Rem)],
     ];
@@ -312,7 +338,8 @@ impl<'a> Reader<'a> {
         }
         if first.is_ascii_digit() || first == '.' {
             let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
-            let n: f64 = rest[..end].parse().map_err(|_| format!("`{}` is not a number", &rest[..end]))?;
+            let not_one = || format!("`{}` is not a number", &rest[..end]);
+            let n = rest[..end].parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(not_one)?;
             self.at += end;
             return Ok(Node::Value(Val::Number(n)));
         }
@@ -393,6 +420,24 @@ mod tests {
             assert!(read(src).is_err(), "{src}");
         }
         assert!(read(&"(".repeat(500)).unwrap_err().contains("too deep"));
+    }
+
+    #[test]
+    fn a_comparison_binds_tighter_than_an_equality_and_a_zero_has_no_sign() {
+        assert_eq!(worked("cold == runs > 5").as_deref(), Some("true"));
+        assert_eq!(worked("0 * -1").as_deref(), Some("0"));
+        assert_eq!(worked("round(0 - 0.4)").as_deref(), Some("0"));
+        assert!(!shown(1e305).contains("inf"));
+        assert!(read(&"9".repeat(400)).is_err());
+    }
+
+    #[test]
+    fn words_joined_past_a_value_s_length_are_nothing() {
+        let long = "x".repeat(MAX_VALUE_BYTES / 2 + 1);
+        let names = |_: &str| Some(Val::Text(long.clone()));
+        assert!(read("a + 'b'").unwrap().eval(&names).is_some());
+        assert_eq!(read("a + a").unwrap().eval(&names), None);
+        assert_eq!(read("'a.png' + (x ? 'b' : 'c')").unwrap().texts(), ["a.png", "b", "c"]);
     }
 
     #[test]

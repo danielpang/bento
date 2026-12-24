@@ -162,7 +162,7 @@ Use these when the answer depends on a number or a choice the person may want to
 </Show>
 ```
 
-`State` names each value and what it starts as: a number, `true` or `false`, or words in quotes. A `Slider` changes a number, a `Toggle` a `true` or `false`, a `Select` one of its `options`. Each names its value with `bind`.
+`State` names each value and what it starts as: a number, `true` or `false`, or words in quotes. A `Slider` changes a number, a `Toggle` a `true` or `false`, a `Select` one of its `options` (an option that is a number sets a number). Each names its value with `bind`.
 
 An attribute in braces is worked out from those values, again each time one changes: `value={runs * 6}`. It can use `+ - * / %`, comparisons, `&&`, `||`, `!`, `a ? b : c`, words in single quotes, and `round`, `floor`, `ceil`, `abs`, `min` and `max`. `round(x, 1)` keeps one decimal. `+` joins words to a number. Only attributes are worked out, never the text between tags, so put a number that changes in a `Stat`. `Show` draws what is inside it only while `when` is true.
 

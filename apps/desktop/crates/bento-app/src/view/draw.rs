@@ -198,10 +198,22 @@ fn control(e: &Element, at: u64, c: &Ctx) -> Option<El> {
     let bound = controls::Bound { block, name, at };
     let words = said(e, "label");
     let words = words.as_deref().unwrap_or(name);
+    // A value of another kind than the control sets shows the control at rest, since the next
+    // press sets one it can show.
     Some(match (e.tag, values.get(name)?) {
-        (Tag::Slider, Val::Number(value)) => controls::slider(bound, words, *value, state::range(e), e.number("step"), c.t, c.k),
-        (Tag::Toggle, Val::Flag(on)) => controls::toggle(bound, words, *on, c.t, c.k),
-        (Tag::Select, Val::Text(picked)) => controls::select(bound, words, &state::options(e), picked, c.t, c.k),
+        (Tag::Slider, value) => {
+            let (min, max) = state::range(e);
+            let value = if let Val::Number(n) = value { *n } else { min };
+            controls::slider(bound, words, value, (min, max), e.number("step"), c.t, c.k)
+        }
+        (Tag::Toggle, value) => controls::toggle(bound, words, matches!(value, Val::Flag(true)), c.t, c.k),
+        (Tag::Select, picked) => {
+            let options = state::options(e);
+            if options.is_empty() {
+                return None;
+            }
+            controls::select(bound, words, &options, picked, c.t, c.k)
+        }
         _ => return None,
     })
 }
@@ -227,7 +239,7 @@ fn said(e: &Element, name: &str) -> Option<String> {
 
 /// `part`, with whatever `e` holds that is not one of its `item`s under it.
 fn with_strays(e: &Element, item: Tag, part: El, at: u64, c: &Ctx) -> El {
-    let strays: Vec<(usize, &Node)> = e.children().iter().enumerate().filter(|(_, n)| !matches!(n, Node::Element(e) if e.tag == item)).collect();
+    let strays: Vec<(usize, &Node)> = e.children().iter().enumerate().filter(|(_, n)| !unseen(n) && !matches!(n, Node::Element(e) if e.tag == item)).collect();
     if strays.is_empty() {
         return part;
     }
@@ -237,7 +249,7 @@ fn with_strays(e: &Element, item: Tag, part: El, at: u64, c: &Ctx) -> El {
 }
 
 fn each(nodes: &[Node], at: u64, c: &Ctx) -> Vec<El> {
-    nodes.iter().enumerate().map(|(i, n)| node(n, i, at, c)).collect()
+    nodes.iter().enumerate().filter(|(_, n)| !unseen(n)).map(|(i, n)| node(n, i, at, c)).collect()
 }
 
 fn tone(e: &Element) -> Tone {

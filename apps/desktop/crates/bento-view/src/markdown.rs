@@ -16,7 +16,7 @@ pub fn as_markdown(text: &str) -> String {
         out.push_str(&text[at..span.block.start]);
         at = span.block.end;
         // A page that cannot run a control shows the view as it starts.
-        let written = flow(&state::settle(&view, &state::declared(&view)).nodes);
+        let written = flow(&state::as_written(state::settle(&view, &state::declared(&view))).nodes);
         if written.is_empty() {
             continue;
         }
@@ -366,4 +366,19 @@ Then that.</Step>
         let picture = view(r#"<Image src="artifacts/a.png" alt="The page" />"#);
         assert!(picture.contains("_The page_") && !picture.contains("]("), "{picture}");
     }
+    #[test]
+    fn what_cannot_be_worked_out_is_written_as_it_was() {
+        let out = as_markdown("```view\n<Stat label=\"A\" value={missing * 2} />\n```");
+        assert!(out.contains("{missing \\* 2}"), "{out}");
+    }
+
+    #[test]
+    fn joined_words_cannot_grow_a_view_past_what_was_written() {
+        let long = "x".repeat(1000);
+        let sum = vec!["a"; 400].join("+");
+        let stats = format!("<Stat label=\"a\" value={{{sum}}} />\n").repeat(200);
+        let out = as_markdown(&format!("```view\n<State a=\"{long}\" />\n{stats}```"));
+        assert!(out.len() < 400_000, "{}", out.len());
+    }
+
 }

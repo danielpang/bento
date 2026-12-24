@@ -94,20 +94,25 @@ impl Around {
 /// The pictures the views `srcs` name in the work of the card `feature`, less any not named
 /// as a picture. `draft` as the blocks are read when drawn, so each is read once.
 fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, draft: bool, s: &State) -> Vec<(String, Pictured)> {
-    fn named(nodes: &[bento_view::Node], into: &mut Vec<String>) {
+    fn named(view: &View, nodes: &[bento_view::Node], into: &mut Vec<String>) {
         for node in nodes {
             let bento_view::Node::Element(e) = node else { continue };
-            if let (bento_view::Tag::Image, Some(src)) = (e.tag, e.text("src")) {
-                into.push(src.trim().to_owned());
+            match (e.tag, e.value("src")) {
+                (bento_view::Tag::Image, Some(bento_view::Value::Text(src))) => into.push(src.trim().to_owned()),
+                // A picture chosen by the view's values: every name it could be.
+                (bento_view::Tag::Image, Some(bento_view::Value::Expr(src))) => {
+                    into.extend(bento_view::state::words(view, src).into_iter().map(|src| src.trim().to_owned()));
+                }
+                _ => {}
             }
-            named(e.children(), into);
+            named(view, e.children(), into);
         }
     }
     let Some(feature) = feature else { return Vec::new() };
     let mut names = Vec::new();
     for src in srcs {
         if let Ok(view) = read(src, draft).as_ref() {
-            named(&view.nodes, &mut names);
+            named(view, &view.nodes, &mut names);
         }
     }
     names.sort();

@@ -47,6 +47,24 @@ pub fn options(e: &Element) -> Vec<&str> {
     all.filter(|option| !option.is_empty()).collect()
 }
 
+/// The value picking `option` sets, typed as `State` would have typed it.
+pub fn choice(option: &str) -> Val {
+    stated(&crate::parse::typed(option.to_owned())).unwrap_or_else(|| Val::Text(option.to_owned()))
+}
+
+fn stated(value: &Value) -> Option<Val> {
+    Some(match value {
+        Value::Number(n) => Val::Number(*n),
+        Value::Flag(on) => Val::Flag(*on),
+        Value::Text(s) => Val::Text(s.clone()),
+        Value::Expr(_) => return None,
+    })
+}
+
+fn written(e: &Element, name: &str) -> bool {
+    !matches!(e.value(name), Some(Value::Expr(_)))
+}
+
 /// Where a slider starts and ends, the start first whichever way they were written.
 pub fn range(e: &Element) -> (f64, f64) {
     let (min, max) = (e.number("min").unwrap_or(0.0), e.number("max").unwrap_or(100.0));
@@ -62,21 +80,24 @@ pub fn declared(view: &View) -> Values {
             return;
         }
         for (name, value) in &e.attrs {
-            let value = match value {
-                Value::Number(n) => Val::Number(*n),
-                Value::Flag(on) => Val::Flag(*on),
-                Value::Text(s) => Val::Text(s.clone()),
-                Value::Expr(_) => continue,
-            };
-            values.declare(name, value);
+            if let Some(value) = stated(value) {
+                values.declare(name, value);
+            }
         }
     });
     each(&view.nodes, &mut |e| {
         let Some(name) = e.text("bind") else { return };
         match e.tag {
-            Tag::Slider => values.declare(name, Val::Number(range(e).0)),
+            Tag::Slider => {
+                let (min, max) = range(e);
+                values.declare(name, Val::Number(min));
+                // A start outside the slider would show one number and work out with another.
+                if let (Some((_, Val::Number(n))), true) = (values.0.iter_mut().find(|(held, _)| held == name), written(e, "min") && written(e, "max")) {
+                    *n = n.clamp(min, max);
+                }
+            }
             Tag::Toggle => values.declare(name, Val::Flag(false)),
-            Tag::Select => values.declare(name, Val::Text(options(e).first().copied().unwrap_or_default().to_owned())),
+            Tag::Select => values.declare(name, choice(options(e).first().copied().unwrap_or_default())),
             _ => {}
         }
     });
@@ -141,11 +162,69 @@ pub fn settle(view: &View, values: &Values) -> View {
     View { nodes: settle_nodes(&view.nodes, values), notes: view.notes.clone(), open: view.open, cut_at: view.cut_at }
 }
 
-/// What is wrong with the expressions of a view, in words for its writer.
+/// A settled view for a reader with nothing to draw it: what could not be worked out
+/// becomes the words it was written as.
+pub fn as_written(mut view: View) -> View {
+    fn walk(nodes: &mut [Node]) {
+        for node in nodes {
+            let Node::Element(e) = node else { continue };
+            for (name, value) in &mut e.attrs {
+                if let (Value::Expr(src), true) = (&*value, name != "when") {
+                    *value = Value::Text(format!("{{{src}}}"));
+                }
+            }
+            if let Body::Flow(children) = &mut e.body {
+                walk(children);
+            }
+        }
+    }
+    walk(&mut view.nodes);
+    view
+}
+
+/// The words an expression could answer with: the ones written in it, and when it reads a
+/// value, the words any value starts as or a `Select` offers.
+pub fn words(view: &View, src: &str) -> Vec<String> {
+    let Ok(read) = expr::read(src) else { return Vec::new() };
+    let mut words: Vec<String> = read.texts().into_iter().map(str::to_owned).collect();
+    if !read.names().is_empty() {
+        words.extend(declared(view).0.into_iter().filter_map(|(_, v)| matches!(v, Val::Text(_)).then(|| v.to_string())));
+        each(&view.nodes, &mut |e| {
+            if e.tag == Tag::Select {
+                words.extend(options(e).into_iter().map(str::to_owned));
+            }
+        });
+    }
+    words
+}
+
+/// What is wrong with a control, if anything.
+fn control_fault(e: &Element, values: &Values) -> Option<String> {
+    let takes = match e.tag {
+        Tag::Slider => "a number",
+        Tag::Toggle => "true or false",
+        Tag::Select => "",
+        _ => return None,
+    };
+    let tag = e.tag.name();
+    let Some(name) = e.text("bind") else { return Some(format!("<{tag}> has no `bind`, so it changes nothing and is not drawn.")) };
+    if e.tag == Tag::Select && options(e).is_empty() {
+        return Some(format!("<{tag}> bound to `{name}` has no `options`."));
+    }
+    let fits = match (e.tag, values.get(name)?) {
+        (Tag::Slider, Val::Number(_)) | (Tag::Toggle, Val::Flag(_)) | (Tag::Select, _) => true,
+        _ => false,
+    };
+    (!fits).then(|| format!("<{tag}> is bound to `{name}`, which <State> does not start as {takes}."))
+}
+
+/// What is wrong with the expressions and controls of a view, in words for its writer.
 pub fn faults(view: &View) -> Vec<String> {
     let values = declared(view);
     let mut said = Vec::new();
     each(&view.nodes, &mut |e| {
+        said.extend(control_fault(e, &values));
+        let spec = e.tag.spec();
         for (name, value) in &e.attrs {
             let Value::Expr(src) = value else { continue };
             let tag = e.tag.name();
@@ -155,8 +234,15 @@ pub fn faults(view: &View) -> Vec<String> {
                     let unknown: Vec<&str> = x.names().into_iter().filter(|n| values.get(n).is_none()).collect();
                     if !unknown.is_empty() {
                         said.push(format!("<{tag}> {name}={{{src}}} reads `{}`, which no <State> declares. It is shown as written.", unknown.join("`, `")));
-                    } else if x.eval(&|n| values.get(n).cloned()).is_none() {
-                        said.push(format!("<{tag}> {name}={{{src}}} does not work out with the values <State> starts with. It is shown as written."));
+                        continue;
+                    }
+                    let kind = spec.attrs.iter().find(|a| a.name == name).map(|a| a.kind);
+                    match (x.eval(&|n| values.get(n).cloned()), kind) {
+                        (None, _) => said.push(format!("<{tag}> {name}={{{src}}} does not work out with the values <State> starts with. It is shown as written.")),
+                        (Some(answer), Some(kind)) if fit(kind, answer.clone()).is_none() => {
+                            said.push(format!("<{tag}> {name}={{{src}}} works out to `{answer}`, which `{name}` cannot take. It is left out."));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -206,6 +292,32 @@ mod tests {
         values.set("nobody", Val::Number(1.0));
         assert_eq!(values.get("nobody"), None);
         assert_eq!(stat(&settle(&view, &values)).as_deref(), Some("96"));
+    }
+
+    #[test]
+    fn a_start_is_typed_as_written_and_kept_inside_its_slider() {
+        let view = parse("<State runs={500} size=\"10\" />\n<Slider bind=\"runs\" max={200} />\n<Select bind=\"size\" options=\"10, 20\" />\n<Select bind=\"page\" options=\"5, all\" />").unwrap();
+        let values = declared(&view);
+        assert_eq!(values.get("runs"), Some(&Val::Number(200.0)));
+        assert_eq!(values.get("size"), Some(&Val::Number(10.0)));
+        assert_eq!(values.get("page"), Some(&Val::Number(5.0)));
+        assert_eq!(choice("all"), Val::Text("all".into()));
+        assert!(faults(&view).is_empty(), "{:?}", faults(&view));
+    }
+
+    #[test]
+    fn a_control_or_an_answer_that_does_not_fit_is_said() {
+        let view = parse("<State a=\"x\" />\n<Slider bind=\"a\" />\n<Select bind=\"b\" options=\"\" />\n<Callout tone={a}>Body</Callout>").unwrap();
+        let said = faults(&view);
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[0].contains("not start as a number") && said[1].contains("no `options`") && said[2].contains("cannot take"), "{said:?}");
+    }
+
+    #[test]
+    fn the_words_an_expression_could_answer_with_are_listed() {
+        let view = parse("<State dark={false} />\n<Select bind=\"shot\" options=\"a.png, b.png\" />\n<Image src={dark ? 'd.png' : shot} />").unwrap();
+        assert_eq!(words(&view, "dark ? 'd.png' : shot"), ["d.png", "a.png", "a.png", "b.png"]);
+        assert_eq!(words(&view, "'only.png'"), ["only.png"]);
     }
 
     #[test]
