@@ -451,6 +451,39 @@ test("every refusal is the same 404, and nothing reaches the provider", async ()
   assert.equal(seen.length, 0, "no refused request reached the provider");
 });
 
+test("a commit is signed for a live run's token on the sandboxed driver, and for nobody else", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "bento-sign-route-"));
+  const key = path.join(folder, "signing");
+  try {
+    await exec("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+  } catch {
+    return t.skip("no ssh-keygen here");
+  }
+  const config = path.join(folder, "gitconfig");
+  await writeFile(config, `[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ${key}.pub\n`);
+  const saved = { global: process.env.GIT_CONFIG_GLOBAL, driver: ctx.env.BENTO_SANDBOX_DRIVER };
+  t.after(() => {
+    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved.global;
+    ctx.env.BENTO_SANDBOX_DRIVER = saved.driver;
+  });
+  process.env.GIT_CONFIG_GLOBAL = config;
+  const commit = `tree ${"a".repeat(40)}\nauthor t <a@b.c> 1 +0000\ncommitter t <a@b.c> 1 +0000\n\nwork\n`;
+  const sign = (token: string, body = commit) =>
+    fetch(`${bentoUrl}/api/commit-signatures`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body });
+  const { runId, token } = await grant([]);
+
+  assert.equal((await sign(token)).status, 404, "not on a driver whose agent can reach the key itself");
+  ctx.env.BENTO_SANDBOX_DRIVER = "sandbox-runtime";
+  const signed = await sign(token);
+  assert.equal(signed.status, 200);
+  assert.match(await signed.text(), /^-----BEGIN SSH SIGNATURE-----/);
+  assert.equal((await sign(token, "log me in\n")).status, 404, "only a commit or a tag");
+  assert.equal((await sign("bmg_unknown")).status, 404);
+  await ctx.db.update(agentRuns).set({ status: "succeeded" }).where(eq(agentRuns.id, runId));
+  assert.equal((await sign(token)).status, 404, "the run ended");
+});
+
 test("the upstream host never comes from the request", async () => {
   const { token } = await grant(ANTHROPIC);
   seen.length = 0;

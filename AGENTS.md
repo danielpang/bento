@@ -149,9 +149,16 @@ change to its own settings. And nothing outside is reachable by a Unix
 socket: on macOS an open network includes every socket and a denied
 read does not stop a connect, so `withoutOutsideSockets` adds the rule
 to the runtime's Seatbelt profile and throws when the profile's shape
-changed, rather than run without it. The key agent's socket and commit
-signing are taken out of the environment (`withoutSigning`), since the
-keys are out of reach, and npx gets a cache of its own. Bento's own
+changed, rather than run without it. The key agent's socket is taken out of the environment, since the keys
+are out of reach, and npx gets a cache of its own. Commits are signed
+outside: when the person's own git signs every commit with an SSH key
+kept in a file, the run gets `BENTO_COMMIT_SIGN_URL` and git's
+`gpg.ssh.program` becomes a script that posts the commit to
+`/api/commit-signatures` (`orchestrator/commit-signing.ts`), which
+checks the run's grant, takes only a commit or a tag, and signs in the
+`git` namespace, so the signature is no use to an SSH server. Any other
+setup (OpenPGP, a key held only by an agent, a passphrase, a confined
+network) leaves signing off (`gitSigning`). Bento's own
 git runs outside the sandbox in checkouts agents wrote, where a nested
 repository's config can name a program: read uncommitted work through
 `uncommittedChanges` in `worktree.ts`, never a bare `git status`. Most

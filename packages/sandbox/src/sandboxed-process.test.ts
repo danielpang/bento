@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -100,7 +101,7 @@ test("a sandbox that cannot start says what is missing", async () => {
   await assert.rejects(driver.prepare(), /bubblewrap \(bwrap\) not installed/);
 });
 
-test("commits are not signed, because the signing keys are unreadable, and config the run brought stays", async () => {
+test("with no server to sign, commits are not signed, and config the run brought stays", async () => {
   const { workspace } = await worktree();
   const driver = new SandboxedProcessDriver({ dataDir: "/data", runtime: fakeRuntime({}) });
   const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
@@ -194,4 +195,69 @@ test("opencode's moved settings folder is not writable", async () => {
   const driver = new SandboxedProcessDriver({ dataDir, runtime: fakeRuntime({}), home: "/home/someone" });
   const policy = await driver.policyFor(workspace, workspace, { OPENCODE_CONFIG_DIR: "/home/someone/oc" });
   assert.ok(!policy.filesystem.allowWrite.includes("/home/someone/oc"));
+});
+
+const hasSshKeygen = (() => {
+  try {
+    execFileSync("ssh-keygen", ["-Y", "sign"], { stdio: "pipe" });
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+})();
+
+test("a commit is signed by the server that holds the key, and stays unsigned on a confined network", { skip: !hasSshKeygen }, async (t) => {
+  const { workspace, checkout } = await worktree();
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "bento-srt-home-")));
+  const key = path.join(home, "outside", "signing");
+  await mkdir(path.dirname(key));
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+  const asked: string[] = [];
+  const server = http.createServer((request, response) => {
+    const body: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => body.push(chunk));
+    request.on("end", () => {
+      asked.push(request.headers.authorization ?? "");
+      response.end(execFileSync("ssh-keygen", ["-Y", "sign", "-n", "git", "-f", key], { input: Buffer.concat(body), stdio: ["pipe", "pipe", "ignore"] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const env = {
+    BENTO_COMMIT_SIGN_URL: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/`,
+    BENTO_COMMIT_SIGN_AUTH: "Bearer run",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "4",
+    GIT_CONFIG_KEY_0: "commit.gpgsign",
+    GIT_CONFIG_VALUE_0: "true",
+    GIT_CONFIG_KEY_1: "user.signingkey",
+    GIT_CONFIG_VALUE_1: path.join(home, ".ssh", "unreadable.pub"),
+    GIT_CONFIG_KEY_2: "user.name",
+    GIT_CONFIG_VALUE_2: "t",
+    GIT_CONFIG_KEY_3: "user.email",
+    GIT_CONFIG_VALUE_3: "a@b.c",
+  };
+  const commit = async (driver: SandboxedProcessDriver, message: string) => {
+    const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
+    let out = "";
+    const script = `git commit -q --allow-empty -m ${message} 2>&1; git cat-file commit HEAD`;
+    for await (const chunk of driver.exec(handle, ["sh", "-c", script], { env, cwd: checkout })) if (chunk.kind === "stdout") out += chunk.data;
+    return out;
+  };
+
+  const signed = await commit(new SandboxedProcessDriver({ dataDir: "/data", home, runtime: fakeRuntime({}) }), "signed");
+  assert.match(signed, /^gpgsig -----BEGIN SSH SIGNATURE-----$/m);
+  assert.deepEqual(asked, ["Bearer run"]);
+  const allowed = path.join(home, "allowed");
+  await writeFile(allowed, `a@b.c ${execFileSync("cat", [`${key}.pub`], { encoding: "utf8" })}`);
+  execFileSync("git", ["-c", "gpg.ssh.program=ssh-keygen", "-c", `gpg.ssh.allowedSignersFile=${allowed}`, "verify-commit", "HEAD"], {
+    cwd: checkout,
+    stdio: "pipe",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+  });
+
+  const confined = await commit(new SandboxedProcessDriver({ dataDir: "/data", home, allowedDomains: ["example.com"], runtime: fakeRuntime({}) }), "unsigned");
+  assert.match(confined, /\n\nunsigned\n$/);
+  assert.doesNotMatch(confined, /gpgsig/);
+  assert.equal(asked.length, 1);
 });

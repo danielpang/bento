@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ExecChunk, ExecOptions, SandboxHandle } from "./driver.js";
@@ -147,6 +147,16 @@ async function keychainHas(service: string): Promise<boolean> {
   });
 }
 
+export const SIGN_URL_ENV = "BENTO_COMMIT_SIGN_URL";
+export const SIGN_AUTH_ENV = "BENTO_COMMIT_SIGN_AUTH";
+const SIGNER = ".cache/bento-sandbox/sign-commit";
+/** Called as ssh-keygen is: -Y sign -n git -f <key> [-U] <file>, the signature left in <file>.sig. */
+const SIGNER_SCRIPT = `#!/bin/sh
+[ "$1" = "-Y" ] && [ "$2" = "sign" ] || exit 1
+for file; do :; done
+exec curl -sS --fail --max-time 20 -H "Authorization: $${SIGN_AUTH_ENV}" -H "Content-Type: application/octet-stream" --data-binary "@$file" -o "$file.sig" "$${SIGN_URL_ENV}"
+`;
+
 /** npx runs what it finds in npm's cache, so agents keep one apart from the person's. */
 const NPM_CACHE = ".cache/bento-sandbox/npm";
 
@@ -182,13 +192,30 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
     if (argv.length === 0) throw new Error("empty argv");
     const runtime = await this.runtime();
     const cwd = opts?.cwd ?? handle.workdir;
+    const signer = await this.signer(opts?.env);
     const policy = await this.policyFor(handle.workdir, cwd, opts?.env);
     // `exec` so a cancel's signal reaches the sandbox, not a shell in front of it.
     const wrapped = await runtime.wrapWithSandbox(`exec ${argv.map(shellQuote).join(" ")}`, undefined, policy);
     yield* super.exec(handle, ["/bin/sh", "-c", `exec ${wrapped}`], {
       ...opts,
-      env: withoutSigning({ ...process.env, npm_config_cache: path.join(this.home, NPM_CACHE), ...opts?.env }),
+      env: gitSigning({ ...process.env, npm_config_cache: path.join(this.home, NPM_CACHE), ...opts?.env }, signer),
     });
+  }
+
+  /**
+   * The program git signs with when the server offered to sign: it posts the
+   * commit to the server, which holds the key. Not on a confined network,
+   * which cannot reach the server.
+   */
+  private async signer(env: Record<string, string> | undefined): Promise<string | null> {
+    if (this.options.allowedDomains || !env?.[SIGN_URL_ENV] || !env[SIGN_AUTH_ENV]) return null;
+    const program = path.join(this.home, SIGNER);
+    if ((await readFile(program, "utf8").catch(() => null)) !== SIGNER_SCRIPT) {
+      await mkdir(path.dirname(program), { recursive: true });
+      await writeFile(program, SIGNER_SCRIPT, { mode: 0o755 });
+      await chmod(program, 0o755);
+    }
+    return program;
   }
 
   /** What one run may read and write. Exposed for tests and for saying it in a transcript. */
@@ -232,6 +259,7 @@ export class SandboxedProcessDriver extends LocalProcessDriver {
           ...sockets,
           ...(await this.toolSettings(env)),
           ...(await this.claudeLoginFiles(env)),
+          ...((await isFile(path.join(this.home, SIGNER))) ? [path.join(this.home, SIGNER)] : []),
         ]),
       },
       // /tmp/claude is the TMPDIR the runtime gives every command.
@@ -331,14 +359,19 @@ function listOf(value: string, separator: string): string[] {
 }
 
 /** The signing keys and the key agent are out of an agent's reach, so a commit that must be signed fails. */
-function withoutSigning(env: NodeJS.ProcessEnv): Record<string, string> {
+function gitSigning(env: NodeJS.ProcessEnv, signer: string | null): Record<string, string> {
   const count = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   const defined = Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  const settings = Object.entries(signer ? { "gpg.format": "ssh", "gpg.ssh.program": signer } : { "commit.gpgsign": "false" });
   return {
     ...Object.fromEntries(defined.filter(([name]) => name !== "SSH_AUTH_SOCK")),
-    GIT_CONFIG_COUNT: String(count + 1),
-    [`GIT_CONFIG_KEY_${count}`]: "commit.gpgsign",
-    [`GIT_CONFIG_VALUE_${count}`]: "false",
+    GIT_CONFIG_COUNT: String(count + settings.length),
+    ...Object.fromEntries(
+      settings.flatMap(([key, value], index) => [
+        [`GIT_CONFIG_KEY_${count + index}`, key],
+        [`GIT_CONFIG_VALUE_${count + index}`, value],
+      ]),
+    ),
   };
 }
 
@@ -483,6 +516,10 @@ async function sameFile(a: string, b: string): Promise<boolean> {
 function inside(candidate: string, parent: string): boolean {
   const relative = path.relative(parent, candidate);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+async function isFile(target: string): Promise<boolean> {
+  return stat(target).then((entry) => entry.isFile(), () => false);
 }
 
 function unique(values: readonly string[]): string[] {

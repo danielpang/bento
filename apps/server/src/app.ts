@@ -28,6 +28,7 @@ import { projectChatRoutes } from "./routes/project-chat.js";
 import { BrowserHost } from "./browser/host.js";
 import { browserHostRoutes, browserToolRoutes } from "./routes/browser.js";
 import { projectToolRoutes } from "./routes/project-tools.js";
+import { commitSigningRoutes } from "./routes/commit-signing.js";
 import { modelProxyRoutes } from "./routes/model-proxy.js";
 import { accountRoutes } from "./routes/account.js";
 import { flagRoutes } from "./routes/flags.js";
@@ -73,6 +74,8 @@ export function createApp(ctx: AppContext) {
   app.route("/api/mcp-gateway", mcpGatewayRoutes(ctx));
   // The same grant token, for a project coordinator's thread commands.
   app.route("/api/project-tools", projectToolRoutes(ctx));
+  // And for signing the commits of an agent kept from the person's key.
+  app.route("/api/commit-signatures", commitSigningRoutes(ctx));
   // And for agents using the desktop app's browser panel.
   const browserHost = new BrowserHost();
   app.route("/api/browser-tools", browserToolRoutes(ctx, browserHost));

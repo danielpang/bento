@@ -131,6 +131,7 @@ import { runSlots } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
 import { cannotRenewClaudeLogin, claudeLogins } from "./claude-login.js";
+import { COMMIT_SIGN_AUTH_ENV, COMMIT_SIGN_URL_ENV, personSigningKey } from "./commit-signing.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
 import { probeModelProxy, proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
@@ -586,7 +587,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       toolsBase = null;
     }
   }
-  if (toolsBase && !grantToken) {
+  // The sandbox keeps the agent from the person's signing key, so this server signs.
+  const signBase = driver.isolation === "sandbox-runtime" && (await personSigningKey()) ? resolveGatewayBase(ctx, driver) : null;
+  if ((toolsBase || signBase) && !grantToken) {
     try {
       grantToken = await mintRunGrant(ctx, {
         runId,
@@ -603,6 +606,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     (coordinatorRun || threadRun) && toolsBase && grantToken
       ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
       : {};
+
+  const commitSigningEnv: Record<string, string> =
+    signBase && grantToken ? { [COMMIT_SIGN_URL_ENV]: `${signBase}/api/commit-signatures`, [COMMIT_SIGN_AUTH_ENV]: `Bearer ${grantToken}` } : {};
 
   // MCP servers are attached before the command is built, so the gateway
   // flags join the argv. Never fails the run.
@@ -742,6 +748,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ...withToolConfig(customProvider?.env ?? {}, toolEnv),
     ...mcpEnv,
     ...projectToolsEnv,
+    ...commitSigningEnv,
     ...(browsing.browser?.via === "bento" && grantToken ? { [BENTO_BROWSER_TOKEN_ENV]: grantToken } : {}),
   };
 
