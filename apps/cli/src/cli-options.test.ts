@@ -64,3 +64,9 @@ test("the sandbox flag takes the three drivers and refuses anything else", () =>
   assert.equal(parseCliOptions(["runner", "--server", "http://localhost:1", "--sandbox", "local-process"]).sandbox, "local-process");
   assert.throws(() => parseCliOptions(["serve", "--sandbox", "vm"]), /sandbox-runtime/);
 });
+
+test("serve and runner take the operating system's sandbox, and refuse one that does not exist", () => {
+  assert.equal(parseCliOptions(["serve", "--sandbox", "sandbox-runtime"]).sandbox, "sandbox-runtime");
+  assert.equal(parseCliOptions(["runner", "--server", "https://b.example", "--sandbox", "sandbox-runtime"]).sandbox, "sandbox-runtime");
+  assert.throws(() => parseCliOptions(["serve", "--sandbox", "sprite"]), /sandbox-runtime/);
+});

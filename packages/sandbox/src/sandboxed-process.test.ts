@@ -75,3 +75,13 @@ test("a sandbox that cannot start says what is missing", async () => {
   const driver = new SandboxedProcessDriver({ dataDir: "/data", runtime: fakeRuntime({}, ["bubblewrap (bwrap) not installed"]) });
   await assert.rejects(driver.prepare(), /bubblewrap \(bwrap\) not installed/);
 });
+
+test("commits are not signed, because the signing keys are unreadable, and config the run brought stays", async () => {
+  const { workspace } = await worktree();
+  const driver = new SandboxedProcessDriver({ dataDir: "/data", runtime: fakeRuntime({}) });
+  const handle = await driver.provision({ projectId: "p", workspaceKey: "card", hostWorkspacePath: workspace });
+  const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "user.name", GIT_CONFIG_VALUE_0: "kept" };
+  let out = "";
+  for await (const chunk of driver.exec(handle, ["sh", "-c", "git config user.name; git config commit.gpgsign"], { env })) if (chunk.kind === "stdout") out += chunk.data;
+  assert.equal(out, "kept\nfalse\n");
+});
