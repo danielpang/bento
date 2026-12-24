@@ -68,6 +68,8 @@ impl Default for Browser {
 pub struct Host {
     /// Whether this computer can draw web pages in the app.
     pub supported: bool,
+    /// The person wants links in their default browser, not here.
+    pub links_outside: bool,
     requests: Option<bento_client::StreamHandle>,
     pub import: import::Import,
     /// The last file a page pointed at, for its notice.
@@ -76,7 +78,7 @@ pub struct Host {
 
 impl Default for Host {
     fn default() -> Host {
-        Host { supported: cfg!(target_os = "macos"), requests: None, import: Default::default(), file: None }
+        Host { supported: cfg!(target_os = "macos"), links_outside: false, requests: None, import: Default::default(), file: None }
     }
 }
 
@@ -115,7 +117,8 @@ impl Browser {
             tab.unseen = false;
             tab.shown = tab.web.shown();
             self.address = TextEdit::new(&tab.shown.url);
-            self.address.focused = tab.shown.url.is_empty();
+            // An agent's tab opens blank for a moment, while the person may be typing in the composer.
+            self.address.focused = tab.feature.is_none() && tab.shown.url.is_empty();
         }
     }
 
@@ -253,10 +256,23 @@ pub fn uncover(s: &mut State) -> bool {
     covered
 }
 
-/// Opens a link inside Bento, or in the person's own browser where Bento cannot draw pages.
+fn links_outside_file() -> std::path::PathBuf {
+    crate::data::data_dir().join("mac-app").join("links-outside")
+}
+
+pub fn load(s: &mut State) {
+    s.browsing.links_outside = links_outside_file().exists();
+}
+
+pub fn choose_links(s: &mut State, outside: bool) {
+    s.browsing.links_outside = outside;
+    crate::pages::settings::keep(s, links_outside_file(), outside.then_some("on"));
+}
+
+/// Opens a link inside Bento, or in the person's default browser when they chose that or Bento cannot draw pages.
 pub fn open_link(s: &mut State, tx: &mut Tx, url: &str) {
     let url = if url.starts_with("www.") { format!("https://{url}") } else { url.to_owned() };
-    if s.browsing.supported && is_web(&url) {
+    if s.browsing.supported && !s.browsing.links_outside && is_web(&url) {
         s.browser.open(&url);
         import::offer(s);
     } else {
@@ -473,6 +489,10 @@ mod tests {
         s.browser = Browser::default();
         open_link(&mut s, &mut Tx::default(), "mailto:someone@a.test");
         assert!(!s.browser.is_open());
+        s.browsing.links_outside = true;
+        open_link(&mut s, &mut Tx::default(), "https://a.test");
+        assert!(!s.browser.is_open(), "the person chose their default browser");
+        s.browsing.links_outside = false;
         s.browsing.supported = false;
         open_link(&mut s, &mut Tx::default(), "https://a.test");
         assert!(!s.browser.is_open());
