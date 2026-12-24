@@ -10,7 +10,7 @@ Use one when an answer has a shape that prose hides: a flow, a structure, a comp
 - Only these tags exist. No HTML, no scripts, no styles.
 - Attribute values go in double quotes. A flag such as `recommended` has no value.
 - `Tab`, `Step`, `Key`, `Option` and `Event` go directly inside their parent.
-- Inside `Code`, `Diff`, `Tree` and `Diagram` the text is kept as written. Do not put a code fence there.
+- Never put a code fence inside a view: it ends the view early. Code goes in `Code`, where the text is kept as written, as it is in `Diff`, `Tree` and `Diagram`.
 - Paths are relative to the repository.
 
 ## Layout
@@ -80,7 +80,7 @@ apps/server/src
 
 ## Data
 
-A `Table` and a `Chart` hold a Markdown table. In a chart the first column names each point and every other column is numbers in one unit.
+A `Table` and a `Chart` hold a Markdown table. In a chart the first column names each point and every other column is numbers in one unit (not `1.2 s` beside `900 ms`), with at most 6 such columns and 60 rows. Anything else is shown as a table.
 
 ```view
 <Table sortable>

@@ -21,7 +21,13 @@ test("every example in the reference draws as written", () => {
 test("a view with a mistake is told where it is", () => {
   const said = checkView("```view\n<Card>\nWords.\n<Sparkle>hi</Sparkle>\n</Card>\n```");
   assert.match(said, /^This view draws, but not as written:/);
-  assert.match(said, /- Line 3: <Sparkle> is not a tag\./);
+  assert.match(said, /- Line 4: <Sparkle> is not a tag\./);
+});
+
+test("the server's copy of the reader is the reader as it is now", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../desktop/crates/bento-view/tests/reports.json", import.meta.url), "utf8")) as { view: string; report: string }[];
+  assert.ok(cases.length >= 5);
+  for (const { view, report } of cases) assert.equal(checkView(view), report, REGENERATE);
 });
 
 test("the reader is called again and again without losing its memory", () => {
@@ -35,18 +41,17 @@ test("a run with no views is only told about diagrams", () => {
   const taught = replyShapeLine({ reference: "/work/.bento-views/views.md", check: null });
   assert.match(taught, /\/work\/\.bento-views\/views\.md/);
   assert.doesNotMatch(taught, /To check a view/);
-  assert.match(replyShapeLine({ reference: "/w/views.md", check: "curl X" }), /To check a view[^\n]*\ncurl X$/);
+  assert.match(replyShapeLine({ reference: "/w/views.md", check: { file: "/w/draft.md", command: "curl X" } }), /To check a view[^\n]*write it to \/w\/draft\.md[^\n]*\ncurl X$/);
 });
 
 test("an answer's views are found and counted by how they turn out", async () => {
-  const { asWrittenShare, emptyTally, tallyAnswer, viewBlocks } = await import("./measure.js");
-  const answer = ["Here.", "```view", "<Card>ok</Card>", "```", "And.", "~~~view", "<Sparkle>no</Sparkle>", "~~~", "```ts", "<Card>", "```", "```view", "<Card>never closed"].join("\n");
-  assert.deepEqual(viewBlocks(answer), ["<Card>ok</Card>", "<Sparkle>no</Sparkle>"]);
+  const { asWrittenShare, emptyTally, tallyAnswer } = await import("./measure.js");
+  const answer = ["Here.", "```view", "<Card>ok</Card>", "```", "And.", "~~~view", "<Sparkle>no</Sparkle>", "~~~", "```ts", "<Card>", "```", "```view", "<Slider bind=\"n\" />", "```"].join("\n");
   const tally = emptyTally();
   tallyAnswer(tally, answer);
   tallyAnswer(tally, "Yes.");
   tallyAnswer(tally, "word ".repeat(200));
-  assert.deepEqual(tally, { answers: 2, withViews: 1, views: 2, asWritten: 1, putRight: 1, refused: 0 });
-  assert.equal(asWrittenShare(tally), 0.5);
+  assert.deepEqual(tally, { answers: 2, withViews: 1, views: 3, asWritten: 1, putRight: 2, refused: 0 });
+  assert.equal(asWrittenShare(tally), 1 / 3);
   assert.equal(asWrittenShare(emptyTally()), null);
 });

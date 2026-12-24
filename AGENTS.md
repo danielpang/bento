@@ -1432,7 +1432,11 @@ TypeScript would drift from the one that draws. So after changing
 `docs/views.md` or `crates/bento-view`, run
 `apps/desktop/scripts/views-for-server.sh` and commit what it writes;
 the reference lists only tags the app draws as parts of their own, and
-tests on both sides hold it to the reader. `BENTO_VIEWS=false` drops
-the paragraph, which is the whole switch (`viewsEnabled`). The app
+tests on both sides hold it to the reader, and
+`crates/bento-view/tests/reports.json` is read by both so a reader
+changed without the script fails the server's tests. The paragraph
+rides on the prompt that opens a session, so a session opened before
+it never learns views, and `BENTO_VIEWS=false` (`viewsEnabled`) stops
+new sessions being taught, not ones already taught. The app
 counts how each finished view turned out (`view_shown`), and
 `docs/views-eval.md` is how to measure an agent against the 90% bar.

@@ -4,20 +4,6 @@ use bento_view::{Node, Tag, parse};
 
 const REFERENCE: &str = include_str!("../../../../../docs/views.md");
 
-/// Tags the app does not draw as parts of their own yet, so the reference leaves them out.
-const NOT_YET: [Tag; 10] = [
-    Tag::Image,
-    Tag::State,
-    Tag::Slider,
-    Tag::Toggle,
-    Tag::Select,
-    Tag::Show,
-    Tag::Choices,
-    Tag::Choice,
-    Tag::Open,
-    Tag::Copy,
-];
-
 fn examples() -> Vec<&'static str> {
     REFERENCE
         .split("```view\n")
@@ -43,6 +29,11 @@ fn every_example_reads_with_nothing_put_right() {
         let view = parse(example).unwrap();
         assert!(view.notes.is_empty(), "{:?}\n{example}", view.notes);
         assert!(!view.open, "{example}");
+        assert_eq!(
+            bento_view::outcome(example),
+            bento_view::Outcome::AsWritten,
+            "{example}"
+        );
     }
 }
 
@@ -54,6 +45,6 @@ fn every_tag_that_draws_has_an_example() {
     }
     for tag in Tag::ALL {
         let shown = seen.contains(&tag) || REFERENCE.contains(&format!("`<{}", tag.name()));
-        assert_eq!(shown, !NOT_YET.contains(&tag), "{}", tag.name());
+        assert_eq!(shown, tag.has_part(), "{}", tag.name());
     }
 }

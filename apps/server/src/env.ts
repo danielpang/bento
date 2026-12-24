@@ -149,7 +149,7 @@ export function modelProxyEnabled(env: Pick<Env, "BENTO_MODEL_PROXY">): boolean 
   return env.BENTO_MODEL_PROXY !== false;
 }
 
-/** Whether a run's prompt teaches views. Off, no agent writes one, which is the whole switch. */
+/** Whether a new session's prompt teaches views. A session already taught keeps what it learned until it ends. */
 export function viewsEnabled(env: Pick<Env, "BENTO_VIEWS">): boolean {
   return env.BENTO_VIEWS !== false;
 }

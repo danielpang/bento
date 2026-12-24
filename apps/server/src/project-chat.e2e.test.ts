@@ -609,7 +609,7 @@ test("a thread opens its own pull request, and the project lists what its thread
   // A thread is taught views: the reference is in its workspace, and the command checks one.
   const reference = /Read (\S+\.bento-views\/views\.md) before your first one/.exec(await lastPrompt(thread.feature.id))?.[1];
   assert.ok(reference && existsSync(reference), `the views reference at ${reference}`);
-  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/check_view.*view@FILE/);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/check_view.*view@\S+\/\.bento-views\/draft\.md/);
 
   const setStatus = (status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, thread.run.id));
   await setStatus("running");

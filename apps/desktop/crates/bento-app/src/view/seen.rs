@@ -22,17 +22,23 @@ fn outcome(read: &Result<View, Refusal>) -> Value {
         Ok(view) => {
             let mut names = BTreeSet::new();
             tags(&view.nodes, &mut names);
-            let outcome = if view.notes.is_empty() { "as_written" } else { "put_right" };
-            json!({ "outcome": outcome, "problems": view.notes.len(), "tags": names })
+            // As `bento_view::outcome` counts, so the app and the eval agree on one view.
+            let problems = view.notes.len() + bento_view::shortfalls(view).len();
+            json!({ "outcome": if problems == 0 { "as_written" } else { "put_right" }, "problems": problems, "tags": names })
         }
     }
 }
 
-/// Counts the block at `at` once for as long as the app runs.
+/// Counts the block at `at` once for as long as the app runs. One opened again after a restart
+/// is counted again.
 pub fn count(at: u64, read: &Result<View, Refusal>) {
     const KEPT: usize = 4096;
     thread_local! {
         static COUNTED: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+    }
+    // One seen while analytics is off stays uncounted, in case it is turned on.
+    if !crate::telemetry::enabled() {
+        return;
     }
     let new = COUNTED.with_borrow_mut(|counted| {
         if counted.len() >= KEPT {
@@ -55,7 +61,7 @@ mod tests {
         assert_eq!(clean, json!({ "outcome": "as_written", "problems": 0, "tags": ["Badge", "Card"] }));
         let fixed = outcome(&bento_view::parse("<Sparkle>hi</Sparkle><Tabs>"));
         assert_eq!(fixed["outcome"], "put_right");
-        assert_eq!(fixed["problems"], 2);
+        assert_eq!(fixed["problems"], 3);
         assert_eq!(outcome(&Err(Refusal::TooLong)), json!({ "outcome": "refused", "reason": "TooLong" }));
     }
 }

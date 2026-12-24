@@ -20,8 +20,8 @@ const TOOLS = [
   `Read the memory:       ${call("read_memory", [])}`,
   `Rewrite the memory:    ${call("write_memory", ["version=FROM READ_MEMORY", "text=THE WHOLE MEMORY"])}`,
 ];
-/** For any run that holds the project's commands. FILE is where the agent wrote the view. */
-export const CHECK_VIEW_COMMAND = call("check_view", ["view@FILE"]);
+/** For any run that holds the project's commands. `file` is where the agent wrote the view. */
+export const checkViewCommand = (file: string) => call("check_view", [`view@${file}`]);
 
 const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 

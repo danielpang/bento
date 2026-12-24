@@ -5,13 +5,15 @@ import { VIEWS_REFERENCE } from "./reference-text.js";
 /** Beside the checkouts, never inside one, so an agent cannot commit it. */
 const REFERENCE_DIR = ".bento-views";
 const REFERENCE_FILE = "views.md";
+/** Where an agent writes a view to check it: outside the checkouts, like the reference. */
+const DRAFT_FILE = "draft.md";
 
 /** What a run's prompt needs to teach views. */
 export interface ViewsForRun {
   /** Where the reference is in the run's workspace. */
   reference: string;
-  /** The shell command that checks a view, when the run can reach the server. */
-  check: string | null;
+  /** Where to write a view and the shell command that checks it, when the run can reach the server. */
+  check: { file: string; command: string } | null;
 }
 
 /** The desktop app draws a `mermaid` fence in a message as the diagram. */
@@ -25,7 +27,7 @@ export function replyShapeLine(views: ViewsForRun | null): string {
     `When an answer has a shape that prose hides (a flow, a structure, a comparison, numbers, a walk through several files), draw it as a view: a fenced \`\`\`view block in your reply, which is shown as cards, tabs, tables, charts and diagrams. Read ${views.reference} before your first one, and use only the tags it lists. Keep short and conversational answers as plain text. A \`\`\`mermaid block is also shown as a diagram.`,
   ];
   if (views.check) {
-    lines.push(`To check a view before you send it, write it to a file and run this, which prints what would not draw:\n${views.check}`);
+    lines.push(`To check a view before you send it, write it to ${views.check.file} and run this, which prints what would not draw as you wrote it:\n${views.check.command}`);
   }
   return lines.join("\n");
 }
@@ -46,8 +48,10 @@ async function placeViewsReference(driver: SandboxDriver, handle: SandboxHandle)
   }
 }
 
-/** What this run is taught, or null when views are off or the reference could not be written. */
-export async function viewsForRun(driver: SandboxDriver, handle: SandboxHandle, check: string | null): Promise<ViewsForRun | null> {
+/** What this run is taught, or null when the reference could not be written. `check` builds the command for a file. */
+export async function viewsForRun(driver: SandboxDriver, handle: SandboxHandle, check: ((file: string) => string) | null): Promise<ViewsForRun | null> {
   const reference = await placeViewsReference(driver, handle);
-  return reference ? { reference, check } : null;
+  if (!reference) return null;
+  const file = path.posix.join(handle.workdir, REFERENCE_DIR, DRAFT_FILE);
+  return { reference, check: check ? { file, command: check(file) } : null };
 }

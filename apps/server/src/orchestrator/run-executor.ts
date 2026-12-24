@@ -111,7 +111,7 @@ import { finishMergedSessions } from "./project-pulls.js";
 import { RUN_INPUTS_NOT_PLACED, placeRunInputs, withAttachedFiles, type RunInputFile } from "../message-attachments.js";
 import { viewsForRun, type ViewsForRun } from "../views/teach.js";
 import { PROJECT_FILES_NOT_COPIED, placeProjectFiles, projectContext, projectContextPrompt } from "./project-context.js";
-import { buildCoordinatorPrompt, CHECK_VIEW_COMMAND, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, threadTools } from "./project-chat-prompt.js";
+import { buildCoordinatorPrompt, checkViewCommand, coordinatorResumePreamble, PROJECT_TOOLS_AUTH_ENV, PROJECT_TOOLS_UNREACHABLE_NOTE, PROJECT_TOOLS_URL_ENV, threadTools } from "./project-chat-prompt.js";
 import {
   buildPlannerPrompt,
   buildSubPlannerPrompt,
@@ -1813,14 +1813,15 @@ async function buildRunCommand(
   const coordinator = subject.kind === "pipeline" && isCoordinatorCard(subject.feature);
   // A reattach has no say here: its process already holds the commands.
   const projectTools = input.projectTools ?? resolveGatewayBase(ctx, driver) !== null;
-  // A conversation a person reads in the app. A swarm's agents report to a planner instead.
+  const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
+  // A conversation a person reads in the app, when this run's prompt will carry the paragraph:
+  // not a reattach, a resumed session, a judge or a rebase, and not a swarm's agent.
+  const teachesViews = subject.kind === "pipeline" && run.role === "stage" && input.sendInitialPrompt && !resume && viewsEnabled(ctx.env);
   const holdsCommands = coordinator ? projectTools : input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature);
-  const views =
-    subject.kind === "pipeline" && viewsEnabled(ctx.env) ? await viewsForRun(driver, handle, holdsCommands ? CHECK_VIEW_COMMAND : null) : null;
+  const views = teachesViews ? await viewsForRun(driver, handle, holdsCommands ? checkViewCommand : null) : null;
   const rolePrompt = coordinator
     ? await coordinatorPrompt(ctx, subject, mounted, projectTools, Boolean(run.prompt) && !run.cliSessionId, views)
     : await buildSubjectPrompt(ctx, subject, mounted, handle, input.cardTools ?? false, planSources, input.projectTools === true, views);
-  const resume = Boolean(run.cliSessionId) && !forgetsBetweenRuns(profile.cli);
   // Judge and rebase prompts ignore a compacted history.
   const compacted =
     subject.kind === "pipeline" && run.prompt && run.role === "stage" && !resume

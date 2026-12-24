@@ -6,7 +6,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod amount;
 mod catalog;
+pub mod chart;
 mod check;
 mod parse;
 mod scan;
@@ -15,7 +17,7 @@ mod text;
 mod tree;
 
 pub use catalog::{Attr, Content, Kind, Spec, Tag};
-pub use check::report;
+pub use check::{Outcome, blocks, outcome, report, shortfalls};
 pub use parse::parse;
 pub use table::{Align, Table};
 pub use tree::{Body, Element, Node, Note, Problem, Refusal, Value, View};

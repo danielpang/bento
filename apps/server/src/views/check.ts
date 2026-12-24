@@ -16,6 +16,7 @@ interface Reader {
   view_alloc(len: number): number;
   view_free(ptr: number, len: number): void;
   view_report(ptr: number, len: number): bigint;
+  view_tally(ptr: number, len: number): bigint;
 }
 
 /** The reader refuses longer text itself; past this it is not worth copying in. */
@@ -28,18 +29,31 @@ function load(): Reader {
   return reader;
 }
 
-export function checkView(source: string): string {
+/** Hands `text` to one of the reader's functions and reads back what it said. */
+function ask(fn: "view_report" | "view_tally", source: string): string {
   const text = Buffer.from(source, "utf8");
-  if (text.length === 0) return "Nothing was checked: send the view's text as view.";
-  if (text.length > MAX_BYTES) return "This view will not draw. It is shown as a code block: it is far too long.";
   const wasm = load();
   const input = wasm.view_alloc(text.length);
+  // A view of the memory is made after each call that can grow it, never kept across one.
   new Uint8Array(wasm.memory.buffer, input, text.length).set(text);
-  const packed = wasm.view_report(input, text.length);
+  const packed = wasm[fn](input, text.length);
   wasm.view_free(input, text.length);
   const at = Number(packed >> 32n);
   const length = Number(packed & 0xffff_ffffn);
   const said = Buffer.from(new Uint8Array(wasm.memory.buffer, at, length)).toString("utf8");
   wasm.view_free(at, length);
   return said;
+}
+
+/** `source` is one view's text, or a reply that holds view blocks. */
+export function checkView(source: string): string {
+  if (source.trim().length === 0) return "Nothing was checked: send the view's text as view.";
+  if (Buffer.byteLength(source, "utf8") > MAX_BYTES) return "This view will not draw. It is shown as a code block: it is far too long.";
+  return ask("view_report", source);
+}
+
+/** How the views in an agent's reply turn out, found the way the reader finds them. */
+export function tallyViews(reply: string): { asWritten: number; putRight: number; refused: number } {
+  const [asWritten = 0, putRight = 0, refused = 0] = ask("view_tally", reply).split(" ").map(Number);
+  return { asWritten, putRight, refused };
 }

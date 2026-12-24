@@ -7,7 +7,8 @@
  *
  * Ask each agent the questions in docs/views-eval.md first, so there is
  * something to measure. Exits 1 when a tool and model with at least ten
- * views is under the bar.
+ * views is under the bar. An answer is counted under the model its agent
+ * has now, so measure before changing an agent's model.
  */
 import { createPool } from "@bento/db";
 import { asWrittenShare, emptyTally, tallyAnswer, type ViewTally } from "./measure.js";
@@ -17,7 +18,7 @@ const ENOUGH_VIEWS = 10;
 
 const days = Number(process.argv[2] ?? 30);
 const url = process.env.DATABASE_URL;
-if (!url || !Number.isFinite(days) || days <= 0) {
+if (!url || !Number.isInteger(days) || days <= 0) {
   console.error("Usage: DATABASE_URL=postgres://... views:eval [days]");
   process.exit(2);
 }
@@ -29,6 +30,8 @@ const { rows } = await pool.query<{ cli: string; model: string; text: string }>(
      join agent_runs r on r.id = e.run_id
      join agent_profiles p on p.id = r.agent_profile_id
     where e.type = 'message' and e.payload->>'role' = 'assistant'
+      -- Only a card's own conversation is taught views: not a judge, a rebase or a swarm.
+      and r.feature_id is not null and r.role = 'stage'
       and e.ts > now() - make_interval(days => $1)`,
   [days],
 );

@@ -18,15 +18,47 @@ pub unsafe extern "C" fn view_free(ptr: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
 }
 
-/// The report on the view at `ptr`, as the address of its text in the high half and its
-/// length in the low half. The host frees it with [`view_free`].
+/// Hands `said` to the host: its address in the high half and its length in the low half. The
+/// host frees it with [`view_free`].
+fn hand_over(said: String) -> u64 {
+    let said = said.into_bytes().into_boxed_slice();
+    let len = said.len() as u64;
+    ((Box::into_raw(said).cast::<u8>() as u64) << 32) | len
+}
+
+/// # Safety
+/// `ptr` holds `len` bytes from [`view_alloc`].
+unsafe fn text<'a>(ptr: *const u8, len: usize) -> std::borrow::Cow<'a, str> {
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+/// The report on the view, or the views of the reply, at `ptr`.
 ///
 /// # Safety
 /// `ptr` holds `len` bytes from [`view_alloc`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn view_report(ptr: *const u8, len: usize) -> u64 {
-    let src = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
-    let said = bento_view::report(&src).into_bytes().into_boxed_slice();
-    let len = said.len() as u64;
-    ((Box::into_raw(said).cast::<u8>() as u64) << 32) | len
+    hand_over(bento_view::report(&unsafe { text(ptr, len) }))
+}
+
+/// How the views of the reply at `ptr` turn out, as three counts with spaces between: drawn
+/// as written, put right, and refused.
+///
+/// # Safety
+/// `ptr` holds `len` bytes from [`view_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn view_tally(ptr: *const u8, len: usize) -> u64 {
+    use bento_view::Outcome::{AsWritten, PutRight, Refused};
+    let reply = unsafe { text(ptr, len) };
+    let outcomes: Vec<_> = bento_view::blocks(&reply)
+        .into_iter()
+        .map(|(_, view)| bento_view::outcome(view))
+        .collect();
+    let count = |of| outcomes.iter().filter(|o| **o == of).count();
+    hand_over(format!(
+        "{} {} {}",
+        count(AsWritten),
+        count(PutRight),
+        count(Refused)
+    ))
 }

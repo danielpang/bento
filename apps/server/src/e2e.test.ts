@@ -4992,7 +4992,8 @@ test("a repository removed from a project leaves the feature workspace", { timeo
   const workspace = ctx.worktrees.workspacePath(feature.id);
   const checkedOut = async () =>
     (await readdir(workspace, { withFileTypes: true }))
-      .filter((e) => e.isDirectory())
+      // Bento's own folders beside the checkouts start with a dot.
+      .filter((e) => e.isDirectory() && !e.name.startsWith("."))
       .map((e) => e.name)
       .sort();
 

@@ -6,7 +6,6 @@
 mod code;
 mod data;
 mod draw;
-mod number;
 mod parts;
 mod seen;
 pub mod fixtures;
