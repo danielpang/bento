@@ -1473,7 +1473,8 @@ test("opencode on an opencode-go/ model needs an OpenCode key and points Go at t
     credentials: { OPENCODE_API_KEY: "bmg_token", OPENCODE_GO_BASE_URL: proxied },
   });
   const config = JSON.parse(env.OPENCODE_CONFIG_CONTENT!) as { provider: Record<string, { options: Record<string, string> }> };
-  assert.deepEqual(config.provider["opencode-go"], { options: { baseURL: `${proxied}/v1` } });
+  // Named, because opencode prefers its own saved login to the environment.
+  assert.deepEqual(config.provider["opencode-go"], { options: { baseURL: `${proxied}/v1`, apiKey: "{env:OPENCODE_API_KEY}" } });
   assert.ok(!env.OPENCODE_CONFIG_CONTENT!.includes("bmg_token"), "the key stays in the environment");
 });
 
