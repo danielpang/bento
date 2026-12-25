@@ -345,6 +345,8 @@ pub enum Msg {
     Changes { feature: String, result: Result<FeatureChanges, String> },
     Artifacts { feature: String, result: Result<Vec<bento_client::RunArtifact>, String> },
     Run { run: String, update: RunUpdate },
+    /// A message a part of a view sent (`view::answer`), which the composer never held.
+    Answered { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     /// `typed` is the composer's text as sent, `text` the message once a `/agent-<name>` is taken off.
     Sent { feature: String, typed: String, text: String, result: Result<MessageResult, String> },
     /// `/agent-<name>` in a workstream started a thread on that agent.
@@ -357,6 +359,49 @@ pub enum Msg {
     Published { feature: String, result: Result<Published, String> },
     ArchiveListed { project: String, asked: u64, result: Result<Vec<ProjectSession>, String> },
     Archived { feature: String, archived: bool, result: Result<(), String> },
+}
+
+/// What the open conversation shows once the server answered a message. False when it was
+/// refused.
+fn took(s: &mut State, feature: &str, shown: String, result: Result<bento_client::MessageResult, String>) -> bool {
+    let Some(o) = page!(s).open.as_mut() else { return true };
+    o.busy = false;
+    match result {
+        Ok(sent) => {
+            o.transcript.follow_after_send = true;
+            // A live delivery echoes back through the stream; anything else shows now.
+            if sent.live != Some(true) {
+                o.transcript.sent.push(shown);
+            }
+            load_detail(s, feature);
+            refresh_list(s);
+            true
+        }
+        Err(e) => {
+            o.problem = Some(e);
+            false
+        }
+    }
+}
+
+/// The server answered a message a part of a view sent. The person may have left for the
+/// other page meanwhile, and the conversation there must not stay busy.
+fn answered(s: &mut State, feature: &str, text: String, result: Result<bento_client::MessageResult, String>) {
+    let live = result.as_ref().is_ok_and(|sent| sent.live == Some(true));
+    let settle = |page: &mut PageState| {
+        if let Some(o) = page.open.as_mut().filter(|o| o.feature == feature) {
+            o.busy = false;
+            // A live delivery stays the answer until the stream or a read shows it.
+            if !live {
+                o.transcript.answering = None;
+            }
+        }
+    };
+    settle(&mut s.sessions);
+    settle(&mut s.chat.page);
+    if page!(s).open.as_ref().is_some_and(|o| o.feature == feature) {
+        took(s, feature, text, result);
+    }
 }
 
 /// The page whose conversation is showing.
@@ -487,6 +532,8 @@ pub fn open_session(s: &mut State, feature: &str) {
         return;
     }
     s.conn.release(home(s), Some("run"));
+    // What the reader shows came from the conversation being left.
+    s.reader.close();
     page!(s).open = Some(Open::new(feature));
     crate::agent_command::load(s);
     page!(s).diff = drawer::changes::wrapped(DiffState::default());
@@ -649,6 +696,20 @@ pub fn send(s: &mut State) {
     }
 }
 
+/// Sends `words` as the person's message, leaving the composer as it is. False when nothing
+/// was sent.
+pub fn answer(s: &mut State, words: String) -> bool {
+    let Some(o) = page!(s).open.as_mut().filter(|o| !o.busy) else { return false };
+    o.busy = true;
+    o.problem = None;
+    let feature = o.feature.clone();
+    let sent = s.conn.spawn(move |c| Msg::Answered { result: c.message_feature(&feature, &words, &[], None).map_err(err), feature, text: words });
+    if !sent && let Some(o) = page!(s).open.as_mut() {
+        o.busy = false;
+    }
+    sent
+}
+
 pub fn stop(s: &mut State, now: f64) {
     let Some(o) = page!(s).open.as_mut() else { return };
     let Some(run) = o.latest_run().filter(|r| r.status.is_active()).map(|r| r.id.clone()) else { return };
@@ -757,6 +818,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.tokens = conversation.blocks.iter().flat_map(|b| &b.events).map(tokens_of).sum();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
+            t.answering = None;
             o.profiles = profiles;
             let newest = data::active_run(&detail, &conversation).map(|r| (r.id.clone(), r.agent_profile_id.clone(), r.continues));
             o.detail = Some(detail);
@@ -868,25 +930,13 @@ pub fn apply(s: &mut State, m: Msg) {
             let shown = result.is_ok().then(|| crate::attach::sent_line(s, crate::attach::Target::Session, text.clone()));
             if shown.is_some() {
                 crate::attach::clear(s, crate::attach::Target::Session);
-            }
-            let Some(o) = page!(s).open.as_mut() else { return };
-            o.busy = false;
-            match result {
-                Ok(sent) => {
-                    o.transcript.follow_after_send = true;
-                    if o.composer.text.trim() == typed {
-                        o.composer.clear();
-                    }
-                    // A live delivery echoes back through the stream; anything else shows now.
-                    if sent.live != Some(true) {
-                        o.transcript.sent.push(shown.unwrap_or(text));
-                    }
-                    load_detail(s, &feature);
-                    refresh_list(s);
+                if let Some(o) = page!(s).open.as_mut().filter(|o| o.composer.text.trim() == typed) {
+                    o.composer.clear();
                 }
-                Err(e) => o.problem = Some(e),
             }
+            took(s, &feature, shown.unwrap_or(text), result);
         }
+        Msg::Answered { feature, text, result } => answered(s, &feature, text, result),
         Msg::PullStates { screen, feature, read_at, states } => {
             let page = if screen == Screen::Project { &mut s.chat.page } else { &mut s.sessions };
             if let Some(o) = page.open.as_mut().filter(|o| o.feature == feature && o.pulls_read_at == Some(read_at)) && let Some(states) = states {

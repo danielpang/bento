@@ -53,6 +53,35 @@ pub const ANSWER: &str = r#"Every run gets its machine through `provisionWorkspa
 
 Ask if you want the reap rules next."#;
 
+pub const ACT_QUESTION: &str = "Where should the retry limit live, and how do I try the fix?";
+
+pub const ACT_ANSWER: &str = r#"The limit is read in two places today. Both are short.
+
+```view
+<Columns>
+  <Card title="Where it is read">
+    <Open file="apps/server/src/infra-failures.ts" line={26}>The rules</Open>
+    <Open file="apps/server/src/orchestrator/swarm/coordinator.ts" line={388} />
+  </Card>
+  <Card title="Try it">
+    <Copy label="Run the failing test">
+    pnpm --filter @bento/server test -- --test-name-pattern "restarts a leaf"
+    </Copy>
+  </Card>
+</Columns>
+
+<Callout tone="info" title="One decision is yours">
+  A constant is simpler. A setting lets a slow machine wait longer, and is one more thing to explain.
+</Callout>
+
+<Choices>
+  <Choice>Keep it a constant</Choice>
+  <Choice>Make it a setting</Choice>
+  <Choice>Show me both diffs first</Choice>
+</Choices>
+```
+"#;
+
 pub const CODE_QUESTION: &str = "Where is a caller's reach decided, and what did the fix change?";
 
 pub const CODE_ANSWER: &str = r#"Every handler resolves its row through an access helper. The route that skipped it is fixed.

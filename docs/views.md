@@ -9,7 +9,7 @@ Use one when an answer has a shape that prose hides: a flow, a structure, a comp
 - Tags are written exactly as below, with a capital letter, and every tag is closed. `<Stat ... />` closes itself.
 - Only these tags exist. No HTML, no scripts, no styles.
 - Attribute values go in double quotes. A flag such as `recommended` has no value.
-- `Tab`, `Step`, `Key`, `Option` and `Event` go directly inside their parent.
+- `Tab`, `Step`, `Key`, `Option`, `Event` and `Choice` go directly inside their parent.
 - Never put a code fence inside a view: it ends the view early. Code goes in `Code`, where the text is kept as written, as it is in `Diff`, `Tree` and `Diagram`.
 - Paths are relative to the repository.
 
@@ -120,3 +120,20 @@ flowchart LR
   <Event when="Dec 19">Local process added.</Event>
 </Timeline>
 ```
+
+## Things to press
+
+```view
+<Open file="apps/server/src/access.ts" line="88">The helper</Open>
+
+<Copy label="Run the test">
+pnpm test -- --test-name-pattern "access"
+</Copy>
+
+<Choices>
+  <Choice>Keep it a constant</Choice>
+  <Choice>Make it a setting</Choice>
+</Choices>
+```
+
+`Open` shows a file of the repository beside the conversation, at `line` if you give one. `Copy` shows text and copies it. Pressing a `Choice` sends its words to you as the person's next message, so end a reply with `Choices` only when you need a decision, with two to four short answers.

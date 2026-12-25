@@ -58,6 +58,8 @@ pub struct Transcript {
     pub sent: Vec<String>,
     /// A message is on its way to the server.
     pub sending: bool,
+    /// What a part of a view sent, until a read of the conversation shows it.
+    pub answering: Option<String>,
     pub follow_after_send: bool,
     /// The newest conversation read asked for; an answer to an older one is stale.
     pub asked: u64,
@@ -74,6 +76,19 @@ impl Transcript {
         read == self.asked
     }
 
+    /// Whether the user line `line` holds the message `wanted` among others. The server joins
+    /// the messages one run takes with a newline.
+    fn joined(line: &str, wanted: &str) -> bool {
+        let line = line.trim();
+        line.starts_with(&format!("{wanted}\n")) || line.ends_with(&format!("\n{wanted}")) || line.contains(&format!("\n{wanted}\n"))
+    }
+
+    /// Whether the user line `line` is, or holds, the message `wanted`.
+    pub fn says(line: &str, wanted: &str) -> bool {
+        let wanted = wanted.trim();
+        line.trim() == wanted || Transcript::joined(line, wanted)
+    }
+
     /// The messages to draw as waiting: pending and sent, less any the live run has already
     /// written as a user line. A run that takes several messages writes them as one line.
     pub fn waiting(&self) -> Vec<&str> {
@@ -86,17 +101,12 @@ impl Transcript {
                 _ => None,
             })
             .collect();
-        // The server joins the messages one run takes with a newline.
-        let joined = |line: &str, wanted: &str| {
-            let line = line.trim();
-            line.starts_with(&format!("{wanted}\n")) || line.ends_with(&format!("\n{wanted}")) || line.contains(&format!("\n{wanted}\n"))
-        };
         let mut out = Vec::new();
         for text in self.pending.iter().chain(&self.sent) {
             let wanted = text.trim();
             if let Some(i) = said.iter().position(|line| line.trim() == wanted) {
                 said.remove(i);
-            } else if !said.iter().any(|line| joined(line, wanted)) {
+            } else if !said.iter().any(|line| Transcript::joined(line, wanted)) {
                 out.push(text.as_str());
             }
         }
@@ -173,6 +183,9 @@ pub struct Desk {
     pub session_inspector: PaneState,
     /// The browser panel, which takes the side pane's place while it is open.
     pub browser: crate::browser::Browser,
+    /// A file or a view opened from a message, which takes the side pane's place before the
+    /// browser does.
+    pub reader: crate::reader::Reader,
     /// The composer whose menu of browsers is open.
     pub browser_menu: Option<crate::browser_use::Place>,
     /// The window's width in points, from its last layout (0 before the first).
@@ -227,6 +240,7 @@ impl Desk {
             inspector: PaneState::new(480.0).range(320.0, 760.0),
             session_inspector: PaneState::new(360.0).range(280.0, 760.0),
             browser: Default::default(),
+            reader: Default::default(),
             browser_menu: None,
             window_w: 0.0,
             narrow_sidebar: false,
@@ -465,9 +479,15 @@ impl State {
         }
     }
 
+    /// Whether the reader or the browser has the side pane's place.
+    pub fn covered(&self) -> bool {
+        self.reader.is_open() || self.browser.is_open()
+    }
+
     /// The side pane the current page draws, so resizing one page's pane leaves the others alone.
     pub fn inspector_mut(&mut self) -> &mut PaneState {
         match self.screen {
+            _ if self.reader.is_open() => &mut self.reader.pane,
             _ if self.browser.is_open() => &mut self.browser.pane,
             Screen::Project => crate::pages::project::side_pane_mut(self),
             Screen::Sessions => &mut self.session_inspector,

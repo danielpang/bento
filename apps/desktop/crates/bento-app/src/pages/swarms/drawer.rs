@@ -1,6 +1,7 @@
 //! The inspector for an open swarm: its merge queue, then the selected task
 //! or the planner, as the console's node drawer.
 
+use crate::view::Home;
 use bento_client::{RunStatus, SwarmDetail, SwarmTask};
 use rune::{El, ScrollSpec, Tx, col, row, spacer};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextArea};
@@ -110,11 +111,11 @@ fn output(s: &State, out: Option<&Output>, empty: &str, t: &Tokens, k: &Kit) -> 
         }
         c = c.child(match e {
             Entry::Tools(calls) => crate::screens::drawer::conversation::tools(calls, &format!("tools-{}-{n}", out.run_id), out.ended.is_none(), s, t, k),
-            other => crate::screens::inspector::entry(other, &format!("{}-{n}", out.run_id), s, t, k),
+            other => crate::screens::inspector::entry(other, &format!("{}-{n}", out.run_id), Home::Elsewhere, s, t, k),
         });
     }
     if !out.draft.is_empty() {
-        c = c.child(crate::view::draft(&out.draft, s, t, k));
+        c = c.child(crate::view::draft(&out.draft, Home::Elsewhere, s, t, k));
     }
     if out.entries.is_empty() && out.draft.is_empty() && out.ended.is_none() && out.error.is_none() {
         c = c.child(label("Loading the conversation.", 12.0, 400.0, t.faint));
@@ -399,7 +400,7 @@ fn task_drawer(s: &State, d: &SwarmDetail, task: &SwarmTask, t: &Tokens, k: &Kit
         c = c.child(heading("Description", t)).child(label(task.description.clone(), 12.5, 400.0, t.dim).wrap().selectable(true).key("description"));
     }
     if let Some(report) = task.report.as_deref().filter(|r| !r.trim().is_empty()) {
-        c = c.child(heading("Report", t)).child(crate::view::prose(report, s, t, k).key("report").w_full());
+        c = c.child(heading("Report", t)).child(crate::view::prose(report, Home::Elsewhere, s, t, k).key("report").w_full());
     }
     if task.is_leaf() {
         let landing_error = task.flag("landingError").and_then(Value::as_str);

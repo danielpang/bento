@@ -18,6 +18,7 @@ mod media;
 mod metal;
 mod model;
 mod pages;
+mod reader;
 mod screens;
 mod shell_env;
 mod shortcuts;
@@ -83,7 +84,12 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if ev.is_command('i') && ev.mods.alt {
-        s.inspector_mut().toggle();
+        // The reader has no closed state to come back from: closing it shows what it covered.
+        if s.reader.is_open() { s.reader.close() } else { s.inspector_mut().toggle() }
+        return true;
+    }
+    if ev.key == rune::Key::Escape && s.reader.is_open() {
+        s.reader.close();
         return true;
     }
     if ev.key == rune::Key::Escape && s.screen == state::Screen::Board && s.new_card.is_some() {

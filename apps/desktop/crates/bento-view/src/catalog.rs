@@ -215,10 +215,6 @@ impl Tag {
                 | Tag::Toggle
                 | Tag::Select
                 | Tag::Show
-                | Tag::Choices
-                | Tag::Choice
-                | Tag::Open
-                | Tag::Copy
         )
     }
 

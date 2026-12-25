@@ -11,7 +11,7 @@ license = "MIT"
 # Rune is pre-release: one rev for Rune, rune-kit, rune-fx and every patch below.
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", features = ["markdown", "mermaid", "chart"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", features = ["markdown", "mermaid", "chart", "code-editor"] }
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 
