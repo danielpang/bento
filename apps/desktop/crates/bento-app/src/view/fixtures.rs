@@ -261,3 +261,40 @@ The lane counts sit beside the lane names, not under them. There was no room at 
 </Callout>
 ```
 "#;
+
+pub const STATE_QUESTION: &str = "What would a day of runs cost us on each driver?";
+
+/// A view a person can change: controls, values worked out from them, and a table to narrow.
+pub const STATE_ANSWER: &str = r#"It depends on how many runs you start and whether the image is warm. Move the controls to see.
+
+```view
+<State runs={40} cold={false} driver="Docker" />
+
+<Card title="A day of runs">
+  <Slider bind="runs" min={10} max={200} step={10} label="Runs a day" />
+  <Select bind="driver" options="Docker, Local process" label="Driver" />
+  <Show when={driver == 'Docker'}>
+    <Toggle bind="cold" label="Pull the image first" />
+  </Show>
+
+  <Stat label="Boot time a run" value={driver == 'Docker' ? (cold ? '48 s' : '6.4 s') : '0.3 s'} />
+  <Stat label="Waiting a day" value={round(runs * (driver == 'Docker' ? (cold ? 48 : 6.4) : 0.3) / 60, 1) + ' min'} tone={driver == 'Docker' && cold ? 'warning' : 'success'} />
+  <Stat label="Memory held" value={driver == 'Docker' ? '410 MB' : '35 MB'} />
+</Card>
+
+<Show when={driver == 'Docker' && cold}>
+  <Callout tone="warning" title="A cold image costs the most">
+    Pulling the image is most of the wait. Keeping one warm machine removes it.
+  </Callout>
+</Show>
+
+<Table sortable filter>
+| Step | Driver | Time |
+| --- | --- | --- |
+| Pull the image | Docker | 41 s |
+| Start the container | Docker | 5.2 s |
+| Install the agent | Docker | 1.2 s |
+| Start the process | Local process | 0.3 s |
+| Check out the branch | Both | 0.9 s |
+</Table>
+```"#;
