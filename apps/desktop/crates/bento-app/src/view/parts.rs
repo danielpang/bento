@@ -10,7 +10,7 @@ use crate::state::State;
 use crate::theme::{self, Tokens, Touch, label, mono};
 
 pub const GAP: f32 = 12.0;
-const RADIUS: f32 = 10.0;
+pub const RADIUS: f32 = 10.0;
 /// Under this a column is too narrow to read, so the row wraps.
 const COLUMN_MIN_W: f32 = 200.0;
 const CELL_MIN_W: f32 = 104.0;
@@ -203,6 +203,23 @@ pub fn code(title: Option<&str>, text: &str, t: &Tokens) -> El {
 
 pub fn line(words: &str, t: &Tokens) -> El {
     label(words, 13.0, 450.0, t.dim).wrap_anywhere().selectable(true)
+}
+
+/// The row under a long block that shows the rest of it.
+pub fn show_all(total: usize, what: &str, at: u64, t: &Tokens) -> El {
+    let words = format!("Show all {total} {what}");
+    row()
+        .key("show-all")
+        .w_full()
+        .px(12.0)
+        .py(7.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.line)
+        .role("button")
+        .label(words.clone())
+        .focusable(true)
+        .touch(t)
+        .on_press(move |s: &mut State| Rc::make_mut(&mut s.views).set_open(at, true))
+        .child(label(words, 12.0, 500.0, t.dim))
 }
 
 /// The end of a view that is still being written.

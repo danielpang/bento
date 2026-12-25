@@ -5,6 +5,7 @@ use rune::{El, col};
 use rune_kit::Kit;
 
 use super::parts::{self, Tone};
+use super::code;
 use super::{Shown, hash};
 use crate::theme::{self, Tokens};
 
@@ -97,8 +98,29 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
             let rows = e.items(Tag::Key).enumerate().map(|(i, key)| (said(key, "label").unwrap_or_default(), flow(key.children(), hash(&(at, i)), c)));
             with_strays(e, Tag::Key, parts::keys(rows.collect(), t), at, c)
         }
+        Tag::Code | Tag::Diff | Tag::Tree if e.raw().is_none_or(|text| text.trim().is_empty()) => plain(e, at, c),
+        Tag::Code => {
+            let file = said(e, "file");
+            let lang = said(e, "lang").or_else(|| file.as_deref().map(|f| code::lang_of(f).to_owned())).unwrap_or_default();
+            let name = title_of(e);
+            code::code((!name.is_empty()).then_some(name.as_str()), fence_word(&lang), e.raw().unwrap_or_default(), t, c.k)
+        }
+        Tag::Diff => code::diff(said(e, "file").as_deref(), e.raw().unwrap_or_default(), c.shown.open(at, false), at, t),
+        Tag::Tree => code::tree(said(e, "title").as_deref(), e.raw().unwrap_or_default(), c.shown.open(at, false), at, t),
+        Tag::Steps => {
+            let steps = e.items(Tag::Step).enumerate().map(|(i, step)| (said(step, "title").unwrap_or_else(|| format!("Step {}", i + 1)), flow(step.children(), hash(&(at, i)), c)));
+            with_strays(e, Tag::Step, code::steps(steps.collect(), t), at, c)
+        }
         _ => plain(e, at, c),
     }
+}
+
+/// `lang` as a code fence may name it: one word, and none that the kit draws as something
+/// other than code.
+fn fence_word(lang: &str) -> &str {
+    let one_word = lang.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '_'));
+    let drawn = ["mermaid", "view", "math", "latex", "tex"].iter().any(|d| lang.eq_ignore_ascii_case(d));
+    if one_word && !drawn { lang } else { "" }
 }
 
 /// An attribute as words. A value that is worked out (state, a later milestone) shows as it
@@ -258,6 +280,14 @@ mod tests {
         assert_eq!(title_of(&first("<Code file=\"a.ts\" lines=\"1-2\">x</Code>")), "a.ts:1-2");
         assert_eq!(title_of(&first("<Toggle bind={on} label=\"Dry run\" />")), "Dry run");
         assert_eq!(title_of(&first("<Compare><Option title=\"A\" recommended>x</Option></Compare>").items(Tag::Option).next().unwrap().clone()), "A · Recommended");
+    }
+
+    #[test]
+    fn a_code_block_is_never_drawn_as_a_diagram() {
+        assert_eq!(fence_word("ts"), "ts");
+        assert_eq!(fence_word("c++"), "c++");
+        assert_eq!(fence_word("Mermaid"), "");
+        assert_eq!(fence_word("js {evil}"), "");
     }
 
     #[test]
