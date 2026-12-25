@@ -6,6 +6,8 @@ on:
       - "apps/desktop/**"
       # The desktop tests compare their model rules with this file.
       - "packages/core/src/models.ts"
+      # The reader's tests hold the reference agents are handed to the reader.
+      - "docs/views.md"
       - ".github/workflows/desktop-tests.yml"
   # A run on main fills the build cache that pull requests read.
   push:

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -445,6 +446,8 @@ test("the thread limit counts working threads, and the commands reach only threa
     (await fetch(`${serverUrl}/api/project-tools/${tool}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams(form) })).text();
   try {
     ctx.bus.deliverRunTurn(one.run.id, "waiting");
+    assert.equal((await call("check_view", { view: '<Card title="One">ok</Card>' })).trim(), "This view draws as written.");
+    assert.match(await call("check_view", { view: "<Sparkle>no</Sparkle>" }), /Line 1: <Sparkle> is not a tag/);
     assert.match(await call("stop_thread", { id: one.feature.id }), /had finished its turn and was waiting/);
     await setStatus(one.run.id, "succeeded");
 
@@ -610,6 +613,10 @@ test("a thread opens its own pull request, and the project lists what its thread
   assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/open_pull_request.*description@.*pull-request\.md/);
   assert.match(await lastPrompt(thread.feature.id), /## How can we test the changes\?/);
   assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/tell_coordinator.*text=YOUR UPDATE/);
+  // A thread is taught views: the reference is in its workspace, and the command checks one.
+  const reference = /Read (\S+\.bento-views\/views\.md) before your first one/.exec(await lastPrompt(thread.feature.id))?.[1];
+  assert.ok(reference && existsSync(reference), `the views reference at ${reference}`);
+  assert.match(await lastPrompt(thread.feature.id), /BENTO_PROJECT_URL\/check_view.*view@\S+\/\.bento-views\/draft\.md/);
 
   const setStatus = (status: "running" | "succeeded") => ctx.db.update(agentRuns).set({ status }).where(eq(agentRuns.id, thread.run.id));
   await setStatus("running");
@@ -619,6 +626,8 @@ test("a thread opens its own pull request, and the project lists what its thread
   try {
     // No GitHub connection here: the refusal is in words, and no other command answers a thread.
     assert.match(await call("open_pull_request"), /No pull request was opened: no GitHub connection/);
+    const checked = await fetch(`${serverUrl}/api/project-tools/check_view`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: new URLSearchParams({ view: "<Tabs>" }) });
+    assert.match(await checked.text(), /<Tabs> has no <\/Tabs>/);
     // A description sent with the command waits for the pull request it will open.
     const described = await fetch(`${serverUrl}/api/project-tools/open_pull_request`, {
       method: "POST",
@@ -858,7 +867,7 @@ test("a plain session's run reaches only its own pull request command", { timeou
   for (const tool of ["list_threads", "read_memory", "start_thread", "tell_coordinator"]) {
     const answer = await call(token, tool);
     assert.equal(answer.status, 200);
-    assert.match(await answer.text(), /Unknown command\. The commands are open_pull_request and save_skill\./, `${tool} is not a plain session's`);
+    assert.match(await answer.text(), /Unknown command\. The commands are open_pull_request, save_skill and check_view\./, `${tool} is not a plain session's`);
   }
   assert.equal((await call(token, "update_todos")).status, 404);
   assert.match(await (await call(token, "open_pull_request")).text(), /No pull request was opened/);

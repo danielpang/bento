@@ -6,8 +6,8 @@
 mod code;
 mod data;
 mod draw;
-mod number;
 mod parts;
+mod seen;
 pub mod fixtures;
 mod shown;
 
@@ -122,6 +122,7 @@ fn read(src: &str, draft: bool) -> Read {
             kept.clear();
         }
         let view: Read = Rc::new(bento_view::parse(src));
+        seen::count(at, &view);
         kept.insert(at, (src.to_owned(), Rc::clone(&view)));
         view
     })

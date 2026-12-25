@@ -122,6 +122,13 @@ name = "bento-view"
 version = "0.0.1"
 
 [[package]]
+name = "bento-view-wasm"
+version = "0.0.1"
+dependencies = [
+ "bento-view",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

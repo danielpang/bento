@@ -1,4 +1,4 @@
-//! Reading a table cell as an amount, and saying an amount back.
+//! A table cell read as an amount, and an amount said back.
 
 /// What an amount is measured in. Two amounts compare only within one kind.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,8 +22,29 @@ pub struct Amount {
     pub unit: String,
 }
 
-const TIME: &[(&str, f64)] = &[("ns", 1e-6), ("us", 1e-3), ("µs", 1e-3), ("ms", 1.0), ("s", 1e3), ("sec", 1e3), ("min", 6e4), ("m", 6e4), ("h", 3.6e6), ("hr", 3.6e6), ("d", 8.64e7)];
-const BYTES: &[(&str, f64)] = &[("b", 1.0), ("kb", 1e3), ("mb", 1e6), ("gb", 1e9), ("tb", 1e12), ("kib", 1024.0), ("mib", 1_048_576.0), ("gib", 1_073_741_824.0)];
+const TIME: &[(&str, f64)] = &[
+    ("ns", 1e-6),
+    ("us", 1e-3),
+    ("µs", 1e-3),
+    ("ms", 1.0),
+    ("s", 1e3),
+    ("sec", 1e3),
+    ("min", 6e4),
+    ("m", 6e4),
+    ("h", 3.6e6),
+    ("hr", 3.6e6),
+    ("d", 8.64e7),
+];
+const BYTES: &[(&str, f64)] = &[
+    ("b", 1.0),
+    ("kb", 1e3),
+    ("mb", 1e6),
+    ("gb", 1e9),
+    ("tb", 1e12),
+    ("kib", 1024.0),
+    ("mib", 1_048_576.0),
+    ("gib", 1_073_741_824.0),
+];
 /// Case matters here: `m` is minutes and `M` is millions.
 const COUNT: &[(&str, f64)] = &[("k", 1e3), ("K", 1e3), ("M", 1e6), ("B", 1e9)];
 
@@ -34,16 +55,25 @@ fn digits(text: &str) -> Option<(f64, &str)> {
     let bytes = text.as_bytes();
     let mut end = 0;
     let mut clean = String::new();
-    let whole = bytes.iter().take_while(|b| b.is_ascii_digit() || matches!(b, b',' | b'_')).count();
+    let whole = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_digit() || matches!(b, b',' | b'_'))
+        .count();
     let groups: Vec<&str> = text[..whole].split([',', '_']).collect();
-    let grouped = groups.len() == 1 || (!groups[0].is_empty() && groups[0].len() <= 3 && groups[1..].iter().all(|g| g.len() == 3));
+    let grouped = groups.len() == 1
+        || (!groups[0].is_empty()
+            && groups[0].len() <= 3
+            && groups[1..].iter().all(|g| g.len() == 3));
     if !grouped {
         return None;
     }
     clean.extend(groups);
     end += whole;
     if bytes.get(end) == Some(&b'.') {
-        let fraction = bytes[end + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
+        let fraction = bytes[end + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
         clean.push_str(&text[end..end + 1 + fraction]);
         end += 1 + fraction;
     }
@@ -52,7 +82,10 @@ fn digits(text: &str) -> Option<(f64, &str)> {
     }
     if matches!(bytes.get(end), Some(b'e' | b'E')) {
         let sign = usize::from(matches!(bytes.get(end + 1), Some(b'-' | b'+')));
-        let exponent = bytes[end + 1 + sign..].iter().take_while(|b| b.is_ascii_digit()).count();
+        let exponent = bytes[end + 1 + sign..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
         if exponent > 0 {
             clean.push_str(&text[end..end + 1 + sign + exponent]);
             end += 1 + sign + exponent;
@@ -79,12 +112,24 @@ pub fn read(cell: &str) -> Option<Amount> {
     let value = if negative { -value } else { value };
     let unit = rest.trim();
     // One word of unit, with no more digits in it: `12:30`, `3/5` and `v1.2.3` are not amounts.
-    if unit.chars().any(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, ':' | '/' | '.' | ',' | '-')) {
+    if unit.chars().any(|c| {
+        c.is_ascii_digit() || c.is_whitespace() || matches!(c, ':' | '/' | '.' | ',' | '-')
+    }) {
         return None;
     }
-    let amount = |scale: f64, kind: Kind, unit: String| Some(Amount { written: value, scaled: value * scale, kind, unit });
+    let amount = |scale: f64, kind: Kind, unit: String| {
+        Some(Amount {
+            written: value,
+            scaled: value * scale,
+            kind,
+            unit,
+        })
+    };
     if let Some(c) = currency {
-        let scale = COUNT.iter().find(|(name, _)| *name == unit).map(|(_, scale)| *scale);
+        let scale = COUNT
+            .iter()
+            .find(|(name, _)| *name == unit)
+            .map(|(_, scale)| *scale);
         return match (scale, unit.is_empty()) {
             (Some(scale), _) => amount(scale, Kind::Other(c.into()), format!("{c}{unit}")),
             (None, true) => amount(1.0, Kind::Other(c.into()), c.into()),
@@ -109,7 +154,10 @@ pub fn read(cell: &str) -> Option<Amount> {
 
 /// A cell that stands for "no value here".
 pub fn blank(cell: &str) -> bool {
-    matches!(cell.trim().to_lowercase().as_str(), "" | "-" | "–" | "—" | "n/a" | "na" | "none" | "null" | "?")
+    matches!(
+        cell.trim().to_lowercase().as_str(),
+        "" | "-" | "–" | "—" | "n/a" | "na" | "none" | "null" | "?"
+    )
 }
 
 fn grouped(whole: u64) -> String {
@@ -157,7 +205,11 @@ pub fn say(value: f32, unit: &str) -> String {
 
 fn trimmed(value: f64, places: usize) -> String {
     let said = format!("{value:.places$}");
-    if said.contains('.') { said.trim_end_matches('0').trim_end_matches('.').to_owned() } else { said }
+    if said.contains('.') {
+        said.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        said
+    }
 }
 
 #[cfg(test)]
@@ -185,7 +237,20 @@ mod tests {
 
     #[test]
     fn what_only_looks_like_a_number_is_not_one() {
-        for cell in ["", "v2", "12:30", "3/5", "1.2.3", "1,5", "12,34", "3 runs of five", "2026-12-24", "-", "$", "abc"] {
+        for cell in [
+            "",
+            "v2",
+            "12:30",
+            "3/5",
+            "1.2.3",
+            "1,5",
+            "12,34",
+            "3 runs of five",
+            "2026-12-24",
+            "-",
+            "$",
+            "abc",
+        ] {
             assert_eq!(read(cell), None, "{cell}");
         }
     }

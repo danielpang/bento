@@ -95,6 +95,12 @@ const envSchema = z.object({
     .transform((v) => v === "true")
     .optional(),
 
+  /** Whether agents are taught to answer with views. On unless "false". Read through viewsEnabled. */
+  BENTO_VIEWS: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+
   /** The model proxy. On unless "false". Read through modelProxyEnabled. */
   BENTO_MODEL_PROXY: z
     .enum(["true", "false"])
@@ -141,6 +147,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
 /** Whether provider keys go through the model proxy. */
 export function modelProxyEnabled(env: Pick<Env, "BENTO_MODEL_PROXY">): boolean {
   return env.BENTO_MODEL_PROXY !== false;
+}
+
+/** Whether a new session's prompt teaches views. A session already taught keeps what it learned until it ends. */
+export function viewsEnabled(env: Pick<Env, "BENTO_VIEWS">): boolean {
+  return env.BENTO_VIEWS !== false;
 }
 
 export function runSlots(env: Pick<Env, "BENTO_MAX_CONCURRENT_RUNS">): number {

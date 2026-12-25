@@ -1,0 +1,30 @@
+[
+  {
+    "view": "<Card title=\"One\">\nWords.\n</Card>",
+    "report": "This view draws as written."
+  },
+  {
+    "view": "Here.\n\n```view\n<Card>\nWords.\n<Sparkle>hi</Sparkle>\n</Card>\n<Tabs>\n```",
+    "report": "This view draws, but not as written:\n- Line 6: <Sparkle> is not a tag. Its contents are shown without it.\n- Line 8: <Tabs> has no </Tabs>.\n- <Tabs> has no <Tab> in it.\nFix these and check it again."
+  },
+  {
+    "view": "<Card>\n```ts\nconst a = 1;\n```\n</Card>",
+    "report": "This view draws, but not as written:\n- Line 2: A code fence inside a view ends the view early. Use <Code> for code.\n- Line 4: A code fence inside a view ends the view early. Use <Code> for code.\nFix these and check it again."
+  },
+  {
+    "view": "<Slider bind=\"n\" />",
+    "report": "This view draws, but not as written:\n- <Slider> is not drawn yet. Its words are shown without it.\nFix these and check it again."
+  },
+  {
+    "view": "<Chart>\n| A | Boot |\n| --- | --- |\n| x | 1.2 s |\n| y | 900 ms |\n</Chart>",
+    "report": "This view draws, but not as written:\n- <Chart> is shown as a table: every cell under \"Boot\" has to be a number in the same unit.\nFix these and check it again."
+  },
+  {
+    "view": "<Tab label=\"x\">alone</Tab>",
+    "report": "This view draws, but not as written:\n- Line 1: <Tab> belongs directly inside <Tabs>.\nFix these and check it again."
+  },
+  {
+    "view": "Just words.",
+    "report": "This view draws, but not as written:\n- This is only text. A view needs a tag.\nFix these and check it again."
+  }
+]

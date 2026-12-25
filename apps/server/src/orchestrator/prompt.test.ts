@@ -1,7 +1,8 @@
+import { REPLY_DIAGRAM_LINE } from "../views/teach.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { features, stages } from "@bento/db";
-import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER, REPLY_DIAGRAM_LINE } from "./prompt.js";
+import { buildConflictResolutionPrompt, buildSessionPrompt, buildStagePrompt, PUBLISHING_REMINDER } from "./prompt.js";
 import { SESSION_TITLE_MAX, isSessionCard, sessionTitle } from "./session-card.js";
 
 type Feature = typeof features.$inferSelect;

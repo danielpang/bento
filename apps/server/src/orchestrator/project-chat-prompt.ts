@@ -1,5 +1,5 @@
 import type { ThreadSummary } from "./project-chat.js";
-import { REPLY_DIAGRAM_LINE } from "./prompt.js";
+import { replyShapeLine, type ViewsForRun } from "../views/teach.js";
 
 /** The environment the coordinator's commands read. The second is not named TOKEN or KEY: Codex drops such names from its shell. */
 export const PROJECT_TOOLS_URL_ENV = "BENTO_PROJECT_URL";
@@ -20,6 +20,9 @@ const TOOLS = [
   `Read the memory:       ${call("read_memory", [])}`,
   `Rewrite the memory:    ${call("write_memory", ["version=FROM READ_MEMORY", "text=THE WHOLE MEMORY"])}`,
 ];
+/** For any run that holds the project's commands. `file` is where the agent wrote the view. */
+export const checkViewCommand = (file: string) => call("check_view", [`view@${file}`]);
+
 const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
 function pullRequestCommand(descriptionFile: string): string {
@@ -71,6 +74,7 @@ interface CoordinatorPromptInput {
   maxThreads: number;
   /** False when this run has no way to reach the server: the agent can only talk. */
   toolsReachable: boolean;
+  views?: ViewsForRun | null;
 }
 
 const AGENT_COMMAND_RULE =
@@ -116,7 +120,7 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
       AGENT_COMMAND_RULE_OFFLINE,
     );
   }
-  lines.push("", REPLY_DIAGRAM_LINE);
+  lines.push("", replyShapeLine(input.views ?? null));
   if (input.instructions?.trim()) {
     lines.push("", "Standing instructions for this project, written by the person:", input.instructions.trim());
   }
