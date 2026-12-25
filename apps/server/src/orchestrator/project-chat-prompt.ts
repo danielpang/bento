@@ -14,7 +14,7 @@ const TOOLS = [
   `Read a thread:         ${call("read_thread", ["id=THREAD_ID"])}`,
   `Message a thread:      ${call("message_thread", ["id=THREAD_ID", "text=YOUR MESSAGE"])}`,
   `Stop a thread's agent: ${call("stop_thread", ["id=THREAD_ID"])}`,
-  `Open a thread's pull request: ${call("open_pull_request", ["id=THREAD_ID"])}`,
+  `Open a thread's pull request: ${call("open_pull_request", ["id=THREAD_ID", "title=THE PULL REQUEST TITLE"])}`,
   `List pull requests:    ${call("list_pull_requests", [])}`,
   `Remember a note:       ${call("remember", ["note=ONE FACT OR DECISION"])}`,
   `Read the memory:       ${call("read_memory", [])}`,
@@ -24,9 +24,9 @@ const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
 function pullRequestCommand(descriptionFile: string): string {
   return [
-    `You open and update this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
-    call("open_pull_request", [`description@${descriptionFile}`]),
-    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review, and again every time you commit more work once a pull request is open: nothing is pushed unless you run it. It needs no GitHub token, and it replaces git push and gh pr create.",
+    `You open and update this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this with your own title:`,
+    call("open_pull_request", ["title=THE PULL REQUEST TITLE", `description@${descriptionFile}`]),
+    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Say in the title what the change does, or use the one you were asked for. Without title the pull request keeps the one it has, and a new one takes this conversation's. Do it when your task asks for a pull request or the work is finished and ready for review, and again every time you commit more work once a pull request is open: nothing is pushed unless you run it. It needs no GitHub token, and it replaces git push and gh pr create.",
   ].join("\n");
 }
 

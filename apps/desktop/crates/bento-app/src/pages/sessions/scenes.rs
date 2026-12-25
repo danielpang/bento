@@ -368,6 +368,16 @@ pub const SCENES: &[Scene] = &[
         crate::pages::settings::apply(s, crate::pages::settings::Msg::Browser(crate::pages::settings::browser::Msg::Checked { cli: "codex".into(), setup: Ok(Default::default()) }));
     }),
     ("sessions/list", base),
+    ("sessions/waiting", |s| {
+        base(s);
+        open(s, "running", false);
+        if let Some(o) = s.sessions.open.as_mut() {
+            o.turn.on_turn(bento_client::TurnState::Waiting);
+            if let Some(d) = o.detail.as_mut() {
+                d.runs[0].live_session = Some(true);
+            }
+        }
+    }),
     ("sessions/finished", |s| {
         base(s);
         if let List::Ready(rows) = &mut s.sessions.list {
