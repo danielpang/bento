@@ -111,6 +111,12 @@ So when touching this: an adapter with `sessionRecovery` must give
 before it reads the stream, not after. The test is "a restart recovers
 what the agent said while no server was attached" in `e2e.test.ts`.
 
+An agent that had finished its turn and was only held open for the next
+message was not cut off, so a run left behind like that ends as a
+released one does (`closeInterruptedRun`: succeeded, or cancelled after
+the person's Stop), never as failed. Quitting the desktop app ends every
+held agent this way.
+
 ## A sandbox is a Docker container or a process on this machine, sandboxed or not
 
 `BENTO_SANDBOX_DRIVER` picks the driver for the whole server: `docker`
@@ -581,7 +587,8 @@ has none. The
 bearer is the run's grant, so it dies with the run, and the route
 serves a grant whose run is on a coordinator card, for that card's
 project, and a session's own run for `open_pull_request` on its own
-card (and `tell_coordinator` and `update_todos` when a chat started it). Every other
+card and `save_skill` (and `tell_coordinator` and `update_todos` when a
+chat started it). Every other
 caller gets the same 404; a request it
 understands and refuses answers 200 with words the agent can act on.
 The fake agent's `SPAWN_THREAD` keyword makes that call for real, and
@@ -616,6 +623,13 @@ thread's commands (`threadTools`) are in the prompt that opens its
 session. On resume they are repeated only if the preceding run had no
 commands or an older `agent_runs.thread_tools_version`. The legacy
 `thread_tools` flag predates `update_todos` and counts as version 1.
+
+`save_skill` saves nothing. A skill steers every later session, and an
+agent reads untrusted text, so it inserts a `skill_proposals` row
+(`orchestrator/skill-proposals.ts`) that a person reviews in the
+conversation, and the save route writes the text the request carries,
+which is what they saw. A command added to `threadTools` raises
+`THREAD_TOOLS_VERSION`.
 
 Workstream threads use `update_todos` to record checklist snapshots in
 `run_events`. Desktop draws them only in the Workstream thread view.
@@ -1394,8 +1408,11 @@ agent's tools are fixed when it starts, so one whose browser setting changed
 hears no further message (`goesOn`): it ends with its turn and the message
 starts the next run. Pages are WebKit's and exist on macOS only (`web_view/mac.rs`);
 elsewhere `browsing.supported` is false, the globe is hidden and links open in
-the person's browser. A new link goes through `browser::open_link`; a sign in
-or an extension page goes through `open_outside`. Cookies are imported by the
+the person's browser. A new link goes through `browser::open_link`, which follows the person's
+choice in Settings, Browser (`Host::links_outside`); a sign in
+or an extension page goes through `open_outside`. Rune's view swallows the
+responder commands WebKit offers around a key a page did not use, so a page sits in a
+`PageShell`, without which no ⌘ key (copy, paste) reaches the menus. Cookies are imported by the
 app when the person asks, and never through the server, so no agent can ask.
 
 ## Verify against something real before calling it done

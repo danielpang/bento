@@ -77,7 +77,7 @@ fn marked(out: &str) -> Option<String> {
 
 /// The login shell's PATH, then the inherited one, then the usual install folders that exist.
 pub fn merge(shell: Option<&str>, inherited: Option<&str>, home: Option<&Path>, exists: impl Fn(&Path) -> bool) -> String {
-    let user = ["/.local/bin", "/.bun/bin", "/.volta/bin", "/.cargo/bin", "/.npm-global/bin"];
+    let user = ["/.local/bin", "/bin", "/.bun/bin", "/.volta/bin", "/.cargo/bin", "/.npm-global/bin"];
     let usual = home
         .into_iter()
         .flat_map(|h| user.iter().map(move |d| format!("{}{d}", h.display())))
@@ -111,6 +111,8 @@ mod tests {
         let exists = |p: &Path| p == Path::new("/Users/me/.local/bin") || p == Path::new("/opt/homebrew/bin");
         let path = merge(Some("/Users/me/.nvm/bin:/opt/homebrew/bin:/usr/bin"), Some("/usr/bin:/bin"), Some(home), exists);
         assert_eq!(path, "/Users/me/.nvm/bin:/opt/homebrew/bin:/usr/bin:/bin:/Users/me/.local/bin:/usr/sbin:/sbin");
+        let own_bin = |p: &Path| p == Path::new("/Users/me/bin");
+        assert_eq!(merge(None, Some("/usr/bin"), Some(home), own_bin), "/usr/bin:/Users/me/bin:/bin:/usr/sbin:/sbin");
         assert_eq!(merge(None, None, None, |_| false), "/usr/bin:/bin:/usr/sbin:/sbin");
     }
 

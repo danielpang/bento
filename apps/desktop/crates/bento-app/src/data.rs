@@ -38,6 +38,7 @@ pub enum Msg {
     Review(crate::screens::drawer::Msg),
     Onboarding(crate::screens::onboarding::Msg),
     Feedback(crate::screens::feedback::Msg),
+    Skill(crate::skills::Msg),
     Media(crate::media::Msg),
     UsageSummary { until: i64, result: Result<bento_client::UsageSummary, String> },
     Backdrop(crate::backdrop::Msg),
@@ -185,7 +186,7 @@ pub struct Streams {
 /// and process it owns. Fixture scenes have one with no client.
 pub struct Conn {
     pub bus: Bus,
-    rx: Receiver<(WinId, Msg)>,
+    pub(crate) rx: Receiver<(WinId, Msg)>,
     pub client: Option<Client>,
     sidecar: Option<Sidecar>,
     sidecar_gen: u64,
@@ -740,6 +741,7 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
         Msg::BrowserUse(m) => crate::browser_use::apply(s, m),
         Msg::Backdrop(m) => crate::backdrop::apply(s, m),
         Msg::Onboarding(m) => crate::screens::onboarding::apply(s, m),
+        Msg::Skill(m) => crate::skills::apply(s, m),
         Msg::Feedback(m) => crate::screens::feedback::apply(s, m),
         m @ (Msg::Sessions(_) | Msg::Project(_) | Msg::Artifacts(_) | Msg::Swarms(_) | Msg::Analytics(_) | Msg::Settings(_)) => pages::apply(s, m),
     }

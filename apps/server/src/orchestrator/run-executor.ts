@@ -146,7 +146,7 @@ import {
   sweepExpiredGrants,
 } from "../mcp/grants.js";
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
-import { pullRequestTemplateFor, shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
+import { pullRequestTemplateFor, shouldShareAgentAuth } from "../settings.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
 import { registerSandboxOperationReconciliation } from "./sandbox-operations.js";
@@ -1422,7 +1422,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       publishNotes.push(wording.noConnection);
     }
     if (mustPublish && publisher) {
-      const includeStageNotes = await shouldIncludeStageNotes(ctx);
       const template = await pullRequestTemplateFor(ctx);
       const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
@@ -1431,7 +1430,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         branch,
         repositories: publishables,
         template,
-      }, { includeStageNotes });
+      });
       const [runRow] = await ctx.db
         .select({ startedBy: agentRuns.startedBy })
         .from(agentRuns)
@@ -1450,7 +1449,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           publisher,
           branch,
           repositories: publishables,
-          includeStageNotes,
           template,
         },
         runRow?.startedBy ?? "system",
@@ -1743,7 +1741,11 @@ async function settleFollowUpBranch(
       .from(features)
       .where(eq(features.id, subject.feature.id));
     if (now) subject.feature = { ...subject.feature, ...now };
-    if (taken) await appendRunEvent(ctx, run.runId, { type: "message", role: "system", text: taken.note });
+    if (taken) {
+      await appendRunEvent(ctx, run.runId, { type: "message", role: "system", text: taken.note });
+      // Viewers read the card's changes when its agent starts to wait, which was before the branch moved.
+      if (ctx.bus.runTurn(run.runId) === "waiting") announceTurn(ctx, run.runId, "waiting");
+    }
   } catch (err) {
     // The branch still waits, so the next turn or run asks again.
     console.warn(`could not move card ${subject.feature.id} onto its follow-up branch:`, err);
@@ -1876,7 +1878,7 @@ async function buildRunCommand(
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
       ? threadTools(workspacePullRequestFile(handle.workdir), workstreamThread)
       : null;
-  const toolsVersion = sessionTools ? (workstreamThread ? WORKSTREAM_THREAD_TOOLS_VERSION : 1) : 0;
+  const toolsVersion = sessionTools ? THREAD_TOOLS_VERSION : 0;
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
@@ -1931,8 +1933,8 @@ async function buildRunCommand(
   };
 }
 
-// Version 1 predates the Workstream checklist command.
-const WORKSTREAM_THREAD_TOOLS_VERSION = 2;
+// Raise it with each new command, so a session that predates one is told. 2 added the checklist, 3 save_skill, 4 the pull request title.
+const THREAD_TOOLS_VERSION = 4;
 
 async function sessionThreadToolsVersion(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<number> {
   if (!run.featureId || !run.cliSessionId) return 0;
@@ -3059,7 +3061,7 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
     }
     if (!sandbox || !resumeDriver?.attach) {
       try {
-        await failRunAsInterrupted(ctx, orphan);
+        await closeInterruptedRun(ctx, orphan);
       } finally {
         releaseRun(ctx, orphan.id);
       }
@@ -3079,7 +3081,7 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
           source: "resume_interrupted",
         });
         try {
-          await failRunAsInterrupted(ctx, orphan);
+          await closeInterruptedRun(ctx, orphan);
         } catch (inner) {
           console.error(`could not close run ${orphan.id} as interrupted either:`, inner);
           ctx.analytics?.captureException(inner, orphan.startedBy, orphan.organizationId, {
@@ -3100,9 +3102,45 @@ export async function adoptOrphanedRuns(ctx: AppContext): Promise<{ resumed: num
 }
 
 /**
- * Closes one orphaned run as interrupted. Compare-and-set on the status,
- * since the run may have finished meanwhile.
+ * How the last turn ended of a run whose agent was only held open for the next
+ * message, or null for a run that was still working.
  */
+async function heldTurnEnd(ctx: AppContext, run: typeof agentRuns.$inferSelect): Promise<Extract<AgentEvent, { type: "result" }> | null> {
+  if (!isPipelineRun(run) || run.role !== "stage" || run.status !== "running" || !run.liveSession) return null;
+  // Bento writes its own lines after a turn. Anything else after the result is another turn.
+  const [last] = await ctx.db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .where(and(eq(runEvents.runId, run.id), sql`not (${runEvents.type} = 'message' and ${runEvents.payload} ->> 'role' = 'system')`))
+    .orderBy(desc(runEvents.seq))
+    .limit(1);
+  const event = last?.payload as AgentEvent | undefined;
+  if (event?.type !== "result" || !(event.ok || event.interrupted)) return null;
+  const [unanswered] = await ctx.db
+    .select({ id: featureMessages.id })
+    .from(featureMessages)
+    .where(and(eq(featureMessages.runId, run.id), eq(featureMessages.status, "sent")))
+    .limit(1);
+  return unanswered ? null : event;
+}
+
+/**
+ * Ends a run its server left behind. An agent that had finished its turn and
+ * waited for a message ends as a released one does; any other was cut off.
+ */
+async function closeInterruptedRun(ctx: AppContext, run: typeof agentRuns.$inferSelect): Promise<void> {
+  const held = await heldTurnEnd(ctx, run);
+  const subject = held && (await describeRunSubject(ctx, run).catch(() => null));
+  if (!subject) return failRunAsInterrupted(ctx, run);
+  const events = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, run.id)).orderBy(asc(runEvents.seq));
+  const outcome = getAdapter(subject.profile.cli).extractOutcome(events.map((row) => row.payload as AgentEvent), 0);
+  const stopped = held.interrupted === true;
+  if (stopped) await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: STOPPED_AFTER_INTERRUPT_MESSAGE });
+  await finishRun(ctx, run.id, outcome, null, { stopped });
+  subject.emitBoard(stopped ? "cancelled" : "succeeded");
+  if (!stopped) await subject.settle(ctx);
+}
+
 /**
  * Whether a run's agent never started: never exec'd, and only the executor's
  * own lines in its transcript.
@@ -3122,6 +3160,10 @@ async function agentNeverStarted(ctx: AppContext, run: typeof agentRuns.$inferSe
   return !spoke;
 }
 
+/**
+ * Closes one orphaned run as interrupted. Compare-and-set on the status,
+ * since the run may have finished meanwhile.
+ */
 async function failRunAsInterrupted(
   ctx: AppContext,
   run: typeof agentRuns.$inferSelect,
@@ -3415,7 +3457,7 @@ async function resumeInterruptedRun(
   driver: SandboxDriver,
 ): Promise<void> {
   if (run.sandboxExecution && !executionMatchesSandbox(run.sandboxExecution, sandbox)) {
-    await failRunAsInterrupted(ctx, run);
+    await closeInterruptedRun(ctx, run);
     return;
   }
   const subject = await describeRunSubject(ctx, run);
@@ -3507,7 +3549,7 @@ async function resumeInterruptedRun(
   const stream = await attach();
   if (!stream) {
     liveChannel?.end();
-    await failRunAsInterrupted(ctx, run);
+    await closeInterruptedRun(ctx, run);
     return;
   }
 

@@ -28,6 +28,7 @@ mod linux_tray;
 mod linux_updates;
 #[cfg(not(target_os = "linux"))]
 mod sparkle;
+mod skills;
 mod state;
 mod suggestions;
 mod telemetry;
@@ -166,7 +167,7 @@ fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 fn window_view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
     // SAFETY: nothing has read from a desk yet in this view.
     unsafe { s.enter_for_view(state::window_id(cx.window_key())) };
-    screens::view(s, cx)
+    browser::link_menu(screens::view(s, cx))
 }
 
 /// Brings the window an input event is for to the front of the state, before any handler of
@@ -520,6 +521,7 @@ fn main() {
             .chain(screens::drawer::SCENES.iter().copied())
             .chain(screens::onboarding::SCENES.iter().copied())
             .chain(screens::feedback::SCENES.iter().copied())
+            .chain(skills::scenes::SCENES.iter().copied())
             .chain(screens::new_project::SCENES.iter().copied())
             .collect::<Vec<_>>()
             .leak(),

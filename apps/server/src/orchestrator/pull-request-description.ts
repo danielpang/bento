@@ -10,6 +10,9 @@ import { applyPendingPullRequestUpdates } from "./pull-request-updates.js";
 
 type Feature = typeof features.$inferSelect;
 
+/** GitHub's limit. */
+export const MAX_PULL_REQUEST_TITLE = 256;
+
 /** GitHub's own limit is 65536; the rest is room for Bento's marker. */
 export const MAX_PULL_REQUEST_DESCRIPTION = 65_000;
 
@@ -18,15 +21,17 @@ export function workspacePullRequestFile(workdir: string): string {
 }
 
 /**
- * Keeps a run's description for the card's pull requests, one pending row
- * per repository, replacing what the same run said before.
+ * Keeps a run's title and description for the card's pull requests, one
+ * pending row per repository, replacing what the same run said before. A part
+ * left empty leaves the pull request's as it is.
  */
-export async function recordPullRequestDescription(
+export async function recordPullRequestText(
   ctx: AppContext,
-  input: { feature: Feature; runId: string; body: string },
+  input: { feature: Feature; runId: string; body?: string; title?: string },
 ): Promise<string[]> {
-  const body = input.body.trim().slice(0, MAX_PULL_REQUEST_DESCRIPTION);
-  if (!body) return [];
+  const body = (input.body ?? "").trim().slice(0, MAX_PULL_REQUEST_DESCRIPTION);
+  const title = (input.title ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_PULL_REQUEST_TITLE);
+  if (!body && !title) return [];
   const names = await ctx.db
     .select({ name: repositories.name })
     .from(repositories)
@@ -37,7 +42,7 @@ export async function recordPullRequestDescription(
   for (const { name } of names) {
     // Read back unchanged (a description sent with open_pull_request, then captured as the run ends) is not applied twice.
     const [latest] = await ctx.db
-      .select({ body: pullRequestUpdates.body })
+      .select({ body: pullRequestUpdates.body, title: pullRequestUpdates.title })
       .from(pullRequestUpdates)
       .where(
         and(
@@ -49,7 +54,7 @@ export async function recordPullRequestDescription(
       )
       .orderBy(desc(pullRequestUpdates.updatedAt))
       .limit(1);
-    if (latest?.body === body) continue;
+    if (latest && (!body || latest.body === body) && (!title || latest.title === title)) continue;
     const [pending] = await ctx.db
       .select({ id: pullRequestUpdates.id })
       .from(pullRequestUpdates)
@@ -66,7 +71,7 @@ export async function recordPullRequestDescription(
     if (pending) {
       await ctx.db
         .update(pullRequestUpdates)
-        .set({ body, updatedAt: new Date() })
+        .set({ ...(body ? { body } : {}), ...(title ? { title } : {}), updatedAt: new Date() })
         .where(eq(pullRequestUpdates.id, pending.id));
       ids.push(pending.id);
       continue;
@@ -80,7 +85,7 @@ export async function recordPullRequestDescription(
         repository: name,
         branch,
         kind: "description",
-        title: null,
+        title: title || null,
         body,
       })
       .returning({ id: pullRequestUpdates.id });
@@ -125,7 +130,7 @@ export async function captureRunPullRequestDescription(
       ),
     );
     if (read.exitCode !== 0 || !read.stdout.trim()) return false;
-    const ids = await recordPullRequestDescription(ctx, { feature: input.feature, runId: input.runId, body: read.stdout });
+    const ids = await recordPullRequestText(ctx, { feature: input.feature, runId: input.runId, body: read.stdout });
     return ids.length > 0;
   } catch (err) {
     console.error(`pull request description capture failed for run ${input.runId}:`, err);

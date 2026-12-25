@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use bento_client::{
     AgentEvent, AgentProfile, Conversation, FeatureChanges, FeatureDetail, InterruptResult, MessageResult, MessageRole, NewSession,
-    ProjectSession, Published, RunStatus, RunUpdate, SessionList, StartedSession,
+    ProjectSession, Published, RunStatus, RunUpdate, SessionList, StartedSession, TurnState,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::DiffState;
@@ -72,6 +72,8 @@ pub struct Open {
     pub streaming: Option<String>,
     pub turn: Turn,
     pub questions: Questions,
+    /// Skills its agent suggested, not reviewed yet.
+    pub suggested: Vec<bento_client::SkillProposal>,
     pub tokens: u64,
     pub live_tokens: u64,
     pub composer: TextEdit,
@@ -104,6 +106,7 @@ impl Open {
             streaming: None,
             turn: Turn::default(),
             questions: Questions::default(),
+            suggested: Vec::new(),
             tokens: 0,
             live_tokens: 0,
             composer: TextEdit::new(""),
@@ -205,6 +208,8 @@ pub struct Compose {
     pub prompt: TextEdit,
     pub cli: &'static str,
     pub model: TextEdit,
+    /// A person or the project's settings chose the harness, so an installed one never replaces it.
+    pub picked: bool,
     pub harness_open: bool,
     pub models: rune_kit::ComboboxState,
     /// The browser its agents may use, if any.
@@ -221,7 +226,12 @@ impl Compose {
         let cli = recent.and_then(|(cli, _)| HARNESSES.iter().find(|h| h.0 == cli)).map_or(HARNESSES[0].0, |h| h.0);
         let mut prompt = TextEdit::new("");
         prompt.focused = true;
-        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), harness_open: false, models: Default::default(), browser: None, busy: false, error: None, agents: Default::default() }
+        Compose { prompt, cli, model: TextEdit::new(starting_model(cli, recent)), picked: false, harness_open: false, models: Default::default(), browser: None, busy: false, error: None, agents: Default::default() }
+    }
+
+    fn start_on(&mut self, cli: &'static str, model: &str) {
+        self.cli = cli;
+        self.model = TextEdit::new(model);
     }
 
     pub fn label(&self) -> &'static str {
@@ -239,6 +249,32 @@ pub(crate) fn free_start(s: &State) -> Option<(&'static str, String)> {
     let free = crate::pages::settings::free_models(s)?;
     let h = HARNESSES.iter().find(|h| h.0 == free.cli)?;
     Some((h.0, free.model.clone()))
+}
+
+/// The harness and model a new session starts on: the newest session's, then the free
+/// model, then the usual first choice. One known not to be installed is passed over
+/// while another choice is left.
+fn start_on(s: &State) -> (&'static str, String) {
+    let recent = s.sessions.sessions().iter().filter_map(|x| {
+        let cli = x.latest_run.agent_cli.as_deref()?;
+        Some((HARNESSES.iter().find(|h| h.0 == cli)?.0, x.latest_run.agent_model.clone()?))
+    });
+    let usual = HARNESSES.iter().map(|h| (h.0, h.2.to_owned()));
+    let mut choices = recent.chain(free_start(s)).chain(usual).peekable();
+    let first = choices.peek().cloned().expect("HARNESSES is not empty");
+    choices.find(|(cli, _)| !crate::pages::settings::agent_form::tool_missing(s, cli)).unwrap_or(first)
+}
+
+/// Moves open composers off a default harness this machine turned out not to have.
+pub(crate) fn prefer_installed(s: &mut State) {
+    let (cli, model) = start_on(s);
+    let missing = |s: &State, c: Option<&Compose>| c.is_some_and(|c| !c.picked && !c.busy && crate::pages::settings::agent_form::tool_missing(s, c.cli));
+    if missing(s, s.sessions.compose.as_ref()) && let Some(c) = s.sessions.compose.as_mut() {
+        c.start_on(cli, &model);
+    }
+    if missing(s, s.chat.page.compose.as_ref()) && let Some(c) = s.chat.page.compose.as_mut() {
+        c.start_on(cli, &model);
+    }
 }
 
 pub(crate) fn starting_model(cli: &str, recent: Option<(&str, &str)>) -> String {
@@ -481,11 +517,10 @@ pub fn close(s: &mut State) {
 }
 
 pub fn compose(s: &mut State) {
-    let recent = page!(s).sessions().first().and_then(|x| Some((x.latest_run.agent_cli.clone()?, x.latest_run.agent_model.clone()?)));
-    let recent = recent.or_else(|| free_start(s).map(|(cli, model)| (cli.to_owned(), model)));
+    let (cli, model) = start_on(s);
     s.conn.release(home(s), Some("run"));
     page!(s).open = None;
-    page!(s).compose = Some(Compose::new(recent.as_ref().map(|(c, m)| (c.as_str(), m.as_str()))));
+    page!(s).compose = Some(Compose::new(Some((cli, &model))));
     crate::agent_command::load(s);
     crate::pages::settings::agents::load_tools(s);
 }
@@ -495,6 +530,7 @@ pub fn pick_harness(s: &mut State, label: &str) {
     c.harness_open = false;
     if let Some(h) = HARNESSES.iter().find(|h| h.1 == label) {
         c.cli = h.0;
+        c.picked = true;
         let recent = page!(s).sessions().first().map(|x| (x.latest_run.agent_cli.clone(), x.latest_run.agent_model.clone()));
         let recent = recent.as_ref().and_then(|(c, m)| Some((c.as_deref()?, m.as_deref()?)));
         let model = match free_start(s) {
@@ -669,16 +705,20 @@ fn tokens_of(e: &AgentEvent) -> u64 {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Listed { project, .. } if s.project.as_deref() != Some(&project) => page!(s).list_loading = false,
+        // Only the Sessions page asks for the list, and its answer can arrive while another page shows.
+        Msg::Listed { project, .. } if s.project.as_deref() != Some(&project) => s.sessions.list_loading = false,
         Msg::Listed { result, .. } => {
-            let p = &mut page!(s);
+            let p = &mut s.sessions;
             p.list_loading = false;
             match result {
                 Ok(listed) => {
                     p.list = List::Ready(listed.sessions);
                     p.archived_count = Some(listed.archived_count);
                     if p.alone() && p.compose.is_none() {
-                        p.compose = Some(Compose::new(None));
+                        let (cli, model) = start_on(s);
+                        s.sessions.compose = Some(Compose::new(Some((cli, &model))));
+                        crate::agent_command::load(s);
+                        crate::pages::settings::agents::load_tools(s);
                     }
                 }
                 // A stale list beats an empty one; only a first load becomes an error.
@@ -687,7 +727,8 @@ pub fn apply(s: &mut State, m: Msg) {
                     _ => p.list = List::Failed(e),
                 },
             }
-            if page!(s).list_dirty {
+            // Entering the page asks again, so a refresh nobody would see can wait for that.
+            if s.sessions.list_dirty && s.screen == Screen::Sessions {
                 refresh_list(s);
             }
         }
@@ -721,6 +762,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.detail = Some(detail);
             let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, ..)| run.clone()));
             crate::screens::card::follow_session(s, &feature, asking.as_deref());
+            crate::skills::load_suggested(s, &feature);
             let Some(o) = page!(s).open.as_mut() else { return };
             match newest {
                 Some((run, profile, continues)) => {
@@ -772,14 +814,22 @@ pub fn apply(s: &mut State, m: Msg) {
                     if let Some(live) = o.transcript.live.as_mut() {
                         model::push_recorded(&mut live.entries, &event, recorded_at.as_deref());
                     }
+                    let feature = o.feature.clone();
                     if matches!(event, AgentEvent::Media { .. }) {
-                        let feature = o.feature.clone();
                         load_artifacts(s, &feature);
                     }
+                    crate::skills::on_event(s, &feature, &event);
                     crate::screens::card::session_event(s, &event);
                 }
                 RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut o.transcript.draft, d.offset, &d.text),
-                RunUpdate::Turn(turn) => o.turn.on_turn(turn),
+                RunUpdate::Turn(turn) => {
+                    o.turn.on_turn(turn);
+                    // A held agent's run does not end with its turn, so what the turn committed is read here.
+                    if turn == TurnState::Waiting {
+                        let feature = o.feature.clone();
+                        load_changes(s, &feature);
+                    }
+                }
                 RunUpdate::Done { .. } => {
                     o.streaming = None;
                     let feature = o.feature.clone();
@@ -898,7 +948,7 @@ pub fn apply(s: &mut State, m: Msg) {
             if s.project.as_deref() != Some(&project) {
                 return;
             }
-            let Some(a) = page!(s).archive.as_mut().filter(|a| a.asked == asked) else { return };
+            let Some(a) = s.sessions.archive.as_mut().filter(|a| a.asked == asked) else { return };
             match result {
                 Ok(rows) => a.list = List::Ready(rows),
                 Err(e) => match a.list {
@@ -1111,7 +1161,6 @@ pub fn token_count(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bento_client::TurnState;
     use serde_json::json;
 
     fn run(status: &str, live: Option<bool>, role: Option<&str>) -> bento_client::AgentRun {
@@ -1175,6 +1224,64 @@ mod tests {
         let c = Compose::new(Some(("fake", "fake-1")));
         assert_eq!((c.cli, c.model.text.as_str()), ("claude-code", "claude-sonnet-5"));
         assert!(!c.ready());
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_the_agent_held_reads_the_changes_again() {
+        let mut s = State::new();
+        s.screen = Screen::Sessions;
+        s.conn.client = Some(bento_client::Client::new("http://127.0.0.1:1").unwrap());
+        let mut o = open("claude-code", run("running", Some(true), Some("stage")));
+        o.streaming = Some("r".into());
+        s.sessions.open = Some(o);
+        apply(&mut s, Msg::Run { run: "r".into(), update: RunUpdate::Turn(TurnState::Waiting) });
+        let asked = (0..2).any(|_| {
+            let (_, m) = s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the page asked the server");
+            matches!(m, data::Msg::Sessions(Msg::Changes { .. }))
+        });
+        assert!(asked);
+    }
+
+    #[test]
+    fn a_list_that_answers_while_another_page_shows_is_still_the_sessions_pages() {
+        let mut s = State::new();
+        s.project = Some("p".into());
+        s.screen = Screen::Project;
+        s.sessions.list_loading = true;
+        apply(&mut s, Msg::Listed { project: "p".into(), result: Ok(SessionList::default()) });
+        assert!(!s.sessions.list_loading, "the next visit can ask again");
+        assert!(matches!(s.sessions.list, List::Ready(_)));
+        assert!(matches!(s.chat.page.list, List::Loading), "a workstream has no list of its own");
+        assert!(s.chat.page.compose.is_none());
+    }
+
+    #[test]
+    fn a_new_session_never_defaults_to_a_missing_harness() {
+        let tools = |missing: &[&str]| {
+            let list: Vec<_> = HARNESSES.iter().map(|h| json!({"cli": h.0, "label": h.1, "installed": !missing.contains(&h.0)})).collect();
+            serde_json::from_value::<Vec<bento_client::AgentTool>>(json!(list)).unwrap()
+        };
+        let session = |cli: &str, model: &str| {
+            json!({"featureId": "f", "title": "t", "runCount": 1, "latestRun": {"id": "r", "status": "succeeded", "agentProfileId": "a", "agentCli": cli, "agentModel": model}})
+        };
+        let mut s = State::new();
+        s.screen = Screen::Sessions;
+        s.sessions.list = List::Ready(serde_json::from_value(json!([session("pi", "anthropic/claude-sonnet-5"), session("codex", "gpt-5.5")])).unwrap());
+        compose(&mut s);
+        let on = |s: &State| { let c = s.sessions.compose.as_ref().unwrap(); (c.cli, c.model.text.clone()) };
+        assert_eq!(on(&s).0, "pi", "nothing said it is missing yet");
+
+        s.settings.agents.tools = crate::pages::settings::Load::Ready(tools(&["pi"]));
+        prefer_installed(&mut s);
+        assert_eq!(on(&s), ("codex", "gpt-5.5".into()), "the newest session on an installed harness");
+
+        pick_harness(&mut s, "pi");
+        prefer_installed(&mut s);
+        assert_eq!(on(&s).0, "pi", "a person's own pick stays");
+
+        s.settings.agents.tools = crate::pages::settings::Load::Ready(tools(&["pi", "codex", "claude-code"]));
+        compose(&mut s);
+        assert_eq!(on(&s).0, "cursor", "no session's harness is here, so the first that is");
     }
 
     #[test]

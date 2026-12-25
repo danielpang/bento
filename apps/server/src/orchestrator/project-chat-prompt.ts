@@ -13,7 +13,7 @@ const TOOLS = [
   `Read a thread:         ${call("read_thread", ["id=THREAD_ID"])}`,
   `Message a thread:      ${call("message_thread", ["id=THREAD_ID", "text=YOUR MESSAGE"])}`,
   `Stop a thread's agent: ${call("stop_thread", ["id=THREAD_ID"])}`,
-  `Open a thread's pull request: ${call("open_pull_request", ["id=THREAD_ID"])}`,
+  `Open a thread's pull request: ${call("open_pull_request", ["id=THREAD_ID", "title=THE PULL REQUEST TITLE"])}`,
   `List pull requests:    ${call("list_pull_requests", [])}`,
   `Remember a note:       ${call("remember", ["note=ONE FACT OR DECISION"])}`,
   `Read the memory:       ${call("read_memory", [])}`,
@@ -23,9 +23,9 @@ const SUMMARY_TOOL = call("write_summary", ["text=THE SUMMARY"]);
 
 function pullRequestCommand(descriptionFile: string): string {
   return [
-    `You open and update this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this exactly:`,
-    call("open_pull_request", [`description@${descriptionFile}`]),
-    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Do it when your task asks for a pull request or the work is finished and ready for review, and again every time you commit more work once a pull request is open: nothing is pushed unless you run it. It needs no GitHub token, and it replaces git push and gh pr create.",
+    `You open and update this conversation's pull request yourself. Commit your work and write the pull request's description to ${descriptionFile} first, then run this with your own title:`,
+    call("open_pull_request", ["title=THE PULL REQUEST TITLE", `description@${descriptionFile}`]),
+    "Bento pushes your branch and opens the pull request, or updates the one already open, and prints its address. Say in the title what the change does, or use the one you were asked for. Without title the pull request keeps the one it has, and a new one takes this conversation's. Do it when your task asks for a pull request or the work is finished and ready for review, and again every time you commit more work once a pull request is open: nothing is pushed unless you run it. It needs no GitHub token, and it replaces git push and gh pr create.",
   ].join("\n");
 }
 
@@ -45,8 +45,15 @@ const THREAD_TODO_PROMPT = [
   "BENTO_TODOS",
 ].join("\n");
 
+const SKILL_TOOL = [
+  "When the person asks you to create, save or change a skill (steps their agents follow in later sessions), suggest it with this command. Do not write into a skills folder yourself. Nothing is saved until the person reviews it in Bento. The name is lowercase words joined by hyphens, the description says when an agent should use the skill, and the instructions go between the BENTO_SKILL lines. The name of an existing skill suggests replacing it, so send its whole new text:",
+  `${call("save_skill", ["name=SKILL-NAME", "description=WHEN TO USE IT"])} --data-urlencode instructions@- <<'BENTO_SKILL'`,
+  "THE INSTRUCTIONS, IN MARKDOWN",
+  "BENTO_SKILL",
+].join("\n");
+
 export function threadTools(descriptionFile: string, startedByChat: boolean): string {
-  return [pullRequestCommand(descriptionFile), ...(startedByChat ? [THREAD_TODO_PROMPT, updateCommand()] : [])].join("\n\n");
+  return [pullRequestCommand(descriptionFile), SKILL_TOOL, ...(startedByChat ? [THREAD_TODO_PROMPT, updateCommand()] : [])].join("\n\n");
 }
 
 export const PROJECT_TOOLS_UNREACHABLE_NOTE =
@@ -86,6 +93,8 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
     lines.push(
       "You manage threads with these shell commands. Run them exactly in this form; each prints plain text. A brief may span lines inside the quotes.",
       ...TOOLS,
+      "",
+      SKILL_TOOL,
       "",
       "How to use them well:",
       "- Start one thread per independent change. Two changes that touch the same files belong in one thread.",
@@ -139,7 +148,7 @@ export function coordinatorResumePreamble(input: {
   }
   if (input.instructions?.trim()) lines.push("Standing instructions, in place of any earlier copy:", input.instructions.trim());
   if (input.memory?.trim()) lines.push("The person edited the project's memory. It now reads, in place of any earlier copy:", input.memory.trim());
-  if (input.toolsReachable) lines.push("Your thread commands are unchanged:", ...TOOLS);
+  if (input.toolsReachable) lines.push("Your thread commands are unchanged:", ...TOOLS, SKILL_TOOL);
   if (input.toolsReachable && input.askSummary) {
     lines.push(
       "This session has grown long and Bento will soon replace it with a fresh one that has not read this chat. Before you answer, save what that session needs: what the person is working toward, decisions made, what each open thread is for, and anything you promised to do.",
