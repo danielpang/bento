@@ -99,5 +99,7 @@ pub fn enlarge(view: crate::reader::LargeView, t: &Tokens, k: &Kit) -> El {
         .on_press(move |s: &mut State| crate::reader::open_view(s, view.clone()))
         .build(k)
         .key("enlarge");
-    el().radius(7.0).fill(t.raised).border(1.0, t.line).pin(None, None, Some(0.0), Some(-12.0)).group_opacity(0.0, 1.0).child(button)
+    // Shown under the pointer, and while the keyboard is on it.
+    let shown = el().radius(7.0).fill(t.raised).border(1.0, t.line).group_opacity(0.0, 1.0).group_focus_within("enlarge-corner").child(button);
+    el().key("enlarge-corner").pin(None, None, Some(0.0), Some(-12.0)).child(shown)
 }
