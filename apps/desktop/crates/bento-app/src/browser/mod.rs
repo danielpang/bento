@@ -365,7 +365,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let shown = tab.web.shown();
         if n == b.active && open {
             tab.web.attach(&tab.slot);
-            if shown.url != tab.shown.url && !b.address.focused {
+            // A tab a page opened is blank at first, with the field focused and nothing typed in it yet.
+            if shown.url != tab.shown.url && (!b.address.focused || (tab.shown.url.is_empty() && b.address.text.is_empty())) {
                 b.address = TextEdit::new(&shown.url);
             }
         }
@@ -496,6 +497,26 @@ mod tests {
         s.browser.set_open(true);
         crate::pages::project::toggle_form(&mut s);
         assert!(!s.browser.is_open() && s.chat.form.is_some(), "covered settings are shown, not dropped");
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_tab_a_page_opened_shows_its_address_once_it_has_one() {
+        let mut s = State::new();
+        s.browser.set_open(true);
+        s.browser.open("https://a.test/");
+        s.browser.tabs[0].web.pretend_opened(WebView::new());
+        poll(&mut s, &mut Tx::default());
+        assert_eq!((s.browser.active, s.browser.address.text.as_str()), (1, ""));
+        s.browser.tabs[1].web.load("https://b.test/");
+        poll(&mut s, &mut Tx::default());
+        assert_eq!((s.browser.address.text.as_str(), s.browser.address.focused), ("https://b.test/", false));
+
+        s.browser.new_tab();
+        s.browser.address.text = "half ty".into();
+        s.browser.tabs[2].web.load("https://c.test/");
+        poll(&mut s, &mut Tx::default());
+        assert_eq!(s.browser.address.text, "half ty", "what the person is typing stays");
     }
 
     #[test]
