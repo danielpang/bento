@@ -1,0 +1,24 @@
+The fix is small. <Badge tone="success">ready</Badge> Open it at <Open file="apps/server/src/access.ts" line={88}>access.ts</Open>.
+
+<Grid columns={2}>
+  <Card title="Before">
+    <Diff file="apps/server/src/routes/runs.ts">
+      -  const run = await db.query.agentRuns.findFirst({ where: eq(agentRuns.id, id) });
+      +  const run = await getAccessibleRun(ctx, c, id);
+         if (!run) return c.json({ error: "not found" }, 404);
+    </Diff>
+  </Card>
+  <Card title="Why">
+    A handler that reads its row by hand is a route nobody will check.
+
+    <Copy label="Copy the test command">DATABASE_URL=postgres://localhost:5439/app pnpm test</Copy>
+  </Card>
+</Grid>
+
+<Timeline>
+  <Event when="Dec 12" title="Route added">Read its row directly.</Event>
+  <Event when="Dec 20" title="Found in review"/>
+  <Event when="Today">Fixed, with a test.</Event>
+</Timeline>
+
+<Image src="artifacts/route-check.png" alt="The route check in the drawer"/>
