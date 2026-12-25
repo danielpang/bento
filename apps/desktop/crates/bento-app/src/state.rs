@@ -215,6 +215,8 @@ pub struct Desk {
     pub feedback: Option<crate::screens::feedback::Form>,
     /// The New project dialog, while it is open.
     pub new_project: Option<crate::screens::new_project::Form>,
+    /// The skill dialog, while it is open.
+    pub skill: Option<crate::skills::Editor>,
 }
 
 impl Desk {
@@ -255,6 +257,7 @@ impl Desk {
             review: Default::default(),
             feedback: None,
             new_project: None,
+            skill: None,
         }
     }
 

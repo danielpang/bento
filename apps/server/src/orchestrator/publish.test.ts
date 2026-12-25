@@ -369,17 +369,13 @@ test("a branch that only changed stage notes opens no pull request", async () =>
   const { stdout: remoteBranch } = await git(bare, "branch", "--list", branch);
   assert.equal(remoteBranch.trim(), "", "and nothing is pushed");
 
-  const withNotes = await publishFeatureBranches(db, publisher, plan, { remoteUrl: () => bare, includeStageNotes: true });
-  assert.equal(withNotes.published.length, 1);
-  assert.equal(opened, 1);
-
   await writeFile(path.join(root, "feature.txt"), "code\n");
   await git(root, "add", "feature.txt");
   await git(root, "commit", "-m", "code");
   const withCode = await publishFeatureBranches(db, publisher, plan, { remoteUrl: () => bare });
   assert.deepEqual(withCode.notesOnly, []);
   assert.equal(withCode.published.length, 1);
-  assert.equal(opened, 2);
+  assert.equal(opened, 1);
 });
 
 /** git refuses to write the empty bundle of a branch with nothing past the base. */

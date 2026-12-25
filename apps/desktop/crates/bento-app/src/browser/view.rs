@@ -32,7 +32,7 @@ pub fn panel(s: &State, t: &Tokens, k: &Kit) -> El {
     let b = &s.browser;
     let out = col().key("browser").role("region").label("Browser").w_full().h_full().child(tabs(b, k)).child(bar(b, k)).child(el().w_full().h(1.0).fill(t.line));
     match b.tab() {
-        Some(tab) => out.child(page(tab, t).grow(1.0).min_h(0.0).w_full()),
+        Some(tab) => out.child(page(tab, s.browsing.links_outside, t).grow(1.0).min_h(0.0).w_full()),
         None => out,
     }
 }
@@ -107,7 +107,7 @@ fn bar(b: &Browser, k: &Kit) -> El {
         .child(outside)
 }
 
-fn page(tab: &Tab, t: &Tokens) -> El {
+fn page(tab: &Tab, links_outside: bool, t: &Tokens) -> El {
     let shown = &tab.shown;
     let words = |title: &str, more: &str| {
         col()
@@ -127,7 +127,8 @@ fn page(tab: &Tab, t: &Tokens) -> El {
         return words("This page did not open", why).key("browser-failure").child(row().pt(6.0).child(key("Try again", metal::KEY, t, Some(retry))));
     }
     if shown.url.is_empty() && !shown.loading {
-        return words("Bento's browser", "Links you click open here, and agents you let use it work in a tab of their own.").key("browser-blank");
+        let more = if links_outside { "Agents you let use it work in a tab of their own." } else { "Links you click open here, and agents you let use it work in a tab of their own." };
+        return words("Bento's browser", more).key("browser-blank");
     }
     // Under the canvas, so notices and menus still draw over the page. White is what a page with no color of its own sits on.
     el().key(format!("browser-page-{}", tab.id)).fill(rune::Color::WHITE).native_view_under(&tab.slot)
