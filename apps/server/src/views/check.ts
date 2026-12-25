@@ -17,6 +17,7 @@ interface Reader {
   view_free(ptr: number, len: number): void;
   view_report(ptr: number, len: number): bigint;
   view_tally(ptr: number, len: number): bigint;
+  view_markdown(ptr: number, len: number): bigint;
 }
 
 /** The reader refuses longer text itself; past this it is not worth copying in. */
@@ -30,7 +31,7 @@ function load(): Reader {
 }
 
 /** Hands `text` to one of the reader's functions and reads back what it said. */
-function ask(fn: "view_report" | "view_tally", source: string): string {
+function ask(fn: "view_report" | "view_tally" | "view_markdown", source: string): string {
   const text = Buffer.from(source, "utf8");
   const wasm = load();
   const input = wasm.view_alloc(text.length);
@@ -56,4 +57,13 @@ export function checkView(source: string): string {
 export function tallyViews(reply: string): { asWritten: number; putRight: number; refused: number } {
   const [asWritten = 0, putRight = 0, refused = 0] = ask("view_tally", reply).split(" ").map(Number);
   return { asWritten, putRight, refused };
+}
+
+/**
+ * `text` as GitHub can show it: each view block written as plain Markdown,
+ * since nothing there draws one. Text with no view in it comes back as it is.
+ */
+export function viewsAsMarkdown(text: string): string {
+  if (!/(```|~~~)\s*view/i.test(text) || Buffer.byteLength(text, "utf8") > MAX_BYTES) return text;
+  return ask("view_markdown", text);
 }

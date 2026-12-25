@@ -107,6 +107,12 @@ flowchart LR
 
 `kind` is `bar` or `line`. A `Diagram` holds Mermaid.
 
+An `Image` shows a picture you saved in the work: a PNG, JPEG, GIF or WebP, by its path in the repository. Say what it shows in `alt`.
+
+```view
+<Image src="docs/screenshots/board.png" alt="The board with the new header" />
+```
+
 ## Decisions and history
 
 ```view

@@ -33,13 +33,23 @@ use crate::theme::{self, Tokens};
 
 /// A finished message, in the conversation `home`.
 pub fn prose(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
-    with_views(theme::prose_markdown(text), text, home, false, s, t, k).build(k).selection_group(false)
+    with_views(theme::prose_markdown(text), text, || Around::of(text, home, false, s), false, s, t, k).build(k).selection_group(false)
 }
 
 /// A draft still arriving, drawn as the finished message will be.
 pub fn draft(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
     let md = theme::markdown(text).selectable(false).streaming(true);
-    with_views(md, text, home, true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
+    with_views(md, text, || Around::of(text, home, true, s), true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
+}
+
+/// Markdown that is read and not answered: a saved write-up, a report. Its views draw, and
+/// read their files and pictures from the card `feature`.
+pub fn document(md: Markdown, text: &str, feature: Option<&str>, s: &State, t: &Tokens, k: &Kit) -> El {
+    let around = || {
+        let views = bento_view::blocks(text).into_iter().map(|(_, src)| src);
+        Around::apart(views, feature.map(str::to_owned), s)
+    };
+    with_views(md, text, around, false, s, t, k).build(k)
 }
 
 /// What a part needs from the window to say what it can do, read once per message.
@@ -54,18 +64,59 @@ struct Around {
     feature: Option<String>,
     /// The key of what was last copied.
     copied: Option<String>,
+    /// The pictures the views name that can be drawn, by the `src` each was named with.
+    pictures: Vec<(String, Pictured)>,
 }
 
+type Pictured = (bento_client::MediaFile, crate::media::Seen);
+
 impl Around {
-    fn of(text: &str, home: Home, s: &State) -> Around {
-        Around { home, answers: home.answers(s), turn: home.turn(text, s), feature: home.feature(s).map(str::to_owned), copied: copied(s) }
+    fn of(text: &str, home: Home, draft: bool, s: &State) -> Around {
+        let feature = home.feature(s).map(str::to_owned);
+        let views = bento_view::blocks(text).into_iter().map(|(_, src)| src);
+        let pictures = if text.contains("<Image") { pictures(views, feature.as_deref(), draft, s) } else { Vec::new() };
+        Around { home, answers: home.answers(s), turn: home.turn(text, s), feature, copied: copied(s), pictures }
     }
 
     /// Beside the conversation, where a view is read and not answered: the conversation
     /// behind the reader can change while it stays open.
-    fn apart(feature: Option<String>, s: &State) -> Around {
-        Around { home: Home::Elsewhere, answers: false, turn: act::Turn::default(), feature, copied: copied(s) }
+    fn apart<'a>(views: impl Iterator<Item = &'a str>, feature: Option<String>, s: &State) -> Around {
+        let pictures = pictures(views, feature.as_deref(), false, s);
+        Around { home: Home::Elsewhere, answers: false, turn: act::Turn::default(), feature, copied: copied(s), pictures }
     }
+
+    fn picture(&self, src: &str) -> Option<&Pictured> {
+        self.pictures.iter().find(|(named, _)| named == src).map(|(_, pictured)| pictured)
+    }
+}
+
+/// The pictures the views `srcs` name in the work of the card `feature`, less any not named
+/// as a picture. `draft` as the blocks are read when drawn, so each is read once.
+fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, draft: bool, s: &State) -> Vec<(String, Pictured)> {
+    fn named(nodes: &[bento_view::Node], into: &mut Vec<String>) {
+        for node in nodes {
+            let bento_view::Node::Element(e) = node else { continue };
+            if let (bento_view::Tag::Image, Some(src)) = (e.tag, e.text("src")) {
+                into.push(src.trim().to_owned());
+            }
+            named(e.children(), into);
+        }
+    }
+    let Some(feature) = feature else { return Vec::new() };
+    let mut names = Vec::new();
+    for src in srcs {
+        if let Ok(view) = read(src, draft).as_ref() {
+            named(&view.nodes, &mut names);
+        }
+    }
+    names.sort();
+    names.dedup();
+    let seen = names.into_iter().filter_map(|src| {
+        let file = crate::media::card_picture(feature, &src)?;
+        let seen = crate::media::seen(s, &file);
+        Some((src, (file, seen)))
+    });
+    seen.collect()
 }
 
 fn copied(s: &State) -> Option<String> {
@@ -74,9 +125,9 @@ fn copied(s: &State) -> Option<String> {
 
 /// A renderer turns off the kit's cache of the whole message, so only a message that holds a
 /// view pays for one.
-fn with_views(md: Markdown, text: &str, home: Home, draft: bool, s: &State, t: &Tokens, k: &Kit) -> Markdown {
+fn with_views(md: Markdown, text: &str, around: impl FnOnce() -> Around, draft: bool, s: &State, t: &Tokens, k: &Kit) -> Markdown {
     let Some(lead) = lead(text) else { return md };
-    let (message, shown, around, t, k) = (hash(&lead), Rc::clone(&s.views), Around::of(text, home, s), t.clone(), k.clone());
+    let (message, shown, around, t, k) = (hash(&lead), Rc::clone(&s.views), around(), t.clone(), k.clone());
     md.fence_renderer(FENCE, move |src, cx| {
         let view = read(src, draft);
         let view = view.as_ref().as_ref().ok()?;
@@ -93,7 +144,7 @@ pub fn large(large: &crate::reader::LargeView, s: &State, t: &Tokens, k: &Kit) -
     let src = large.src.as_str();
     let view = read(src, false);
     let view = view.as_ref().as_ref().ok()?;
-    let mut around = Around::apart(large.feature.clone(), s);
+    let mut around = Around::apart(std::iter::once(src), large.feature.clone(), s);
     around.turn.answered = large.answered.clone();
     draw::view(view, src, large.at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false })
 }

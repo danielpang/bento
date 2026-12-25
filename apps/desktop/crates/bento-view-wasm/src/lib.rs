@@ -62,3 +62,12 @@ pub unsafe extern "C" fn view_tally(ptr: *const u8, len: usize) -> u64 {
         count(Refused)
     ))
 }
+
+/// The text at `ptr` with its views written as plain Markdown.
+///
+/// # Safety
+/// `ptr` holds `len` bytes from [`view_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn view_markdown(ptr: *const u8, len: usize) -> u64 {
+    hand_over(bento_view::as_markdown(&unsafe { text(ptr, len) }))
+}

@@ -1,4 +1,3 @@
-use std::io::Read;
 
 use serde::Deserialize;
 
@@ -58,28 +57,16 @@ impl Client {
         format!("{}/api/artifacts/{}/content", self.base_url(), encode(artifact_id))
     }
 
-    /// The web console's page for one artifact, which renders HTML in a sandboxed frame.
-    pub fn artifact_console_url(&self, artifact_id: &str) -> String {
-        format!("{}/artifact/{}", self.base_url(), encode(artifact_id))
+    /// The server's page for one artifact, which shows HTML in a sandboxed frame that cannot
+    /// reach the server it came from.
+    pub fn artifact_preview_url(&self, artifact_id: &str) -> String {
+        format!("{}/api/artifacts/{}/preview", self.base_url(), encode(artifact_id))
     }
 
     /// One artifact's bytes, refused past `ARTIFACT_PREVIEW_MAX_BYTES`.
     pub fn artifact_content(&self, artifact_id: &str) -> Result<Vec<u8>> {
-        let req = self.request("GET", &format!("/api/artifacts/{}/content", encode(artifact_id))).set("accept", "*/*");
-        let res = match crate::client::dispatch(req, None) {
-            Ok(res) => res,
-            Err(ureq::Error::Status(status, res)) => return Err(Error::from_response(status, res.into_string().unwrap_or_default())),
-            Err(ureq::Error::Transport(t)) => return Err(Error::Transport(t.to_string())),
-        };
-        let mut bytes = Vec::new();
-        res.into_reader()
-            .take(ARTIFACT_PREVIEW_MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| Error::Transport(e.to_string()))?;
-        if bytes.len() as u64 > ARTIFACT_PREVIEW_MAX_BYTES {
-            return Err(Error::Decode { message: "Artifact exceeds the preview size limit. Save it to inspect it.".into(), body: String::new() });
-        }
-        Ok(bytes)
+        self.bytes(&format!("/api/artifacts/{}/content", encode(artifact_id)), ARTIFACT_PREVIEW_MAX_BYTES)
+            .map_err(|e| if matches!(e, Error::Decode { .. }) { Error::Decode { message: "Artifact exceeds the preview size limit. Save it to inspect it.".into(), body: String::new() } } else { e })
     }
 }
 
@@ -109,6 +96,6 @@ mod tests {
     fn urls_escape_the_id() {
         let c = Client::new("http://127.0.0.1:4400").unwrap();
         assert_eq!(c.artifact_content_url("a/b"), "http://127.0.0.1:4400/api/artifacts/a%2Fb/content");
-        assert_eq!(c.artifact_console_url("a1"), "http://127.0.0.1:4400/artifact/a1");
+        assert_eq!(c.artifact_preview_url("a1"), "http://127.0.0.1:4400/api/artifacts/a1/preview");
     }
 }

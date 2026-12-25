@@ -63,7 +63,7 @@ import {
   type FeaturePullRequestTarget,
 } from "../feature-prs.js";
 import { collectFeatureChanges } from "../feature-changes.js";
-import { readCardFile } from "../card-file.js";
+import { readCardFile, readCardImage } from "../card-file.js";
 
 const createFeature = z.object({
   projectId: z.string().uuid(),
@@ -795,6 +795,22 @@ export function featureRoutes(ctx: AppContext) {
       const file = await readCardFile(ctx, feature, c.req.query("path") ?? "");
       if (!file) return c.json({ error: "not found" }, 404);
       return c.json(file);
+    })
+    /**
+     * A picture in the card's work, for a view's Image. Only the formats a
+     * conversation draws, told by their bytes, and never a page: agents wrote
+     * every byte.
+     */
+    .get("/:id/image", async (c) => {
+      const feature = await getAccessibleFeature(ctx, c, c.req.param("id"));
+      if (!feature) return c.json({ error: "not found" }, 404);
+      const image = await readCardImage(ctx, feature, c.req.query("path") ?? "");
+      if (!image) return c.json({ error: "not found" }, 404);
+      c.header("content-type", image.mime);
+      c.header("x-content-type-options", "nosniff");
+      c.header("content-security-policy", "sandbox");
+      c.header("cache-control", "no-store");
+      return c.body(new Uint8Array(image.bytes));
     })
     /** Artifact metadata, newest first. Bodies: /api/artifacts/:id/content. */
     .get("/:id/artifacts", async (c) => {

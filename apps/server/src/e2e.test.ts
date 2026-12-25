@@ -440,6 +440,22 @@ test("a card's committed changes and artifacts can be read back", async () => {
     assert.deepEqual(read, { repository: repo.name, path: "sites.ts", text: "export const sites = [];\n", hostPath: null }, asked);
   }
   assert.equal((await file("committed-link.txt")).status, 404, "a committed link is not a file");
+  // A view's Image reads a picture the same way, and only a picture.
+  const image = (asked: string) => app.request(`/api/features/${feature.id}/image?path=${encodeURIComponent(asked)}`);
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const pictures = ctx.worktrees.worktreePath(feature.id, repo.name);
+  await mkdir(pictures, { recursive: true });
+  await writeFile(path.join(pictures, "shot.png"), png);
+  await writeFile(path.join(pictures, "page.png"), "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
+  await writeFile(path.join(pictures, "sites.ts"), "export const sites = [];\n");
+  const shot = await image("shot.png");
+  assert.equal(shot.status, 200);
+  assert.equal(shot.headers.get("content-type"), "image/png");
+  assert.equal(shot.headers.get("content-security-policy"), "sandbox");
+  assert.deepEqual(Buffer.from(await shot.arrayBuffer()), png);
+  for (const asked of ["page.png", "sites.ts", "../shot.png", "missing.png"]) assert.equal((await image(asked)).status, 404, asked);
+  assert.equal((await app.request("/api/features/00000000-0000-4000-8000-000000000000/image?path=shot.png")).status, 404);
+  await rm(pictures, { recursive: true, force: true });
   // The checkout wins over the branch while there is one, and a link out of it is not followed.
   const checkout = ctx.worktrees.worktreePath(feature.id, repo.name);
   await mkdir(checkout, { recursive: true });

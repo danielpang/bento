@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkView } from "./check.js";
+import { checkView, viewsAsMarkdown } from "./check.js";
 import { VIEWS_REFERENCE } from "./reference-text.js";
 import { REPLY_DIAGRAM_LINE, replyShapeLine } from "./teach.js";
 
@@ -54,4 +54,27 @@ test("an answer's views are found and counted by how they turn out", async () =>
   assert.deepEqual(tally, { answers: 2, withViews: 1, views: 3, asWritten: 1, putRight: 2, refused: 0 });
   assert.equal(asWrittenShare(tally), 1 / 3);
   assert.equal(asWrittenShare(emptyTally()), null);
+});
+
+test("a pull request's description gets a view as Markdown GitHub can show", () => {
+  const body = [
+    "## What changed",
+    "",
+    "```view",
+    '<Callout tone="warning" title="Careful">It restarts the sender.</Callout>',
+    "<Table>",
+    "| File | Lines |",
+    "|---|---:|",
+    "| sender.ts | 40 |",
+    "</Table>",
+    "```",
+    "",
+    "Tests pass.",
+  ].join("\n");
+  const written = viewsAsMarkdown(body);
+  assert.match(written, /^## What changed\n\n> \[!WARNING\]\n> \*\*Careful\*\*\n>\n> It restarts the sender\./);
+  assert.match(written, /\| File \| Lines \|\n\| --- \| ---: \|\n\| sender\.ts \| 40 \|\n\nTests pass\.$/);
+  assert.doesNotMatch(written, /```view|<Callout|<Table/);
+  const plain = "No views.\n\n```ts\nconst view = 1;\n```\n";
+  assert.equal(viewsAsMarkdown(plain), plain);
 });

@@ -12,6 +12,11 @@ pub(crate) fn is(text: &str) -> bool {
     text.starts_with(LEAD)
 }
 
+/// `words` as the server would report them.
+pub(crate) fn opened(words: &str) -> String {
+    format!("{LEAD}\n\n{words}")
+}
+
 /// The report in `text` without the ids and cautions meant for the agent, or None when a
 /// person wrote it.
 pub(crate) fn for_a_person(text: &str) -> Option<String> {

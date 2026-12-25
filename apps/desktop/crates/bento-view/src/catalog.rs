@@ -209,8 +209,7 @@ impl Tag {
     pub fn has_part(self) -> bool {
         !matches!(
             self,
-            Tag::Image
-                | Tag::State
+            Tag::State
                 | Tag::Slider
                 | Tag::Toggle
                 | Tag::Select

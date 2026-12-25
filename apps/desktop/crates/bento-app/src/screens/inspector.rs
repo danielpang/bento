@@ -15,7 +15,7 @@ use crate::screens::message::{self, Days};
 use crate::screens::thread_report;
 use crate::screens::parts::{metal_of, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
+use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     pane(s, t, k, Some(layer), Surface::Board)
@@ -133,8 +133,10 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     match e {
         Entry::User(text, said) => {
             let key = format!("user-{n}");
-            let words = thread_report::for_a_person(text).unwrap_or_else(|| crate::media::split_attached(text).0.to_owned());
-            message::with_actions(user(text, &key, t, k), true, &words, *said, &key, None, s, t, k)
+            let report = thread_report::for_a_person(text);
+            let words = report.clone().unwrap_or_else(|| crate::media::split_attached(text).0.to_owned());
+            let drawn = report.map_or_else(|| user(text, &key, t, k), |report| report_card(&report, &key, s, t, k));
+            message::with_actions(drawn, true, &words, *said, &key, None, s, t, k)
         }
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
@@ -150,22 +152,30 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     }
 }
 
+pub(crate) mod scenes {
+    pub fn report(words: &str) -> String {
+        crate::screens::thread_report::opened(words)
+    }
+}
+
+/// Bento's report of a workstream's threads. No person wrote it, so it is not drawn as one of
+/// their messages. A thread's words may hold a view, which is drawn and not answered from here.
+fn report_card(report: &str, key: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .padding(10.0)
+        .gap(6.0)
+        .radius(8.0)
+        .border(1.0, t.line)
+        .child(label("From your threads", 11.0, 500.0, t.faint))
+        .child(crate::view::document(crate::theme::prose_markdown(report), report, None, s, t, k).selection_group(false).w_full().opacity(0.8))
+}
+
 /// A person's message: on the right, in a bubble tinted with the brand, as the web console draws
 /// it, so who said what reads at a glance down a long conversation. The agent's replies stay on
 /// the left, full width.
 pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
-    // No person wrote a report, so it is not drawn as one of their messages.
-    if let Some(report) = thread_report::for_a_person(text) {
-        return col()
-            .key(key)
-            .w_full()
-            .padding(10.0)
-            .gap(6.0)
-            .radius(8.0)
-            .border(1.0, t.line)
-            .child(label("From your threads", 11.0, 500.0, t.faint))
-            .child(prose(report, k).w_full().opacity(0.8));
-    }
     let (words, files) = crate::media::split_attached(text);
     let mut c = col().key(key).w_full().pl(48.0).gap(6.0).items_end();
     if !words.trim().is_empty() {
