@@ -15,14 +15,14 @@ macro_rules! from {
 const DEFAULT_TEMPLATE: &str =
     "## What changes does this PR add?\n\n## How did we implement the changes?\n\n## How can we test the changes?\n";
 
-fn notes(include: bool, template: &str) -> serde_json::Value {
-    json!({"includeStageNotesInPr": include, "canManage": true, "pullRequestTemplate": template, "defaultPullRequestTemplate": DEFAULT_TEMPLATE})
+fn pull_requests(template: &str) -> serde_json::Value {
+    json!({"canManage": true, "pullRequestTemplate": template, "defaultPullRequestTemplate": DEFAULT_TEMPLATE})
 }
 
 pub fn empty(s: &mut State) {
     super::super::fixtures::base(s, Section::Github);
     let g = &mut s.settings.github;
-    g.notes = Load::Ready(from!(notes(false, DEFAULT_TEMPLATE)));
+    g.pull_requests = Load::Ready(from!(pull_requests(DEFAULT_TEMPLATE)));
     g.template = TextEdit::new(DEFAULT_TEMPLATE);
     g.identity = Load::Ready(from!(json!({"mode": "local", "gitAuthorName": "", "gitAuthorEmail": "", "gitIdentity": null})));
 }
@@ -37,7 +37,6 @@ pub fn saved(s: &mut State) {
     empty(s);
     with_token(s);
     let g = &mut s.settings.github;
-    g.notes = Load::Ready(from!(notes(true, DEFAULT_TEMPLATE)));
     g.identity = Load::Ready(from!(json!({"mode": "local", "gitAuthorName": "Ada Lovelace", "gitAuthorEmail": "ada@example.com",
         "gitIdentity": {"name": "Ada Lovelace", "email": "ada@example.com"}})));
     g.name = TextEdit::new("Ada Lovelace");
@@ -52,15 +51,15 @@ pub fn typed(s: &mut State) {
 pub fn loading(s: &mut State) {
     empty(s);
     s.settings.agents.secrets = Load::Loading;
-    s.settings.github.notes = Load::Loading;
+    s.settings.github.pull_requests = Load::Loading;
     s.settings.github.identity = Load::Loading;
 }
 
-/// The switch and the identity card say nothing when their routes fail, as in the console.
+/// The template and the identity card say nothing when their routes fail, as in the console.
 pub fn failed(s: &mut State) {
     empty(s);
     s.settings.agents.secrets = Load::Failed("connect ECONNREFUSED 127.0.0.1:64500".into());
-    s.settings.github.notes = Load::Failed("connect ECONNREFUSED 127.0.0.1:64500".into());
+    s.settings.github.pull_requests = Load::Failed("connect ECONNREFUSED 127.0.0.1:64500".into());
     s.settings.github.identity = Load::Failed("connect ECONNREFUSED 127.0.0.1:64500".into());
 }
 
@@ -92,6 +91,6 @@ pub fn template_edited(s: &mut State) {
 pub fn template_custom(s: &mut State) {
     saved(s);
     let custom = "## Summary\n\n## Risk\n\n## Rollout\n";
-    s.settings.github.notes = Load::Ready(from!(notes(true, custom)));
+    s.settings.github.pull_requests = Load::Ready(from!(pull_requests(custom)));
     s.settings.github.template = TextEdit::new(custom);
 }
