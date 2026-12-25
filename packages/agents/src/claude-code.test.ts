@@ -33,6 +33,11 @@ test("claude-code adapter parses a full transcript", () => {
   assert.equal(outcome.numTurns, 3);
 });
 
+test("claude-code adapter never draws the CLI's own user lines as the person's", () => {
+  const notice = `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]},"session_id":"abc-123"}`;
+  assert.equal(claudeCodeAdapter.parseEvent(notice), null);
+});
+
 test("claude-code adapter fails on error result", () => {
   const events = [
     claudeCodeAdapter.parseEvent(
