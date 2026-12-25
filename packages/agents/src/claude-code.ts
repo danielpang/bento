@@ -252,12 +252,15 @@ export const claudeCodeAdapter: AgentAdapter = {
       if (toolResult) {
         return { type: "tool", name: "tool_result", phase: "end", detail: toolResult.content, raw: parsed };
       }
+      // The CLI does not echo what a person sent, so user text here is its own
+      // (an interrupt notice, a subagent's prompt). Bento records the person's.
+      if (parsed.type === "user") return null;
       const text = blocks
         .filter((b) => b.type === "text" && typeof b.text === "string")
         .map((b) => b.text)
         .join("\n");
       if (text) {
-        return { type: "message", role: parsed.type === "assistant" ? "assistant" : "user", text, raw: parsed };
+        return { type: "message", role: "assistant", text, raw: parsed };
       }
       return null;
     }

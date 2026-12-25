@@ -11,6 +11,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use bento_client::{
+    TurnState,
     AgentEvent, AgentProfile, CardDetail, CardRunRow, InterruptResult, Pipeline, ProjectRepository, PullRequestState, Published, RunQuestion, RunUpdate,
     Stage, StartedSession,
 };
@@ -303,7 +304,13 @@ pub fn apply(s: &mut State, m: Msg) {
                 s.card.turn.on_event(&event);
                 questions::on_event(s, Place::Drawer, &event);
             }
-            RunUpdate::Turn(turn) => s.card.turn.on_turn(turn),
+            RunUpdate::Turn(turn) => {
+                s.card.turn.on_turn(turn);
+                // A held agent's run does not end with its turn, so what the turn committed is read here.
+                if turn == TurnState::Waiting {
+                    crate::screens::drawer::refresh(s);
+                }
+            }
             RunUpdate::Done { .. } => {
                 s.card.streaming = None;
                 s.conn.release(host(s), Some(STREAM));
