@@ -25,9 +25,12 @@ import { publishCard } from "../orchestrator/publish-card.js";
 import { recordPullRequestDescription } from "../orchestrator/pull-request-description.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
+import { proposeSkill } from "../orchestrator/skill-proposals.js";
 import { appendRunEvent } from "../orchestrator/transcript.js";
 import { requestRunAbort, requestRunInterrupt } from "../orchestrator/run-ownership.js";
 import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
+import { skillInput, skillStore, type SkillStore } from "../skills.js";
+import { firstZodProblem } from "../yaml-file.js";
 
 /**
  * The coordinator's tools, as plain HTTP its agent calls with curl. Not MCP:
@@ -35,8 +38,8 @@ import { ACTIVE_RUN_STATUSES } from "../orchestrator/start-run.js";
  * shell. Authenticated by the run's grant token, outside the actor and tenant
  * middleware, so the run's own card decides everything: a run on a
  * coordinator card is served for that card's project, and a session's run only
- * to publish its own pull request and, when a chat started it, to update its
- * checklist or tell that chat's coordinator something now. Every refusal
+ * to publish its own pull request, to suggest a skill and, when a chat started
+ * it, to update its checklist or tell that chat's coordinator something now. Every refusal
  * of the caller is the same 404; a refusal of the request is 200 with words
  * the agent can act on.
  */
@@ -53,7 +56,7 @@ type Feature = typeof features.$inferSelect;
 type Coordinator = typeof projectCoordinators.$inferSelect;
 type Session = typeof projectSessions.$inferSelect;
 
-export function projectToolRoutes(ctx: AppContext) {
+export function projectToolRoutes(ctx: AppContext, skills: SkillStore = skillStore({ dataDir: ctx.env.BENTO_DATA_DIR })) {
   const notFound = (c: Context) => c.text("not found\n", 404);
 
   /** A coordinator's run, with its chat, or a session's own run, which has neither. */
@@ -153,10 +156,20 @@ export function projectToolRoutes(ctx: AppContext) {
       return say("Updated this thread's todo list.");
     }
 
+    if (tool === "save_skill") {
+      const wanted = skillInput.safeParse({ name: arg("name"), description: arg("description"), instructions: arg("instructions") });
+      if (!wanted.success) return say(`No skill was suggested: ${firstZodProblem(wanted.error.issues)}`);
+      const proposed = await proposeSkill(ctx.db, skills, who.feature.id, wanted.data);
+      if ("refused" in proposed) return say(`No skill was suggested: ${proposed.refused}`);
+      // The app reads the suggestions again when it hears this line.
+      await appendRunEvent(ctx, run.id, { type: "message", role: "system", text: `Suggested a skill: ${wanted.data.name}` });
+      return say("Suggested. It is not saved yet: the person reviews it beside this conversation. Tell them it is ready to review, and do not write the file yourself.");
+    }
+
     if (!session) {
       if (tool === "tell_coordinator" && who.feature.projectSessionId) return say(await threadUpdate(ctx, who.feature, arg("text"), run.startedBy));
       if (tool !== "open_pull_request") {
-        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, tell_coordinator and update_todos." : "Unknown command. The command is open_pull_request.");
+        return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, save_skill, tell_coordinator and update_todos." : "Unknown command. The commands are open_pull_request and save_skill.");
       }
       const description = arg("description");
       if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
@@ -320,7 +333,7 @@ export function projectToolRoutes(ctx: AppContext) {
       }
       default:
         return say(
-          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, open_pull_request, list_pull_requests, remember, read_memory, write_memory and write_summary.",
+          "Unknown command. The commands are start_thread, list_threads, read_thread, message_thread, stop_thread, open_pull_request, list_pull_requests, save_skill, remember, read_memory, write_memory and write_summary.",
         );
     }
   });

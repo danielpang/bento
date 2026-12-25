@@ -1,6 +1,5 @@
-//! The GitHub section of Settings: the push token, whether stage write-ups
-//! ride into pull requests, the pull request description template, and
-//! commit attribution. The token is one of the
+//! The GitHub section of Settings: the push token, the pull request
+//! description template, and commit attribution. The token is one of the
 //! saved secrets the Agents section loads, and shares its list, drafts and
 //! save path.
 
@@ -8,10 +7,10 @@ mod fixtures;
 
 use bento_client::{GITHUB_TOKEN, GithubCommitIdentity, GithubPrSettings};
 use rune::{El, TextEdit, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Field, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
 
 use super::agents::{input, save, saved_secret};
-use super::{Confirm, Load, Pending, heading, line, note, panel, state_line, title_row};
+use super::{Confirm, Load, Pending, heading, note, panel, state_line, title_row};
 use crate::icons;
 use crate::data;
 use crate::metal;
@@ -22,9 +21,8 @@ use crate::theme::{Tokens, label, mono};
 
 #[derive(Default)]
 pub struct Page {
-    /// A failure hides the switch: an older server has no such route.
-    pub notes: Load<GithubPrSettings>,
-    pub notes_busy: bool,
+    /// A failure hides the template: an older server has no such route.
+    pub pull_requests: Load<GithubPrSettings>,
     pub template: TextEdit,
     pub template_busy: bool,
     /// A failure, or a server that is not local, hides the card.
@@ -35,8 +33,7 @@ pub struct Page {
 }
 
 pub enum Msg {
-    Notes(Result<GithubPrSettings, String>),
-    NotesSaved { previous: bool, result: Result<(), String> },
+    PullRequests(Result<GithubPrSettings, String>),
     /// `reset` when the default was put back.
     TemplateSaved { reset: bool, result: Result<String, String> },
     Identity(Result<GithubCommitIdentity, String>),
@@ -49,12 +46,12 @@ fn page(s: &mut State) -> &mut Page {
 
 pub fn apply(s: &mut State, m: Msg) {
     match m {
-        Msg::Notes(r) => {
+        Msg::PullRequests(r) => {
             let p = page(s);
             if let Ok(n) = &r {
                 p.template = TextEdit::new(n.pull_request_template.clone().unwrap_or_default());
             }
-            p.notes = r.into();
+            p.pull_requests = r.into();
         }
         Msg::TemplateSaved { reset, result } => {
             let p = page(s);
@@ -62,21 +59,12 @@ pub fn apply(s: &mut State, m: Msg) {
             match result {
                 Ok(saved) => {
                     p.template = TextEdit::new(saved.clone());
-                    if let Load::Ready(n) = &mut p.notes {
+                    if let Load::Ready(n) = &mut p.pull_requests {
                         n.pull_request_template = Some(saved);
                     }
                     s.toast(if reset { "Pull requests use Bento's template again." } else { "Pull requests use this template from the next run." });
                 }
                 Err(e) => s.toast(e),
-            }
-        }
-        Msg::NotesSaved { previous, result } => {
-            page(s).notes_busy = false;
-            if let Err(e) = result {
-                if let Load::Ready(n) = &mut page(s).notes {
-                    n.include_stage_notes_in_pr = previous;
-                }
-                s.toast(e);
             }
         }
         Msg::Identity(r) => {
@@ -103,7 +91,7 @@ pub fn apply(s: &mut State, m: Msg) {
 pub fn enter(s: &mut State) {
     let p = page(s);
     *p = Page::default();
-    s.conn.spawn(|c| super::Msg::Github(Msg::Notes(c.github_settings().map_err(data::err))));
+    s.conn.spawn(|c| super::Msg::Github(Msg::PullRequests(c.github_settings().map_err(data::err))));
     load_identity(s);
 }
 
@@ -111,26 +99,8 @@ fn load_identity(s: &mut State) {
     s.conn.spawn(|c| super::Msg::Github(Msg::Identity(c.git_identity().map_err(data::err))));
 }
 
-fn set_notes(s: &mut State, include: bool) {
-    let p = page(s);
-    let Load::Ready(n) = &mut p.notes else { return };
-    if p.notes_busy {
-        return;
-    }
-    let previous = n.include_stage_notes_in_pr;
-    n.include_stage_notes_in_pr = include;
-    p.notes_busy = true;
-    if !s.conn.spawn(move |c| super::Msg::Github(Msg::NotesSaved { previous, result: c.set_github_stage_notes(include).map_err(data::err) })) {
-        let p = page(s);
-        p.notes_busy = false;
-        if let Load::Ready(n) = &mut p.notes {
-            n.include_stage_notes_in_pr = previous;
-        }
-    }
-}
-
 fn saved_template(p: &Page) -> Option<&str> {
-    match &p.notes {
+    match &p.pull_requests {
         Load::Ready(n) => n.pull_request_template.as_deref(),
         _ => None,
     }
@@ -272,67 +242,30 @@ fn token(s: &State, t: &Tokens, k: &Kit) -> El {
         .key("github-token-input");
     let ready = !busy && !edit.text.trim().is_empty();
     let submit = |s: &mut State, _: &mut Tx| save(s, GITHUB_TOKEN);
-    p = p.child(
+    p.child(
         row()
             .w_full()
             .gap(8.0)
             .center_y()
             .child(col().grow(1.0).shrink().child(field))
             .child(key(if saved.is_some() { "Replace token" } else { "Save token" }, metal::KEY, t, ready.then_some(submit)).key("github-token-save")),
-    );
-    if let Some(n) = stage_notes(s, t, k) {
-        p = p.child(line(t)).child(n);
-    }
-    p
+    )
 }
 
 fn confirm_remove(id: String) -> Confirm {
     Confirm {
         title: "Remove the GitHub token?".into(),
-        description: "Pull requests can no longer be opened or updated until a new one is saved. Stages set to create a pull request will say so when they run.".into(),
+        description: "Pull requests can no longer be opened or updated until a new one is saved.".into(),
         label: "Remove token",
         danger: true,
         action: Pending::RemoveSecret(id),
     }
 }
 
-fn stage_notes(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
-    let g = &s.settings.github;
-    let Load::Ready(n) = &g.notes else { return None };
-    let name = "Include Bento's stage write-ups in pull requests";
-    let include = n.include_stage_notes_in_pr;
-    let mut text = col()
-        .grow(1.0)
-        .shrink()
-        .gap(3.0)
-        .child(label(name, 13.0, 500.0, t.text))
-        .child(note("Stage write-ups are committed under docs/bento/ but kept out of pull requests unless this is on.", t));
-    if !n.can_manage {
-        text = text.child(note("Only an owner or admin can change this.", t));
-    }
-    Some(
-        row()
-            .key("github-stage-notes")
-            .w_full()
-            .gap(16.0)
-            .items_start()
-            .child(text)
-            .child(
-                Switch::new(include)
-                    .label(name)
-                    .hide_label()
-                    .disabled(g.notes_busy || !n.can_manage)
-                    .on_toggle(move |s: &mut State| set_notes(s, !include))
-                    .build(k)
-                    .key("github-stage-notes-switch"),
-            ),
-    )
-}
-
-/// Hidden while loading and on a server older than the template, like the switch.
+/// Hidden while loading and on a server older than the template.
 fn template(s: &State, t: &Tokens, k: &Kit) -> Option<El> {
     let g = &s.settings.github;
-    let Load::Ready(n) = &g.notes else { return None };
+    let Load::Ready(n) = &g.pull_requests else { return None };
     let saved = n.pull_request_template.as_deref()?;
     let busy = g.template_busy;
     let manage = n.can_manage;
