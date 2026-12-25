@@ -198,7 +198,6 @@ export async function recoverAncestryPublishFailures(
     publisher: GitHubPublisher;
     branch: string;
     repositories: PublishableRepository[];
-    includeStageNotes?: boolean;
     /** The team's pull request description template. */
     template?: string | null;
   },
@@ -232,7 +231,6 @@ export async function recoverAncestryPublishFailures(
       template: publish.template ?? null,
     },
     {
-      ...(publish.includeStageNotes !== undefined ? { includeStageNotes: publish.includeStageNotes } : {}),
       draft: true,
       onlyRepositories: ancestryFailures.map((f) => f.name),
     },
