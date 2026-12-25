@@ -12,7 +12,7 @@ mod web_view;
 
 use std::time::{Duration, Instant};
 
-use rune::{El, NativeView, TextEdit, Tx};
+use rune::{El, NativeView, PopupEntry, PopupItem, PopupMenu, TextEdit, Tx};
 use rune_kit::Kit;
 use rune_kit::shell::PaneState;
 
@@ -291,6 +291,34 @@ pub fn open_outside(s: &mut State, tx: &mut Tx, url: &str) {
     }
 }
 
+/// On a link's menu, in the app and in its pages.
+const OPEN_OUTSIDE: &str = "Open Link in Default Browser";
+
+/// Adds the default browser to the menu of every link inside `e`, where links would open in Bento.
+pub fn link_menu(e: El) -> El {
+    e.selection_menu(
+        |s: &State, on, menu| {
+            let here = s.browsing.supported && !s.browsing.links_outside;
+            if here && on.link_url().is_some_and(is_web) { with_open_outside(menu) } else { menu }
+        },
+        |s: &mut State, picked, on, tx| {
+            if let (OPEN_OUTSIDE, Some(url)) = (picked, on.link_url()) {
+                open_outside(s, tx, url);
+            }
+        },
+    )
+}
+
+/// Right after Open Link, which stays first.
+fn with_open_outside(menu: PopupMenu) -> PopupMenu {
+    menu.entries().iter().cloned().fold(PopupMenu::new(), |out, entry| match entry {
+        PopupEntry::Item(item) if item.id() == "open-link" => out.item(item).item(PopupItem::new(OPEN_OUTSIDE, OPEN_OUTSIDE)),
+        PopupEntry::Item(item) => out.item(item),
+        PopupEntry::Submenu { title, menu, enabled } => out.submenu_enabled(title, menu, enabled),
+        _ => out.separator(),
+    })
+}
+
 fn is_web(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
 }
@@ -500,5 +528,28 @@ mod tests {
         s.browsing.supported = false;
         open_link(&mut s, &mut Tx::default(), "https://a.test");
         assert!(!s.browser.is_open());
+    }
+
+    #[test]
+    fn a_links_menu_offers_the_default_browser_where_links_open_here() {
+        let items = |outside: bool| {
+            let mut state = State::new();
+            state.browsing.supported = true;
+            state.browsing.links_outside = outside;
+            let view = |_: &State, _: &mut rune::Cx<State>| {
+                let link = rune::Link::new(4..18, "https://a.test");
+                link_menu(rune::col().child(rune::text("See https://a.test").link(link).on_link(|_: &mut State, _, _| {})))
+            };
+            let mut rt = rune::Runtime::new(state, view, (300.0, 100.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let (x, y) = rt.find("https://a.test").unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.0);
+            let menu = rt.popup_menu().expect("a menu");
+            menu.entries().iter().filter_map(|e| if let PopupEntry::Item(i) = e { Some(i.id().to_owned()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(items(false), ["open-link", OPEN_OUTSIDE, "copy-link"]);
+        assert_eq!(items(true), ["open-link", "copy-link"]);
     }
 }
