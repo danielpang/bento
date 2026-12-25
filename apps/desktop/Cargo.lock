@@ -1845,7 +1845,7 @@ dependencies = [
 [[package]]
 name = "rune-mermaid"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=b35aa465e8f3a091ae940af23158bc7a18fecf0d#b35aa465e8f3a091ae940af23158bc7a18fecf0d"
+source = "git+https://github.com/anomalyco/rune?rev=60692252b953373ac66b1322550544fcb3999d4f#60692252b953373ac66b1322550544fcb3999d4f"
 dependencies = [
  "js-sys",
  "procwatch",
