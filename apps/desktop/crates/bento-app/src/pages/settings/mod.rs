@@ -276,7 +276,10 @@ pub fn apply(s: &mut State, m: Msg) {
             }
         }
         Msg::Active(result) => local::checked(s, result),
-        Msg::Tools(r) => s.settings.agents.tools = r.into(),
+        Msg::Tools(r) => {
+            s.settings.agents.tools = r.into();
+            crate::pages::sessions::prefer_installed(s);
+        }
         Msg::Catalog(r) => s.settings.agents.catalog = r.into(),
         // A failed ask leaves the catalog standing in for that tool.
         Msg::AgentModels(cli, Ok(providers)) => {
