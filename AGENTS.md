@@ -1438,6 +1438,17 @@ block starts, so a tab picked while a message streams stays picked when
 it finishes. A new part that keeps state takes its place from `draw`,
 never from a key of its own.
 
+A view can hold values a person changes. `State` declares them, a
+`Slider`, `Toggle` or `Select` is bound to one, and an attribute in
+braces is an expression over them (`bento-view`'s `expr`: arithmetic,
+comparisons, a choice between two values and a fixed few functions, with
+no loops and nothing to call, so it always ends). `state::settle` works
+every expression out and hands the drawing a tree with no expression
+left in it, so a part never evaluates anything; one that cannot be
+worked out stays as written and `check_view` says why. What a person
+set lives in `Desk::views` by the block's place (`Shown::set_value`),
+never in the tree, and `as_markdown` writes a view as it starts.
+
 A view outside a conversation is drawn by `view::document` (a Markdown
 artifact, a thread's report to its coordinator): read, never answered,
 with no home to press from. An `Image` names a file in the card's

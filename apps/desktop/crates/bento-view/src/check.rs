@@ -185,6 +185,7 @@ fn problems(src: &str) -> Result<Vec<(Option<usize>, String)>, crate::Refusal> {
             .map(|(line, said)| (Some(line), said)),
     );
     found.extend(shortfalls(&view).into_iter().map(|said| (None, said)));
+    found.extend(crate::state::faults(&view).into_iter().map(|said| (None, said)));
     if found.is_empty()
         && !view
             .nodes
@@ -286,7 +287,10 @@ mod tests {
     #[test]
     fn what_reads_but_will_not_draw_as_meant_is_said() {
         for (view, said) in [
-            ("<Slider bind=\"n\" />", "<Slider> is not drawn yet."),
+            (
+                "<Stat label=\"a\" value={n * 2} />",
+                "reads `n`, which no <State> declares.",
+            ),
             ("<Tabs>\n</Tabs>", "<Tabs> has no <Tab> in it."),
             (
                 "<Table>\nwords\n</Table>",

@@ -46,7 +46,7 @@ test("a run with no views is only told about diagrams", () => {
 
 test("an answer's views are found and counted by how they turn out", async () => {
   const { asWrittenShare, emptyTally, tallyAnswer } = await import("./measure.js");
-  const answer = ["Here.", "```view", "<Card>ok</Card>", "```", "And.", "~~~view", "<Sparkle>no</Sparkle>", "~~~", "```ts", "<Card>", "```", "```view", "<Slider bind=\"n\" />", "```"].join("\n");
+  const answer = ["Here.", "```view", "<Card>ok</Card>", "```", "And.", "~~~view", "<Sparkle>no</Sparkle>", "~~~", "```ts", "<Card>", "```", "```view", "<Stat label=\"a\" value={n * 2} />", "```"].join("\n");
   const tally = emptyTally();
   tallyAnswer(tally, answer);
   tallyAnswer(tally, "Yes.");

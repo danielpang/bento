@@ -6,6 +6,7 @@
 mod act;
 mod actions;
 mod code;
+mod controls;
 mod data;
 mod draw;
 mod parts;
@@ -93,20 +94,25 @@ impl Around {
 /// The pictures the views `srcs` name in the work of the card `feature`, less any not named
 /// as a picture. `draft` as the blocks are read when drawn, so each is read once.
 fn pictures<'a>(srcs: impl Iterator<Item = &'a str>, feature: Option<&str>, draft: bool, s: &State) -> Vec<(String, Pictured)> {
-    fn named(nodes: &[bento_view::Node], into: &mut Vec<String>) {
+    fn named(view: &View, nodes: &[bento_view::Node], into: &mut Vec<String>) {
         for node in nodes {
             let bento_view::Node::Element(e) = node else { continue };
-            if let (bento_view::Tag::Image, Some(src)) = (e.tag, e.text("src")) {
-                into.push(src.trim().to_owned());
+            match (e.tag, e.value("src")) {
+                (bento_view::Tag::Image, Some(bento_view::Value::Text(src))) => into.push(src.trim().to_owned()),
+                // A picture chosen by the view's values: every name it could be.
+                (bento_view::Tag::Image, Some(bento_view::Value::Expr(src))) => {
+                    into.extend(bento_view::state::words(view, src).into_iter().map(|src| src.trim().to_owned()));
+                }
+                _ => {}
             }
-            named(e.children(), into);
+            named(view, e.children(), into);
         }
     }
     let Some(feature) = feature else { return Vec::new() };
     let mut names = Vec::new();
     for src in srcs {
         if let Ok(view) = read(src, draft).as_ref() {
-            named(&view.nodes, &mut names);
+            named(view, &view.nodes, &mut names);
         }
     }
     names.sort();
@@ -133,7 +139,7 @@ fn with_views(md: Markdown, text: &str, around: impl FnOnce() -> Around, draft: 
         let view = view.as_ref().as_ref().ok()?;
         let streaming = cx.streaming && cx.open;
         let at = block_place(message, cx.index, src);
-        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming };
+        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming, live: None };
         let drawn = draw::view(view, src, at, &ctx)?;
         Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(crate::reader::LargeView { src: src.to_owned(), at, feature: around.feature.clone(), answered: around.turn.answered.clone() }, &t, &k)) })
     })
@@ -146,7 +152,7 @@ pub fn large(large: &crate::reader::LargeView, s: &State, t: &Tokens, k: &Kit) -
     let view = view.as_ref().as_ref().ok()?;
     let mut around = Around::apart(std::iter::once(src), large.feature.clone(), s);
     around.turn.answered = large.answered.clone();
-    draw::view(view, src, large.at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false })
+    draw::view(view, src, large.at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false, live: None })
 }
 
 const FENCE: &str = "view";

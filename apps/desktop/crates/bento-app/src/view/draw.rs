@@ -1,11 +1,13 @@
 //! A read view as elements: which part each tag is, and where a part sits in the block.
 
+use bento_view::expr::Val;
+use bento_view::state::{self, Values};
 use bento_view::{Body, Element, Node, Table, Tag, Value, View};
 use rune::{El, col};
 use rune_kit::Kit;
 
 use super::parts::{self, Tone};
-use super::{actions, code, data};
+use super::{actions, code, controls, data};
 use super::{Shown, hash};
 use crate::theme::{self, Tokens};
 
@@ -16,6 +18,8 @@ pub struct Ctx<'a> {
     pub(super) around: &'a super::Around,
     /// More of the block may still arrive.
     pub streaming: bool,
+    /// The block being drawn and its values, once it is known to have any.
+    pub(super) live: Option<(u64, &'a Values)>,
 }
 
 /// The block at place `at`, or nothing when there is nothing to draw and the code block should
@@ -23,6 +27,11 @@ pub struct Ctx<'a> {
 pub fn view(view: &View, src: &str, at: u64, c: &Ctx) -> Option<El> {
     if view.nodes.is_empty() && !c.streaming {
         return None;
+    }
+    if c.live.is_none() && state::is_live(view) {
+        let values = c.shown.values(at, state::declared(view));
+        let settled = state::settle(view, &values);
+        return self::view(&settled, src, at, &Ctx { live: Some((at, &values)), ..*c });
     }
     let mut body = flow(&view.nodes, at, c).key("view");
     if c.streaming {
@@ -41,7 +50,9 @@ fn flow(nodes: &[Node], at: u64, c: &Ctx) -> El {
     let mut i = 0;
     while i < nodes.len() {
         let run = run_of(&nodes[i..]);
-        if run > 0 {
+        if unseen(&nodes[i]) {
+            // Skipped and not drawn empty, so that it leaves no gap.
+        } else if run > 0 {
             let cells = nodes[i..i + run].iter().enumerate().map(|(j, n)| node(n, i + j, at, c)).collect();
             out = out.child(parts::line_of(&nodes[i], cells).key(format!("run-{i}")));
         } else {
@@ -50,6 +61,11 @@ fn flow(nodes: &[Node], at: u64, c: &Ctx) -> El {
         i += run.max(1);
     }
     out
+}
+
+/// A node that takes no room: what a view declares, and what a condition hides.
+fn unseen(n: &Node) -> bool {
+    matches!(n, Node::Element(e) if e.tag == Tag::State || (e.tag == Tag::Show && e.value("when") == Some(&Value::Flag(false))))
 }
 
 /// How many nodes from the first are the same tag, for the tags that sit in a line. A lone one
@@ -115,7 +131,9 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
         Tag::Diagram if e.raw().is_some_and(|source| !source.trim().is_empty()) => data::diagram(said(e, "title").as_deref(), e.raw().unwrap_or_default(), e.open, t, c.k),
         Tag::Table if e.table().is_some_and(|table| !table.is_empty()) => {
             let all_at = hash(&(at, "all"));
-            let look = data::TableLook { sortable: e.flag("sortable"), sort: c.shown.sort(at), all: c.shown.open(all_at, false), unsettled: e.open };
+            let none = rune::TextEdit::default();
+            let filter = e.flag("filter").then(|| c.shown.filter(at).unwrap_or(&none));
+            let look = data::TableLook { filter, sortable: e.flag("sortable"), sort: c.shown.sort(at), all: c.shown.open(all_at, false), unsettled: e.open };
             data::table(e.table().expect("checked above"), look, at, all_at, t, c.k)
         }
         Tag::Chart if e.table().is_some_and(|table| !table.is_empty()) => {
@@ -126,7 +144,7 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
             // A table that does not chart, or is still arriving, is shown as the table it is.
             data::chart(look, table, at, t, c.k).filter(|_| !e.open).unwrap_or_else(|| {
                 let all_at = hash(&(at, "all"));
-                let look = data::TableLook { sortable: false, sort: None, all: c.shown.open(all_at, false), unsettled: e.open };
+                let look = data::TableLook { filter: None, sortable: false, sort: None, all: c.shown.open(all_at, false), unsettled: e.open };
                 let table = data::table(table, look, at, all_at, t, c.k);
                 match &title {
                     Some(title) => rune::col().w_full().gap(8.0).child(parts::heading(title, t)).child(table),
@@ -164,8 +182,40 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
                 None => data::image(&src, alt.as_deref(), t),
             }
         }
+        Tag::State => col(),
+        // A condition that could not be worked out hides nothing an agent wrote.
+        Tag::Show if e.value("when") == Some(&Value::Flag(false)) => col(),
+        Tag::Show => flow(e.children(), at, c),
+        Tag::Slider | Tag::Toggle | Tag::Select => control(e, at, c).unwrap_or_else(|| plain(e, at, c)),
         _ => plain(e, at, c),
     }
+}
+
+/// The control `e` is, showing the value it is bound to.
+fn control(e: &Element, at: u64, c: &Ctx) -> Option<El> {
+    let (block, values) = c.live?;
+    let name = e.text("bind")?;
+    let bound = controls::Bound { block, name, at };
+    let words = said(e, "label");
+    let words = words.as_deref().unwrap_or(name);
+    // A value of another kind than the control sets shows the control at rest, since the next
+    // press sets one it can show.
+    Some(match (e.tag, values.get(name)?) {
+        (Tag::Slider, value) => {
+            let (min, max) = state::range(e);
+            let value = if let Val::Number(n) = value { *n } else { min };
+            controls::slider(bound, words, value, (min, max), e.number("step"), c.t, c.k)
+        }
+        (Tag::Toggle, value) => controls::toggle(bound, words, matches!(value, Val::Flag(true)), c.t, c.k),
+        (Tag::Select, picked) => {
+            let options = state::options(e);
+            if options.is_empty() {
+                return None;
+            }
+            controls::select(bound, words, &options, picked, c.t, c.k)
+        }
+        _ => return None,
+    })
 }
 
 /// `lang` as a code fence may name it: one word, and none that the kit draws as something
@@ -176,8 +226,8 @@ fn fence_word(lang: &str) -> &str {
     if one_word && !drawn { lang } else { "" }
 }
 
-/// An attribute as words. A value that is worked out (state, a later milestone) shows as it
-/// was written, so a part is never blank where the agent wrote something.
+/// An attribute as words. A value that could not be worked out shows as it was written, so
+/// a part is never blank where the agent wrote something.
 fn said(e: &Element, name: &str) -> Option<String> {
     Some(match e.value(name)? {
         Value::Text(words) => words.clone(),
@@ -189,7 +239,7 @@ fn said(e: &Element, name: &str) -> Option<String> {
 
 /// `part`, with whatever `e` holds that is not one of its `item`s under it.
 fn with_strays(e: &Element, item: Tag, part: El, at: u64, c: &Ctx) -> El {
-    let strays: Vec<(usize, &Node)> = e.children().iter().enumerate().filter(|(_, n)| !matches!(n, Node::Element(e) if e.tag == item)).collect();
+    let strays: Vec<(usize, &Node)> = e.children().iter().enumerate().filter(|(_, n)| !unseen(n) && !matches!(n, Node::Element(e) if e.tag == item)).collect();
     if strays.is_empty() {
         return part;
     }
@@ -199,7 +249,7 @@ fn with_strays(e: &Element, item: Tag, part: El, at: u64, c: &Ctx) -> El {
 }
 
 fn each(nodes: &[Node], at: u64, c: &Ctx) -> Vec<El> {
-    nodes.iter().enumerate().map(|(i, n)| node(n, i, at, c)).collect()
+    nodes.iter().enumerate().filter(|(_, n)| !unseen(n)).map(|(i, n)| node(n, i, at, c)).collect()
 }
 
 fn tone(e: &Element) -> Tone {
@@ -316,7 +366,7 @@ mod tests {
                 for (streaming, answers) in [(true, true), (false, true), (false, false)] {
                     let turn = crate::view::act::Turn { answered: None, latest: true, quiet: true };
                     let around = crate::view::Around { home: crate::view::Home::Session, answers, turn, feature: answers.then(|| "f".to_owned()), copied: None, pictures: Vec::new() };
-                    view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming });
+                    view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming, live: None });
                 }
             }
         }
@@ -343,6 +393,14 @@ mod tests {
         assert_eq!(fence_word("c++"), "c++");
         assert_eq!(fence_word("Mermaid"), "");
         assert_eq!(fence_word("js {evil}"), "");
+    }
+
+    #[test]
+    fn a_hidden_part_takes_no_room_and_a_shown_one_draws() {
+        let view = bento_view::parse("<State on={false} />\n<Show when={on}>Hidden</Show>\n<Show when={!on}>Shown</Show>\n<Show when={nobody}>Kept</Show>").unwrap();
+        let settled = state::settle(&view, &state::declared(&view));
+        let seen: Vec<bool> = settled.nodes.iter().map(|n| !unseen(n)).collect();
+        assert_eq!(seen, [false, false, true, true]);
     }
 
     #[test]

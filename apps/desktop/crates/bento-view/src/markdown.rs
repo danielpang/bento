@@ -1,7 +1,7 @@
 //! Views as plain Markdown, for where nothing draws them: a pull request's description.
 
 use crate::check::{fence, spans};
-use crate::{Align, Element, Node, Table, Tag, parse};
+use crate::{Align, Element, Node, Table, Tag, Value, parse, state};
 
 /// `text` with each view block written as the Markdown GitHub shows: a table stays a table, a
 /// diagram a Mermaid block, a callout an alert. A view that cannot be read, and one inside a
@@ -15,7 +15,8 @@ pub fn as_markdown(text: &str) -> String {
         };
         out.push_str(&text[at..span.block.start]);
         at = span.block.end;
-        let written = flow(&view.nodes);
+        // A page that cannot run a control shows the view as it starts.
+        let written = flow(&state::as_written(state::settle(&view, &state::declared(&view))).nodes);
         if written.is_empty() {
             continue;
         }
@@ -149,6 +150,7 @@ fn element(e: &Element) -> String {
     let raw = || e.raw().unwrap_or_default();
     let titled = |body: String| under(said(e, "title").map(bold), body);
     match e.tag {
+        Tag::Show if e.value("when") == Some(&Value::Flag(false)) => String::new(),
         Tag::Card | Tag::Compare | Tag::Columns | Tag::Grid | Tag::Tabs | Tag::Show => titled(flow(e.children())),
         Tag::Tab => under(said(e, "label").map(bold), flow(e.children())),
         Tag::Option => {
@@ -272,6 +274,12 @@ mod tests {
     }
 
     #[test]
+    fn a_view_with_state_is_written_as_it_starts() {
+        let src = "<State cold={false} runs={10} />\n<Toggle bind=\"cold\" />\n<Stat label=\"Seconds\" value={cold ? runs * 48 : runs * 6} />\n<Show when={cold}>Pulls the image.</Show>\n<Show when={!cold}>Image is warm.</Show>";
+        assert_eq!(view(src), "Before.\n\n**Seconds**: 60\n\nImage is warm.\n\nAfter.");
+    }
+
+    #[test]
     fn a_view_cannot_take_in_what_follows_it() {
         let after = |src: &str| as_markdown(&format!("Lead\n````view\n{src}\n````\n## Testing\n"));
         assert_eq!(after("<Card title=\"T\">\n```ts\nconst a = 1;\n</Card>"), "Lead\n\n**T**\n\n```ts\nconst a = 1;\n</Card>\n```\n\n## Testing\n");
@@ -358,4 +366,19 @@ Then that.</Step>
         let picture = view(r#"<Image src="artifacts/a.png" alt="The page" />"#);
         assert!(picture.contains("_The page_") && !picture.contains("]("), "{picture}");
     }
+    #[test]
+    fn what_cannot_be_worked_out_is_written_as_it_was() {
+        let out = as_markdown("```view\n<Stat label=\"A\" value={missing * 2} />\n```");
+        assert!(out.contains("{missing \\* 2}"), "{out}");
+    }
+
+    #[test]
+    fn joined_words_cannot_grow_a_view_past_what_was_written() {
+        let long = "x".repeat(1000);
+        let sum = vec!["a"; 400].join("+");
+        let stats = format!("<Stat label=\"a\" value={{{sum}}} />\n").repeat(200);
+        let out = as_markdown(&format!("```view\n<State a=\"{long}\" />\n{stats}```"));
+        assert!(out.len() < 400_000, "{}", out.len());
+    }
+
 }

@@ -53,7 +53,9 @@ const MOST_CELLS: usize = 2000;
 /// Columns a table can have and still wrap to the message's width.
 const FITTING_COLUMNS: usize = 5;
 
-pub struct TableLook {
+pub struct TableLook<'a> {
+    /// What was typed to narrow the table, when it can be narrowed.
+    pub filter: Option<&'a rune::TextEdit>,
     pub sortable: bool,
     pub sort: Option<Sort>,
     pub all: bool,
@@ -73,7 +75,9 @@ pub fn table(table: &Table, look: TableLook, at: u64, all_at: u64, t: &Tokens, k
     };
     // Each column is as wide as its longest cell, and the longest columns wrap first.
     let tracks = vec![GridTrack::auto(); columns];
-    let rows = sorted(table, look.sort);
+    let needle = look.filter.map(|typed| typed.text.trim().to_lowercase()).unwrap_or_default();
+    let matches = |cells: &&Vec<String>| needle.is_empty() || cells.iter().any(|cell| cell.to_lowercase().contains(&needle));
+    let rows: Vec<&Vec<String>> = sorted(table, look.sort).into_iter().filter(matches).collect();
     let total = rows.len();
     let most = (MOST_CELLS / columns.max(1)).max(1);
     let shown = total.min(if look.all { most } else { FOLDED.min(most) });
@@ -105,14 +109,30 @@ pub fn table(table: &Table, look: TableLook, at: u64, all_at: u64, t: &Tokens, k
             grid = grid.child(if r + 1 == shown { cell } else { cell.border_sides([0.0, 0.0, 1.0, 0.0], t.line.alpha(0.6)) });
         }
     }
-    let block = col().w_full().radius(RADIUS).fill(t.panel).border(1.0, t.line).child(if fits { grid } else { row().w_full().scroll_x().child(grid) });
-    if shown == total {
+    let mut block = col().w_full().radius(RADIUS).fill(t.panel).border(1.0, t.line).child(if fits { grid } else { row().w_full().scroll_x().child(grid) });
+    if total == 0 && !needle.is_empty() {
+        block = block.child(row().w_full().px(12.0).py(9.0).child(label("No rows match.", 12.5, 450.0, t.dim)));
+    }
+    let block = if shown == total {
         block
     } else if look.all {
         block.child(row().w_full().px(12.0).py(7.0).border_sides([1.0, 0.0, 0.0, 0.0], t.line).child(label(format!("The first {shown} of {total} rows."), 12.0, 450.0, t.dim)))
     } else {
         block.child(parts::show_all(total, "rows", all_at, t))
+    };
+    match look.filter {
+        Some(typed) => col().w_full().gap(8.0).child(filter_field(typed, table.rows.len(), at, k)).child(block.key("rows")),
+        None => block,
     }
+}
+
+/// Where a person types to narrow a table to the rows that hold the words.
+fn filter_field(typed: &rune::TextEdit, rows: usize, at: u64, k: &Kit) -> El {
+    let mut field = rune_kit::TextInput::new(typed).label("Filter rows").placeholder(format!("Filter {rows} rows")).leading_icon(&rune_kit::glyphs::SEARCH).width(Some(260.0));
+    if !typed.text.is_empty() {
+        field = field.clear_button();
+    }
+    field.on_edit(move |s: &mut State| Rc::make_mut(&mut s.views).filter_mut(at)).build(k).key(format!("view-filter-{at}"))
 }
 
 /// A cell is inline Markdown, and most are plain words that need no reading. One that opens
