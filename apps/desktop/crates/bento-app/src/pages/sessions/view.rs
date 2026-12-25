@@ -114,7 +114,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec
 fn list(s: &State, rows: &[ProjectSession], t: &Tokens) -> El {
     let now = now_unix();
     let open = s.sessions.open.as_ref().map(|o| o.feature.as_str());
-    let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0), |c, r| c.child(list_row(r, open, false, now, t, None)));
+    let items = rows.iter().fold(col().key("session-list").w_full().gap(2.0).px(8.0).pt(10.0).pb(12.0), |c, r| c.child(list_row(r, held(s, r), open, false, now, t, None)));
     let scroll = col().key("session-list-scroll").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(items);
     col().w_full().h_full().min_h(0.0).child(scroll).child(archived_footer(s.sessions.archived_count, t))
 }
@@ -169,7 +169,7 @@ fn archive_list(s: &State, a: &Archive, t: &Tokens, k: &Kit) -> El {
             let empty = if a.query.text.trim().is_empty() { "No archived sessions." } else { "No archived sessions match." };
             items.child(note(empty, t).px(10.0).key("archive-empty"))
         }
-        List::Ready(rows) => rows.iter().fold(items, |c, r| c.child(list_row(r, open, true, now, t, Some(k)))),
+        List::Ready(rows) => rows.iter().fold(items, |c, r| c.child(list_row(r, held(s, r), open, true, now, t, Some(k)))),
     };
     col()
         .key("archive")
@@ -221,8 +221,19 @@ pub fn harness_name(cli: &str) -> &str {
     HARNESSES.iter().find(|h| h.0 == cli).map_or(cli, |h| h.1)
 }
 
+/// Its agent finished a turn and waits for a message. The open conversation hears each turn
+/// itself; the board says it for the rest.
+fn held(s: &State, r: &ProjectSession) -> bool {
+    let run = &r.latest_run;
+    if !run.status.is_active() {
+        return false;
+    }
+    let open = s.sessions.open.as_ref().filter(|o| o.latest_run().is_some_and(|latest| latest.id == run.id));
+    open.map_or_else(|| s.card(&r.feature_id).is_some_and(|c| c.held), Open::held)
+}
+
 /// `restore` draws the Restore button, for a row in the Archived view.
-fn list_row(r: &ProjectSession, open: Option<&str>, archived: bool, now: i64, t: &Tokens, restore: Option<&Kit>) -> El {
+fn list_row(r: &ProjectSession, held: bool, open: Option<&str>, archived: bool, now: i64, t: &Tokens, restore: Option<&Kit>) -> El {
     let run = &r.latest_run;
     let agent = run.agent_name.clone().unwrap_or_else(|| "agent".into());
     let cli = run.agent_cli.as_deref();
@@ -251,8 +262,12 @@ fn list_row(r: &ProjectSession, open: Option<&str>, archived: bool, now: i64, t:
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(if run.status.is_active() { orb(metal::CHROME, 1.0, 9.0) } else { dot(dot_color(run.status, t)) })
-        .child(label(format!("{who} {}", run_words(run.status)), 11.5, 400.0, t.dim).truncate().shrink())
+        .child(match run.status {
+            _ if held => dot(t.idle),
+            status if status.is_active() => orb(metal::CHROME, 1.0, 9.0),
+            status => dot(dot_color(status, t)),
+        })
+        .child(label(format!("{who} {}", if held { "waiting" } else { run_words(run.status) }), 11.5, 400.0, t.dim).truncate().shrink())
         .child(spacer())
         .child(tail.help("This conversation's agent runs. Judge runs are not counted, and runs that report no cost are missing from the total, so it is a floor, not a total."));
     let mut item = row()
@@ -625,7 +640,11 @@ pub(crate) fn composer(s: &State, c: &Compose, alone: bool, heading: &str, t: &T
         |s: &mut State| &mut compose_mut(s).models,
         190.0,
         c.busy,
-        |s: &mut State, v: &str, _: &mut Tx| compose_mut(s).model = TextEdit::new(v),
+        |s: &mut State, v: &str, _: &mut Tx| {
+            let c = compose_mut(s);
+            c.model = TextEdit::new(v);
+            c.picked = true;
+        },
         k,
         layer,
     );
