@@ -160,6 +160,15 @@ fn session_diagram(s: &mut State) {
     }
 }
 
+/// A finished answer that holds a view.
+fn session_view(s: &mut State, answer: &str) {
+    base(s);
+    open(s, "succeeded", false);
+    if let Some(b) = s.sessions.open.as_mut().and_then(|o| o.transcript.blocks.last_mut()) {
+        b.entries = vec![crate::model::Entry::User(crate::view::fixtures::QUESTION.into(), None), crate::model::Entry::Agent(answer.into(), None)];
+    }
+}
+
 fn base(s: &mut State) {
     crate::fixtures::board(s);
     s.screen = Screen::Sessions;
@@ -260,6 +269,23 @@ pub const SCENES: &[Scene] = &[
     }),
     ("sessions/media", session_media),
     ("sessions/diagram", session_diagram),
+    ("sessions/view", |s| session_view(s, crate::view::fixtures::ANSWER)),
+    ("sessions/view-picked", |s| {
+        use crate::view::{fixtures::ANSWER, place};
+        session_view(s, ANSWER);
+        let views = std::rc::Rc::make_mut(&mut s.views);
+        let src = crate::view::fixtures::block(ANSWER);
+        views.pick_tab(place(ANSWER, 0, src, &[1]), 1);
+        views.set_open(place(ANSWER, 0, src, &[4]), true);
+    }),
+    ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
+    ("sessions/view-arriving", |s| {
+        base(s);
+        open(s, "running", true);
+        if let Some(tr) = s.sessions.open.as_mut().map(|o| &mut o.transcript) {
+            tr.draft = crate::view::fixtures::arriving().into();
+        }
+    }),
     ("sessions/media-zoom", |s| {
         session_media(s);
         s.media.zoomed = Some(crate::media::scenes::image(s, "shot", "board-header.png"));

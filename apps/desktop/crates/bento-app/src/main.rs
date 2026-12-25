@@ -36,6 +36,7 @@ mod telemetry;
 mod tear_models;
 mod theme;
 mod updates;
+mod view;
 
 /// What updates the app: Sparkle on macOS, the AppImage itself on Linux.
 mod updater {

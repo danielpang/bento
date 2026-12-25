@@ -1417,3 +1417,24 @@ DATABASE_URL=postgres://postgres:postgres@localhost:5439/app pnpm test
 
 `pnpm lint` is a no-op: no package defines a `lint` script. `pnpm
 typecheck` is the static check that runs.
+
+## A view is read, never run, and only a message that holds one pays for it
+
+An agent's Markdown may hold a fenced `view` block: tags from a closed
+catalog that the desktop app draws as native parts (cards, tabs,
+figures). `apps/desktop/crates/bento-view` reads the block and knows
+every tag and attribute; `bento-app`'s `view` module draws what was
+read. There is no HTML and no script in it, so the artifact rule holds
+without a sandbox. A tag with no part of its own yet draws its words
+(`plain`), and a block past a limit stays the code block it is.
+
+Attaching a fence renderer turns off the kit's cache of the whole
+message, so `view::prose` and `view::draft` attach one only when the
+text has a `view` fence. What a person opened or picked lives in the
+window's desk (`Desk::views`), keyed by the part's place: what the
+message says before its first view block, the block's index and first
+line, and the path to the part. A draft has all of those as soon as the
+block starts, so a tab picked while a message streams stays picked when
+it finishes. A new part that keeps state takes its place from `draw`,
+never from a key of its own. Markdown artifacts and thread reports do
+not draw views yet.
