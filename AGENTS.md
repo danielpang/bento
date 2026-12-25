@@ -1216,6 +1216,12 @@ The native-looking tokens Pi receives contain only the opaque Bento run
 token and a placeholder account id, never a vendor credential. The proxy
 unwraps these before normal grant authentication.
 
+opencode prefers a login of its own to any key it is handed (auth.json in
+1.x, a Console login in its database in 2.x), so a connected OpenCode
+account's run names its key in the config and keeps its sessions in a
+database of its own (`personalSessionEnv`, `OPENCODE_DB`), which every
+command that reads a session back is given too.
+
 Queueing and execution use `personalEndpointRedirected` for the same
 provider-specific endpoint decision, including process environment
 overrides. Automatic lost-session retries preserve `started_by` and the

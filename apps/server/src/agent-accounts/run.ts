@@ -17,6 +17,16 @@ export function subscriptionRunToken(token: string, provider: AccountProvider) {
   const claim = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "bento-run" } })).toString("base64url");
   return `${token}.${claim}.bento`;
 }
+/**
+ * opencode 2 keeps a Console login in its database and prefers it to any key
+ * it is handed, so a connected account's sessions get a database of their
+ * own (resolved against opencode's data folder), named for every command
+ * that reads them back.
+ */
+export function personalSessionEnv(cli: string, provider: AccountProvider): Record<string, string> {
+  return cli === "opencode" && provider === "opencode" ? { OPENCODE_DB: "bento-connected.db" } : {};
+}
+
 export async function proxyPersonalAccount(ctx: AppContext, input: {
   runId: string; organizationId: string | null; actingUserId: string | null;
   swarmId?: string | null; sessionKey?: string; driver: SandboxDriver; cli: string;
@@ -46,6 +56,7 @@ export async function proxyPersonalAccount(ctx: AppContext, input: {
     // opencode and dsh point their OpenCode Go route at this address.
     env.OPENCODE_API_KEY = token;
     env.OPENCODE_GO_BASE_URL = url;
+    Object.assign(env, personalSessionEnv(input.cli, input.account.provider));
   } else if (input.account.provider === "anthropic") {
     env.CLAUDE_CODE_OAUTH_TOKEN = token;
     env.ANTHROPIC_API_KEY = "";

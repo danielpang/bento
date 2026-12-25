@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { beginLogin, completeLogin, refreshLogin, type OAuthFetch } from "./oauth.js";
-import { subscriptionRunToken } from "./run.js";
+import { personalSessionEnv, subscriptionRunToken } from "./run.js";
 import { runToken } from "../routes/model-proxy.js";
 import { personalProvider } from "./store.js";
 
@@ -100,4 +100,10 @@ test("OpenCode Go runs on opencode, pi and dsh spend the OpenCode login, and not
   assert.equal(personalProvider("opencode", "opencode/kimi-k3"), null, "Zen pay as you go is not the Go plan");
   assert.equal(personalProvider("opencode", "anthropic/claude-sonnet-5"), null);
   assert.equal(subscriptionRunToken("bmg_opaque", "opencode"), "bmg_opaque");
+});
+
+test("opencode on a connected OpenCode account keeps its sessions apart from the person's own login", () => {
+  assert.deepEqual(personalSessionEnv("opencode", "opencode"), { OPENCODE_DB: "bento-connected.db" });
+  assert.deepEqual(personalSessionEnv("pi", "opencode"), {});
+  assert.deepEqual(personalSessionEnv("opencode", "anthropic"), {});
 });
