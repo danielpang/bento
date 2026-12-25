@@ -1,5 +1,4 @@
 import type { AppContext } from "../context.js";
-import type { EventBus } from "../events.js";
 
 /**
  * How pg-boss workers pace themselves, and the one door for queuing a run.
@@ -29,30 +28,4 @@ export async function enqueueRun(
   // Optional call as well as optional bus: tests stub the bus with only the
   // methods they watch.
   ctx.bus?.emitRunControl?.({ runId, action: "queued" });
-}
-
-/**
- * Settles when `drive` ends or its agent first waits for a message, so an
- * agent nobody is talking to does not keep a queued run out of its slot. The
- * run goes on; `drive` reports its own failure.
- */
-export async function untilDoneOrWaiting(
-  bus: Pick<EventBus, "onRunTurn">,
-  runId: string,
-  drive: () => Promise<void>,
-): Promise<void> {
-  let stopListening = () => {};
-  const waiting = new Promise<void>((resolve) => {
-    stopListening = bus.onRunTurn(runId, (state) => {
-      if (state === "waiting") resolve();
-    });
-  });
-  const done = drive();
-  // Once the slot is given up nobody awaits this.
-  done.catch(() => {});
-  try {
-    await Promise.race([done, waiting]);
-  } finally {
-    stopListening();
-  }
 }
