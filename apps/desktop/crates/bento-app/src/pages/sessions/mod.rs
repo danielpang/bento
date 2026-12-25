@@ -125,7 +125,17 @@ impl Open {
     }
 
     fn pr_merged(&self, url: &str) -> bool {
-        self.pull_states.iter().any(|pr| pr.url == url && pr.state == "merged")
+        self.pr_is(url, "merged")
+    }
+
+    fn pr_is(&self, url: &str, state: &str) -> bool {
+        self.pull_states.iter().any(|pr| pr.url == url && pr.state == state)
+    }
+
+    /// Publishing pushes to a pull request the branch has, rather than opening one: GitHub
+    /// takes no new commits into a closed one.
+    fn updates_pr(&self) -> bool {
+        self.detail.as_ref().is_some_and(|d| d.pull_requests.iter().any(|pr| !self.pr_is(&pr.url, "closed")))
     }
 
     pub fn latest_run(&self) -> Option<&bento_client::AgentRun> {
@@ -1342,5 +1352,19 @@ mod tests {
         assert_eq!(free_start(&s), Some(("opencode", "opencode/big-pickle".to_owned())));
         s.settings.free_models.as_mut().unwrap().active = false;
         assert_eq!(free_start(&s), None);
+    }
+
+    #[test]
+    fn a_closed_pull_request_is_not_offered_an_update() {
+        let updates = |name: &str| {
+            let mut s = State::new();
+            let (_, scene) = scenes::SCENES.iter().find(|(n, _)| *n == name).expect("the scene");
+            scene(&mut s);
+            s.sessions.open.as_ref().expect("an open session").updates_pr()
+        };
+        assert!(!updates("sessions/publish"), "nothing published yet");
+        assert!(updates("sessions/published"), "unread counts as open");
+        assert!(!updates("sessions/closed-pull-request"));
+        assert!(updates("sessions/mixed-pull-requests"));
     }
 }

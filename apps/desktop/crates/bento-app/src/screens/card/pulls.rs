@@ -161,7 +161,7 @@ fn start(s: &mut State, conflicts: bool) {
     });
 }
 
-fn chip(text: &str, color: rune::color::Color, t: &Tokens) -> El {
+pub fn chip(text: &str, color: rune::color::Color, t: &Tokens) -> El {
     label(text.to_owned(), 11.0, 500.0, color).px(8.0).py(2.0).radius(9.0).border(1.0, t.line)
 }
 

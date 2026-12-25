@@ -149,7 +149,7 @@ import {
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
 import { pullRequestTemplateFor, shouldShareAgentAuth } from "../settings.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
-import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
+import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS, untilDoneOrWaiting } from "./queue.js";
 import { registerSandboxOperationReconciliation } from "./sandbox-operations.js";
 import { recordSandboxExecution, executionMatchesSandbox } from "./sandbox-execution.js";
 import { pruneSandboxUsage } from "./sandbox-usage.js";
@@ -3766,6 +3766,25 @@ async function requeueWaitingRuns(ctx: AppContext): Promise<void> {
   }
 }
 
+/** Executes a queued run to its end, however long its agent is held open. */
+async function driveRun(ctx: AppContext, runId: string): Promise<void> {
+  // A retried job for a run this process already drives returns at once and
+  // must not release the run: that would stop the heartbeat under a live agent.
+  const heldBefore = ownershipOf(ctx).owned.has(runId);
+  try {
+    await executeRun(ctx, runId);
+  } catch (err) {
+    // finishRun never reaches this path, so drop the draft here.
+    ctx.bus.dropRunDraft(runId);
+    console.error(`run.execute ${runId} failed:`, err);
+    ctx.analytics?.captureException(err, null, null, { queue: "run.execute", run_id: runId });
+    throw err;
+  } finally {
+    // Only the invocation that took the run releases it.
+    if (!heldBefore) releaseRun(ctx, runId);
+  }
+}
+
 /** A turn's start or end, for the run's viewers and for the board, which shows a held agent as waiting. */
 function announceTurn(ctx: AppContext, runId: string, state: TurnState): void {
   ctx.bus.emitRunTurn(runId, state);
@@ -3910,23 +3929,10 @@ export async function registerJobs(ctx: AppContext): Promise<void> {
   for (let slot = 0; slot < runSlots(ctx.env); slot++) {
     const workerId = await ctx.boss.work<{ runId: string }>("run.execute", { batchSize: 1, pollingIntervalSeconds: RUN_WORKER_POLL_SECONDS }, async (jobs) => {
       for (const job of jobs) {
-        // A retried job for a run this process already drives returns at once
-        // and must not release the run: that would stop the heartbeat under a
-        // live agent.
-        const heldBefore = ownershipOf(ctx).owned.has(job.data.runId);
-        try {
-          await executeRun(ctx, job.data.runId);
-        } catch (err) {
-          // finishRun never reaches this path, so drop the draft here.
-          ctx.bus.dropRunDraft(job.data.runId);
-          console.error(`run.execute ${job.data.runId} failed:`, err);
-          ctx.analytics?.captureException(err, null, null, { queue: "run.execute", run_id: job.data.runId });
-          throw err;
-        } finally {
-          // Only the invocation that took the run releases it.
-          if (!heldBefore) releaseRun(ctx, job.data.runId);
-        }
+        await untilDoneOrWaiting(ctx.bus, job.data.runId, () => driveRun(ctx, job.data.runId));
       }
+      // Without this the worker sits out the rest of its poll beside a queued run.
+      ctx.boss.notifyWorker(workerId);
     });
     ctx.runWorkers.push(workerId);
   }
