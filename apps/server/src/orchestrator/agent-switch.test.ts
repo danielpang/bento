@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { REPLY_DIAGRAM_LINE } from "../views/teach.js";
 import { test } from "node:test";
 import { briefAfterCommand } from "../routes/project-chat.js";
 import { keepsSession } from "./agent-switch.js";
 import { buildCoordinatorPrompt } from "./project-chat-prompt.js";
-import { REPLY_DIAGRAM_LINE } from "./prompt.js";
+
 
 test("a switch keeps the session on the same tool when that tool resumes onto another model", () => {
   const sonnet = { cli: "claude-code", model: "claude-sonnet-5" };

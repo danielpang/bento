@@ -54,6 +54,7 @@ async function start(config: SidecarConfig): Promise<void> {
   if (config.webDir) env.BENTO_WEB_DIR = config.webDir;
   if (config.betaFeatures !== undefined) env.BENTO_BETA_FEATURES = String(config.betaFeatures);
   if (config.modelProxy !== undefined) env.BENTO_MODEL_PROXY = String(config.modelProxy);
+  if (config.views !== undefined) env.BENTO_VIEWS = String(config.views);
   server = await startServer({ migrate: true, quiet: true, listener, env });
   if (stopping) return;
   emit({

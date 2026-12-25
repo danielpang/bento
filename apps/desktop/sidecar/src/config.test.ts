@@ -19,10 +19,11 @@ test("a bundled build finds the Postgres binaries beside it", () => {
   try {
     fs.mkdirSync(path.join(dist, "bin"));
     fs.mkdirSync(path.join(dist, "postgres"));
-    const config = readConfig({ BENTO_DATA_DIR: "~/elsewhere", BENTO_MODEL_PROXY: "false" }, path.join(dist, "bin"));
+    const config = readConfig({ BENTO_DATA_DIR: "~/elsewhere", BENTO_MODEL_PROXY: "false", BENTO_VIEWS: "false" }, path.join(dist, "bin"));
     assert.equal(config.postgresDir, path.join(dist, "postgres"));
     assert.equal(config.dataDir, path.join(os.homedir(), "elsewhere"));
     assert.equal(config.modelProxy, false);
+    assert.equal(config.views, false);
   } finally {
     fs.rmSync(dist, { recursive: true, force: true });
   }

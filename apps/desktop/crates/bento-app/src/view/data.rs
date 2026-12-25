@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
+use bento_view::amount as number;
+use bento_view::chart::{column, series};
 use bento_view::{Align, Table};
 use rune::{El, GridTrack, col, el, row};
 use rune_kit::{BarChart, Kit, LineChart};
 
-use super::number::{self, Amount, Kind};
 use super::parts::{self, GAP, RADIUS, Tone, heading};
 use crate::icons;
 use crate::state::State;
@@ -14,29 +15,6 @@ use crate::theme::{self, Tokens, Touch, label};
 
 /// A column a table is sorted by, and whether from the largest down.
 pub type Sort = (usize, bool);
-
-/// What a column holds, read once for the sort, the alignment and the chart.
-struct Column {
-    /// The kind every amount in it shares, when every cell that says something is an amount.
-    kind: Option<Kind>,
-    /// The unit as written, when every amount was written in the same one.
-    unit: Option<String>,
-}
-
-/// `unsettled` leaves the last row out: a cell still arriving reads as words for a moment.
-fn column(table: &Table, c: usize, unsettled: bool) -> Column {
-    let rows = &table.rows[..table.rows.len().saturating_sub(usize::from(unsettled))];
-    let cells: Vec<&str> = rows.iter().filter_map(|r| r.get(c).map(String::as_str)).filter(|cell| !number::blank(cell)).collect();
-    let amounts: Option<Vec<Amount>> = cells.iter().map(|cell| number::read(cell)).collect();
-    let Some(amounts) = amounts.filter(|amounts| !amounts.is_empty()) else {
-        return Column { kind: None, unit: None };
-    };
-    let first = &amounts[0];
-    Column {
-        kind: amounts.iter().all(|a| a.kind == first.kind).then(|| first.kind.clone()),
-        unit: amounts.iter().all(|a| a.unit == first.unit).then(|| first.unit.clone()),
-    }
-}
 
 /// The rows of `table` in the order `sort` asks for. Equal rows keep the order they were written
 /// in, and a row with nothing in that column comes last either way.
@@ -153,36 +131,6 @@ pub enum ChartKind {
     Line,
 }
 
-struct Series {
-    name: String,
-    /// Not a number where the table has nothing, which a chart leaves as a gap.
-    values: Vec<f32>,
-    unit: String,
-}
-
-/// Points past this are too many to tell apart at a message's width.
-const MOST_POINTS: usize = 60;
-const MOST_SERIES: usize = 6;
-
-/// A table as a chart: the first column names each point and every other column is a series
-/// written in one unit. Nothing when a column is not, since a chart of part of a table would
-/// leave out what the agent wrote.
-fn series(table: &Table) -> Option<(Vec<String>, Vec<Series>)> {
-    let columns = table.headers.len();
-    if table.rows.is_empty() || table.rows.len() > MOST_POINTS || !(2..=MOST_SERIES + 1).contains(&columns) {
-        return None;
-    }
-    let names = table.rows.iter().map(|r| r.first().cloned().unwrap_or_default()).collect();
-    let series: Option<Vec<Series>> = (1..columns)
-        .map(|c| {
-            let unit = column(table, c, false).unit?;
-            let values = table.rows.iter().map(|r| r.get(c).and_then(|cell| number::read(cell)).map_or(f32::NAN, |a| a.written as f32)).collect();
-            Some(Series { name: table.headers[c].clone(), values, unit })
-        })
-        .collect();
-    Some((names, series?))
-}
-
 /// Bars lie on their side once their names would not fit under them.
 fn sideways(names: &[String]) -> bool {
     names.len() > 6 || names.iter().any(|name| name.chars().count() > 14)
@@ -197,7 +145,7 @@ pub struct ChartLook<'a> {
 }
 
 pub fn chart(look: ChartLook, table: &Table, at: u64, t: &Tokens, k: &Kit) -> Option<El> {
-    let (names, series) = series(table)?;
+    let (names, series) = series(table).ok()?;
     let said = |unit: &str| {
         let unit = look.unit.unwrap_or(unit).to_owned();
         move |v: f32| number::say(v, &unit)
@@ -342,19 +290,6 @@ mod tests {
         let t = read("| Name | Size |\n| --- | --- |\n| a | 10 MB |\n| b | 9 s |");
         assert!(column(&t, 1, false).kind.is_none());
         assert!(column(&read("| A | B |\n| --- | --- |\n| a | 10 |\n| b | 9 |\n| c | $"), 1, true).kind.is_some());
-    }
-
-    #[test]
-    fn a_chart_takes_a_table_whose_columns_are_each_in_one_unit() {
-        let t = read("| Day | Runs | Cost |\n| --- | --- | --- |\n| Mon | 4 | $1.20 |\n| Tue | n/a | $3 |");
-        let (names, series) = series(&t).unwrap();
-        assert_eq!(names, ["Mon", "Tue"]);
-        assert_eq!(series[0].values[0], 4.0);
-        assert!(series[0].values[1].is_nan());
-        assert_eq!((series[1].values.as_slice(), series[1].unit.as_str()), ([1.2, 3.0].as_slice(), "$"));
-        for refused in ["| Day | Note |\n| --- | --- |\n| Mon | ok |", "| Day | Boot |\n| --- | --- |\n| Mon | 1.2 s |\n| Tue | 900 ms |", "| Day | Runs | Note |\n| --- | --- | --- |\n| Mon | 4 | ok |"] {
-            assert!(super::series(&read(refused)).is_none(), "{refused}");
-        }
     }
 
     #[test]

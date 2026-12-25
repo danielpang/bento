@@ -204,6 +204,24 @@ impl Tag {
         Tag::ALL.into_iter().find(|t| t.name() == name)
     }
 
+    /// Whether the app draws this tag as a part of its own yet. Until it does the tag's words
+    /// are shown plainly, agents are not taught it, and a check says so.
+    pub fn has_part(self) -> bool {
+        !matches!(
+            self,
+            Tag::Image
+                | Tag::State
+                | Tag::Slider
+                | Tag::Toggle
+                | Tag::Select
+                | Tag::Show
+                | Tag::Choices
+                | Tag::Choice
+                | Tag::Open
+                | Tag::Copy
+        )
+    }
+
     pub fn spec(self) -> Spec {
         use Content::{Empty, Flow, Label, Raw};
         use Kind::{Condition, Flag, Name, Number, OneOf, Text, Whole};

@@ -26,7 +26,7 @@
     "dev": {
       "cache": false,
       "persistent": true,
-      "env": ["BENTO_MODEL_PROXY"]
+      "env": ["BENTO_MODEL_PROXY", "BENTO_VIEWS"]
     }
   }
 }
