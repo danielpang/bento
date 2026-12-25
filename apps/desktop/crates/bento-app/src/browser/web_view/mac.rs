@@ -14,7 +14,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSArray, NSBundle, NSDataBase64EncodingOptions, NSDate, NSDictionary, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax,
     NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue, NSMutableDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLRequest,
+    NSURLRequest, NSUndoManager,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy,
@@ -39,23 +39,45 @@ const INTERRUPTED_BY_POLICY: isize = 102;
 /// WebKit's name for the item that hands a link to `createWebViewWithConfiguration`.
 const OPEN_LINK_IN_NEW_WINDOW: &str = "WKMenuItemIdentifierOpenLinkInNewWindow";
 
+struct PageIvars {
+    /// The next window the page opens is a link for the person's default browser.
+    outside: Cell<bool>,
+    /// The page's own, or it would share the window's and undo what another tab did.
+    undo: Retained<NSUndoManager>,
+}
+
 define_class!(
     // SAFETY: WKWebView may be subclassed, and PageView does not implement Drop.
     #[unsafe(super(WKWebView))]
     #[thread_kind = MainThreadOnly]
     #[name = "BentoPageView"]
-    #[ivars = Cell<bool>]
-    /// The page. Its ivar says the next window it opens is a link for the person's default browser.
+    #[ivars = PageIvars]
     struct PageView;
 
     unsafe impl NSObjectProtocol for PageView {}
 
     impl PageView {
+        #[unsafe(method_id(undoManager))]
+        fn undo_manager(&self) -> Option<Retained<NSUndoManager>> {
+            Some(self.ivars().undo.clone())
+        }
+
+        // WebKit leaves these two to the window, and Rune's view is in between and takes them.
+        #[unsafe(method(undo:))]
+        fn undo(&self, _sender: Option<&AnyObject>) {
+            self.ivars().undo.undo();
+        }
+
+        #[unsafe(method(redo:))]
+        fn redo(&self, _sender: Option<&AnyObject>) {
+            self.ivars().undo.redo();
+        }
+
         #[unsafe(method(willOpenMenu:withEvent:))]
         fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
             // SAFETY: the superclass's own method, with the arguments AppKit passed.
             let () = unsafe { msg_send![super(self), willOpenMenu: menu, withEvent: event] };
-            self.ivars().set(false);
+            self.ivars().outside.set(false);
             self.offer_default_browser(menu);
         }
 
@@ -63,7 +85,7 @@ define_class!(
         fn open_link_outside(&self, item: &NSMenuItem) {
             let Some(webkits) = item.representedObject().and_then(|o| o.downcast::<NSMenuItem>().ok()) else { return };
             let Some(action) = webkits.action() else { return };
-            self.ivars().set(true);
+            self.ivars().outside.set(true);
             // SAFETY: WebKit's own item, sent as a click on it would be.
             unsafe { NSApplication::sharedApplication(self.mtm()).sendAction_to_from(action, webkits.target().as_deref(), Some(&webkits)) };
         }
@@ -72,7 +94,7 @@ define_class!(
 
 impl PageView {
     fn new(frame: NSRect, configuration: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Retained<PageView> {
-        let this = PageView::alloc(mtm).set_ivars(Cell::new(false));
+        let this = PageView::alloc(mtm).set_ivars(PageIvars { outside: Cell::new(false), undo: NSUndoManager::new(mtm) });
         // SAFETY: WKWebView's designated initializer.
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: configuration] }
     }
@@ -252,7 +274,7 @@ impl Delegate {
     }
 
     fn new_window(&self, view: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction) -> Option<Retained<WKWebView>> {
-        if view.downcast_ref::<PageView>().is_some_and(|page| page.ivars().take()) {
+        if view.downcast_ref::<PageView>().is_some_and(|page| page.ivars().outside.take()) {
             if let Some(url) = unsafe { action.request() }.URL() {
                 open_outside(&url);
             }
