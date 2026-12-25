@@ -3,7 +3,7 @@ import { features, repositories, sandboxes, type Db } from "@bento/db";
 import type { SandboxDriver, SandboxHandle } from "@bento/sandbox";
 import type { AppContext } from "../context.js";
 import { githubConnectionFor } from "../github.js";
-import { pullRequestTemplateFor, shouldIncludeStageNotes } from "../settings.js";
+import { pullRequestTemplateFor } from "../settings.js";
 import { driverForSandbox } from "./sandbox-driver.js";
 import { takeFollowUpBranch } from "./follow-up-branch.js";
 import { publishFeatureBranches, type PublishableRepository } from "./publish.js";
@@ -42,7 +42,6 @@ export async function publishCard(ctx: AppContext, tx: Db, card: Feature, by: st
   // Repositories added by path before their remote was read have no URL,
   // so it is read here.
   const repoRows = await linkGitHubRemotes(tx, selected);
-  const includeStageNotes = await shouldIncludeStageNotes(ctx);
   const template = await pullRequestTemplateFor(ctx);
 
   // The row picks the driver: a clone driver exports bundles, a host
@@ -126,7 +125,7 @@ export async function publishCard(ctx: AppContext, tx: Db, card: Feature, by: st
     branch,
     repositories: publishable,
     template,
-  }, { includeStageNotes });
+  });
   const rebaseTargets: RebaseTarget[] = failures.map((f) => ({
     name: f.name,
     defaultBranch: publishable.find((r) => r.name === f.name)?.defaultBranch ?? "main",
@@ -141,7 +140,6 @@ export async function publishCard(ctx: AppContext, tx: Db, card: Feature, by: st
       publisher,
       branch,
       repositories: publishable,
-      includeStageNotes,
       template,
     },
     by,

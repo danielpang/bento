@@ -191,11 +191,8 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
         let open: fn(&mut State, &mut Tx) = |s, _| new_card::open(s);
         toolbar = toolbar.trailing(icons::key(&icons::PLUS, "New card", metal::KEY, t, Some(open)).key("new-card"));
     }
-    if let Some(trailing) = pages::toolbar(s, cx, t, k) {
-        toolbar = toolbar.trailing(trailing);
-    }
-    if let Some(globe) = crate::browser::globe(s, t, k) {
-        toolbar = toolbar.trailing(globe);
+    for item in trailing(s, pages::toolbar(s, cx, t, k), crate::browser::globe(s, t, k)) {
+        toolbar = toolbar.trailing(item);
     }
     let main = if s.projects.is_empty() && s.screen != Screen::Settings {
         // The first run intro takes the empty board's place until it has played.
@@ -227,6 +224,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     onboarding::walkthrough(s, t, k, layer);
     onboarding::warning(s, t, k, layer);
     feedback::dialog(s, t, k, layer);
+    crate::skills::dialog(s, t, k, layer);
     new_project::dialog(s, t, k, layer);
     crate::media::lightbox(s, k, layer);
     // A hidden sidebar leaves its pages as a rail of icons: the split sees an
@@ -279,5 +277,47 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     match under {
         Some(under) => rune::el().key("window").w_full().h_full().child(under).child(shell.w_full().h_full()),
         None => shell,
+    }
+}
+
+/// The page's toolbar item and the globe, in order: on a project the globe sits left of the settings gear.
+fn trailing<T>(s: &State, page: Option<T>, globe: Option<T>) -> Vec<T> {
+    let (first, second) = if s.screen == Screen::Project { (globe, page) } else { (page, globe) };
+    first.into_iter().chain(second).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(name: &str) -> State {
+        let mut s = State::new();
+        let (_, build) = pages::scenes().find(|(n, _)| *n == name).expect("the scene");
+        build(&mut s);
+        s
+    }
+
+    #[test]
+    fn the_globe_sits_left_of_the_gear_on_a_workstream() {
+        for name in ["project/started-one", "project/thread"] {
+            let s = scene(name);
+            assert_eq!(s.screen, Screen::Project);
+            assert!(!pages::project::workstreams::showing(&s.chat) && s.chat.chat.is_some(), "{name}: a workstream is open, so the gear shows");
+            assert_eq!(trailing(&s, Some("project-settings-toggle"), Some("browser-toggle")), ["browser-toggle", "project-settings-toggle"], "{name}");
+        }
+    }
+
+    #[test]
+    fn the_globe_stays_on_the_workstreams_list() {
+        let s = scene("project/workstreams");
+        assert!(pages::project::workstreams::showing(&s.chat), "the list shows no gear");
+        assert_eq!(trailing(&s, None, Some("browser-toggle")), ["browser-toggle"]);
+    }
+
+    #[test]
+    fn other_pages_keep_the_globe_last() {
+        let mut s = scene("project/started-one");
+        s.screen = Screen::Sessions;
+        assert_eq!(trailing(&s, Some("sessions-new"), Some("browser-toggle")), ["sessions-new", "browser-toggle"]);
     }
 }

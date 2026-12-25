@@ -12,7 +12,7 @@ mod web_view;
 
 use std::time::{Duration, Instant};
 
-use rune::{El, NativeView, TextEdit, Tx};
+use rune::{El, NativeView, PopupEntry, PopupItem, PopupMenu, TextEdit, Tx};
 use rune_kit::Kit;
 use rune_kit::shell::PaneState;
 
@@ -68,6 +68,8 @@ impl Default for Browser {
 pub struct Host {
     /// Whether this computer can draw web pages in the app.
     pub supported: bool,
+    /// The person wants links in their default browser, not here.
+    pub links_outside: bool,
     requests: Option<bento_client::StreamHandle>,
     pub import: import::Import,
     /// The last file a page pointed at, for its notice.
@@ -76,7 +78,7 @@ pub struct Host {
 
 impl Default for Host {
     fn default() -> Host {
-        Host { supported: cfg!(target_os = "macos"), requests: None, import: Default::default(), file: None }
+        Host { supported: cfg!(target_os = "macos"), links_outside: false, requests: None, import: Default::default(), file: None }
     }
 }
 
@@ -115,7 +117,8 @@ impl Browser {
             tab.unseen = false;
             tab.shown = tab.web.shown();
             self.address = TextEdit::new(&tab.shown.url);
-            self.address.focused = tab.shown.url.is_empty();
+            // An agent's tab opens blank for a moment, while the person may be typing in the composer.
+            self.address.focused = tab.feature.is_none() && tab.shown.url.is_empty();
         }
     }
 
@@ -256,10 +259,23 @@ pub fn uncover(s: &mut State) -> bool {
     covered
 }
 
-/// Opens a link inside Bento, or in the person's own browser where Bento cannot draw pages.
+fn links_outside_file() -> std::path::PathBuf {
+    crate::data::data_dir().join("mac-app").join("links-outside")
+}
+
+pub fn load(s: &mut State) {
+    s.browsing.links_outside = links_outside_file().exists();
+}
+
+pub fn choose_links(s: &mut State, outside: bool) {
+    s.browsing.links_outside = outside;
+    crate::pages::settings::keep(s, links_outside_file(), outside.then_some("on"));
+}
+
+/// Opens a link inside Bento, or in the person's default browser when they chose that or Bento cannot draw pages.
 pub fn open_link(s: &mut State, tx: &mut Tx, url: &str) {
     let url = if url.starts_with("www.") { format!("https://{url}") } else { url.to_owned() };
-    if s.browsing.supported && is_web(&url) {
+    if s.browsing.supported && !s.browsing.links_outside && is_web(&url) {
         s.reader.close();
         s.browser.open(&url);
         import::offer(s);
@@ -273,6 +289,34 @@ pub fn open_outside(s: &mut State, tx: &mut Tx, url: &str) {
     if let Err(e) = tx.open_url(url) {
         s.toast(e.to_string());
     }
+}
+
+/// On a link's menu, in the app and in its pages.
+const OPEN_OUTSIDE: &str = "Open Link in Default Browser";
+
+/// Adds the default browser to the menu of every link inside `e`, where links would open in Bento.
+pub fn link_menu(e: El) -> El {
+    e.selection_menu(
+        |s: &State, on, menu| {
+            let here = s.browsing.supported && !s.browsing.links_outside;
+            if here && on.link_url().is_some_and(is_web) { with_open_outside(menu) } else { menu }
+        },
+        |s: &mut State, picked, on, tx| {
+            if let (OPEN_OUTSIDE, Some(url)) = (picked, on.link_url()) {
+                open_outside(s, tx, url);
+            }
+        },
+    )
+}
+
+/// Right after Open Link, which stays first.
+fn with_open_outside(menu: PopupMenu) -> PopupMenu {
+    menu.entries().iter().cloned().fold(PopupMenu::new(), |out, entry| match entry {
+        PopupEntry::Item(item) if item.id() == "open-link" => out.item(item).item(PopupItem::new(OPEN_OUTSIDE, OPEN_OUTSIDE)),
+        PopupEntry::Item(item) => out.item(item),
+        PopupEntry::Submenu { title, menu, enabled } => out.submenu_enabled(title, menu, enabled),
+        _ => out.separator(),
+    })
 }
 
 fn is_web(url: &str) -> bool {
@@ -321,7 +365,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let shown = tab.web.shown();
         if n == b.active && open {
             tab.web.attach(&tab.slot);
-            if shown.url != tab.shown.url && !b.address.focused {
+            // A tab a page opened is blank at first, with the field focused and nothing typed in it yet.
+            if shown.url != tab.shown.url && (!b.address.focused || (tab.shown.url.is_empty() && b.address.text.is_empty())) {
                 b.address = TextEdit::new(&shown.url);
             }
         }
@@ -455,6 +500,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_tab_a_page_opened_shows_its_address_once_it_has_one() {
+        let mut s = State::new();
+        s.browser.set_open(true);
+        s.browser.open("https://a.test/");
+        s.browser.tabs[0].web.pretend_opened(WebView::new());
+        poll(&mut s, &mut Tx::default());
+        assert_eq!((s.browser.active, s.browser.address.text.as_str()), (1, ""));
+        s.browser.tabs[1].web.load("https://b.test/");
+        poll(&mut s, &mut Tx::default());
+        assert_eq!((s.browser.address.text.as_str(), s.browser.address.focused), ("https://b.test/", false));
+
+        s.browser.new_tab();
+        s.browser.address.text = "half ty".into();
+        s.browser.tabs[2].web.load("https://c.test/");
+        poll(&mut s, &mut Tx::default());
+        assert_eq!(s.browser.address.text, "half ty", "what the person is typing stays");
+    }
+
+    #[test]
     fn an_idle_conversations_tab_goes_and_the_one_in_front_stays() {
         let Some(long_ago) = Instant::now().checked_sub(IDLE_TAB * 2) else { return };
         let mut b = Browser::default();
@@ -477,8 +542,35 @@ mod tests {
         s.browser = Browser::default();
         open_link(&mut s, &mut Tx::default(), "mailto:someone@a.test");
         assert!(!s.browser.is_open());
+        s.browsing.links_outside = true;
+        open_link(&mut s, &mut Tx::default(), "https://a.test");
+        assert!(!s.browser.is_open(), "the person chose their default browser");
+        s.browsing.links_outside = false;
         s.browsing.supported = false;
         open_link(&mut s, &mut Tx::default(), "https://a.test");
         assert!(!s.browser.is_open());
+    }
+
+    #[test]
+    fn a_links_menu_offers_the_default_browser_where_links_open_here() {
+        let items = |outside: bool| {
+            let mut state = State::new();
+            state.browsing.supported = true;
+            state.browsing.links_outside = outside;
+            let view = |_: &State, _: &mut rune::Cx<State>| {
+                let link = rune::Link::new(4..18, "https://a.test");
+                link_menu(rune::col().child(rune::text("See https://a.test").link(link).on_link(|_: &mut State, _, _| {})))
+            };
+            let mut rt = rune::Runtime::new(state, view, (300.0, 100.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let (x, y) = rt.find("https://a.test").unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            rt.frame(0.0);
+            let menu = rt.popup_menu().expect("a menu");
+            menu.entries().iter().filter_map(|e| if let PopupEntry::Item(i) = e { Some(i.id().to_owned()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(items(false), ["open-link", OPEN_OUTSIDE, "copy-link"]);
+        assert_eq!(items(true), ["open-link", "copy-link"]);
     }
 }
