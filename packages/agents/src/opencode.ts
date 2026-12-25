@@ -43,11 +43,16 @@ const OPENCODE_PROVIDERS: Readonly<Record<string, { id: string; suffix?: string 
 };
 
 
-function opencodeBaseUrls(credentials: Readonly<Record<string, string>>): Record<string, string> {
-  const out: Record<string, string> = {};
+/**
+ * A moved provider names its key too: opencode prefers a login in its own
+ * auth.json to the environment (1.19.6), and would send that to the new address.
+ */
+function opencodeRedirects(credentials: Readonly<Record<string, string>>): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
   for (const [key, { id, suffix = "" }] of Object.entries(OPENCODE_PROVIDERS)) {
     const name = modelProviderForKey(key)?.proxy?.baseUrlEnv;
-    if (name && credentials[name]?.trim()) out[id] = `${providerBaseUrl(credentials, name, "")}${suffix}`;
+    if (!name || !credentials[name]?.trim()) continue;
+    out[id] = { baseURL: `${providerBaseUrl(credentials, name, "")}${suffix}`, ...(credentials[key] ? { apiKey: `{env:${key}}` } : {}) };
   }
   return out;
 }
@@ -120,7 +125,7 @@ export const opencodeAdapter: AgentAdapter = {
     if (/^(google|gemini)\//.test(input.model) && input.credentials?.GEMINI_API_KEY) {
       options("google").apiKey = "{env:GEMINI_API_KEY}";
     }
-    for (const [id, baseURL] of Object.entries(opencodeBaseUrls(input.credentials ?? {}))) options(id).baseURL = baseURL;
+    for (const [id, moved] of Object.entries(opencodeRedirects(input.credentials ?? {}))) Object.assign(options(id), moved);
     if (Object.keys(provider).length === 0 && Object.keys(browser).length === 0) return {};
     return {
       OPENCODE_CONFIG_CONTENT: JSON.stringify({
