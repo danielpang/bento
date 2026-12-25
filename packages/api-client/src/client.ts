@@ -748,7 +748,6 @@ export class BentoClient {
 
   githubSettings() {
     return this.request<{
-      includeStageNotesInPr: boolean;
       canManage: boolean;
       /** Absent on a server older than the template. */
       pullRequestTemplate?: string;
@@ -757,8 +756,8 @@ export class BentoClient {
   }
 
   /** A null template puts Bento's default back. */
-  setGitHubSettings(input: { includeStageNotesInPr?: boolean; pullRequestTemplate?: string | null }) {
-    return this.request<{ includeStageNotesInPr: boolean; pullRequestTemplate?: string }>("/api/github/settings", {
+  setGitHubSettings(input: { pullRequestTemplate?: string | null }) {
+    return this.request<{ pullRequestTemplate?: string }>("/api/github/settings", {
       method: "PATCH",
       body: JSON.stringify(input),
     });

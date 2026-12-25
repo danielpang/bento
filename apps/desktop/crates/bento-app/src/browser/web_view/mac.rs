@@ -5,13 +5,16 @@ use std::cell::{Cell, RefCell};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSView, NSWorkspace};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSAutoresizingMaskOptions, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+    NSUserInterfaceItemIdentification, NSView, NSWorkspace,
+};
 use objc2_foundation::{
     NSArray, NSBundle, NSDataBase64EncodingOptions, NSDate, NSDictionary, NSError, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax,
     NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue, NSMutableDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLRequest,
+    NSURLRequest, NSUndoManager,
 };
 use objc2_web_kit::{
     WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy,
@@ -32,6 +35,129 @@ const PICTURE_MAX_WIDTH: f64 = 1024.0;
 const NS_URL_ERROR_CANCELLED: isize = -999;
 /// WebKit's own code for a load a policy decision interrupted.
 const INTERRUPTED_BY_POLICY: isize = 102;
+
+/// WebKit's name for the item that hands a link to `createWebViewWithConfiguration`.
+const OPEN_LINK_IN_NEW_WINDOW: &str = "WKMenuItemIdentifierOpenLinkInNewWindow";
+
+struct PageIvars {
+    /// The next window the page opens is a link for the person's default browser.
+    outside: Cell<bool>,
+    /// The page's own, or it would share the window's and undo what another tab did.
+    undo: Retained<NSUndoManager>,
+}
+
+define_class!(
+    // SAFETY: WKWebView may be subclassed, and PageView does not implement Drop.
+    #[unsafe(super(WKWebView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "BentoPageView"]
+    #[ivars = PageIvars]
+    struct PageView;
+
+    unsafe impl NSObjectProtocol for PageView {}
+
+    impl PageView {
+        #[unsafe(method_id(undoManager))]
+        fn undo_manager(&self) -> Option<Retained<NSUndoManager>> {
+            Some(self.ivars().undo.clone())
+        }
+
+        // WebKit leaves these two to the window, and Rune's view is in between and takes them.
+        #[unsafe(method(undo:))]
+        fn undo(&self, _sender: Option<&AnyObject>) {
+            self.ivars().undo.undo();
+        }
+
+        #[unsafe(method(redo:))]
+        fn redo(&self, _sender: Option<&AnyObject>) {
+            self.ivars().undo.redo();
+        }
+
+        #[unsafe(method(willOpenMenu:withEvent:))]
+        fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+            // SAFETY: the superclass's own method, with the arguments AppKit passed.
+            let () = unsafe { msg_send![super(self), willOpenMenu: menu, withEvent: event] };
+            self.ivars().outside.set(false);
+            self.offer_default_browser(menu);
+        }
+
+        #[unsafe(method(bentoOpenLinkOutside:))]
+        fn open_link_outside(&self, item: &NSMenuItem) {
+            let Some(webkits) = item.representedObject().and_then(|o| o.downcast::<NSMenuItem>().ok()) else { return };
+            let Some(action) = webkits.action() else { return };
+            self.ivars().outside.set(true);
+            // SAFETY: WebKit's own item, sent as a click on it would be.
+            unsafe { NSApplication::sharedApplication(self.mtm()).sendAction_to_from(action, webkits.target().as_deref(), Some(&webkits)) };
+        }
+    }
+);
+
+impl PageView {
+    fn new(frame: NSRect, configuration: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Retained<PageView> {
+        let this = PageView::alloc(mtm).set_ivars(PageIvars { outside: Cell::new(false), undo: NSUndoManager::new(mtm) });
+        // SAFETY: WKWebView's designated initializer.
+        unsafe { msg_send![super(this), initWithFrame: frame, configuration: configuration] }
+    }
+
+    /// WebKit does not say which link was clicked, so the new item presses WebKit's own and catches the window it opens.
+    fn offer_default_browser(&self, menu: &NSMenu) {
+        let named = |item: &NSMenuItem| item.identifier().is_some_and(|id| id.to_string() == OPEN_LINK_IN_NEW_WINDOW);
+        let Some((index, webkits)) = (0..menu.numberOfItems()).filter_map(|n| Some((n, menu.itemAtIndex(n)?))).find(|(_, item)| named(item)) else { return };
+        webkits.setTitle(&NSString::from_str("Open Link in New Tab"));
+        let item = NSMenuItem::new(self.mtm());
+        item.setTitle(&NSString::from_str(crate::browser::OPEN_OUTSIDE));
+        // SAFETY: this view answers the action, and outlives its own menu.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(sel!(bentoOpenLinkOutside:)));
+            item.setRepresentedObject(Some(&webkits));
+        }
+        menu.insertItem_atIndex(&item, index + 1);
+    }
+}
+
+define_class!(
+    // SAFETY: NSView may be subclassed, and PageShell does not implement Drop.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "BentoPageShell"]
+    /// Holds the page. WebKit offers the responder chain each key the page did not use, and gives a ⌘ key to
+    /// the menus only if nothing there takes it. Rune's view takes everything, so the shell goes around it.
+    struct PageShell;
+
+    unsafe impl NSObjectProtocol for PageShell {}
+
+    impl PageShell {
+        #[unsafe(method(doCommandBySelector:))]
+        fn do_command(&self, command: Sel) {
+            match self.window() {
+                // SAFETY: a responder's own method, with the selector AppKit passed.
+                Some(window) if command == sel!(noop:) => unsafe { msg_send![&*window, doCommandBySelector: command] },
+                // SAFETY: the superclass's own method.
+                _ => unsafe { msg_send![super(self), doCommandBySelector: command] },
+            }
+        }
+    }
+);
+
+impl PageShell {
+    fn around(page: &PageView) -> Retained<PageShell> {
+        let this = PageShell::alloc(page.mtm()).set_ivars(());
+        // SAFETY: NSView's designated initializer.
+        let shell: Retained<PageShell> = unsafe { msg_send![super(this), initWithFrame: page.frame()] };
+        page.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        shell.addSubview(page);
+        shell
+    }
+}
+
+/// Opens an address a page named in the person's default browser.
+fn open_outside(url: &NSURL) {
+    let scheme = url.scheme().map(|s| s.to_string().to_lowercase());
+    if matches!(scheme.as_deref(), Some("http" | "https")) {
+        NSWorkspace::sharedWorkspace().openURL(url);
+    }
+}
 
 #[derive(Default)]
 struct Ivars {
@@ -103,11 +229,8 @@ define_class!(
     unsafe impl WKUIDelegate for Delegate {
         /// WebKit loads the page in the view returned, which keeps the two connected for sign in windows.
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn open_window(&self, _view: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
-            let web = WebView::with(configuration, self.mtm());
-            let view = web.0.view.clone();
-            self.ivars().opened.borrow_mut().push(web);
-            Some(view)
+        fn open_window(&self, view: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
+            self.new_window(view, configuration, action)
         }
 
         #[unsafe(method(webViewDidClose:))]
@@ -150,6 +273,19 @@ impl Delegate {
         unsafe { msg_send![super(this), init] }
     }
 
+    fn new_window(&self, view: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction) -> Option<Retained<WKWebView>> {
+        if view.downcast_ref::<PageView>().is_some_and(|page| page.ivars().outside.take()) {
+            if let Some(url) = unsafe { action.request() }.URL() {
+                open_outside(&url);
+            }
+            return None;
+        }
+        let web = WebView::with(configuration, self.mtm());
+        let view = web.0.view.clone();
+        self.ivars().opened.borrow_mut().push(web);
+        Some(view.into_super())
+    }
+
     fn found_file(&self, url: Option<Retained<NSURL>>) {
         self.ivars().file.replace(url.and_then(|u| u.absoluteString()).map(|u| u.to_string()));
     }
@@ -184,7 +320,8 @@ impl Delegate {
 /// A hold on a page. Work in progress keeps one, so its answer can say where the page is.
 #[derive(Clone)]
 struct Page {
-    view: Retained<WKWebView>,
+    view: Retained<PageView>,
+    shell: Retained<PageShell>,
     /// The view holds its delegate weakly.
     delegate: Retained<Delegate>,
 }
@@ -213,14 +350,14 @@ impl WebView {
         let delegate = Delegate::new(mtm);
         // SAFETY: the delegate outlives the view's use of it, in this struct.
         let view = unsafe {
-            let v = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
+            let v = PageView::new(frame, configuration, mtm);
             v.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             v.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             v.setAllowsBackForwardNavigationGestures(true);
             v.setAllowsMagnification(true);
             v
         };
-        WebView(Page { view, delegate })
+        WebView(Page { shell: PageShell::around(&view), view, delegate })
     }
 
     pub fn load(&self, url: &str) {
@@ -263,9 +400,9 @@ impl WebView {
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
         // SAFETY: the slot's container is a live NSView for as long as the slot is, which the caller holds.
         let container: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-        if unsafe { self.0.view.superview() }.is_none_or(|v| !std::ptr::eq(&*v, container)) {
-            self.0.view.setFrame(container.bounds());
-            container.addSubview(&self.0.view);
+        if unsafe { self.0.shell.superview() }.is_none_or(|v| !std::ptr::eq(&*v, container)) {
+            self.0.shell.setFrame(container.bounds());
+            container.addSubview(&self.0.shell);
         }
     }
 
@@ -351,7 +488,7 @@ impl Page {
 impl Drop for WebView {
     fn drop(&mut self) {
         unsafe { self.0.view.stopLoading() };
-        self.0.view.removeFromSuperview();
+        self.0.shell.removeFromSuperview();
     }
 }
 

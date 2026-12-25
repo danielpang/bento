@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { access, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { rm, mkdir, rename, access, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -44,6 +44,7 @@ let app: ReturnType<typeof createApp>;
 let server: ServerType;
 let serverUrl: string;
 let repoDir: string;
+let home: string;
 
 before(async () => {
   const admin = new pg.Client({ connectionString: baseUrl });
@@ -88,7 +89,12 @@ before(async () => {
     userId: await ensureLocalUser(db),
   };
   await registerJobs(ctx);
+  // The app reads the home folder as it is made; skills must not land in this machine's own.
+  home = await mkdtemp(path.join(tmpdir(), "bento-chat-home-"));
+  const realHome = process.env.HOME;
+  process.env.HOME = home;
   app = createApp(ctx);
+  process.env.HOME = realHome;
   serverUrl = await new Promise<string>((resolve) => {
     server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => resolve(`http://127.0.0.1:${info.port}`));
   });
@@ -156,7 +162,7 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   );
   assert.equal(settings.status, 200, await settings.clone().text());
 
-  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Please SPAWN_THREAD for the fake work" });
+  const started = await post(`/api/projects/${projectId}/chat/start`, { prompt: "Please SPAWN_THREAD for the fake work", browser: "bento" });
   assert.equal(started.status, 201, await started.clone().text());
   const first = (await started.json()) as { featureId: string; run: { id: string } };
   assert.equal(await runEnded(first.run.id), "succeeded");
@@ -183,6 +189,7 @@ test("a coordinator starts a thread with its command and hears how it ended", { 
   assert.equal(thread.coordinatorId, coordinator?.id);
   const firstSession = await sessionOf(ctx.db, first.featureId);
   assert.equal(thread.projectSessionId, firstSession?.id, "a thread belongs to the chat that started it");
+  assert.equal(thread.browser, "bento", "a thread gets the browser its chat was given");
   const [threadRun] = await ctx.db.select().from(agentRuns).where(eq(agentRuns.featureId, thread.id));
   assert.ok(threadRun);
   assert.equal(await runEnded(threadRun.id), "succeeded");
@@ -851,7 +858,7 @@ test("a plain session's run reaches only its own pull request command", { timeou
   for (const tool of ["list_threads", "read_memory", "start_thread", "tell_coordinator"]) {
     const answer = await call(token, tool);
     assert.equal(answer.status, 200);
-    assert.match(await answer.text(), /Unknown command\. The commands are open_pull_request and check_view\./, `${tool} is not a plain session's`);
+    assert.match(await answer.text(), /Unknown command\. The commands are open_pull_request, save_skill and check_view\./, `${tool} is not a plain session's`);
   }
   assert.equal((await call(token, "update_todos")).status, 404);
   assert.match(await (await call(token, "open_pull_request")).text(), /No pull request was opened/);
@@ -869,7 +876,7 @@ test("the chat is open without beta features", async () => {
 });
 
 test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {
-  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string; includeStageNotesInPr: boolean };
+  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string };
   const first = await read();
   assert.equal(first.pullRequestTemplate, first.defaultPullRequestTemplate);
   assert.match(first.pullRequestTemplate, /How can we test the changes\?/);
@@ -879,13 +886,7 @@ test("the pull request template is Bento's until someone writes their own, and e
   assert.equal(((await saved.json()) as { pullRequestTemplate: string }).pullRequestTemplate, "## Summary\n\n## Risk");
   assert.equal((await read()).pullRequestTemplate, "## Summary\n\n## Risk");
 
-  // The stage notes switch alone leaves the template alone.
-  await post("/api/github/settings", { includeStageNotesInPr: true }, "PATCH");
-  const both = await read();
-  assert.equal(both.includeStageNotesInPr, true);
-  assert.equal(both.pullRequestTemplate, "## Summary\n\n## Risk");
-
-  await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
+  await post("/api/github/settings", { pullRequestTemplate: null }, "PATCH");
   assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
 });
 
@@ -978,4 +979,64 @@ test("/agent-<name> starts a thread on that agent in a chat, and hands a session
   const nextRun = ((await next.json()) as { run: { id: string; agentProfileId: string } }).run;
   assert.equal(nextRun.agentProfileId, twin);
   await runEnded(nextRun.id);
+});
+
+test("a skill an agent suggests is written only when the person saves it, as they reviewed it", { timeout: 120_000 }, async () => {
+  const projectId = await project("Skills");
+  const suggest = async (prompt: string) => {
+    const session = await post(`/api/projects/${projectId}/sessions`, { cli: "fake", model: "fake-1", prompt });
+    assert.equal(session.status, 201, await session.clone().text());
+    const { featureId, run } = (await session.json()) as { featureId: string; run: { id: string } };
+    assert.equal(await runEnded(run.id), "succeeded");
+    return { featureId, runId: run.id, url: `/api/features/${featureId}/skill-proposals` };
+  };
+  const waiting = async (url: string) =>
+    (await (await app.request(url)).json()) as { id: string; name: string; description: string; instructions: string; replaces: boolean }[];
+  const file = path.join(home, ".agents/skills/release-notes/SKILL.md");
+
+  const first = await suggest("SUGGEST_SKILL from this work");
+  assert.match(await lastPrompt(first.featureId), /save_skill" -H/, "a session is told the command");
+  const [proposal, ...rest] = await waiting(first.url);
+  assert.ok(proposal);
+  assert.equal(rest.length, 0);
+  assert.equal(proposal.replaces, false);
+  await assert.rejects(access(file), "nothing is written before the person saves");
+  const said = await ctx.db.select({ payload: runEvents.payload }).from(runEvents).where(eq(runEvents.runId, first.runId));
+  assert.ok(said.some((e) => (e.payload as { text?: string }).text === "Suggested a skill: release-notes"));
+
+  const other = await suggest("plain work");
+  assert.equal((await post(`${other.url}/${proposal.id}/save`, proposal)).status, 404, "a suggestion belongs to its own conversation");
+  const saved = await post(`${first.url}/${proposal.id}/save`, { ...proposal, instructions: "Edited by the person." });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.match(await readFile(file, "utf8"), /Edited by the person\.\n$/);
+  assert.deepEqual(await waiting(first.url), []);
+  assert.equal((await post(`${first.url}/${proposal.id}/save`, proposal)).status, 404, "one suggestion saves once");
+
+  // The same name again replaces the skill, unless its file changed after the suggestion.
+  const second = await suggest("SUGGEST_SKILL again");
+  const [change] = await waiting(second.url);
+  assert.equal(change!.replaces, true);
+  await writeFile(file, "---\nname: release-notes\ndescription: mine\n---\nMine.\n");
+  const refused = await post(`${second.url}/${change!.id}/save`, change);
+  assert.equal(refused.status, 409);
+  assert.match(((await refused.json()) as { error: string }).error, /suggest it again/);
+  assert.match(await readFile(file, "utf8"), /Mine\./);
+  assert.equal((await waiting(second.url)).length, 1, "a refused save keeps the suggestion");
+  assert.equal((await post(`${second.url}/${change!.id}/dismiss`, {})).status, 200);
+  assert.deepEqual(await waiting(second.url), []);
+
+  // A skill only Claude Code has is replaced where it is.
+  const claudeFile = path.join(home, ".claude/skills/release-notes/SKILL.md");
+  await rm(path.dirname(claudeFile));
+  await rename(path.dirname(file), path.dirname(claudeFile));
+  const third = await suggest("SUGGEST_SKILL again");
+  const [inClaude] = await waiting(third.url);
+  assert.equal((await post(`${third.url}/${inClaude!.id}/save`, { ...inClaude, instructions: "For Claude." })).status, 200);
+  assert.match(await readFile(claudeFile, "utf8"), /For Claude\.\n$/);
+  await assert.rejects(access(file));
+
+  // Two different skills of that name: a suggestion cannot say which it replaces.
+  await mkdir(path.dirname(file));
+  await writeFile(file, "---\nname: release-notes\ndescription: mine\n---\nMine.\n");
+  assert.deepEqual(await waiting((await suggest("SUGGEST_SKILL again")).url), []);
 });

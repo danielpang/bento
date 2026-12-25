@@ -145,7 +145,7 @@ import {
   sweepExpiredGrants,
 } from "../mcp/grants.js";
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
-import { pullRequestTemplateFor, shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
+import { pullRequestTemplateFor, shouldShareAgentAuth } from "../settings.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
 import { registerSandboxOperationReconciliation } from "./sandbox-operations.js";
@@ -1403,7 +1403,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       publishNotes.push(wording.noConnection);
     }
     if (mustPublish && publisher) {
-      const includeStageNotes = await shouldIncludeStageNotes(ctx);
       const template = await pullRequestTemplateFor(ctx);
       const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
@@ -1412,7 +1411,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         branch,
         repositories: publishables,
         template,
-      }, { includeStageNotes });
+      });
       const [runRow] = await ctx.db
         .select({ startedBy: agentRuns.startedBy })
         .from(agentRuns)
@@ -1431,7 +1430,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           publisher,
           branch,
           repositories: publishables,
-          includeStageNotes,
           template,
         },
         runRow?.startedBy ?? "system",
@@ -1862,7 +1860,7 @@ async function buildRunCommand(
     !coordinator && input.projectTools === true && subject.kind === "pipeline" && isSessionCard(subject.feature)
       ? threadTools(workspacePullRequestFile(handle.workdir), workstreamThread)
       : null;
-  const toolsVersion = sessionTools ? (workstreamThread ? WORKSTREAM_THREAD_TOOLS_VERSION : 1) : 0;
+  const toolsVersion = sessionTools ? THREAD_TOOLS_VERSION : 0;
   // A carried session was just handed the stage prompt, which states the
   // publishing rule.
   const publishingReminder =
@@ -1917,8 +1915,8 @@ async function buildRunCommand(
   };
 }
 
-// Version 1 predates the Workstream checklist command.
-const WORKSTREAM_THREAD_TOOLS_VERSION = 2;
+// Raise it with each new command, so a session that predates one is told. 2 added the checklist, 3 save_skill.
+const THREAD_TOOLS_VERSION = 3;
 
 async function sessionThreadToolsVersion(db: Db, run: { id: string; featureId: string | null; cliSessionId: string | null }): Promise<number> {
   if (!run.featureId || !run.cliSessionId) return 0;

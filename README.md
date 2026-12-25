@@ -93,4 +93,4 @@ Found a bug? Open an issue at [github.com/collective-sw/bento/issues](https://gi
 
 ## License
 
-[Elastic License 2.0](./LICENSE). Free to use, self-host, and modify. You may not provide it to others as a managed service.
+Bento is open source under the [MIT License](./LICENSE).

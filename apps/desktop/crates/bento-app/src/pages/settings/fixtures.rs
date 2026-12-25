@@ -53,6 +53,10 @@ pub(super) fn base(s: &mut State, section: Section) {
     p.local.health = Load::Ready(from!(json!({"ok": true, "mode": "local", "driver": "local-process"})));
 }
 
+pub fn skills(s: &mut State) {
+    base(s, Section::Skills);
+}
+
 pub fn agents(s: &mut State) {
     base(s, Section::Agents);
 }

@@ -319,8 +319,6 @@ export async function publishFeatureBranches(
   },
   options: {
     remoteUrl?: (owner: string, repo: string) => string;
-    /** Whether Bento's stage write-ups ride along. Off by default. */
-    includeStageNotes?: boolean;
     /** Push and open a draft even when the bundle base is not an ancestor of HEAD. */
     draft?: boolean;
     /** Only these repository names are published. */
@@ -401,7 +399,6 @@ export async function publishSwarmBranches(
   },
   options: {
     remoteUrl?: (owner: string, repo: string) => string;
-    includeStageNotes?: boolean;
   } = {},
 ): Promise<PublishOutcome> {
   return publishBranches(publisher, {
@@ -618,7 +615,6 @@ async function publishBranches(
       pr: { prNumber: number; url: string; headSha: string },
     ) => Promise<void>;
     remoteUrl?: (owner: string, repo: string) => string;
-    includeStageNotes?: boolean;
     draft?: boolean;
     /** Opens the pull request as a draft without the draft push's other allowances. */
     openAsDraft?: boolean;
@@ -682,7 +678,7 @@ async function publishBranches(
         ?? `https://github.com/${parsed.owner}/${parsed.repo}.git`;
       const expectedRemoteHead = await plan.lease(remoteRepo);
       const pushedHead = await pushBundle(bundle, remote, repo.defaultBranch, plan.branch, token, {
-        includeStageNotes: plan.includeStageNotes === true,
+        includeStageNotes: false,
         label: `${parsed.owner}/${parsed.repo}`,
         expectedRemoteHead,
         skipAncestryCheck: plan.draft === true,
@@ -1051,7 +1047,7 @@ async function withoutStageNotes(
       "-p",
       headSha,
       "-m",
-      `Remove Bento stage notes from the pull request\n\nThe write-ups under ${STAGE_ARTIFACT_DIR}/ stay on the branch, where each stage reads the last one's output. Turn this off under Settings, GitHub to include them here as well.`,
+      `Remove Bento stage notes from the pull request\n\nThe write-ups under ${STAGE_ARTIFACT_DIR}/ stay on the branch, where each stage reads the last one's output.`,
     ],
     { env: stripEnv },
   );

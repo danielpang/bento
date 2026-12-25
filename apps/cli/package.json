@@ -2,7 +2,7 @@
   "name": "@bento/cli",
   "version": "0.0.1",
   "private": true,
-  "license": "Elastic-2.0",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
