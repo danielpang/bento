@@ -48,6 +48,9 @@ export function claudeCodeLiveProtocol(): LiveProtocol {
       return [reply(ask.id, { behavior: "deny", message: reason })];
     },
 
+    // Taken mid turn as well (seen on 2.1.358).
+    setEnv: (variables) => [line({ type: "update_environment_variables", variables })],
+
     read(raw) {
       const trimmed = raw.trim();
       /** Matched by content, not prefix: a result line puts `type` near its end. */

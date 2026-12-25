@@ -115,6 +115,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       userId,
       draining: false,
     };
+    // A sandbox that cannot start here fails the boot, not every run after it.
+    await (ctx.drivers.default as { prepare?: () => Promise<void> }).prepare?.();
     ctx.diskSpace = createDiskSpaceMonitor({
       hostPath: env.BENTO_DATA_DIR,
       thresholdBytes: env.BENTO_LOW_DISK_WARNING_GB * 1024 ** 3,

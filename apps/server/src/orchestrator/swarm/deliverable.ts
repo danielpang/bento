@@ -411,7 +411,7 @@ async function commitDocument(worktreePath: string, relative: string, title: str
   };
   const git = (args: string[]) => exec("git", ["-C", worktreePath, ...args], { env, maxBuffer: 32 * 1024 * 1024 });
   await git(["add", "--", relative]);
-  const { stdout } = await git(["status", "--porcelain", "--", relative]);
+  const { stdout } = await git(["status", "--porcelain", "--ignore-submodules=dirty", "--", relative]);
   if (!stdout.trim()) return false;
   await git(["commit", "--quiet", "-m", `Assemble ${title}`, "--", relative]);
   return true;

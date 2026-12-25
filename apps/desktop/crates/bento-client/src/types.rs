@@ -52,6 +52,10 @@ pub struct Health {
     /// The default sandbox driver: "docker", "local-process", "sprite", ...
     #[serde(default)]
     pub driver: Option<String>,
+    /// The sandbox setting the server was started with, which tells a
+    /// sandboxed process from a plain one. Absent on older servers.
+    #[serde(default)]
+    pub sandbox: Option<String>,
     #[serde(default)]
     pub build: Option<String>,
 }

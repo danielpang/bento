@@ -126,11 +126,13 @@ import { confirmSwarmMessagesDelivered, requeueUndeliveredNodeMessages, takeNode
 import { exportSwarmBranch, swarmBranchName } from "./swarm/sandbox.js";
 import { applyRunCharge, chargeForRun } from "./swarm/ledger.js";
 import { accountForRun, personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
-import { proxyPersonalAccount } from "../agent-accounts/run.js";
+import { personalSessionEnv, proxyPersonalAccount } from "../agent-accounts/run.js";
 import { resolveAgentEnv } from "./agent-env.js";
 import { runSlots, viewsEnabled } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
 import { agentAuthEnv, agentAuthMounts, gitIdentityEnv } from "./agent-auth.js";
+import { cannotRenewClaudeLogin, claudeLogins } from "./claude-login.js";
+import { COMMIT_SIGN_AUTH_ENV, COMMIT_SIGN_URL_ENV, personSigningKey } from "./commit-signing.js";
 import { prepareRunMcp, resolveGatewayBase, runGrantTtlMs } from "./mcp-run.js";
 import { probeModelProxy, proxyModelCredentials } from "./model-proxy-env.js";
 import { BENTO_SERVER_ID } from "../mcp/bento-tools.js";
@@ -318,6 +320,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
   }
   const agentEnv = customProvider || personalAccount ? {} : resolvedEnv;
   const sharesLogin = !onOllama && !customProvider && !personalAccount && !hasPersonalKeys(run.personalCredentialIds);
+  const keepsLoginFresh =
+    sharesLogin && missing.length > 0 && profile.cli === "claude-code" && cannotRenewClaudeLogin(driver) && (await shouldShareAgentAuth(ctx));
+  if (keepsLoginFresh) await claudeLogins.fresh(ctx.env.BENTO_DATA_DIR);
   const authEnv = sharesLogin ? await agentAuthEnv(ctx, adapter) : {};
   /**
    * With an env token the config mounts are dropped: they are read-only, and
@@ -583,7 +588,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       toolsBase = null;
     }
   }
-  if (toolsBase && !grantToken) {
+  // The sandbox keeps the agent from the person's signing key, so this server signs.
+  const signBase = driver.isolation === "sandbox-runtime" && (await personSigningKey()) ? resolveGatewayBase(ctx, driver) : null;
+  if ((toolsBase || signBase) && !grantToken) {
     try {
       grantToken = await mintRunGrant(ctx, {
         runId,
@@ -600,6 +607,9 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     (coordinatorRun || threadRun) && toolsBase && grantToken
       ? { [PROJECT_TOOLS_URL_ENV]: `${toolsBase}/api/project-tools`, [PROJECT_TOOLS_AUTH_ENV]: `Bearer ${grantToken}` }
       : {};
+
+  const commitSigningEnv: Record<string, string> =
+    signBase && grantToken ? { [COMMIT_SIGN_URL_ENV]: `${signBase}/api/commit-signatures`, [COMMIT_SIGN_AUTH_ENV]: `Bearer ${grantToken}` } : {};
 
   // MCP servers are attached before the command is built, so the gateway
   // flags join the argv. Never fails the run.
@@ -739,6 +749,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     ...withToolConfig(customProvider?.env ?? {}, toolEnv),
     ...mcpEnv,
     ...projectToolsEnv,
+    ...commitSigningEnv,
     ...(browsing.browser?.via === "bento" && grantToken ? { [BENTO_BROWSER_TOKEN_ENV]: grantToken } : {}),
   };
 
@@ -776,6 +787,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       runId,
       sessionId: run.cliSessionId,
       cwd: workdir,
+      ...(personalAccount ? { env: personalSessionEnv(profile.cli, personalAccount.provider) } : {}),
     });
   }
 
@@ -925,6 +937,12 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     return;
   }
   emitBoard("running");
+  const stopFollowingLogin =
+    keepsLoginFresh && wire?.setEnv && liveChannel
+      ? claudeLogins.follow(ctx.env.BENTO_DATA_DIR, authEnv.CLAUDE_CODE_OAUTH_TOKEN, (token) => {
+          for (const line of wire.setEnv!({ CLAUDE_CODE_OAUTH_TOKEN: token })) liveChannel.write(line);
+        })
+      : null;
   try {
     result = await runAgent({
       adapter,
@@ -992,6 +1010,8 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
     emitBoard("failed");
     await subject.settle(ctx);
     return;
+  } finally {
+    stopFollowingLogin?.();
   }
   ctx.running.delete(runId);
   ctx.liveInputs.delete(runId);
@@ -3644,6 +3664,7 @@ async function resumeInterruptedRun(
         return null;
       })
     : null;
+  const reattachedProvider = run.personalAccountId ? personalProvider(profile.cli, profile.model) : null;
   if (recovery && run.cliSessionId && driver.provider !== "docker") {
     await recoverMissedMessages(ctx, {
       driver,
@@ -3653,6 +3674,7 @@ async function resumeInterruptedRun(
       runId: run.id,
       sessionId: run.cliSessionId,
       cwd: workdir,
+      ...(reattachedProvider ? { env: personalSessionEnv(profile.cli, reattachedProvider) } : {}),
       ...(persisted ? { seen: persisted } : {}),
     });
   }

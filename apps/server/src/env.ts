@@ -15,8 +15,16 @@ const envSchema = z.object({
    */
   BENTO_DIRECT_DATABASE_URL: z.string().optional(),
   BENTO_DATA_DIR: z.string().default(path.join(os.homedir(), ".bento")),
-  /** docker is isolated containers; local-process runs agents on the host with no isolation. */
-  BENTO_SANDBOX_DRIVER: z.enum(["docker", "local-process"]).default("docker"),
+  /**
+   * docker is isolated containers; local-process runs agents on the host with
+   * no isolation; sandbox-runtime runs them on the host inside the operating
+   * system's sandbox.
+   */
+  BENTO_SANDBOX_DRIVER: z.enum(["docker", "local-process", "sandbox-runtime"]).default("docker"),
+  /** sandbox-runtime only: comma separated hosts agents may reach. Unset leaves the network open. */
+  BENTO_SANDBOX_ALLOWED_DOMAINS: z.string().optional(),
+  /** sandbox-runtime only: extra folders agents may write, separated like PATH. */
+  BENTO_SANDBOX_WRITE_PATHS: z.string().optional(),
   /** Warns below this much free sandbox disk, in GB. 0 turns it off. */
   BENTO_LOW_DISK_WARNING_GB: z.coerce.number().min(0).default(10),
   BENTO_SANDBOX_IMAGE: z.string().default("bento-sandbox:dev"),

@@ -69,6 +69,13 @@ export async function runRunner(options: CliOptions): Promise<void> {
     onStatus: (message) => emit("status", message),
   });
 
+  try {
+    await runner.prepare();
+  } catch (err) {
+    emit("error", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+
   emit("connected", options.server);
   emit("sandbox", options.sandbox);
 

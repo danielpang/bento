@@ -27,6 +27,8 @@ export interface RecoverArgs {
   sessionId: string;
   /** Where the agent runs, for CLIs that key storage on the directory. */
   cwd: string;
+  /** What the run set to say where its tool keeps sessions. */
+  env?: Record<string, string>;
   /**
    * The ids the transcript already holds, extended in place with every
    * recovered message so a live filter on the same set drops them.
@@ -56,6 +58,7 @@ async function recover(ctx: AppContext, args: RecoverArgs): Promise<void> {
   const read = await collectExec(
     args.driver.exec(args.handle, recovery.readLogCommand(args.sessionId, args.cwd), {
       cwd: args.cwd,
+      ...(args.env ? { env: args.env } : {}),
       timeoutMs: READ_TIMEOUT_MS,
     }),
   );

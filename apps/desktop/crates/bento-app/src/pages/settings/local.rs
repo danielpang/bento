@@ -18,18 +18,52 @@ const BETA: &str = "BENTO_BETA_FEATURES";
 const PROXY: &str = "BENTO_MODEL_PROXY";
 
 const DOCKER_LABEL: &str = "Docker sandbox";
+const SANDBOXED_LABEL: &str = "Sandboxed process";
 const LOCAL_LABEL: &str = "Local process";
+
+/// Where an agent runs, least isolated first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sandbox {
+    Local,
+    /// A process on this computer inside the operating system's sandbox.
+    Sandboxed,
+    Docker,
+}
+
+impl Sandbox {
+    const ALL: [Sandbox; 3] = [Sandbox::Sandboxed, Sandbox::Docker, Sandbox::Local];
+
+    fn value(self) -> &'static str {
+        match self {
+            Sandbox::Local => "local-process",
+            Sandbox::Sandboxed => "sandbox-runtime",
+            Sandbox::Docker => "docker",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Sandbox::Local => LOCAL_LABEL,
+            Sandbox::Sandboxed => SANDBOXED_LABEL,
+            Sandbox::Docker => DOCKER_LABEL,
+        }
+    }
+
+    fn from_value(v: &str) -> Option<Sandbox> {
+        Self::ALL.into_iter().find(|s| s.value() == v)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
-    pub docker: bool,
+    pub sandbox: Sandbox,
     pub beta: bool,
     pub model_proxy: bool,
 }
 
 impl Options {
     /// The sidecar's own defaults: a local process, beta off, the model proxy on.
-    pub const DEFAULT: Options = Options { docker: false, beta: false, model_proxy: true };
+    pub const DEFAULT: Options = Options { sandbox: Sandbox::Local, beta: false, model_proxy: true };
 
     /// Saved values first, then this process's environment, then the defaults.
     pub fn resolve(saved: &[(String, String)], env: impl Fn(&str) -> Option<String>) -> Options {
@@ -40,7 +74,7 @@ impl Options {
             _ => default,
         };
         Options {
-            docker: get(SANDBOX).as_deref().map_or(Self::DEFAULT.docker, |v| v == "docker"),
+            sandbox: get(SANDBOX).as_deref().and_then(Sandbox::from_value).unwrap_or(Self::DEFAULT.sandbox),
             beta: flag(BETA, Self::DEFAULT.beta),
             model_proxy: flag(PROXY, Self::DEFAULT.model_proxy),
         }
@@ -48,7 +82,7 @@ impl Options {
 
     pub fn env(self) -> Vec<(String, String)> {
         vec![
-            (SANDBOX.into(), if self.docker { "docker" } else { "local-process" }.into()),
+            (SANDBOX.into(), self.sandbox.value().into()),
             (BETA.into(), self.beta.to_string()),
             (PROXY.into(), self.model_proxy.to_string()),
         ]
@@ -167,8 +201,9 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         return out.child(panel("local-attached", t).child(note(format!("This app is connected to {url}, which was started elsewhere, so these settings do not apply to it."), t)));
     }
 
-    let sandbox = Select::new("local-sandbox", &[DOCKER_LABEL, LOCAL_LABEL])
-        .current(Some(if d.docker { DOCKER_LABEL } else { LOCAL_LABEL }))
+    let docker = d.sandbox == Sandbox::Docker;
+    let sandbox = Select::new("local-sandbox", &Sandbox::ALL.map(Sandbox::label))
+        .current(Some(d.sandbox.label()))
         .label("Agent sandbox type")
         .appearance(rune_kit::SelectAppearance::Field)
         .fill()
@@ -177,19 +212,24 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_close(|s: &mut State| s.settings.open_select = None)
         .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
             s.settings.open_select = None;
-            draft(s).docker = v == DOCKER_LABEL;
+            if let Some(choice) = Sandbox::ALL.into_iter().find(|c| c.label() == v) {
+                draft(s).sandbox = choice;
+            }
         })
         .build(k, layer);
-    let sandbox_note = if d.docker {
-        note("Docker isolates each agent in a container.", t)
-    } else {
-        label(
-            "A local process runs the agent directly on your Mac with your permissions and no isolation. Use only for trusted development work.",
+    let sandbox_note = match d.sandbox {
+        Sandbox::Docker => note("Docker isolates each agent in a container.", t),
+        Sandbox::Sandboxed => note(
+            "The agent runs on this computer with your own tools and sign ins, inside the system sandbox. It can change only its own checkout, and it cannot read your SSH keys or cloud credentials.",
+            t,
+        ),
+        Sandbox::Local => label(
+            "A local process runs the agent directly on this computer with your permissions and no isolation. Use only for trusted development work.",
             12.0,
             400.0,
             t.gated,
         )
-        .wrap()
+        .wrap(),
     };
     let beta = switch_row(
         "local-beta",
@@ -206,14 +246,14 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         "Model proxy",
         "Agents call models through Bento, which adds your API key, so the key never enters the sandbox. Turn off if a model provider setup stops working.",
         // A local process is never proxied, so the switch reads off there whatever was saved.
-        d.model_proxy && d.docker,
-        !d.docker,
+        d.model_proxy && docker,
+        !docker,
         |s| draft(s).model_proxy ^= true,
         t,
         k,
     ));
-    if !d.docker {
-        proxy = proxy.child(note("Only available with the Docker sandbox: a local process has no sandbox to keep keys out of.", t));
+    if !docker {
+        proxy = proxy.child(note("Only available with the Docker sandbox: an agent on this computer uses the keys and sign ins already here.", t));
     }
 
     let busy = l.checking || s.settings.busy;
@@ -252,10 +292,8 @@ pub fn view(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     );
 
     let in_use = match &l.health {
-        Load::Ready(h) => match h.driver.as_deref() {
-            Some("docker") => DOCKER_LABEL.to_owned(),
-            Some("local-process") => LOCAL_LABEL.to_owned(),
-            Some(other) => other.to_owned(),
+        Load::Ready(h) => match h.sandbox.as_deref().or(h.driver.as_deref()) {
+            Some(v) => Sandbox::from_value(v).map_or_else(|| v.to_owned(), |s| s.label().to_owned()),
             None => String::new(),
         },
         Load::Loading => "Loading.".to_owned(),
@@ -300,16 +338,16 @@ mod tests {
         let none = |_: &str| None;
         assert_eq!(Options::resolve(&[], none), Options::DEFAULT);
         let env = |k: &str| (k == SANDBOX).then(|| "docker".to_owned());
-        assert!(Options::resolve(&[], env).docker);
+        assert_eq!(Options::resolve(&[], env).sandbox, Sandbox::Docker);
         let saved = parse("BENTO_SANDBOX_DRIVER=local-process\nBENTO_BETA_FEATURES=true\nOTHER=x\n");
         assert_eq!(saved.len(), 2);
         let o = Options::resolve(&saved, env);
-        assert_eq!(o, Options { docker: false, beta: true, model_proxy: true });
+        assert_eq!(o, Options { sandbox: Sandbox::Local, beta: true, model_proxy: true });
     }
 
     #[test]
     fn options_round_trip_through_the_file_format() {
-        let o = Options { docker: true, beta: true, model_proxy: false };
+        let o = Options { sandbox: Sandbox::Sandboxed, beta: true, model_proxy: false };
         let text: String = o.env().into_iter().map(|(k, v)| format!("{k}={v}\n")).collect();
         assert_eq!(Options::resolve(&parse(&text), |_| None), o);
     }

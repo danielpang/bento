@@ -117,6 +117,8 @@ State and worktrees live in `~/.bento`. Use `--data-dir <path>` to change this, 
 
 Agents in Docker sandboxes reach their model through Bento's model proxy, so the container contains a proxy token rather than your provider key. To give sandboxes the raw keys instead, start Bento with `BENTO_MODEL_PROXY=false` in its environment. On Linux, Docker sandboxes usually cannot reach a server on `127.0.0.1`, and those runs keep the raw keys with a note in the transcript. See [security.md](./security.md#model-keys-stay-encrypted-in-bento).
 
+Without Docker, `--sandbox sandbox-runtime` (on `bento serve` and `bento runner`) runs each agent on the machine itself inside the operating system's sandbox: Seatbelt on macOS, bubblewrap on Linux, which needs the `bubblewrap` and `socat` packages. An agent can write only its worktree and its own tool folders, and cannot read your SSH keys or cloud credentials. It runs as your own CLI with your own logins, so there is no model proxy, as with `--sandbox local-process`.
+
 To let agents use the Claude, Codex, Cursor, opencode, pi or Muse Code login already on this machine instead of an API key, add `--share-agent-auth`. Share credentials only with trusted repositories; agents can read them.
 
 ## Run agents for another server

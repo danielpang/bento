@@ -31,6 +31,7 @@ test("a bundled build finds the Postgres binaries beside it", () => {
 
 test("refuses settings it cannot honor rather than guessing", () => {
   assert.throws(() => readConfig({ BENTO_SANDBOX_DRIVER: "sprite" }, "/x"), /local-process/);
+  assert.equal(readConfig({ BENTO_SANDBOX_DRIVER: "sandbox-runtime" }, "/x").sandbox, "sandbox-runtime");
   assert.throws(() => readConfig({ BENTO_SIDECAR_PORT: "http" }, "/x"), /port number/);
   assert.throws(() => readConfig({ BENTO_BETA_FEATURES: "yes" }, "/x"), /"true" or "false"/);
 });
