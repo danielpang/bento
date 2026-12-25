@@ -87,7 +87,7 @@ fn file_body(file: &FileRead, height: f32, t: &Tokens, k: &Kit) -> El {
 }
 
 fn view_body(view: &LargeView, s: &State, t: &Tokens, k: &Kit) -> El {
-    let drawn = crate::view::large(&view.src, view.at, view.feature.as_deref(), s, t, k).unwrap_or_else(|| said("There is nothing in this view.", t));
+    let drawn = crate::view::large(view, s, t, k).unwrap_or_else(|| said("There is nothing in this view.", t));
     col().key("reader-view").w_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().padding(20.0).child(drawn))
 }
 
