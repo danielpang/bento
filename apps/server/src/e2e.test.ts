@@ -47,7 +47,7 @@ import { singleDriver } from "./orchestrator/sandbox-driver.js";
 import { SANDBOX_PROVISIONED_EVENT, SANDBOX_PROVISION_FAILED_EVENT, SANDBOX_READY_EVENT } from "./orchestrator/sandbox-metrics.js";
 import { recordingAnalytics } from "./test-analytics.js";
 import { EventBus } from "./events.js";
-import { loadEnv } from "./env.js";
+import { loadEnv, runSlots } from "./env.js";
 import {
   deliverQueuedMessage,
   markCancelled,
@@ -2867,6 +2867,38 @@ test("a session holds its agent open between messages, whatever the first stage'
   } finally {
     ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
   }
+});
+
+/** A held agent can sit for half an hour, which read as a queued run being stuck. */
+test("agents that only wait for a message leave their slots to a queued run", { timeout: 120_000 }, async () => {
+  const previousIdle = ctx.env.BENTO_LIVE_IDLE_SEC;
+  ctx.env.BENTO_LIVE_IDLE_SEC = 60;
+  const held: { featureId: string; run: { id: string } }[] = [];
+  try {
+    const { project } = await setupProject("Held slots");
+    const start = async (n: number) => {
+      const started = await app.request(`/api/projects/${project.id}/sessions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cli: "fake", model: `fake-slot-${n}`, prompt: "LIVE hello" }),
+      });
+      assert.equal(started.status, 201, await started.clone().text());
+      held.push((await started.json()) as (typeof held)[number]);
+    };
+    for (let n = 0; n < runSlots(ctx.env); n++) await start(n);
+    for (const { run } of held) await waitForTurn(run.id);
+
+    await start(held.length);
+    // Under the workers' thirty second poll, so a freed slot has to look again at once.
+    await waitForTurn(held.at(-1)!.run.id, 20_000);
+    for (const { run } of held) {
+      assert.equal((await json<{ status: string }>(await app.request(`/api/runs/${run.id}`))).status, "running", "nobody was let go to make room");
+    }
+  } finally {
+    ctx.env.BENTO_LIVE_IDLE_SEC = previousIdle;
+    for (const { run } of held) ctx.bus.emitRunControl({ runId: run.id, action: "release" });
+  }
+  for (const { run } of held) assert.equal(await waitForRun(run.id), "succeeded");
 });
 
 async function waitForTurn(runId: string, timeoutMs = 30_000): Promise<void> {
