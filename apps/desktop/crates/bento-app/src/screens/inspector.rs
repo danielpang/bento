@@ -12,9 +12,10 @@ use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::message::{self, Days};
+use crate::screens::thread_report;
 use crate::screens::parts::{metal_of, pill, status_color, tool_summary};
 use crate::state::{Block, State};
-use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
+use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head};
 
 pub fn inspector(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
     pane(s, t, k, Some(layer), Surface::Board)
@@ -132,10 +133,10 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     match e {
         Entry::User(text, said) => {
             let key = format!("user-{n}");
-            let report = text.strip_prefix(THREAD_REPORT);
-            let words = report.unwrap_or_else(|| crate::media::split_attached(text).0);
-            let drawn = report.map_or_else(|| user(text, &key, t, k), |report| thread_report(report, &key, s, t, k));
-            message::with_actions(drawn, true, words, *said, &key, None, s, t, k)
+            let report = thread_report::for_a_person(text);
+            let words = report.clone().unwrap_or_else(|| crate::media::split_attached(text).0.to_owned());
+            let drawn = report.map_or_else(|| user(text, &key, t, k), |report| report_card(&report, &key, s, t, k));
+            message::with_actions(drawn, true, &words, *said, &key, None, s, t, k)
         }
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
@@ -151,24 +152,15 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     }
 }
 
-/// How the server opens what a project's threads report to its coordinator (`tellCoordinator`).
-/// Whether a user line is Bento's report of a workstream's threads, which no person wrote.
-pub(crate) fn is_thread_report(text: &str) -> bool {
-    text.starts_with(THREAD_REPORT)
-}
-
-const THREAD_REPORT: &str = "Report from Bento about your threads. No person wrote this.";
-
 pub(crate) mod scenes {
     pub fn report(words: &str) -> String {
-        format!("{}\n\n{words}", super::THREAD_REPORT)
+        crate::screens::thread_report::opened(words)
     }
 }
 
 /// Bento's report of a workstream's threads. No person wrote it, so it is not drawn as one of
 /// their messages. A thread's words may hold a view, which is drawn and not answered from here.
-fn thread_report(report: &str, key: &str, s: &State, t: &Tokens, k: &Kit) -> El {
-    let report = report.trim();
+fn report_card(report: &str, key: &str, s: &State, t: &Tokens, k: &Kit) -> El {
     col()
         .key(key)
         .w_full()

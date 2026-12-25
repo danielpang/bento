@@ -640,6 +640,15 @@ test("a thread opens its own pull request, and the project lists what its thread
     assert.equal(kept[0]!.kind, "description");
     assert.equal(kept[0]!.body, "## What changes does this PR add?\nA search box.");
     assert.equal(kept[0]!.appliedAt, null);
+    assert.equal(kept[0]!.title, null, "without a title the pull request takes the thread's");
+    await fetch(`${serverUrl}/api/project-tools/open_pull_request`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ title: "Add search\nto the header" }),
+    });
+    const [titled] = await ctx.db.select().from(pullRequestUpdates).where(eq(pullRequestUpdates.featureId, thread.feature.id));
+    assert.equal(titled!.title, "Add search to the header");
+    assert.match(titled!.body, /A search box/, "a title alone keeps the description");
     // The same text read back from the workspace as the run ends is not kept twice.
     const workdir = await mkdtemp(path.join(tmpdir(), "bento-pr-file-"));
     await writeFile(path.join(workdir, "pull-request.md"), "## What changes does this PR add?\nA search box.\n");
@@ -876,7 +885,7 @@ test("the chat is open without beta features", async () => {
 });
 
 test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {
-  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string; includeStageNotesInPr: boolean };
+  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string };
   const first = await read();
   assert.equal(first.pullRequestTemplate, first.defaultPullRequestTemplate);
   assert.match(first.pullRequestTemplate, /How can we test the changes\?/);
@@ -886,13 +895,7 @@ test("the pull request template is Bento's until someone writes their own, and e
   assert.equal(((await saved.json()) as { pullRequestTemplate: string }).pullRequestTemplate, "## Summary\n\n## Risk");
   assert.equal((await read()).pullRequestTemplate, "## Summary\n\n## Risk");
 
-  // The stage notes switch alone leaves the template alone.
-  await post("/api/github/settings", { includeStageNotesInPr: true }, "PATCH");
-  const both = await read();
-  assert.equal(both.includeStageNotesInPr, true);
-  assert.equal(both.pullRequestTemplate, "## Summary\n\n## Risk");
-
-  await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
+  await post("/api/github/settings", { pullRequestTemplate: null }, "PATCH");
   assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
 });
 

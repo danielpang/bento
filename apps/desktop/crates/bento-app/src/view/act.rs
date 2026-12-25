@@ -78,7 +78,7 @@ impl Home {
             match e {
                 Entry::Media(_) | Entry::ThreadTodos(_) => continue,
                 Entry::Agent(..) => turn.latest = false,
-                Entry::User(said, _) if turn.latest && !crate::screens::inspector::is_thread_report(said) => {
+                Entry::User(said, _) if turn.latest && !crate::screens::thread_report::is(said) => {
                     turn.answered = Some(said.clone());
                     turn.quiet = false;
                     return turn;
