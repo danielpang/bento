@@ -308,7 +308,7 @@ pub const SCENES: &[Scene] = &[
     ("sessions/view-large", |s| {
         use crate::view::fixtures::{DATA_ANSWER, DATA_QUESTION, block};
         session_answer(s, DATA_QUESTION, DATA_ANSWER);
-        let view = crate::reader::LargeView { src: block(DATA_ANSWER).into(), at: crate::view::place(DATA_ANSWER, 0, block(DATA_ANSWER), &[]), feature: None };
+        let view = crate::reader::LargeView { src: block(DATA_ANSWER).into(), at: crate::view::place(DATA_ANSWER, 0, block(DATA_ANSWER), &[]), feature: None, answered: None };
         crate::reader::open_view(s, view);
     }),
     ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
