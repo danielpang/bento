@@ -126,7 +126,7 @@ import { confirmSwarmMessagesDelivered, requeueUndeliveredNodeMessages, takeNode
 import { exportSwarmBranch, swarmBranchName } from "./swarm/sandbox.js";
 import { applyRunCharge, chargeForRun } from "./swarm/ledger.js";
 import { accountForRun, personalEndpointRedirected, personalProvider } from "../agent-accounts/store.js";
-import { proxyPersonalAccount } from "../agent-accounts/run.js";
+import { personalSessionEnv, proxyPersonalAccount } from "../agent-accounts/run.js";
 import { resolveAgentEnv } from "./agent-env.js";
 import { runSlots, viewsEnabled } from "../env.js";
 import { customProviderRunEnv } from "./custom-provider.js";
@@ -787,6 +787,7 @@ export async function executeRun(ctx: AppContext, runId: string): Promise<void> 
       runId,
       sessionId: run.cliSessionId,
       cwd: workdir,
+      ...(personalAccount ? { env: personalSessionEnv(profile.cli, personalAccount.provider) } : {}),
     });
   }
 
@@ -3621,6 +3622,7 @@ async function resumeInterruptedRun(
         return null;
       })
     : null;
+  const reattachedProvider = run.personalAccountId ? personalProvider(profile.cli, profile.model) : null;
   if (recovery && run.cliSessionId && driver.provider !== "docker") {
     await recoverMissedMessages(ctx, {
       driver,
@@ -3630,6 +3632,7 @@ async function resumeInterruptedRun(
       runId: run.id,
       sessionId: run.cliSessionId,
       cwd: workdir,
+      ...(reattachedProvider ? { env: personalSessionEnv(profile.cli, reattachedProvider) } : {}),
       ...(persisted ? { seen: persisted } : {}),
     });
   }
