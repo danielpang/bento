@@ -141,17 +141,18 @@ fn with_views(md: Markdown, text: &str, around: impl FnOnce() -> Around, draft: 
         let at = block_place(message, cx.index, src);
         let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming, live: None };
         let drawn = draw::view(view, src, at, &ctx)?;
-        Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(src, at, around.feature.clone(), &t, &k)) })
+        Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(crate::reader::LargeView { src: src.to_owned(), at, feature: around.feature.clone(), answered: around.turn.answered.clone() }, &t, &k)) })
     })
 }
 
-/// The view block `src`, whose place is `at`, at whatever width it is given, reading files
-/// from the card `feature`.
-pub fn large(src: &str, at: u64, feature: Option<&str>, s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+/// A view block at whatever width it is given. It shows what was picked and takes no answer.
+pub fn large(large: &crate::reader::LargeView, s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+    let src = large.src.as_str();
     let view = read(src, false);
     let view = view.as_ref().as_ref().ok()?;
-    let around = Around::apart(std::iter::once(src), feature.map(str::to_owned), s);
-    draw::view(view, src, at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false, live: None })
+    let mut around = Around::apart(std::iter::once(src), large.feature.clone(), s);
+    around.turn.answered = large.answered.clone();
+    draw::view(view, src, large.at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false, live: None })
 }
 
 const FENCE: &str = "view";
