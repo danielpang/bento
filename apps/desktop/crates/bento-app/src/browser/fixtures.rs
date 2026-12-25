@@ -35,6 +35,10 @@ pub const SCENES: &[Scene] = &[
         beside(s, "sessions");
         with_tabs(s);
     }),
+    ("browser/workstream", |s| {
+        beside(s, "project/started-one");
+        with_tabs(s);
+    }),
     ("browser/blank", |s| {
         beside(s, "project");
         s.browser.set_open(true);

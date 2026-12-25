@@ -30,10 +30,10 @@ fn compose_mut(s: &mut State) -> &mut Compose {
 }
 
 const SESSION_AGENTS: crate::agent_command::Field =
-    crate::agent_command::Field { edit: |s| &mut open_mut(s).composer, menu: |s| &mut open_mut(s).agents };
+    crate::agent_command::Field { shown: |s| super::showing(s).open.is_some(), edit: |s| &mut open_mut(s).composer, menu: |s| &mut open_mut(s).agents };
 
 const COMPOSE_AGENTS: crate::agent_command::Field =
-    crate::agent_command::Field { edit: |s| &mut compose_mut(s).prompt, menu: |s| &mut compose_mut(s).agents };
+    crate::agent_command::Field { shown: |s| super::showing(s).compose.is_some(), edit: |s| &mut compose_mut(s).prompt, menu: |s| &mut compose_mut(s).agents };
 
 fn centered(key: &str, body: El) -> El {
     col().key(key).w_full().h_full().center().gap(10.0).padding(24.0).child(body)
@@ -452,6 +452,9 @@ pub(crate) fn session_with(s: &State, o: &Open, agent_picker: Option<El>, title:
         }
         if let Some(q) = crate::screens::card::session_questions(&o.questions, &agent, t, k) {
             pane = pane.child(col().key("session-questions").w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
+        }
+        if let Some(q) = crate::skills::suggestions(o, &agent, t, k) {
+            pane = pane.child(col().w_full().items_center().child(col().w_full().max_w(READING_W).px(24.0).pt(10.0).child(q)));
         }
         pane = pane.child(composer_bar(s, o, agent_picker, t, k, layer));
     }
