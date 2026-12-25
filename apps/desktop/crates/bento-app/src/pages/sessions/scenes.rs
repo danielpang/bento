@@ -283,6 +283,8 @@ pub const SCENES: &[Scene] = &[
         views.set_open(place(ANSWER, 0, src, &[4]), true);
     }),
     ("sessions/view-code", |s| session_answer(s, crate::view::fixtures::CODE_QUESTION, crate::view::fixtures::CODE_ANSWER)),
+    ("sessions/view-data", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_ANSWER)),
+    ("sessions/view-data-hard", |s| session_answer(s, crate::view::fixtures::DATA_QUESTION, crate::view::fixtures::DATA_HARD_ANSWER)),
     ("sessions/view-refused", |s| session_view(s, &crate::view::fixtures::refused())),
     ("sessions/view-arriving", |s| {
         base(s);

@@ -91,6 +91,97 @@ pub const CODE_ANSWER: &str = r#"Every handler resolves its row through an acces
 </Steps>
 ```"#;
 
+pub const DATA_QUESTION: &str = "Which driver should the Mac app default to, and what does each cost?";
+
+pub const DATA_ANSWER: &str = r#"I measured both drivers on ten runs each. Local process is the better default.
+
+```view
+<Compare>
+  <Option title="Local process" recommended>
+    Starts in under a second and needs nothing installed. The agent runs as you.
+  </Option>
+  <Option title="Docker">
+    Isolated from your files, but needs Docker running and a first pull of the image.
+  </Option>
+</Compare>
+
+<Table sortable>
+| Driver | Boot | Memory | Isolated |
+| --- | ---: | ---: | --- |
+| Local process | 0.8 s | 120 MB | No |
+| Docker | 6.4 s | 410 MB | Yes |
+| Docker, cold image | 48 s | 410 MB | Yes |
+</Table>
+
+<Chart kind="bar" title="Seconds to the first agent line" unit="s">
+| Driver | Seconds |
+| --- | --- |
+| Local process | 0.8 |
+| Docker | 6.4 |
+| Docker, cold | 48 |
+</Chart>
+
+<Diagram title="Where a run's machine comes from">
+flowchart LR
+  Run --> Pick{Driver}
+  Pick --> Docker
+  Pick --> Local[Local process]
+</Diagram>
+
+<Timeline>
+  <Event when="Dec 12" title="Docker only">Every run needed a container.</Event>
+  <Event when="Dec 19" title="Local process added">For machines without Docker.</Event>
+  <Event when="Today">Measured both.</Event>
+</Timeline>
+
+<Image src="artifacts/boot-times.png" alt="The boot times as the benchmark printed them" />
+```"#;
+
+/// Data that is awkward to draw: cards of uneven height, long cells, long bar names, small values.
+pub const DATA_HARD_ANSWER: &str = r#"Here is the fuller picture.
+
+```view
+<Compare>
+  <Option title="Keep both drivers">Nothing changes.</Option>
+  <Option title="Local process only" recommended>
+    Removes the Docker driver and everything that provisions for it. People who want isolation would need another way to get it, which is the main cost of this option and the reason it needs a decision.
+  </Option>
+  <Option title="Docker only">Slower to start.</Option>
+</Compare>
+
+<Table sortable>
+| Step | What it does | Time |
+| --- | --- | --- |
+| Provision | Checks the project first, then makes the machine and installs the CLI of the agent the run is about to spawn | 1.2 s |
+| Checkout | A worktree of the project's repository | 900 ms |
+| Spawn | `claude -p` reading its prompt from stdin | n/a |
+</Table>
+
+<Chart title="Cost per call" unit="$">
+| Package | Cost |
+| --- | --- |
+| apps/server/orchestrator | 0.0012 |
+| apps/server/routes | 0.0031 |
+| packages/sandbox/docker | 0.0008 |
+| packages/core/model-providers | 0.0042 |
+</Chart>
+
+<Chart kind="line" title="Runs and failures a day">
+| Day | Runs | Failures |
+| --- | --- | --- |
+| Mon | 1,200 | 12 |
+| Tue | 1,850 | n/a |
+| Wed | 2,400 | 31 |
+</Chart>
+
+<Chart title="Not a chart: mixed units">
+| Driver | Boot |
+| --- | --- |
+| Local | 900 ms |
+| Docker | 6.4 s |
+</Chart>
+```"#;
+
 /// [`ANSWER`] cut off partway, as a draft has it.
 pub fn arriving() -> &'static str {
     let cut = ANSWER.find("<Key label=\"Keys\">Provider").unwrap_or(ANSWER.len());
@@ -118,7 +209,9 @@ mod tests {
         assert!(view.notes.is_empty(), "{:?}", view.notes);
         assert!(!view.open);
         assert!(bento_view::parse(block(&refused())).is_err());
-        let code = bento_view::parse(block(CODE_ANSWER)).unwrap();
-        assert!(code.notes.is_empty(), "{:?}", code.notes);
+        for answer in [CODE_ANSWER, DATA_ANSWER, DATA_HARD_ANSWER] {
+            let read = bento_view::parse(block(answer)).unwrap();
+            assert!(read.notes.is_empty(), "{:?}", read.notes);
+        }
     }
 }

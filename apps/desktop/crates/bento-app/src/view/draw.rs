@@ -5,7 +5,7 @@ use rune::{El, col};
 use rune_kit::Kit;
 
 use super::parts::{self, Tone};
-use super::code;
+use super::{code, data};
 use super::{Shown, hash};
 use crate::theme::{self, Tokens};
 
@@ -111,6 +111,37 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
             let steps = e.items(Tag::Step).enumerate().map(|(i, step)| (said(step, "title").unwrap_or_else(|| format!("Step {}", i + 1)), flow(step.children(), hash(&(at, i)), c)));
             with_strays(e, Tag::Step, code::steps(steps.collect(), t), at, c)
         }
+        Tag::Diagram if e.raw().is_some_and(|source| !source.trim().is_empty()) => data::diagram(said(e, "title").as_deref(), e.raw().unwrap_or_default(), e.open, t, c.k),
+        Tag::Table if e.table().is_some_and(|table| !table.is_empty()) => {
+            let all_at = hash(&(at, "all"));
+            let look = data::TableLook { sortable: e.flag("sortable"), sort: c.shown.sort(at), all: c.shown.open(all_at, false), unsettled: e.open };
+            data::table(e.table().expect("checked above"), look, at, all_at, t, c.k)
+        }
+        Tag::Chart if e.table().is_some_and(|table| !table.is_empty()) => {
+            let table = e.table().expect("checked above");
+            let kind = if e.text("kind") == Some("line") { data::ChartKind::Line } else { data::ChartKind::Bar };
+            let (title, unit) = (said(e, "title"), said(e, "unit"));
+            let look = data::ChartLook { kind, title: title.as_deref(), unit: unit.as_deref(), hovered: c.shown.hover() };
+            // A table that does not chart, or is still arriving, is shown as the table it is.
+            data::chart(look, table, at, t, c.k).filter(|_| !e.open).unwrap_or_else(|| {
+                let all_at = hash(&(at, "all"));
+                let look = data::TableLook { sortable: false, sort: None, all: c.shown.open(all_at, false), unsettled: e.open };
+                let table = data::table(table, look, at, all_at, t, c.k);
+                match &title {
+                    Some(title) => rune::col().w_full().gap(8.0).child(parts::heading(title, t)).child(table),
+                    None => table,
+                }
+            })
+        }
+        Tag::Compare => {
+            let options = e.items(Tag::Option).enumerate().map(|(i, option)| (said(option, "title").unwrap_or_else(|| format!("Option {}", i + 1)), option.flag("recommended"), flow(option.children(), hash(&(at, i)), c)));
+            with_strays(e, Tag::Option, data::compare(options.collect(), t), at, c)
+        }
+        Tag::Timeline => {
+            let events = e.items(Tag::Event).enumerate().map(|(i, event)| (said(event, "when").unwrap_or_default(), said(event, "title"), flow(event.children(), hash(&(at, i)), c)));
+            with_strays(e, Tag::Event, data::timeline(events.collect(), t), at, c)
+        }
+        Tag::Image => data::image(&said(e, "src").unwrap_or_default(), said(e, "alt").as_deref(), t),
         _ => plain(e, at, c),
     }
 }
