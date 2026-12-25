@@ -55,11 +55,14 @@ struct Opened {
 
 /// A view block drawn again at the pane's width. It keeps the block's place, so what was picked
 /// in the message is picked here.
+#[derive(Clone)]
 pub struct LargeView {
     pub src: String,
     pub at: u64,
     /// The card its files are read from.
     pub feature: Option<String>,
+    /// What the person answered the message with, as it stood when the view was opened.
+    pub answered: Option<String>,
 }
 
 pub enum Msg {
@@ -163,7 +166,7 @@ mod tests {
 
     #[test]
     fn the_reader_gives_its_place_back_when_something_else_is_opened() {
-        let reading = |s: &mut State| open_view(s, LargeView { src: "<Card>x</Card>".into(), at: 1, feature: None });
+        let reading = |s: &mut State| open_view(s, LargeView { src: "<Card>x</Card>".into(), at: 1, feature: None, answered: None });
         let mut s = State::new();
         reading(&mut s);
         assert!(s.reader.is_open() && s.covered());
