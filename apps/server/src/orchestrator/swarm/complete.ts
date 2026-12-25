@@ -19,6 +19,7 @@ import { workerBranchName } from "./branches.js";
 import { pushSwarmBranch } from "./remote-branches.js";
 import { driverForSandbox } from "../sandbox-driver.js";
 import { SandboxGone, requireSandbox } from "../sandbox-gone.js";
+import { viewsAsMarkdown } from "../../views/check.js";
 
 /**
  * Publishing a swarm: push its branch and open a pull request in every
@@ -140,7 +141,7 @@ export async function publishStackedPullRequests(
           head,
           base,
           title: task.title,
-          body: stackedPullRequestBody({ swarm, task, index, total: inThisRepo.length, base }),
+          body: viewsAsMarkdown(stackedPullRequestBody({ swarm, task, index, total: inThisRepo.length, base })),
         });
         await ctx.db
           .update(swarmTasks)
@@ -314,7 +315,7 @@ async function publishPushedSwarmBranch(
         head: branch,
         base: repo.defaultBranch,
         title: swarm.title,
-        body,
+        body: viewsAsMarkdown(body),
         draft,
       });
       await ctx.db
@@ -391,7 +392,7 @@ export async function refreshSwarmPullRequests(
     if (!parsed) continue;
     const ref = { owner: parsed.owner, repo: parsed.repo, prNumber: row.number };
     try {
-      await publisher.updatePullRequest({ ...ref, title: swarm.title, body });
+      await publisher.updatePullRequest({ ...ref, title: swarm.title, body: viewsAsMarkdown(body) });
       if (swarm.status === "done") await publisher.markPullRequestReady?.(ref);
     } catch (err) {
       console.error(`swarm ${swarm.id}: could not refresh pull request ${row.url}: ${err instanceof Error ? err.message : String(err)}`);

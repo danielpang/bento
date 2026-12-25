@@ -6,7 +6,7 @@ use crate::{Body, Element, Node, Tag, View, chart, parse};
 const MOST_SAID: usize = 20;
 
 /// A line that opens or closes a code fence: its mark, how long it is, and what follows.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
+pub(crate) fn fence(line: &str) -> Option<(char, usize, &str)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     let rest = line.trim_start_matches(' ');
     let mark = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
@@ -28,12 +28,26 @@ fn unprefixed(line: &str) -> &str {
     }
 }
 
-/// The `view` blocks of a reply, each with the line its text starts on. A block cut off
-/// before its closing fence runs to the end, as it does when it is drawn.
-pub fn blocks(text: &str) -> Vec<(usize, &str)> {
+/// One `view` block of a reply.
+pub(crate) struct Span {
+    /// The line the view's text starts on, counted from one.
+    pub line: usize,
+    /// The view's text, between the fences.
+    pub text: std::ops::Range<usize>,
+    /// The block with its fences, as whole lines.
+    pub block: std::ops::Range<usize>,
+    /// The fence starts its line: it is not inside a list item or a quote.
+    pub bare: bool,
+    /// Its closing fence was met.
+    pub closed: bool,
+}
+
+/// The `view` blocks of a reply. A block cut off before its closing fence runs to the end, as
+/// it does when it is drawn.
+pub(crate) fn spans(text: &str) -> Vec<Span> {
     let mut found = Vec::new();
-    // The fence that is open, and where a view's text began under it.
-    let mut open: Option<(char, usize, Option<(usize, usize)>)> = None;
+    // The fence that is open, and the view under it once it is known to be one.
+    let mut open: Option<(char, usize, Option<Span>)> = None;
     let mut at = 0;
     for (number, line) in text.split_inclusive('\n').enumerate() {
         let here = at;
@@ -41,25 +55,40 @@ pub fn blocks(text: &str) -> Vec<(usize, &str)> {
         let Some((mark, length, info)) = fence(unprefixed(line.trim_end())) else {
             continue;
         };
-        match open {
+        match &mut open {
             None => {
                 let word = info.split_whitespace().next().unwrap_or_default();
-                let view = word.eq_ignore_ascii_case("view");
-                open = Some((mark, length, view.then_some((number + 2, at))));
+                let view = word.eq_ignore_ascii_case("view").then(|| Span {
+                    line: number + 2,
+                    text: at..text.len(),
+                    block: here..text.len(),
+                    bare: line.starts_with(['`', '~']),
+                    closed: false,
+                });
+                open = Some((mark, length, view));
             }
-            Some((was, least, view)) if mark == was && length >= least && info.is_empty() => {
-                if let Some((line, start)) = view {
-                    found.push((line, text[start..here].trim_end_matches('\n')));
+            Some((was, least, view)) if mark == *was && length >= *least && info.is_empty() => {
+                if let Some(mut span) = view.take() {
+                    span.text.end = span.text.start + text[span.text.start..here].trim_end_matches('\n').len();
+                    span.block.end = at;
+                    span.closed = true;
+                    found.push(span);
                 }
                 open = None;
             }
             Some(_) => {}
         }
     }
-    if let Some((_, _, Some((line, start)))) = open {
-        found.push((line, &text[start..]));
-    }
+    found.extend(open.and_then(|(_, _, view)| view));
     found
+}
+
+/// The `view` blocks of a reply, each with the line its text starts on.
+pub fn blocks(text: &str) -> Vec<(usize, &str)> {
+    spans(text)
+        .into_iter()
+        .map(|span| (span.line, &text[span.text]))
+        .collect()
 }
 
 fn each<'a>(nodes: &'a [Node], see: &mut impl FnMut(&'a Element)) {

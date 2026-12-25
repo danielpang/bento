@@ -281,15 +281,7 @@ pub fn fenced(lang: &str, source: &str) -> String {
     format!("{fence}{lang}\n{}\n{fence}", source.trim_end())
 }
 
-/// What a person or an agent wrote in a transcript, selectable with the mouse. It leaves its
-/// own selection group off, so the transcript around it (`selection_group(true)`) is one
-/// selection, as a web page is: a drag runs from one message into the next, and Cmd+A, Cmd+C
-/// copies the whole conversation.
-pub fn prose(s: impl Into<String>, k: &Kit) -> El {
-    prose_markdown(s).build(k).selection_group(false)
-}
-
-/// [`prose`] before it is built, for a caller that adds to it.
+/// Markdown a person or agent wrote, wrapping anywhere, with links opening in Bento's browser.
 pub fn prose_markdown(s: impl Into<String>) -> Markdown {
     let s = s.into();
     // A link handler turns off the kit's cache, so only text that can hold a link pays for it.

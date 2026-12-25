@@ -10,6 +10,7 @@ pub mod amount;
 mod catalog;
 pub mod chart;
 mod check;
+mod markdown;
 mod parse;
 mod scan;
 mod table;
@@ -18,6 +19,7 @@ mod tree;
 
 pub use catalog::{Attr, Content, Kind, Spec, Tag};
 pub use check::{Outcome, blocks, outcome, report, shortfalls};
+pub use markdown::as_markdown;
 pub use parse::parse;
 pub use table::{Align, Table};
 pub use tree::{Body, Element, Node, Note, Problem, Refusal, Value, View};

@@ -11,6 +11,7 @@ import { STAGE_ARTIFACT_DIR } from "@bento/core";
 import { parseRepoUrl, type GitHubPublisher } from "@bento/github";
 import type { RepositoryBundle } from "@bento/sandbox";
 import type { Db } from "@bento/db";
+import { viewsAsMarkdown } from "../views/check.js";
 
 const run = promisify(execFile);
 
@@ -694,7 +695,7 @@ async function publishBranches(
         head: plan.branch,
         base: repo.defaultBranch,
         title: plan.title,
-        body: plan.body,
+        body: viewsAsMarkdown(plan.body),
         draft: plan.draft === true || plan.openAsDraft === true,
       });
 

@@ -244,3 +244,20 @@ mod tests {
         }
     }
 }
+
+pub const PICTURE_QUESTION: &str = "What does the board look like with the new header?";
+
+pub const PICTURE_SRC: &str = "docs/screenshots/board-header.png";
+
+pub const PICTURE_ANSWER: &str = r#"The header is in. I ran the app and saved what it draws.
+
+```view
+<Card title="The board, after">
+<Image src="docs/screenshots/board-header.png" alt="Three lanes under the new header, with the project switcher on the left" />
+</Card>
+
+<Callout tone="info" title="One thing differs from the mockup">
+The lane counts sit beside the lane names, not under them. There was no room at the narrowest width.
+</Callout>
+```
+"#;

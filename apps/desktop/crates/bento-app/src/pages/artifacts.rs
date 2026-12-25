@@ -678,23 +678,24 @@ fn reader(s: &State, t: &Tokens, k: &Kit, stacked: bool) -> El {
         head = head.child(open);
     }
     let body = s.artifacts.body.as_ref().filter(|(id, _)| *id == a.id).map(|(_, b)| b);
-    frame.child(head).child(el().w_full().h(1.0).fill(t.line)).child(preview(a, body, "", client, t, k))
+    frame.child(head).child(el().w_full().h(1.0).fill(t.line)).child(preview(a, body, "", selected_card(s).map(|c| c.feature_id.as_str()), s, t, k))
 }
 
 /// HTML gets the copper key in its own panel. Everything else opens the
 /// console's page, or downloads what has no preview.
 pub(crate) fn open_button(a: &RunArtifact, client: Option<&Client>, k: &Kit) -> Option<El> {
     let c = client.filter(|_| a.kind != "html")?;
-    let url = if fetches(a).is_some() { c.artifact_console_url(&a.id) } else { c.artifact_content_url(&a.id) };
+    let url = if fetches(a).is_some() { c.artifact_preview_url(&a.id) } else { c.artifact_content_url(&a.id) };
     let (glyph, name) = if fetches(a).is_some() { (&icons::OPEN, "Open in browser") } else { (&icons::DOWNLOAD, "Download") };
     Some(icons::button(glyph, name).variant(IconButtonVariant::Neutral).on_press(open_in_browser(url)).build(k).key("artifact-open"))
 }
 
 /// One artifact read in place. HTML, SVG and other files are never fetched or drawn here.
-pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str, client: Option<&Client>, t: &Tokens, k: &Kit) -> El {
+/// `feature` is the card whose work a write-up's views read their files and pictures from.
+pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str, feature: Option<&str>, s: &State, t: &Tokens, k: &Kit) -> El {
     let scroll = |child: El| col().key("artifact-body").w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec::default()).child(child);
     if a.kind == "html" {
-        return html_panel(a, made_by, client, t);
+        return html_panel(a, made_by, s, t);
     }
     if fetches(a).is_none() {
         return centered(
@@ -731,7 +732,7 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
         // A diagram too large to be one is shown as its text, which is cut to what a reader shows.
         Load::Ready(Body::Text(text)) if a.kind == "markdown" || (a.kind == "mermaid" && text.len() <= TEXT_SHOWN) => {
             let text = if a.kind == "mermaid" { mermaid_block(text) } else { text.clone() };
-            scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(crate::theme::markdown(text).build(k).w_full()))
+            scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(crate::view::document(crate::theme::markdown(text.as_str()), &text, feature, s, t, k).w_full()))
         }
         Load::Ready(Body::Text(text)) => {
             let cut = text.len() > TEXT_SHOWN;
@@ -750,11 +751,18 @@ fn mermaid_block(source: &str) -> String {
     crate::theme::fenced("mermaid", source)
 }
 
-fn html_panel(a: &RunArtifact, made_by: &str, client: Option<&Client>, t: &Tokens) -> El {
-    let url = client.map(|c| c.artifact_console_url(&a.id));
-    let open = crate::screens::parts::key("Open in browser", metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
+/// A page an agent wrote is never drawn by the app itself: it opens as the server's preview,
+/// whose frame keeps the page's scripts away from everything else.
+fn html_panel(a: &RunArtifact, made_by: &str, s: &State, t: &Tokens) -> El {
+    let url = s.conn.client.as_ref().map(|c| c.artifact_preview_url(&a.id));
+    let (name, says) = if s.browsing.supported {
+        ("Open preview", "This page opens in Bento's browser, in a sandbox that keeps its scripts to itself.")
+    } else {
+        ("Open in browser", "This page opens in your browser, in a sandbox that keeps its scripts to itself.")
+    };
+    let open = crate::screens::parts::key(name, metal::KEY, t, url.map(open_in_browser)).key("artifact-open-html");
     let mut parts = vec![ext_badge("HTML".into(), t, 52.0)];
-    parts.push(label("HTML pages open in your browser, where Bento shows them in a sandbox.", 12.5, 400.0, t.dim).wrap().align(rune::Align::Center).max_w(320.0));
+    parts.push(label(says, 12.5, 400.0, t.dim).wrap().align(rune::Align::Center).max_w(320.0));
     // Where no inspector sits beside it (the card drawer), say who made it here.
     if !made_by.is_empty() {
         parts.push(label(format!("{} · {}", size_label(a.size), made_by), 12.0, 400.0, t.dim).truncate());
@@ -911,6 +919,11 @@ fn pick(s: &mut State, id: &str) {
 
 pub const SCENES: &[Scene] = &[
     ("artifacts", fixture),
+    ("artifacts/view", |s| {
+        fixture(s);
+        let written = format!("# Retry failed webhook deliveries\n\n{}", crate::view::fixtures::CODE_ANSWER);
+        s.artifacts.body = Some(("a-plan".into(), Load::Ready(Body::Text(written))));
+    }),
     ("artifacts/html", |s| {
         fixture(s);
         pick(s, "a-mock");
