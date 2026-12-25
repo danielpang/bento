@@ -867,7 +867,7 @@ test("the chat is open without beta features", async () => {
 });
 
 test("the pull request template is Bento's until someone writes their own, and empty puts it back", async () => {
-  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string; includeStageNotesInPr: boolean };
+  const read = async () => (await (await app.request("/api/github/settings")).json()) as { pullRequestTemplate: string; defaultPullRequestTemplate: string };
   const first = await read();
   assert.equal(first.pullRequestTemplate, first.defaultPullRequestTemplate);
   assert.match(first.pullRequestTemplate, /How can we test the changes\?/);
@@ -877,13 +877,7 @@ test("the pull request template is Bento's until someone writes their own, and e
   assert.equal(((await saved.json()) as { pullRequestTemplate: string }).pullRequestTemplate, "## Summary\n\n## Risk");
   assert.equal((await read()).pullRequestTemplate, "## Summary\n\n## Risk");
 
-  // The stage notes switch alone leaves the template alone.
-  await post("/api/github/settings", { includeStageNotesInPr: true }, "PATCH");
-  const both = await read();
-  assert.equal(both.includeStageNotesInPr, true);
-  assert.equal(both.pullRequestTemplate, "## Summary\n\n## Risk");
-
-  await post("/api/github/settings", { pullRequestTemplate: null, includeStageNotesInPr: false }, "PATCH");
+  await post("/api/github/settings", { pullRequestTemplate: null }, "PATCH");
   assert.equal((await read()).pullRequestTemplate, first.defaultPullRequestTemplate);
 });
 

@@ -9,8 +9,6 @@ export interface MachineSettings {
   /** Who agent commits are attributed to. Empty means unset. */
   gitAuthorName: string;
   gitAuthorEmail: string;
-  /** Whether stage write-ups go into pull requests. */
-  includeStageNotesInPr: boolean;
   /** The pull request description template. Null is Bento's default. */
   pullRequestTemplate: string | null;
 }
@@ -19,7 +17,6 @@ const DEFAULTS: MachineSettings = {
   shareAgentAuth: false,
   gitAuthorName: "",
   gitAuthorEmail: "",
-  includeStageNotesInPr: false,
   pullRequestTemplate: null,
 };
 
@@ -37,7 +34,6 @@ export async function readSettings(ctx: SettingsContext): Promise<MachineSetting
       shareAgentAuth: parsed.shareAgentAuth === true,
       gitAuthorName: typeof parsed.gitAuthorName === "string" ? parsed.gitAuthorName : "",
       gitAuthorEmail: typeof parsed.gitAuthorEmail === "string" ? parsed.gitAuthorEmail : "",
-      includeStageNotesInPr: parsed.includeStageNotesInPr === true,
       pullRequestTemplate: typeof parsed.pullRequestTemplate === "string" ? storedPullRequestTemplate(parsed.pullRequestTemplate) : null,
     };
   } catch {
@@ -62,10 +58,6 @@ export async function applyInitialAgentAuthSharing(ctx: SettingsContext, sharing
 export async function shouldShareAgentAuth(ctx: AppContext): Promise<boolean> {
   if (ctx.env.BENTO_SHARE_AGENT_AUTH !== undefined) return ctx.env.BENTO_SHARE_AGENT_AUTH;
   return (await readSettings(ctx)).shareAgentAuth;
-}
-
-export async function shouldIncludeStageNotes(ctx: AppContext): Promise<boolean> {
-  return (await readSettings(ctx)).includeStageNotesInPr;
 }
 
 /** The template every pull request description follows: the saved one, else Bento's default. */
