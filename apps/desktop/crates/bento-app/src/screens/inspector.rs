@@ -12,6 +12,7 @@ use crate::model::{Entry, Status, tools_line};
 use crate::screens::card;
 use crate::screens::drawer::{self, Tab};
 use crate::screens::message::{self, Days};
+use crate::screens::thread_report;
 use crate::screens::parts::{metal_of, pill, status_color, tool_summary};
 use crate::state::{Block, State};
 use crate::theme::{Tokens, Touch, label, linked_label, mix, pane_head, prose};
@@ -132,8 +133,8 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     match e {
         Entry::User(text, said) => {
             let key = format!("user-{n}");
-            let words = text.strip_prefix(THREAD_REPORT).unwrap_or_else(|| crate::media::split_attached(text).0);
-            message::with_actions(user(text, &key, t, k), true, words, *said, &key, None, s, t, k)
+            let words = thread_report::for_a_person(text).unwrap_or_else(|| crate::media::split_attached(text).0.to_owned());
+            message::with_actions(user(text, &key, t, k), true, &words, *said, &key, None, s, t, k)
         }
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
@@ -149,20 +150,12 @@ pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &K
     }
 }
 
-/// How the server opens what a project's threads report to its coordinator (`tellCoordinator`).
-/// Whether a user line is Bento's report of a workstream's threads, which no person wrote.
-pub(crate) fn is_thread_report(text: &str) -> bool {
-    text.starts_with(THREAD_REPORT)
-}
-
-const THREAD_REPORT: &str = "Report from Bento about your threads. No person wrote this.";
-
 /// A person's message: on the right, in a bubble tinted with the brand, as the web console draws
 /// it, so who said what reads at a glance down a long conversation. The agent's replies stay on
 /// the left, full width.
 pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
     // No person wrote a report, so it is not drawn as one of their messages.
-    if let Some(report) = text.strip_prefix(THREAD_REPORT) {
+    if let Some(report) = thread_report::for_a_person(text) {
         return col()
             .key(key)
             .w_full()
@@ -171,7 +164,7 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
             .radius(8.0)
             .border(1.0, t.line)
             .child(label("From your threads", 11.0, 500.0, t.faint))
-            .child(prose(report.trim(), k).w_full().opacity(0.8));
+            .child(prose(report, k).w_full().opacity(0.8));
     }
     let (words, files) = crate::media::split_attached(text);
     let mut c = col().key(key).w_full().pl(48.0).gap(6.0).items_end();

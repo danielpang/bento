@@ -111,6 +111,12 @@ So when touching this: an adapter with `sessionRecovery` must give
 before it reads the stream, not after. The test is "a restart recovers
 what the agent said while no server was attached" in `e2e.test.ts`.
 
+An agent that had finished its turn and was only held open for the next
+message was not cut off, so a run left behind like that ends as a
+released one does (`closeInterruptedRun`: succeeded, or cancelled after
+the person's Stop), never as failed. Quitting the desktop app ends every
+held agent this way.
+
 ## A sandbox is a Docker container or a process on this machine
 
 `BENTO_SANDBOX_DRIVER` picks the driver for the whole server: `docker`

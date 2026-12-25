@@ -195,7 +195,7 @@ pub struct Streams {
 /// and process it owns. Fixture scenes have one with no client.
 pub struct Conn {
     pub bus: Bus,
-    rx: Receiver<(WinId, Msg)>,
+    pub(crate) rx: Receiver<(WinId, Msg)>,
     pub client: Option<Client>,
     sidecar: Option<Sidecar>,
     sidecar_gen: u64,
