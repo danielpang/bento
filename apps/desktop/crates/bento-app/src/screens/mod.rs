@@ -15,6 +15,7 @@ pub(crate) mod new_project;
 pub(crate) mod onboarding;
 pub(crate) mod parts;
 mod sidebar;
+pub(crate) mod thread_report;
 
 use rune::{Cx, El, Tx};
 use rune_kit::shell::{PaneState, SplitView, Toolbar};
