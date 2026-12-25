@@ -72,6 +72,8 @@ pub struct Open {
     pub streaming: Option<String>,
     pub turn: Turn,
     pub questions: Questions,
+    /// Skills its agent suggested, not reviewed yet.
+    pub suggested: Vec<bento_client::SkillProposal>,
     pub tokens: u64,
     pub live_tokens: u64,
     pub composer: TextEdit,
@@ -104,6 +106,7 @@ impl Open {
             streaming: None,
             turn: Turn::default(),
             questions: Questions::default(),
+            suggested: Vec::new(),
             tokens: 0,
             live_tokens: 0,
             composer: TextEdit::new(""),
@@ -679,6 +682,7 @@ pub fn apply(s: &mut State, m: Msg) {
                     p.archived_count = Some(listed.archived_count);
                     if p.alone() && p.compose.is_none() {
                         p.compose = Some(Compose::new(None));
+                        crate::agent_command::load(s);
                     }
                 }
                 // A stale list beats an empty one; only a first load becomes an error.
@@ -721,6 +725,7 @@ pub fn apply(s: &mut State, m: Msg) {
             o.detail = Some(detail);
             let (feature, asking) = (o.feature.clone(), newest.as_ref().map(|(run, ..)| run.clone()));
             crate::screens::card::follow_session(s, &feature, asking.as_deref());
+            crate::skills::load_suggested(s, &feature);
             let Some(o) = page!(s).open.as_mut() else { return };
             match newest {
                 Some((run, profile, continues)) => {
@@ -772,10 +777,11 @@ pub fn apply(s: &mut State, m: Msg) {
                     if let Some(live) = o.transcript.live.as_mut() {
                         model::push_recorded(&mut live.entries, &event, recorded_at.as_deref());
                     }
+                    let feature = o.feature.clone();
                     if matches!(event, AgentEvent::Media { .. }) {
-                        let feature = o.feature.clone();
                         load_artifacts(s, &feature);
                     }
+                    crate::skills::on_event(s, &feature, &event);
                     crate::screens::card::session_event(s, &event);
                 }
                 RunUpdate::Delta(d) if d.channel == "text" => model::splice_draft(&mut o.transcript.draft, d.offset, &d.text),

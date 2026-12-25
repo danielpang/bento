@@ -6,7 +6,8 @@ import { lastResultEvent, type AgentAdapter, type BuildCommandInput } from "./ad
  * commit. Prompt keywords: FAIL, SLOW (linger), VERDICT (judge reply,
  * INCOMPLETE with JUDGE_INCOMPLETE), ARTIFACT (drop artifact files),
  * DEADSESSION (a resume fails like a lost claude-code conversation),
- * SPAWN_THREAD (a project coordinator starts one thread with its command).
+ * SPAWN_THREAD (a project coordinator starts one thread with its command),
+ * SUGGEST_SKILL (suggests a skill with its command).
  */
 export const fakeAdapter: AgentAdapter = {
   cli: "fake",
@@ -58,6 +59,11 @@ export const fakeAdapter: AgentAdapter = {
       ...(input.prompt.includes("SPAWN_THREAD")
         ? [
             `(curl -sS -m 20 -X POST "$BENTO_PROJECT_URL/start_thread" -H "Authorization: $BENTO_PROJECT_AUTH" --data-urlencode "title=Fake thread" --data-urlencode "brief=Do the fake work" > ../spawn-reply.txt 2>&1 || true)`,
+          ]
+        : []),
+      ...(input.prompt.includes("SUGGEST_SKILL")
+        ? [
+            `(curl -sS -m 20 -X POST "$BENTO_PROJECT_URL/save_skill" -H "Authorization: $BENTO_PROJECT_AUTH" --data-urlencode "name=release-notes" --data-urlencode "description=Use when I ask for release notes." --data-urlencode "instructions=1. List the pull requests merged since the last tag." > ../skill-reply.txt 2>&1 || true)`,
           ]
         : []),
       // The prompt as the agent got it, for a test to read.

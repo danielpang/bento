@@ -13,7 +13,6 @@ pub const GITHUB_TOKEN: &str = "GITHUB_TOKEN";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubPrSettings {
-    pub include_stage_notes_in_pr: bool,
     #[serde(default = "yes")]
     pub can_manage: bool,
     /// The description template pull requests follow. `None` from a server older than it.
@@ -59,16 +58,6 @@ pub struct GithubAuthor {
 impl Client {
     pub fn github_settings(&self) -> Result<GithubPrSettings> {
         self.get("/api/github/settings")
-    }
-
-    pub fn set_github_stage_notes(&self, include: bool) -> Result<()> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Body {
-            include_stage_notes_in_pr: bool,
-        }
-        let body = Self::json(&Body { include_stage_notes_in_pr: include })?;
-        self.call::<serde_json::Value>("PATCH", "/api/github/settings", Some(body)).map(drop)
     }
 
     /// `None` puts Bento's default back. Answers the template now in effect.
@@ -119,11 +108,11 @@ mod tests {
 
     #[test]
     fn pull_request_settings_read() {
-        let s: GithubPrSettings = serde_json::from_str(r#"{"includeStageNotesInPr":true,"canManage":false}"#).unwrap();
-        assert!(s.include_stage_notes_in_pr && !s.can_manage);
+        let s: GithubPrSettings = serde_json::from_str(r#"{"canManage":false}"#).unwrap();
+        assert!(!s.can_manage);
         assert!(s.pull_request_template.is_none());
         let s: GithubPrSettings =
-            serde_json::from_str(r###"{"includeStageNotesInPr":false,"pullRequestTemplate":"## What","defaultPullRequestTemplate":"## Why"}"###).unwrap();
+            serde_json::from_str(r###"{"pullRequestTemplate":"## What","defaultPullRequestTemplate":"## Why"}"###).unwrap();
         assert_eq!(s.pull_request_template.as_deref(), Some("## What"));
         assert_eq!(s.default_pull_request_template.as_deref(), Some("## Why"));
     }

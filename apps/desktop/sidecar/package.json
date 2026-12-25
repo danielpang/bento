@@ -2,7 +2,7 @@
   "name": "@bento/mac-sidecar",
   "version": "0.0.1",
   "private": true,
-  "license": "Elastic-2.0",
+  "license": "MIT",
   "description": "The local Bento server process the native Mac app supervises",
   "type": "module",
   "scripts": {

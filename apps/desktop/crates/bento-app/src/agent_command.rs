@@ -1,9 +1,9 @@
 //! `/agent-<name>` in a conversation's composer. In Sessions the named agent
 //! answers from that message on; in a workstream the message becomes a new
 //! thread on it. Typing `/` offers the saved agents, narrowed as the name is
-//! typed.
+//! typed, and beside them the person's skills and a way to write a new one.
 
-use bento_client::AgentProfile;
+use bento_client::{AgentProfile, SkillSummary};
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, row};
 use rune_kit::{Checkbox, Kit, PopupItem, PopupList};
 
@@ -11,6 +11,7 @@ use crate::data::data_dir;
 use crate::pages::settings::Load;
 use crate::pages::sessions::view::harness_name;
 use crate::state::State;
+use crate::skills;
 use crate::theme::{Tokens, label};
 
 pub const PREFIX: &str = "/agent-";
@@ -131,6 +132,7 @@ fn read(s: &State) -> bool {
 }
 
 pub fn load(s: &mut State) {
+    skills::load(s);
     if !read(s) {
         crate::pages::settings::agents::reload_profiles(s);
     }
@@ -174,29 +176,77 @@ fn set_quiet(s: &mut State, on: bool) {
 /// Where one composer keeps its text and its menu.
 #[derive(Clone, Copy)]
 pub struct Field {
+    /// Whether the composer is on screen; the other two need it to be.
+    pub shown: fn(&State) -> bool,
     pub edit: fn(&mut State) -> &mut TextEdit,
     pub menu: fn(&mut State) -> &mut Menu,
 }
 
-fn open_on(text: &str, menu: &Menu) -> bool {
-    typing(text).is_some() && menu.closed_on.as_deref() != Some(text)
+/// One row of the menu.
+#[derive(Clone, Debug, PartialEq)]
+enum Choice {
+    NewSkill,
+    /// By name.
+    Agent(String),
+    /// By name.
+    Skill(String),
 }
 
-fn choose(s: &mut State, f: Field, name: &str) {
-    let mut edit = TextEdit::new(format!("{PREFIX}{} ", slug(name)));
+/// What `/` and the letters after it offer. A new skill leads the whole menu,
+/// and follows the matches once something is typed.
+fn choices(profiles: &[AgentProfile], skills: &[SkillSummary], text: &str) -> Vec<Choice> {
+    let Some(typed) = text.strip_prefix('/').filter(|q| !q.contains(char::is_whitespace)) else { return Vec::new() };
+    let typed = typed.to_lowercase();
+    let mut out: Vec<Choice> = typing(text).map(|q| matches(profiles, q)).unwrap_or_default().into_iter().map(|p| Choice::Agent(p.name.clone())).collect();
+    // A skill only a person may start is left to the tool's own command.
+    out.extend(skills.iter().filter(|x| !x.manual_only && x.name.to_lowercase().starts_with(&typed)).map(|x| Choice::Skill(x.name.clone())));
+    // Said by name, so two skills that share one are one choice. The list is sorted.
+    out.dedup();
+    if typed.is_empty() {
+        out.insert(0, Choice::NewSkill);
+    } else if ["new-skill", "skill", "create-skill"].iter().any(|w| w.starts_with(&typed)) {
+        out.push(Choice::NewSkill);
+    }
+    out
+}
+
+/// The rows to show, or None while the menu is closed. An agent command that
+/// matches nothing keeps the menu open to say so.
+fn open_on(s: &State, text: &str, menu: &Menu) -> Option<Vec<Choice>> {
+    if menu.closed_on.as_deref() == Some(text) {
+        return None;
+    }
+    let found = choices(profiles(s), skills::listed(s), text);
+    (!found.is_empty() || typing(text).is_some()).then_some(found)
+}
+
+/// Puts `text` in the composer, ready to go on typing.
+pub fn fill(s: &mut State, f: Field, text: String) {
+    let mut edit = TextEdit::new(text);
     edit.focused = true;
     *(f.edit)(s) = edit;
     *(f.menu)(s) = Menu::default();
 }
 
+fn choose(s: &mut State, f: Field, choice: &Choice) {
+    match choice {
+        Choice::Agent(name) => fill(s, f, format!("{PREFIX}{} ", slug(name))),
+        Choice::Skill(name) => fill(s, f, skills::mention(name)),
+        Choice::NewSkill => {
+            (f.menu)(s).closed_on = Some((f.edit)(s).text.clone());
+            skills::open_from(s, f);
+        }
+    }
+}
+
 /// The composer's keys while the menu shows: arrows move, Tab and Return
-/// complete, Escape closes. False leaves the key to the field.
+/// choose, Escape closes. False leaves the key to the field.
 pub fn on_key(s: &mut State, f: Field, ev: &KeyEvent) -> bool {
     let text = (f.edit)(s).text.clone();
-    if !open_on(&text, (f.menu)(s)) {
-        return false;
-    }
-    let found: Vec<String> = matches(profiles(s), typing(&text).unwrap_or("")).iter().map(|p| p.name.clone()).collect();
+    let menu = std::mem::take((f.menu)(s));
+    let found = open_on(s, &text, &menu);
+    *(f.menu)(s) = menu;
+    let Some(found) = found else { return false };
     let menu = (f.menu)(s);
     let n = found.len();
     match ev.key {
@@ -204,8 +254,8 @@ pub fn on_key(s: &mut State, f: Field, ev: &KeyEvent) -> bool {
         Key::Down if n > 0 => menu.active = (menu.active + 1) % n,
         Key::Up if n > 0 => menu.active = (menu.active + n - 1) % n,
         Key::Tab | Key::Enter if n > 0 && !ev.mods.shift => {
-            let name = found[menu.active.min(n - 1)].clone();
-            choose(s, f, &name);
+            let choice = found[menu.active.min(n - 1)].clone();
+            choose(s, f, &choice);
         }
         _ => return false,
     }
@@ -219,23 +269,36 @@ pub fn edited(s: &mut State, f: Field) {
 
 /// The menu above the composer keyed `anchor`, while a command is being typed.
 pub fn popup(s: &State, key: &str, anchor: &str, text: &str, menu: &Menu, f: Field, t: &Tokens, k: &Kit, layer: &mut Vec<El>) {
-    if !open_on(text, menu) {
-        return;
-    }
+    let Some(found) = open_on(s, text, menu) else { return };
     let all = profiles(s);
-    let found = matches(all, typing(text).unwrap_or(""));
+    let leading = |mark: El| row().w(18.0).center().child(mark);
+    let hint = |text: String| label(text, 11.5, 450.0, t.faint);
     let items: Vec<PopupItem> = found
         .iter()
-        .map(|p| {
-            let mark = match crate::agent_marks::mark(&p.cli) {
-                Some(m) => rune::icon(m, 14.0).color(t.dim),
-                None => label(crate::agent_marks::letters(&p.cli), 10.0, 650.0, t.dim),
-            };
-            let command = label(format!("{PREFIX}{}", slug(&p.name)), 11.5, 450.0, t.faint);
-            PopupItem::new(p.name.clone(), p.name.clone())
-                .description(p.model.clone())
-                .leading(row().w(18.0).center().child(mark))
-                .trailing(command)
+        .enumerate()
+        .filter_map(|(i, choice)| {
+            let id = i.to_string();
+            Some(match choice {
+                Choice::NewSkill => PopupItem::new(id, "New skill")
+                    .description("Steps your agents can follow")
+                    .leading(leading(rune::icon(&crate::icons::PLUS, 14.0).color(t.dim)))
+                    .trailing(hint("/new-skill".into())),
+                Choice::Agent(name) => {
+                    let p = all.iter().find(|p| &p.name == name)?;
+                    let mark = match crate::agent_marks::mark(&p.cli) {
+                        Some(m) => rune::icon(m, 14.0).color(t.dim),
+                        None => label(crate::agent_marks::letters(&p.cli), 10.0, 650.0, t.dim),
+                    };
+                    PopupItem::new(id, name.clone()).description(p.model.clone()).leading(leading(mark)).trailing(hint(format!("{PREFIX}{}", slug(name))))
+                }
+                Choice::Skill(name) => {
+                    let skill = skills::listed(s).iter().find(|x| &x.name == name)?;
+                    PopupItem::new(id, name.clone())
+                        .description(skill.description.clone())
+                        .leading(leading(rune::icon(&crate::icons::BOOK, 14.0).color(t.dim)))
+                        .trailing(hint("Skill".into()))
+                }
+            })
         })
         .collect();
     let empty = if !read(s) {
@@ -245,17 +308,22 @@ pub fn popup(s: &State, key: &str, anchor: &str, text: &str, menu: &Menu, f: Fie
     } else {
         "No agent has that name."
     };
+    let count = found.len();
     PopupList::new(key.to_owned(), anchor.to_owned())
         .anchored(anchor.to_owned(), Side::Top, Align::Start, 6.0)
-        .label("Agents")
+        .label("Agents and skills")
         .width(440.0)
         .max_height(264.0)
         .padding(5.0)
         .items(items)
-        .active((!found.is_empty()).then_some(menu.active.min(found.len().saturating_sub(1))))
+        .active((count > 0).then_some(menu.active.min(count.saturating_sub(1))))
         .empty_message(empty)
         .on_active(move |s: &mut State, i| (f.menu)(s).active = i)
-        .on_choose(move |s: &mut State, name: &str, _: &mut Tx| choose(s, f, name))
+        .on_choose(move |s: &mut State, id: &str, _: &mut Tx| {
+            if let Some(choice) = id.parse().ok().and_then(|i: usize| found.get(i)) {
+                choose(s, f, choice);
+            }
+        })
         .on_close(move |s: &mut State| {
             let text = (f.edit)(s).text.clone();
             (f.menu)(s).closed_on = Some(text);
@@ -399,6 +467,20 @@ mod tests {
         assert_eq!(names(matches(&all, "")), ["Quick fixer", "Release Notes", "Reviewer"]);
         assert_eq!(names(matches(&all, "re")), ["Release Notes", "Reviewer"]);
         assert_eq!(names(matches(&all, "fix")), ["Quick fixer"]);
+    }
+
+    #[test]
+    fn the_menu_offers_skills_beside_agents_and_leaves_other_commands_alone() {
+        let skills: Vec<SkillSummary> = serde_json::from_value(serde_json::json!([{"name": "release-notes"}, {"name": "release-notes"}, {"name": "by-hand", "manualOnly": true}])).unwrap();
+        let of = |text| choices(&agents(), &skills, text);
+        assert_eq!(of("/").first(), Some(&Choice::NewSkill));
+        assert_eq!(of("/").len(), 5);
+        assert_eq!(of("/rel"), [Choice::Skill("release-notes".into())]);
+        assert_eq!(of("/skill"), [Choice::NewSkill]);
+        assert_eq!(of("/agent-rel"), [Choice::Agent("Release Notes".into())]);
+        for text in ["/compact", "/by-hand", "/release-notes now", "hello", ""] {
+            assert_eq!(of(text), [], "{text}");
+        }
     }
 
     #[test]
