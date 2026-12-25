@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bento_client::BrowserSetup;
 use rune::{El, Tx, col, row, spacer};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
 use super::{Load, heading, note, panel, state_line, title_row};
 use crate::browser::import::{self, Import, Source};
@@ -148,7 +148,7 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         .child(refresh);
     let mut out = col().w_full().gap(14.0).child(head);
     if s.browsing.supported {
-        out = out.child(bentos(p, &s.browsing.import, t, k));
+        out = out.child(links(s.browsing.links_outside, t, k)).child(bentos(p, &s.browsing.import, t, k));
     }
     let setup = match &p.setup {
         Load::Ready(b) => b,
@@ -159,6 +159,19 @@ pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
         return out.child(panel("browser-sandbox", t).child(note("Agents run in a sandbox, which cannot reach the browser on this computer. Choose Local process under Local Bento to use it.", t)));
     }
     out.child(claude(setup, t, k)).child(browse(p, setup, t))
+}
+
+/// Where a link clicked in the app opens.
+fn links(outside: bool, t: &Tokens, k: &Kit) -> El {
+    let pick = SegmentedControl::new(&["Bento's browser", "Your default browser"], Some(usize::from(outside)))
+        .label("Open links in")
+        .fit()
+        .on_pick(|s: &mut State, i, _: &mut Tx| crate::browser::choose_links(s, i == 1))
+        .build(k)
+        .key("browser-links");
+    panel("browser-links-panel", t)
+        .child(title_row("Open links in", Some(pick), t))
+        .child(note("Links in conversations, pull requests and artifacts. Sign in pages always open in your default browser.", t))
 }
 
 /// Bento's own browser: signing in with what other browsers here have, and signing out of it all.
