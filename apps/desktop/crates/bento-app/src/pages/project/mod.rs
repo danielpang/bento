@@ -335,7 +335,7 @@ pub fn new_chat(s: &mut State) {
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
 pub fn open_thread(s: &mut State, id: &str) {
-    if thread_open(s) == Some(id) && !s.browser.is_open() {
+    if thread_open(s) == Some(id) && !s.covered() {
         return close_thread(s);
     }
     s.chat.form = None;

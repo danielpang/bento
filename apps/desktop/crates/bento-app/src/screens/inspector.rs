@@ -1,5 +1,6 @@
 //! The inspector: the selected card, what can be done with it, and its review tabs.
 
+use crate::view::Home;
 use bento_client::RunStatus;
 use rune::{El, Tx, col, row, spacer};
 use rune_kit::{Kit, TextArea};
@@ -128,17 +129,18 @@ fn description(id: &str, text: &str, open: bool, t: &Tokens) -> El {
 }
 
 /// One transcript line, the same on every page that shows a conversation.
-pub(crate) fn entry(e: &Entry, n: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+pub(crate) fn entry(e: &Entry, n: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
     match e {
         Entry::User(text, said) => {
             let key = format!("user-{n}");
             let words = thread_report::for_a_person(text).unwrap_or_else(|| crate::media::split_attached(text).0.to_owned());
-            message::with_actions(user(text, &key, t, k), true, &words, *said, &key, s, t, k)
+            message::with_actions(user(text, &key, t, k), true, &words, *said, &key, None, s, t, k)
         }
         Entry::Media(files) => crate::media::strip(s, files, &format!("media-{n}"), t),
         Entry::Agent(text, said) => {
             let key = format!("agent-{n}");
-            message::with_actions(col().key(key.clone()).w_full().child(crate::view::prose(text, s, t, k).w_full()), false, text, *said, &key, s, t, k)
+            let more = crate::view::offers_view(text, home, s).then(|| message::show_as_view(home, &key, k));
+            message::with_actions(col().key(key.clone()).w_full().child(crate::view::prose(text, home, s, t, k).w_full()), false, text, *said, &key, more, s, t, k)
         }
         Entry::System(text) => linked_label(text.clone(), 11.5, 400.0, t.faint, t).wrap_anywhere().selectable(true).selection_color(k.selection()).key(format!("system-{n}")),
         Entry::Tools(calls) => tool_summary(calls.len(), tools_line(calls), t, k).key(format!("tools-{n}")),
@@ -175,7 +177,8 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
                 .border(1.0, mix(t.line, t.brand, 0.28))
                 .shrink()
                 .min_w(0.0)
-                .child(prose(words, k)),
+                // A person's tags are what they typed, not markup to drop.
+                .child(crate::theme::prose_markdown(words).html_as_text(true).build(k).selection_group(false)),
         );
     }
     if !files.is_empty() {
@@ -203,7 +206,7 @@ pub(crate) fn headed(c: El, b: &Block, t: &Tokens) -> El {
 
 /// A run's lines, its tool calls opening to their input and output. `scope` keeps one
 /// conversation's open rows apart from another's.
-pub(crate) fn block(b: &Block, i: usize, scope: &str, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
+pub(crate) fn block(b: &Block, i: usize, scope: &str, home: Home, days: &mut Days, s: &State, t: &Tokens, k: &Kit) -> El {
     let running = matches!(b.status, RunStatus::Queued | RunStatus::Starting | RunStatus::Running);
     let mut c = col().key(format!("block-{i}")).w_full().gap(10.0);
     if let Some(day) = days.opening(&b.entries, &format!("{scope}-{i}"), t) {
@@ -225,7 +228,7 @@ pub(crate) fn block(b: &Block, i: usize, scope: &str, days: &mut Days, s: &State
         }
         c = c.child(match e {
             Entry::Tools(calls) => drawer::conversation::tools(calls, &format!("tools-{scope}-{i}-{n}"), running, s, t, k),
-            other => entry(other, &n.to_string(), s, t, k),
+            other => entry(other, &n.to_string(), home, s, t, k),
         });
     }
     c

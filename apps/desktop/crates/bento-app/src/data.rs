@@ -28,7 +28,10 @@ pub enum Msg {
     RunStream { run: String, update: RunUpdate },
     Acted { feature: String, result: Result<(), String> },
     Sent { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
+    /// A message a part of a view sent (`view::answer`), which the composer never held.
+    Answered { feature: String, text: String, result: Result<bento_client::MessageResult, String> },
     Sessions(sessions::Msg),
+    Reader(crate::reader::Msg),
     Project(crate::pages::project::Msg),
     Artifacts(artifacts::Msg),
     Swarms(swarms::Msg),
@@ -81,6 +84,12 @@ impl From<crate::media::Msg> for Msg {
 impl From<crate::backdrop::Msg> for Msg {
     fn from(m: crate::backdrop::Msg) -> Msg {
         Msg::Backdrop(m)
+    }
+}
+
+impl From<crate::reader::Msg> for Msg {
+    fn from(m: crate::reader::Msg) -> Msg {
+        Msg::Reader(m)
     }
 }
 
@@ -450,8 +459,8 @@ pub fn refetch_board(s: &mut State) {
 
 pub fn select_card(s: &mut State, id: &str) {
     s.selected = Some(id.to_owned());
-    // The card's drawer and the browser share one place.
-    s.browser.pane.set_open(false);
+    // The card's drawer shares its place with the browser and the reader.
+    crate::browser::uncover(s);
     if s.transcript.feature != id {
         s.transcript = Transcript { feature: id.to_owned(), loading: true, ..Transcript::default() };
         s.conn.here().run_stream = None;
@@ -517,6 +526,21 @@ pub fn send_message(s: &mut State) {
         let result = c.message_feature(&feature, &text, &files, None).map_err(err);
         Msg::Sent { feature, text, result }
     });
+}
+
+/// Sends `words` to the open card as the person's message, leaving the composer as it is.
+/// False when nothing was sent.
+pub fn answer(s: &mut State, words: String) -> bool {
+    let (Some(c), Some(feature)) = (s.conn.client.clone(), s.selected.clone()) else { return false };
+    if s.transcript.sending {
+        return false;
+    }
+    s.transcript.sending = true;
+    s.conn.bus.spawn(move || {
+        let result = c.message_feature(&feature, &words, &[], None).map_err(err);
+        Msg::Answered { feature, text: words, result }
+    });
+    true
 }
 
 /// A folder can back several projects, each with its own coordinator, so a second one from the
@@ -646,6 +670,7 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
                 .collect();
             t.pending = conversation.pending.iter().map(|p| p.text.clone()).collect();
             t.sent.clear();
+            t.answering = None;
             let newest = active_run(&detail, &conversation);
             match newest {
                 Some(run) => {
@@ -716,6 +741,27 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
                 Err(e) => s.toast(e),
             }
         }
+        Msg::Answered { feature, .. } if s.selected.as_deref() != Some(&feature) || s.transcript.feature != feature => {}
+        Msg::Answered { text, result, .. } => {
+            s.transcript.sending = false;
+            match result {
+                Ok(sent) => {
+                    s.transcript.follow_after_send = true;
+                    // A live delivery echoes back through the stream, and stays the answer
+                    // until a read shows it.
+                    if sent.live != Some(true) {
+                        s.transcript.answering = None;
+                        s.transcript.sent.push(text);
+                    }
+                    load_detail(s);
+                    refetch_board(s);
+                }
+                Err(e) => {
+                    s.transcript.answering = None;
+                    s.toast(e);
+                }
+            }
+        }
         Msg::Acted { feature, result } => {
             s.busy = false;
             match result {
@@ -736,6 +782,7 @@ pub(crate) fn apply(s: &mut State, m: Msg) {
         Msg::Card(m) => crate::screens::card::apply(s, m),
         Msg::Review(m) => crate::screens::drawer::apply(s, m),
         Msg::Media(m) => crate::media::apply(s, m),
+        Msg::Reader(m) => crate::reader::apply(s, m),
         Msg::UsageSummary { until, result } => crate::telemetry::summarized(until, result),
         Msg::Browser(m) => crate::browser::apply(s, m),
         Msg::BrowserUse(m) => crate::browser_use::apply(s, m),
@@ -814,10 +861,87 @@ mod tests {
     fn sent(s: &mut State) -> Msg {
         loop {
             match s.conn.rx.recv_timeout(Duration::from_secs(5)).expect("the send came back").1 {
-                m @ Msg::Sent { .. } => return m,
+                m @ (Msg::Sent { .. } | Msg::Answered { .. }) => return m,
                 _ => {}
             }
         }
+    }
+
+    /// The open card's conversation ending with the agent asking `question`.
+    fn asked(s: &mut State, question: &str) {
+        on_card(s);
+        s.transcript.blocks = vec![Block { agent: "Claude".into(), status: RunStatus::Succeeded, continues: false, entries: vec![Entry::Agent(question.into(), None)] }];
+    }
+
+    fn turn_of(s: &State) -> crate::view::Turn {
+        let Some(Entry::Agent(text, _)) = s.transcript.blocks.iter().flat_map(|b| &b.entries).rev().find(|e| matches!(e, Entry::Agent(..))) else { panic!("no agent line") };
+        crate::view::Home::Card.turn(text, s)
+    }
+
+    #[test]
+    fn a_choice_is_sent_as_the_persons_message_and_leaves_what_they_were_typing() {
+        use crate::view::{Home, answer};
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(200, r#"{"queued":true}"#)).unwrap());
+        asked(&mut s, "Which one?");
+        assert!(turn_of(&s).open() && turn_of(&s).quiet);
+        s.composer = rune::TextEdit::new("half a thought");
+        answer(&mut s, Home::Card, "Make it a setting".into());
+        assert!(turn_of(&s).chose("Make it a setting") && !turn_of(&s).open(), "the choice is marked while it is on its way");
+        answer(&mut s, Home::Card, "Keep it a constant".into());
+        assert!(turn_of(&s).chose("Make it a setting"), "a second press while the first is on its way does nothing");
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert_eq!(s.transcript.waiting(), ["Make it a setting"]);
+        assert_eq!(s.composer.text, "half a thought");
+        assert!(turn_of(&s).chose("Make it a setting") && !turn_of(&s).chose("Keep it a constant"));
+    }
+
+    #[test]
+    fn a_choice_the_server_refused_can_be_pressed_again() {
+        use crate::view::{Home, answer};
+        let mut s = State::new();
+        s.conn.client = Some(Client::new(&server(409, r#"{"error":"This card is archived."}"#)).unwrap());
+        asked(&mut s, "Which one?");
+        answer(&mut s, Home::Card, "Make it a setting".into());
+        let m = sent(&mut s);
+        apply(&mut s, m);
+        assert!(turn_of(&s).open());
+        assert!(s.transcript.waiting().is_empty());
+        assert!(!s.transcript.sending);
+        answer(&mut s, Home::Elsewhere, "Make it a setting".into());
+        assert!(turn_of(&s).open(), "nobody answers from a swarm's drawer");
+    }
+
+    #[test]
+    fn what_a_choice_shows_comes_from_the_conversation() {
+        let mut s = State::new();
+        asked(&mut s, "Which one?");
+        let said = |text: &str| Entry::User(text.into(), None);
+        let lines = &mut s.transcript.blocks[0].entries;
+        lines.push(said("Make it a setting"));
+        lines.push(Entry::Agent("Which one?".into(), None));
+        // The same words twice are two messages: the first was answered, the second was not.
+        let Entry::Agent(first, _) = &s.transcript.blocks[0].entries[0] else { unreachable!() };
+        let first = crate::view::Home::Card.turn(first, &s);
+        assert!(first.chose("Make it a setting") && !first.open());
+        assert!(turn_of(&s).open() && turn_of(&s).quiet);
+        // The agent going on is not an answer, and the message is no longer the one to answer.
+        s.transcript.blocks[0].entries.truncate(1);
+        s.transcript.blocks[0].entries.push(Entry::Agent("Never mind, I chose.".into(), None));
+        let Entry::Agent(first, _) = &s.transcript.blocks[0].entries[0] else { unreachable!() };
+        let first = crate::view::Home::Card.turn(first, &s);
+        assert_eq!((first.open(), first.answered), (false, None));
+        // A message the run took with another is found inside the joined line.
+        s.transcript.blocks[0].entries.truncate(1);
+        s.transcript.blocks[0].entries.push(said("Make it a setting\nand rename it"));
+        assert!(turn_of(&s).chose("Make it a setting") && !turn_of(&s).chose("Make it"));
+        // Tool calls after the message mean the agent is at work.
+        s.transcript.blocks[0].entries.truncate(1);
+        s.transcript.blocks[0].entries.push(Entry::Tools(Vec::new()));
+        assert!(turn_of(&s).open() && !turn_of(&s).quiet);
+        // A message drawn from somewhere else stands nowhere.
+        assert_eq!(crate::view::Home::Card.turn("Which one?", &s), crate::view::Turn::default());
     }
 
     #[test]

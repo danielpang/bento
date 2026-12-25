@@ -192,6 +192,12 @@ impl Client {
         self.get(&format!("/api/features/{}/conversation", encode(feature_id)))
     }
 
+    /// A text file of the card's work, by the path an agent wrote for it. 404 for anything
+    /// outside the card's repositories.
+    pub fn feature_file(&self, feature_id: &str, path: &str) -> Result<CardFile> {
+        self.get(&format!("/api/features/{}/file?path={}", encode(feature_id), encode(path)))
+    }
+
     /// Says something to the card's agent: resumes an idle session, or is
     /// delivered to or queued behind a working one.
     /// `agent` hands the conversation to that saved agent from this message on.

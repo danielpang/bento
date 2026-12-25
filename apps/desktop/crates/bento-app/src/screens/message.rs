@@ -72,11 +72,21 @@ fn divider(words: &str, key: &str, t: &Tokens) -> El {
 /// `message` with its actions over its top right corner while the pointer is on it: the time
 /// it was said, the whole date on hover, and a copy of `text`.
 /// A bubble's actions sit on its top edge; bare prose has no edge, so they rise into the gap above it.
-pub fn with_actions(message: El, bubble: bool, text: &str, said: Said, key: &str, s: &State, t: &Tokens, k: &Kit) -> El {
-    message.hover_group().child(actions(text, said, if bubble { -14.0 } else { -22.0 }, key, s, t, k))
+/// `more` is a button of the message's own, before the copy button.
+pub fn with_actions(message: El, bubble: bool, text: &str, said: Said, key: &str, more: Option<El>, s: &State, t: &Tokens, k: &Kit) -> El {
+    message.hover_group().child(actions(text, said, if bubble { -14.0 } else { -22.0 }, key, more, s, t, k))
 }
 
-fn actions(text: &str, said: Said, top: f32, key: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+/// Asks the agent to draw its last answer as a view.
+pub fn show_as_view(home: crate::view::Home, key: &str, k: &Kit) -> El {
+    icons::button(&icons::VIEW, "Show as a view")
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut State| crate::view::answer(s, home, crate::view::SHOW_AS_VIEW.to_owned()))
+        .build(k)
+        .key(format!("{key}-as-view"))
+}
+
+fn actions(text: &str, said: Said, top: f32, key: &str, more: Option<El>, s: &State, t: &Tokens, k: &Kit) -> El {
     let copied = s.copied.as_ref().is_some_and(|(at, _)| at == key);
     let words = text.trim().to_owned();
     let what = key.to_owned();
@@ -104,7 +114,7 @@ fn actions(text: &str, said: Said, top: f32, key: &str, s: &State, t: &Tokens, k
     if let Some(at) = said.map(clock::local) {
         bar = bar.child(label(clock::time_of_day(&at), 11.0, 500.0, t.faint).px(4.0).help(clock::full(&at)).key(format!("{key}-time")));
     }
-    bar.child(copy)
+    more.into_iter().fold(bar, El::child).child(copy)
 }
 
 /// Clears the copy button's check once it has shown. Returns whether it went, and when to look again.

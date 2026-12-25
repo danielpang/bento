@@ -205,8 +205,9 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
             _ => pages::view(s, cx, t, k, layer),
         }
     };
-    let browsing = s.browser.is_open();
+    let (reading, browsing) = (s.reader.is_open(), s.browser.is_open());
     let side = match s.screen {
+        _ if reading => Some(crate::reader::panel(s, t, k)),
         _ if browsing => Some(crate::browser::panel(s, t, k)),
         Screen::Board if composing => None,
         Screen::Board => s.selected.as_deref().and_then(|id| s.card(id)).map(|_| inspector::inspector(s, t, k, layer)),
@@ -238,6 +239,7 @@ fn shell(s: &State, cx: &mut Cx<State>, t: &Tokens, k: &Kit, layer: &mut Vec<El>
     }
     if let Some(side) = side {
         let mut pane = match s.screen {
+            _ if reading => s.reader.pane,
             _ if browsing => s.browser.pane,
             Screen::Project => pages::project::side_pane(s),
             Screen::Sessions => s.session_inspector,

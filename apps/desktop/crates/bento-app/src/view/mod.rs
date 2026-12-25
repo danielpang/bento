@@ -3,6 +3,8 @@
 //! A view is text until `bento_view` has read it, and the reader knows a closed list of tags,
 //! so nothing an agent writes here runs.
 
+mod act;
+mod actions;
 mod code;
 mod data;
 mod draw;
@@ -20,33 +22,80 @@ use bento_view::{Refusal, View};
 use rune::El;
 use rune_kit::{Kit, Markdown};
 
+#[cfg(test)]
+pub use act::Turn;
+pub use act::{Home, SHOW_AS_VIEW, answer, offers_view};
+pub use code::lang_of;
 pub use shown::Shown;
 
 use crate::state::State;
 use crate::theme::{self, Tokens};
 
-/// A finished message.
-pub fn prose(text: &str, s: &State, t: &Tokens, k: &Kit) -> El {
-    with_views(theme::prose_markdown(text), text, false, s, t, k).build(k).selection_group(false)
+/// A finished message, in the conversation `home`.
+pub fn prose(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
+    with_views(theme::prose_markdown(text), text, home, false, s, t, k).build(k).selection_group(false)
 }
 
 /// A draft still arriving, drawn as the finished message will be.
-pub fn draft(text: &str, s: &State, t: &Tokens, k: &Kit) -> El {
+pub fn draft(text: &str, home: Home, s: &State, t: &Tokens, k: &Kit) -> El {
     let md = theme::markdown(text).selectable(false).streaming(true);
-    with_views(md, text, true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
+    with_views(md, text, home, true, s, t, k).build(k).key("draft").w_full().opacity(0.75)
+}
+
+/// What a part needs from the window to say what it can do, read once per message.
+#[derive(Clone)]
+struct Around {
+    home: Home,
+    /// A message sent from here would go somewhere.
+    answers: bool,
+    /// Where the message stands: whether it can still be answered, and what answered it.
+    turn: act::Turn,
+    /// The card whose files can be read.
+    feature: Option<String>,
+    /// The key of what was last copied.
+    copied: Option<String>,
+}
+
+impl Around {
+    fn of(text: &str, home: Home, s: &State) -> Around {
+        Around { home, answers: home.answers(s), turn: home.turn(text, s), feature: home.feature(s).map(str::to_owned), copied: copied(s) }
+    }
+
+    /// Beside the conversation, where a view is read and not answered: the conversation
+    /// behind the reader can change while it stays open.
+    fn apart(feature: Option<String>, s: &State) -> Around {
+        Around { home: Home::Elsewhere, answers: false, turn: act::Turn::default(), feature, copied: copied(s) }
+    }
+}
+
+fn copied(s: &State) -> Option<String> {
+    s.copied.as_ref().map(|(key, _)| key.clone())
 }
 
 /// A renderer turns off the kit's cache of the whole message, so only a message that holds a
 /// view pays for one.
-fn with_views(md: Markdown, text: &str, draft: bool, s: &State, t: &Tokens, k: &Kit) -> Markdown {
+fn with_views(md: Markdown, text: &str, home: Home, draft: bool, s: &State, t: &Tokens, k: &Kit) -> Markdown {
     let Some(lead) = lead(text) else { return md };
-    let (message, shown, t, k) = (hash(&lead), Rc::clone(&s.views), t.clone(), k.clone());
+    let (message, shown, around, t, k) = (hash(&lead), Rc::clone(&s.views), Around::of(text, home, s), t.clone(), k.clone());
     md.fence_renderer(FENCE, move |src, cx| {
         let view = read(src, draft);
         let view = view.as_ref().as_ref().ok()?;
-        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, streaming: cx.streaming && cx.open };
-        draw::view(view, src, block_place(message, cx.index, src), &ctx)
+        let streaming = cx.streaming && cx.open;
+        let at = block_place(message, cx.index, src);
+        let ctx = draw::Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming };
+        let drawn = draw::view(view, src, at, &ctx)?;
+        Some(if streaming { drawn } else { rune::el().w_full().hover_group().child(drawn).child(actions::enlarge(crate::reader::LargeView { src: src.to_owned(), at, feature: around.feature.clone(), answered: around.turn.answered.clone() }, &t, &k)) })
     })
+}
+
+/// A view block at whatever width it is given. It shows what was picked and takes no answer.
+pub fn large(large: &crate::reader::LargeView, s: &State, t: &Tokens, k: &Kit) -> Option<El> {
+    let src = large.src.as_str();
+    let view = read(src, false);
+    let view = view.as_ref().as_ref().ok()?;
+    let mut around = Around::apart(large.feature.clone(), s);
+    around.turn.answered = large.answered.clone();
+    draw::view(view, src, large.at, &draw::Ctx { t, k, shown: &s.views, around: &around, streaming: false })
 }
 
 const FENCE: &str = "view";

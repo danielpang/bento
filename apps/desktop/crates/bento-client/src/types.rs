@@ -334,6 +334,19 @@ pub struct AgentProfile {
     pub skill: Option<String>,
 }
 
+/// A text file of a card's work (`GET /api/features/:id/file`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardFile {
+    pub repository: String,
+    /// Inside the repository.
+    pub path: String,
+    pub text: String,
+    /// Where the file is on this machine, while the card has a checkout.
+    #[serde(default)]
+    pub host_path: Option<String>,
+}
+
 /// What `POST /api/features/:id/message` did with the message.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -5,7 +5,7 @@ use rune::{El, col};
 use rune_kit::Kit;
 
 use super::parts::{self, Tone};
-use super::{code, data};
+use super::{actions, code, data};
 use super::{Shown, hash};
 use crate::theme::{self, Tokens};
 
@@ -13,6 +13,7 @@ pub struct Ctx<'a> {
     pub t: &'a Tokens,
     pub k: &'a Kit,
     pub shown: &'a Shown,
+    pub(super) around: &'a super::Around,
     /// More of the block may still arrive.
     pub streaming: bool,
 }
@@ -140,6 +141,19 @@ fn element(e: &Element, at: u64, c: &Ctx) -> El {
         Tag::Timeline => {
             let events = e.items(Tag::Event).enumerate().map(|(i, event)| (said(event, "when").unwrap_or_default(), said(event, "title"), flow(event.children(), hash(&(at, i)), c)));
             with_strays(e, Tag::Event, data::timeline(events.collect(), t), at, c)
+        }
+        Tag::Choices => {
+            let words: Vec<String> = e.items(Tag::Choice).map(|choice| choice.raw().unwrap_or_default().trim().to_owned()).filter(|w| !w.is_empty()).collect();
+            // Not while the set is still arriving: the next choice may be the one meant.
+            let live = c.around.answers && c.around.turn.open() && !c.streaming && !e.open;
+            let picked = words.iter().position(|w| c.around.turn.chose(w));
+            with_strays(e, Tag::Choice, actions::choices(words, picked, live, c.around.home, t), at, c)
+        }
+        Tag::Copy if e.raw().is_some_and(|text| !text.trim().is_empty()) => actions::copy(said(e, "label").as_deref(), e.raw().unwrap_or_default(), at, c.around.copied.as_deref(), t, c.k),
+        Tag::Open if e.text("file").is_some_and(|file| !file.trim().is_empty()) => {
+            let line = e.number("line").map(|n| n as usize);
+            let feature = c.around.feature.clone().filter(|_| !e.open);
+            actions::open(e.text("file").unwrap_or_default().trim(), line, e.raw(), feature, t)
         }
         Tag::Image => data::image(&said(e, "src").unwrap_or_default(), said(e, "alt").as_deref(), t),
         _ => plain(e, at, c),
@@ -291,8 +305,10 @@ mod tests {
             for end in (0..=src.len()).filter(|i| src.is_char_boundary(*i)) {
                 let part = &src[..end];
                 let read = bento_view::parse(part).unwrap();
-                for streaming in [true, false] {
-                    view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, streaming });
+                for (streaming, answers) in [(true, true), (false, true), (false, false)] {
+                    let turn = crate::view::act::Turn { answered: None, latest: true, quiet: true };
+                    let around = crate::view::Around { home: crate::view::Home::Session, answers, turn, feature: answers.then(|| "f".to_owned()), copied: None };
+                    view(&read, part, 7, &Ctx { t: &t, k: &k, shown: &shown, around: &around, streaming });
                 }
             }
         }

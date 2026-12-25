@@ -38,6 +38,8 @@ pub fn show(s: &mut State, screen: Screen) {
         Screen::Settings => settings::leave(s),
     }
     s.conn.release(old, None);
+    // What the reader shows belongs to the page being left.
+    s.reader.close();
     s.screen = screen;
     enter(s);
 }
