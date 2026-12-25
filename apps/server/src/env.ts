@@ -25,7 +25,7 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   CURSOR_API_KEY: z.string().optional(),
 
-  /** Runs this process drives at once. */
+  /** Agents this process has working at once. One that only waits for a message does not count. */
   BENTO_MAX_CONCURRENT_RUNS: z.coerce.number().int().positive().default(4),
   /** A runner-claimed run with no report for this long is requeued. */
   BENTO_RUNNER_CLAIM_TIMEOUT_MIN: z.coerce.number().int().positive().default(45),

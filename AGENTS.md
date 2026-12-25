@@ -946,7 +946,11 @@ message, and the holder claims it through its live session's `pump`.
 The two-server test is `run-ownership.e2e.test.ts`.
 
 Read the slot count through `runSlots` in `env.ts`, never
-`BENTO_MAX_CONCURRENT_RUNS` directly. `enqueueRun` publishes a `queued`
+`BENTO_MAX_CONCURRENT_RUNS` directly. A slot is a worker of `run.execute`, and
+a run gives it back when its agent first waits for a message
+(`untilDoneOrWaiting`), so held agents never keep a queued run waiting. A held
+agent that is spoken to again works without a slot: the limit bounds what
+starts, not what is resumed in place. `enqueueRun` publishes a `queued`
 control so another process's pollers wake for a run this one queued.
 `BENTO_DIRECT_DATABASE_URL` carries the LISTEN connection and the
 migration lock when `DATABASE_URL` is a transaction mode pooler. The

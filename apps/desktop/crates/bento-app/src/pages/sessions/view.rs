@@ -766,13 +766,13 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
     }
     let refusal = if offer { o.publish_refusal() } else { None };
     let mut publish_button = offer.then(|| {
-        let name = match (o.publishing, current.is_empty()) {
+        let name = match (o.publishing, !o.updates_pr()) {
             (true, _) => "Creating…",
             (false, true) => "Create PR",
             (false, false) => "Update PR",
         };
         let refusal = refusal.or(o.publishing.then_some("The pull request is on its way."));
-        let help = if current.is_empty() {
+        let help = if !o.updates_pr() {
             "Push this branch and open a pull request on GitHub"
         } else {
             "Push the newest commits to the pull request"
@@ -782,7 +782,7 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
     });
     let mut p = col().key("session-pull-requests").w_full().gap(8.0).child(label("Pull requests", 11.0, 500.0, t.faint));
     for (n, (name, number, url)) in prs.into_iter().enumerate() {
-        let merged = o.pr_merged(url);
+        let (merged, closed) = (o.pr_merged(url), o.pr_is(url, "closed"));
         let url = url.clone();
         let open = Button::new(format!("#{number}"))
             .variant(ButtonVariant::Ghost)
@@ -792,7 +792,11 @@ fn pull_requests(o: &Open, publish: bool, t: &Tokens, k: &Kit) -> Option<El> {
             })
             .build(k)
             .key(format!("session-pr-{n}"));
-        let mut line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink()).child(spacer());
+        let mut line = row().w_full().gap(8.0).center_y().child(label(name.clone(), 12.5, 500.0, t.text).truncate().shrink());
+        if closed {
+            line = line.child(crate::screens::card::pulls::chip("Closed", t.faint, t));
+        }
+        line = line.child(spacer());
         if n == 0 && !current.is_empty() && let Some(button) = publish_button.take() {
             line = line.child(button);
         }
