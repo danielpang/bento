@@ -184,7 +184,8 @@ pub(crate) fn user(text: &str, key: &str, t: &Tokens, k: &Kit) -> El {
                 .border(1.0, mix(t.line, t.brand, 0.28))
                 .shrink()
                 .min_w(0.0)
-                .child(prose(words, k)),
+                // A person's tags are what they typed, not markup to drop.
+                .child(crate::theme::prose_markdown(words).html_as_text(true).build(k).selection_group(false)),
         );
     }
     if !files.is_empty() {

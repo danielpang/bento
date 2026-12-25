@@ -91,8 +91,8 @@ pub fn open(file: &str, line: Option<usize>, words: Option<&str>, feature: Optio
     row().w_full().child(chip.on_press(move |s: &mut State| act::open(s, feature.clone(), file.clone(), line)).key("open"))
 }
 
-/// The button that opens a whole view in the reader, shown on the view's corner when the
-/// pointer is over it.
+/// The button that opens a whole view in the reader, shown when the pointer is over the view.
+/// On the bottom corner: a message's own actions sit on the top one.
 pub fn enlarge(src: &str, at: u64, feature: Option<String>, t: &Tokens, k: &Kit) -> El {
     let src = src.to_owned();
     let button = icons::button(&icons::EXPAND, "Open larger")
@@ -100,5 +100,5 @@ pub fn enlarge(src: &str, at: u64, feature: Option<String>, t: &Tokens, k: &Kit)
         .on_press(move |s: &mut State| crate::reader::open_view(s, crate::reader::LargeView { src: src.clone(), at, feature: feature.clone() }))
         .build(k)
         .key("enlarge");
-    el().radius(7.0).fill(t.raised).border(1.0, t.line).pin(None, Some(-12.0), Some(0.0), None).group_opacity(0.0, 1.0).child(button)
+    el().radius(7.0).fill(t.raised).border(1.0, t.line).pin(None, None, Some(0.0), Some(-12.0)).group_opacity(0.0, 1.0).child(button)
 }
