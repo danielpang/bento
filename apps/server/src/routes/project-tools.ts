@@ -23,7 +23,7 @@ import {
 } from "../orchestrator/project-chat.js";
 import { listProjectPullRequests } from "../orchestrator/project-pulls.js";
 import { publishCard } from "../orchestrator/publish-card.js";
-import { recordPullRequestDescription } from "../orchestrator/pull-request-description.js";
+import { recordPullRequestText } from "../orchestrator/pull-request-description.js";
 import { isSessionCard } from "../orchestrator/session-card.js";
 import { releaseHeldRuns } from "../orchestrator/held-run.js";
 import { proposeSkill } from "../orchestrator/skill-proposals.js";
@@ -174,8 +174,7 @@ export function projectToolRoutes(ctx: AppContext, skills: SkillStore = skillSto
       if (tool !== "open_pull_request") {
         return say(who.feature.projectSessionId ? "Unknown command. The commands are open_pull_request, save_skill, tell_coordinator, update_todos and check_view." : "Unknown command. The commands are open_pull_request, save_skill and check_view.");
       }
-      const description = arg("description");
-      if (description) await recordPullRequestDescription(ctx, { feature: who.feature, runId: run.id, body: description });
+      await recordPullRequestText(ctx, { feature: who.feature, runId: run.id, title: arg("title"), body: arg("description") });
       return say(await openPullRequest(who.feature, run.startedBy, true));
     }
 
@@ -183,6 +182,7 @@ export function projectToolRoutes(ctx: AppContext, skills: SkillStore = skillSto
       case "open_pull_request": {
         const thread = await threadOf(coordinator, arg("id"));
         if (!thread) return say("No pull request was opened: no thread in this project has that id. list_threads shows them.");
+        await recordPullRequestText(ctx, { feature: thread, runId: run.id, title: arg("title") });
         return say(await openPullRequest(thread, run.startedBy, false));
       }
       case "list_pull_requests": {

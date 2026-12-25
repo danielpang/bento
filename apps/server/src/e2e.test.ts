@@ -1889,6 +1889,51 @@ test(
   },
 );
 
+test("a restart ends an agent that only waited for a message as finished, not failed", { timeout: 60_000 }, async () => {
+  const { project, stages: projectStages } = await setupProject("Quit while waiting");
+  const profile = await fakeProfile("quit-waiting-fake");
+
+  const plant = async (title: string, payloads: Record<string, unknown>[]) => {
+    const feature = await createFeature(project.id, title);
+    const [run] = await ctx.db
+      .insert(agentRuns)
+      .values({
+        type: "pipeline",
+        featureId: feature.id,
+        stageId: projectStages[0]!.id,
+        agentProfileId: profile.id,
+        prompt: "look around",
+        status: "running",
+        executor: "server",
+        agentStartedAt: new Date(),
+        liveSession: true,
+        cliSessionId: "ses_held",
+      })
+      .returning();
+    await ctx.db.insert(runEvents).values(payloads.map((payload, i) => ({ runId: run!.id, seq: i + 1, type: String(payload.type), payload })));
+    return run!.id;
+  };
+  const said = (role: string, text: string) => ({ type: "message", role, text });
+  const finished = { type: "result", ok: true, sessionId: "ses_held", costUsd: 0.25 };
+  const waiting = await plant("Waiting", [said("user", "look around"), said("assistant", "Done."), finished, said("system", "Saved a file.")]);
+  const stopped = await plant("Stopped", [said("user", "look around"), { type: "result", ok: false, interrupted: true, error: "Interrupted." }]);
+  const answering = await plant("Answering", [said("user", "look around"), finished, said("user", "and this")]);
+  const failing = await plant("Failing", [said("user", "look around"), { type: "result", ok: false, error: "boom" }]);
+
+  await recoverInterruptedRuns(ctx);
+
+  const read = async (id: string) => (await ctx.db.select().from(agentRuns).where(eq(agentRuns.id, id)))[0]!;
+  const after = await read(waiting);
+  assert.equal(after.status, "succeeded");
+  assert.equal(after.error, null);
+  assert.equal(after.cliSessionId, "ses_held", "the next message resumes the conversation");
+  assert.equal(Number(after.costUsd), 0.25, "what its turns cost is kept");
+  assert.equal((await read(stopped)).status, "cancelled", "a stopped turn is the person's stop");
+  assert.equal((await read(stopped)).error, null);
+  assert.equal((await read(answering)).status, "failed", "a message it had not answered was cut off");
+  assert.equal((await read(failing)).status, "failed");
+});
+
 test("a restart reattaches to a run still working in its sandbox", { timeout: 60_000 }, async () => {
   const { project, stages: projectStages } = await setupProject("Reattach recovery");
   const feature = await createFeature(project.id, "Reattached card");

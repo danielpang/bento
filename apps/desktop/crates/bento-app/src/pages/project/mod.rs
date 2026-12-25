@@ -601,7 +601,9 @@ pub fn save(s: &mut State) {
 /// else on the free model while nothing else is set up.
 fn first_message(chat: &ProjectChat, free: Option<(&'static str, String)>) -> Compose {
     let agent = chat.coordinator_agent.as_ref().map(|a| (a.cli.as_str(), a.model.as_str()));
-    Compose::new(agent.or(free.as_ref().map(|(cli, model)| (*cli, model.as_str()))))
+    let mut compose = Compose::new(agent.or(free.as_ref().map(|(cli, model)| (*cli, model.as_str()))));
+    compose.picked = agent.is_some();
+    compose
 }
 
 pub fn apply(s: &mut State, m: Msg) {
