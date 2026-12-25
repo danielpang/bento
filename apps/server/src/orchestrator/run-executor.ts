@@ -144,7 +144,7 @@ import {
   sweepExpiredGrants,
 } from "../mcp/grants.js";
 import { sweepExpiredOAuth } from "../mcp/oauth-sweep.js";
-import { pullRequestTemplateFor, shouldIncludeStageNotes, shouldShareAgentAuth } from "../settings.js";
+import { pullRequestTemplateFor, shouldShareAgentAuth } from "../settings.js";
 import { ACTIVE_RUN_STATUSES, projectHasRepositories, startRunIfIdle } from "./start-run.js";
 import { enqueueRun, INTERACTIVE_POLL_SECONDS, QUEUE_POLL_SECONDS, RUN_WORKER_POLL_SECONDS } from "./queue.js";
 import { registerSandboxOperationReconciliation } from "./sandbox-operations.js";
@@ -1402,7 +1402,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
       publishNotes.push(wording.noConnection);
     }
     if (mustPublish && publisher) {
-      const includeStageNotes = await shouldIncludeStageNotes(ctx);
       const template = await pullRequestTemplateFor(ctx);
       const publishables = publishableRepositories({ repoRows, prepared, handle, driver: settlement.driver });
       const { published, failures, notesOnly } = await publishFeatureBranches(ctx.db, publisher, {
@@ -1411,7 +1410,7 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
         branch,
         repositories: publishables,
         template,
-      }, { includeStageNotes });
+      });
       const [runRow] = await ctx.db
         .select({ startedBy: agentRuns.startedBy })
         .from(agentRuns)
@@ -1430,7 +1429,6 @@ async function settleAgentResult(ctx: AppContext, settlement: RunSettlement): Pr
           publisher,
           branch,
           repositories: publishables,
-          includeStageNotes,
           template,
         },
         runRow?.startedBy ?? "system",

@@ -4284,15 +4284,6 @@ test("stage write-ups stay on the branch but out of the pull request", { timeout
 
   const local = await run("git", ["-C", work, "ls-tree", "-r", "--name-only", branch]);
   assert.match(local.stdout, /docs\/bento\/design\.md/, "the worktree keeps the write-up");
-
-  await publishFeatureBranches(
-    ctx.db,
-    publisher,
-    { featureId: feature.id, featureTitle: "Notes stay home", branch, repositories },
-    { remoteUrl: () => bare, includeStageNotes: true },
-  );
-  const withNotes = await run("git", ["-C", bare, "ls-tree", "-r", "--name-only", branch]);
-  assert.match(withNotes.stdout, /docs\/bento\/design\.md/, "the setting puts them back");
 });
 
 function repoNameOf(checkout: string): string {
