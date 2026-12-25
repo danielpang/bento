@@ -1,4 +1,5 @@
 import type { ThreadSummary } from "./project-chat.js";
+import { REPLY_DIAGRAM_LINE } from "./prompt.js";
 
 /** The environment the coordinator's commands read. The second is not named TOKEN or KEY: Codex drops such names from its shell. */
 export const PROJECT_TOOLS_URL_ENV = "BENTO_PROJECT_URL";
@@ -115,6 +116,7 @@ export function buildCoordinatorPrompt(input: CoordinatorPromptInput): string {
       AGENT_COMMAND_RULE_OFFLINE,
     );
   }
+  lines.push("", REPLY_DIAGRAM_LINE);
   if (input.instructions?.trim()) {
     lines.push("", "Standing instructions for this project, written by the person:", input.instructions.trim());
   }

@@ -1,7 +1,7 @@
 use bento_client::{FeatureStatus, ProjectSession, RunStatus};
 use rune::{Cx, El, Key, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::diff::DiffView;
-use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, Markdown, SegmentedControl, Select, TextArea, TextInput};
+use rune_kit::{IconButtonVariant, Button, ButtonVariant, Kit, SegmentedControl, Select, TextArea, TextInput};
 
 use super::{Archive, Compose, HARNESSES, List, Open, Pane, StopDoes, ago, initials, now_unix, run_words, token_count};
 use crate::attach::Target;
@@ -485,7 +485,7 @@ fn transcript(s: &State, o: &Open, t: &Tokens, k: &Kit) -> El {
     if let Some(live) = &tr.live {
         let mut b = block(live, tr.blocks.len(), &o.feature, &mut days, s, t, k).key("block-live");
         if !tr.draft.is_empty() {
-            b = b.child(Markdown::new(tr.draft.clone()).streaming(true).build(k).key("draft").w_full().opacity(0.75));
+            b = b.child(crate::theme::draft(tr.draft.clone(), k));
         }
         c = c.child(b);
     }

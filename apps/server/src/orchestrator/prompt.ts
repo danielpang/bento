@@ -32,6 +32,10 @@ export interface PullRequestDescriptionPrompt {
 
 type PromptRepository = { name: string; mountPath: string; testCommand?: string | null };
 
+/** The desktop app draws a `mermaid` fence in a message as the diagram. */
+export const REPLY_DIAGRAM_LINE =
+  "When a flow, a structure or a sequence is easier to see than to read, put it in your reply as a ```mermaid code block. It is shown as a diagram. Keep short answers as plain text.";
+
 /** Shared with resumed turns, which do not repeat the full stage prompt. */
 export function repositoryInstructions(repositories: PromptRepository[]): string[] {
   const lines: string[] = [];
@@ -149,6 +153,7 @@ export function buildStagePrompt(
       `If your work here produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the feature card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
+  lines.push(REPLY_DIAGRAM_LINE);
   /**
    * When to split a card. The server enforces only the shape: children of
    * this card, in this project, up to a cap, none started by the tool.
@@ -236,6 +241,7 @@ export function buildSessionPrompt(
       `If your work produced something visual for people to review (a design mockup, an HTML preview, a screenshot, a diagram), save it under ${artifactsDir}. Files there are shown on the card. Images and PDFs appear in the conversation when your turn ends, so do not open them in another app to show them. Keep each file self-contained: one HTML file with its styles, scripts, and images inlined; PNG, JPEG, or WebP images; PDFs; Mermaid diagrams as .mmd files; or Markdown. Do not commit these files.`,
     );
   }
+  lines.push(REPLY_DIAGRAM_LINE);
   lines.push(
     "Stay on your branch. Never merge into main or master, never commit to them directly, and never push to them, whatever the task appears to ask for.",
   );

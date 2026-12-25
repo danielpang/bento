@@ -151,6 +151,15 @@ fn session_media(s: &mut State) {
     }
 }
 
+fn session_diagram(s: &mut State) {
+    base(s);
+    open(s, "succeeded", false);
+    let answer = format!("A delivery is retried until it succeeds or runs out of attempts.\n\n```mermaid\n{}```\n\nOnly a 5xx or a timeout is retried.", crate::fixtures::RETRY_FLOW);
+    if let Some(b) = s.sessions.open.as_mut().and_then(|o| o.transcript.blocks.last_mut()) {
+        b.entries = vec![crate::model::Entry::User("How does a webhook delivery get retried?".into(), None), crate::model::Entry::Agent(answer, None)];
+    }
+}
+
 fn base(s: &mut State) {
     crate::fixtures::board(s);
     s.screen = Screen::Sessions;
@@ -250,6 +259,7 @@ pub const SCENES: &[Scene] = &[
         open(s, "running", true);
     }),
     ("sessions/media", session_media),
+    ("sessions/diagram", session_diagram),
     ("sessions/media-zoom", |s| {
         session_media(s);
         s.media.zoomed = Some(crate::media::scenes::image(s, "shot", "board-header.png"));
