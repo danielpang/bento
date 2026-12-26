@@ -244,7 +244,7 @@ fn load_run(s: &mut State, run: &str) {
 pub(crate) fn fetches(a: &RunArtifact) -> Option<bool> {
     match a.kind.as_str() {
         "image" => Some(true),
-        "markdown" | "mermaid" => Some(false),
+        "markdown" | "mermaid" | "theme" => Some(false),
         "file" if a.mime.starts_with("text/") => Some(false),
         _ => None,
     }
@@ -254,9 +254,24 @@ fn select(s: &mut State, feature: &str, id: &str, read: bool) {
     s.artifacts.selected = Some((feature.to_owned(), id.to_owned()));
     s.artifacts.reading = read;
     let Some(a) = selected_artifact(s).cloned() else { return };
+    fetch_body(s, &a);
+}
+
+/// Opens the page on one of `feature`'s artifacts, from somewhere else in the window.
+pub fn reveal(s: &mut State, feature: &str, a: &RunArtifact) {
+    super::show(s, crate::state::Screen::Artifacts);
+    if s.artifacts.expanded.insert(feature.to_owned()) {
+        load_files(s, feature);
+    }
+    s.artifacts.selected = Some((feature.to_owned(), a.id.clone()));
+    s.artifacts.reading = true;
+    fetch_body(s, a);
+}
+
+fn fetch_body(s: &mut State, a: &RunArtifact) {
     if s.artifacts.body.as_ref().is_none_or(|(b, _)| *b != a.id) {
         s.artifacts.body = None;
-        if let Some(image) = fetches(&a) {
+        if let Some(image) = fetches(a) {
             let artifact = a.id.clone();
             if s.conn.spawn(move |c: Client| Msg::Body { result: c.artifact_content(&artifact), id: artifact, image }) {
                 s.artifacts.body = Some((a.id.clone(), Load::Loading));
@@ -293,6 +308,7 @@ fn kind_label(kind: &str) -> &'static str {
         "mermaid" => "Mermaid",
         "image" => "Image",
         "html" => "HTML",
+        "theme" => "Theme",
         _ => "File",
     }
 }
@@ -311,6 +327,7 @@ pub(crate) fn kind_ext(kind: &str, path: Option<&str>) -> String {
         "mermaid" => "MMD",
         "image" => "IMG",
         "html" => "HTML",
+        "theme" => "THEME",
         _ => "FILE",
     }
     .into()
@@ -734,6 +751,7 @@ pub(crate) fn preview(a: &RunArtifact, body: Option<&Load<Body>>, made_by: &str,
             let text = if a.kind == "mermaid" { mermaid_block(text) } else { text.clone() };
             scroll(col().w_full().max_w(760.0).px(24.0).py(20.0).child(crate::view::document(crate::theme::markdown(text.as_str()), &text, feature, s, t, k).w_full()))
         }
+        Load::Ready(Body::Text(text)) if a.kind == "theme" => scroll(super::theme_offer::panel(a, text, feature, s, t, k)),
         Load::Ready(Body::Text(text)) => {
             let cut = text.len() > TEXT_SHOWN;
             let shown = if cut { &text[..text.floor_char_boundary(TEXT_SHOWN)] } else { text.as_str() };
@@ -992,6 +1010,17 @@ pub const SCENES: &[Scene] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_is_revealed_on_the_page_under_its_card() {
+        let mut s = State::new();
+        let theme = fixture_artifact("a-theme", "r", "S", "artifacts/sky.bentotheme.json", "theme", "application/json", 1);
+        assert_eq!(fetches(&theme), Some(false));
+        reveal(&mut s, "f1", &theme);
+        assert_eq!(s.screen, crate::state::Screen::Artifacts);
+        assert_eq!(s.artifacts.selected, Some(("f1".into(), "a-theme".into())));
+        assert!(s.artifacts.expanded.contains("f1") && s.artifacts.reading);
+    }
 
     #[test]
     fn times_read_as_the_console_writes_them() {

@@ -136,6 +136,15 @@ fn fixture(s: &mut State) {
     s.review = r;
 }
 
+fn offered_theme(s: &mut State, text: &str) {
+    tab(s, Tab::Artifacts);
+    if let Load::Ready(list) = &mut s.review.artifacts {
+        list.insert(0, artifact("a-theme", "artifacts/rings.bentotheme.json", "theme", "application/json"));
+    }
+    s.review.reading = Some("a-theme".into());
+    s.review.body = Some(("a-theme".into(), Load::Ready(Body::Text(text.into()))));
+}
+
 fn tab(s: &mut State, tab: Tab) {
     fixture(s);
     s.review.tab = tab;
@@ -161,6 +170,11 @@ pub const SCENES: &[Scene] = &[
         tab(s, Tab::Artifacts);
         s.review.reading = Some("a-plan".into());
         s.review.body = Some(("a-plan".into(), Load::Ready(Body::Text(PLAN.into()))));
+    }),
+    ("drawer/artifact-theme", |s| offered_theme(s, &crate::theme::guide::shader_example())),
+    ("drawer/artifact-theme-style", |s| offered_theme(s, &crate::theme::guide::style_example())),
+    ("drawer/artifact-theme-broken", |s| {
+        offered_theme(s, r##"{"name":"Ember","about":"Coals under ash","colors":{"dark":{"bg":"#1a1110","accent":"orange"},"light":{"bg":"#f6efe9","accent":"#c2410c"}},"scene":{"kind":"shader","source":"fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> {\n  return bento_colour(0) * uv.x;\n}"}}"##)
     }),
     ("drawer/artifact-image", |s| {
         tab(s, Tab::Artifacts);

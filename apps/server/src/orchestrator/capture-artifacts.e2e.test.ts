@@ -35,8 +35,8 @@ let db: Db;
 let ctx: AppContext;
 
 /** A sandbox holding one file under the artifacts directory. */
-function driverWith(content: string) {
-  const abs = `${HANDLE.workdir}/artifacts/${FILE}`;
+function driverWith(content: string, file = FILE) {
+  const abs = `${HANDLE.workdir}/artifacts/${file}`;
   const chunks = (stdout: string, exitCode: number): AsyncIterable<ExecChunk> => ({
     async *[Symbol.asyncIterator]() {
       if (stdout) yield { kind: "stdout", data: stdout } as ExecChunk;
@@ -96,9 +96,10 @@ async function captureFor(
   runId: string,
   content: string,
   kept?: { text: string; artifacts: { id: string; path: string; kind: string; mime: string }[] }[],
+  file = FILE,
 ): Promise<void> {
   await captureRunArtifacts(ctx, {
-    driver: driverWith(content),
+    driver: driverWith(content, file),
     runId,
     owner: { swarmId, swarmTaskId: taskId },
     organizationId: null,
@@ -243,4 +244,18 @@ test("an image the agent left untracked in a checkout is kept once, and left in 
   const rows = await db.select().from(runArtifacts).where(eq(runArtifacts.swarmId, swarm.id));
   assert.deepEqual(rows.map((row) => [row.path, row.kind]), [["docs/header.PNG", "image"]]);
   assert.ok(existsSync(join(repo, "docs", "header.PNG")), "the agent's file stays in its checkout");
+});
+
+test("a theme an agent wrote is kept as text under its own kind", async () => {
+  const { swarm, first, run } = await swarmWithTwoLeaves();
+  const theRun = await run(first.id);
+  const theme = JSON.stringify({ name: "Harbor", scene: { kind: "shader", source: "fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> { return bento_bg(); }" } });
+
+  await captureFor(swarm.id, first.id, theRun.id, theme, undefined, "harbor.bentotheme.json");
+
+  const rows = await db.select().from(runArtifacts).where(eq(runArtifacts.swarmTaskId, first.id));
+  assert.deepEqual(
+    rows.map((row) => [row.path, row.kind, row.mime, row.content, row.storageKey]),
+    [["artifacts/harbor.bentotheme.json", "theme", "application/json", theme, null]],
+  );
 });

@@ -22,6 +22,11 @@ test("artifacts are classified by extension, and only into safe viewers", () => 
     text: false,
   });
 
+  // A theme is read by the desktop app as data. Any other JSON stays a download.
+  assert.deepEqual(classifyArtifact("artifacts/Night-Sky.BentoTheme.json"), { kind: "theme", mime: "application/json", text: true });
+  assert.equal(classifyArtifact("artifacts/data.json").kind, "file");
+  assert.equal(classifyArtifact("artifacts/bentotheme.json").kind, "file");
+
   assert.equal(classifyArtifact("artifacts/blob").kind, "file");
   assert.equal(classifyArtifact("artifacts/archive.tar.gz").kind, "file");
 });

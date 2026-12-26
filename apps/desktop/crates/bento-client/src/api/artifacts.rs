@@ -14,7 +14,7 @@ pub struct ProjectArtifactCard {
     pub feature_id: String,
     pub title: String,
     pub artifact_count: u32,
-    /// "markdown", "mermaid", "image", "html" or "file", in that order.
+    /// "markdown", "mermaid", "image", "html", "theme" or "file", in that order.
     #[serde(default)]
     pub kinds: Vec<String>,
     pub latest_created_at: String,

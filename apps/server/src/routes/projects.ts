@@ -795,7 +795,7 @@ export function projectRoutes(ctx: AppContext) {
         pathsByFeature.set(row.featureId, paths);
       }
 
-      const kindOrder = ["markdown", "mermaid", "image", "html", "file"] as const;
+      const kindOrder = ["markdown", "mermaid", "image", "html", "theme", "file"] as const;
       const cards = grouped.map((row) => {
         const previewRow = previewByFeature.get(row.featureId)!;
         const kinds = kindOrder.filter((kind) => kindsByFeature.get(row.featureId)?.has(kind));

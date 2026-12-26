@@ -277,9 +277,9 @@ fn hand_off(s: &mut State, file: &MediaFile, bytes: &[u8]) {
     }
 }
 
-/// Shows an artifact from a list: an image over the window, a page or document in the browser's
-/// reader, anything else in its Mac app.
-pub fn show_artifact(s: &mut State, a: &bento_client::RunArtifact, tx: &mut Tx) {
+/// Shows one of `feature`'s artifacts from a list: an image over the window, a page or document
+/// in the browser's reader, a theme on its card, anything else in its Mac app.
+pub fn show_artifact(s: &mut State, feature: &str, a: &bento_client::RunArtifact, tx: &mut Tx) {
     let file = MediaFile { id: a.id.clone(), path: a.path.clone(), kind: a.kind.clone(), mime: a.mime.clone() };
     if file.is_image() {
         request(s, &file);
@@ -287,6 +287,8 @@ pub fn show_artifact(s: &mut State, a: &bento_client::RunArtifact, tx: &mut Tx) 
     } else if matches!(a.kind.as_str(), "markdown" | "mermaid" | "html") {
         let Some(url) = s.conn.client.as_ref().map(|c| c.artifact_preview_url(&a.id)) else { return };
         crate::browser::open_link(s, tx, &url);
+    } else if a.kind == "theme" {
+        crate::pages::artifacts::reveal(s, feature, a);
     } else {
         open(s, &file);
     }
