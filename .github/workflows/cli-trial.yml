@@ -31,7 +31,7 @@ jobs:
         \ [ \"$(node -p 'process.platform + \"-\" + process.arch')\" != \"$BENTO_CLI_PLATFORM\"\
         \ ]; then\n  # pnpm then installs the other architecture's Postgres, and node-gyp\
         \ compiles for it.\n  npm pkg set --json \"pnpm.supportedArchitectures={\\\
-        \"os\\\":[\\\"$OS\\\"],\\\"cpu\\\":[\\\"$ARCH\\\"]}\"\n  export npm_config_arch=\"\
+        \"os\\\":[\\\"$OS\\\"],\\\"cpu\\\":[\\\"$ARCH\\\"]}\"\n  export npm_config_side_effects_cache=false npm_config_arch=\"\
         $ARCH\"\nfi\nnode scripts/package-cli.mjs \"$TAG\"\n"
     - name: Check the binaries are for Apple Silicon
       if: ${{ matrix.platform == 'darwin-arm64' }}

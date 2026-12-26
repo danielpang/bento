@@ -120,9 +120,10 @@ jobs:
           OS="${BENTO_CLI_PLATFORM%-*}"
           ARCH="${BENTO_CLI_PLATFORM#*-}"
           if [ "$(node -p 'process.platform + "-" + process.arch')" != "$BENTO_CLI_PLATFORM" ]; then
-            # pnpm then installs the other architecture's Postgres, and node-gyp compiles for it.
+            # pnpm then installs the other architecture's Postgres, and node-gyp compiles for it
+            # rather than pnpm reusing what this runner compiled for itself.
             npm pkg set --json "pnpm.supportedArchitectures={\"os\":[\"$OS\"],\"cpu\":[\"$ARCH\"]}"
-            export npm_config_arch="$ARCH"
+            export npm_config_arch="$ARCH" npm_config_side_effects_cache=false
           fi
           node scripts/package-cli.mjs "$TAG"
       # This runner cannot start the Apple Silicon CLI, which is the same JavaScript as Intel's.
