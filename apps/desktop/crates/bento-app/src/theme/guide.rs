@@ -11,12 +11,23 @@ use super::{catalog, file, scene, shader};
 /// workspace's `artifacts` folder.
 pub const ARTIFACT_SUFFIX: &str = ".bentotheme.json";
 
-fn kind(kind: &ParamKind) -> String {
+/// The choices of `id` that leave `style` a fill with nothing behind it, as the reader asks.
+fn choices(style: &StyleInfo, id: &str, all: &[rune_fx::Choice]) -> Vec<&'static str> {
+    let base = Custom::based_on(String::new(), String::new(), catalog::BENTO);
+    let fill = scene::in_colors(style, &base.dark, &base.light).dark;
+    let taken = |i: &usize| {
+        let mut with = fill;
+        with.set(id, rune_fx::Value::Choice(*i)) && scene::stands_alone(&with)
+    };
+    (0..all.len()).filter(taken).map(|i| all[i].id).collect()
+}
+
+fn kind(style: &StyleInfo, id: &str, kind: &ParamKind) -> String {
     match kind {
         ParamKind::Number { min, max, .. } => format!("a number, usually {min} to {max}"),
         ParamKind::Count { min, max } => format!("a whole number, {min} to {max}"),
         ParamKind::Toggle => "true or false".to_owned(),
-        ParamKind::Choice(all) => format!("one of {}", all.iter().map(|c| format!("\"{}\"", c.id)).collect::<Vec<_>>().join(", ")),
+        ParamKind::Choice(all) => format!("one of {}", choices(style, id, all).iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")),
         ParamKind::Color => "a color".to_owned(),
         ParamKind::Colors { min, max } => format!("a list of {min} to {max} colors"),
         ParamKind::Point => "[x, y], each 0 to 1".to_owned(),
@@ -25,7 +36,7 @@ fn kind(kind: &ParamKind) -> String {
 }
 
 fn style(style: &StyleInfo) -> String {
-    let settings = style.params.iter().map(|p| format!("  - `{}`: {}", p.id, kind(&p.kind))).collect::<Vec<_>>().join("\n");
+    let settings = style.params.iter().map(|p| format!("  - `{}`: {}", p.id, kind(style, p.id, &p.kind))).collect::<Vec<_>>().join("\n");
     format!("- `{}`: {}\n{settings}", style.id, style.summary.trim_end_matches('.'))
 }
 
@@ -58,6 +69,9 @@ pub fn shader_example() -> String {
     theme.shader = Some(shader::Shader::new(source, None, vec![0xff7a59, 0x5b8cff], vec![0xd9480f, 0x2f5fd0], vec![0.5]));
     pretty(&theme)
 }
+
+/// How the guide opens, which is how `library::keep_guide` knows a file as its own.
+pub const HEADING: &str = "# Bento themes\n";
 
 /// The whole guide, as Markdown.
 pub fn text() -> String {
@@ -125,6 +139,31 @@ mod tests {
             assert!(guide.contains(&format!("`{}`", t.id)), "{}", t.id);
         }
         assert!(!guide.contains('\u{2014}') && !guide.contains('\u{2013}'));
+    }
+
+    #[test]
+    fn every_choice_the_guide_lists_reads_without_a_problem() {
+        let mut listed = 0;
+        for style in scene::styles() {
+            for p in style.params {
+                let ParamKind::Choice(all) = &p.kind else { continue };
+                for choice in choices(style, p.id, all) {
+                    let text = serde_json::json!({"name": "T", "scene": {"style": style.id, "dark": {p.id: choice}}}).to_string();
+                    let theme = file::read("t", &text).unwrap();
+                    assert_eq!(theme.problem, None, "{} {} {choice}", style.id, p.id);
+                    listed += 1;
+                }
+                assert!(!choices(style, p.id, all).is_empty(), "{} {}", style.id, p.id);
+            }
+        }
+        assert!(listed > 0);
+        assert!(!text().contains("\"backdrop\""));
+    }
+
+    #[test]
+    fn the_prompt_fits_in_one_message() {
+        // The server refuses a message past 20,000 characters.
+        assert!(prompt().chars().count() < 16_000, "{}", prompt().chars().count());
         assert!(prompt().starts_with("Design a Bento theme for me: \n\n"));
     }
 

@@ -185,6 +185,11 @@ fn ask_to_remove(s: &mut State, id: String, name: &str) {
 pub fn design_with_agent(s: &mut State) {
     crate::pages::show(s, crate::state::Screen::Sessions);
     s.sessions.archive = None;
+    let drafted = crate::pages::sessions::compose_of(s).is_some_and(|c| !c.prompt.text.trim().is_empty() && c.prompt.text != crate::theme::guide::prompt()) || crate::attach::has_files(s, crate::attach::Target::Compose);
+    if drafted {
+        s.toast("Send or clear the session you are writing, then ask again.");
+        return;
+    }
     crate::pages::sessions::compose(s);
     if let Some(compose) = crate::pages::sessions::compose_of(s) {
         compose.prompt = rune::TextEdit::new(crate::theme::guide::prompt());

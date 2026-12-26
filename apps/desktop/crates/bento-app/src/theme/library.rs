@@ -85,8 +85,13 @@ fn placed(folder: &Path, theme: &Custom) -> Custom {
 /// Keeps the format guide in the themes folder as this version of the app reads themes.
 pub fn keep_guide(dir: &Path) {
     let (path, guide) = (dir.join("README.md"), super::guide::text());
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(guide.as_str()) {
-        let _ = replace(&path, &guide);
+    let ours = |held: &str| held.starts_with(super::guide::HEADING);
+    match std::fs::read_to_string(&path) {
+        Ok(held) if held == guide || !ours(&held) => {}
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {}
+        _ => {
+            let _ = replace(&path, &guide);
+        }
     }
 }
 

@@ -71,6 +71,8 @@ pub struct PageState {
     width: f32,
     /// In the stacked layout, whether the reader is showing instead of the list.
     reading: bool,
+    /// The theme artifacts whose problems went to their agent.
+    asked: HashSet<String>,
 }
 
 impl Default for PageState {
@@ -88,6 +90,7 @@ impl Default for PageState {
             images: None,
             width: 0.0,
             reading: false,
+            asked: HashSet::new(),
         }
     }
 }
@@ -96,6 +99,7 @@ pub enum Msg {
     Cards { project: String, result: Result<Vec<ProjectArtifactCard>, bento_client::Error> },
     Files { feature: String, result: Result<Vec<RunArtifact>, bento_client::Error> },
     Body { id: String, image: bool, result: Result<Vec<u8>, bento_client::Error> },
+    Asked { artifact: String, result: Result<(), bento_client::Error> },
     Run { id: String, result: Result<AgentRun, bento_client::Error> },
     Profiles(Vec<(String, String)>),
     Board { project: String, update: BoardUpdate },
@@ -127,9 +131,16 @@ pub fn apply(s: &mut State, m: Msg) {
             }
             let first = result.as_ref().ok().and_then(|f| f.first()).map(|a| a.id.clone());
             s.artifacts.files.insert(feature.clone(), Load::from(result));
-            if let (None, Some(id)) = (&s.artifacts.selected, first) {
-                select(s, &feature, &id, false);
+            match (s.artifacts.selected.clone(), first) {
+                (None, Some(id)) => select(s, &feature, &id, false),
+                (Some((of, id)), _) if of == feature && s.artifacts.body.is_none() => select(s, &feature, &id, s.artifacts.reading),
+                _ => {}
             }
+        }
+        Msg::Asked { result: Ok(()), .. } => s.toast("Sent the problems to the agent."),
+        Msg::Asked { artifact, result: Err(e) } => {
+            s.artifacts.asked.remove(&artifact);
+            s.toast(format!("Could not reach the agent: {e}"));
         }
         Msg::Body { id, image, result } => {
             if s.artifacts.body.as_ref().is_none_or(|(b, _)| *b != id) {
@@ -257,15 +268,33 @@ fn select(s: &mut State, feature: &str, id: &str, read: bool) {
     fetch_body(s, &a);
 }
 
-/// Opens the page on one of `feature`'s artifacts, from somewhere else in the window.
-pub fn reveal(s: &mut State, feature: &str, a: &RunArtifact) {
+/// Opens the page on one of `feature`'s artifacts, from somewhere else in the window. The
+/// card's files are read again when the page does not hold this one yet.
+pub fn reveal(s: &mut State, feature: &str, id: &str) {
     super::show(s, crate::state::Screen::Artifacts);
-    if s.artifacts.expanded.insert(feature.to_owned()) {
+    s.artifacts.expanded.insert(feature.to_owned());
+    s.artifacts.selected = Some((feature.to_owned(), id.to_owned()));
+    s.artifacts.reading = true;
+    if selected_artifact(s).is_some() {
+        select(s, feature, id, true);
+    } else {
+        s.artifacts.body = None;
+        s.artifacts.files.remove(feature);
         load_files(s, feature);
     }
-    s.artifacts.selected = Some((feature.to_owned(), a.id.clone()));
-    s.artifacts.reading = true;
-    fetch_body(s, a);
+}
+
+/// Whether the person already sent this theme's problems to its agent.
+pub fn asked_fix(s: &State, artifact: &str) -> bool {
+    s.artifacts.asked.contains(artifact)
+}
+
+/// Sends `words` to `feature`'s conversation as the person's message about `artifact`.
+pub fn ask_fix(s: &mut State, feature: &str, artifact: &str, words: String) {
+    let (feature, id) = (feature.to_owned(), artifact.to_owned());
+    if s.conn.spawn(move |c: Client| Msg::Asked { result: c.message_feature(&feature, &words, &[], None).map(|_| ()), artifact: id }) {
+        s.artifacts.asked.insert(artifact.to_owned());
+    }
 }
 
 fn fetch_body(s: &mut State, a: &RunArtifact) {
@@ -1016,7 +1045,7 @@ mod tests {
         let mut s = State::new();
         let theme = fixture_artifact("a-theme", "r", "S", "artifacts/sky.bentotheme.json", "theme", "application/json", 1);
         assert_eq!(fetches(&theme), Some(false));
-        reveal(&mut s, "f1", &theme);
+        reveal(&mut s, "f1", &theme.id);
         assert_eq!(s.screen, crate::state::Screen::Artifacts);
         assert_eq!(s.artifacts.selected, Some(("f1".into(), "a-theme".into())));
         assert!(s.artifacts.expanded.contains("f1") && s.artifacts.reading);

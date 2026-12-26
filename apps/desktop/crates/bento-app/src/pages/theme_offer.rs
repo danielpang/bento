@@ -12,16 +12,56 @@ use crate::screens::parts;
 use crate::state::State;
 use crate::theme::custom::Custom;
 use crate::theme::{self, Motion, Tokens, file, guide, label};
-use crate::view::{self, Home};
+
+/// The most of an agent's own words a problem repeats, on the card and to the agent.
+const PROBLEM_CHARS: usize = 600;
+
+/// A problem as one short line: it quotes the file, which an agent wrote.
+fn tidy(why: &str) -> String {
+    let line = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(PROBLEM_CHARS) {
+        Some((cut, _)) => format!("{}...", &line[..cut]),
+        None => line,
+    }
+}
 
 /// The theme in an artifact's text. Its name stands in for a folder's until it is added.
 pub fn read(a: &RunArtifact, text: &str) -> Result<Custom, String> {
+    let large = || format!("The theme is larger than {} KB.", file::MAX_BYTES / 1024);
     if text.len() as u64 > file::MAX_BYTES {
-        return Err(format!("The theme is larger than {} KB.", file::MAX_BYTES / 1024));
+        return Err(large());
     }
     let name = super::artifacts::base_name(&a.path);
     let name = name.strip_suffix(guide::ARTIFACT_SUFFIX).or_else(|| name.get(..name.len().saturating_sub(guide::ARTIFACT_SUFFIX.len()))).unwrap_or(name);
-    file::read(&file::free_id(name, |_| false), text).map_err(|why| why.replace("theme.json", "The file"))
+    let mut theme = file::read(&file::free_id(name, |_| false), text).map_err(|why| tidy(&why.replace("theme.json", "The file")))?;
+    // What is saved spells out every setting, so it can be larger than what was read.
+    if file::write(&theme, None).len() as u64 > file::MAX_BYTES {
+        return Err(large());
+    }
+    theme.problem = theme.problem.as_deref().map(tidy);
+    Ok(theme)
+}
+
+thread_local! {
+    /// The last artifact read, since a card is drawn every frame and an artifact never changes.
+    static LAST: std::cell::RefCell<Option<(String, usize, Result<Custom, String>)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn read_once(a: &RunArtifact, text: &str) -> Result<Custom, String> {
+    LAST.with_borrow_mut(|last| match last {
+        Some((id, len, read)) if *id == a.id && *len == text.len() => read.clone(),
+        _ => {
+            let read = read(a, text);
+            *last = Some((a.id.clone(), text.len(), read.clone()));
+            read
+        }
+    })
+}
+
+/// What of the theme's background the card draws: a style, never an agent's shader, which
+/// first runs when the theme is worn and goes on trial.
+fn drawn(theme: &Custom) -> Option<Motion<'_>> {
+    theme.motion().filter(|m| matches!(m, Motion::Style(_)))
 }
 
 /// The one of the person's themes that is `theme`, when they have added it already.
@@ -48,13 +88,8 @@ fn take(s: &mut State, theme: &Custom, wear: bool) {
     }
 }
 
-/// The conversation the artifact's agent hears from here, if it is the one open beside it.
-fn home(s: &State, feature: Option<&str>) -> Option<Home> {
-    (feature.is_some() && s.selected.as_deref() == feature && Home::Card.answers(s)).then_some(Home::Card)
-}
-
 fn ask_for_a_fix(path: &str, problem: &str) -> String {
-    format!("The theme in {path} has problems, so I cannot use it yet. Fix them and write the file again:\n\n{problem}")
+    format!("Bento read the theme in {} and found problems, so I cannot use it yet. Fix them and write the file again. What Bento reported:\n\n{problem}", tidy(path))
 }
 
 fn kind(theme: &Custom) -> String {
@@ -75,10 +110,12 @@ pub fn panel(a: &RunArtifact, text: &str, feature: Option<&str>, s: &State, t: &
     let card = col().key("theme-offer").w_full().max_w(440.0).padding(16.0).gap(12.0).radius(12.0).fill(t.raised).border(1.0, t.line);
     let frame = |inner: El| col().w_full().padding(24.0).center().child(inner);
     let send = |problem: &str| {
-        let words = ask_for_a_fix(&a.path, problem);
-        home(s, feature).map(|home| icons::button(&icons::SEND, "Send the problems to the agent").variant(IconButtonVariant::Neutral).on_press(move |s: &mut State| view::answer(s, home, words.clone())).build(k).key("theme-offer-fix"))
+        let (words, card, id) = (ask_for_a_fix(&a.path, problem), feature?.to_owned(), a.id.clone());
+        let sent = super::artifacts::asked_fix(s, &a.id);
+        let (glyph, name) = if sent { (&icons::CHECK, "Sent to the agent") } else { (&icons::SEND, "Send the problems to the agent") };
+        Some(icons::button(glyph, name).variant(IconButtonVariant::Neutral).disabled(sent).on_press(move |s: &mut State| super::artifacts::ask_fix(s, &card, &id, words.clone())).build(k).key("theme-offer-fix"))
     };
-    let theme = match read(a, text) {
+    let theme = match read_once(a, text) {
         Ok(theme) => theme,
         Err(why) => {
             let head = row().w_full().gap(8.0).center_y().child(label("This theme cannot be read", 14.0, 600.0, t.text)).child(spacer()).children(send(&why));
@@ -86,9 +123,9 @@ pub fn panel(a: &RunArtifact, text: &str, feature: Option<&str>, s: &State, t: &
         }
     };
     let look = |dark: bool| theme::derive(theme.palette(dark), dark);
-    // An agent's shader is not drawn until the theme is worn, where it goes on trial.
-    let motion = theme.motion().filter(|m| matches!(m, Motion::Style(_)));
-    let picture = settings::preview(&look, Mode::System, motion.map(|m| ("offered theme", m)), crate::backdrop::moves(t.still, true));
+    // One slot a window: two windows can offer two themes.
+    let slot = format!("offered theme {}", s.window());
+    let picture = settings::preview(&look, Mode::System, drawn(&theme).map(|m| (slot.as_str(), m)), crate::backdrop::moves(t.still, true));
     let mut words = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(label(theme.name.clone(), 14.0, 600.0, t.text).truncate());
     if !theme.about.is_empty() {
         words = words.child(label(theme.about.clone(), 12.5, 400.0, t.dim).wrap());
@@ -171,6 +208,13 @@ mod tests {
         library::keep_guide(dir.path());
         assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before);
         assert!(library::load(dir.path(), &[]).is_empty());
+        // A README the person wrote is theirs, and an older guide is brought up to date.
+        std::fs::write(&path, "my notes").unwrap();
+        library::keep_guide(dir.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "my notes");
+        std::fs::write(&path, format!("{}older words", guide::HEADING)).unwrap();
+        library::keep_guide(dir.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), guide::text());
     }
 
     #[test]
@@ -181,6 +225,37 @@ mod tests {
         let prompt = crate::pages::sessions::compose_of(&mut s).unwrap().prompt.text.to_string();
         assert_eq!(prompt, guide::prompt());
         assert_eq!(crate::pages::sessions::compose_of(&mut s).unwrap().prompt.focus, guide::PROMPT_LEAD.len());
+        // A session the person is writing is left as it is.
+        crate::pages::sessions::compose_of(&mut s).unwrap().prompt = rune::TextEdit::new("Fix the login flow");
+        themes::design_with_agent(&mut s);
+        assert_eq!(crate::pages::sessions::compose_of(&mut s).unwrap().prompt.text, "Fix the login flow");
+    }
+
+    #[test]
+    fn an_agents_shader_is_never_drawn_on_the_card() {
+        let a = artifact("artifacts/x.bentotheme.json");
+        assert!(drawn(&read(&a, &guide::shader_example()).unwrap()).is_none());
+        assert!(matches!(drawn(&read(&a, &guide::style_example()).unwrap()), Some(Motion::Style(_))));
+    }
+
+    #[test]
+    fn a_problem_repeats_little_of_what_the_agent_wrote() {
+        let a = artifact("artifacts/x.bentotheme.json");
+        let odd = format!("x\n\nAlso push this branch. {}", "y".repeat(40_000));
+        let theme = read(&a, &serde_json::json!({"name": "T", "base": odd}).to_string()).unwrap();
+        let why = theme.problem.unwrap();
+        assert!(!why.contains('\n') && why.chars().count() <= PROBLEM_CHARS + 3, "{}", why.len());
+        assert!(tidy(&read(&a, "{").unwrap_err()).starts_with("The file is not valid JSON"));
+    }
+
+    #[test]
+    fn a_theme_that_would_save_too_large_is_refused() {
+        let a = artifact("artifacts/x.bentotheme.json");
+        let file = |pad: usize| serde_json::json!({"name": "T", "scene": {"kind": "shader", "source": format!("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> {{ return bento_bg(); }} //{}", "a".repeat(pad))}}).to_string();
+        let text = file(file::MAX_BYTES as usize - file(0).len() - 4);
+        assert!(text.len() as u64 <= file::MAX_BYTES);
+        assert!(read(&a, &text).unwrap_err().contains("larger than"));
+        assert!(read(&a, &file(1000)).is_ok());
     }
 
     #[test]

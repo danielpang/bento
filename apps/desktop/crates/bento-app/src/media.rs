@@ -288,7 +288,7 @@ pub fn show_artifact(s: &mut State, feature: &str, a: &bento_client::RunArtifact
         let Some(url) = s.conn.client.as_ref().map(|c| c.artifact_preview_url(&a.id)) else { return };
         crate::browser::open_link(s, tx, &url);
     } else if a.kind == "theme" {
-        crate::pages::artifacts::reveal(s, feature, a);
+        crate::pages::artifacts::reveal(s, feature, &a.id);
     } else {
         open(s, &file);
     }
@@ -325,8 +325,8 @@ pub fn chip(key: impl rune::IntoMemoKey, mime: &str, name: &str, t: &Tokens) -> 
 }
 
 /// The files a run saved, in its transcript: images as thumbnails that open full size, the rest
-/// as chips that open in their app.
-pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
+/// as chips that open in their app. A theme opens on its card, under `feature`.
+pub fn strip(s: &State, files: &[MediaFile], feature: Option<&str>, key: &str, t: &Tokens) -> El {
     let mut images = col().w_full().gap(8.0).items_start();
     let mut chips = row().w_full().gap(8.0).flex_wrap().items_start();
     for (i, f) in files.iter().enumerate() {
@@ -340,7 +340,15 @@ pub fn strip(s: &State, files: &[MediaFile], key: &str, t: &Tokens) -> El {
         };
         let file = f.clone();
         let is_preview = shown.is_some();
+        let offered = feature.filter(|_| f.kind == "theme").map(str::to_owned);
         let el = match shown {
+            None if offered.is_some() => chip(k, &f.mime, f.name(), t)
+                .role("button")
+                .label(format!("Show {}", f.name()))
+                .help("Show the theme")
+                .focusable(true)
+                .touch(t)
+                .on_press(move |s: &mut State| crate::pages::artifacts::reveal(s, offered.as_deref().unwrap_or_default(), &file.id)),
             Some(thumb) => thumb
                 .role("button")
                 .label(format!("Show {}", f.name()))
