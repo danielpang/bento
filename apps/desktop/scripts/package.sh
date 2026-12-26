@@ -9,6 +9,9 @@
 # later and an official build that links only system libraries). BENTO_RELEASE_TAG (v1.2.3) sets
 # the version. Sign it with scripts/sign.sh.
 #
+# BENTO_MAC_ARCH (arm64 or x64) builds for the other kind of Mac: install that Rust target first,
+# and point BENTO_NODE_BINARY at a node of that architecture. A `node` on PATH runs the build.
+#
 # Sparkle.framework (scripts/sparkle.sh) goes in Contents/Frameworks. A stable version (1.2.3)
 # with a public key in scripts/sparkle-public-key (or BENTO_SPARKLE_PUBLIC_KEY) also gets the
 # update feed for its architecture; any other build does not check for updates.
@@ -19,6 +22,15 @@ repo=$(cd "$here/../.." && pwd)
 out="$here/target/bundle/Bento.app"
 dist="$here/sidecar/dist"
 
+case "$(uname -m)" in arm64) host=arm64 ;; *) host=x64 ;; esac
+arch=${BENTO_MAC_ARCH:-$host}
+case "$arch" in
+  arm64) cpu=arm64 triple=aarch64-apple-darwin ;;
+  x64) cpu=x86_64 triple=x86_64-apple-darwin ;;
+  *) echo "BENTO_MAC_ARCH is arm64 or x64, not $arch." >&2; exit 1 ;;
+esac
+export BENTO_SIDECAR_ARCH="$arch"
+
 if [ "${1:-}" = "--sidecar" ] || [ ! -f "$dist/bin/sidecar.mjs" ]; then
   (cd "$repo" && pnpm --filter "@bento/mac-sidecar^..." build && pnpm --filter @bento/mac-sidecar bundle)
 fi
@@ -27,7 +39,10 @@ node_bin=${BENTO_NODE_BINARY:-$(command -v node || true)}
 [ -n "$node_bin" ] || { echo "No node found. Set BENTO_NODE_BINARY." >&2; exit 1; }
 node_bin=$(cd "$(dirname "$node_bin")" && pwd -P)/$(basename "$node_bin")
 [ -L "$node_bin" ] && node_bin=$(readlink -f "$node_bin")
-major=$("$node_bin" -p 'process.versions.node.split(".")[0]')
+[ "$(lipo -archs "$node_bin")" = "$cpu" ] || { echo "$node_bin is not a $cpu build. Set BENTO_NODE_BINARY to one." >&2; exit 1; }
+run_node=$node_bin
+[ "$arch" = "$host" ] || run_node=node
+major=$("$run_node" -p 'process.versions.node.split(".")[0]')
 [ "$major" -ge 22 ] || { echo "node $major is too old; the sidecar needs 22 or later." >&2; exit 1; }
 if otool -L "$node_bin" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/System/' >/dev/null; then
   echo "$node_bin links libraries outside the system (a Homebrew build?). Use an official node build." >&2
@@ -35,15 +50,21 @@ if otool -L "$node_bin" | tail -n +2 | grep -v -e '^\s*/usr/lib/' -e '^\s*/Syste
 fi
 
 # From the app's folder: rustup reads rust-toolchain.toml from the working directory only.
-(cd "$here" && cargo build --release -p bento-app)
+if [ "$arch" = "$host" ]; then
+  (cd "$here" && cargo build --release -p bento-app)
+  built="$here/target/release"
+else
+  (cd "$here" && cargo build --release -p bento-app --target "$triple")
+  built="$here/target/$triple/release"
+fi
 # BENTO_RELEASE_TAG, else the checkout's tag.
 tag=${BENTO_RELEASE_TAG:-$(git -C "$repo" describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null || true)}
-[ -n "$tag" ] || tag="v$("$node_bin" -p "require('$repo/package.json').version")-dev"
-version=$("$node_bin" "$repo/scripts/release-version.mjs" "$tag")
+[ -n "$tag" ] || tag="v$("$run_node" -p "require('$repo/package.json').version")-dev"
+version=$("$run_node" "$repo/scripts/release-version.mjs" "$tag")
 
 rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources" "$out/Contents/Frameworks"
-cp "$here/target/release/bento-desktop" "$out/Contents/MacOS/bento-desktop"
+cp "$built/bento-desktop" "$out/Contents/MacOS/bento-desktop"
 # ditto keeps the framework's symlinks. The XPC services are for sandboxed apps, which Bento is
 # not (Sparkle's sandboxing guide, "Removing XPC Services"); sign.sh signs what is left.
 sparkle=$("$here/scripts/sparkle.sh")
@@ -64,11 +85,10 @@ done
 iconutil -c icns "$set_dir" -o "$out/Contents/Resources/Bento.icns"
 rm -rf "$(dirname "$set_dir")"
 
-case "$(lipo -archs "$out/Contents/MacOS/bento-desktop")" in
-  arm64) arch=arm64 ;;
-  x86_64) arch=x64 ;;
-  *) echo "Expected a single architecture binary." >&2; exit 1 ;;
-esac
+# sidecar/dist can be left over from a build for the other architecture.
+for binary in "$out/Contents/MacOS/bento-desktop" "$out/Contents/Resources/sidecar/postgres/bin/postgres"; do
+  [ "$(lipo -archs "$binary")" = "$cpu" ] || { echo "$binary is not a $cpu build." >&2; exit 1; }
+done
 public_key=${BENTO_SPARKLE_PUBLIC_KEY:-$(tr -d ' \n' < "$here/scripts/sparkle-public-key" 2>/dev/null || true)}
 # Sparkle reads these (its customization guide); crates/bento-app/src/updates.rs checks the
 # feed is this one and turns updates off for any build without it. Checks every six hours,

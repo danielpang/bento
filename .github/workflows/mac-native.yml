@@ -27,16 +27,19 @@ permissions:
 
 jobs:
   mac:
-    runs-on: ${{ matrix.runner }}
+    # Both are built on Intel, where GitHub has runners to spare: it often has none for Apple Silicon.
+    runs-on: macos-15-intel
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x64
+          - arch: arm64
+            target: aarch64-apple-darwin
+            cache: macOS-cross-ARM64
+          - arch: x64
+            target: x86_64-apple-darwin
+            cache: macOS-X64
     steps:
       - uses: actions/checkout@v5
         with:
@@ -89,7 +92,7 @@ jobs:
           fi
       - name: Install the Rust toolchain
         working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --target ${{ matrix.target }}
       # desktop-release-cache.yml saves this on main. A cache saved under a tag is read by no other
       # release and pushes the shared ones out of the repository's limit.
       - uses: actions/cache/restore@v4
@@ -98,11 +101,22 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/target
-          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
-          restore-keys: desktop-release-${{ runner.os }}-${{ runner.arch }}-
+          key: desktop-release-${{ matrix.cache }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          restore-keys: desktop-release-${{ matrix.cache }}-
       - run: pnpm install --frozen-lockfile
+      - name: Download Node for Apple Silicon
+        if: ${{ matrix.arch == 'arm64' }}
+        run: |
+          VERSION="$(node -v)"
+          NAME="node-$VERSION-darwin-arm64"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -O "https://nodejs.org/dist/$VERSION/$NAME.tar.gz"
+          curl -fsSL --retry 3 "https://nodejs.org/dist/$VERSION/SHASUMS256.txt" | grep " $NAME.tar.gz\$" | shasum -a 256 --check
+          tar -xzf "$NAME.tar.gz"
+          echo "BENTO_NODE_BINARY=$RUNNER_TEMP/$NAME/bin/node" >> "$GITHUB_ENV"
       - name: Build the app
         env:
+          BENTO_MAC_ARCH: ${{ matrix.arch }}
           BENTO_RELEASE_TAG: ${{ inputs.tag }}
           # The PostHog project token for usage analytics (a public phc_ key). Unset, the app sends nothing.
           BENTO_POSTHOG_KEY: ${{ vars.BENTO_MAC_POSTHOG_KEY }}
@@ -189,26 +203,9 @@ jobs:
           node scripts/native-appcast.mjs write "$VERSION" "$ARCH" "$ZIP" "$SIGNATURE" "$KEY" "apps/desktop/target/bundle/appcast-$ARCH.xml"
       # The window needs a display and a GPU, so this starts the bundle's signed Node and Postgres directly.
       - name: Start the signed local server
+        if: ${{ matrix.arch == 'x64' }}
         timeout-minutes: 5
-        env:
-          BENTO_DATA_DIR: ${{ runner.temp }}/bento-data
-          BENTO_SIDECAR_PORT: 47911
-        run: |
-          SIDECAR="apps/desktop/target/bundle/Bento.app/Contents/Resources/sidecar"
-          # The server stops when its stdin closes.
-          sleep 280 | "$SIDECAR/bin/node" "$SIDECAR/bin/sidecar.mjs" &
-          for _ in $(seq 1 120); do
-            # A bounded request, so one that is never answered cannot outlast the step.
-            if curl -fsS --max-time 5 "http://127.0.0.1:$BENTO_SIDECAR_PORT/api/health" > /dev/null 2>&1; then
-              echo 'The signed local server started.'
-              pkill -f "sleep 280" || true
-              wait || true
-              exit 0
-            fi
-            sleep 1
-          done
-          echo '::error::The signed local server did not start in two minutes.'
-          exit 1
+        run: apps/desktop/scripts/check-server.sh apps/desktop/target/bundle/Bento.app
       - uses: actions/upload-artifact@v6
         with:
           name: mac-native-${{ matrix.arch }}
@@ -218,3 +215,26 @@ jobs:
             apps/desktop/target/bundle/*.zip
             apps/desktop/target/bundle/mac-native-${{ matrix.arch }}.sha256
             apps/desktop/target/bundle/appcast-*.xml
+
+  # Only a trial build (a release always passes a commit) waits for an Apple Silicon runner:
+  # GitHub is often out of them, and a release must not depend on one.
+  start_arm64:
+    name: Start the Apple Silicon app's server
+    if: ${{ !inputs.commit }}
+    needs: mac
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || format('refs/tags/{0}', inputs.tag) }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-native-arm64
+          path: app
+      - name: Start the signed local server
+        timeout-minutes: 5
+        run: |
+          ditto -x -k app/*.zip unpacked
+          spctl --assess --type execute --verbose=2 unpacked/Bento.app
+          apps/desktop/scripts/check-server.sh unpacked/Bento.app

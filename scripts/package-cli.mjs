@@ -10,7 +10,7 @@ import { releaseVersion } from "./release-version.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tag = process.argv[2];
 const version = releaseVersion(tag);
-const platform = `${process.platform}-${process.arch}`;
+const platform = process.env.BENTO_CLI_PLATFORM ?? `${process.platform}-${process.arch}`;
 if (!["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"].includes(platform)) {
   throw new Error(`Unsupported release platform: ${platform}`);
 }
@@ -23,6 +23,10 @@ try {
     cwd: root,
     stdio: "inherit",
   });
+  const postgres = `@embedded-postgres+${platform}@`;
+  if (!(await readdir(path.join(directory, "node_modules/.pnpm"))).some((name) => name.startsWith(postgres))) {
+    throw new Error(`The package has no Postgres for ${platform}. Set pnpm.supportedArchitectures to build for another platform.`);
+  }
   // pnpm 9 leaves the hoisted self-reference pointing at the original checkout.
   // Make that reference relocatable as well as the package's dependencies.
   const selfLink = path.join(directory, "node_modules/.pnpm/node_modules/@bento/cli");

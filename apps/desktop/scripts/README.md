@@ -9,6 +9,12 @@ BENTO_NOTARY_PROFILE=bento-notary apps/desktop/scripts/sign.sh
 
 The version comes from `BENTO_RELEASE_TAG`, the tag the release workflow builds. Without it, `git describe` names the checkout (for example `0.2.8-6-gdfc33df5-dirty`), which is fine for a local build and wrong for a release.
 
+## Apple Silicon builds on Intel
+
+Releases build both Mac apps, and both Mac CLIs, on GitHub's Intel runners, because it often has no Apple Silicon runner free. `BENTO_MAC_ARCH=arm64` makes `package.sh` build for Apple Silicon; it needs that Rust target installed and `BENTO_NODE_BINARY` pointing at an Apple Silicon Node.
+
+An Intel Mac signs and notarizes that app but cannot start it, so a release starts only the Intel app's server (`check-server.sh`). Dispatching `mac-native.yml` by hand also starts the Apple Silicon one, on an Apple Silicon runner. Do that for a change to signing, entitlements, Node, or Postgres.
+
 ## Modes
 
 `sign.sh` signs, notarizes, staples, checks the result with `spctl`, and packages. It refuses to start without notarization credentials.

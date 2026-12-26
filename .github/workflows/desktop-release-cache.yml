@@ -23,14 +23,26 @@ concurrency:
 
 jobs:
   build:
-    name: Build (${{ matrix.runner }})
+    name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         # The runners mac-native.yml and linux-native.yml package on.
-        runner: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
+        include:
+          - runner: macos-15-intel
+            target: aarch64-apple-darwin
+            cache: macOS-cross-ARM64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            cache: macOS-X64
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            cache: Linux-X64
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            cache: Linux-ARM64
     steps:
       - uses: actions/checkout@v5
       # The paths and key must match the restore steps in mac-native.yml and linux-native.yml.
@@ -41,15 +53,16 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/desktop/target
-          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          key: desktop-release-${{ matrix.cache }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
       - name: Install the Rust toolchain
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --target ${{ matrix.target }}
       - name: Build
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         working-directory: apps/desktop
-        run: cargo build --release --locked -p bento-app
+        # Only the build for the other architecture names a target, as package.sh does.
+        run: cargo build --release --locked -p bento-app ${{ matrix.target == 'aarch64-apple-darwin' && '--target aarch64-apple-darwin' || '' }}
       - uses: actions/cache/save@v4
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         with:
