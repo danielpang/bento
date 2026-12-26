@@ -820,8 +820,8 @@ pub fn tint(s: &State) -> f32 {
 
 /// What the window draws under the shell, filling it, or nothing for Bento's own color.
 /// `under` is the color the theme puts behind the panes, which tints the glass, picture or scene.
-/// `moving` false rests a scene on one frame.
-pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
+/// `dark` is the variant the window wears, and `moving` false rests a scene on one frame.
+pub fn layer(s: &State, under: Color, t: &Tokens, dark: bool, moving: bool) -> Option<El> {
     let b = &s.backdrop;
     let (kind, scene) = shown(s);
     let tint = el().key("backdrop-tint").w_full().h_full().fill(under.alpha(b.tint_of(kind)));
@@ -836,7 +836,6 @@ pub fn layer(s: &State, under: Color, t: &Tokens, moving: bool) -> Option<El> {
             Some(base.fill(t.bg).children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
         Kind::Scene => {
-            let dark = t.text.luminance() > t.bg.luminance();
             let (name, look) = scene?;
             Some(base.fill(t.bg).child(crate::metal::scene(name, look, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }

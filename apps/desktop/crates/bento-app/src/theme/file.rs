@@ -113,9 +113,10 @@ pub fn write(theme: &Custom, existing: Option<&str>) -> String {
     }
     file.insert("colors".to_owned(), Value::Object(colors));
     match &theme.scene {
-        Some(look) => drop(file.insert("scene".to_owned(), scene::write(look))),
-        // One this version cannot draw is not this version's to remove.
-        None if file.get("scene").is_some_and(|v| !scene::is_style(v)) => {}
+        Some(look) => drop(file.insert("scene".to_owned(), scene::written(look, file.get("scene")))),
+        // Only a scene this version could draw is one the person took away; any other is not
+        // this version's to remove.
+        None if file.get("scene").is_some_and(|v| scene::read(v, &mut Vec::new()).is_none()) => {}
         None => drop(file.remove("scene")),
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default();
@@ -168,8 +169,11 @@ mod tests {
         assert_eq!(read("sea", &write(&t, Some(text))), Ok(t.clone()));
         t.scene = None;
         assert!(object(&write(&t, Some(text))).unwrap().get("scene").is_none());
-        let broken = read("sea", r##"{"scene":{"style":"nope"}}"##).unwrap();
-        assert!(broken.scene.is_none() && broken.problem.unwrap().contains("scene.style"));
+        let text = r##"{"scene":{"style":"nope","dark":{"speed":1}}}"##;
+        let mut broken = read("sea", text).unwrap();
+        assert!(broken.scene.is_none() && broken.problem.clone().unwrap().contains("scene.style"));
+        broken.name = "Sea".into();
+        assert_eq!(object(&write(&broken, Some(text))).unwrap()["scene"]["dark"]["speed"], 1, "a scene that could not be read is not saved over");
     }
 
     #[test]

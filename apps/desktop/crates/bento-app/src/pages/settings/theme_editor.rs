@@ -11,7 +11,7 @@ use crate::icons;
 use crate::screens::parts;
 use crate::state::State;
 use crate::theme::custom::{self, Custom, STYLES};
-use crate::theme::{self, Tokens, Touch, mono};
+use crate::theme::{self, Tokens, Touch, mono, scene};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -32,6 +32,8 @@ pub struct Editor {
     pub tab: Tab,
     /// The color of the background being picked: a setting and, in a list, which color of it.
     pub place: (&'static str, usize),
+    /// The scene as the editor took it up, whose values the sliders keep in reach.
+    pub taken: Option<scene::Look>,
 }
 
 impl Editor {
@@ -89,12 +91,17 @@ fn open(s: &mut State, draft: Custom, new: bool, dark: bool) {
     s.settings.theme_name = TextEdit::new(draft.name.clone());
     s.settings.theme_code = TextEdit::new(hsv.hex());
     let place = draft.scene.map_or(("", 0), |look| scene_editor::first_color(&look.dark));
-    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft, tab: Tab::Colors, place });
+    let taken = draft.scene;
+    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft, tab: Tab::Colors, place, taken });
 }
 
 /// The wheel and the field take up the color now being picked.
 pub(super) fn aim(s: &mut State) {
     let Some(e) = s.settings.editor.as_mut() else { return };
+    // The variants of a scene can hold lists of different lengths.
+    if e.tab == Tab::Background && e.held().is_none() {
+        e.place.1 = 0;
+    }
     e.hsv = hsv_of(e.value());
     let code = custom::hex(e.value());
     s.settings.theme_code.replace_text(code);
@@ -106,17 +113,13 @@ fn pick_style(s: &mut State, i: usize) {
     aim(s);
 }
 
-fn pick_variant(s: &mut State, dark: bool) {
+pub(super) fn pick_variant(s: &mut State, dark: bool) {
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.dark = dark;
-    // The variants of a scene can hold lists of different lengths.
-    if e.tab == Tab::Background && e.held().is_none() {
-        e.place.1 = 0;
-    }
     aim(s);
 }
 
-fn pick_tab(s: &mut State, tab: Tab) {
+pub(super) fn pick_tab(s: &mut State, tab: Tab) {
     let Some(e) = s.settings.editor.as_mut() else { return };
     e.tab = tab;
     aim(s);
@@ -153,7 +156,10 @@ fn save(s: &mut State) {
         e.draft.id = themes::free_id(s, &e.draft.name);
     }
     if themes::save(s, &e.draft, e.new) {
-        super::choose_theme(s, e.draft.id);
+        // Saving the theme in use has already settled the background, in `themes::adopt`.
+        if s.settings.theme != e.draft.id {
+            super::choose_theme(s, e.draft.id);
+        }
     } else {
         s.settings.editor = Some(e);
     }

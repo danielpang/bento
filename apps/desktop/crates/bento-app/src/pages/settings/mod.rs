@@ -223,10 +223,7 @@ pub fn apply(s: &mut State, m: Msg) {
         }
         Msg::Health(r) => s.settings.local.health = r.into(),
         Msg::Flags(beta) => s.settings.beta = beta,
-        Msg::ThemesChanged => {
-            themes::reload(s);
-            crate::backdrop::follow_theme(s);
-        },
+        Msg::ThemesChanged => themes::reload(s),
         // A failed read keeps what was known: an older server has no answer, and none is no fallback.
         Msg::FreeModels(Ok(free)) => s.settings.free_models = Some(free),
         Msg::FreeModels(Err(_)) => {}
@@ -426,6 +423,11 @@ pub fn toolbar(_s: &State, _cx: &mut Cx<State>, _t: &Tokens, _k: &Kit) -> Option
 }
 
 /// The window's palette: the person's choice here, else the system's.
+/// The variant the window wears: the one being edited, else the mode's.
+pub fn window_dark(s: &State, system: bool) -> bool {
+    editing(s).map_or_else(|| dark(s, system), |e| e.dark)
+}
+
 pub fn dark(s: &State, system: bool) -> bool {
     match s.settings.mode {
         Mode::System => system,

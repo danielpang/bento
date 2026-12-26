@@ -75,6 +75,11 @@ pub fn in_colors(style: &StyleInfo, dark: &Palette, light: &Palette) -> Look {
                 (ParamKind::Color, _) if param.id == "base" => Value::Color(ramp[0]),
                 (ParamKind::Color, _) => Value::Color(ramp[1]),
                 (ParamKind::Number { unit: Unit::PerSecond, .. }, _) if param.id == "speed" => Value::Number(CALM),
+                // A dither or a halftone moves only when it reads noise.
+                (ParamKind::Choice(all), _) if param.id == "input" => match all.iter().position(|c| c.id == "noise") {
+                    Some(noise) => Value::Choice(noise),
+                    None => continue,
+                },
                 _ => continue,
             };
             fill.set(param.id, v);
@@ -219,6 +224,29 @@ pub fn read(v: &Json, problems: &mut Vec<String>) -> Option<Look> {
     let dark = variant("dark", fill);
     let light = variant("light", dark);
     Some(Look { dark, light })
+}
+
+/// `look` as the `scene` of a file that held `existing`. A scene that already says `look` is
+/// left as written, and one of the same style keeps what this version does not read in it.
+pub fn written(look: &Look, existing: Option<&Json>) -> Json {
+    let Some(old) = existing.filter(|v| is_style(v)) else { return write(look) };
+    if read(old, &mut Vec::new()) == Some(*look) {
+        return old.clone();
+    }
+    let mut new = write(look);
+    let style = look.dark.info();
+    if old.get("style").and_then(Json::as_str) != Some(style.id) {
+        return new;
+    }
+    let unread = |from: Option<&Json>, known: &dyn Fn(&str) -> bool| from.and_then(Json::as_object).into_iter().flatten().filter(|(k, _)| !known(k)).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>();
+    let setting = |key: &str| style.params.iter().any(|p| p.id == key);
+    for mode in ["dark", "light"] {
+        let kept = unread(old.get(mode), &setting);
+        new[mode].as_object_mut().into_iter().for_each(|o| o.extend(kept.clone()));
+    }
+    let kept = unread(Some(old), &|key| KEYS.contains(&key));
+    new.as_object_mut().into_iter().for_each(|o| o.extend(kept.clone()));
+    new
 }
 
 /// `look` as a theme file says it: every setting of the dark fill, and of the light one only
@@ -379,6 +407,29 @@ mod tests {
             assert_eq!(heard(&write(&look).to_string()), (Some(look), String::new()), "{}", style.id);
             let first = style.params.iter().find(|p| matches!(p.kind, ParamKind::Colors { .. } | ParamKind::Color)).expect("every style has a color");
             assert_ne!(color(&look.dark, first.id, 0), color(&look.light, first.id, 0), "{}", style.id);
+        }
+    }
+
+    #[test]
+    fn saving_a_scene_keeps_what_this_version_does_not_read() {
+        let old: Json = serde_json::from_str(r##"{"style":"waves","glow":2,"dark":{"speed":0.3,"shimmer":1},"light":{"shimmer":2}}"##).unwrap();
+        let mut look = read(&old, &mut Vec::new()).unwrap();
+        assert_eq!(written(&look, Some(&old)), old, "a scene nobody changed is left as written");
+        look.dark.set("speed", Value::Number(0.5));
+        look.light.set("speed", Value::Number(0.5));
+        let new = written(&look, Some(&old));
+        assert_eq!((&new["glow"], &new["dark"]["shimmer"], &new["light"]["shimmer"], &new["dark"]["speed"]), (&Json::from(2), &Json::from(1), &Json::from(2), &Json::from(0.5)));
+        assert_eq!(read(&new, &mut Vec::new()), Some(look));
+        let swirl = in_colors(fill_style("swirl").unwrap(), &crate::theme::catalog::variants("nord").0, &crate::theme::catalog::variants("nord").1);
+        assert_eq!(written(&swirl, Some(&old)), write(&swirl), "another style's leftovers mean nothing");
+    }
+
+    #[test]
+    fn dots_and_pixels_start_moving() {
+        let (dark, light) = crate::theme::catalog::variants("nord");
+        for id in ["dither", "halftone"] {
+            let look = in_colors(fill_style(id).unwrap(), &dark, &light);
+            assert_eq!(said(&look.dark.info().params.iter().find(|p| p.id == "input").unwrap().kind, look.dark.get("input").unwrap()), Json::from("noise"), "{id}");
         }
     }
 

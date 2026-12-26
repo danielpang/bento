@@ -28,10 +28,23 @@ fn pick_style(s: &mut State, id: Option<&'static str>) {
         return;
     }
     e.draft.scene = id.and_then(rune_fx::fill_style).map(|style| scene::in_colors(style, &e.draft.dark, &e.draft.light));
+    e.taken = e.draft.scene;
     if let Some(look) = e.draft.scene {
         e.place = first_color(&look.dark);
     }
     theme_editor::aim(s);
+}
+
+/// One axis of a point, in both variants: each keeps its own other axis.
+fn set_axis(s: &mut State, id: &'static str, axis: usize, v: f32) {
+    let Some(look) = draft(s).and_then(|e| e.draft.scene.as_mut()) else { return };
+    for dark in [true, false] {
+        let fill = look.fill_mut(dark);
+        if let Some(Value::Point(mut p)) = fill.get(id) {
+            p[axis] = v;
+            fill.set(id, Value::Point(p));
+        }
+    }
 }
 
 /// A setting that is the same in the dark and the light variant: how the background moves.
@@ -82,11 +95,11 @@ fn american(text: &str) -> String {
 }
 
 fn shown(v: f32, step: f32, unit: Unit) -> String {
-    let places = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else if step >= 0.01 { 2 } else { 3 };
+    let places = |step: f32| if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else if step >= 0.01 { 2 } else { 3 };
     match unit {
         Unit::Radians => format!("{:.0}°", v.to_degrees()),
-        Unit::Fraction => format!("{:.0}%", v * 100.0),
-        _ => format!("{v:.places$}"),
+        Unit::Fraction => format!("{:.*}%", places(step * 100.0), v * 100.0),
+        _ => format!("{v:.*}", places(step)),
     }
 }
 
@@ -96,10 +109,19 @@ fn named(name: &str, t: &Tokens) -> El {
     row().w_full().min_h(26.0).gap(10.0).center_y().child(label(name.to_owned(), 12.5, 450.0, t.text).w(NAME_W).truncate())
 }
 
+/// A slider's ends: the catalog's, widened to a value a file took past them. `taken` is that
+/// value as the editor took the scene up, so the range holds still while the slider is dragged.
+fn reach(e: &Editor, id: &str, v: f32, (min, max): (f32, f32)) -> (f32, f32) {
+    let taken = match e.taken.and_then(|l| l.fill(e.dark).get(id)) {
+        Some(Value::Number(x)) => x,
+        _ => v,
+    };
+    (min.min(taken).min(v), max.max(taken).max(v))
+}
+
 fn slide(key: String, name: &str, v: f32, (min, max, step): (f32, f32, f32), text: String, set: impl Fn(&mut State, f32) + 'static, t: &Tokens, k: &Kit) -> El {
-    // A file may say more than the slider offers: the slider reaches as far as the value does.
     let control = Slider::new(key, v)
-        .range(min.min(v)..=max.max(v))
+        .range(min..=max)
         .step(step)
         .label(name.to_owned())
         .hide_label()
@@ -129,7 +151,10 @@ fn setting(e: &Editor, fill: &FillParams, param: &'static rune_fx::Param, t: &To
     let key = format!("scene-{id}");
     let picked = |i: usize| e.place == (id, i);
     Some(match (param.kind, fill.get(id)?) {
-        (ParamKind::Number { min, max, step, unit }, Value::Number(v)) => slide(key, &name, v, (min, max, step), shown(v, step, unit), move |s, v| set_both(s, id, Value::Number(v)), t, k),
+        (ParamKind::Number { min, max, step, unit }, Value::Number(v)) => {
+            let (min, max) = reach(e, id, v, (min, max));
+            slide(key, &name, v, (min, max, step), shown(v, step, unit), move |s, v| set_both(s, id, Value::Number(v)), t, k)
+        }
         (ParamKind::Count { min, max }, Value::Count(n)) => slide(key, &name, n as f32, (min as f32, max as f32, 1.0), n.to_string(), move |s, v| set_both(s, id, Value::Count(v.round() as u32)), t, k),
         (ParamKind::Toggle, Value::Toggle(on)) => {
             named(&name, t).child(Switch::new(on).key(key).label(name.clone()).hide_label().on_toggle(move |s: &mut State| set_both(s, id, Value::Toggle(!on))).build(k))
@@ -193,11 +218,7 @@ fn setting(e: &Editor, fill: &FillParams, param: &'static rune_fx::Param, t: &To
         (ParamKind::Point, Value::Point(p)) => {
             let axis = |i: usize, says: &str| {
                 let text = shown(p[i], 0.01, Unit::Fraction);
-                let set = move |s: &mut State, v: f32| {
-                    let mut to = p;
-                    to[i] = v;
-                    set_both(s, id, Value::Point(to));
-                };
+                let set = move |s: &mut State, v: f32| set_axis(s, id, i, v);
                 slide(format!("{key}-{i}"), &format!("{name} {says}"), p[i], (0.0, 1.0, 0.01), text, set, t, k)
             };
             col().w_full().gap(4.0).child(axis(0, "across")).child(axis(1, "down"))
@@ -320,6 +341,53 @@ mod tests {
         let Some(ParamKind::Choice(inputs)) = before.dark.info().params.iter().find(|p| p.id == "input").map(|p| p.kind) else { panic!("dither has an input") };
         set_both(&mut s, "input", Value::Choice(inputs.iter().position(|c| c.id == "backdrop").unwrap()));
         assert_eq!(look(&s), before);
+    }
+
+    #[test]
+    fn a_new_theme_from_an_animated_one_carries_its_scene() {
+        let mut s = State::new();
+        theme_editor::create(&mut s, "tide", true);
+        assert_eq!(s.settings.editor.as_ref().unwrap().draft.scene, crate::theme::look("tide", &[]));
+    }
+
+    #[test]
+    fn the_wheel_keeps_a_color_when_the_other_variant_has_fewer() {
+        let mut s = editing();
+        pick_style(&mut s, Some("swirl"));
+        resize(&mut s, "colors", true);
+        let last = s.settings.editor.as_ref().unwrap().place;
+        theme_editor::pick_tab(&mut s, theme_editor::Tab::Colors);
+        theme_editor::pick_variant(&mut s, false);
+        theme_editor::pick_tab(&mut s, theme_editor::Tab::Background);
+        let e = s.settings.editor.as_ref().unwrap();
+        assert!(last.1 > 0 && e.place == ("colors", 0) && value(e).is_some());
+    }
+
+    #[test]
+    fn one_axis_of_a_point_leaves_each_variants_other_axis() {
+        let mut s = editing();
+        pick_style(&mut s, Some("grain_gradient"));
+        let e = s.settings.editor.as_mut().unwrap();
+        let scene = e.draft.scene.as_mut().unwrap();
+        scene.dark.set("center", Value::Point([0.2, 0.3]));
+        scene.light.set("center", Value::Point([0.8, 0.7]));
+        set_axis(&mut s, "center", 0, 0.5);
+        assert_eq!((look(&s).dark.get("center"), look(&s).light.get("center")), (Some(Value::Point([0.5, 0.3])), Some(Value::Point([0.5, 0.7]))));
+    }
+
+    #[test]
+    fn a_slider_keeps_a_files_value_in_reach_while_it_is_dragged() {
+        let mut s = State::new();
+        theme_editor::create(&mut s, "acrylic", true);
+        let e = s.settings.editor.as_ref().unwrap();
+        assert_eq!(reach(e, "scale", 520.0, (16.0, 480.0)), (16.0, 520.0));
+        set_both(&mut s, "scale", Value::Number(300.0));
+        assert_eq!(reach(s.settings.editor.as_ref().unwrap(), "scale", 300.0, (16.0, 480.0)), (16.0, 520.0));
+    }
+
+    #[test]
+    fn a_small_fraction_does_not_read_as_nothing() {
+        assert_eq!((shown(0.004, 0.001, Unit::Fraction), shown(0.045, 0.005, Unit::Fraction), shown(0.42, 0.01, Unit::Fraction)), ("0.4%".to_owned(), "4.5%".to_owned(), "42%".to_owned()));
     }
 
     #[test]
