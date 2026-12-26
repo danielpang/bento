@@ -96,6 +96,7 @@ dependencies = [
  "rune-fx",
  "rune-kit",
  "rune-notify",
+ "rune-wgsl",
  "rusqlite",
  "scraper",
  "security-framework 3.7.0",

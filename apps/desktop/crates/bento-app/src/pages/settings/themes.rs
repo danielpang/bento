@@ -8,7 +8,7 @@ use super::{Confirm, Msg, Pending, theme_editor};
 use crate::icons;
 use crate::state::State;
 use crate::theme::custom::Custom;
-use crate::theme::{Tokens, catalog, file, library};
+use crate::theme::{Tokens, catalog, file, library, trial};
 
 /// Reads the themes at launch, moving ones kept the old way into folders, and follows the
 /// folder from then on.
@@ -36,16 +36,47 @@ pub fn reload(s: &mut State) {
     if adopt(s, loaded) {
         crate::backdrop::follow_theme(s);
     }
+    follow_shader(s);
     s.settings.rotation = library::rotation(&dir);
+}
+
+/// A shader's file changed while its theme is being edited: the draft shows the file, unless
+/// the editor itself changed the shader.
+fn follow_shader(s: &mut State) {
+    let Some(e) = s.settings.editor.as_mut() else { return };
+    let on_disk = s.settings.custom.iter().find(|c| c.id == e.draft.id).and_then(|c| c.shader.as_ref());
+    if let (Some(on_disk), Some(false)) = (on_disk, e.draft.shader.as_ref().map(|shader| shader.unsaved)) {
+        e.draft.shader = Some(on_disk.clone());
+    }
 }
 
 /// Takes `themes` as the person's own, and says whether the chosen theme gained or lost its
 /// scene by it.
 fn adopt(s: &mut State, themes: Vec<Custom>) -> bool {
-    let animated = |s: &State| crate::theme::look(&s.settings.theme, &s.settings.custom).is_some();
+    let animated = |s: &State| crate::theme::motion(&s.settings.theme, &s.settings.custom).is_some();
     let was = animated(s);
     s.settings.custom = themes;
     animated(s) != was
+}
+
+/// Why a theme's shader is left out of this run, when it is.
+pub fn left_out(c: &Custom) -> Option<&'static str> {
+    let shader = c.shader.as_ref().filter(|shader| shader.error.is_none())?;
+    if trial::off() {
+        Some("Shader backgrounds are off for this launch.")
+    } else if !trial::allows(shader.mark()) {
+        Some("Bento closed while this shader was drawing, so it is left out. Pick the theme to try it again.")
+    } else {
+        None
+    }
+}
+
+/// Says at launch what the safe start left out.
+pub fn say_left_out(s: &mut State) {
+    let chosen = s.settings.custom.iter().find(|c| c.id == s.settings.theme);
+    if let Some(why) = chosen.and_then(left_out) {
+        s.toast(why);
+    }
 }
 
 pub fn is_known(s: &State, id: &str) -> bool {
@@ -140,7 +171,7 @@ fn ask_to_remove(s: &mut State, id: String, name: &str) {
     });
 }
 
-fn show_folder(s: &mut State, id: &str) {
+pub(super) fn show_folder(s: &mut State, id: &str) {
     let folder = library::folder(&library::dir(), id);
     let mut shows = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
     if let Err(e) = shows.arg(folder).spawn() {
@@ -207,6 +238,26 @@ pub fn actions(s: &State, id: &str, name: &str, own: Option<&Custom>, card: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_follows_its_shaders_file_unless_the_editor_changed_it() {
+        use crate::theme::shader::Shader;
+        let mut s = State::new();
+        let mut sea = Custom::based_on("sea".into(), "Sea".into(), "nord");
+        sea.shader = Some(Shader::new("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> { return bento_bg(); }", Some("scene.wgsl".into()), vec![], vec![], vec![]));
+        s.settings.custom = vec![sea.clone()];
+        theme_editor::edit(&mut s, "sea", true);
+        let mut changed = sea.clone();
+        changed.shader = Some(Shader::new("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> { return bento_accent(); }", Some("scene.wgsl".into()), vec![], vec![], vec![]));
+        s.settings.custom = vec![changed.clone()];
+        follow_shader(&mut s);
+        assert_eq!(s.settings.editor.as_ref().unwrap().draft.shader, changed.shader);
+        let starter = Shader::starter(2, &sea.dark, &sea.light);
+        s.settings.editor.as_mut().unwrap().draft.shader = Some(starter.clone());
+        s.settings.custom = vec![sea];
+        follow_shader(&mut s);
+        assert_eq!(s.settings.editor.as_ref().unwrap().draft.shader, Some(starter));
+    }
 
     #[test]
     fn the_background_follows_only_a_scene_gained_or_lost() {

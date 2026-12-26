@@ -62,8 +62,10 @@ pub struct Custom {
     pub base: String,
     pub dark: Palette,
     pub light: Palette,
-    /// Its moving background, when it has one.
+    /// Its moving background, when it is one of the fills Bento draws.
     pub scene: Option<super::scene::Look>,
+    /// Its moving background, when its author wrote it. A theme has this or `scene`, never both.
+    pub shader: Option<super::shader::Shader>,
     /// Why its file could not be used as written, for its card.
     pub problem: Option<String>,
     /// Its file could not be read at all, so these are not its colors and nothing may save over it.
@@ -77,7 +79,7 @@ impl Custom {
     /// A theme named `name` with `from`'s colors, each written out so the editor shows them all.
     pub fn new(id: String, name: String, from: (Palette, Palette)) -> Custom {
         let full = |p: Palette| Palette { dim: Some(get(&p, 5)), ..p };
-        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), scene: None, problem: None, unread: false }
+        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), scene: None, shader: None, problem: None, unread: false }
     }
 
     /// A theme with catalog theme `base`'s colors. The base's scene is not part of it: a file
@@ -89,6 +91,13 @@ impl Custom {
 
     pub fn palette(&self, dark: bool) -> &Palette {
         if dark { &self.dark } else { &self.light }
+    }
+
+    pub fn motion(&self) -> Option<super::Motion<'_>> {
+        match (&self.shader, self.scene) {
+            (Some(shader), _) => Some(super::Motion::Shader(shader)),
+            (None, look) => look.map(super::Motion::Style),
+        }
     }
 
     pub fn palette_mut(&mut self, dark: bool) -> &mut Palette {

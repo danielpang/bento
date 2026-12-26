@@ -329,6 +329,46 @@ pub fn own_animated(s: &mut State) {
     animated(s, "aurora", Mode::Dark);
 }
 
+/// A theme of the person's own whose background is starter shader `i`, read from a theme
+/// file as written.
+pub fn own_shader(s: &mut State, i: usize, mode: Mode) {
+    let (.., source) = crate::theme::shader::STARTERS[i];
+    let file = serde_json::json!({ "version": 2, "name": "Northern lights", "base": "nord", "scene": { "kind": "shader", "source": source, "dark": { "colors": ["#3ddc97", "#5b8cff", "#b06cff", "#ffd166"] }, "light": { "colors": ["#0f9d6b", "#2f5fd0", "#7a3fd0", "#c98a00"] }, "params": [0.5, 0.5] } });
+    s.settings.custom = crate::theme::file::read("northern-lights", &file.to_string()).into_iter().collect();
+    animated(s, "northern-lights", mode);
+}
+
+/// The editor on a theme whose background is a shader. `source` stands in for its file.
+fn editing_shader(s: &mut State, source: Option<&str>) {
+    use crate::theme::shader::Shader;
+    appearance_custom(s);
+    let ember = &mut s.settings.custom[0];
+    let starter = Shader::starter(0, &ember.dark, &ember.light);
+    let mut shader = match source {
+        Some(source) => Shader::new(source, starter.file.clone(), starter.dark.clone(), starter.light.clone(), starter.params.clone()),
+        None => starter,
+    };
+    shader.unsaved = false;
+    ember.shader = Some(shader);
+    theme_editor::edit(s, "custom-1", true);
+    if let Some(e) = s.settings.editor.as_mut() {
+        e.tab = theme_editor::Tab::Background;
+    }
+    theme_editor::aim(s);
+}
+
+pub fn appearance_shader(s: &mut State) {
+    editing_shader(s, None);
+}
+
+pub fn appearance_shader_own(s: &mut State) {
+    editing_shader(s, Some("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> {\n    let ring = fract(length(uv - 0.5) * 6.0 - t * 0.2);\n    return mix(bento_bg(), bento_color(0u), smoothstep(0.4, 0.5, ring) * 0.6);\n}\n"));
+}
+
+pub fn appearance_shader_broken(s: &mut State) {
+    editing_shader(s, Some("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> {\n    let glow = bento_colour(0u);\n    return glow * uv.x;\n}\n"));
+}
+
 pub fn appearance_scene(s: &mut State) {
     editing_scene(s, "swirl", true);
 }

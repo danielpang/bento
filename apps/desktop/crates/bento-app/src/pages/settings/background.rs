@@ -25,7 +25,7 @@ const THUMB_H: f32 = 84.0;
 
 pub fn view(s: &State, t: &Tokens, k: &Kit) -> El {
     let b = &s.backdrop;
-    let animated = crate::theme::look(&s.settings.theme, &s.settings.custom).is_some();
+    let animated = crate::theme::motion(&s.settings.theme, &s.settings.custom).is_some();
     let offered = kinds(animated);
     // Left on Animated under a theme with nothing to animate, the window shows the theme's solid color.
     let shown = if b.kind == Kind::Scene && !animated { Kind::Solid } else { b.kind };

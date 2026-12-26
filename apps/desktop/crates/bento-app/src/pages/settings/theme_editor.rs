@@ -73,7 +73,7 @@ pub fn create(s: &mut State, from: &str, dark: bool) {
     let name = if n == 1 { "My theme".to_owned() } else { format!("My theme {n}") };
     let id = themes::free_id(s, &name);
     let draft = match s.settings.custom.iter().find(|c| c.id == from) {
-        Some(c) => Custom { base: c.base.clone(), scene: c.scene, ..Custom::new(id, name, (c.dark, c.light)) },
+        Some(c) => Custom { base: c.base.clone(), scene: c.scene, shader: c.shader.clone(), ..Custom::new(id, name, (c.dark, c.light)) },
         None => Custom { scene: theme::look(from, &[]), ..Custom::based_on(id, name, from) },
     };
     open(s, draft, true, dark);
