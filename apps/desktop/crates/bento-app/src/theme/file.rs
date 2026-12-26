@@ -9,6 +9,13 @@ use super::custom::{self, Custom, STYLES};
 pub const VERSION: u64 = 2;
 pub const MAX_BYTES: u64 = 256 * 1024;
 const ID_MAX: usize = 40;
+const NAME_MAX: usize = 60;
+const ABOUT_MAX: usize = 200;
+
+/// One line of at most `max` characters: a name goes on cards, buttons and notices.
+fn line(text: &str, max: usize) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+}
 
 /// Whether `id` can name a theme's folder: lowercase letters, digits and hyphens, and not a
 /// catalog theme's id.
@@ -51,31 +58,37 @@ pub fn read(id: &str, text: &str) -> Result<Custom, String> {
         }
         None => catalog::BENTO,
     };
-    let mut theme = Custom::based_on(id.to_owned(), said("name").unwrap_or(id).to_owned(), base);
-    theme.about = said("about").unwrap_or_default().to_owned();
+    let mut theme = Custom::based_on(id.to_owned(), line(said("name").unwrap_or(id), NAME_MAX), base);
+    theme.about = line(said("about").unwrap_or_default(), ABOUT_MAX);
+    let colors = file.get("colors");
+    if colors.is_some_and(|c| !c.is_object()) {
+        problems.push("colors must be an object holding dark and light.".to_owned());
+    }
     for dark in [true, false] {
         let mode = if dark { "dark" } else { "light" };
         let from = *theme.palette(dark);
-        let colors = file.get("colors").and_then(|c| c.get(mode));
-        let read = custom::palette_from(colors, &from, |key| problems.push(format!("colors.{mode}.{key} is not a color.")));
-        // A palette of the wrong polarity would be lifted to unreadable by the contrast pass.
-        let lighter = |hex: u32| super::c(hex).luminance();
-        if (lighter(read.bg) > lighter(read.text)) == dark {
-            problems.push(format!("The {mode} colors read as a {} theme, so the base theme's are used.", if dark { "light" } else { "dark" }));
-        } else {
-            *theme.palette_mut(dark) = read;
+        let colors = colors.and_then(|c| c.get(mode));
+        if colors.is_some_and(|c| !c.is_object()) {
+            problems.push(format!("colors.{mode} must be an object of colors."));
         }
+        *theme.palette_mut(dark) = custom::palette_from(colors, &from, |key| problems.push(format!("colors.{mode}.{key} is not a color.")));
     }
     theme.problem = (!problems.is_empty()).then(|| problems.join(" "));
     Ok(theme)
 }
 
+/// The object in a `theme.json`, or none when it does not hold one.
+pub fn object(text: &str) -> Option<Map<String, Value>> {
+    serde_json::from_str::<Value>(text).ok()?.as_object().cloned()
+}
+
 /// `theme` as its `theme.json`. Whatever `existing`, the file it replaces, holds that this
 /// version does not read is kept, so saving colors never drops a part of the theme.
 pub fn write(theme: &Custom, existing: Option<&str>) -> String {
-    let mut file = existing.and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let mut file = existing.and_then(object).unwrap_or_default();
     let base = Custom::based_on(String::new(), String::new(), &theme.base);
-    file.insert("version".to_owned(), VERSION.into());
+    let version = file.get("version").and_then(Value::as_u64).unwrap_or(0).max(VERSION);
+    file.insert("version".to_owned(), version.into());
     file.insert("name".to_owned(), theme.name.clone().into());
     if theme.about.is_empty() {
         file.remove("about");
@@ -83,16 +96,18 @@ pub fn write(theme: &Custom, existing: Option<&str>) -> String {
         file.insert("about".to_owned(), theme.about.clone().into());
     }
     file.insert("base".to_owned(), theme.base.clone().into());
-    let mut colors = Map::new();
+    let mut colors = file.get("colors").and_then(Value::as_object).cloned().unwrap_or_default();
     for dark in [true, false] {
-        let (own, from) = (theme.palette(dark), base.palette(dark));
-        let changed: Map<String, Value> = STYLES
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| custom::get(own, *i) != custom::get(from, *i))
-            .map(|(i, (key, ..))| ((*key).to_owned(), custom::hex(custom::get(own, i)).into()))
-            .collect();
-        colors.insert(if dark { "dark" } else { "light" }.to_owned(), Value::Object(changed));
+        let (own, from, mode) = (theme.palette(dark), base.palette(dark), if dark { "dark" } else { "light" });
+        let mut kept = colors.get(mode).and_then(Value::as_object).cloned().unwrap_or_default();
+        for (i, (key, ..)) in STYLES.iter().enumerate() {
+            if custom::get(own, i) == custom::get(from, i) {
+                kept.remove(*key);
+            } else {
+                kept.insert((*key).to_owned(), custom::hex(custom::get(own, i)).into());
+            }
+        }
+        colors.insert(mode.to_owned(), Value::Object(kept));
     }
     file.insert("colors".to_owned(), Value::Object(colors));
     let mut text = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default();
@@ -126,11 +141,12 @@ mod tests {
 
     #[test]
     fn saving_keeps_what_this_version_does_not_read() {
-        let before = r##"{"version":2,"name":"Old","scene":{"style":"waves"},"colors":{"dark":{"bg":"#000000"}}}"##;
+        let before = r##"{"version":3,"name":"Old","scene":{"style":"waves"},"colors":{"wide":{"bg":"#111111"},"dark":{"bg":"#000000","glow":"#ff0000"}}}"##;
         let mut t = read("mine", before).unwrap();
         t.name = "New".into();
         let v: Value = serde_json::from_str(&write(&t, Some(before))).unwrap();
         assert_eq!(v["scene"]["style"], "waves");
+        assert_eq!((&v["version"], &v["colors"]["wide"]["bg"], &v["colors"]["dark"]["glow"]), (&serde_json::json!(3), &serde_json::json!("#111111"), &serde_json::json!("#ff0000")));
         assert_eq!(v["name"], "New");
         assert_eq!(v["colors"]["dark"]["bg"], "#000000");
     }
@@ -158,12 +174,26 @@ mod tests {
     }
 
     #[test]
-    fn a_palette_of_the_wrong_polarity_falls_back() {
-        let t = read("mine", r##"{"colors":{"dark":{"bg":"#ffffff","text":"#000000"},"light":{"bg":"#fafafa"}}}"##).unwrap();
-        let bento = Custom::based_on("mine".into(), "mine".into(), "bento");
-        assert_eq!(t.dark, bento.dark);
-        assert_eq!(t.light.bg, 0xfafafa);
-        assert!(t.problem.unwrap().contains("dark colors read as a light theme"));
+    fn colors_in_the_wrong_place_are_named() {
+        let why = |text: &str| read("mine", text).unwrap().problem.unwrap_or_default();
+        assert!(why(r##"{"colors":"red"}"##).contains("colors must be an object"));
+        assert!(why(r##"{"colors":{"dark":[]}}"##).contains("colors.dark must be an object"));
+        assert!(why(r##"{"colors":{"light":{"background":"#ffffff"}}}"##).contains("colors.light.background is not a color"));
+    }
+
+    #[test]
+    fn a_palette_a_person_chose_is_kept_whatever_its_polarity() {
+        let t = read("mine", r##"{"colors":{"light":{"bg":"#101010","text":"#f0f0f0"}}}"##).unwrap();
+        assert_eq!((t.light.bg, t.light.text, t.problem.clone()), (0x101010, 0xf0f0f0, None));
+        assert_eq!(read("mine", &write(&t, None)), Ok(t));
+    }
+
+    #[test]
+    fn a_name_is_one_short_line() {
+        let t = read("mine", &format!(r#"{{"name":"A
+long {}","about":"{}"}}"#, "x".repeat(500), "y".repeat(500))).unwrap();
+        assert!(t.name.starts_with("A long x") && t.name.chars().count() == 60);
+        assert_eq!(t.about.chars().count(), 200);
     }
 
     #[test]

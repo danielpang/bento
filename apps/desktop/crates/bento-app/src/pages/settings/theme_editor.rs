@@ -54,7 +54,7 @@ pub fn create(s: &mut State, from: &str, dark: bool) {
 
 /// Opens the editor on saved theme `id`.
 pub fn edit(s: &mut State, id: &str, dark: bool) {
-    if let Some(t) = s.settings.custom.iter().find(|c| c.id == id).cloned() {
+    if let Some(t) = s.settings.custom.iter().find(|c| c.id == id && !c.unread).cloned() {
         open(s, t, false, dark);
     }
 }

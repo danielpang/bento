@@ -64,6 +64,8 @@ pub struct Custom {
     pub light: Palette,
     /// Why its file could not be used as written, for its card.
     pub problem: Option<String>,
+    /// Its file could not be read at all, so these are not its colors and nothing may save over it.
+    pub unread: bool,
 }
 
 /// The ids of themes made before each had a folder.
@@ -73,7 +75,7 @@ impl Custom {
     /// A theme named `name` with `from`'s colors, each written out so the editor shows them all.
     pub fn new(id: String, name: String, from: (Palette, Palette)) -> Custom {
         let full = |p: Palette| Palette { dim: Some(get(&p, 5)), ..p };
-        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), problem: None }
+        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), problem: None, unread: false }
     }
 
     /// A theme with catalog theme `base`'s colors.
@@ -126,9 +128,14 @@ pub fn parse(code: &str) -> Option<u32> {
 }
 
 /// A palette from a file; a color it lacks or cannot read is `fallback`'s. `unread` is told
-/// each key whose value is not a color.
+/// each key whose value is not a color, and each key that names no color.
 pub fn palette_from(v: Option<&Value>, fallback: &Palette, mut unread: impl FnMut(&str)) -> Palette {
     let mut p = *fallback;
+    for key in v.and_then(Value::as_object).into_iter().flat_map(|m| m.keys()) {
+        if !STYLES.iter().any(|(k, ..)| k == key) {
+            unread(key);
+        }
+    }
     for (i, (key, ..)) in STYLES.iter().enumerate() {
         match v.and_then(|v| v.get(*key)) {
             None => {}

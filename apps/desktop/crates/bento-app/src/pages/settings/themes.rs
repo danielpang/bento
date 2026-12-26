@@ -27,8 +27,8 @@ pub fn load(s: &mut State) {
     }
 }
 
-/// The folder changed, by this app or anything else. A chosen theme whose folder is gone
-/// stays chosen and draws as Bento's, so one being rewritten comes back as itself.
+/// The folder changed, by this app or anything else. While the app runs, a chosen theme whose
+/// folder is gone stays chosen and draws as Bento's, so one being rewritten comes back as itself.
 pub fn reload(s: &mut State) {
     let dir = library::dir();
     s.settings.custom = library::load(&dir, &s.settings.custom);
@@ -150,24 +150,29 @@ pub fn cycle(s: &mut State, forward: bool) {
     let Some(next) = library::step(&order(s), &s.settings.rotation, &s.settings.theme, forward).map(str::to_owned) else { return };
     let name = name_of(s, &next).to_owned();
     super::choose_theme(s, next);
-    if let Some(last) = s.settings.theme_notice.take() {
+    if let Some(last) = s.theme_notice.take() {
         s.dismiss(last);
     }
     s.toast(name);
-    s.settings.theme_notice = s.toasts.last().map(|t| t.id);
+    s.theme_notice = s.toasts.last().map(|t| t.id);
 }
 
 /// What a pointer over a theme's card offers, on the corner of its preview. `card` is the
 /// card's key, so the keyboard reaching a button shows them too.
-pub fn actions(s: &State, id: &str, name: &str, own: bool, card: &str, window_dark: bool, t: &Tokens, k: &Kit) -> El {
+#[allow(clippy::too_many_arguments)]
+pub fn actions(s: &State, id: &str, name: &str, own: Option<&Custom>, card: &str, window_dark: bool, t: &Tokens, k: &Kit) -> El {
+    // A theme whose file could not be read shows stand-in colors, which are not its to edit or copy.
+    let (own, readable) = (own.is_some(), own.is_none_or(|c| !c.unread));
     let small = |glyph: &'static rune::Icon, name: String| icons::button(glyph, &name).variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Mini);
     let mut bar = row().gap(1.0).padding(2.0).radius(7.0).fill(t.raised).border(1.0, t.line);
-    if own {
+    if own && readable {
         let at = id.to_owned();
-        bar = bar.child(small(&icons::EDIT, format!("Edit {name}")).on_press(move |s: &mut State| theme_editor::edit(s, &at, window_dark)).build(k).key(format!("theme-edit-{id}")));
+        bar = bar.child(small(&icons::EDIT, format!("Edit {name}")).on_press(move |s: &mut State| theme_editor::edit(s, &at, window_dark)).build(k).key(format!("edit-theme-{id}")));
     }
-    let at = id.to_owned();
-    bar = bar.child(small(&icons::COPY, format!("Duplicate {name}")).on_press(move |s: &mut State| duplicate(s, &at, window_dark)).build(k).key(format!("theme-copy-{id}")));
+    if readable {
+        let at = id.to_owned();
+        bar = bar.child(small(&icons::COPY, format!("Duplicate {name}")).on_press(move |s: &mut State| duplicate(s, &at, window_dark)).build(k).key(format!("copy-theme-{id}")));
+    }
     let (at, on) = (id.to_owned(), starred(s, id));
     let says = if on { format!("Take {name} out of the rotation") } else { format!("Add {name} to the rotation") };
     bar = bar.child(
@@ -175,13 +180,13 @@ pub fn actions(s: &State, id: &str, name: &str, own: bool, card: &str, window_da
             .pressed(on)
             .on_press(move |s: &mut State| star(s, &at, !on))
             .build(k)
-            .key(format!("theme-star-{id}")),
+            .key(format!("star-theme-{id}")),
     );
     if own {
         let (at, shows) = (id.to_owned(), if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in its folder" });
-        bar = bar.child(small(&icons::FOLDER, format!("{shows}: {name}")).on_press(move |s: &mut State| show_folder(s, &at)).build(k).key(format!("theme-folder-{id}")));
+        bar = bar.child(small(&icons::FOLDER, format!("{shows}: {name}")).on_press(move |s: &mut State| show_folder(s, &at)).build(k).key(format!("show-theme-{id}")));
         let (at, named) = (id.to_owned(), name.to_owned());
-        bar = bar.child(small(&icons::REMOVE, format!("Delete {name}")).on_press(move |s: &mut State| ask_to_remove(s, at.clone(), &named)).build(k).key(format!("theme-remove-{id}")));
+        bar = bar.child(small(&icons::REMOVE, format!("Delete {name}")).on_press(move |s: &mut State| ask_to_remove(s, at.clone(), &named)).build(k).key(format!("remove-theme-{id}")));
     }
     el().pin(None, Some(9.0), Some(9.0), None).group_opacity(0.0, 1.0).group_focus_within(card.to_owned()).child(bar)
 }

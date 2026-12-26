@@ -23,11 +23,35 @@ pub fn folder(dir: &Path, id: &str) -> PathBuf {
     dir.join(id)
 }
 
+/// The text of a `theme.json`: an error when there is none, and inside it why one that is
+/// there cannot be used. Never reads past the limit, whatever the path turns out to be.
 fn text_of(path: &Path) -> io::Result<Result<String, String>> {
-    if std::fs::metadata(path)?.len() > file::MAX_BYTES {
+    use std::io::Read;
+    // A pipe or a device would never end, or never answer.
+    if !std::fs::metadata(path)?.is_file() {
+        return Ok(Err(format!("{FILE} is not a file.")));
+    }
+    let mut bytes = Vec::new();
+    if let Err(e) = std::fs::File::open(path).and_then(|f| f.take(file::MAX_BYTES + 1).read_to_end(&mut bytes)) {
+        return Ok(Err(format!("{FILE} could not be read: {e}")));
+    }
+    if bytes.len() as u64 > file::MAX_BYTES {
         return Ok(Err(format!("{FILE} is larger than {} KB.", file::MAX_BYTES / 1024)));
     }
-    Ok(std::fs::read_to_string(path).map_err(|e| format!("{FILE} could not be read: {e}")))
+    Ok(String::from_utf8(bytes).map_err(|_| format!("{FILE} is not text.")))
+}
+
+/// What a write to `path` builds on: nothing when no file is there, and an error when one is
+/// there that cannot be read, since writing over it would lose what its author meant.
+fn existing(path: &Path) -> io::Result<Option<String>> {
+    let spoiled = |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("{why} Fix or delete it first."));
+    match text_of(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(Err(why)) => Err(spoiled(why)),
+        Ok(Ok(text)) if file::object(&text).is_none() => Err(spoiled(format!("{FILE} has a mistake in it."))),
+        Ok(Ok(text)) => Ok(Some(text)),
+    }
 }
 
 /// Every theme under `dir`, by name. A theme whose file cannot be read keeps what `last`, the
@@ -40,7 +64,7 @@ pub fn load(dir: &Path, last: &[Custom]) -> Vec<Custom> {
         let Ok(text) = text_of(&entry.path().join(FILE)) else { continue };
         themes.push(text.and_then(|t| file::read(id, &t)).unwrap_or_else(|why| {
             let kept = last.iter().find(|t| t.id == id).cloned();
-            Custom { problem: Some(why), ..kept.unwrap_or_else(|| Custom::based_on(id.to_owned(), id.to_owned(), catalog::BENTO)) }
+            Custom { problem: Some(why), unread: true, ..kept.unwrap_or_else(|| Custom::based_on(id.to_owned(), id.to_owned(), catalog::BENTO)) }
         }));
     }
     themes.sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
@@ -66,8 +90,8 @@ pub fn save(dir: &Path, theme: &Custom) -> io::Result<()> {
         return Err(refused(&theme.id));
     }
     let path = folder(dir, &theme.id).join(FILE);
-    let existing = std::fs::read_to_string(&path).ok();
-    replace(&path, &file::write(theme, existing.as_deref()))
+    let before = existing(&path)?;
+    replace(&path, &file::write(theme, before.as_deref()))
 }
 
 /// Removes theme `id`'s folder and all in it.
@@ -83,11 +107,11 @@ pub fn remove(dir: &Path, id: &str) -> io::Result<()> {
 
 /// Copies theme `from`'s folder to a new theme `to`, named `name`.
 pub fn copy(dir: &Path, from: &Custom, to: &str, name: &str) -> io::Result<()> {
-    let source = std::fs::read_to_string(folder(dir, &from.id).join(FILE)).ok();
-    let copy = Custom { id: to.to_owned(), name: name.to_owned(), problem: None, ..from.clone() };
-    if !file::valid_id(to) {
+    if !file::valid_id(to) || !file::valid_id(&from.id) {
         return Err(refused(to));
     }
+    let source = existing(&folder(dir, &from.id).join(FILE))?;
+    let copy = Custom { id: to.to_owned(), name: name.to_owned(), problem: None, ..from.clone() };
     replace(&folder(dir, to).join(FILE), &file::write(&copy, source.as_deref()))
 }
 
@@ -100,7 +124,7 @@ pub fn migrate(mac_app: &Path, dir: &Path) -> Vec<String> {
     let themes = custom::from_legacy(&text);
     let mut moved = Vec::new();
     for t in &themes {
-        if folder(dir, &t.id).join(FILE).exists() {
+        if !file::valid_id(&t.id) || folder(dir, &t.id).join(FILE).exists() {
             continue;
         }
         if save(dir, t).is_err() {
@@ -143,8 +167,9 @@ pub fn step<'a>(all: &[&'a str], starred: &[String], current: &str, forward: boo
 }
 
 /// How long the folder is quiet before a change is acted on, so a save in several writes is
-/// read once.
+/// read once, and the longest a folder that never goes quiet is left unread.
 const QUIET: Duration = Duration::from_millis(200);
+const RESTLESS: Duration = Duration::from_secs(2);
 
 /// Calls `changed` after anything under `dir` changes, for as long as the app runs.
 pub fn watch(dir: PathBuf, changed: impl Fn() + Send + 'static) {
@@ -158,8 +183,11 @@ pub fn watch(dir: PathBuf, changed: impl Fn() + Send + 'static) {
         if watcher.watch(&dir, rune_fs_watch::RecursiveMode::Recursive).is_err() {
             return;
         }
+        // Whatever changed between the launch's read and the watch starting.
+        changed();
         while rx.recv().is_ok() {
-            while rx.recv_timeout(QUIET).is_ok() {}
+            let since = std::time::Instant::now();
+            while since.elapsed() < RESTLESS && rx.recv_timeout(QUIET).is_ok() {}
             changed();
         }
     });
@@ -196,15 +224,43 @@ mod tests {
         set(&mut sea.dark, 0, 0x010203);
         save(dir.path(), &sea).unwrap();
         let good = load(dir.path(), &[]);
-        std::fs::write(folder(dir.path(), "sea").join(FILE), "{ not json").unwrap();
+        let path = folder(dir.path(), "sea").join(FILE);
+        let written = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
         let broken = load(dir.path(), &good);
-        assert_eq!(broken[0].dark.bg, 0x010203);
+        assert_eq!((broken[0].dark.bg, broken[0].unread), (0x010203, true));
         assert!(broken[0].problem.as_deref().unwrap().contains("not valid JSON"));
         let cold = load(dir.path(), &[]);
         assert_eq!((cold[0].name.as_str(), cold[0].dark), ("sea", Custom::based_on("sea".into(), "sea".into(), "bento").dark));
         assert!(cold[0].problem.is_some());
-        save(dir.path(), &sea).unwrap();
+        std::fs::write(&path, written).unwrap();
         assert_eq!(load(dir.path(), &broken), vec![sea]);
+    }
+
+    #[test]
+    fn nothing_saves_over_a_file_it_could_not_read() {
+        let dir = themes();
+        let path = folder(dir.path(), "sea").join(FILE);
+        std::fs::create_dir(folder(dir.path(), "sea")).unwrap();
+        std::fs::write(&path, r##"{"name":"Sea","colors":{"dark":{"bg":"#010203"}},}"##).unwrap();
+        let shown = load(dir.path(), &[]).remove(0);
+        assert!(save(dir.path(), &shown).unwrap_err().to_string().contains("Fix or delete it first"));
+        assert!(copy(dir.path(), &shown, "sea-copy", "Sea copy").is_err());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("#010203"));
+        assert!(!folder(dir.path(), "sea-copy").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_theme_is_never_opened() {
+        let dir = themes();
+        std::fs::create_dir(folder(dir.path(), "pipe")).unwrap();
+        let path = folder(dir.path(), "pipe").join(FILE);
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let read = load(dir.path(), &[]);
+        assert!(read[0].unread && read[0].problem.as_deref().unwrap().contains("not a file"));
+        assert!(save(dir.path(), &read[0]).is_err());
     }
 
     #[test]
@@ -247,12 +303,13 @@ mod tests {
         let home = themes();
         let dir = home.path().join("themes");
         let old = home.path().join(LEGACY);
-        std::fs::write(&old, r##"{"version":1,"themes":[{"id":"custom-1","name":"Ember","dark":{"bg":"#120d14","accent":"#ff5f8f"},"light":{}},{"id":"custom-4","name":"Sea"}]}"##).unwrap();
+        std::fs::write(&old, r##"{"version":1,"themes":[{"id":"custom-1","name":"Ember","dark":{"bg":"#120d14","accent":"#ff5f8f"},"light":{}},{"id":"custom-BAD","name":"No folder can have this name"},{"id":"custom-4","name":"Sea","light":{"bg":"#101010","text":"#f0f0f0"}}]}"##).unwrap();
         assert_eq!(migrate(home.path(), &dir), ["custom-1", "custom-4"]);
         assert!(!old.exists() && home.path().join("custom-themes.json.migrated").exists());
         let read = load(&dir, &[]);
         assert_eq!(read.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect::<Vec<_>>(), [("custom-1", "Ember"), ("custom-4", "Sea")]);
         assert_eq!((read[0].dark.bg, read[0].dark.accent, read[0].problem.clone()), (0x120d14, 0xff5f8f, None));
+        assert_eq!((read[1].light.bg, read[1].light.text, read[1].problem.clone()), (0x101010, 0xf0f0f0, None), "a light variant that was dark stays as it was");
         assert!(migrate(home.path(), &dir).is_empty());
     }
 

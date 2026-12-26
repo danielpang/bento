@@ -139,8 +139,6 @@ pub struct PageState {
     pub custom: Vec<theme::custom::Custom>,
     /// The ids of the themes Next Theme goes through.
     pub rotation: Vec<String>,
-    /// The notice naming the theme Next Theme last showed, which the next one replaces.
-    pub theme_notice: Option<u64>,
     /// A custom theme being made or changed, which the window shows until it is saved or cancelled.
     pub editor: Option<theme_editor::Editor>,
     pub theme_name: TextEdit,
@@ -689,7 +687,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let look = |dark: bool| theme::tokens(id, dark, &[]);
         let help = theme.scene.map_or(theme.source, |scene| scene.about());
         let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene, marks(s, id, None, t), t)
-            .child(themes::actions(s, id, theme.name, false, &format!("theme-{id}"), window_dark, t, k))
+            .child(themes::actions(s, id, theme.name, None, &format!("theme-{id}"), window_dark, t, k))
             .on_press(move |s: &mut State| choose_theme(s, id.to_owned()));
         if theme.scene.is_some() {
             animated = animated.child(card);
@@ -705,7 +703,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let id = c.id.clone();
         let help = c.problem.as_deref().unwrap_or(if c.about.is_empty() { "A theme of your own" } else { &c.about });
         let card = theme_card(&c.id, &c.name, help, chosen == c.id, &look, mode, window_dark, None, marks(s, &c.id, c.problem.as_deref(), t), t)
-            .child(themes::actions(s, &c.id, &c.name, true, &format!("theme-{}", c.id), window_dark, t, k))
+            .child(themes::actions(s, &c.id, &c.name, Some(c), &format!("theme-{}", c.id), window_dark, t, k))
             .on_press(move |s: &mut State| choose_theme(s, id.clone()));
         own = own.child(card);
     }
@@ -717,7 +715,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let from = s.settings.theme.clone();
         own = own.child(
             col()
-                .key("theme-new")
+                .key("new-theme")
                 .w(136.0)
                 .h(THEME_CARD_H)
                 .gap(8.0)
