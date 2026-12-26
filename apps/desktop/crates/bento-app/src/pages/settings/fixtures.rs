@@ -277,6 +277,15 @@ fn customs(s: &mut State) {
     }
     let sea = Custom::new("custom-2".into(), "Deep sea".into(), crate::theme::catalog::variants("nord"));
     s.settings.custom = vec![ember, sea];
+    s.settings.rotation = vec!["tide".into(), "custom-1".into()];
+}
+
+/// A theme whose file has a mistake in it, beside the ones that read.
+pub fn appearance_yours(s: &mut State) {
+    appearance_custom(s);
+    let mut dusk = crate::theme::custom::Custom::based_on("dusk".into(), "Dusk".into(), "tokyonight");
+    dusk.problem = Some("colors.dark.accent is not a color.".into());
+    s.settings.custom.push(dusk);
 }
 
 pub fn appearance_custom(s: &mut State) {

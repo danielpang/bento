@@ -1,7 +1,7 @@
-//! Themes a person makes: a name and a dark and a light palette, kept as JSON in the app's
-//! data folder so they come back on the next launch.
+//! Themes a person makes: a name and a dark and a light palette. `file` reads and writes one,
+//! and `library` keeps them in the app's data folder.
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::catalog::Palette;
 
@@ -54,20 +54,34 @@ pub fn set(p: &mut Palette, i: usize, v: u32) {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Custom {
-    /// `custom-` and a number, never one of the catalog's ids.
+    /// Its folder's name (`file::valid_id`), never one of the catalog's ids.
     pub id: String,
     pub name: String,
+    pub about: String,
+    /// The catalog theme whose colors stand in for any its file leaves out.
+    pub base: String,
     pub dark: Palette,
     pub light: Palette,
+    /// Why its file could not be used as written, for its card.
+    pub problem: Option<String>,
+    /// Its file could not be read at all, so these are not its colors and nothing may save over it.
+    pub unread: bool,
 }
 
-pub const PREFIX: &str = "custom-";
+/// The ids of themes made before each had a folder.
+const PREFIX: &str = "custom-";
 
 impl Custom {
     /// A theme named `name` with `from`'s colors, each written out so the editor shows them all.
     pub fn new(id: String, name: String, from: (Palette, Palette)) -> Custom {
         let full = |p: Palette| Palette { dim: Some(get(&p, 5)), ..p };
-        Custom { id, name, dark: full(from.0), light: full(from.1) }
+        Custom { id, name, about: String::new(), base: super::catalog::BENTO.to_owned(), dark: full(from.0), light: full(from.1), problem: None, unread: false }
+    }
+
+    /// A theme with catalog theme `base`'s colors.
+    pub fn based_on(id: String, name: String, base: &str) -> Custom {
+        let base = super::catalog::find(base).id;
+        Custom { base: base.to_owned(), ..Custom::new(id, name, super::catalog::variants(base)) }
     }
 
     pub fn palette(&self, dark: bool) -> &Palette {
@@ -77,12 +91,6 @@ impl Custom {
     pub fn palette_mut(&mut self, dark: bool) -> &mut Palette {
         if dark { &mut self.dark } else { &mut self.light }
     }
-}
-
-/// An id no theme in `themes` has.
-pub fn next_id(themes: &[Custom]) -> String {
-    let n = themes.iter().filter_map(|t| t.id.strip_prefix(PREFIX)?.parse::<u32>().ok()).max().unwrap_or(0);
-    format!("{PREFIX}{}", n + 1)
 }
 
 pub fn hex(v: u32) -> String {
@@ -119,31 +127,30 @@ pub fn parse(code: &str) -> Option<u32> {
     }
 }
 
-fn palette_json(p: &Palette) -> Value {
-    let mut m = Map::new();
-    for (i, (key, ..)) in STYLES.iter().enumerate() {
-        m.insert((*key).to_owned(), Value::String(hex(get(p, i))));
-    }
-    Value::Object(m)
-}
-
-/// A palette from the file; a color it lacks or cannot read is `fallback`'s.
-fn palette_from(v: Option<&Value>, fallback: &Palette) -> Palette {
+/// A palette from a file; a color it lacks or cannot read is `fallback`'s. `unread` is told
+/// each key whose value is not a color, and each key that names no color.
+pub fn palette_from(v: Option<&Value>, fallback: &Palette, mut unread: impl FnMut(&str)) -> Palette {
     let mut p = *fallback;
+    for key in v.and_then(Value::as_object).into_iter().flat_map(|m| m.keys()) {
+        if !STYLES.iter().any(|(k, ..)| k == key) {
+            unread(key);
+        }
+    }
     for (i, (key, ..)) in STYLES.iter().enumerate() {
-        if let Some(c) = v.and_then(|v| v.get(*key)).and_then(Value::as_str).and_then(parse) {
-            set(&mut p, i, c);
+        match v.and_then(|v| v.get(*key)) {
+            None => {}
+            Some(c) => match c.as_str().and_then(parse) {
+                Some(c) => set(&mut p, i, c),
+                None => unread(key),
+            },
         }
     }
     p
 }
 
-pub fn to_json(themes: &[Custom]) -> String {
-    let list: Vec<Value> = themes.iter().map(|t| json!({ "id": t.id, "name": t.name, "dark": palette_json(&t.dark), "light": palette_json(&t.light) })).collect();
-    serde_json::to_string_pretty(&json!({ "version": 1, "themes": list })).unwrap_or_default()
-}
-
-pub fn from_json(text: &str) -> Vec<Custom> {
+/// The themes in `custom-themes.json`, the one file every custom theme was kept in before
+/// each had a folder.
+pub fn from_legacy(text: &str) -> Vec<Custom> {
     let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
     let (dark, light) = super::catalog::variants(super::catalog::BENTO);
     let mut out: Vec<Custom> = Vec::new();
@@ -154,7 +161,7 @@ pub fn from_json(text: &str) -> Vec<Custom> {
         }
         let name = t.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Custom");
         let base = Custom::new(id.to_owned(), name.to_owned(), (dark, light));
-        out.push(Custom { dark: palette_from(t.get("dark"), &base.dark), light: palette_from(t.get("light"), &base.light), ..base });
+        out.push(Custom { dark: palette_from(t.get("dark"), &base.dark, |_| {}), light: palette_from(t.get("light"), &base.light, |_| {}), ..base });
     }
     out
 }
@@ -179,19 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_theme_comes_back_the_same() {
-        let a = Custom::new("custom-1".into(), "Mine".into(), super::super::catalog::variants("nord"));
-        let mut b = Custom::new("custom-4".into(), "Other".into(), super::super::catalog::variants("bento"));
-        set(&mut b.light, 6, 0x123456);
-        let back = from_json(&to_json(&[a.clone(), b.clone()]));
-        assert_eq!(back, vec![a, b.clone()]);
-        assert_eq!(next_id(&back), "custom-5");
-    }
-
-    #[test]
-    fn a_damaged_file_loses_only_what_it_damaged() {
-        assert!(from_json("not json").is_empty());
-        let t = from_json(r##"{"themes":[{"id":"custom-2","name":"","dark":{"bg":"#010203","text":"oops"}},{"id":"nord"}]}"##);
+    fn a_damaged_legacy_file_loses_only_what_it_damaged() {
+        assert!(from_legacy("not json").is_empty());
+        let t = from_legacy(r##"{"themes":[{"id":"custom-2","name":"","dark":{"bg":"#010203","text":"oops"}},{"id":"nord"}]}"##);
         assert_eq!(t.len(), 1);
         assert_eq!(t[0].name, "Custom");
         assert_eq!(t[0].dark.bg, 0x010203);

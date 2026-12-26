@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use rune::{Drag, El, Key, KeyEvent, Phase, Shadow, TextEdit, Tx, col, el, row, spacer};
 use rune_kit::{Button, ButtonVariant, Hsv, Kit, SegmentedControl, TextInput};
 
-use super::{Confirm, Pending, label, note, panel};
+use super::{Confirm, Pending, label, note, panel, themes};
 use crate::icons;
 use crate::screens::parts;
 use crate::state::State;
@@ -42,19 +42,19 @@ fn value_of(h: Hsv) -> u32 {
 
 /// Opens the editor on a new theme with the colors of theme `from`.
 pub fn create(s: &mut State, from: &str, dark: bool) {
-    let colors = match s.settings.custom.iter().find(|c| c.id == from) {
-        Some(c) => (c.dark, c.light),
-        None => theme::catalog::variants(from),
-    };
     let n = s.settings.custom.len() + 1;
     let name = if n == 1 { "My theme".to_owned() } else { format!("My theme {n}") };
-    let draft = Custom::new(custom::next_id(&s.settings.custom), name, colors);
+    let id = themes::free_id(s, &name);
+    let draft = match s.settings.custom.iter().find(|c| c.id == from) {
+        Some(c) => Custom { base: c.base.clone(), ..Custom::new(id, name, (c.dark, c.light)) },
+        None => Custom::based_on(id, name, from),
+    };
     open(s, draft, true, dark);
 }
 
 /// Opens the editor on saved theme `id`.
 pub fn edit(s: &mut State, id: &str, dark: bool) {
-    if let Some(t) = s.settings.custom.iter().find(|c| c.id == id).cloned() {
+    if let Some(t) = s.settings.custom.iter().find(|c| c.id == id && !c.unread).cloned() {
         open(s, t, false, dark);
     }
 }
@@ -111,22 +111,13 @@ fn save(s: &mut State) {
     let Some(mut e) = s.settings.editor.take() else { return };
     let name = s.settings.theme_name.text.trim();
     e.draft.name = if name.is_empty() { "My theme".to_owned() } else { name.to_owned() };
-    match s.settings.custom.iter_mut().find(|c| c.id == e.draft.id) {
-        Some(c) => *c = e.draft.clone(),
-        None => s.settings.custom.push(e.draft.clone()),
+    if e.new {
+        e.draft.id = themes::free_id(s, &e.draft.name);
     }
-    super::save_custom(s);
-    super::choose_theme(s, e.draft.id);
-}
-
-pub fn remove(s: &mut State, id: &str) {
-    s.settings.custom.retain(|c| c.id != id);
-    if s.settings.editor.as_ref().is_some_and(|e| e.draft.id == id) {
-        s.settings.editor = None;
-    }
-    super::save_custom(s);
-    if s.settings.theme == id {
-        super::choose_theme(s, theme::catalog::BENTO.to_owned());
+    if themes::save(s, &e.draft, e.new) {
+        super::choose_theme(s, e.draft.id);
+    } else {
+        s.settings.editor = Some(e);
     }
 }
 

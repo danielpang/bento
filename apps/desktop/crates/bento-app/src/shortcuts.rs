@@ -19,6 +19,9 @@ pub const BROWSER: &str = "mod+alt+b";
 /// rune-kit's sidebar toggle (`shell::is_sidebar_toggle`), which also takes ⇧⌘B.
 pub const SIDEBAR: &str = "cmd+ctrl+s";
 
+pub const NEXT_THEME: &str = "cmd+ctrl+t";
+pub const PREVIOUS_THEME: &str = "cmd+ctrl+shift+t";
+
 /// The View menu's pages, in the sidebar's order. Page `n` (from 0) is ⌘ and `n + 1`.
 pub const PAGES: [(Screen, &str); 6] = [
     (Screen::Board, "Board"),
@@ -64,6 +67,8 @@ pub fn groups() -> Vec<Group> {
     for (n, (_, name)) in PAGES.iter().enumerate() {
         general.push(Binding { keys: vec![page(n)], action: format!("Go to {name}") });
     }
+    general.push(bind(&[NEXT_THEME], "Next theme in your rotation"));
+    general.push(bind(&[PREVIOUS_THEME], "Previous theme in your rotation"));
     general.push(bind(&[CLOSE_WINDOW], "Close the window (agents keep working)"));
     general.push(bind(&["mod+q"], "Quit Bento"));
     vec![

@@ -208,6 +208,8 @@ pub struct Desk {
     pub attach: crate::attach::Attach,
     pub busy: bool,
     pub toasts: Vec<Toast>,
+    /// The notice naming the theme Next Theme last showed here, which the next one replaces.
+    pub theme_notice: Option<u64>,
     /// The message whose copy button shows its check, and until when (`screens::message`).
     pub copied: Option<(String, Option<f64>)>,
     /// What is open or picked in the views on screen (`view`).
@@ -257,6 +259,7 @@ impl Desk {
             attach: Default::default(),
             busy: false,
             toasts: Vec::new(),
+            theme_notice: None,
             copied: None,
             views: Default::default(),
             next_toast: 0,

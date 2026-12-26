@@ -25,6 +25,9 @@ glyph!(STOP, "bento-stop", r#"<rect x="4" y="4" width="8" height="8" rx="1.5" fi
 glyph!(PAUSE, "bento-pause", r#"<rect x="4.5" y="3.5" width="2.5" height="9" rx="0.8" fill="currentColor"/><rect x="9" y="3.5" width="2.5" height="9" rx="0.8" fill="currentColor"/>"#);
 glyph!(PLAY, "bento-play", r#"<path d="M5 3.5L12.5 8L5 12.5Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>"#);
 glyph!(RETRY, "bento-retry", r#"<path d="M12.5 8A4.5 4.5 0 1 1 11.2 4.8M12.5 2.5V5H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
+glyph!(STAR, "bento-star", r#"<path d="M8 2.3L9.7 6L13.7 6.4L10.7 9.1L11.6 13L8 11L4.4 13L5.3 9.1L2.3 6.4L6.3 6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="none"/>"#);
+glyph!(STAR_ON, "bento-star-on", r#"<path d="M8 2.3L9.7 6L13.7 6.4L10.7 9.1L11.6 13L8 11L4.4 13L5.3 9.1L2.3 6.4L6.3 6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" fill="currentColor"/>"#);
+glyph!(WARNING, "bento-warning", r#"<path d="M8 2.6L14 13H2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/><path d="M8 6.5V9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.2" r="0.8" fill="currentColor"/>"#);
 glyph!(EDIT, "bento-edit", r#"<path d="M10.5 3L13 5.5L6 12.5H3.5V10L10.5 3Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" fill="none"/>"#);
 glyph!(REMOVE, "bento-remove", r#"<path d="M3 4.5H13M6.5 4.5V3H9.5V4.5M4.5 4.5L5.2 13H10.8L11.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
 glyph!(BACK, "bento-back", r#"<path d="M13 8H3.5M7.5 4L3.5 8L7.5 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#);
