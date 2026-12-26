@@ -3,9 +3,10 @@
 
 use serde_json::{Map, Value};
 
+use super::Motion;
 use super::catalog;
 use super::custom::{self, Custom, STYLES};
-use super::scene;
+use super::{scene, shader};
 
 pub const VERSION: u64 = 2;
 pub const MAX_BYTES: u64 = 256 * 1024;
@@ -47,6 +48,11 @@ pub fn free_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// The theme in `text`, the `theme.json` of folder `id`. A color it leaves out is its base
 /// theme's; one it gets wrong is too, and the theme says so in `problem`.
 pub fn read(id: &str, text: &str) -> Result<Custom, String> {
+    read_in(id, text, &|_| Err("the theme has no folder".to_owned()))
+}
+
+/// `read`, for a theme in a folder: `files` gives the text of another file in it.
+pub fn read_in(id: &str, text: &str, files: &dyn Fn(&str) -> Result<String, String>) -> Result<Custom, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("theme.json is not valid JSON: {e}"))?;
     let Some(file) = v.as_object() else { return Err("theme.json must hold one JSON object.".to_owned()) };
     let said = |key: &str| file.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
@@ -74,7 +80,11 @@ pub fn read(id: &str, text: &str) -> Result<Custom, String> {
         }
         *theme.palette_mut(dark) = custom::palette_from(colors, &from, |key| problems.push(format!("colors.{mode}.{key} is not a color.")));
     }
-    theme.scene = file.get("scene").and_then(|v| scene::read(v, &mut problems));
+    match file.get("scene") {
+        Some(v) if shader::is_shader(v) => theme.shader = Some(shader::read(v, files, &mut problems)),
+        Some(v) => theme.scene = scene::read(v, &mut problems),
+        None => {}
+    }
     theme.problem = (!problems.is_empty()).then(|| problems.join(" "));
     Ok(theme)
 }
@@ -112,11 +122,15 @@ pub fn write(theme: &Custom, existing: Option<&str>) -> String {
         colors.insert(mode.to_owned(), Value::Object(kept));
     }
     file.insert("colors".to_owned(), Value::Object(colors));
-    match &theme.scene {
-        Some(look) => drop(file.insert("scene".to_owned(), scene::written(look, file.get("scene")))),
+    let scene = match theme.motion() {
+        Some(Motion::Shader(shader)) => Some(shader::written(shader, file.get("scene"))),
+        Some(Motion::Style(look)) => Some(scene::written(&look, file.get("scene"))),
         // Only a scene this version could draw is one the person took away; any other is not
         // this version's to remove.
-        None if file.get("scene").is_some_and(|v| scene::read(v, &mut Vec::new()).is_none()) => {}
+        None => file.get("scene").filter(|v| !shader::is_shader(v) && scene::read(v, &mut Vec::new()).is_none()).cloned(),
+    };
+    match scene {
+        Some(scene) => drop(file.insert("scene".to_owned(), scene)),
         None => drop(file.remove("scene")),
     }
     let mut text = serde_json::to_string_pretty(&Value::Object(file)).unwrap_or_default();
@@ -150,7 +164,7 @@ mod tests {
 
     #[test]
     fn saving_keeps_what_this_version_does_not_read() {
-        let before = r##"{"version":3,"name":"Old","scene":{"kind":"shader","source":"x"},"colors":{"wide":{"bg":"#111111"},"dark":{"bg":"#000000","glow":"#ff0000"}}}"##;
+        let before = r##"{"version":3,"name":"Old","scene":{"kind":"particles","source":"x"},"colors":{"wide":{"bg":"#111111"},"dark":{"bg":"#000000","glow":"#ff0000"}}}"##;
         let mut t = read("mine", before).unwrap();
         t.name = "New".into();
         let v: Value = serde_json::from_str(&write(&t, Some(before))).unwrap();

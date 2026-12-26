@@ -19,7 +19,7 @@ use rune::{Color, El, ImageCache, ImageFilter, MaterialParams, Pixels, SurfaceFi
 use crate::data;
 use crate::state::State;
 use crate::theme::Tokens;
-use crate::theme::scene::Look;
+use crate::theme::{Motion, trial};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Kind {
@@ -785,17 +785,27 @@ fn save(s: &mut State) {
 
 /// The moving background the window shows: the chosen theme's, while the background is left to it.
 /// With it, whose it is, for `metal::scene`.
-pub fn scene(s: &State) -> Option<(&str, Look)> {
+pub fn scene(s: &State) -> Option<(&str, Motion<'_>)> {
     let id = s.settings.theme.as_str();
-    (s.backdrop.kind == Kind::Scene).then(|| crate::theme::look(id, &s.settings.custom)).flatten().map(|look| (id, look))
+    (s.backdrop.kind == Kind::Scene).then(|| crate::theme::motion(id, &s.settings.custom)).flatten().map(|motion| (id, motion))
+}
+
+/// A theme's moving background, filling the parent, or nothing for a shader that cannot be
+/// drawn. `name` says whose it is. `bg` and `accent` are the theme's own in the variant shown.
+pub fn motion(name: &str, motion: Motion, bg: Color, accent: Color, dark: bool, moving: bool) -> Option<El> {
+    match motion {
+        Motion::Style(look) => Some(crate::metal::scene(name, look, dark, moving)),
+        // A person's shader is only ever drawn through here, on trial.
+        Motion::Shader(shader) => shader.error.is_none().then(|| trial::draw(shader.mark())).filter(|drawn| *drawn).and_then(|_| shader.el(bg, accent, dark, moving)),
+    }
 }
 
 /// The background as the window draws it now: a theme being edited shows its own scene, or
 /// none, whatever the chosen theme has.
-fn shown(s: &State) -> (Kind, Option<(&str, Look)>) {
+fn shown(s: &State) -> (Kind, Option<(&str, Motion<'_>)>) {
     match crate::pages::settings::editing(s) {
-        Some(e) => match e.draft.scene {
-            Some(look) => (Kind::Scene, Some((crate::pages::settings::DRAFT_SCENE, look))),
+        Some(e) => match e.draft.motion() {
+            Some(motion) => (Kind::Scene, Some((crate::pages::settings::DRAFT_SCENE, motion))),
             None => (if s.backdrop.kind == Kind::Scene { Kind::Solid } else { s.backdrop.kind }, None),
         },
         None => (s.backdrop.kind, scene(s)),
@@ -804,7 +814,7 @@ fn shown(s: &State) -> (Kind, Option<(&str, Look)>) {
 
 /// A theme was picked: an animated one takes the background over, and leaving one gives it back.
 pub fn follow_theme(s: &mut State) {
-    let animated = crate::theme::look(&s.settings.theme, &s.settings.custom).is_some();
+    let animated = crate::theme::motion(&s.settings.theme, &s.settings.custom).is_some();
     if animated && s.backdrop.kind != Kind::Scene {
         s.backdrop.before_scene = s.backdrop.kind;
         choose_kind(s, Kind::Scene);
@@ -836,8 +846,8 @@ pub fn layer(s: &State, under: Color, t: &Tokens, dark: bool, moving: bool) -> O
             Some(base.fill(t.bg).children(picture).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
         Kind::Scene => {
-            let (name, look) = scene?;
-            Some(base.fill(t.bg).child(crate::metal::scene(name, look, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+            let (name, scene) = scene?;
+            Some(base.fill(t.bg).children(motion(name, scene, t.bg, t.brand, dark, moving)).child(tint.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
         }
     }
 }

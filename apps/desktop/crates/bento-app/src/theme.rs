@@ -9,6 +9,8 @@ pub mod custom;
 pub mod file;
 pub mod library;
 pub mod scene;
+pub mod shader;
+pub mod trial;
 
 /// `base` with `f` of `over` mixed in, as CSS `color-mix(in srgb, over f, base)`.
 pub fn mix(base: Color, over: Color, f: f32) -> Color {
@@ -64,7 +66,23 @@ pub fn tokens(id: &str, dark: bool, custom: &[custom::Custom]) -> Tokens {
     }
 }
 
+/// A theme's moving background: one of the fills Bento draws, with its dials, or a shader
+/// the theme's author wrote.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion<'a> {
+    Style(scene::Look),
+    Shader(&'a shader::Shader),
+}
+
 /// The moving background of theme `id`, when it has one.
+pub fn motion<'a>(id: &str, custom: &'a [custom::Custom]) -> Option<Motion<'a>> {
+    match custom.iter().find(|t| t.id == id) {
+        Some(t) => t.motion(),
+        None => catalog::find_scene(id).map(|scene| Motion::Style(scene.look())),
+    }
+}
+
+/// The fill theme `id` moves with, when that is what it has.
 pub fn look(id: &str, custom: &[custom::Custom]) -> Option<scene::Look> {
     match custom.iter().find(|t| t.id == id) {
         Some(t) => t.scene,

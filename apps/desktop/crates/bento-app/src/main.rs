@@ -302,6 +302,7 @@ fn check_for_updates(s: &mut State, _: &mut Tx) {
 }
 
 fn on_quit(s: &mut State, _: &mut Tx) {
+    theme::trial::settle();
     s.conn.shutdown();
 }
 
@@ -313,6 +314,10 @@ const SCENES: &[pages::Scene] = &[
     ("board-glass", board_glass),
     ("board-picture", board_picture),
     ("board-own-scene", board_own_scene),
+    ("board-shader-aurora", board_shader_aurora),
+    ("board-shader-aurora-light", board_shader_aurora_light),
+    ("board-shader-plasma", board_shader_plasma),
+    ("board-shader-stars", board_shader_stars),
     ("board-daybreak", board_daybreak),
     ("board-daybreak-light", board_daybreak_light),
     ("board-tide", board_tide),
@@ -372,6 +377,27 @@ fn board_picture(s: &mut State) {
 fn board_own_scene(s: &mut State) {
     fixtures::board(s);
     pages::settings::fixtures::own_animated(s);
+}
+
+fn board_shader(s: &mut State, i: usize, mode: pages::settings::Mode) {
+    fixtures::board(s);
+    pages::settings::fixtures::own_shader(s, i, mode);
+}
+
+fn board_shader_aurora(s: &mut State) {
+    board_shader(s, 0, pages::settings::Mode::Dark);
+}
+
+fn board_shader_aurora_light(s: &mut State) {
+    board_shader(s, 0, pages::settings::Mode::Light);
+}
+
+fn board_shader_plasma(s: &mut State) {
+    board_shader(s, 1, pages::settings::Mode::Dark);
+}
+
+fn board_shader_stars(s: &mut State) {
+    board_shader(s, 2, pages::settings::Mode::Dark);
 }
 
 macro_rules! board_animated {
@@ -522,8 +548,29 @@ fn main() {
     tear_models::serve();
 }
 
+/// `--check-theme <folder>`: says what is wrong with the theme in a folder, and exits.
+fn check_theme() {
+    let mut args = std::env::args().skip_while(|a| a != "--check-theme").skip(1);
+    if !std::env::args().any(|a| a == "--check-theme") {
+        return;
+    }
+    let Some(folder) = args.next() else {
+        eprintln!("--check-theme needs a theme's folder.");
+        std::process::exit(2);
+    };
+    match theme::library::check(std::path::Path::new(&folder)) {
+        Ok(theme) => println!("{}: no problems found.", theme.name),
+        Err(why) => {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+    }
+    std::process::exit(0);
+}
+
 #[cfg(not(feature = "tear"))]
 fn main() {
+    check_theme();
     telemetry::load();
     let mut instance = None;
     let mut errors = None;
@@ -542,6 +589,10 @@ fn main() {
         shell_env::warm();
         telemetry::start();
         errors = errors::start();
+    }
+    // After the claim: a second launch that only brings the first forward ended no trial.
+    if !rune::is_headless() {
+        theme::trial::start(&data::data_dir().join("mac-app"), theme::trial::asked_off());
     }
     let mut app = rune::App::new(AppSpec {
         on_key: Some(on_key),

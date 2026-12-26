@@ -28,7 +28,7 @@ use crate::data;
 use crate::icons;
 use crate::pages::Scene;
 use crate::state::{Screen, State};
-use crate::theme::{self, Tokens, label, Touch};
+use crate::theme::{self, Motion, Tokens, label, Touch};
 
 pub const TITLE: &str = "Settings";
 
@@ -174,6 +174,8 @@ pub enum Msg {
     Flags(bool),
     /// Something under the themes folder changed.
     ThemesChanged,
+    /// A shader on trial has drawn its time (`theme::trial`).
+    ShaderSettled(u32),
     FreeModels(Result<bento_client::FreeModels, String>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
@@ -224,6 +226,7 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Health(r) => s.settings.local.health = r.into(),
         Msg::Flags(beta) => s.settings.beta = beta,
         Msg::ThemesChanged => themes::reload(s),
+        Msg::ShaderSettled(trial) => theme::trial::settled(trial),
         // A failed read keeps what was known: an older server has no answer, and none is no fallback.
         Msg::FreeModels(Ok(free)) => s.settings.free_models = Some(free),
         Msg::FreeModels(Err(_)) => {}
@@ -478,6 +481,7 @@ pub fn load_appearance(s: &mut State) {
     themes::load(s);
     let id = std::fs::read_to_string(theme_file()).unwrap_or_default().trim().to_owned();
     s.settings.theme = if themes::is_known(s, &id) { id } else { theme::catalog::BENTO.to_owned() };
+    themes::say_left_out(s);
 }
 
 pub fn cycle_theme(s: &mut State, forward: bool) {
@@ -503,6 +507,14 @@ fn choose_mode(s: &mut State, mode: Mode) {
         Mode::Light => Some("light"),
     };
     keep(s, appearance_file(), value);
+}
+
+/// A person pressed a theme's card: a shader left out after a crash gets another try.
+fn pick_theme(s: &mut State, id: String) {
+    if let Some(shader) = s.settings.custom.iter().find(|c| c.id == id).and_then(|c| c.shader.as_ref()) {
+        theme::trial::retry(shader.mark());
+    }
+    choose_theme(s, id);
 }
 
 fn choose_theme(s: &mut State, id: String) {
@@ -700,7 +712,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let id = theme.id;
         let look = |dark: bool| theme::tokens(id, dark, &[]);
         let help = theme.scene.map_or(theme.source, |scene| scene.about());
-        let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene.map(|scene| (id, scene.look())), marks(s, id, None, t), t)
+        let card = theme_card(id, theme.name, help, chosen == id, &look, mode, window_dark, theme.scene.map(|scene| (id, Motion::Style(scene.look()))), marks(s, id, None, t), t)
             .child(themes::actions(s, id, theme.name, None, &format!("theme-{id}"), window_dark, t, k))
             .on_press(move |s: &mut State| choose_theme(s, id.to_owned()));
         if theme.scene.is_some() {
@@ -717,16 +729,19 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let c = draft.unwrap_or(c);
         let look = |dark: bool| theme::derive(c.palette(dark), dark);
         let id = c.id.clone();
-        let help = c.problem.as_deref().unwrap_or(if c.about.is_empty() { "A theme of your own" } else { &c.about });
-        let card = theme_card(&c.id, &c.name, help, chosen == c.id, &look, mode, window_dark, c.scene.map(|scene| (scene_name, scene)), marks(s, &c.id, c.problem.as_deref(), t), t)
+        let problem = c.problem.as_deref().or(themes::left_out(c));
+        let help = problem.unwrap_or(if c.about.is_empty() { "A theme of your own" } else { &c.about });
+        // A shader runs only where its theme is worn: the window already draws it there.
+        let motion = c.motion().filter(|m| matches!(m, Motion::Style(_)) || draft.is_some() || (chosen == c.id && editing.is_none()));
+        let card = theme_card(&c.id, &c.name, help, chosen == c.id, &look, mode, window_dark, motion.map(|motion| (scene_name, motion)), marks(s, &c.id, problem, t), t)
             .child(themes::actions(s, &c.id, &c.name, Some(c), &format!("theme-{}", c.id), window_dark, t, k))
-            .on_press(move |s: &mut State| choose_theme(s, id.clone()));
+            .on_press(move |s: &mut State| pick_theme(s, id.clone()));
         own = own.child(card);
     }
     if let Some(e) = editing.filter(|e| e.new) {
         let look = |dark: bool| theme::derive(e.draft.palette(dark), dark);
         let name = if s.settings.theme_name.text.trim().is_empty() { "My theme" } else { s.settings.theme_name.text.trim() };
-        own = own.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, e.draft.scene.map(|scene| (DRAFT_SCENE, scene)), None, t));
+        own = own.child(theme_card(&e.draft.id, name, "Not saved yet", true, &look, mode, window_dark, e.draft.motion().map(|motion| (DRAFT_SCENE, motion)), None, t));
     } else {
         let from = s.settings.theme.clone();
         own = own.child(
@@ -804,7 +819,7 @@ const THEME_CARD_H: f32 = 128.0;
 
 /// A card in the theme grid: a drawing of the window in `look`, its colors, and its name.
 #[allow(clippy::too_many_arguments)]
-fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) -> Tokens, mode: Mode, window_dark: bool, scene: Option<(&str, theme::scene::Look)>, trailing: Option<El>, t: &Tokens) -> El {
+fn theme_card(id: &str, name: &str, help: &str, on: bool, look: &dyn Fn(bool) -> Tokens, mode: Mode, window_dark: bool, scene: Option<(&str, Motion)>, trailing: Option<El>, t: &Tokens) -> El {
     let mut title = row()
         .w_full()
         .h(18.0)
@@ -849,7 +864,7 @@ fn swatches(p: &Tokens) -> El {
 
 /// A small drawing of the window in a theme, over its moving background if it has one; System is
 /// split down the middle.
-fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<(&str, theme::scene::Look)>, moving: bool) -> El {
+fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<(&str, Motion)>, moving: bool) -> El {
     let half = |dark: bool| {
         let p = look(dark);
         let (panel, page) = if scene.is_some() { (p.panel.alpha(0.72), p.bg.alpha(0.2)) } else { (p.panel, p.bg) };
@@ -871,7 +886,7 @@ fn preview(look: &dyn Fn(bool) -> Tokens, mode: Mode, scene: Option<(&str, theme
         });
         let window = row().grow(1.0).h_full().child(nav).child(board);
         match scene {
-            Some((name, scene)) => col().grow(1.0).h_full().child(crate::metal::scene(name, scene, dark, moving)).child(window.w_full()),
+            Some((name, scene)) => col().grow(1.0).h_full().fill(p.bg).children(crate::backdrop::motion(name, scene, p.bg, p.brand, dark, moving)).child(window.w_full()),
             None => window,
         }
     };
@@ -917,6 +932,9 @@ const SCENES: &[Scene] = &[
     ("settings/appearance-yours", fixtures::appearance_yours),
     ("settings/appearance-editor", fixtures::appearance_editor),
     ("settings/appearance-scene", fixtures::appearance_scene),
+    ("settings/appearance-shader", fixtures::appearance_shader),
+    ("settings/appearance-shader-own", fixtures::appearance_shader_own),
+    ("settings/appearance-shader-broken", fixtures::appearance_shader_broken),
     ("settings/appearance-scene-light", fixtures::appearance_scene_light),
     ("settings/appearance-scene-dither", fixtures::appearance_scene_dither),
     ("settings/appearance-scene-grain", fixtures::appearance_scene_grain),
