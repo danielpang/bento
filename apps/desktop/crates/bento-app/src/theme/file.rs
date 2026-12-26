@@ -190,8 +190,8 @@ mod tests {
 
     #[test]
     fn a_name_is_one_short_line() {
-        let t = read("mine", &format!(r#"{{"name":"A
-long {}","about":"{}"}}"#, "x".repeat(500), "y".repeat(500))).unwrap();
+        let text = serde_json::json!({ "name": format!("A\nlong {}", "x".repeat(500)), "about": "y".repeat(500) }).to_string();
+        let t = read("mine", &text).unwrap();
         assert!(t.name.starts_with("A long x") && t.name.chars().count() == 60);
         assert_eq!(t.about.chars().count(), 200);
     }
