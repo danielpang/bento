@@ -56,12 +56,30 @@ fn read(folder: &Path, id: &str) -> io::Result<Result<Custom, String>> {
 /// What is wrong with the theme in `folder`, for `--check-theme`: nothing when it reads as
 /// written.
 pub fn check(folder: &Path) -> Result<Custom, String> {
-    let id = folder.file_name().and_then(|n| n.to_str()).filter(|id| file::valid_id(id)).unwrap_or("theme");
-    let theme = read(folder, id).map_err(|e| format!("{FILE} could not be read: {e}"))??;
-    match theme.problem.clone() {
-        Some(why) => Err(why),
-        None => Ok(theme),
+    let name = std::fs::canonicalize(folder).ok().and_then(|path| path.file_name().and_then(|n| n.to_str()).map(str::to_owned)).unwrap_or_default();
+    let listed = file::valid_id(&name);
+    let theme = read(folder, if listed { &name } else { "theme" }).map_err(|e| format!("{FILE} could not be read: {e}"))??;
+    let unlisted = (!listed).then(|| format!("Bento lists a theme only from a folder named in lowercase letters, digits and hyphens that is not one of its own themes' ids, and \"{name}\" is not."));
+    match theme.problem.iter().cloned().chain(unlisted).collect::<Vec<_>>() {
+        problems if problems.is_empty() => Ok(theme),
+        problems => Err(problems.join(" ")),
     }
+}
+
+/// `theme` with a shader the editor made placed in a file it may write: its own, unless a
+/// file of that name holds something its author wrote, which no save replaces.
+fn placed(folder: &Path, theme: &Custom) -> Custom {
+    let mut theme = theme.clone();
+    let Some(shader) = theme.shader.as_mut().filter(|shader| shader.unsaved) else { return theme };
+    let Some(name) = shader.file.clone().filter(|name| shader::valid_file(name)) else { return theme };
+    let bentos = |path: &Path| match std::fs::read_to_string(path) {
+        Ok(text) => text == *shader.source || shader::STARTERS.iter().any(|(.., source)| *source == text),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    };
+    let stem = name.trim_end_matches(".wgsl");
+    let free = std::iter::once(name.clone()).chain((2..100).map(|n| format!("{stem}-{n}.wgsl"))).find(|name| bentos(&folder.join(name)));
+    shader.file = free.or(Some(name));
+    theme
 }
 
 /// Writes a shader the editor made to its file in the theme's folder. A file already there
@@ -126,6 +144,7 @@ pub fn save(dir: &Path, theme: &Custom) -> io::Result<()> {
     }
     let path = folder(dir, &theme.id).join(FILE);
     let before = existing(&path)?;
+    let theme = &placed(&folder(dir, &theme.id), theme);
     // The shader first: a theme file never names a shader that is not there yet.
     keep_shader(&folder(dir, &theme.id), theme, false)?;
     replace(&path, &file::write(theme, before.as_deref()))
@@ -150,6 +169,14 @@ pub fn copy(dir: &Path, from: &Custom, to: &str, name: &str) -> io::Result<()> {
     let source = existing(&folder(dir, &from.id).join(FILE))?;
     let copy = Custom { id: to.to_owned(), name: name.to_owned(), problem: None, ..from.clone() };
     keep_shader(&folder(dir, to), &copy, true)?;
+    // A shader that could not be read as text is still the theme's, and goes along as it is.
+    if let Some(name) = copy.shader.as_ref().filter(|shader| shader.source.is_empty()).and_then(|shader| shader.file.as_deref()).filter(|name| shader::valid_file(name)) {
+        let from = folder(dir, &from.id).join(name);
+        if from.is_file() {
+            std::fs::create_dir_all(folder(dir, to))?;
+            std::fs::copy(from, folder(dir, to).join(name))?;
+        }
+    }
     replace(&folder(dir, to).join(FILE), &file::write(&copy, source.as_deref()))
 }
 
@@ -314,6 +341,39 @@ mod tests {
         // Back to a still theme: the scene leaves the file, and the shader's own file is the author's to delete.
         save(dir.path(), &Custom { shader: None, ..read }).unwrap();
         assert!(load(dir.path(), &[])[0].motion().is_none() && path.exists());
+    }
+
+    #[test]
+    fn a_starter_never_replaces_a_shader_its_author_wrote() {
+        let dir = themes();
+        let mut sea = Custom::based_on("sea".into(), "Sea".into(), "nord");
+        sea.shader = Some(shader::Shader::starter(0, &sea.dark, &sea.light));
+        save(dir.path(), &sea).unwrap();
+        let own = folder(dir.path(), "sea").join(shader::FILE);
+        // Another starter over an untouched one takes its place.
+        sea.shader = Some(shader::Shader::starter(1, &sea.dark, &sea.light));
+        save(dir.path(), &sea).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), shader::STARTERS[1].2);
+        std::fs::write(&own, RINGS).unwrap();
+        sea.shader = Some(shader::Shader::starter(2, &sea.dark, &sea.light));
+        save(dir.path(), &sea).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), RINGS);
+        let read = load(dir.path(), &[]).remove(0);
+        let shader = read.shader.unwrap();
+        assert_eq!((shader.file.as_deref(), shader.starter_index()), (Some("scene-2.wgsl"), Some(2)));
+    }
+
+    #[test]
+    fn a_copy_takes_a_shader_that_could_not_be_read_and_a_check_names_a_folder_bento_skips() {
+        let dir = themes();
+        shader_theme(dir.path(), "rings", RINGS);
+        std::fs::write(folder(dir.path(), "rings").join("rings.wgsl"), [0xff, 0xfe, 0x00]).unwrap();
+        let rings = load(dir.path(), &[]).remove(0);
+        assert!(rings.problem.as_deref().unwrap().contains("is not text"));
+        copy(dir.path(), &rings, "rings-copy", "Rings copy").unwrap();
+        assert_eq!(std::fs::read(folder(dir.path(), "rings-copy").join("rings.wgsl")).unwrap(), [0xff, 0xfe, 0x00]);
+        shader_theme(dir.path(), "My Theme", RINGS);
+        assert!(check(&dir.path().join("My Theme")).unwrap_err().contains("lists a theme only from a folder"));
     }
 
     #[test]

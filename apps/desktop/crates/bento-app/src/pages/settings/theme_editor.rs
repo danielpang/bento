@@ -34,6 +34,10 @@ pub struct Editor {
     pub place: (&'static str, usize),
     /// The scene as the editor took it up, whose values the sliders keep in reach.
     pub taken: Option<scene::Look>,
+    /// The person picked a background in this edit, so it no longer follows the theme's file.
+    pub picked: bool,
+    /// The shader the theme's author wrote, kept on offer while another background is tried.
+    pub own: Option<crate::theme::shader::Shader>,
 }
 
 impl Editor {
@@ -92,7 +96,8 @@ fn open(s: &mut State, draft: Custom, new: bool, dark: bool) {
     s.settings.theme_code = TextEdit::new(hsv.hex());
     let place = draft.scene.map_or(("", 0), |look| scene_editor::first_color(&look.dark));
     let taken = draft.scene;
-    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft, tab: Tab::Colors, place, taken });
+    let own = draft.shader.clone().filter(|shader| shader.starter_index().is_none());
+    s.settings.editor = Some(Editor { hsv, style: 0, dark, new, draft, tab: Tab::Colors, place, taken, picked: false, own });
 }
 
 /// The wheel and the field take up the color now being picked.

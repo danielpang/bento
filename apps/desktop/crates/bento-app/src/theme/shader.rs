@@ -2,7 +2,7 @@
 //! of each point of the window. Bento wraps it with the helpers in `shaders/prelude.wgsl`,
 //! checks that it compiles before anything draws it, and hands it the theme's colors.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rune::color::Color;
 use rune::{El, ElementShader, ShaderSpec, ShaderUniforms, el};
@@ -57,8 +57,33 @@ pub fn valid_file(name: &str) -> bool {
     plain && !name.starts_with('.') && name.ends_with(".wgsl")
 }
 
+/// What a scene may not declare: the pipeline it is drawn with has no place for them, and the
+/// checker passes them all the same.
+const NOT_A_SCENES: [(&str, &str); 6] = [("@group", "resources"), ("@binding", "resources"), ("@fragment", "entry points"), ("@vertex", "entry points"), ("@compute", "entry points"), ("override", "overrides")];
+
+/// The answers `check` gave last, since a folder change reads every theme again.
+static CHECKED: Mutex<Vec<(Arc<str>, Result<(), String>)>> = Mutex::new(Vec::new());
+const REMEMBERED: usize = 16;
+
 /// Why `source` does not compile, with the line counted in the author's own text.
 pub fn check(source: &str) -> Result<(), String> {
+    let mut checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, answer)) = checked.iter().find(|(text, _)| &**text == source) {
+        return answer.clone();
+    }
+    let answer = compile(source);
+    if checked.len() == REMEMBERED {
+        drop(checked.remove(0));
+    }
+    checked.push((source.into(), answer.clone()));
+    answer
+}
+
+fn compile(source: &str) -> Result<(), String> {
+    let words = || source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '@'));
+    if let Some((word, what)) = NOT_A_SCENES.iter().find(|(word, _)| words().any(|w| w == *word)) {
+        return Err(format!("A scene cannot declare {what} ({word}). It is one function, scene(uv, t), and what it calls."));
+    }
     let before = [rune::ELEMENT_SHADER_PRELUDE_WGSL, PRELUDE].concat();
     let whole = [before.as_str(), source, "\n", ENTRY].concat();
     let Err(e) = rune_wgsl::parse_and_validate(&whole) else { return Ok(()) };
@@ -92,9 +117,12 @@ impl Shader {
         STARTERS.iter().position(|(.., source)| *source == &*self.source)
     }
 
-    /// A number that is this source's alone, the same on every launch.
+    /// A number for this shader as it is drawn (its source, colors and numbers), the same on
+    /// every launch.
     pub fn mark(&self) -> u64 {
-        self.source.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
+        let colors = self.dark.iter().chain([&u32::MAX]).chain(&self.light).flat_map(|c| c.to_le_bytes());
+        let numbers = self.params.iter().flat_map(|n| n.to_bits().to_le_bytes());
+        self.source.bytes().chain(colors).chain(numbers).fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
     }
 
     /// The same shader with what could not be read from its folder as the reason it is not drawn.
@@ -153,13 +181,9 @@ fn colors_of(v: Option<&Json>, mode: &str, from: &[u32], problems: &mut Vec<Stri
     })
 }
 
-/// The shader a theme file's `scene` of kind "shader" says. `files` reads a file of the theme's
-/// folder. One that cannot be drawn is still the theme's scene, with the reason in `problems`.
-pub fn read(v: &Json, files: &dyn Fn(&str) -> Result<String, String>, problems: &mut Vec<String>) -> Shader {
-    let scene = v.as_object().cloned().unwrap_or_default();
-    for key in scene.keys().filter(|k| !KEYS.contains(&k.as_str())) {
-        problems.push(format!("scene.{key} is not part of a shader scene."));
-    }
+/// A shader scene's colors, dark then light, and its numbers. A list with a mistake in it reads
+/// as none.
+fn lists(scene: &Map<String, Json>, problems: &mut Vec<String>) -> (Vec<u32>, Vec<u32>, Vec<f32>) {
     let dark = colors_of(scene.get("dark"), "dark", &[], problems);
     let light = colors_of(scene.get("light"), "light", &dark, problems);
     let params = match scene.get("params") {
@@ -172,6 +196,17 @@ pub fn read(v: &Json, files: &dyn Fn(&str) -> Result<String, String>, problems: 
             })
         }
     };
+    (dark, light, params)
+}
+
+/// The shader a theme file's `scene` of kind "shader" says. `files` reads a file of the theme's
+/// folder. One that cannot be drawn is still the theme's scene, with the reason in `problems`.
+pub fn read(v: &Json, files: &dyn Fn(&str) -> Result<String, String>, problems: &mut Vec<String>) -> Shader {
+    let scene = v.as_object().cloned().unwrap_or_default();
+    for key in scene.keys().filter(|k| !KEYS.contains(&k.as_str())) {
+        problems.push(format!("scene.{key} is not part of a shader scene."));
+    }
+    let (dark, light, params) = lists(&scene, problems);
     let file = scene.get("file").and_then(Json::as_str).map(str::to_owned);
     let source = match (scene.get("source"), &file) {
         (Some(Json::String(source)), None) => Ok(source.clone()),
@@ -213,7 +248,14 @@ pub fn written(shader: &Shader, existing: Option<&Json>) -> Json {
             out.remove("file");
         }
     }
+    // A list that reads as it did is left as its author wrote it, mistakes included.
+    let was = old.map(|old| lists(old, &mut Vec::new()));
+    let colors_stay = was.as_ref().is_some_and(|(dark, light, _)| (dark, light) == (&shader.dark, &shader.light));
+    let params_stay = was.as_ref().is_some_and(|(.., params)| *params == shader.params);
     for (mode, list, same) in [("dark", &shader.dark, shader.dark.is_empty()), ("light", &shader.light, shader.light == shader.dark)] {
+        if colors_stay {
+            break;
+        }
         let mut kept = out.get(mode).and_then(Json::as_object).cloned().unwrap_or_default();
         if same {
             kept.remove("colors");
@@ -226,7 +268,8 @@ pub fn written(shader: &Shader, existing: Option<&Json>) -> Json {
             out.insert(mode.to_owned(), Json::Object(kept));
         }
     }
-    if shader.params.is_empty() {
+    if params_stay {
+    } else if shader.params.is_empty() {
         out.remove("params");
     } else {
         let number = |x: &f32| x.to_string().parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or(Json::Null, Json::Number);
@@ -331,6 +374,36 @@ mod tests {
         let inline = Shader::new(FLAT, None, vec![], vec![], vec![]);
         let v = written(&inline, Some(&old));
         assert!(v.get("file").is_none() && v["source"] == FLAT && v.get("dark").is_some_and(|d| d.get("colors").is_none()));
+    }
+
+    #[test]
+    fn a_save_keeps_lists_it_could_not_read() {
+        let old = serde_json::json!({ "kind": "shader", "source": FLAT, "params": vec![1; 17], "dark": { "colors": ["#000000", "#ff00"] }, "light": [] });
+        let s = read(&old, &none, &mut Vec::new());
+        assert_eq!(written(&s, Some(&old)), old);
+        let mut changed = s.clone();
+        changed.params = vec![0.5];
+        let new = written(&changed, Some(&old));
+        assert_eq!((&new["dark"], &new["light"], &new["params"]), (&old["dark"], &old["light"], &serde_json::json!([0.5])));
+    }
+
+    #[test]
+    fn a_scene_cannot_declare_what_the_pipeline_has_no_place_for() {
+        for extra in ["@group(1) @binding(0) var<uniform> mine: vec4<f32>;", "@fragment fn other() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }", "override strength: f32 = 1.0;"] {
+            let why = check(&format!("{extra}\n{FLAT}")).unwrap_err();
+            assert!(why.starts_with("A scene cannot declare"), "{extra}: {why}");
+        }
+        assert_eq!(check(&format!("const K: f32 = 2.0;\nfn twice(x: f32) -> f32 {{ return x * K; }}\n{FLAT}")), Ok(()), "its own constants and functions are fine");
+    }
+
+    #[test]
+    fn a_shaders_mark_follows_everything_it_draws_with() {
+        let a = Shader::new(FLAT, None, vec![1], vec![2], vec![0.5]);
+        let mut b = a.clone();
+        assert_eq!(a.mark(), b.mark());
+        b.params = vec![0.6];
+        assert_ne!(a.mark(), b.mark());
+        assert_ne!(a.mark(), Shader::new(FLAT, None, vec![], vec![1, 2], vec![0.5]).mark());
     }
 
     #[test]

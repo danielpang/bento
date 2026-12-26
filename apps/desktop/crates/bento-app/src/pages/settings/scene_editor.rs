@@ -29,6 +29,7 @@ fn pick_style(s: &mut State, id: Option<&'static str>) {
         return;
     }
     e.draft.shader = None;
+    e.picked = true;
     e.draft.scene = id.and_then(rune_fx::fill_style).map(|style| scene::in_colors(style, &e.draft.dark, &e.draft.light));
     e.taken = e.draft.scene;
     if let Some(look) = e.draft.scene {
@@ -46,6 +47,18 @@ fn pick_shader(s: &mut State, i: usize) {
     e.draft.shader = Some(Shader::starter(i, &e.draft.dark, &e.draft.light));
     e.draft.scene = None;
     e.taken = None;
+    e.picked = true;
+    theme_editor::aim(s);
+}
+
+/// Back to the shader the theme's author wrote.
+fn pick_own_shader(s: &mut State) {
+    let Some(e) = draft(s) else { return };
+    let Some(own) = e.own.clone() else { return };
+    e.draft.shader = Some(own);
+    e.draft.scene = None;
+    e.taken = None;
+    e.picked = true;
     theme_editor::aim(s);
 }
 
@@ -272,15 +285,20 @@ fn shader_tile(e: &Editor, i: usize, moving: bool, t: &Tokens) -> El {
     let (name, about, _) = shader::STARTERS[i];
     let on = e.draft.shader.as_ref().is_some_and(|shader| shader.starter_index() == Some(i));
     let p = e.draft.palette(e.dark);
-    let picture = Shader::starter(i, &e.draft.dark, &e.draft.light).el(theme::c(p.bg), theme::c(p.accent), e.dark, moving);
+    let starter = Shader::starter(i, &e.draft.dark, &e.draft.light);
+    // Bento's own, so it is on no trial, but a run with no shaders draws none, and one a
+    // launch ended on stays out here as well.
+    let picture = theme::trial::allows(starter.mark()).then(|| starter.el(theme::c(p.bg), theme::c(p.accent), e.dark, moving)).flatten();
     tile(&format!("scene-shader-{i}"), name, about, on, el().w_full().h_full().children(picture), t).on_press(move |s: &mut State| pick_shader(s, i))
 }
 
 /// The shader a theme's author wrote, as a tile beside the ones it can start from.
 fn own_shader_tile(e: &Editor, own: &Shader, moving: bool, t: &Tokens) -> El {
     let p = e.draft.palette(e.dark);
-    let picture = crate::backdrop::motion(super::DRAFT_SCENE, theme::Motion::Shader(own), theme::c(p.bg), theme::c(p.accent), e.dark, moving);
-    tile("scene-shader-own", "Yours", "The shader in this theme's folder", true, el().w_full().h_full().fill(theme::c(p.bg)).children(picture), t)
+    let on = e.draft.shader.as_ref() == Some(own);
+    // Its code runs only while it is the theme's background: the window draws it then.
+    let picture = on.then(|| crate::backdrop::motion(super::DRAFT_SCENE, theme::Motion::Shader(own), theme::c(p.bg), theme::c(p.accent), e.dark, moving)).flatten();
+    tile("scene-shader-own", "Yours", "The shader this theme came with", on, el().w_full().h_full().fill(theme::c(p.bg)).children(picture), t).on_press(pick_own_shader)
 }
 
 /// Where a shader lives and what is wrong with it: its code is edited in its file.
@@ -310,7 +328,7 @@ pub fn view(e: &Editor, t: &Tokens, k: &Kit) -> El {
         shaders = shaders.child(shader_tile(e, i, moving, t));
     }
     let own = e.draft.shader.as_ref();
-    shaders = shaders.children(own.filter(|shader| shader.starter_index().is_none()).map(|shader| own_shader_tile(e, shader, moving, t)));
+    shaders = shaders.children(e.own.as_ref().map(|shader| own_shader_tile(e, shader, moving, t)));
     let shaders = col().w_full().gap(6.0).child(label("Shaders", 11.5, 550.0, t.dim)).child(shaders);
     let mut out = col().key("scene-editor").grow(1.0).shrink().min_w(0.0).gap(14.0).child(styles).child(shaders).children(own.map(|shader| shader_file(e, shader, t, k)));
     if let Some(look) = e.draft.scene {
@@ -354,6 +372,12 @@ mod tests {
         pick_shader(&mut s, 0);
         pick_style(&mut s, None);
         assert!(s.settings.editor.as_ref().unwrap().draft.motion().is_none());
+        // The shader a theme came with stays on offer while others are tried.
+        let own = Shader::new("fn scene(uv: vec2<f32>, t: f32) -> vec3<f32> { return bento_bg(); }", None, vec![], vec![], vec![]);
+        s.settings.editor.as_mut().unwrap().own = Some(own.clone());
+        pick_shader(&mut s, 2);
+        pick_own_shader(&mut s);
+        assert_eq!(s.settings.editor.as_ref().unwrap().draft.shader, Some(own));
     }
 
     fn editing() -> State {

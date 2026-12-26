@@ -24,6 +24,8 @@ pub fn load(s: &mut State) {
     if std::fs::create_dir_all(&dir).is_ok() {
         let bus = s.conn.bus.clone();
         library::watch(dir, move || bus.send(Msg::ThemesChanged));
+        let bus = s.conn.bus.clone();
+        trial::settle_through(move |trial| bus.send(Msg::ShaderSettled(trial)));
     }
 }
 
@@ -44,9 +46,15 @@ pub fn reload(s: &mut State) {
 /// the editor itself changed the shader.
 fn follow_shader(s: &mut State) {
     let Some(e) = s.settings.editor.as_mut() else { return };
-    let on_disk = s.settings.custom.iter().find(|c| c.id == e.draft.id).and_then(|c| c.shader.as_ref());
-    if let (Some(on_disk), Some(false)) = (on_disk, e.draft.shader.as_ref().map(|shader| shader.unsaved)) {
-        e.draft.shader = Some(on_disk.clone());
+    let Some(on_disk) = s.settings.custom.iter().find(|c| c.id == e.draft.id) else { return };
+    // A background the person has not picked in this edit is the file's: saving the draft
+    // must not take away a scene written meanwhile.
+    if !e.picked {
+        (e.draft.scene, e.draft.shader, e.taken) = (on_disk.scene, on_disk.shader.clone(), on_disk.scene);
+        e.own = on_disk.shader.clone().filter(|shader| shader.starter_index().is_none());
+    } else if let (Some(shader), Some(false)) = (&on_disk.shader, e.draft.shader.as_ref().map(|shader| shader.unsaved)) {
+        e.draft.shader = Some(shader.clone());
+        e.own = Some(shader.clone());
     }
 }
 
@@ -253,10 +261,19 @@ mod tests {
         follow_shader(&mut s);
         assert_eq!(s.settings.editor.as_ref().unwrap().draft.shader, changed.shader);
         let starter = Shader::starter(2, &sea.dark, &sea.light);
-        s.settings.editor.as_mut().unwrap().draft.shader = Some(starter.clone());
-        s.settings.custom = vec![sea];
+        let e = s.settings.editor.as_mut().unwrap();
+        (e.draft.shader, e.picked) = (Some(starter.clone()), true);
+        s.settings.custom = vec![sea.clone()];
         follow_shader(&mut s);
         assert_eq!(s.settings.editor.as_ref().unwrap().draft.shader, Some(starter));
+        // A still theme open in the editor gains a scene on disk: the untouched draft takes it.
+        let still = Custom { shader: None, ..sea.clone() };
+        s.settings.custom = vec![still];
+        theme_editor::edit(&mut s, "sea", true);
+        s.settings.custom = vec![sea.clone()];
+        follow_shader(&mut s);
+        let e = s.settings.editor.as_ref().unwrap();
+        assert_eq!((&e.draft.shader, &e.own), (&sea.shader, &sea.shader));
     }
 
     #[test]

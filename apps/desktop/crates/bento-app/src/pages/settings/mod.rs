@@ -174,6 +174,8 @@ pub enum Msg {
     Flags(bool),
     /// Something under the themes folder changed.
     ThemesChanged,
+    /// A shader on trial has drawn its time (`theme::trial`).
+    ShaderSettled(u32),
     FreeModels(Result<bento_client::FreeModels, String>),
     Saved { name: &'static str, result: Result<(), String> },
     Acted { reload: Reload, result: Result<(), String> },
@@ -224,6 +226,7 @@ pub fn apply(s: &mut State, m: Msg) {
         Msg::Health(r) => s.settings.local.health = r.into(),
         Msg::Flags(beta) => s.settings.beta = beta,
         Msg::ThemesChanged => themes::reload(s),
+        Msg::ShaderSettled(trial) => theme::trial::settled(trial),
         // A failed read keeps what was known: an older server has no answer, and none is no fallback.
         Msg::FreeModels(Ok(free)) => s.settings.free_models = Some(free),
         Msg::FreeModels(Err(_)) => {}
@@ -506,11 +509,16 @@ fn choose_mode(s: &mut State, mode: Mode) {
     keep(s, appearance_file(), value);
 }
 
-fn choose_theme(s: &mut State, id: String) {
-    keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id.as_str()));
+/// A person pressed a theme's card: a shader left out after a crash gets another try.
+fn pick_theme(s: &mut State, id: String) {
     if let Some(shader) = s.settings.custom.iter().find(|c| c.id == id).and_then(|c| c.shader.as_ref()) {
         theme::trial::retry(shader.mark());
     }
+    choose_theme(s, id);
+}
+
+fn choose_theme(s: &mut State, id: String) {
+    keep(s, theme_file(), (id != theme::catalog::BENTO).then_some(id.as_str()));
     s.settings.theme = id;
     crate::backdrop::follow_theme(s);
 }
@@ -727,7 +735,7 @@ fn appearance(s: &State, t: &Tokens, k: &Kit) -> El {
         let motion = c.motion().filter(|m| matches!(m, Motion::Style(_)) || draft.is_some() || (chosen == c.id && editing.is_none()));
         let card = theme_card(&c.id, &c.name, help, chosen == c.id, &look, mode, window_dark, motion.map(|motion| (scene_name, motion)), marks(s, &c.id, problem, t), t)
             .child(themes::actions(s, &c.id, &c.name, Some(c), &format!("theme-{}", c.id), window_dark, t, k))
-            .on_press(move |s: &mut State| choose_theme(s, id.clone()));
+            .on_press(move |s: &mut State| pick_theme(s, id.clone()));
         own = own.child(card);
     }
     if let Some(e) = editing.filter(|e| e.new) {

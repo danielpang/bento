@@ -551,7 +551,13 @@ fn main() {
 /// `--check-theme <folder>`: says what is wrong with the theme in a folder, and exits.
 fn check_theme() {
     let mut args = std::env::args().skip_while(|a| a != "--check-theme").skip(1);
-    let Some(folder) = args.next() else { return };
+    if !std::env::args().any(|a| a == "--check-theme") {
+        return;
+    }
+    let Some(folder) = args.next() else {
+        eprintln!("--check-theme needs a theme's folder.");
+        std::process::exit(2);
+    };
     match theme::library::check(std::path::Path::new(&folder)) {
         Ok(theme) => println!("{}: no problems found.", theme.name),
         Err(why) => {
@@ -568,9 +574,6 @@ fn main() {
     telemetry::load();
     let mut instance = None;
     let mut errors = None;
-    if !rune::is_headless() {
-        theme::trial::start(&data::data_dir().join("mac-app"), theme::trial::asked_off());
-    }
     if starts_server() {
         match instance::claim(&data::data_dir()) {
             instance::Claim::First(i) => instance = Some(i),
@@ -586,6 +589,10 @@ fn main() {
         shell_env::warm();
         telemetry::start();
         errors = errors::start();
+    }
+    // After the claim: a second launch that only brings the first forward ended no trial.
+    if !rune::is_headless() {
+        theme::trial::start(&data::data_dir().join("mac-app"), theme::trial::asked_off());
     }
     let mut app = rune::App::new(AppSpec {
         on_key: Some(on_key),
