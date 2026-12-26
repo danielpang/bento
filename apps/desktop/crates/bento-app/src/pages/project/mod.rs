@@ -335,11 +335,12 @@ pub fn new_chat(s: &mut State) {
 
 /// Opens a thread in place of the thread list, or goes back to the list when it is the one open.
 pub fn open_thread(s: &mut State, id: &str) {
-    if thread_open(s) == Some(id) && !s.covered() {
+    if thread_open(s) == Some(id) && !s.covered() && s.chat.side.thread.is_open() {
         return close_thread(s);
     }
     s.chat.form = None;
     s.chat.drawer = Some(id.to_owned());
+    s.chat.side.thread.set_open(true);
     crate::data::select_card(s, id);
 }
 
@@ -365,6 +366,7 @@ fn offer_brief(s: &mut State) {
         return;
     }
     s.chat.briefed = true;
+    s.chat.side.list.set_open(true);
     s.chat.form = Some(Form { brief: true, ..Form::new(chat) });
 }
 
@@ -393,7 +395,9 @@ pub fn keep_link(s: &mut State) {
 }
 
 pub fn toggle_form(s: &mut State) {
-    if crate::browser::uncover(s) && s.chat.form.is_some() {
+    let hidden = !s.chat.side.list.is_open();
+    s.chat.side.list.set_open(true);
+    if (crate::browser::uncover(s) || hidden) && s.chat.form.is_some() {
         return;
     }
     s.chat.form = match (&s.chat.form, &s.chat.chat) {
