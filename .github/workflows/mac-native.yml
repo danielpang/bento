@@ -27,6 +27,7 @@ permissions:
 
 jobs:
   mac:
+    name: Mac app (${{ matrix.arch }})
     # Both are built on Intel, where GitHub has runners to spare: it often has none for Apple Silicon.
     runs-on: macos-15-intel
     timeout-minutes: 120
